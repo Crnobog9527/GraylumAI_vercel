@@ -22,8 +22,9 @@ describe('GET /api/connectors/shotviva/image', () => {
     const response = await get(JOB);
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/webp');
-    // A finished job's image never changes: kept by this browser only, not asked again.
-    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    // Kept by this browser only, and not for good: a free work's original can be unlocked on Shotviva (2026-11-29).
+    expect(response.headers.get('cache-control')).toBe('private, max-age=600');
+    expect(response.headers.get('cache-control')).not.toContain('immutable');
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     // Bytes sharp cannot read are sent as they came (cardImage), so the card still shows them.
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));

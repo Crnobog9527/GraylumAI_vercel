@@ -63,7 +63,8 @@ describe('INTEGRATION-SHOTVIVA PR B: an image card', () => {
   it('reads the caller\'s own job and never returns the signed address to the page', async () => {
     mocks.image.mockResolvedValueOnce({ status: 'succeeded', imageUrl: 'https://abc.r2.cloudflarestorage.com/x?sig=1', viewUrl: 'https://s/photos/1' });
     const view = await caller().shotvivaImage({ jobId: JOB });
-    expect(view).toEqual({ status: 'succeeded', viewUrl: 'https://s/photos/1' });
+    expect(view).toEqual({ status: 'succeeded', viewUrl: 'https://s/photos/1', version: expect.stringMatching(/^[0-9a-f]{12}$/) });
+    expect(JSON.stringify(view)).not.toContain('sig=');
     expect(mocks.image).toHaveBeenCalledWith({ admin: db, baseUrl: 'https://shotviva.test', profileId: me, jobId: JOB });
     mocks.image.mockResolvedValueOnce({ status: 'failed', code: 'not_found', viewUrl: null });
     expect(await caller().shotvivaImage({ jobId: JOB })).toEqual({ status: 'failed', code: 'not_found', viewUrl: null });

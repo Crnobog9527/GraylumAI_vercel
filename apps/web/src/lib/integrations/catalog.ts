@@ -63,9 +63,11 @@ export const INTEGRATIONS: readonly IntegrationModule[] = [
     // Owner 2026-11-13 (second look): pictures first, fewer words. Two of the earlier lines are now said by the pictures and the
     // words under them: "商品图、美食图、宠物照等模板，选一个就能出图。" (the two pictures of 能做什么) and "开店、做餐饮、做民宿或做内容，
     // 需要商品图、菜品图或房源图的时候。" (the pictures of 什么时候适合用). The other lines are as they were.
+    // 2026-11-30, as the Owner asked after Shotviva's watermark change of 2026-11-29: a free work now has a small corner mark
+    // instead of a full watermark, and its watermark-free original can be unlocked on Shotviva (its price is Shotviva's to show).
     features: [
       '每个模板都保留你拍的主体，只换光线、场景或画风。',
-      '用付费积分生成的图是私密的，没有水印；用免费积分做的图会公开展示，并带水印。',
+      '用付费积分生成的图是私密的，没有水印；用免费积分做的图会公开展示，右下角带一行 Shotviva 小标识，可以在 Shotviva 里解锁无水印原图。',
     ],
     whenToUse: [
       '一次上新很多商品，想用同一个模板整批出图的时候。',
