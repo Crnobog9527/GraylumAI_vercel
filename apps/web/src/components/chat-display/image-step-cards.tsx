@@ -15,6 +15,10 @@ export function ImageStepCards({ steps }: { steps: readonly ReplyStep[] }) {
 
 const POLL_MS = 10_000;
 
+/** The card's image through Graylum; `v` (the file's fingerprint, never its signature) makes an unlocked original a new address. */
+const cardImageSrc = (job: string, version?: string) =>
+  `/api/connectors/shotviva/image?job=${encodeURIComponent(job)}${version ? `&v=${encodeURIComponent(version)}` : ''}`;
+
 function ImageStepCard({ step }: { step: ReplyStep }) {
   const pending = step.reason === 'running';
   const made = step.state === 'done' && Boolean(step.job);
@@ -22,6 +26,9 @@ function ImageStepCard({ step }: { step: ReplyStep }) {
     enabled: made || (pending && Boolean(step.job)), staleTime: 5 * 60_000, retry: 1,
     // A job still generating is asked again until it ends (Shotviva may finish after the reply).
     refetchInterval: query => query.state.data?.status === 'running' ? POLL_MS : false,
+    // A made image is asked again when the user comes back to the page (say from unlocking its original on Shotviva); its new
+    // file comes with a new `version`. Anything else keeps the usual behaviour.
+    refetchOnWindowFocus: query => query.state.data?.status === 'succeeded' ? 'always' : true,
   });
   const quota = step.reason === 'quota_exhausted';
   const status = trpc.connectors.shotvivaStatus.useQuery(undefined, { enabled: quota, staleTime: 60_000, retry: 0 });
@@ -29,7 +36,7 @@ function ImageStepCard({ step }: { step: ReplyStep }) {
   if (data?.status === 'succeeded' && step.job) {
     return (
       <figure className={styles.card} data-image-card="image">
-        <img className={styles.image} src={`/api/connectors/shotviva/image?job=${encodeURIComponent(step.job)}`}
+        <img className={styles.image} src={cardImageSrc(step.job, data.version)}
           alt="用 Shotviva 生成的图片" loading="lazy" decoding="async"/>
         <figcaption className={styles.caption}>
           <span>由 Shotviva 生成，用的是你的 Shotviva 积分</span>

@@ -8,6 +8,7 @@ import {
   disconnectShotviva, readShotvivaStatus, ShotvivaConnectError,
 } from '../services/connectors/shotviva/connect';
 import { readImageJob } from '../services/connectors/shotviva/images';
+import { imageVersion } from '../services/connectors/shotviva/imageVersion';
 import {
   deleteUserConnection, paidConnectorMember, readUserConnection, USER_CONNECTION_PROVIDERS, UserConnectionError,
 } from '../services/connectors/userConnections';
@@ -65,7 +66,8 @@ export const connectorsRouter = router({
       const job = await readImageJob({ admin: admin(ctx), baseUrl: readShotvivaRouteEnv().shotvivaBaseUrl, profileId: ctx.profileId,
         jobId: input.jobId });
       // The signed address stays on the server: the page shows the image through /api/connectors/shotviva/image.
-      return job.status === 'succeeded' ? { status: job.status, viewUrl: job.viewUrl } : job;
+      // `version` changes when the file does (an original unlocked on Shotviva), so the card asks for the new image.
+      return job.status === 'succeeded' ? { status: job.status, viewUrl: job.viewUrl, version: imageVersion(job.imageUrl) } : job;
     } catch (error) { return failed(error); }
   }),
   shotvivaDisconnect: protectedProcedure.mutation(async ({ ctx }) => {

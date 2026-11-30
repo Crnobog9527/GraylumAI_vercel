@@ -25,6 +25,19 @@ describe('image cards under a reply', () => {
     expect(mocks.image).toHaveBeenCalledWith({ jobId: JOB }, expect.objectContaining({ enabled: true }));
   });
 
+  it('an unlocked original is a new image address; a made image is asked again on coming back, a running one is not polled more', () => {
+    mocks.image.mockReturnValue({ data: { status: 'succeeded', viewUrl: 'https://shotviva.test/p', version: 'abc123def456' },
+      isLoading: false, isError: false });
+    const html = renderToStaticMarkup(<ImageStepCards steps={[{ id: '1', tool: 'image', state: 'done', job: JOB }]}/>);
+    expect(html).toContain(`src="/api/connectors/shotviva/image?job=${JOB}&amp;v=abc123def456"`);
+    const options = mocks.image.mock.calls[0]![1] as { refetchOnWindowFocus: (q: unknown) => unknown;
+      refetchInterval: (q: unknown) => unknown };
+    const query = (status: string) => ({ state: { data: { status } } });
+    expect(options.refetchOnWindowFocus(query('succeeded'))).toBe('always');
+    expect(options.refetchOnWindowFocus(query('running'))).toBe(true);
+    expect(options.refetchInterval(query('succeeded'))).toBe(false);
+  });
+
   it('a refused face swap says so with no button; out of credits offers Shotviva\'s top-up page', () => {
     const swap = renderToStaticMarkup(<ImageStepCards steps={[{ id: '1', tool: 'image', state: 'failed', reason: 'IDENTITY_SWAP_REFUSED' }]}/>);
     expect(swap).toContain('不支持换脸');

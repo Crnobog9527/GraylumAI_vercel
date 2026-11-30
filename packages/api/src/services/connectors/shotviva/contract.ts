@@ -61,7 +61,8 @@ const returnTo = z.url().max(2048)
 
 // Two balances (ARCHITECTURE §6.1): paid credits are spent first and make paid works (private,
 // no watermark); free credits (signup gift) are spent only when paid ones cannot cover the
-// whole job and make free works (public, watermarked). One job never mixes the two.
+// whole job and make free works (public, with a small "Made with Shotviva" corner mark since
+// 2026-11-29; the original can be unlocked on Shotviva, after which jobs/{id} returns it). One job never mixes the two.
 const paidCredits = z.number().int().nonnegative()
 const freeCredits = z.number().int().nonnegative()
 

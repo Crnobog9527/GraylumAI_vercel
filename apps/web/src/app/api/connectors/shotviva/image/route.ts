@@ -7,9 +7,11 @@ import { cardImage } from '@/lib/integrations/shotviva-card-image';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** INTEGRATION-SHOTVIVA: the image of the signed-in user's own Shotviva job, for the card under a reply. Through Graylum so the page's
- * CSP stays as it is and the signed address never reaches the browser; sized for the card (cardImage). A finished job's image never
- * changes, so the browser keeps it for this user only (private) and does not ask again (immutable, one year). */
-const CARD_CACHE = 'private, max-age=31536000, immutable';
+ * CSP stays as it is and the signed address never reaches the browser; sized for the card (cardImage). Kept by this browser only
+ * (private) and for ten minutes, not for good: since 2026-11-29 a free work's watermark-free original can be unlocked on Shotviva, and
+ * the same job then returns the original. The card's address also carries the file's fingerprint (`v`, imageVersion), so a new file
+ * shows at once; ten minutes covers an unlocked file Shotviva keeps at the same path. */
+const CARD_CACHE = 'private, max-age=600';
 export async function GET(request: NextRequest) {
   const job = request.nextUrl.searchParams.get('job') ?? '';
   if (!UUID.test(job)) return new NextResponse(null, { status: 400 });
