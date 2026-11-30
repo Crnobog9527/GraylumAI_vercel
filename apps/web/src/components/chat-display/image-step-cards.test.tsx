@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ image: vi.fn(), status: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: { connectors: { shotvivaImage: { useQuery: mocks.image }, shotvivaStatus: { useQuery: mocks.status } } } }));
-import { ImageStepCards } from './image-step-cards';
+import { CARD_REFRESH_MS, cardImageSrc, ImageStepCards } from './image-step-cards';
 import { mergeStep, stepLine } from './turn-step-list-model';
 
 const JOB = '00000000-0000-4000-8000-0000000000bb';
@@ -36,6 +36,18 @@ describe('image cards under a reply', () => {
     expect(options.refetchOnWindowFocus(query('succeeded'))).toBe('always');
     expect(options.refetchOnWindowFocus(query('running'))).toBe(true);
     expect(options.refetchInterval(query('succeeded'))).toBe(false);
+  });
+
+  it('an original unlocked at the same path: a read on coming back in a later ten minutes is a new address, never more often', () => {
+    const t = 100 * CARD_REFRESH_MS;
+    mocks.image.mockReturnValue({ data: { status: 'succeeded', viewUrl: 'https://shotviva.test/p', version: 'samepath0000' },
+      dataUpdatedAt: t, isLoading: false, isError: false });
+    const html = renderToStaticMarkup(<ImageStepCards steps={[{ id: '1', tool: 'image', state: 'done', job: JOB }]}/>);
+    expect(html).toContain(`src="/api/connectors/shotviva/image?job=${JOB}&amp;v=samepath0000&amp;r=100"`);
+    // Same path, same fingerprint: a read in the same ten minutes keeps the address (no extra image requests) ...
+    expect(cardImageSrc(JOB, 'samepath0000', t + CARD_REFRESH_MS - 1)).toBe(cardImageSrc(JOB, 'samepath0000', t));
+    // ... a read after them asks for the image again, so the unlocked original shows.
+    expect(cardImageSrc(JOB, 'samepath0000', t + CARD_REFRESH_MS)).not.toBe(cardImageSrc(JOB, 'samepath0000', t));
   });
 
   it('a refused face swap says so with no button; out of credits offers Shotviva\'s top-up page', () => {

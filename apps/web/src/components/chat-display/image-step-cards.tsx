@@ -15,9 +15,15 @@ export function ImageStepCards({ steps }: { steps: readonly ReplyStep[] }) {
 
 const POLL_MS = 10_000;
 
-/** The card's image through Graylum; `v` (the file's fingerprint, never its signature) makes an unlocked original a new address. */
-const cardImageSrc = (job: string, version?: string) =>
-  `/api/connectors/shotviva/image?job=${encodeURIComponent(job)}${version ? `&v=${encodeURIComponent(version)}` : ''}`;
+/** How often at most a made image is asked for again while the page stays open (its route keeps it as long). */
+export const CARD_REFRESH_MS = 10 * 60_000;
+
+/** The card's image through Graylum. `v` (the file's fingerprint, never its signature) makes an unlocked original a new address
+ * at once; `r`, the ten-minute period of the job's last read (on coming back to the window), makes an original Shotviva keeps
+ * at the same path a new address within ten minutes, and never more often. */
+export const cardImageSrc = (job: string, version?: string, readAt?: number) =>
+  `/api/connectors/shotviva/image?job=${encodeURIComponent(job)}${version ? `&v=${encodeURIComponent(version)}` : ''}`
+  + (readAt ? `&r=${Math.floor(readAt / CARD_REFRESH_MS)}` : '');
 
 function ImageStepCard({ step }: { step: ReplyStep }) {
   const pending = step.reason === 'running';
@@ -36,7 +42,7 @@ function ImageStepCard({ step }: { step: ReplyStep }) {
   if (data?.status === 'succeeded' && step.job) {
     return (
       <figure className={styles.card} data-image-card="image">
-        <img className={styles.image} src={cardImageSrc(step.job, data.version)}
+        <img className={styles.image} src={cardImageSrc(step.job, data.version, job.dataUpdatedAt)}
           alt="用 Shotviva 生成的图片" loading="lazy" decoding="async"/>
         <figcaption className={styles.caption}>
           <span>由 Shotviva 生成，用的是你的 Shotviva 积分</span>

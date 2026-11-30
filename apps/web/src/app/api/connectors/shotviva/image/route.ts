@@ -10,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * CSP stays as it is and the signed address never reaches the browser; sized for the card (cardImage). Kept by this browser only
  * (private) and for ten minutes, not for good: since 2026-11-29 a free work's watermark-free original can be unlocked on Shotviva, and
  * the same job then returns the original. The card's address also carries the file's fingerprint (`v`, imageVersion), so a new file
- * shows at once; ten minutes covers an unlocked file Shotviva keeps at the same path. */
+ * shows at once; an unlocked file Shotviva keeps at the same path shows within ten minutes (the card's `r`, image-step-cards). */
 const CARD_CACHE = 'private, max-age=600';
 export async function GET(request: NextRequest) {
   const job = request.nextUrl.searchParams.get('job') ?? '';
