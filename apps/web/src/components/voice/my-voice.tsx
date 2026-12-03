@@ -53,6 +53,13 @@ export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
       if (voiceErrorCode(error) === 'VOICE_REVISION_CONFLICT') await query.refetch();
     } finally { setBusy(false); }
   }
+  /** Deleting the confirmed profile: the card's dialog shows a failure itself, so this reports it instead of a toast. */
+  async function removeProfile(versionId: string): Promise<string | null> {
+    setBusy(true);
+    try { await remove.mutateAsync({ versionId }); await query.refetch(); return null; }
+    catch (error) { return voiceErrorMessage(error); }
+    finally { setBusy(false); }
+  }
   async function onGenerate() {
     let requestId = sessionStorage.getItem(REQUEST_KEY);
     if (!requestId) { requestId = crypto.randomUUID(); sessionStorage.setItem(REQUEST_KEY, requestId); }
@@ -81,6 +88,7 @@ export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
       await confirm.mutateAsync({ versionId, expectedRevision: state.revision, profile }); await query.refetch();
       toast.success(state.enabled ? '文风画像已确认，之后写稿会按它来。' : '文风画像已保存。"写稿时使用我的文风"现在是关闭的，打开后才会用。'); })}
     onDelete={versionId => void run(async () => { await remove.mutateAsync({ versionId }); await query.refetch(); })}
+    onRemove={removeProfile}
     onSetLabel={async (versionId, documentId, type, topics) => {
       let saved = false;
       await run(async () => { await setLabel.mutateAsync({ versionId, documentId, type, topics }); await query.refetch(); saved = true; });

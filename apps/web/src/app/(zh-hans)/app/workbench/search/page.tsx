@@ -10,6 +10,7 @@ import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { asRequiredLevel, memberOnlyNote } from '@/lib/member-only';
 // The platform names in Chinese (小红书, 抖音), never the stored code (#1904's table).
 import { platformName } from '@/components/publish-monitor/labels';
+import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 type Work = { workItemId:string;sessionId:string;title:string;chatName?:string;brief:string|null;archived?:boolean;deleted?:boolean;uiRevision?:number };
 type Account = { projectId:string;platform:string;account:string;displayName?:string;strategyDraftId?:string|null;items:Work[] };
@@ -44,7 +45,7 @@ export default function WorkspaceSearch(){
   if(raw&&frozen.action!=='restore'){setError('上次操作的结果待核实，请先回到工作列表恢复原操作。');return;}
   sessionStorage.setItem(key,JSON.stringify(frozen));setRestoring(item.workItemId);setError('');
   try{await changeWorkUi.mutateAsync(frozen);sessionStorage.removeItem(key);await library.refetch();}
-  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError('恢复未保存（'+code+'）。列表已刷新，请核对后重试。');}else setError('恢复结果暂不确定；原请求已保留，请用同一操作核对，避免重复写入。');}
+  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError(opcRejectedCopy(code,'restore'));}else setError(opcUnconfirmedCopy('restore','恢复'));}
   finally{setRestoring('');}
  }
  return <WorkspaceFrame area="search"><main {...scrollProps} className={styles.page}>

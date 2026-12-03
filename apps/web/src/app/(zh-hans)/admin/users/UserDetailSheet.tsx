@@ -1,184 +1,141 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { Coins, Clock, MessageSquare, History, AlertTriangle, Activity, Mail, Calendar } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Coins } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { adminUserContact } from '@/lib/adminUserContact';
-import { RoleBadge } from '@/components/ui/status-badge';
 import { formatLastLogin } from './lastLogin';
-import { statusConfig, membershipConfig, type UserStatus, type MembershipLevel, type ActivityLog } from './usersShared';
+import { formatDay } from './userDetailLabels';
+import {
+  UserActivitySection, UserOrdersSection, UserSubscriptionSection, UserTicketsSection, UserTransactionsSection,
+} from './UserDetailSections';
+import {
+  membershipConfig, statusConfig, type AdminUser, type MembershipLevel, type UserRole, type UserStatus,
+} from './usersShared';
 import type { UsersAdmin } from './useUsersAdmin';
 
-// 用户详情侧栏：资料、使用统计、操作日志。从 page.tsx 原样搬出。
+const cardStyle = { background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' };
+const fieldStyle = { background: 'var(--bg-tertiary)', borderColor: 'var(--border-primary)' };
+const menuStyle = { background: 'var(--bg-secondary)', borderColor: 'var(--border-primary)' };
+const muted = { color: 'var(--text-tertiary)' };
+const strong = { color: 'var(--text-primary)' };
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg p-3 text-center" style={{ background: 'var(--bg-tertiary)' }}>
+      <p className="text-xl font-bold" style={strong}>{value}</p>
+      <p className="text-xs" style={muted}>{label}</p>
+    </div>
+  );
+}
+
+function Manage<T extends string>({ label, testId, value, options, onChange }: {
+  label: string; testId: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void;
+}) {
+  return (
+    <label className="space-y-1 text-xs" style={muted}>
+      <span>{label}</span>
+      <Select value={value} onValueChange={(next) => onChange(next as T)}>
+        <SelectTrigger data-testid={testId} className="h-9" style={fieldStyle}><SelectValue /></SelectTrigger>
+        <SelectContent style={menuStyle}>
+          {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </label>
+  );
+}
+
+const statusOptions = (Object.keys(statusConfig) as UserStatus[]).map(value => ({ value, label: statusConfig[value].label }));
+const membershipOptions = (Object.keys(membershipConfig) as MembershipLevel[])
+  .map(value => ({ value, label: membershipConfig[value].label }));
+const roleOptions: { value: UserRole; label: string }[] = [{ value: 'user', label: '普通用户' }, { value: 'admin', label: '管理员' }];
+
+// 用户详情：一个账号的全貌和对它的全部操作都在这一处。
+// 资料与管理、使用情况、会员订阅、订单、积分流水、工单、操作记录。改动都走表格同一套确认。
 export function UserDetailSheet({ admin }: { admin: UsersAdmin }) {
   const {
-    detailSheetOpen, setDetailSheetOpen, userDetails, isLoadingDetails,
+    detailSheetOpen, setDetailSheetOpen, userDetails, isLoadingDetails, detailsError, retryDetails,
+    handleStatusChange, handleMembershipChange, handleRoleChange, setSelectedUser, setCreditDialogOpen,
   } = admin;
+  const user = userDetails ? userDetails.profile as AdminUser : null;
 
   return (
     <Sheet open={detailSheetOpen} onOpenChange={setDetailSheetOpen}>
-      <SheetContent className="w-[500px] sm:max-w-[500px] overflow-y-auto" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border-primary)' }}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-[640px]" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border-primary)' }}>
         <SheetHeader>
-          <SheetTitle style={{ color: 'var(--text-primary)' }}>用户详情</SheetTitle>
+          <SheetTitle style={strong}>用户详情</SheetTitle>
+          <SheetDescription className="sr-only">查看这个账号的会员、订单、积分、工单和操作记录，并修改它。</SheetDescription>
         </SheetHeader>
 
         {isLoadingDetails ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[var(--color-primary)]" />
+          <div className="flex items-center justify-center py-12" role="status" aria-label="正在读取用户详情">
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-t-2 border-[var(--color-primary)]" />
           </div>
-        ) : userDetails ? (
-          <div className="mt-6 space-y-6">
-            {/* User Profile Card */}
-            <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-              <CardContent className="pt-6">
+        ) : detailsError ? (
+          <div className="mt-6 space-y-3 rounded-lg p-4 text-sm" style={cardStyle} role="alert">
+            <p style={strong}>这个用户的详情没有读出来。</p>
+            <Button variant="outline" size="sm" onClick={retryDetails} className="border-[var(--border-primary)]">重新读取</Button>
+          </div>
+        ) : userDetails && user ? (
+          <div className="mt-6 space-y-4">
+            <Card style={cardStyle}>
+              <CardContent className="space-y-4 pt-6">
                 <div className="flex items-center gap-4">
-                  <Avatar className="h-16 w-16">
-                    <AvatarImage src={userDetails.profile.avatar_url || undefined} />
-                    <AvatarFallback className="text-xl bg-[var(--color-primary-20)] text-[var(--color-primary)]">
-                      {userDetails.profile.nickname?.[0] || userDetails.profile.email?.[0]?.toUpperCase()}
+                  <Avatar className="h-14 w-14">
+                    <AvatarImage src={user.avatar_url || undefined} />
+                    <AvatarFallback className="bg-[var(--color-primary-20)] text-lg text-[var(--color-primary)]">
+                      {user.nickname?.[0] || user.email?.[0]?.toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
-                  <div className="flex-1">
-                    <h3 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {userDetails.profile.nickname || '未设置昵称'}
-                    </h3>
-                    <div className="flex items-center gap-2 mt-1">
-                      <Mail className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
-                      <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
-                        {adminUserContact(userDetails.profile)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 mt-2 flex-wrap">
-                      <RoleBadge role={userDetails.profile.role} />
-                      <Badge className={`${statusConfig[userDetails.profile.status as UserStatus || 'active'].color} flex items-center gap-1`}>
-                        {(() => {
-                          const StatusIcon = statusConfig[userDetails.profile.status as UserStatus || 'active'].icon;
-                          return <StatusIcon className="h-3 w-3 flex-shrink-0" />;
-                        })()}
-                        <span>{statusConfig[userDetails.profile.status as UserStatus || 'active'].label}</span>
-                      </Badge>
-                      <Badge className={`${membershipConfig[userDetails.profile.membership_level as MembershipLevel || 'free'].color} flex items-center gap-1`}>
-                        {(() => {
-                          const MemberIcon = membershipConfig[userDetails.profile.membership_level as MembershipLevel || 'free'].icon;
-                          return <MemberIcon className="h-3 w-3 flex-shrink-0" />;
-                        })()}
-                        <span>{membershipConfig[userDetails.profile.membership_level as MembershipLevel || 'free'].label}</span>
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 mt-6">
-                  <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
-                      <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>注册时间</span>
-                    </div>
-                    <p className="mt-1 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {new Date(userDetails.profile.created_at).toLocaleDateString('zh-CN')}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
-                      <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>最后登录</span>
-                    </div>
-                    <p className="mt-1 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {formatLastLogin(userDetails.profile)}
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-lg font-semibold" style={strong}>{user.nickname || '未设置昵称'}</h3>
+                    <p className="break-all text-sm" style={muted}>{adminUserContact(user)}</p>
+                    <p className="mt-1 text-xs" style={muted}>
+                      注册 {formatDay(user.created_at)} · 最后登录 {formatLastLogin(userDetails.profile)}
+                      {user.last_ip ? ` · IP ${user.last_ip}` : ''}
                     </p>
                   </div>
                 </div>
 
-                {userDetails.profile.last_ip && (
-                  <div className="mt-4 p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>最后登录 IP</span>
-                    <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {userDetails.profile.last_ip}
-                    </p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Usage Statistics */}
-            <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-              <CardHeader>
-                <CardTitle className="text-base flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                  <Activity className="h-4 w-4" />
-                  使用统计
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="text-center p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <MessageSquare className="h-6 w-6 mx-auto mb-2 text-blue-400" />
-                    <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                      {userDetails.stats.totalConversations}
-                    </p>
-                    <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>对话数</p>
-                  </div>
-                  <div className="text-center p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <Coins className="h-6 w-6 mx-auto mb-2 text-amber-400" />
-                    <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                      {userDetails.stats.totalCreditsSpent.toLocaleString()}
-                    </p>
-                    <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>消耗积分</p>
-                  </div>
-                  <div className="text-center p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <Coins className="h-6 w-6 mx-auto mb-2 text-emerald-400" />
-                    <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                      {(userDetails.profile.credits || 0).toLocaleString()}
-                    </p>
-                    <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>当前余额</p>
-                  </div>
-                  <div className="text-center p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                    <AlertTriangle className="h-6 w-6 mx-auto mb-2 text-purple-400" />
-                    <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                      {userDetails.stats.totalTickets}
-                    </p>
-                    <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>工单数</p>
-                  </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="admin-user-detail-manage">
+                  <Manage label="账号状态" testId="admin-user-detail-status" value={user.status || 'active'} options={statusOptions}
+                    onChange={(to) => handleStatusChange(user, to)} />
+                  <Manage label="会员等级" testId="admin-user-detail-membership" value={user.membership_level || 'free'}
+                    options={membershipOptions} onChange={(to) => handleMembershipChange(user, to)} />
+                  <Manage label="角色" testId="admin-user-detail-role" value={user.role} options={roleOptions}
+                    onChange={(to) => handleRoleChange(user, to)} />
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg p-3" style={{ background: 'var(--bg-tertiary)' }}>
+                  <p className="text-sm" style={muted}>
+                    积分余额 <span className="ml-1 text-lg font-bold text-amber-400">{(user.credits || 0).toLocaleString()}</span>
+                  </p>
+                  <Button data-testid="admin-user-detail-credit" variant="outline" size="sm"
+                    onClick={() => { setSelectedUser(user); setCreditDialogOpen(true); }}
+                    className="border-[var(--border-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]">
+                    <Coins className="mr-1 h-3 w-3" />
+                    加扣积分
+                  </Button>
+                </div>
+                <p className="text-xs" style={muted}>改状态、会员、角色或积分都会先让你确认并填写原因，保存后立即生效。</p>
               </CardContent>
             </Card>
 
-            {/* Recent Activity */}
-            <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-              <CardHeader>
-                <CardTitle className="text-base flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                  <History className="h-4 w-4" />
-                  操作日志
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {userDetails.recentActivity.length > 0 ? (
-                  <div className="space-y-3">
-                    {userDetails.recentActivity.map((log: ActivityLog) => (
-                      <div key={log.id} className="flex items-start gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                        <div className="flex-1">
-                          <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {log.action}
-                          </p>
-                          <p className="text-xs mt-1" style={{ color: 'var(--text-tertiary)' }}>
-                            {new Date(log.created_at).toLocaleString('zh-CN')}
-                          </p>
-                        </div>
-                        <Badge className="text-xs bg-slate-500/20 text-slate-400">
-                          {log.action_type}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-center py-8" style={{ color: 'var(--text-disabled)' }}>
-                    暂无操作日志
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="admin-user-detail-usage">
+              <Figure label="对话数" value={userDetails.stats.totalConversations.toLocaleString()} />
+              <Figure label="消息数" value={userDetails.stats.totalMessages.toLocaleString()} />
+              <Figure label="累计消耗积分" value={userDetails.stats.totalCreditsSpent.toLocaleString()} />
+              <Figure label="工单数" value={userDetails.stats.totalTickets.toLocaleString()} />
+            </div>
+
+            <UserSubscriptionSection details={userDetails} />
+            <UserOrdersSection details={userDetails} />
+            <UserTransactionsSection details={userDetails} />
+            <UserTicketsSection details={userDetails} />
+            <UserActivitySection details={userDetails} />
           </div>
         ) : null}
       </SheetContent>

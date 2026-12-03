@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import { Button } from '@/components/ui/button';
-import { Plus, AlertCircle, Inbox, Archive, Loader2 } from 'lucide-react';
+import { Plus, AlertCircle, Inbox, Archive, RefreshCw } from 'lucide-react';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { statusLabels, statusColors, categoryMap, type Ticket } from './ticketsShared';
 // Phones only (639px and below): the app-style layout of the ticket pages; a computer is unchanged.
@@ -127,7 +127,8 @@ export const TicketListView = memo(function TicketListView({
               color: 'var(--text-secondary)',
             }}
           >
-            <Loader2 className="h-4 w-4" />
+            {/* A reload icon, not a spinner standing still: reading again swaps this block for the loading skeleton. */}
+            <RefreshCw className="h-4 w-4" />
             重新加载
           </Button>
         </div>
