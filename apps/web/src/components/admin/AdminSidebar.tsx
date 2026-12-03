@@ -31,13 +31,16 @@ export default function AdminSidebar({
     <div
       className={cn(
         "flex flex-col",
-        mobile ? "w-full min-h-0" : "hidden md:flex w-64 min-h-screen shrink-0"
+        // The list is longer than a screen. The sidebar itself is exactly one screen high (the phone drawer's height, or the
+        // window's on a desktop, where it stays in place while the page scrolls); the entries scroll inside it and
+        // 返回应用 stays in view.
+        mobile ? "w-full h-full min-h-0" : "hidden md:flex w-64 h-screen sticky top-0 shrink-0"
       )}
       style={{ background: 'var(--bg-primary)', borderRight: '1px solid var(--border-primary)' }}
     >
       {/* Header */}
       <div
-        className={cn("p-6", mobile && "pb-4")}
+        className={cn("shrink-0 p-6", mobile && "pb-4")}
         style={{ borderBottom: '1px solid var(--border-primary)' }}
       >
         <div className="flex items-center gap-3">
@@ -55,7 +58,7 @@ export default function AdminSidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-4 overflow-y-auto" aria-label="后台栏目">
+      <nav className="flex-1 min-h-0 p-4 overflow-y-auto overscroll-contain" aria-label="后台栏目">
         {adminMenuGroups.map((group, index) => (
           <div key={group.title || 'pinned'} className={cn("space-y-1", index > 0 && "mt-5")}>
             {group.title && (
@@ -92,7 +95,7 @@ export default function AdminSidebar({
 
       {/* Footer */}
       <div
-        className="p-4 space-y-2"
+        className="shrink-0 p-4 space-y-2"
         style={{ borderTop: '1px solid var(--border-primary)' }}
       >
         <Link href="/app" onClick={onNavigate}>
