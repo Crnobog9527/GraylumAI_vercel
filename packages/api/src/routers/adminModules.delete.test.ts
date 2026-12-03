@@ -28,7 +28,7 @@ describe('deleting modules from the back office', () => {
 
   it.each([
     ['conversations', '已经有用户用它对话过'], ['projects', '建了项目'], ['accounts', '绑定了账号'], ['drafts', '定位或稿件'],
-    ['cards', '功能卡片'], ['other', '不是从后台发布'], ['something-new', '还有别的记录在引用它'],
+    ['cards', '功能卡片'], ['other', '不是从后台发布'], ['chat', '普通聊天'], ['something-new', '还有别的记录在引用它'],
   ])('refuses a module that was used (%s) with the real reason and the way out, and deletes nothing', async (reason, words) => {
     const f = caller({ data: { deleted: [], blocked: [{ id: A, reason }], archivedSkills: [] } });
     const error = await f.remove({ ids: [A] }).catch((cause: unknown) => cause) as { code: string; message: string };

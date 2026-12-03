@@ -95,7 +95,9 @@ try{
  const uses={
   conversations:m=>insert('conversations',{module_id:m.id,title:'t'}),
   'conversations (mentor turn)':m=>insert('turns',{actor_id:actor,kind:'mentor',policy:JSON.stringify({mentor:{moduleId:m.id,stepId:'step-1'}})}),
-  'conversations (pinned Skill turn)':m=>insert('turns',{actor_id:actor,kind:'chat',policy:JSON.stringify({workSkill:{moduleId:m.id}})}),
+  // Dated before the modules, so only the Skill it names counts here (a chat opened after them refuses both: checked below).
+  'conversations (pinned Skill turn)':m=>insert('turns',{actor_id:actor,kind:'chat',opened_at:'2000-01-01T00:00:00Z',
+   policy:JSON.stringify({workSkill:{moduleId:m.id}})}),
   'conversations (report turn)':m=>insert('turns',{actor_id:actor,kind:'report',policy:JSON.stringify({report:{moduleId:m.id}})}),
   projects:m=>insert('artifact_projects',{module_id:m.id,account:'acc',work_kind:'result'}),
   accounts:m=>insert('artifact_accounts',{module_id:m.id,account:'acc'}),
@@ -118,7 +120,22 @@ try{
  const quiet=await published();
  await insert('turns',{actor_id:actor,kind:'mentor',policy:JSON.stringify({mentor:{moduleId:randomUUID()},note:quiet.id})});
  assert.deepEqual((await call(admin,[quiet.id])).deleted,[quiet.id]);
+ // An ordinary chat records no module (load_skill writes no row; a picked Skill is kept only while the turn waits for credits),
+ // so any chat turn opened since a module with a Skill was created refuses it. A chat from before the module, a turn of
+ // another kind, and a module that never had a Skill do not.
+ const chatted=await published(),beside=await published(),bare=randomUUID();
+ await insert('modules',{id:bare,title:'空模块',active:false,skill_id:null,link_module_id:null});
+ await insert('turns',{actor_id:actor,kind:'voice',policy:'{}'});
+ assert.deepEqual((await call(admin,[beside.id])).deleted,[beside.id],'a turn that is not a chat');
+ await insert('turns',{actor_id:actor,kind:'chat',policy:'{}'});
+ const chatBefore=await state(chatted);
+ assert.deepEqual(await call(admin,[bare,chatted.id]),{deleted:[],blocked:[{id:chatted.id,reason:'chat'}],archivedSkills:[]});
+ assert.deepEqual(await state(chatted),chatBefore,'used only in an ordinary chat: nothing changed');
+ assert.deepEqual((await call(admin,[bare])).deleted,[bare],'a module that never had a Skill cannot have been loaded');
+ const afterChat=await published();
+ assert.deepEqual((await call(admin,[afterChat.id])).deleted,[afterChat.id],'a chat from before the module was created');
  report.checks.push('conversation, turn (mentor, pinned Skill, report), project, account, draft, slice pair, reference and seeded registration each refuse the whole batch; nothing changes');
+ report.checks.push('a module with a Skill is refused once any ordinary chat turn was opened after it was created; an earlier chat, another kind of turn and a module without a Skill are not');
 
  // 4. Two deletions of the same module at once: both answer, the module is deleted once.
  const raced=await published();

@@ -8,6 +8,10 @@
 -- "Used" means any of: a conversation, a project or an account under the module; a feature card pointing at it; a draft,
 -- a slice pair or a reference configuration that points at one of its registrations; a turn whose policy names it (mentor
 -- steps, a Skill pinned to a chat, a report); or a registration that the back office did not write (id not 'admin-…').
+-- An ordinary chat is the one use that leaves no record of its module: the model may load any published Skill of the
+-- catalog (load_skill writes no row), and a Skill the user picked is kept only while the turn waits for credits. So a module
+-- that ever had a Skill counts as used as soon as any chat turn was opened after the module was created: before that no
+-- chat can have loaded it, after that nobody can tell. This refuses more than was really used, never less.
 -- When one module of the batch was used, nothing is deleted and the answer says which module and why.
 --
 -- Compatibility: this only adds a function. The old application never calls it and keeps working (it still refuses to delete a
@@ -67,6 +71,10 @@ BEGIN
     WHEN EXISTS(SELECT 1 FROM modules card WHERE card.link_module_id=m.id AND NOT (card.id=ANY(v_ids))) THEN 'cards'
     -- A registration the back office did not write (a seeded one): not this function's to remove.
     WHEN EXISTS(SELECT 1 FROM artifact_workflows w WHERE w.module_id=m.id AND w.id NOT LIKE 'admin-%') THEN 'other'
+    -- An ordinary chat records no module (see the header): any chat turn opened since a module with a Skill was created
+    -- may have loaded it. A chat reads its catalog before it opens its turn, so a chat that could see the module opened later.
+    WHEN (m.skill_id IS NOT NULL OR EXISTS(SELECT 1 FROM artifact_workflows w WHERE w.module_id=m.id))
+      AND EXISTS(SELECT 1 FROM turns t WHERE t.kind='chat' AND t.opened_at>=m.created_at) THEN 'chat'
    END reason
   FROM modules m WHERE m.id=ANY(v_ids)
  ) used WHERE used.reason IS NOT NULL;

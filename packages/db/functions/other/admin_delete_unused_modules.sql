@@ -46,6 +46,10 @@ BEGIN
     WHEN EXISTS(SELECT 1 FROM modules card WHERE card.link_module_id=m.id AND NOT (card.id=ANY(v_ids))) THEN 'cards'
     -- A registration the back office did not write (a seeded one): not this function's to remove.
     WHEN EXISTS(SELECT 1 FROM artifact_workflows w WHERE w.module_id=m.id AND w.id NOT LIKE 'admin-%') THEN 'other'
+    -- An ordinary chat records no module (see the header): any chat turn opened since a module with a Skill was created
+    -- may have loaded it. A chat reads its catalog before it opens its turn, so a chat that could see the module opened later.
+    WHEN (m.skill_id IS NOT NULL OR EXISTS(SELECT 1 FROM artifact_workflows w WHERE w.module_id=m.id))
+      AND EXISTS(SELECT 1 FROM turns t WHERE t.kind='chat' AND t.opened_at>=m.created_at) THEN 'chat'
    END reason
   FROM modules m WHERE m.id=ANY(v_ids)
  ) used WHERE used.reason IS NOT NULL;

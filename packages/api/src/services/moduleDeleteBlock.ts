@@ -15,7 +15,7 @@ export function blockingTable(error: { message?: string | null; details?: string
 }
 
 /** Why admin_delete_unused_modules refused, as it names the reason. */
-export type ModuleUse = 'conversations' | 'projects' | 'accounts' | 'drafts' | 'cards' | 'other';
+export type ModuleUse = 'conversations' | 'projects' | 'accounts' | 'drafts' | 'cards' | 'other' | 'chat';
 const USES: Record<ModuleUse, string> = {
   conversations: '已经有用户用它对话过',
   projects: '已经有用户在它下面建了项目',
@@ -23,6 +23,8 @@ const USES: Record<ModuleUse, string> = {
   drafts: '已经有用户的定位或稿件在用它发布的流程',
   cards: '还有功能卡片指向它',
   other: '它有不是从后台发布的流程记录',
+  // An ordinary chat keeps no record of the Skill it loaded, so any chat since the module was created counts.
+  chat: '它发布后已经有用户在普通聊天里对话过，聊天可能用到了它的 Skill',
 };
 // The same reasons by the table a foreign key error names: the plain delete, used while the function is not on the database yet.
 const TABLES: Record<string, string> = {
