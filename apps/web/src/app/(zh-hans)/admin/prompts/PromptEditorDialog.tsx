@@ -47,7 +47,6 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
             </select>
           </label>
           {skillLoading && <p role="status">正在读取已发布 Skill…</p>}
-          {editingModule?.skill_id && skillError && <a href="/admin/skills" className="text-sm underline">打开旧版文本 Skill 管理</a>}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label style={{ color: 'var(--text-secondary)' }}>模块名称 *</Label>

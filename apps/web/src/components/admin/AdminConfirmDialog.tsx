@@ -19,7 +19,8 @@ export interface AdminConfirmChange {
  * A failure stays in the dialog, so the Owner sees it next to what was attempted.
  */
 export function AdminConfirmDialog({
-  open, title, subject, changes, warning, confirmLabel = '确认修改', danger = false, pending, error, onConfirm, onCancel,
+  open, title, subject, changes, warning, confirmLabel = '确认修改', danger = false, reason: reasonMode = 'required', pending, error,
+  onConfirm, onCancel,
 }: {
   open: boolean;
   title: string;
@@ -29,6 +30,8 @@ export function AdminConfirmDialog({
   warning?: string;
   confirmLabel?: string;
   danger?: boolean;
+  /** 'none' when the change has no operation log to carry a reason: the dialog then does not ask for one. */
+  reason?: 'required' | 'none';
   pending: boolean;
   error?: string | null;
   onConfirm: (reason: string) => void;
@@ -63,17 +66,19 @@ export function AdminConfirmDialog({
             ))}
           </dl>
           {warning && <p className="text-sm text-amber-400">{warning}</p>}
-          <div className="space-y-2">
-            <Label htmlFor="admin-confirm-reason" style={{ color: 'var(--text-secondary)' }}>原因（必填，会写进操作记录）</Label>
-            <Input
-              id="admin-confirm-reason"
-              value={reason}
-              maxLength={200}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="例如：用户申请、违规处理、测试"
-              style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-primary)' }}
-            />
-          </div>
+          {reasonMode === 'required' && (
+            <div className="space-y-2">
+              <Label htmlFor="admin-confirm-reason" style={{ color: 'var(--text-secondary)' }}>原因（必填，会写进操作记录）</Label>
+              <Input
+                id="admin-confirm-reason"
+                value={reason}
+                maxLength={200}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="例如：用户申请、违规处理、测试"
+                style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-primary)' }}
+              />
+            </div>
+          )}
           {error && <p role="alert" className="text-sm text-rose-400">没有保存：{error}</p>}
         </div>
 
@@ -88,7 +93,7 @@ export function AdminConfirmDialog({
           </Button>
           <Button
             onClick={() => onConfirm(trimmed)}
-            disabled={!trimmed || pending}
+            disabled={(reasonMode === 'required' && !trimmed) || pending}
             className={danger
               ? 'bg-rose-600 text-white hover:bg-rose-600/90'
               : 'bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90'}

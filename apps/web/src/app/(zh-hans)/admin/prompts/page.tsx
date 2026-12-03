@@ -10,10 +10,11 @@ import { PromptsTable } from './PromptsTable';
 import { PromptConfirmDialog } from './PromptConfirmDialog';
 import { PromptEditorDialog } from './PromptEditorDialog';
 import { PromptBatchEditDialog } from './PromptBatchEditDialog';
+import { ModuleSkillDialog } from './ModuleSkillDialog';
 
 export default function AdminPromptsPage() {
   const admin = usePromptsAdmin();
-  const { dashboard, isLoading, error, refetch, openCreateDialog } = admin;
+  const { dashboard, isLoading, error, refetch, openCreateDialog, modules, skills, skillPanelModule, setSkillPanelModule, refreshSkills } = admin;
 
   if (isLoading) {
     return <AdminLoadingState />;
@@ -63,6 +64,9 @@ export default function AdminPromptsPage() {
       <PromptEditorDialog admin={admin} />
 
       <PromptBatchEditDialog admin={admin} />
+
+      <ModuleSkillDialog key={skillPanelModule?.id ?? 'none'} module={skillPanelModule} modules={modules} skills={skills}
+        onClose={() => setSkillPanelModule(null)} onChanged={refreshSkills} />
     </div>
   );
 }

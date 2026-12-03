@@ -54,6 +54,10 @@ export function usePromptsAdmin() {
     icon: BATCH_NO_CHANGE,
     isFeatured: BATCH_NO_CHANGE,
   });
+  // The Skill behind each module (key, published version, status) and the module whose Skill is being managed.
+  const skillsList = trpc.skills.list.useQuery({ offset: 0 });
+  const [skillPanelModule, setSkillPanelModule] = useState<FeatureModule | null>(null);
+  const refreshSkills = async () => { await Promise.all([refetch(), skillsList.refetch()]); };
   const { data: dashboard, isLoading, error, refetch } = trpc.admin.getPromptsDashboard.useQuery({
     limit: 50,
     category: categoryFilter === 'all' ? undefined : categoryFilter,
@@ -390,6 +394,7 @@ export function usePromptsAdmin() {
     handleDelete, handleToggleModuleSelection, handleToggleSelectAll, handleBatchSetActive, handleOpenBatchEdit,
     handleBatchEditSubmit, handleBatchDisable,
     modules, hasSelectedModules, allModulesSelected, stats, modelsData,
+    skills: skillsList.data?.skills ?? [], skillPanelModule, setSkillPanelModule, refreshSkills,
   };
 }
 
