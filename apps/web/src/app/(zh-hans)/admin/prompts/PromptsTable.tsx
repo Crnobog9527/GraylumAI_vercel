@@ -33,7 +33,7 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
                 />
               </TableHead>
               <TableHead>模块</TableHead>
-              <TableHead>类型 / Skill</TableHead>
+              <TableHead>Skill</TableHead>
               <TableHead>分类</TableHead>
               <TableHead>精选</TableHead>
               <TableHead>排序</TableHead>
@@ -77,7 +77,7 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
                   <TableCell data-testid={`admin-prompt-skill-${module.id}`}>
                     {(() => {
                       const skill = moduleSkillSummary(module, skillsById);
-                      if (skill.kind === 'prompt') return <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>{skill.label}</span>;
+                      if (skill.kind === 'prompt') return <span className="text-sm text-amber-400" title={skill.detail}>{skill.label}</span>;
                       return (
                         <button type="button" onClick={() => setSkillPanelModule(module)} className="text-left hover:underline"
                           aria-label={`管理 ${module.title} 的 Skill`}>

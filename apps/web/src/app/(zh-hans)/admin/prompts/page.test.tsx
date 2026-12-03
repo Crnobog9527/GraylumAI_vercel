@@ -244,9 +244,9 @@ it('the editor dialog: one prompt is published as a Skill, later saves are new v
 it('the Skill behind a module: version and status in the list, archive and rebinding only after a confirmation', async () => {
   const { page, errors } = await open(true);
   try {
-    // prompt modules say so; Skill modules name the Skill, its published version and status
-    await browserExpect(page.getByTestId('admin-prompt-skill-m1')).toHaveText('提示词对话');
-    await browserExpect(page.getByTestId('admin-prompt-skill-m3')).toHaveText(/positioning.*第 18 版 · 已发布/);
+    // a module without a Skill says so; Skill modules show the published version and status, never the internal key
+    await browserExpect(page.getByTestId('admin-prompt-skill-m1')).toHaveText('还没有 Skill');
+    await browserExpect(page.getByTestId('admin-prompt-skill-m3')).toHaveText(/Skill · 第 18 版.*已发布/);
 
     await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
     const panel = page.getByTestId('admin-module-skill-dialog');
@@ -258,7 +258,7 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     // archiving asks first and names every module it stops; cancelling sends nothing
     await panel.getByTestId('admin-module-skill-archive').click();
     const confirm = page.getByTestId('admin-confirm-dialog');
-    await browserExpect(confirm).toContainText('归档 Skill「positioning」？');
+    await browserExpect(confirm).toContainText('归档这个 Skill？');
     await browserExpect(confirm).toContainText('「定位」、「定位旧入口」');
     await browserExpect(confirm.getByLabel(/原因/)).toHaveCount(0); // nothing would store it, so it is not asked for
     await confirm.getByRole('button', { name: '取消' }).click();
@@ -278,10 +278,10 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     // an off-the-shelf module can switch to another published Skill (never an archived one) or drop its binding
     await page.getByRole('button', { name: '管理 定位旧入口 的 Skill' }).click();
     await panel.getByTestId('admin-module-skill-target').click();
-    await browserExpect(page.getByRole('option')).toHaveText(['weekly-topics · 第 4 版']);
-    await page.getByRole('option', { name: 'weekly-topics · 第 4 版' }).click();
+    await browserExpect(page.getByRole('option')).toHaveText([/的 Skill · 第 4 版$/]);
+    await page.getByRole('option').first().click();
     await panel.getByRole('button', { name: '更换绑定' }).click();
-    await browserExpect(confirm.locator('dd')).toHaveText(/positioning.*weekly-topics/);
+    await browserExpect(confirm.locator('dd')).toHaveText(/「定位」、「定位旧入口」的 Skill（第 18 版）.*的 Skill（第 4 版）/);
     await confirm.getByRole('button', { name: '确认更换' }).click();
     await panel.getByRole('button', { name: '解除绑定' }).click();
     await browserExpect(confirm).toContainText('不能上架');
