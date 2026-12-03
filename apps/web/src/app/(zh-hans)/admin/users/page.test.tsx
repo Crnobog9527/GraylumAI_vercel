@@ -28,7 +28,7 @@ beforeAll(async () => {
     const mutation = name => ({ useMutation: options => ({ isPending: false, mutate: input => {
       window.calls.push([name, input]);
       if (window.failNext) { window.failNext = false; void options?.onError?.(new Error('boom')); return; }
-      void options?.onSuccess?.({ auditRecorded: true }, input);
+      void options?.onSuccess?.({ auditRecorded: true, adjustment: input.amount, newCredits: 0 }, input);
     } }) });
     const invalidate = async () => { window.invalidated++; };
     export const trpc = {

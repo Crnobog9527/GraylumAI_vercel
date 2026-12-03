@@ -64,3 +64,18 @@ export function isSameAsCurrent(change: PendingUserChange) {
   if (change.kind === 'membership') return (user.membership_level || 'free') === change.to;
   return user.role === change.to;
 }
+
+/**
+ * What a credit adjustment actually did. A deduction stops at a zero balance, so the server may apply less than was asked
+ * for, or nothing: the message states the applied amount and never reports the requested one as done.
+ */
+export function creditAdjustmentResult(requested: number, result: { adjustment: number; newCredits: number }) {
+  const applied = result.adjustment;
+  const balance = `余额 ${result.newCredits.toLocaleString()}`;
+  if (applied === 0) return { tone: 'warning' as const, text: `没有变动：余额已经是 0，没有可扣的积分（${balance}）` };
+  const done = `${applied > 0 ? '增加' : '扣除'} ${Math.abs(applied).toLocaleString()} 积分，${balance}`;
+  if (applied !== requested) {
+    return { tone: 'warning' as const, text: `只${done}：余额不够，你要求扣除的是 ${Math.abs(requested).toLocaleString()}` };
+  }
+  return { tone: 'success' as const, text: `已保存并生效：${done}` };
+}

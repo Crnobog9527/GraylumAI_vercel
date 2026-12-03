@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { describeUserChange, isSameAsCurrent, userChangeSubject } from './userChange';
+import { creditAdjustmentResult, describeUserChange, isSameAsCurrent, userChangeSubject } from './userChange';
 import type { AdminUser } from './usersShared';
 
 const user: AdminUser = {
@@ -36,5 +36,22 @@ describe('confirmation wording for a change to one account', () => {
     expect(isSameAsCurrent({ kind: 'status', user, to: 'active' })).toBe(true);
     expect(isSameAsCurrent({ kind: 'membership', user, to: 'pro' })).toBe(false);
     expect(isSameAsCurrent({ kind: 'role', user, to: 'user' })).toBe(true);
+  });
+});
+
+describe('what a credit adjustment reports', () => {
+  it('states the amount the server applied, not the amount asked for', () => {
+    expect(creditAdjustmentResult(200, { adjustment: 200, newCredits: 320 }))
+      .toEqual({ tone: 'success', text: '已保存并生效：增加 200 积分，余额 320' });
+    expect(creditAdjustmentResult(-100, { adjustment: -100, newCredits: 20 }))
+      .toEqual({ tone: 'success', text: '已保存并生效：扣除 100 积分，余额 20' });
+    // The balance was 20: only 20 could be taken.
+    expect(creditAdjustmentResult(-100, { adjustment: -20, newCredits: 0 }))
+      .toEqual({ tone: 'warning', text: '只扣除 20 积分，余额 0：余额不够，你要求扣除的是 100' });
+    // Nothing to take: this is not reported as a deduction.
+    const nothing = creditAdjustmentResult(-100, { adjustment: 0, newCredits: 0 });
+    expect(nothing.tone).toBe('warning');
+    expect(nothing.text).toContain('没有变动');
+    expect(nothing.text).not.toContain('已保存');
   });
 });
