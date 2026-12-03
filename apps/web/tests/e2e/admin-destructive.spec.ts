@@ -35,6 +35,10 @@ async function selectAdminUserRole(
   );
   await roleTrigger.click();
   await page.getByRole('option', { name: targetRoleLabel }).click();
+  // The change is sent only after it is confirmed with a reason.
+  const confirm = page.getByTestId('admin-confirm-dialog');
+  await confirm.getByLabel(/原因/).fill('E2E role rollback check');
+  await confirm.getByRole('button', { name: /^确认/ }).click();
   const updateResponse = await updateResponsePromise;
   expect(updateResponse.status()).toBe(200);
   await expect

@@ -19,11 +19,6 @@
       "count": 2
     }
   },
-  "src/routers/admin.userAccess.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "src/routers/chat.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2

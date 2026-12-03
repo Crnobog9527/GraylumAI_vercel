@@ -98,7 +98,8 @@ export default function TicketsPanel({
     <TicketListView
       tickets={tickets}
       isLoading={isLoading}
-      errorMessage={error?.message ?? null}
+      // A fixed sentence: the server's own error text is never shown (ENGINEERING.md section 4).
+      errorMessage={error ? '工单没有加载出来，请稍后再试。' : null}
       onRetry={() => {
         void refetch();
       }}

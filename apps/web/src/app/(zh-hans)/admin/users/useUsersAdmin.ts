@@ -6,6 +6,7 @@ import { trpc } from '@/trpc/client';
 import { toast } from '@/components/ui/sonner';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import type { AdminUser, UserStatus, MembershipLevel, UserRole } from './usersShared';
+import { creditAdjustmentResult, describeUserChange, isSameAsCurrent, type PendingUserChange } from './userChange';
 
 type User = AdminUser; // the name the moved code uses
 
@@ -25,6 +26,11 @@ export function useUsersAdmin() {
   const [creditDialogOpen, setCreditDialogOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [creditAdjustment, setCreditAdjustment] = useState({ amount: 0, reason: '' });
+  const [creditError, setCreditError] = useState<string | null>(null);
+
+  // A status, membership or role change waits here until the Owner confirms it with a reason.
+  const [pendingChange, setPendingChange] = useState<PendingUserChange | null>(null);
+  const [changeError, setChangeError] = useState<string | null>(null);
 
   // Detail sheet state
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
@@ -40,10 +46,9 @@ export function useUsersAdmin() {
     role: roleFilter === 'all' ? undefined : roleFilter,
   });
 
-  const { data: userDetails, isLoading: isLoadingDetails } = trpc.admin.getUserDetails.useQuery(
-    { userId: detailUserId! },
-    { enabled: !!detailUserId && detailSheetOpen }
-  );
+  const { data: userDetails, isLoading: isLoadingDetails, error: detailsError, refetch: refetchDetails } =
+    trpc.admin.getUserDetails.useQuery({ userId: detailUserId! }, { enabled: !!detailUserId && detailSheetOpen });
+  const retryDetails = () => { void refetchDetails(); };
 
   const users = data?.users ?? [];
   const total = data?.total ?? 0;
@@ -60,46 +65,58 @@ export function useUsersAdmin() {
   };
 
   const updateCredits = trpc.admin.adjustUserCredits.useMutation({
-    onSuccess: async (result) => {
+    onSuccess: async (result, input) => {
       await onUserChanged(result);
+      const outcome = creditAdjustmentResult(input.amount, result);
+      toast[outcome.tone](outcome.text);
       setCreditDialogOpen(false);
       setCreditAdjustment({ amount: 0, reason: '' });
       setSelectedUser(null);
-    }
-  });
-
-  const updateStatus = trpc.admin.updateUserStatus.useMutation({ onSuccess: onUserChanged });
-
-  const updateMembership = trpc.admin.updateUserMembership.useMutation({
-    onSuccess: onUserChanged,
-    onError: (error) => {
-      toast.error(getSafeErrorMessage(error, '会员等级更新失败，请稍后重试'));
     },
+    onError: (error) => setCreditError(getSafeErrorMessage(error, '积分没有调整成功，请稍后再试')),
   });
 
-  const updateRole = trpc.admin.updateUserRole.useMutation({ onSuccess: onUserChanged });
+  // One success and one failure path for the three confirmed changes: the dialog closes only when the change is saved.
+  const confirmed = {
+    onSuccess: async (result: { auditRecorded?: boolean }) => {
+      const change = pendingChange;
+      await onUserChanged(result);
+      if (change) toast.success(describeUserChange(change).done);
+      setPendingChange(null);
+    },
+    onError: (error: unknown) => setChangeError(getSafeErrorMessage(error, '没有保存成功，请稍后再试')),
+  };
+  const updateStatus = trpc.admin.updateUserStatus.useMutation(confirmed);
+  const updateMembership = trpc.admin.updateUserMembership.useMutation(confirmed);
+  const updateRole = trpc.admin.updateUserRole.useMutation(confirmed);
+  const changePending = updateStatus.isPending || updateMembership.isPending || updateRole.isPending;
 
   // Handlers
   const handleAdjustCredits = async () => {
-    if (!selectedUser || creditAdjustment.amount === 0) return;
-    updateCredits.mutate({
-      userId: selectedUser.id,
-      amount: creditAdjustment.amount,
-      reason: creditAdjustment.reason || '管理员调整',
-    });
+    const reason = creditAdjustment.reason.trim();
+    if (!selectedUser || creditAdjustment.amount === 0 || !reason) return;
+    setCreditError(null);
+    updateCredits.mutate({ userId: selectedUser.id, amount: creditAdjustment.amount, reason });
   };
 
-  const handleStatusChange = (userId: string, newStatus: UserStatus) => {
-    updateStatus.mutate({ userId, status: newStatus });
+  const requestChange = (change: PendingUserChange) => {
+    if (isSameAsCurrent(change)) return;
+    setChangeError(null);
+    setPendingChange(change);
   };
+  const handleStatusChange = (user: User, to: UserStatus) => requestChange({ kind: 'status', user, to });
+  const handleMembershipChange = (user: User, to: MembershipLevel) => requestChange({ kind: 'membership', user, to });
+  const handleRoleChange = (user: User, to: UserRole) => requestChange({ kind: 'role', user, to });
 
-  const handleMembershipChange = (userId: string, newLevel: MembershipLevel) => {
-    updateMembership.mutate({ userId, membershipLevel: newLevel });
+  const confirmPendingChange = (reason: string) => {
+    if (!pendingChange || changePending) return;
+    setChangeError(null);
+    const userId = pendingChange.user.id;
+    if (pendingChange.kind === 'status') updateStatus.mutate({ userId, status: pendingChange.to, reason });
+    else if (pendingChange.kind === 'membership') updateMembership.mutate({ userId, membershipLevel: pendingChange.to, reason });
+    else updateRole.mutate({ userId, role: pendingChange.to, reason });
   };
-
-  const handleRoleChange = (userId: string, newRole: UserRole) => {
-    updateRole.mutate({ userId, role: newRole });
-  };
+  const cancelPendingChange = () => { setPendingChange(null); setChangeError(null); };
 
   const openUserDetail = (userId: string) => {
     setDetailUserId(userId);
@@ -120,8 +137,9 @@ export function useUsersAdmin() {
     searchQuery, setSearchQuery, statusFilter, setStatusFilter, membershipFilter, setMembershipFilter, roleFilter, setRoleFilter,
     currentPage, setCurrentPage, pageSize, setPageSize,
     creditDialogOpen, setCreditDialogOpen, selectedUser, setSelectedUser, creditAdjustment, setCreditAdjustment,
+    creditError, setCreditError, pendingChange, changeError, changePending, confirmPendingChange, cancelPendingChange,
     detailSheetOpen, setDetailSheetOpen,
-    isLoading, error, refetch, userDetails, isLoadingDetails, users, total, totalPages,
+    isLoading, error, refetch, userDetails, isLoadingDetails, detailsError: detailsError ?? null, retryDetails, users, total, totalPages,
     // the dialog only reads whether the adjustment is in flight (the full tRPC mutation type cannot be exported by name)
     updateCredits: { isPending: updateCredits.isPending },
     handleAdjustCredits, handleStatusChange, handleMembershipChange, handleRoleChange, openUserDetail,

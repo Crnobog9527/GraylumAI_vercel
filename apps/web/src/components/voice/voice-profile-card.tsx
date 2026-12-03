@@ -3,24 +3,36 @@
 import { useState } from 'react';
 import { DisplayHeading } from '@/components/chat-display/display-heading';
 import { fromForm, LIST_FIELDS, TEXT_FIELDS, toForm, type VoiceForm, type VoiceLabelType, type VoiceProfile, type VoiceVersion } from '@/lib/voice/format';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { VoiceLabels, VoiceStatsList } from './voice-writing-data';
 import styles from './my-voice.module.css';
 
 type Props = { version: VoiceVersion; title: string; busy: boolean;
   /** Draft: "确认使用"; confirmed: "保存修改" (a new confirmed version). Absent: read-only. */
-  onConfirm?: (profile: VoiceProfile) => void; onDelete?: () => void;
+  onConfirm?: (profile: VoiceProfile) => void;
+  /** The draft's "不用这一版". */
+  onDelete?: () => void;
+  /** The read view's "删除", asked once more in a dialog first. Resolves null when deleted, else the sentence to show there. */
+  onRemove?: () => Promise<string | null>;
   /** VOICE-2 PR-4: correct one read document's type or topics; resolves true when saved. */
   onSetLabel?: (documentId: string, type: VoiceLabelType, topics: string[]) => Promise<boolean> };
 
 /** One profile version: read view, or the form the user edits before confirming (5.3 step 3). */
-export function VoiceProfileCard({ version, title, busy, onConfirm, onDelete, onSetLabel }: Props) {
+export function VoiceProfileCard({ version, title, busy, onConfirm, onDelete, onRemove, onSetLabel }: Props) {
   const draft = version.status === 'draft';
   const [editing, setEditing] = useState(draft);
   const [form, setForm] = useState<VoiceForm | null>(version.profile ? toForm(version.profile) : null);
   const [error, setError] = useState('');
+  const [removal, setRemoval] = useState<{ pending: boolean; error: string | null } | null>(null);
   if (!version.profile || !form) return null;
   const profile = version.profile;
   const set = (key: keyof VoiceForm, value: string) => setForm(current => current && { ...current, [key]: value });
+  async function remove() {
+    if (!onRemove) return;
+    setRemoval({ pending: true, error: null });
+    const failure = await onRemove();
+    setRemoval(failure ? { pending: false, error: failure } : null);
+  }
   function submit() {
     const next = form && fromForm(form);
     if (!next) { setError('至少保留两段你自己写的原文。'); return; }
@@ -64,10 +76,16 @@ export function VoiceProfileCard({ version, title, busy, onConfirm, onDelete, on
       <div className={styles.samples}>{profile.samples.map((sample, index) => <blockquote key={index}>{sample}</blockquote>)}</div>
       {version.stats && <VoiceStatsList stats={version.stats} />}
       <VoiceLabels version={version} busy={busy} {...(onSetLabel ? { onSetLabel } : {})} />
-      {(onConfirm || onDelete) && <div className={styles.actions}>
+      {(onConfirm || onRemove) && <div className={styles.actions}>
         {onConfirm && <button type="button" disabled={busy} onClick={() => setEditing(true)}>修改</button>}
-        {onDelete && <button type="button" className={styles.danger} disabled={busy} onClick={onDelete}>删除</button>}
+        {onRemove && <button type="button" className={styles.danger} disabled={busy}
+          onClick={() => setRemoval({ pending: false, error: null })}>删除</button>}
       </div>}
+      <ConfirmDialog open={removal !== null} title={`删除${title}？`} confirmLabel="删除"
+        description={'删除后，写稿不再按这份文风来，画像也不能恢复；你上传的文章还在，'
+          + '想再用需要重新学习一次（按实际用量扣积分）。'}
+        pending={removal?.pending ?? false} error={removal?.error ?? null}
+        onConfirm={() => void remove()} onCancel={() => setRemoval(null)} />
     </>}
   </section>;
 }

@@ -72,7 +72,7 @@ export function UsersTable({ admin }: { admin: UsersAdmin }) {
                   <TableCell>
                     <Select
                       value={user.status || 'active'}
-                      onValueChange={(v) => handleStatusChange(user.id, v as UserStatus)}
+                      onValueChange={(v) => handleStatusChange(user, v as UserStatus)}
                     >
                       <SelectTrigger data-testid={`admin-user-status-${user.id}`} className="w-[110px] h-8">
                         <Badge className={`${statusCfg.color} flex items-center gap-1`}>
@@ -105,7 +105,7 @@ export function UsersTable({ admin }: { admin: UsersAdmin }) {
                   <TableCell>
                     <Select
                       value={user.membership_level || 'free'}
-                      onValueChange={(v) => handleMembershipChange(user.id, v as MembershipLevel)}
+                      onValueChange={(v) => handleMembershipChange(user, v as MembershipLevel)}
                     >
                       <SelectTrigger data-testid={`admin-user-membership-${user.id}`} className="w-[140px] h-8">
                         <Badge className={`${membershipCfg.color} flex items-center gap-1`}>
@@ -138,7 +138,7 @@ export function UsersTable({ admin }: { admin: UsersAdmin }) {
                   <TableCell>
                     <Select
                       value={user.role}
-                      onValueChange={(v) => handleRoleChange(user.id, v as UserRole)}
+                      onValueChange={(v) => handleRoleChange(user, v as UserRole)}
                     >
                       <SelectTrigger data-testid={`admin-user-role-${user.id}`} className="w-[100px] h-8">
                         <RoleBadge role={user.role} />

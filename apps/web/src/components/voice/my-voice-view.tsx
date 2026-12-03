@@ -10,6 +10,8 @@ import styles from './my-voice.module.css';
 export type MyVoiceViewProps = { state: VoiceState; preferred: string[]; busy: boolean; generating: boolean;
   onTogglePreferred: (documentId: string) => void; onGenerate: () => void; onToggleEnabled: (enabled: boolean) => void;
   onConfirm: (versionId: string, profile: VoiceProfile) => void; onDelete: (versionId: string) => void;
+  /** Deleting the confirmed profile, after its dialog: resolves null when deleted, else the sentence the dialog shows. */
+  onRemove: (versionId: string) => Promise<string | null>;
   onOpenDocuments: () => void;
   /** VOICE-2 PR-4: correct one document's type or topics on a version; resolves true when saved. */
   onSetLabel?: (versionId: string, documentId: string, type: VoiceLabelType, topics: string[]) => Promise<boolean>;
@@ -55,7 +57,7 @@ export function MyVoiceView(props: MyVoiceViewProps) {
       <div className={styles.actions}><button type="button" disabled={busy} onClick={() => props.onDelete(latest.id)}>知道了</button></div>
     </section>}
     {state.confirmed && <VoiceProfileCard key={state.confirmed.id + ':' + state.confirmed.version} version={state.confirmed}
-      title="当前使用的文风画像" busy={busy} onDelete={() => props.onDelete(state.confirmed!.id)}
+      title="当前使用的文风画像" busy={busy} onRemove={() => props.onRemove(state.confirmed!.id)}
       {...(props.onSetLabel ? { onSetLabel: (doc, type, topics) => props.onSetLabel!(state.confirmed!.id, doc, type, topics) } : {})}
       onConfirm={editLocked ? undefined : profile => props.onConfirm(state.confirmed!.id, profile)} />}
     {state.confirmed && editLocked && <p className={styles.hint}>
