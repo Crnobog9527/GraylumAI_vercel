@@ -291,5 +291,14 @@ it('does not offer an archive when the bindings of every module could not be rea
     const panel = page.getByTestId('admin-module-skill-dialog');
     await browserExpect(panel.getByRole('alert')).toContainText('暂时不能归档');
     await browserExpect(panel.getByTestId('admin-module-skill-archive')).toBeDisabled();
+    // 刷新 reads the Skills and the bindings again, not only the module list: once they come back whole, archiving is offered
+    await page.keyboard.press('Escape');
+    await page.evaluate('window.partialBindings = false');
+    const before = await page.evaluate('window.skillReads') as number;
+    await page.getByRole('button', { name: '刷新' }).click();
+    await browserExpect.poll(() => page.evaluate('window.skillReads')).toBe(before + 2);
+    await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
+    await browserExpect(panel.getByRole('alert')).toHaveCount(0);
+    await browserExpect(panel.getByTestId('admin-module-skill-archive')).toBeEnabled();
   } finally { await page.close(); }
 }, 30000);
