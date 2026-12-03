@@ -49,13 +49,16 @@ beforeAll(async () => {
     export const trpc = {
       useUtils: () => ({
         admin: { getPromptsDashboard: { cancel: async () => {}, setData: () => {}, invalidate: async () => {} } },
+        // skills.list answers in pages, as the server does (the second page holds the last Skill)
         skills: { readModule: { fetch: async ({ id }) => id !== '${WRITTEN}' ? null : { skillId: 's2', expectedVersion: 3,
           directoryName: ${JSON.stringify(writtenPackage.directoryName)}, files: ${JSON.stringify(writtenPackage.files)},
-          workflow: { kind: 'document', steps: ${JSON.stringify(writtenPackage.steps)} } } } },
+          workflow: { kind: 'document', steps: ${JSON.stringify(writtenPackage.steps)} } } },
+          list: { invalidate: async () => {}, fetch: async ({ offset }) => {
+            window.skillReads = (window.skillReads ?? 0) + 1;
+            return { skills: offset === 0 ? skills.slice(0, 2) : skills.slice(2), total: skills.length }; } } },
       }),
       settings: { getSummaryModels: { useQuery: () => ({ data: [{ id: 'model-a', name: '模型 A', available: true }] }) } },
-      skills: { saveModule: mutation('saveSkill'), archive: mutation('archiveSkill'), bindModule: mutation('bindModule'),
-        list: { useQuery: () => ({ data: { skills, total: skills.length }, refetch: async () => { window.skillRefetches = (window.skillRefetches ?? 0) + 1; } }) } },
+      skills: { saveModule: mutation('saveSkill'), archive: mutation('archiveSkill'), bindModule: mutation('bindModule') },
       admin: {
         getPromptsDashboard: { useQuery: input => { window.queries.push(input);
           return { data: dashboard, isLoading: false, error: null, refetch: async () => ({}) }; } },
@@ -200,6 +203,8 @@ it('the editor dialog: one prompt is published as a Skill, later saves are new v
     await browserExpect(dialog).toHaveCount(0);
     const [[name, sent]] = await calls(page) as [[string, Sent]];
     expect(name).toBe('saveSkill');
+    // the Skills are read again after a publication (two pages on opening, two after), so the new version shows without a reload
+    expect(await page.evaluate('window.skillReads')).toBe(4);
     expect(sent).toMatchObject({ expectedUpdatedAt: null, expectedVersion: 0, kind: 'document', socialMediaRelated: false,
       resourcePlanReviewed: true, steps: [{ title: '短视频脚本', resources: ['SKILL.md'] }],
       module: { title: '短视频脚本', description: '卡片说明', model_id: 'model-a', features: '["快","准"]', active: true } });
@@ -245,11 +250,22 @@ it('the Skill behind a module: version and status in the list, archive and rebin
   const { page, errors } = await open(true);
   try {
     // a module without a Skill says so; Skill modules show the published version and status, never the internal key
-    await browserExpect(page.getByTestId('admin-prompt-skill-m1')).toHaveText('还没有 Skill');
+    await browserExpect(page.getByTestId('admin-prompt-skill-m1')).toHaveText(/^还没有 Skill/);
     await browserExpect(page.getByTestId('admin-prompt-skill-m3')).toHaveText(/Skill · 第 18 版.*已发布/);
 
-    await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
     const panel = page.getByTestId('admin-module-skill-dialog');
+    // a module without a Skill opens the same panel: an existing published Skill can be bound to it, nothing can be archived
+    await page.getByRole('button', { name: '管理 营销文案 的 Skill' }).click();
+    await browserExpect(panel).toContainText('这个模块现在没有 Skill');
+    await browserExpect(panel.getByTestId('admin-module-skill-archive')).toBeDisabled();
+    await browserExpect(panel.getByRole('button', { name: '解除绑定' })).toBeDisabled();
+    await panel.getByTestId('admin-module-skill-target').click();
+    await browserExpect(page.getByRole('option')).toHaveCount(2); // both published Skills, read across both pages; never the archived one
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await browserExpect(panel).toHaveCount(0);
+
+    await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
     await browserExpect(panel).toContainText('共 2 个模块在用这个 Skill：定位、定位旧入口');
     // a module on the shelf cannot be rebound: the page says what to do first
     await browserExpect(panel).toContainText('先在列表里把它下架');
@@ -271,7 +287,7 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     await confirm.getByRole('button', { name: '确认归档' }).click();
     await browserExpect(confirm).toHaveCount(0);
     expect(await calls(page)).toEqual([['archiveSkill', { id: 's1' }], ['archiveSkill', { id: 's1' }]]);
-    expect(await page.evaluate('window.skillRefetches')).toBe(1);
+    expect(await page.evaluate('window.skillReads')).toBe(4); // two pages when the page opened, two again after the archive
     await page.keyboard.press('Escape');
     await browserExpect(panel).toHaveCount(0);
 
