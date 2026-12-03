@@ -76,7 +76,6 @@ const APP_TEMPLATES = [
   '/admin/publish-monitor/cleanup',
   '/admin/secrets',
   '/admin/settings',
-  '/admin/skills',
   '/admin/tickets',
   '/admin/transactions',
   '/admin/users',

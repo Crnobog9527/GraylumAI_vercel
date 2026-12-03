@@ -10,10 +10,13 @@ import { PromptsTable } from './PromptsTable';
 import { PromptConfirmDialog } from './PromptConfirmDialog';
 import { PromptEditorDialog } from './PromptEditorDialog';
 import { PromptBatchEditDialog } from './PromptBatchEditDialog';
+import { ModuleSkillDialog } from './ModuleSkillDialog';
 
 export default function AdminPromptsPage() {
   const admin = usePromptsAdmin();
-  const { dashboard, isLoading, error, refetch, openCreateDialog } = admin;
+  const {
+    dashboard, isLoading, error, refetch, openCreateDialog, skills, skillBindings, skillPanelModule, setSkillPanelModule, refreshSkills,
+  } = admin;
 
   if (isLoading) {
     return <AdminLoadingState />;
@@ -38,7 +41,8 @@ export default function AdminPromptsPage() {
         <div className="flex gap-2">
           <Button
             variant="outline"
-            onClick={() => refetch()}
+            // 刷新：模块列表、全部 Skill 和绑定关系一起重读（面板读不全时提示的"点刷新"指的就是这个按钮）
+            onClick={() => void refreshSkills()}
             className="border-[var(--border-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
           >
             <RefreshCw className="h-4 w-4 mr-2" />
@@ -63,6 +67,10 @@ export default function AdminPromptsPage() {
       <PromptEditorDialog admin={admin} />
 
       <PromptBatchEditDialog admin={admin} />
+
+      <ModuleSkillDialog key={skillPanelModule?.id ?? 'none'} module={skillPanelModule} skills={skills}
+        bindings={skillBindings.modules} bindingsComplete={skillBindings.complete}
+        onClose={() => setSkillPanelModule(null)} onChanged={refreshSkills} />
     </div>
   );
 }
