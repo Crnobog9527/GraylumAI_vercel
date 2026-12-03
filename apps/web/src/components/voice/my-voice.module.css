@@ -34,12 +34,13 @@
 .docs label:has(input:checked) { border-color: #242424; }
 .docs label:has(input:checked) em { color: #242424; }
 .actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.actions button { min-height: 36px; padding: 6px 14px; border: 1px solid #e5e5e5; border-radius: 8px; background: #fff; color: #333;
+.actions button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--gl-border-control, #e5e5e5); border-radius: 8px; background: #fff; color: #333;
   font-size: 12px; cursor: pointer; }
 .actions button:disabled { color: #bbb; cursor: not-allowed; }
-.actions .primary { border-color: #242424; background: #242424; color: #fff; }
+.actions .primary { border-color: var(--gl-action, #262626); background: var(--gl-action, #262626); color: var(--gl-action-text, #fff); }
+.actions .primary:hover:not(:disabled) { border-color: var(--gl-action-hover, #3b3b3b); background: var(--gl-action-hover, #3b3b3b); }
 .actions .primary:disabled { border-color: #cfcfcf; background: #cfcfcf; color: #fff; }
-.actions .danger { color: #8a3d2e; }
+.actions .danger { color: var(--gl-error, #a23b3b); }
 /* VOICE-2 PR-4: writing stats and each document's type and topics. */
 .writingData, .labels { margin-top: 16px; padding-top: 14px; border-top: 1px solid #f0f0f0; }
 .writingData h3, .labels h3 { font-size: 13px; font-weight: 550; }
