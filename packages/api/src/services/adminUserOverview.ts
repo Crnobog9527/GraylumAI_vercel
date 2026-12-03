@@ -16,7 +16,8 @@ const TICKET_COLUMNS = 'id, title, category, status, created_at';
 
 type SubscriptionRow = {
   id: string; membership_plan_id: string | null; billing_cycle: string | null; status: string | null;
-  cancel_at_period_end: boolean | null; current_period_end: string | null; payment_channel: string | null;
+  // TEXT in the database ('true' / 'false', migration 0012), not a boolean.
+  cancel_at_period_end: string | boolean | null; current_period_end: string | null; payment_channel: string | null;
 };
 type OrderRow = {
   id: string; item_type: string | null; billing_cycle: string | null; amount_total: number | null; currency: string | null;
@@ -54,7 +55,7 @@ export async function readAdminUserOverview(db: Db, userId: string) {
       level: plan?.level ?? null,
       billingCycle: latest.billing_cycle,
       status: latest.status,
-      cancelAtPeriodEnd: latest.cancel_at_period_end === true,
+      cancelAtPeriodEnd: latest.cancel_at_period_end === 'true' || latest.cancel_at_period_end === true,
       currentPeriodEnd: latest.current_period_end,
       paymentChannel: latest.payment_channel,
     } : null,
