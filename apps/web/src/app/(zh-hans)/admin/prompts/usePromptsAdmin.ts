@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { emptySkillForm, skillPublicationFields, type SkillForm } from './module-skill-editor';
 import { trpc } from '@/trpc/client';
 import { allSkills } from '@/components/admin/fusionReviewSettingsView';
-import type { ModuleSkill } from './moduleSkillView';
+import type { ModuleBinding, ModuleSkill } from './moduleSkillView';
 import { toast } from 'sonner';
 import {
   BATCH_NO_CHANGE, createEmptyForm, parseJsonArray, stringToArray,
@@ -60,11 +60,18 @@ export function usePromptsAdmin() {
   // The Skill behind each module (key, published version, status) and the module whose Skill is being managed.
   // Every Skill, not only the first page of 50, so a module's Skill is found whatever its place in that list.
   const [skills, setSkills] = useState<ModuleSkill[]>([]);
+  // Which module uses which Skill, for every module: the table below shows one category and at most 50 of them.
+  const [skillBindings, setSkillBindings] = useState<{ modules: ModuleBinding[]; complete: boolean }>({ modules: [], complete: false });
   const loadSkills = async () => {
     try {
-      await utils.skills.list.invalidate();
-      setSkills(await allSkills<ModuleSkill>(offset => utils.skills.list.fetch({ offset })));
-    } catch { /* the table then says the version was not read; the next refresh tries again */ }
+      await Promise.all([utils.skills.list.invalidate(), utils.skills.moduleBindings.invalidate()]);
+      const [all, bindings] = await Promise.all([allSkills<ModuleSkill>(offset => utils.skills.list.fetch({ offset })),
+        utils.skills.moduleBindings.fetch()]);
+      setSkills(all); setSkillBindings(bindings);
+    } catch {
+      // The table then says the version was not read and the panel does not offer an archive; the next refresh tries again.
+      setSkillBindings(current => ({ ...current, complete: false }));
+    }
   };
   const loadSkillsRef = useRef(loadSkills);
   loadSkillsRef.current = loadSkills;
@@ -410,6 +417,7 @@ export function usePromptsAdmin() {
     handleBatchEditSubmit, handleBatchDisable,
     modules, hasSelectedModules, allModulesSelected, stats, modelsData,
     skills, skillPanelModule: modules.find(module => module.id === skillPanelModuleId) ?? null, setSkillPanelModule, refreshSkills,
+    skillBindings,
   };
 }
 

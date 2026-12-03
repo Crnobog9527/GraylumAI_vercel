@@ -4,7 +4,7 @@ import { skillsRouter } from './skills';
 const ID = '00000000-0000-4000-8000-000000000011';
 const MODULE = '00000000-0000-4000-8000-000000000001';
 const calls: [string, Record<string, unknown> | undefined][] = [
-  ['list', undefined], ['archive', { id: ID }], ['bindModule', { id: MODULE, skillId: ID }],
+  ['list', undefined], ['archive', { id: ID }], ['bindModule', { id: MODULE, skillId: ID }], ['moduleBindings', undefined],
 ];
 function setup(role = 'admin', results: unknown[] = [{ id: ID }], privileges = true) {
   const operations: unknown[][] = [];
@@ -18,7 +18,7 @@ function setup(role = 'admin', results: unknown[] = [{ id: ID }], privileges = t
       insert: (payload: unknown) => { operations.push([table, 'insert', payload]); return q; },
       update: (payload: unknown) => { operations.push([table, 'update', payload]); return q; },
       eq: (...args: unknown[]) => { operations.push([table, 'eq', ...args]); return q; },
-      order: () => q, range: () => q,
+      order: () => q, range: () => q, limit: () => q,
       single: async () => resolve(),
       then: (onResolve: (result: unknown) => unknown) => Promise.resolve(resolve()).then(onResolve),
     };
@@ -82,6 +82,16 @@ describe('skillsRouter contract writes', () => {
     const unbinding = setup('admin', [{ id: MODULE }]);
     await unbinding.caller.bindModule({ id: MODULE, skillId: null });
     expect(unbinding.operations).toContainEqual(['modules', 'update', { skill_id: null }]);
+  });
+  it('lists every module binding for the archive impact, and says when the list is not whole', async () => {
+    const rows = [{ id: MODULE, title: '定位', skill_id: ID, active: true }];
+    const whole = setup('admin', [rows]);
+    await expect(whole.caller.moduleBindings()).resolves.toEqual({ modules: rows, complete: true });
+    expect(whole.operations).toContainEqual(['modules', 'select', 'id, title, skill_id, active', { count: 'exact' }]);
+    // no category or page filter: the read is not narrowed to what a table happens to show
+    expect(whole.operations.some(operation => operation[0] === 'modules' && operation[1] === 'eq')).toBe(false);
+    const partial = setup('admin', [{ data: rows, error: null, count: 800 }]);
+    await expect(partial.caller.moduleBindings()).resolves.toMatchObject({ complete: false });
   });
   // The text-Skill procedures (create, editDraft, publish, get, listModules, createModule, setModuleActive) were removed
   // with the page that called them: no runtime path executes a text Skill any more.

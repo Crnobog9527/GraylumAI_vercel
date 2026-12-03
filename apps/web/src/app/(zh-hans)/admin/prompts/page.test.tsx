@@ -45,7 +45,11 @@ beforeAll(async () => {
         // skills.list answers in pages, as the server does (the second page holds the last Skill)
         skills: { readModule: { fetch: async () => null }, list: { invalidate: async () => {}, fetch: async ({ offset }) => {
           window.skillReads = (window.skillReads ?? 0) + 1;
-          return { skills: offset === 0 ? skills.slice(0, 2) : skills.slice(2), total: skills.length }; } } },
+          return { skills: offset === 0 ? skills.slice(0, 2) : skills.slice(2), total: skills.length }; } },
+          // every module's binding, including one in another category that the table does not show
+          moduleBindings: { invalidate: async () => {}, fetch: async () => ({ complete: !window.partialBindings, modules: [
+            ...modules.map(m => ({ id: m.id, title: m.title, skill_id: m.skill_id, active: m.active })),
+            { id: 'elsewhere', title: '别的分类里的模块', skill_id: 's1', active: true }] }) } },
       }),
       settings: { getSummaryModels: { useQuery: () => ({ data: undefined }) } },
       skills: { saveModule: mutation('saveSkill'), archive: mutation('archiveSkill'), bindModule: mutation('bindModule') },
@@ -233,7 +237,8 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     await browserExpect(panel).toHaveCount(0);
 
     await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
-    await browserExpect(panel).toContainText('共 2 个模块在用这个 Skill：定位、定位旧入口');
+    // the module in another category counts too: an archive stops it as well
+    await browserExpect(panel).toContainText('共 3 个模块在用这个 Skill：定位、定位旧入口、别的分类里的模块');
     // a module on the shelf cannot be rebound: the page says what to do first
     await browserExpect(panel).toContainText('先在列表里把它下架');
     await browserExpect(panel.getByRole('button', { name: '解除绑定' })).toHaveCount(0);
@@ -242,7 +247,7 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     await panel.getByTestId('admin-module-skill-archive').click();
     const confirm = page.getByTestId('admin-confirm-dialog');
     await browserExpect(confirm).toContainText('归档这个 Skill？');
-    await browserExpect(confirm).toContainText('「定位」、「定位旧入口」');
+    await browserExpect(confirm).toContainText('「定位」、「定位旧入口」、「别的分类里的模块」');
     await browserExpect(confirm.getByLabel(/原因/)).toHaveCount(0); // nothing would store it, so it is not asked for
     await confirm.getByRole('button', { name: '取消' }).click();
     expect(await calls(page)).toEqual([]);
@@ -261,10 +266,10 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     // an off-the-shelf module can switch to another published Skill (never an archived one) or drop its binding
     await page.getByRole('button', { name: '管理 定位旧入口 的 Skill' }).click();
     await panel.getByTestId('admin-module-skill-target').click();
-    await browserExpect(page.getByRole('option')).toHaveText([/的 Skill · 第 4 版$/]);
+    await browserExpect(page.getByRole('option')).toHaveText([/^没有模块在用的 Skill（编号 s2.*发布） · 第 4 版$/]);
     await page.getByRole('option').first().click();
     await panel.getByRole('button', { name: '更换绑定' }).click();
-    await browserExpect(confirm.locator('dd')).toHaveText(/「定位」、「定位旧入口」的 Skill（第 18 版）.*的 Skill（第 4 版）/);
+    await browserExpect(confirm.locator('dd')).toHaveText(/「定位」、「定位旧入口」、「别的分类里的模块」的 Skill（第 18 版）.*没有模块在用的 Skill（编号 s2.*第 4 版）/);
     await confirm.getByRole('button', { name: '确认更换' }).click();
     await panel.getByRole('button', { name: '解除绑定' }).click();
     await browserExpect(confirm).toContainText('不能上架');
@@ -272,5 +277,19 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     expect((await calls(page)).slice(2)).toEqual([
       ['bindModule', { id: 'm4', skillId: 's2' }], ['bindModule', { id: 'm4', skillId: null }]]);
     expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('does not offer an archive when the bindings of every module could not be read in full', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate('window.withSkills = true; window.partialBindings = true');
+    await page.addScriptTag({ content: code });
+    await page.getByRole('button', { name: '管理 定位 的 Skill' }).click();
+    const panel = page.getByTestId('admin-module-skill-dialog');
+    await browserExpect(panel.getByRole('alert')).toContainText('暂时不能归档');
+    await browserExpect(panel.getByTestId('admin-module-skill-archive')).toBeDisabled();
   } finally { await page.close(); }
 }, 30000);

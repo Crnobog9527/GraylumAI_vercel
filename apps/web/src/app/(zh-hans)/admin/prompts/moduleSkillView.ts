@@ -3,7 +3,9 @@
 import type { AdminSkill } from '@repo/api';
 import type { FeatureModule } from './promptsShared';
 
-export type ModuleSkill = Pick<AdminSkill, 'id' | 'skill_key' | 'status' | 'published_version' | 'published_content_hash'>;
+export type ModuleSkill = Pick<AdminSkill, 'id' | 'skill_key' | 'status' | 'published_version' | 'published_content_hash' | 'published_at'>;
+/** One module and the Skill it is bound to, read for every module (not only the category and page the table shows). */
+export type ModuleBinding = { id: string; title: string; skill_id: string | null; active: boolean };
 
 const STATUS_LABELS: Record<ModuleSkill['status'], string> = { draft: '未发布', published: '已发布', archived: '已归档' };
 
@@ -23,14 +25,21 @@ export function moduleSkillSummary(module: Pick<FeatureModule, 'skill_id'>, skil
   };
 }
 
-/** How a Skill is called in sentences and choices: by the modules that use it, since its key means nothing to a person. */
-export function skillDisplayName(skillId: string, modules: ReadonlyArray<Pick<FeatureModule, 'skill_id' | 'title'>>) {
-  const titles = modules.filter(module => module.skill_id === skillId).map(module => `「${module.title}」`);
-  return titles.length ? `${titles.join('、')}的 Skill` : '没有模块在用的 Skill';
+/**
+ * How a Skill is called in sentences and choices: by the modules that use it, since its key means nothing to a person. A Skill
+ * no module uses is told apart by the start of its number and the day it was published, so two of them never read the same.
+ */
+export function skillDisplayName(skill: Pick<ModuleSkill, 'id' | 'published_at'>,
+  bindings: ReadonlyArray<Pick<ModuleBinding, 'skill_id' | 'title'>>) {
+  const titles = bindings.filter(module => module.skill_id === skill.id).map(module => `「${module.title}」`);
+  if (titles.length) return `${titles.join('、')}的 Skill`;
+  const day = skill.published_at ? new Date(skill.published_at) : null;
+  const published = day && !Number.isNaN(day.getTime()) ? `，${day.toLocaleDateString('zh-CN')} 发布` : '';
+  return `没有模块在用的 Skill（编号 ${skill.id.slice(0, 8)}${published}）`;
 }
 
 /** Every module that stops working when this Skill is archived. */
-export const modulesUsingSkill = <T extends Pick<FeatureModule, 'skill_id' | 'title'>>(skillId: string, modules: readonly T[]) =>
+export const modulesUsingSkill = <T extends Pick<ModuleBinding, 'skill_id' | 'title'>>(skillId: string, modules: readonly T[]) =>
   modules.filter(module => module.skill_id === skillId);
 
 /** Skills a module may be switched to: published ones other than its own. */

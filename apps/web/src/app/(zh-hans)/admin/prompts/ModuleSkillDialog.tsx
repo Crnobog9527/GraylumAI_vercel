@@ -11,7 +11,7 @@ import { toast } from '@/components/ui/sonner';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import { trpc } from '@/trpc/client';
 import {
-  bindableSkills, canRebind, modulesUsingSkill, moduleSkillSummary, skillDisplayName, type ModuleSkill,
+  bindableSkills, canRebind, modulesUsingSkill, moduleSkillSummary, skillDisplayName, type ModuleBinding, type ModuleSkill,
 } from './moduleSkillView';
 import type { FeatureModule } from './promptsShared';
 
@@ -28,9 +28,12 @@ const box = { background: 'var(--bg-tertiary)' };
  * removing the binding. These were the working parts of the retired text-Skill page; every change is confirmed first and
  * reports whether it was saved.
  */
-export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged }: {
+export function ModuleSkillDialog({ module, bindings, bindingsComplete, skills, onClose, onChanged }: {
   module: FeatureModule | null;
-  modules: readonly FeatureModule[];
+  /** Every module's binding, whatever category and page the table shows: an archive stops all of them. */
+  bindings: readonly ModuleBinding[];
+  /** False when the bindings could not be read in full: an archive is then not offered, since its reach is unknown. */
+  bindingsComplete: boolean;
   skills: readonly ModuleSkill[];
   onClose: () => void;
   onChanged: () => Promise<unknown>;
@@ -47,7 +50,7 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
   const byId = new Map(skills.map(skill => [skill.id, skill]));
   const skill = module.skill_id ? byId.get(module.skill_id) ?? null : null;
   const summary = moduleSkillSummary(module, byId);
-  const sharing = skill ? modulesUsingSkill(skill.id, modules) : [];
+  const sharing = skill ? modulesUsingSkill(skill.id, bindings) : [];
   const options = bindableSkills(module, skills);
   const rebindable = canRebind(module);
   const ask = (next: Pending) => { setFailure(null); setPending(next); };
@@ -56,17 +59,17 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
     if (!pending) return;
     setFailure(null);
     if (pending.kind === 'archive') {
-      archive.mutate({ id: pending.skill.id }, { onSuccess: done(`已保存并生效：${skillDisplayName(pending.skill.id, modules)}已归档`) });
+      archive.mutate({ id: pending.skill.id }, { onSuccess: done(`已保存并生效：${skillDisplayName(pending.skill, bindings)}已归档`) });
     } else {
       bind.mutate({ id: module.id, skillId: pending.to?.id ?? null }, { onSuccess: done(pending.to
-        ? `已保存：模块「${module.title}」改为使用${skillDisplayName(pending.to.id, modules)}` : `已保存：模块「${module.title}」已解除绑定`) });
+        ? `已保存：模块「${module.title}」改为使用${skillDisplayName(pending.to, bindings)}` : `已保存：模块「${module.title}」已解除绑定`) });
     }
   };
 
   const text = (): { title: string; changes: AdminConfirmChange[]; warning: string; confirmLabel: string } | null => {
     if (!pending) return null;
     if (pending.kind === 'archive') {
-      const titles = modulesUsingSkill(pending.skill.id, modules).map(item => `「${item.title}」`).join('、');
+      const titles = modulesUsingSkill(pending.skill.id, bindings).map(item => `「${item.title}」`).join('、');
       return {
         title: '归档这个 Skill？',
         changes: [{ label: 'Skill 状态', from: '已发布', to: '已归档' }],
@@ -76,8 +79,8 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
     }
     return {
       title: pending.to ? '更换绑定的 Skill？' : '解除绑定？',
-      changes: [{ label: '绑定的 Skill', from: skill ? `${skillDisplayName(skill.id, modules)}（第 ${skill.published_version} 版）` : '没有读到',
-        to: pending.to ? `${skillDisplayName(pending.to.id, modules)}（第 ${pending.to.published_version} 版）` : '不绑定' }],
+      changes: [{ label: '绑定的 Skill', from: skill ? `${skillDisplayName(skill, bindings)}（第 ${skill.published_version} 版）` : '没有读到',
+        to: pending.to ? `${skillDisplayName(pending.to, bindings)}（第 ${pending.to.published_version} 版）` : '不绑定' }],
       warning: pending.to
         ? '更换后，这个模块重新上架时按新的 Skill 运行。模块的名称、说明和模型不变。'
         : '解除后这个模块没有 Skill，不能上架，直到重新绑定或重新发布一个 Skill。',
@@ -114,7 +117,10 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
             <div className="space-y-2">
               <p className="font-medium" style={strong}>停用这个 Skill</p>
               <p className="text-xs" style={muted}>归档是紧急停用：用它的所有模块都不能再发起新请求。只想让一个模块不展示，用列表里的“下架”。</p>
-              <Button data-testid="admin-module-skill-archive" variant="outline" disabled={!skill || skill.status !== 'published'}
+              {!bindingsComplete && <p role="alert" className="text-xs text-amber-400">
+                没能读全"哪些模块在用哪个 Skill"，现在不能确定归档会影响哪些模块，所以暂时不能归档。请关掉面板点刷新后再试。</p>}
+              <Button data-testid="admin-module-skill-archive" variant="outline"
+                disabled={!skill || skill.status !== 'published' || !bindingsComplete}
                 onClick={() => skill && ask({ kind: 'archive', skill })}
                 className="border-rose-500/40 text-rose-400 hover:bg-rose-500/10">
                 {skill?.status === 'archived' ? '已归档' : '归档 Skill'}
@@ -134,7 +140,7 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
                     </SelectTrigger>
                     <SelectContent style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-primary)' }}>
                       {options.map(option => (
-                        <SelectItem key={option.id} value={option.id}>{skillDisplayName(option.id, modules)} · 第 {option.published_version} 版</SelectItem>
+                        <SelectItem key={option.id} value={option.id}>{skillDisplayName(option, bindings)} · 第 {option.published_version} 版</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
