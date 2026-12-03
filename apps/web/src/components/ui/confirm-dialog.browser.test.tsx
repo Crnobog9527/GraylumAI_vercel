@@ -150,6 +150,14 @@ async function confirmFlow(page: Page, server: Server, the: { trigger: string; t
   await dialog.getByRole('button', { name: '取消' }).click();
   await ui(dialog).toBeHidden();
   expect(server.writes).toEqual([]);
+  // The keyboard focus goes back to the button that asked, by 取消 and by Esc alike, so Tab continues from there.
+  await ui(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await ui(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await ui(dialog).toBeHidden();
+  await ui(trigger).toBeFocused();
+  expect(server.writes).toEqual([]);
 
   await trigger.click();
   server.failing.add(the.procedure);

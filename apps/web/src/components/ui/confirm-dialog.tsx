@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -30,8 +30,17 @@ export function ConfirmDialog({ open, title, description, confirmLabel, pending 
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  // The buttons that open this dialog live outside it and are not Radix triggers, so closing it would drop the keyboard
+  // focus on the page body. Remember what had the focus when the dialog opened and give it back when it closes.
+  const [wasOpen, setWasOpen] = useState(open);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpener(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }
   return <Dialog open={open} onOpenChange={(next) => { if (!next && !pending) onCancel(); }}>
-    <DialogContent tone="light" className="sm:max-w-md">
+    <DialogContent tone="light" className="sm:max-w-md"
+      onCloseAutoFocus={(event) => { if (opener?.isConnected) { event.preventDefault(); opener.focus(); } }}>
       <DialogHeader>
         <DialogTitle className="leading-snug" style={{ color: 'var(--text-primary)' }}>{title}</DialogTitle>
         <DialogDescription style={{ color: 'var(--text-secondary)' }}>{description}</DialogDescription>
