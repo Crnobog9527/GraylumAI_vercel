@@ -42,7 +42,7 @@ export default function WorkspaceSearch(){
   if(changeWorkUi.isPending)return;
   const key='opc-work-ui:'+item.workItemId,raw=sessionStorage.getItem(key);
   const frozen=raw?JSON.parse(raw) as {workItemId:string;requestId:string;expectedRevision:number;action:'restore'}:{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedRevision:item.uiRevision??1,action:'restore' as const};
-  if(raw&&frozen.action!=='restore'){setError('上次操作的结果待核实，请先回到工作列表恢复原操作。');return;}
+  if(raw&&frozen.action!=='restore'){setError('上一次对这项工作的操作还不确定有没有成功。请先回到工作列表把它处理完，再来恢复。');return;}
   sessionStorage.setItem(key,JSON.stringify(frozen));setRestoring(item.workItemId);setError('');
   try{await changeWorkUi.mutateAsync(frozen);sessionStorage.removeItem(key);await library.refetch();}
   catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError(opcRejectedCopy(code,'restore'));}else setError(opcUnconfirmedCopy('restore','恢复'));}

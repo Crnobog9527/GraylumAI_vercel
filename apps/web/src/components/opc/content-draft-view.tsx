@@ -45,7 +45,7 @@ export function ContentDraftView({
     <p className={styles.version}>{versionLine}</p>
     {saved&&<p role="status" className={styles.success}>{saved}</p>}
     {error&&<p role="alert" className={styles.error}>{error}</p>}
-    {rebaseVersion!=null&&<button className={styles.rebase} onClick={onRebase}>已比较历史，基于服务端 v{rebaseVersion} 保留我的编辑</button>}
+    {rebaseVersion!=null&&<button className={styles.rebase} onClick={onRebase}>我已看过最新版本，在 v{rebaseVersion} 基础上保留我的编辑</button>}
     <div className={styles.actions}>
      {pending&&<button onClick={onRecover} disabled={recoverDisabled}>恢复草稿同步</button>}
      <button ref={expandRef} onClick={onExpand}>展开编辑</button>
