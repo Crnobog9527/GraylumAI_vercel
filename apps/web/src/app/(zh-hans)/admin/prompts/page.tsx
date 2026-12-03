@@ -14,7 +14,9 @@ import { ModuleSkillDialog } from './ModuleSkillDialog';
 
 export default function AdminPromptsPage() {
   const admin = usePromptsAdmin();
-  const { dashboard, isLoading, error, refetch, openCreateDialog, modules, skills, skillPanelModule, setSkillPanelModule, refreshSkills } = admin;
+  const {
+    dashboard, isLoading, error, refetch, openCreateDialog, skills, skillBindings, skillPanelModule, setSkillPanelModule, refreshSkills,
+  } = admin;
 
   if (isLoading) {
     return <AdminLoadingState />;
@@ -65,7 +67,8 @@ export default function AdminPromptsPage() {
 
       <PromptBatchEditDialog admin={admin} />
 
-      <ModuleSkillDialog key={skillPanelModule?.id ?? 'none'} module={skillPanelModule} modules={modules} skills={skills}
+      <ModuleSkillDialog key={skillPanelModule?.id ?? 'none'} module={skillPanelModule} skills={skills}
+        bindings={skillBindings.modules} bindingsComplete={skillBindings.complete}
         onClose={() => setSkillPanelModule(null)} onChanged={refreshSkills} />
     </div>
   );

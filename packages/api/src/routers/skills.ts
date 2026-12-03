@@ -13,6 +13,7 @@ import { moduleSkillInput, saveModuleSkill, type ModuleSkillInput } from '../ser
 const skillColumns = 'id, skill_key, draft_content, status, published_version, published_content_hash, published_at';
 const moduleColumns = 'id, title, description, skill_id, active, category, platform';
 const idInput = z.object({ id: z.string().uuid() }).strict();
+export const MODULE_BINDINGS_LIMIT = 500;
 const pagination = z.object({ offset: z.number().int().min(0).default(0) }).strict().optional();
 
 export interface AdminSkill {
@@ -80,6 +81,18 @@ export const skillsRouter = router({
     }).eq('id', input.id).select(skillColumns).single();
     assertResult(error, data, '归档失败');
     return data as AdminSkill;
+  }),
+  /**
+   * Which module uses which Skill, for every module at once. The modules page shows one category and one page at a time, but
+   * archiving a Skill stops every module bound to it, so what it affects is read here and not from that page.
+   */
+  moduleBindings: adminProcedure.query(async ({ ctx }) => {
+    const { data, error, count } = await ctx.supabase.from('modules')
+      .select('id, title, skill_id, active', { count: 'exact' }).order('created_at', { ascending: false }).limit(MODULE_BINDINGS_LIMIT);
+    assertResult(error, data, '读取模块绑定失败');
+    const modules = data as Array<{ id: string; title: string; skill_id: string | null; active: boolean }>;
+    // `complete` is false when there are more modules than one read returns: the caller must not present the list as whole.
+    return { modules, complete: (count ?? modules.length) <= modules.length };
   }),
   bindModule: adminProcedure.input(idInput.extend({ skillId: z.string().uuid().nullable() }))
     .mutation(async ({ ctx, input }) => {
