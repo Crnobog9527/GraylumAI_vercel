@@ -2,6 +2,7 @@
 import { adminProcedure } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
+import { moduleDeleteBlockMessage } from '../services/moduleDeleteBlock';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
 
 const promptCategorySchema = z.enum(['writing', 'marketing', 'video', 'business', 'education', 'coding', 'analysis', 'creative', 'other']);
@@ -358,7 +359,8 @@ export const adminModuleProcedures = {
       const { data, error } = await ctx.supabase.from('modules')
         .delete().in('id', [...new Set(input.ids)]).select('id');
       if (error?.code === '23503') {
-        throw new TRPCError({ code: 'CONFLICT', message: '选中的模块存在功能卡片、对话或项目引用，本次未删除任何模块。请取消选择被引用的模块，或使用下架。' });
+        // The message names the real reason (most often: the module published a Skill), not a guess.
+        throw new TRPCError({ code: 'CONFLICT', message: moduleDeleteBlockMessage(error, new Set(input.ids).size > 1) });
       }
       if (error) throw createAdminOperationError('批量删除功能模块', error);
       return { success: true, deletedIds: (data ?? []).map(module => module.id) };
