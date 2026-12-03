@@ -27,7 +27,8 @@ beforeAll(async () => {
     window.calls = []; window.queries = []; window.detailQueries = []; window.invalidated = 0;
     const mutation = name => ({ useMutation: options => ({ isPending: false, mutate: input => {
       window.calls.push([name, input]);
-      void options?.onSuccess?.({ auditRecorded: true }, input);
+      if (window.failNext) { window.failNext = false; void options?.onError?.(new Error('boom')); return; }
+      void options?.onSuccess?.({ auditRecorded: true, adjustment: input.amount, newCredits: 0 }, input);
     } }) });
     const invalidate = async () => { window.invalidated++; };
     export const trpc = {
@@ -80,7 +81,7 @@ async function choose(page: Page, trigger: ReturnType<Page['getByRole']>, option
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-it('the list: what it shows, what each filter and the pager ask for, and what the three row selects send', async () => {
+it('the list: what it shows, what each filter and the pager ask for, and that the three row selects confirm before sending', async () => {
   const { page, errors } = await open();
   try {
     const first = page.getByTestId('admin-user-row-u1');
@@ -108,13 +109,40 @@ it('the list: what it shows, what each filter and the pager ask for, and what th
     expect(await lastQuery(page)).toEqual({ limit: 20, offset: 0 });
     await browserExpect(page.getByTestId('admin-users-search')).toHaveValue('');
 
+    // a row select only opens the confirmation: nothing is sent before a reason is typed and the change confirmed
+    const confirm = page.getByTestId('admin-confirm-dialog');
     await choose(page, page.getByTestId('admin-user-status-u1'), '封禁');
+    await browserExpect(confirm).toContainText('封禁这个账号？');
+    await browserExpect(confirm).toContainText('对象：阿甲（a@example.com）');
+    await browserExpect(confirm.locator('dd')).toHaveText(/正常.*封禁/);
+    await browserExpect(confirm.getByRole('button', { name: '确认封禁' })).toBeDisabled();
+    await confirm.getByRole('button', { name: '取消' }).click();
+    await browserExpect(confirm).toHaveCount(0);
+    expect(await calls(page)).toEqual([]);
+
+    // a failure stays in the dialog with what was attempted; the retry goes through and closes it
+    await choose(page, page.getByTestId('admin-user-status-u1'), '封禁');
+    await confirm.getByLabel(/原因/).fill('违规');
+    await page.evaluate('window.failNext = true');
+    await confirm.getByRole('button', { name: '确认封禁' }).click();
+    await browserExpect(confirm.getByRole('alert')).toContainText('没有保存');
+    await confirm.getByRole('button', { name: '确认封禁' }).click();
+    await browserExpect(confirm).toHaveCount(0);
+
     await choose(page, page.getByTestId('admin-user-membership-u1'), 'Gold 黄金版');
+    await browserExpect(confirm.locator('dd')).toHaveText(/免费版.*Gold 黄金版/);
+    await confirm.getByLabel(/原因/).fill('补偿');
+    await confirm.getByRole('button', { name: '确认修改' }).click();
     await choose(page, page.getByTestId('admin-user-role-u1'), '管理员');
+    await browserExpect(confirm).toContainText('设为管理员？');
+    await confirm.getByLabel(/原因/).fill('新同事');
+    await confirm.getByRole('button', { name: '确认设为管理员' }).click();
+    await browserExpect(confirm).toHaveCount(0);
     expect(await calls(page)).toEqual([
-      ['updateUserStatus', { userId: 'u1', status: 'banned' }],
-      ['updateUserMembership', { userId: 'u1', membershipLevel: 'gold' }],
-      ['updateUserRole', { userId: 'u1', role: 'admin' }],
+      ['updateUserStatus', { userId: 'u1', status: 'banned', reason: '违规' }],
+      ['updateUserStatus', { userId: 'u1', status: 'banned', reason: '违规' }],
+      ['updateUserMembership', { userId: 'u1', membershipLevel: 'gold', reason: '补偿' }],
+      ['updateUserRole', { userId: 'u1', role: 'admin', reason: '新同事' }],
     ]);
     // each success refreshes the list and the open details
     expect(await page.evaluate('window.invalidated')).toBe(6);
@@ -131,7 +159,7 @@ it('the list: what it shows, what each filter and the pager ask for, and what th
   } finally { await page.close(); }
 }, 30000);
 
-it('the credit dialog sends the amount and a reason (a default when none is typed); the details sheet reads one account', async () => {
+it('the credit dialog sends the amount only with a typed reason; the details sheet reads one account', async () => {
   const { page, errors } = await open();
   try {
     await page.getByTestId('admin-user-credit-u1').click();
@@ -149,8 +177,13 @@ it('the credit dialog sends the amount and a reason (a default when none is type
     await page.getByTestId('admin-user-credit-u2').click();
     await browserExpect(dialog).toContainText('当前余额: 0');
     await dialog.getByLabel('减少积分').click();
+    await browserExpect(dialog.getByRole('button', { name: '确认调整' })).toBeDisabled(); // no reason typed yet
+    await dialog.getByPlaceholder('奖励积分、退款等...').fill('  误发扣回 ');
+    await page.evaluate('window.failNext = true');
     await dialog.getByRole('button', { name: '确认调整' }).click();
-    expect((await calls(page))[1]).toEqual(['adjustUserCredits', { userId: 'u2', amount: -100, reason: '管理员调整' }]);
+    await browserExpect(dialog.getByRole('alert')).toContainText('没有保存');
+    await dialog.getByRole('button', { name: '确认调整' }).click();
+    expect((await calls(page))[2]).toEqual(['adjustUserCredits', { userId: 'u2', amount: -100, reason: '误发扣回' }]);
     await browserExpect(dialog).toHaveCount(0);
 
     expect(await page.evaluate('window.detailQueries')).toEqual([]);

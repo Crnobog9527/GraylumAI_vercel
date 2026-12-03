@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
+import { toast } from '@/components/ui/sonner';
+import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import { TicketSearchInput } from './TicketSearchInput';
 import { useDebouncedValue } from './useDebouncedValue';
 import { formatTicketNumber } from '@/lib/ticket-number';
@@ -161,25 +163,19 @@ export default function AdminTicketsPage() {
     { ...filters, search: debouncedSearch || undefined, limit: 100 }, { placeholderData: (previous) => previous });
   const tickets = (data?.tickets ?? []) as Ticket[];
 
-  const updateStatus = trpc.admin.updateTicketStatus.useMutation({
-    onSuccess: async () => {
-      const refreshed = await refetch();
-      if (selectedTicket) {
-        const updated = refreshed.data?.tickets?.find(t => t.id === selectedTicket.id);
-        if (updated) setSelectedTicket(updated);
-      }
-    }
+  // 列表在后台刷新并更新打开的工单；成功和失败都给一句提示
+  const refreshSelected = () => refetch().then((r) => {
+    const updated = r.data?.tickets?.find(t => t.id === selectedTicket?.id);
+    if (updated) setSelectedTicket(updated);
   });
-
+  const failed = (fallback: string) => (error: unknown) => { toast.error(getSafeErrorMessage(error, fallback)); };
+  const updateStatus = trpc.admin.updateTicketStatus.useMutation({
+    onSuccess: async (_result, input) => { await refreshSelected(); toast.success(`已保存：工单改为「${statusConfig[input.status].label}」`); },
+    onError: failed('工单状态没有保存成功，请稍后再试'),
+  });
   const replyMutation = trpc.admin.replyToTicket.useMutation({
-    // 不等整张工单列表重新拉取：先清空输入框，列表在后台刷新并更新详情
-    onSuccess: () => {
-      setReplyContent('');
-      void refetch().then((r) => {
-        const updated = r.data?.tickets?.find(t => t.id === selectedTicket?.id);
-        if (updated) setSelectedTicket(updated);
-      });
-    }
+    onSuccess: () => { setReplyContent(''); toast.success('回复已发送，用户能在工单里看到'); void refreshSelected(); },
+    onError: failed('回复没有发出去，内容还在输入框里，请稍后再试'),
   });
 
   const handleStatusChange = (ticketId: string, newStatus: TicketStatus) => {

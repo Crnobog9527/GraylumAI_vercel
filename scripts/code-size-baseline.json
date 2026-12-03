@@ -10,7 +10,7 @@
   "apps/web/src/app/(zh-hans)/admin/settings/page.tsx": {"longLines":1},
   "apps/web/src/app/(zh-hans)/admin/skills/page.tsx": {"longLines":8},
   "apps/web/src/app/(zh-hans)/admin/skills/skills.browser.mjs": {"longLines":1},
-  "apps/web/src/app/(zh-hans)/admin/tickets/page.tsx": {"lines":722,"longLines":5},
+  "apps/web/src/app/(zh-hans)/admin/tickets/page.tsx": {"lines":718,"longLines":5},
   "apps/web/src/app/(zh-hans)/admin/transactions/page.tsx": {"lines":701,"longLines":1},
   "apps/web/src/app/(zh-hans)/app/library/page.tsx": {"longLines":34},
   "apps/web/src/app/(zh-hans)/app/page.tsx": {"longLines":3},

@@ -14,11 +14,11 @@ import type { UsersAdmin } from './useUsersAdmin';
 export function UserCreditDialog({ admin }: { admin: UsersAdmin }) {
   const {
     creditDialogOpen, setCreditDialogOpen, selectedUser, creditAdjustment, setCreditAdjustment, updateCredits,
-    handleAdjustCredits,
+    handleAdjustCredits, creditError, setCreditError,
   } = admin;
 
   return (
-    <Dialog open={creditDialogOpen} onOpenChange={setCreditDialogOpen}>
+    <Dialog open={creditDialogOpen} onOpenChange={(open) => { setCreditError(null); setCreditDialogOpen(open); }}>
       <DialogContent className="max-w-md" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
         <DialogHeader>
           <DialogTitle style={{ color: 'var(--text-primary)' }}>调整积分</DialogTitle>
@@ -78,7 +78,7 @@ export function UserCreditDialog({ admin }: { admin: UsersAdmin }) {
             </div>
 
             <div className="space-y-2">
-              <Label style={{ color: 'var(--text-secondary)' }}>调整原因</Label>
+              <Label style={{ color: 'var(--text-secondary)' }}>调整原因（必填，会写进操作记录和用户的积分记录）</Label>
               <Input
                 value={creditAdjustment.reason}
                 onChange={(e) => setCreditAdjustment(prev => ({ ...prev, reason: e.target.value }))}
@@ -94,6 +94,7 @@ export function UserCreditDialog({ admin }: { admin: UsersAdmin }) {
                 </p>
               </div>
             )}
+            {creditError && <p role="alert" className="text-sm text-rose-400">没有保存：{creditError}</p>}
           </div>
         )}
 
@@ -107,7 +108,7 @@ export function UserCreditDialog({ admin }: { admin: UsersAdmin }) {
           </Button>
           <Button
             onClick={handleAdjustCredits}
-            disabled={creditAdjustment.amount === 0 || updateCredits.isPending}
+            disabled={creditAdjustment.amount === 0 || !creditAdjustment.reason.trim() || updateCredits.isPending}
             className="bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90"
           >
             {updateCredits.isPending ? '保存中...' : '确认调整'}
