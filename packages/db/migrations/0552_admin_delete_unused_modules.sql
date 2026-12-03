@@ -1,4 +1,4 @@
--- 9999 (ADMIN-OVERHAUL, Owner 2026-12-03 "做，没人用过就能删"): a module that was created by mistake and never used can be
+-- 0552 (ADMIN-OVERHAUL, Owner 2026-12-03 "做，没人用过就能删"): a module that was created by mistake and never used can be
 -- deleted from the back office. Until now a module that ever published a Skill could not be deleted at all: each publication
 -- writes a registration into artifact_workflows, which points at the module, and that table is closed to every API role.
 --
