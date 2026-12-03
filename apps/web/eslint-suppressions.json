@@ -9,24 +9,14 @@
       "count": 1
     }
   },
-  "src/app/(zh-hans)/admin/costs/page.tsx": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 5
-    }
-  },
   "src/app/(zh-hans)/admin/diagnostics/page.tsx": {
     "@typescript-eslint/no-unused-vars": {
-      "count": 3
+      "count": 1
     }
   },
   "src/app/(zh-hans)/admin/page.tsx": {
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    }
-  },
-  "src/app/(zh-hans)/admin/performance/page.tsx": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
     }
   },
   "src/app/(zh-hans)/admin/transactions/page.tsx": {

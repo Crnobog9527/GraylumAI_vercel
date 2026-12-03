@@ -309,37 +309,3 @@ describe('cost report dashboard query', () => {
       .rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 });
-
-describe('cost report usage logs query', () => {
-  function usageLogsCaller(rows: Array<Record<string, unknown>>) {
-    const calls = { select: '', filters: [] as string[] };
-    const builder = {
-      select(columns: string) { calls.select = columns; return builder; },
-      order() { return builder; },
-      range() { return builder; },
-      eq(column: string, value: string) { calls.filters.push(`eq:${column}:${value}`); return builder; },
-      neq(column: string, value: string) { calls.filters.push(`neq:${column}:${value}`); return builder; },
-      then(resolve: (value: unknown) => void) { resolve({ data: rows, count: rows.length, error: null }); },
-    };
-    return { calls, caller: callerWithAdminClient({ from: () => builder }) };
-  }
-
-  it('keeps logs without a profile via a left join and shows them as unknown', async () => {
-    const { calls, caller } = usageLogsCaller([{ id: 'log-1', user_id: 'deleted-user',
-      model_id: 'model-a', status: 'success', created_at: '2026-03-29T08:00:00.000Z', profiles: null }]);
-    const result = await caller.getUsageLogs({});
-    expect(calls.select).toMatch(/profiles\s*\(/);
-    expect(calls.select).not.toContain('!inner');
-    expect(calls.filters).toEqual([]);
-    expect(result.logs[0]).toMatchObject({ userId: 'deleted-user', userEmail: 'unknown' });
-  });
-
-  it('treats every non-success status as failed', async () => {
-    const failed = usageLogsCaller([]);
-    await failed.caller.getUsageLogs({ status: 'failed' });
-    expect(failed.calls.filters).toEqual(['neq:status:success']);
-    const success = usageLogsCaller([]);
-    await success.caller.getUsageLogs({ status: 'success' });
-    expect(success.calls.filters).toEqual(['eq:status:success']);
-  });
-});

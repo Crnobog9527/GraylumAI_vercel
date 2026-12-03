@@ -60,7 +60,7 @@ export function UserOrdersSection({ details }: { details: Details }) {
   const { orders, ordersTotal } = details;
   return (
     <Section id="orders" title="订单" note={ordersTotal > orders.length ? `最近 ${orders.length} 笔，共 ${ordersTotal} 笔` : `共 ${ordersTotal} 笔`}
-      more={{ href: '/admin/orders', label: '去支付订单' }}>
+      more={{ href: `/admin/orders?user=${details.profile.id}`, label: '看这个用户的全部订单' }}>
       {orders.length === 0 ? <Empty>还没有下过单。</Empty> : orders.map(order => {
         const status = getBillingRecordStatusPresentation(order.status);
         return (

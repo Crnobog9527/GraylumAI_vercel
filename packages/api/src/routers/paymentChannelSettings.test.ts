@@ -67,6 +67,6 @@ it('uses one atomic upsert for a valid mixed batch and denies non-admins', async
 
 it('denies anonymous settings and admin orders without touching the database', async () => {
   const context = { headers: new Headers(), user: null } as unknown as Parameters<typeof settingsRouter.createCaller>[0];
-  await expect(settingsRouter.createCaller(context).getPaymentChannel()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  await expect(settingsRouter.createCaller(context).getPaymentMethodRoutes()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   await expect(paymentsRouter.createCaller(context).listAdminOrders()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
 });

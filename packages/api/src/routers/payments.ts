@@ -1,6 +1,6 @@
 import { methodPaymentProcedures } from './methodPayments';
 import { createStripeBillingDocumentLoader } from '../services/payments/stripeBillingDocument';
-import { listAdminPaymentOrders } from '../services/payments/adminOrders';
+import { adminOrdersInput, listAdminPaymentOrders } from '../services/payments/adminOrders';
 import { billingDescription, projectBillingStatus, projectOrderPayment, type BillingRecord, type PaymentOrderBillingRow }
   from '../services/payments/orderProjection';
 import { assertCheckoutChannel } from '../services/payments/channelSettings';
@@ -1001,9 +1001,7 @@ function shouldListBillingOrder(order: PaymentOrderBillingRow) {
 
 export const paymentsRouter = router({
   ...methodPaymentProcedures,
-  listAdminOrders: adminProcedure.input(z.object({
-    offset: z.number().int().min(0).max(100000).default(0), limit: z.number().int().min(1).max(50).default(20),
-  }).default({ offset: 0, limit: 20 })).query(async ({ ctx, input }) => {
+  listAdminOrders: adminProcedure.input(adminOrdersInput).query(async ({ ctx, input }) => {
     let stripe: ReturnType<typeof getStripeClient> | null = null;
     try { stripe = getStripeClient(); } catch { /* Original credentials unavailable; keep the order visible. */ }
     return listAdminPaymentOrders(ctx.supabase, input, createStripeBillingDocumentLoader(stripe, ctx.supabase));

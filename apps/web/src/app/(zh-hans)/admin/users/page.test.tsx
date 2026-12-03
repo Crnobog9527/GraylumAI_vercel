@@ -214,7 +214,7 @@ it('the credit dialog sends the amount only with a typed reason; the details she
     const orders = dialog.getByTestId('admin-user-detail-orders');
     await browserExpect(orders).toContainText('最近 1 笔，共 8 笔');
     await browserExpect(orders).toContainText(/会员订阅.*\$49\.00.*已完成/);
-    await browserExpect(orders.getByRole('link', { name: '去支付订单' })).toHaveAttribute('href', '/admin/orders');
+    await browserExpect(orders.getByRole('link', { name: '看这个用户的全部订单' })).toHaveAttribute('href', '/admin/orders?user=u1');
     await browserExpect(dialog.getByTestId('admin-user-detail-transactions')).toContainText(/对话消耗.*消耗.*-30.*余额 120/);
     await browserExpect(dialog.getByTestId('admin-user-detail-tickets')).toContainText(/无法登录.*待处理.*TK-20261201-ABCDEF/);
     const activity = dialog.getByTestId('admin-user-detail-activity');

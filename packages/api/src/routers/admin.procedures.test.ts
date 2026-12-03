@@ -9,7 +9,7 @@ const PROCEDURES = [
   'adjustUserCredits', 'getAllUsers', 'getUserActivityLogs', 'getUserDetails', 'searchUsers', 'updateUserMembership',
   'updateUserRole', 'updateUserStatus',
   // adminModules (feature modules, under the legacy "prompts" names)
-  'batchDeletePrompts', 'batchSetPromptActive', 'batchUpdatePrompts', 'createPrompt', 'getPromptsDashboard', 'removePrompt',
+  'batchDeletePrompts', 'batchSetPromptActive', 'batchUpdatePrompts', 'createPrompt', 'getPromptsDashboard',
   'removePrompts', 'updatePrompt',
   // adminAnnouncements, adminPackages, adminTickets, adminTransactions
   'createAnnouncement', 'deleteAnnouncement', 'getAllAnnouncements', 'updateAnnouncement',

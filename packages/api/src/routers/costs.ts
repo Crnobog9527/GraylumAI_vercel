@@ -7,13 +7,12 @@
 import { router, adminProcedure } from '../trpc';
 import { withRealModelUsed } from '../services/modelIdentity/usageAliases';
 import { z } from 'zod';
-import { logger } from '../lib/logger';
 import { createSafeInternalError } from '../lib/publicError';
 import { readAllReportRows } from '../services/reportRows';
 
 import {
   costMetricSchema, getCostWindow, buildCostsDashboardFromRows, buildTopUsersFromRows,
-  type CostsDashboard, type UsageLog, type TokenStat, type DashboardRow, type TopUserProfile,
+  type CostsDashboard, type DashboardRow, type TopUserProfile,
 } from '../services/costReport';
 export { buildCostOverviewFromRows, buildCostsDashboardFromRows, buildTopUsersFromRows } from '../services/costReport';
 
@@ -86,103 +85,4 @@ export const costsRouter = router({
         ...window,
       });
     }),
-
-  /**
-   * 获取 AI 调用日志
-   */
-  getUsageLogs: adminProcedure
-    .input(z.object({
-      page: z.number().min(1).default(1),
-      pageSize: z.number().min(10).max(100).default(20),
-      status: z.enum(['all', 'success', 'failed']).optional().default('all'),
-    }))
-    .query(async ({ ctx, input }): Promise<{ logs: UsageLog[]; total: number }> => {
-      const offset = (input.page - 1) * input.pageSize;
-
-      let query = ctx.supabase
-        .from('ai_usage_logs')
-        .select(`
-          id,
-          request_id,
-          user_id,
-          model_id,
-          status,
-          input_length,
-          latency_ms,
-          metadata,
-          created_at,
-          profiles (
-            email
-          )
-        `, { count: 'exact' })
-        .order('created_at', { ascending: false })
-        .range(offset, offset + input.pageSize - 1);
-
-      if (input.status === 'success') query = query.eq('status', 'success');
-      if (input.status === 'failed') query = query.neq('status', 'success');
-
-      const { data, count, error } = await query;
-
-      if (error) {
-        logger.error('ai', 'costs_usage_logs_fetch_failed', {
-          code: error.code,
-        });
-        throw createSafeInternalError(error, '读取 AI 调用日志失败，请稍后重试');
-      }
-
-      const logs: UsageLog[] = (data ?? []).map((record: any) => ({
-        id: record.id,
-        requestId: record.request_id ?? null,
-        userId: record.user_id,
-        userEmail: record.profiles?.email ?? 'unknown',
-        modelId: record.model_id,
-        status: record.status,
-        inputLength: record.input_length ?? 0,
-        latencyMs: record.latency_ms ?? 0,
-        routingReason: record.metadata?.routingReason ?? null,
-        promptName: record.metadata?.promptName ?? null,
-        createdAt: record.created_at,
-      }));
-
-      return { logs, total: count ?? 0 };
-    }),
-
-  /**
-   * 获取 Token 统计
-   */
-  getTokenStats: adminProcedure
-    .input(z.object({
-      page: z.number().min(1).default(1),
-      pageSize: z.number().min(10).max(100).default(20),
-    }))
-    .query(async ({ ctx, input }): Promise<{ stats: TokenStat[]; total: number }> => {
-      const offset = (input.page - 1) * input.pageSize;
-
-      const { data, count, error } = await ctx.supabase
-        .from('token_stats')
-        .select('*', { count: 'exact' })
-        .order('created_at', { ascending: false })
-        .range(offset, offset + input.pageSize - 1);
-
-      if (error) {
-        logger.error('billing', 'costs_token_stats_fetch_failed', {
-          code: error.code,
-        });
-        throw createSafeInternalError(error, '读取 Token 统计失败，请稍后重试');
-      }
-
-      const stats: TokenStat[] = (await withRealModelUsed(ctx.supabase, data ?? [])).map((record: any) => ({
-        id: record.id,
-        conversationId: record.conversation_id,
-        modelUsed: record.model_used ?? 'unknown',
-        inputTokens: record.input_tokens ?? 0,
-        outputTokens: record.output_tokens ?? 0,
-        cachedTokens: record.cached_tokens ?? 0,
-        totalCredits: record.total_credits ?? 0,
-        createdAt: record.created_at,
-      }));
-
-      return { stats, total: count ?? 0 };
-    }),
-
 });

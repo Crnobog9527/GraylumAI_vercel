@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   deleteOldDiagnosticResults,
   readDiagnosticSummary,
-  readDiagnosticTestHistory,
   readLatestDiagnosticResults,
 } from './diagnosticsResults';
 
@@ -125,11 +124,6 @@ describe('diagnostics results without the 0005 view/RPCs', () => {
     });
   });
 
-  it('reads one test history newest first with the limit', async () => {
-    const history = await readDiagnosticTestHistory(table([row(1, 'x'), row(2, 'y'), row(3, 'x')]), 'x', 1);
-    expect(history.map(r => r.id)).toEqual(['r000003']);
-  });
-
   it('deletes only rows older than the cutoff and returns the exact count', async () => {
     const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
     const rows = [{ ...row(0, 'x'), created_at: old }, { ...row(1, 'x'), created_at: new Date().toISOString() }];
@@ -140,7 +134,6 @@ describe('diagnostics results without the 0005 view/RPCs', () => {
   it.each([
     ['latest', (db: any) => readLatestDiagnosticResults(db, ['x'])],
     ['summary', (db: any) => readDiagnosticSummary(db, 24)],
-    ['history', (db: any) => readDiagnosticTestHistory(db, 'x', 1)],
     ['cleanup', (db: any) => deleteOldDiagnosticResults(db, 30)],
   ])('throws on %s read errors instead of returning empty data', async (_name, run) => {
     await expect(run(table([], { error: { code: '42501' } }))).rejects.toThrow(/diagnostic_results/);
