@@ -2651,7 +2651,8 @@ describe('adminRouter remaining performance-sensitive queries', () => {
       in: (column: string, ids: string[]) => { filter(column, ids); return builder; },
       select: async () => ({ data: error ? null : [{ id }], error }),
     };
-    const caller = createAdminCaller({ from: () => builder });
+    // A database without admin_delete_unused_modules yet (the code deployed before its migration): the plain delete as before.
+    const caller = createAdminCaller({ from: () => builder, rpc: async () => ({ data: null, error: { code: 'PGRST202' } }) });
     const action = caller.removePrompts({ ids: [id, id] });
     if (error?.code === '23503') await expect(action).rejects.toMatchObject({ code: 'CONFLICT' });
     else if (error) await expect(action).rejects.toThrow();

@@ -2,7 +2,11 @@
 import { adminProcedure } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
+import { isMissingFunction, moduleDeleteBlockMessage, moduleInUseMessage } from '../services/moduleDeleteBlock';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
+
+// What admin_delete_unused_modules answers: the modules it deleted, or the ones that were used and why (then none is deleted).
+const deleteOutcome = z.object({ deleted: z.array(z.string()), blocked: z.array(z.object({ id: z.string(), reason: z.string() })) });
 
 const promptCategorySchema = z.enum(['writing', 'marketing', 'video', 'business', 'education', 'coding', 'analysis', 'creative', 'other']);
 
@@ -353,12 +357,24 @@ export const adminModuleProcedures = {
   removePrompts: adminProcedure
     .input(z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }))
     .mutation(async ({ ctx, input }) => {
-      // One statement keeps the batch atomic and lets existing foreign keys
-      // protect references, including references created concurrently.
-      const { data, error } = await ctx.supabase.from('modules')
-        .delete().in('id', [...new Set(input.ids)]).select('id');
+      const ids = [...new Set(input.ids)];
+      // One database function decides whether every module of the batch was never used and, only then, deletes them with
+      // their publication records in the same transaction (Owner 2026-12-03). A used module refuses the whole batch.
+      const outcome = await ctx.supabase.rpc('admin_delete_unused_modules', { p_actor_id: ctx.profileId, p_module_ids: ids });
+      if (!outcome.error) {
+        const result = deleteOutcome.safeParse(outcome.data);
+        if (!result.success) throw createAdminOperationError('批量删除功能模块', new Error('unexpected delete outcome'));
+        if (result.data.blocked.length) {
+          throw new TRPCError({ code: 'CONFLICT', message: moduleInUseMessage(result.data.blocked[0].reason, ids.length > 1) });
+        }
+        return { success: true, deletedIds: result.data.deleted };
+      }
+      if (!isMissingFunction(outcome.error)) throw createAdminOperationError('批量删除功能模块', outcome.error);
+      // The function is not on this database yet (code deployed before its migration): the delete as it was, where existing
+      // foreign keys protect every reference and a module that ever published a Skill is refused.
+      const { data, error } = await ctx.supabase.from('modules').delete().in('id', ids).select('id');
       if (error?.code === '23503') {
-        throw new TRPCError({ code: 'CONFLICT', message: '选中的模块存在功能卡片、对话或项目引用，本次未删除任何模块。请取消选择被引用的模块，或使用下架。' });
+        throw new TRPCError({ code: 'CONFLICT', message: moduleDeleteBlockMessage(error, ids.length > 1) });
       }
       if (error) throw createAdminOperationError('批量删除功能模块', error);
       return { success: true, deletedIds: (data ?? []).map(module => module.id) };
