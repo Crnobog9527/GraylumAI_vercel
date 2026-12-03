@@ -19,7 +19,7 @@ export function PromptConfirmDialog({ admin }: { admin: PromptsAdmin }) {
           <DialogTitle>{confirmation?.kind === 'delete' ? '删除功能模块' : '下架功能模块'}</DialogTitle>
           <DialogDescription>
             {confirmation?.kind === 'delete'
-              ? `确定删除“${confirmation.title}”吗？删除后无法恢复。发布过 Skill 或已经有用户用过的模块删不掉，只能下架；遇到这种情况本次不会删除任何内容。`
+              ? `确定删除“${confirmation.title}”吗？删除后无法恢复。只有从没被用户用过的模块能删；有人用过的只能下架，遇到这种情况本次不会删除任何内容。它的 Skill 如果没有别的模块在用，会一并归档。`
               : `确定下架选中的 ${confirmation?.title} 吗？前台将不再展示，已有记录保留。`}
           </DialogDescription>
         </DialogHeader>

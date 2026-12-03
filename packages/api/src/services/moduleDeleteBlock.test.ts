@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { blockingTable, moduleDeleteBlockMessage } from './moduleDeleteBlock';
+import { blockingTable, isMissingFunction, moduleDeleteBlockMessage, moduleInUseMessage } from './moduleDeleteBlock';
 
 // The error as the database returns it through PostgREST for a module with publication records (staging, 2026-12-03).
 const published = { code: '23503',
@@ -27,7 +27,7 @@ describe('why a module cannot be deleted', () => {
   });
 
   it('names the real reason for each kind of reference, and stays general when it cannot tell', () => {
-    expect(moduleDeleteBlockMessage({ details: 'still referenced from table "conversations".' }, false)).toContain('开过对话');
+    expect(moduleDeleteBlockMessage({ details: 'still referenced from table "conversations".' }, false)).toContain('对话过');
     expect(moduleDeleteBlockMessage({ details: 'still referenced from table "artifact_projects".' }, false)).toContain('建了项目');
     expect(moduleDeleteBlockMessage({ details: 'still referenced from table "modules".' }, false)).toContain('功能卡片');
     expect(moduleDeleteBlockMessage({ message: 'violates foreign key constraint' }, false)).toContain('还有别的记录在引用它');
@@ -41,5 +41,13 @@ describe('why a module cannot be deleted', () => {
     for (const many of [true, false]) {
       expect(moduleDeleteBlockMessage(published, many)).not.toMatch(/artifact_|_fkey|[0-9a-f]{8}-[0-9a-f]{4}|table|Key/);
     }
+  });
+
+  it('words what the database function found, and knows a missing function from any other error', () => {
+    expect(moduleInUseMessage('drafts', false)).toMatch(/^这个模块不能删除：已经有用户的定位或稿件在用它发布的流程。/);
+    expect(moduleInUseMessage('cards', true)).toContain('本次一个都没有删除');
+    expect(moduleInUseMessage(null, false)).toContain('还有别的记录在引用它');
+    expect([isMissingFunction({ code: 'PGRST202' }), isMissingFunction({ code: '42883' }), isMissingFunction({ code: '42501' }),
+      isMissingFunction(null)]).toEqual([true, true, false, false]);
   });
 });
