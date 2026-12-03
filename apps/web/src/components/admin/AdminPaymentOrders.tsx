@@ -34,6 +34,12 @@ function formatDate(value: string | null | undefined) {
  */
 export function AdminPaymentOrders() {
   const userId = adminOrdersUserParam(useSearchParams().get('user'));
+  // A different account is a different list: it starts again at its first page with an empty search. Without the key the
+  // page number of the list one came from would be kept, and an account with few orders would look as if it had none.
+  return <AdminPaymentOrderList key={userId ?? 'all'} userId={userId} />;
+}
+
+function AdminPaymentOrderList({ userId }: { userId: string | null }) {
   const [page, setPage] = useState(0);
   const [typed, setTyped] = useState('');
   const search = useDebouncedValue(typed, 300);

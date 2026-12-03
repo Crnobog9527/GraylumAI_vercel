@@ -67,3 +67,11 @@ describe('AdminPaymentOrders', () => {
     address.user = null;
   });
 });
+
+it('starts a different account at its first page: the list is keyed by the account in the address', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('./AdminPaymentOrders.tsx', import.meta.url), 'utf8');
+  // The page number is state of the keyed inner list, so following "只看这个用户的订单" from page 3 cannot keep offset 40.
+  expect(source).toContain("<AdminPaymentOrderList key={userId ?? 'all'} userId={userId} />");
+  expect(source.indexOf('const [page, setPage] = useState(0);')).toBeGreaterThan(source.indexOf('function AdminPaymentOrderList('));
+});
