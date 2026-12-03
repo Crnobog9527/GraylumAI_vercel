@@ -5,8 +5,17 @@
 // Runs in the browser (the editor builds and reads the package) and in Node (tests), so it uses no Node-only API.
 
 export const PROMPT_SKILL_ENTRY = 'SKILL.md';
-/** The same ceiling an uploaded Skill folder has (2 MB). A longer prompt is refused, never cut. */
-export const PROMPT_SKILL_MAX_BYTES = 2 * 1024 * 1024;
+/**
+ * What a conversation can load at once. The chat runtime gives one loaded Skill FREE_RESULT_RESERVE_BYTES (turn/tools/plan.ts,
+ * 24,576) for its whole tool result, serialized twice (turn/skills/skillCatalog.ts `serializedResultBytes`), and silently
+ * leaves a larger Skill out of the catalogue: it would be published and never usable. So the prompt is measured the same
+ * way here, with room kept for the result's own fields (name, ids, hash), and a longer one is refused, never cut.
+ * promptPackage.test.ts holds this number to the runtime's.
+ */
+export const PROMPT_SKILL_LOAD_BYTES = 24_576;
+export const PROMPT_SKILL_RESULT_OVERHEAD_BYTES = 1_024;
+/** Bytes the SKILL.md text takes once the runtime has serialized it twice. */
+export const promptSkillLoadBytes = (skillFile: string) => new TextEncoder().encode(JSON.stringify(JSON.stringify(skillFile))).length;
 const SOURCE_LINE = '  source: graylum-prompt';
 
 export type PromptSkillProblem = 'EMPTY' | 'TOO_LONG' | 'TITLE' | 'MODULE_ID';
@@ -28,7 +37,7 @@ const toBase64 = (text: string) => {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return { base64: btoa(binary), bytes: bytes.length };
+  return { base64: btoa(binary) };
 };
 const fromBase64 = (base64: string) => {
   const binary = atob(base64);
@@ -46,8 +55,9 @@ export function buildPromptSkillPackage(input: { directoryName: string; title: s
   if (!prompt) throw new PromptSkillError('EMPTY');
   // The description is the catalogue line the runtime shows the model; one line, within the format's 1024 characters.
   const description = [...(input.description?.trim() || title).replace(/\s+/g, ' ')].slice(0, 1024).join('');
-  const file = toBase64(`${header(input.directoryName, description)}\n${prompt}\n`);
-  if (file.bytes > PROMPT_SKILL_MAX_BYTES) throw new PromptSkillError('TOO_LONG');
+  const text = `${header(input.directoryName, description)}\n${prompt}\n`;
+  if (promptSkillLoadBytes(text) + PROMPT_SKILL_RESULT_OVERHEAD_BYTES > PROMPT_SKILL_LOAD_BYTES) throw new PromptSkillError('TOO_LONG');
+  const file = toBase64(text);
   return {
     kind: 'document' as const,
     directoryName: input.directoryName,
@@ -68,7 +78,7 @@ export function readPromptSkillPackage(files: ReadonlyArray<{ path: string; base
 
 const PROBLEM_TEXT: Record<PromptSkillProblem, string> = {
   EMPTY: '请先填写提示词。',
-  TOO_LONG: '提示词太长了（上限约 2 MB 文本），没有保存。请删减后再发布，系统不会自动截断。',
+  TOO_LONG: '提示词太长了，没有保存。一次对话最多能带约 7000 个汉字（或约 2 万个英文字符）的提示词，更长的发布了用户也用不了。请删减后再发布，系统不会自动截断。',
   TITLE: '模块名称不能为空、不能换行，最多 160 个字。',
   MODULE_ID: '模块编号不正确，请关闭后重新打开这个模块。',
 };

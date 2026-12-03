@@ -2,9 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { parseSkillEntry } from './format';
 import { prepareModuleSkill, type ModuleSkillInput } from './modulePublication';
+import { FREE_RESULT_RESERVE_BYTES } from '../turn/tools/plan';
+import { loadSkillResult, serializedResultBytes } from '../turn/skills/skillCatalog';
 import {
-  PROMPT_SKILL_MAX_BYTES, PromptSkillError, buildPromptSkillPackage, promptSkillDirectoryName, promptSkillProblemText,
-  readPromptSkillPackage,
+  PROMPT_SKILL_LOAD_BYTES, PROMPT_SKILL_RESULT_OVERHEAD_BYTES, PromptSkillError, buildPromptSkillPackage, promptSkillDirectoryName,
+  promptSkillLoadBytes, promptSkillProblemText, readPromptSkillPackage,
 } from './promptPackage';
 
 const MODULE = '0e26a63b-7223-4ea4-aafc-2a3190c78761';
@@ -63,12 +65,35 @@ describe('a Skill made from one prompt', () => {
     expect(readPromptSkillPackage([{ path: 'SKILL.md', base64: '%%%' }])).toBeNull();
   });
 
-  it('refuses an empty or over-long prompt with a sentence, and never cuts it', () => {
+  it('refuses an empty prompt and a broken name with a sentence', () => {
     expect(problem(() => buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: ' \n ' }))).toBe('EMPTY');
     expect(problem(() => buildPromptSkillPackage({ directoryName, title: '标题\n助手', prompt: PROMPT }))).toBe('TITLE');
-    expect(problem(() => buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: '字'.repeat(PROMPT_SKILL_MAX_BYTES / 3 + 1) })))
-      .toBe('TOO_LONG');
-    expect(buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: 'a'.repeat(PROMPT_SKILL_MAX_BYTES - 500) }).files).toHaveLength(1);
+  });
+
+  it('accepts only a prompt a conversation can load: the limit is the chat runtime limit, measured the way the runtime measures', () => {
+    expect(PROMPT_SKILL_LOAD_BYTES).toBe(FREE_RESULT_RESERVE_BYTES);
+    // The longest prompts that pass, in Chinese and in text full of characters that are escaped twice.
+    for (const unit of ['字', 'a', '"', '\\']) {
+      let low = 1, high = 30_000;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (problem(() => buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: unit.repeat(middle) })) === null) low = middle;
+        else high = middle - 1;
+      }
+      const built = buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: unit.repeat(low) });
+      const source = text(built.files[0].base64);
+      expect(promptSkillLoadBytes(source)).toBe(Buffer.byteLength(JSON.stringify(JSON.stringify(source))));
+      // What the runtime would hand the model for this package (its instructions are at most the whole file), with real ids.
+      const result = loadSkillResult({ name: directoryName, description: '标题助手', moduleId: MODULE,
+        packageId: '11111111-1111-4111-8111-111111111111', revisionId: '22222222-2222-4222-8222-222222222222',
+        packageHash: 'a'.repeat(64) } as Parameters<typeof loadSkillResult>[0], source);
+      expect(serializedResultBytes(result), unit).toBeLessThanOrEqual(FREE_RESULT_RESERVE_BYTES);
+      expect(serializedResultBytes(result) - promptSkillLoadBytes(source), unit).toBeLessThan(PROMPT_SKILL_RESULT_OVERHEAD_BYTES);
+      // one character more is refused, never cut
+      expect(problem(() => buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: unit.repeat(low + 1) }))).toBe('TOO_LONG');
+    }
+    // A 30 KB prompt (the reviewer's example) is far below the old 2 MB ceiling and must not be published.
+    expect(problem(() => buildPromptSkillPackage({ directoryName, title: '标题助手', prompt: 'a'.repeat(30_000) }))).toBe('TOO_LONG');
     expect(promptSkillProblemText('TOO_LONG')).toContain('不会自动截断');
   });
 });
