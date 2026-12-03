@@ -10,7 +10,9 @@ import { AdminConfirmDialog, type AdminConfirmChange } from '@/components/admin/
 import { toast } from '@/components/ui/sonner';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import { trpc } from '@/trpc/client';
-import { bindableSkills, canRebind, modulesUsingSkill, moduleSkillSummary, type ModuleSkill } from './moduleSkillView';
+import {
+  bindableSkills, canRebind, modulesUsingSkill, moduleSkillSummary, skillDisplayName, type ModuleSkill,
+} from './moduleSkillView';
 import type { FeatureModule } from './promptsShared';
 
 type Pending =
@@ -54,10 +56,10 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
     if (!pending) return;
     setFailure(null);
     if (pending.kind === 'archive') {
-      archive.mutate({ id: pending.skill.id }, { onSuccess: done(`已保存并生效：Skill「${pending.skill.skill_key}」已归档`) });
+      archive.mutate({ id: pending.skill.id }, { onSuccess: done(`已保存并生效：${skillDisplayName(pending.skill.id, modules)}已归档`) });
     } else {
       bind.mutate({ id: module.id, skillId: pending.to?.id ?? null }, { onSuccess: done(pending.to
-        ? `已保存：模块「${module.title}」改为绑定「${pending.to.skill_key}」` : `已保存：模块「${module.title}」已解除绑定`) });
+        ? `已保存：模块「${module.title}」改为使用${skillDisplayName(pending.to.id, modules)}` : `已保存：模块「${module.title}」已解除绑定`) });
     }
   };
 
@@ -66,7 +68,7 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
     if (pending.kind === 'archive') {
       const titles = modulesUsingSkill(pending.skill.id, modules).map(item => `「${item.title}」`).join('、');
       return {
-        title: `归档 Skill「${pending.skill.skill_key}」？`,
+        title: '归档这个 Skill？',
         changes: [{ label: 'Skill 状态', from: '已发布', to: '已归档' }],
         warning: `保存后立即生效：用这个 Skill 的模块${titles ? `（${titles}）` : ''}不能再发起新的对话请求。要恢复，打开模块重新发布一次 Skill。`,
         confirmLabel: '确认归档',
@@ -74,7 +76,8 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
     }
     return {
       title: pending.to ? '更换绑定的 Skill？' : '解除绑定？',
-      changes: [{ label: '绑定的 Skill', from: skill?.skill_key ?? '没有读到', to: pending.to?.skill_key ?? '不绑定' }],
+      changes: [{ label: '绑定的 Skill', from: skill ? `${skillDisplayName(skill.id, modules)}（第 ${skill.published_version} 版）` : '没有读到',
+        to: pending.to ? `${skillDisplayName(pending.to.id, modules)}（第 ${pending.to.published_version} 版）` : '不绑定' }],
       warning: pending.to
         ? '更换后，这个模块重新上架时按新的 Skill 运行。模块的名称、说明和模型不变。'
         : '解除后这个模块没有 Skill，不能上架，直到重新绑定或重新发布一个 Skill。',
@@ -101,9 +104,8 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
                   {summary.detail}</Badge>}
               </p>
               {!skill && <p style={muted}>{summary.detail}</p>}
-              {skill?.published_content_hash && (
-                <p className="break-all font-mono text-xs" style={muted}>内容指纹 {skill.published_content_hash.slice(0, 16)}…</p>
-              )}
+              {skill && <p className="break-all font-mono text-xs" style={muted}>
+                内部编号 {skill.skill_key}{skill.published_content_hash ? ` · 内容指纹 ${skill.published_content_hash.slice(0, 16)}…` : ''}</p>}
               {sharing.length > 1 && <p className="text-xs" style={muted}>共 {sharing.length} 个模块在用这个 Skill：{sharing.map(item => item.title).join('、')}</p>}
               <p className="text-xs" style={muted}>改 Skill 的文件和步骤、发布新版本：关掉这里，点这一行的编辑。</p>
             </div>
@@ -131,7 +133,7 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
                     </SelectTrigger>
                     <SelectContent style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-primary)' }}>
                       {options.map(option => (
-                        <SelectItem key={option.id} value={option.id}>{option.skill_key} · 第 {option.published_version} 版</SelectItem>
+                        <SelectItem key={option.id} value={option.id}>{skillDisplayName(option.id, modules)} · 第 {option.published_version} 版</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

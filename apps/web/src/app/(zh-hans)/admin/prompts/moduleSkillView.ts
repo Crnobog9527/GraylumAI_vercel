@@ -7,17 +7,26 @@ export type ModuleSkill = Pick<AdminSkill, 'id' | 'skill_key' | 'status' | 'publ
 
 const STATUS_LABELS: Record<ModuleSkill['status'], string> = { draft: '未发布', published: '已发布', archived: '已归档' };
 
-/** One line for the table: which Skill, which published version, and whether it can run. */
+/**
+ * One line for the table: the published version and whether it can run. A Skill's own key is an internal id
+ * ("module-" and a UUID), so it is never used as a name here.
+ */
 export function moduleSkillSummary(module: Pick<FeatureModule, 'skill_id'>, skills: ReadonlyMap<string, ModuleSkill>) {
-  if (!module.skill_id) return { kind: 'prompt' as const, label: '提示词对话', detail: '', runnable: true };
+  if (!module.skill_id) return { kind: 'prompt' as const, label: '还没有 Skill', detail: '保存一次即可发布', runnable: false };
   const skill = skills.get(module.skill_id);
   if (!skill) return { kind: 'skill' as const, label: 'Skill', detail: '版本信息没有读到', runnable: true };
   return {
     kind: 'skill' as const,
-    label: skill.skill_key,
-    detail: `${skill.published_version > 0 ? `第 ${skill.published_version} 版` : '还没有发布过'} · ${STATUS_LABELS[skill.status]}`,
+    label: skill.published_version > 0 ? `Skill · 第 ${skill.published_version} 版` : 'Skill · 还没有发布过',
+    detail: STATUS_LABELS[skill.status],
     runnable: skill.status === 'published',
   };
+}
+
+/** How a Skill is called in sentences and choices: by the modules that use it, since its key means nothing to a person. */
+export function skillDisplayName(skillId: string, modules: ReadonlyArray<Pick<FeatureModule, 'skill_id' | 'title'>>) {
+  const titles = modules.filter(module => module.skill_id === skillId).map(module => `「${module.title}」`);
+  return titles.length ? `${titles.join('、')}的 Skill` : '没有模块在用的 Skill';
 }
 
 /** Every module that stops working when this Skill is archived. */
