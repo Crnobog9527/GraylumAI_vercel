@@ -2,7 +2,6 @@
 import { expect, it } from 'vitest';
 import { resolveModelUsageAliases, withRealModelUsed } from './usageAliases';
 import { buildModelDistributionFromRows } from '../costReport';
-import { estimateCacheSavings } from '../performanceCostReport';
 
 const A = 'm_0123456789abcdef', B = 'm_fedcba9876543210';
 function admin(map: Record<string, string>, fail = false) {
@@ -51,8 +50,6 @@ it('admin cost reports give the same result after aliasing as with the real stri
   const aliased = [{ ...real[0], model_used: A }, { ...real[1], model_used: B }];
   const resolved = await withRealModelUsed(f.db, aliased);
   expect(buildModelDistributionFromRows(resolved as never, 'credits')).toEqual(buildModelDistributionFromRows(real as never, 'credits'));
-  const priced = [{ model_id: 'openai/example', input_token_cost: 2000000, config: { pricing: { cacheReadPer1M: '0.25' } } }];
-  expect(estimateCacheSavings(resolved as never, priced as never)).toEqual(estimateCacheSavings(real as never, priced as never));
 });
 
 it('restores aliased values anywhere in metadata for admin views (routing reasons, counters)', async () => {

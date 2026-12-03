@@ -12,3 +12,13 @@ it('defaults only a valid legacy method route to Stripe and sends a version clai
     {version:1,card:{enabled:true},newPurchaseChannel:'paypal'}]) expect(readPaymentChannelSetting(value)).toBeNull();
   expect(buildPaymentChannelSave({version:8,channel:'stripe'},'waffo')).toEqual({expectedVersion:8,channel:'waffo'});
 });
+import {PAYMENT_CHANNEL_SAVE_ERROR_TEXT,classifyPaymentChannelSaveError} from './paymentFailoverDraft';
+it('classifies a stale version as a conflict that needs a re-read',()=>{
+  expect(classifyPaymentChannelSaveError({data:{code:'CONFLICT'}})).toBe('conflict');
+  expect(classifyPaymentChannelSaveError({data:{code:'BAD_REQUEST'}})).toBe('failed');
+  expect(classifyPaymentChannelSaveError(null)).toBe('failed');
+});
+it('never claims an unconfirmed save left the setting unchanged',()=>{
+  expect(PAYMENT_CHANNEL_SAVE_ERROR_TEXT.failed).not.toContain('没有改变');
+  expect(PAYMENT_CHANNEL_SAVE_ERROR_TEXT.failed).toContain('重新读取');
+});
