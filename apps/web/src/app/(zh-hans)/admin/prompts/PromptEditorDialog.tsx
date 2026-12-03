@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { ModuleSkillEditor, ModuleSettings } from './module-skill-editor';
+import { ModuleSkillEditor, ModuleSettings, NewSkillSocialChoice } from './module-skill-editor';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,9 +20,8 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
   const {
     refetch, dialogOpen, setDialogOpen, mode, setMode, editingModule, setEditingModule, formData, setFormData,
     skillModels, skillForm, setSkillForm, skillIdentity, skillError, setSkillError, skillLoading, skillReading,
-    setSkillReading, currentEditorSession, editorSession, saveSkill, createPrompt, updatePrompt, closeDialog,
-    handleSubmit, modelsData,
-  } = admin;
+    setSkillReading, currentEditorSession, editorSession, saveSkill, updatePrompt, closeDialog,
+    handleSubmit,   } = admin;
 
   return (
     <Dialog open={dialogOpen} onOpenChange={(open) => (open ? setDialogOpen(true) : closeDialog())}>
@@ -43,7 +42,7 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
           <label className="block text-sm">功能类型
             <select aria-label="功能类型" value={mode} disabled={!!editingModule?.skill_id || saveSkill.isPending}
               onChange={e => setMode(e.target.value as 'prompt' | 'skill')} className="ml-3 rounded bg-[var(--bg-tertiary)] p-2">
-              <option value="prompt">提示词对话</option><option value="skill">Skill 分步对话</option>
+              <option value="prompt">提示词对话（只填一段提示词）</option><option value="skill">Skill 分步对话（上传文件夹）</option>
             </select>
           </label>
           {skillLoading && <p role="status">正在读取已发布 Skill…</p>}
@@ -118,17 +117,17 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
             </div>
 
             <div className="space-y-2">
-              <Label style={{ color: 'var(--text-secondary)' }}>{mode === 'skill' ? '对话模型 *' : '指定模型'}</Label>
+              <Label style={{ color: 'var(--text-secondary)' }}>对话模型 *</Label>
               <Select
                 value={formData.modelId || 'none'}
                 onValueChange={(value) => setFormData({ ...formData, modelId: value === 'none' ? '' : value })}
               >
                 <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
-                  <SelectValue placeholder="不限制" />
+                  <SelectValue placeholder="请选择" />
                 </SelectTrigger>
                 <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-                  <SelectItem value="none">不限制</SelectItem>
-                  {(mode === 'skill' ? skillModels.data ?? [] : modelsData)?.map((model) => (
+                  <SelectItem value="none">请选择</SelectItem>
+                  {(skillModels.data ?? []).map((model) => (
                     <SelectItem key={model.id} value={model.id} disabled={'available' in model && !model.available}>
                       {model.name}{'reason' in model && model.reason ? `（${model.reason}）` : ''}
                     </SelectItem>
@@ -146,7 +145,8 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
               setSkillReading(reading);
               if (reading) setSkillForm(value => ({ ...value, reviewed: false }));
             }} disabled={saveSkill.isPending || skillLoading} isNew={!editingModule?.skill_id} />}
-          {mode === 'skill' && <ModuleSettings editing={editingModule} setEditing={setEditingModule} refetch={refetch}
+          {/* 两种类型发布出来的都是 Skill：报告模型、与社交媒体相关等单独保存的设置对两者都适用 */}
+          {(mode === 'skill' || !!editingModule?.skill_id) && <ModuleSettings editing={editingModule} setEditing={setEditingModule} refetch={refetch}
             hasReport={!!skillForm.reportGeneration} />}
           <div className="space-y-2">
             <Label style={{ color: 'var(--text-secondary)' }}>卡片描述</Label>
@@ -233,42 +233,25 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
             </div>
           </div>
 
-          {mode === 'prompt' && <>
-          <div className="space-y-2">
-            <Label style={{ color: 'var(--text-secondary)' }}>模块提示词 *</Label>
+          {mode === 'prompt' && !skillLoading && <div className="space-y-3 rounded-lg border border-[var(--border-primary)] p-4">
+            <Label htmlFor="module-prompt" style={{ color: 'var(--text-secondary)' }}>提示词 *</Label>
             <Textarea
+              id="module-prompt"
               data-testid="prompt-content-input"
               value={formData.content}
               onChange={(event) => setFormData({ ...formData, content: event.target.value })}
-              placeholder="用户点击该模块进入 chat 后，模块会使用这里的提示词"
-              rows={4}
+              placeholder="写清楚 AI 在这个模块里是谁、要帮用户做什么、怎么回答。用户进入这个模块对话时，AI 按这段话工作。"
+              rows={8}
               className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)] font-mono text-sm"
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label style={{ color: 'var(--text-secondary)' }}>模块系统提示词</Label>
-            <Textarea
-              value={formData.systemPrompt}
-              onChange={(event) => setFormData({ ...formData, systemPrompt: event.target.value })}
-              placeholder="这个模块下 AI 的角色和行为边界"
-              rows={3}
-              className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)] font-mono text-sm"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label style={{ color: 'var(--text-secondary)' }}>用户输入模板</Label>
-            <Textarea
-              value={formData.userPromptTemplate}
-              onChange={(event) => setFormData({ ...formData, userPromptTemplate: event.target.value })}
-              placeholder="使用 {{input}} 表示用户输入"
-              rows={3}
-              className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)] font-mono text-sm"
-            />
-          </div>
-
-          </>}
+            <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+              保存时这段提示词会发布成一个 Skill（和上传文件夹的 Skill 一样有版本号，可以归档）。以后改提示词再保存，就是发布新版本：
+              新开始的请求用新版本，已经开始的请求继续用原版本。
+            </p>
+            {!editingModule?.skill_id && <NewSkillSocialChoice value={skillForm.socialMediaRelated}
+              onChange={socialMediaRelated => setSkillForm({ ...skillForm, socialMediaRelated })} />}
+            {skillError && <p role="alert" className="text-sm text-red-400">{skillError}</p>}
+          </div>}
           <div className="grid grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label style={{ color: 'var(--text-secondary)' }}>功能特点</Label>
@@ -346,13 +329,13 @@ export function PromptEditorDialog({ admin }: { admin: PromptsAdmin }) {
           <Button
             data-testid="prompt-save"
             onClick={handleSubmit}
-            disabled={!formData.title
-              || (mode === 'prompt' ? !formData.content : !skillIdentity || !formData.modelId || !skillForm.reviewed
-                || !skillForm.files.length || skillForm.steps.some(s => !s.title.trim() || !s.resources.length))
-              || skillReading || skillLoading || saveSkill.isPending || createPrompt.isPending || updatePrompt.isPending}
+            disabled={!formData.title || !skillIdentity || !formData.modelId
+              || (mode === 'prompt' ? !formData.content.trim() || (!editingModule?.skill_id && skillForm.socialMediaRelated === undefined)
+                : !skillForm.reviewed || !skillForm.files.length || skillForm.steps.some(s => !s.title.trim() || !s.resources.length))
+              || skillReading || skillLoading || saveSkill.isPending || updatePrompt.isPending}
             className="bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90"
           >
-            {saveSkill.isPending || createPrompt.isPending || updatePrompt.isPending ? '保存中...' : mode === 'skill' ? '发布 Skill 与模块' : '保存'}
+            {saveSkill.isPending || updatePrompt.isPending ? '保存中...' : mode === 'skill' ? '发布 Skill 与模块' : '保存并发布'}
           </Button>
         </DialogFooter>
       </DialogContent>
