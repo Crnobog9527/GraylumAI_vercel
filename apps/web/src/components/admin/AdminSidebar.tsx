@@ -6,51 +6,11 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { resolveSiteName } from '@/lib/site-config';
 import { trpc } from '@/trpc/client';
-import {
-  LayoutDashboard, Bot, Wand2, Package, Users,
-  CreditCard, Settings, ChevronLeft, Shield, DollarSign,
-  Megaphone, Headphones, Activity, Stethoscope, BarChart3, Receipt, RotateCcw, KeyRound, Mail, BadgeCheck, ShieldAlert,
-  LineChart, TriangleAlert
-} from 'lucide-react';
+import { ChevronLeft, Shield } from 'lucide-react';
 import { Button } from "@/components/ui/button";
+import { adminMenuGroups, getAdminPageMeta } from './adminNav';
 
-interface MenuItem {
-  name: string;
-  icon: React.ElementType;
-  href: string;
-}
-
-const menuItems: MenuItem[] = [
-  { name: '仪表盘', icon: LayoutDashboard, href: '/admin' },
-  { name: 'AI 模型', icon: Bot, href: '/admin/models' },
-  { name: 'AI 成本监控', icon: BarChart3, href: '/admin/costs' },
-  { name: '功能模块', icon: Wand2, href: '/admin/prompts' },
-  { name: '积分包', icon: Package, href: '/admin/packages' },
-  { name: '用户管理', icon: Users, href: '/admin/users' },
-  { name: '交易记录', icon: CreditCard, href: '/admin/transactions' },
-  { name: '支付订单', icon: Receipt, href: '/admin/orders' },
-  { name: '月付退款', icon: RotateCcw, href: '/admin/refunds' },
-  { name: '付款争议', icon: ShieldAlert, href: '/admin/refunds#payment-disputes' },
-  { name: '付款提醒邮件', icon: Mail, href: '/admin/payment-notices' },
-  { name: '创始会员', icon: BadgeCheck, href: '/admin/founders' },
-  { name: '财务统计', icon: DollarSign, href: '/admin/finance' },
-  { name: '数据复盘', icon: LineChart, href: '/admin/publish-monitor' },
-  { name: '公告管理', icon: Megaphone, href: '/admin/announcements' },
-  { name: '工单管理', icon: Headphones, href: '/admin/tickets' },
-  { name: '性能监控', icon: Activity, href: '/admin/performance' },
-  { name: '系统诊断', icon: Stethoscope, href: '/admin/diagnostics' },
-  { name: '系统设置', icon: Settings, href: '/admin/settings' },
-  { name: '第三方密钥', icon: KeyRound, href: '/admin/secrets' },
-  { name: '外部待处理', icon: TriangleAlert, href: '/admin/publish-monitor/cleanup' },
-];
-
-export function getAdminPageMeta(pathname: string | null) {
-  const matchedItem = menuItems.find((item) =>
-    pathname === item.href || (item.href !== '/admin' && pathname?.startsWith(item.href))
-  );
-
-  return matchedItem ?? menuItems[0];
-}
+export { getAdminPageMeta };
 
 export default function AdminSidebar({
   mobile = false,
@@ -60,6 +20,7 @@ export default function AdminSidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const activeHref = getAdminPageMeta(pathname).href;
   const { data: systemSettings } = trpc.settings.getSystemSettings.useQuery();
   const siteName =
     typeof systemSettings?.site_name === 'string' && systemSettings.site_name.trim()
@@ -94,31 +55,39 @@ export default function AdminSidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          // 带 # 的入口只是页内定位，高亮留给所在页面的主入口
-          const isActive = !item.href.includes('#') && (pathname === item.href ||
-            (item.href !== '/admin' && pathname?.startsWith(item.href)));
+      <nav className="flex-1 p-4 overflow-y-auto" aria-label="后台栏目">
+        {adminMenuGroups.map((group, index) => (
+          <div key={group.title || 'pinned'} className={cn("space-y-1", index > 0 && "mt-5")}>
+            {group.title && (
+              <h2 className="px-3 pb-1 text-xs font-medium" style={{ color: 'var(--text-tertiary)' }}>
+                {group.title}
+              </h2>
+            )}
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              // 一个页面只高亮一个入口：带 # 的页内定位和上级栏目都不抢高亮
+              const isActive = item.href === activeHref;
 
-          return (
-            <Link key={item.href} href={item.href} onClick={onNavigate}>
-              <Button
-                variant="ghost"
-                className={cn(
-                  "w-full justify-start gap-3 h-11 text-sm font-medium transition-[background-color,color,border-color] duration-200 motion-reduce:transition-none",
-                  isActive
-                    ? "bg-[var(--color-primary-20)] text-[var(--color-primary)] hover:bg-[var(--color-primary-30)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
-                )}
-                aria-current={isActive ? 'page' : undefined}
-              >
-                <Icon className="h-5 w-5" />
-                {item.name}
-              </Button>
-            </Link>
-          );
-        })}
+              return (
+                <Link key={item.href} href={item.href} onClick={onNavigate}>
+                  <Button
+                    variant="ghost"
+                    className={cn(
+                      "w-full justify-start gap-3 h-10 text-sm font-medium transition-[background-color,color,border-color] duration-200 motion-reduce:transition-none",
+                      isActive
+                        ? "bg-[var(--color-primary-20)] text-[var(--color-primary)] hover:bg-[var(--color-primary-30)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
+                    )}
+                    aria-current={isActive ? 'page' : undefined}
+                  >
+                    <Icon className="h-5 w-5" />
+                    {item.name}
+                  </Button>
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       {/* Footer */}
