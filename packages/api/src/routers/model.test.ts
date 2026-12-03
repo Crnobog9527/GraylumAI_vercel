@@ -182,6 +182,10 @@ describe('modelRouter error sanitization', () => {
   });
 
   it('stores createModel pricing fields as micro-dollars', async () => {
+    // createModel checks the connection after the insert. This test is about what is inserted: without this stand-in it
+    // called the real provider with the fake key and timed out whenever that answer took over five seconds.
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
     const inserted: Array<Record<string, unknown>> = [];
     const supabase = {
       from(table: string) {
