@@ -10,6 +10,7 @@ import styles from './content-editor.module.css';
 // A phone shows the full editor as a sheet from the foot of the screen (bottom-sheet.module.css; nothing changes above 639px).
 import sheet from '@/components/design/bottom-sheet.module.css';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
+import {OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 export type ContentVersion={id:string;kind:string;version:number;status:string;title?:string|null;body:string|null;contentAvailable?:boolean;sourceContentId:string|null;executionId:string|null;requestId:string};
 export type EditableItem={workItemId:string;sessionId:string;title:string;brief:string|null;contentType?:string;platform:string;account:string;sourceAvailable:boolean;content:ContentVersion[]};
@@ -117,8 +118,8 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
     }else{
      localStorage.setItem(key,JSON.stringify(next));setDraft(next);
     }
-    setSaved('已在服务端保存 v'+result.version+(result.status==='final'?' · 已定稿':' · 草稿'));
-    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError('版本已在服务端保存，但最新历史暂未刷新；请稍后重新打开当前工作。');}
+    setSaved(opcSavedCopy(result.version,result.status));
+    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError(OPC_SAVED_HISTORY_STALE);}
    });
   }catch(cause){
    const code=cause instanceof Error?cause.message:'';
@@ -128,8 +129,8 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
     setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。'
      // CONTENT-CONVERSATION-2 (validation of #1996): a script edited by hand must start from a saved one (opc_content_manual_save).
      :code==='OPC_CONTENT_SOURCE'&&kind==='script'?SCRIPT_NEEDS_SOURCE
-     :'保存被服务端拒绝（'+code+'）。编辑仍保留。');
-   }else setError('保存结果待核实。原请求已保留；请用“恢复原保存”核对，不要重复创建版本。');
+     :opcRejectedCopy(code,'draft',{kept:true}));
+   }else setError(opcUnconfirmedCopy('draft','恢复草稿同步'));
   }
  }
  useImperativeHandle(ref,()=>({finalize:()=>{void save('final');}}));

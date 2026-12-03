@@ -2468,7 +2468,7 @@ it("OPC: U2 browser adopts only second topic, edits a server version and returns
     await continueLink.click();
     await page.waitForURL(url=>url.pathname==='/app/runtime');
     await page.getByLabel('文章正文').fill('先讲真实场景，再说明判断，最后安排一次练习。');
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v1'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v1'}).waitFor();
     const workUrl=page.url();
     await page.getByRole('link',{name:'资料库',exact:true}).click();
     await page.waitForURL(url=>url.pathname==='/app/library');
@@ -2479,7 +2479,7 @@ it("OPC: U2 browser adopts only second topic, edits a server version and returns
     await page.getByRole('link',{name:'返回当前工作',exact:true}).last().click();
     await page.waitForURL(url=>url.pathname==='/app/runtime');
     await page.getByLabel('文章正文').fill('修改后的正文：补充前后对照案例。');
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v2'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v2'}).waitFor();
     // U4: keyboard users must stay in the visible modal, return to its
     // trigger, and leave cancelled edits and read-only history unchanged.
     for(const viewport of [{width:1600,height:900},{width:390,height:844}]){
@@ -2550,7 +2550,7 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     await expect.poll(()=>received,{timeout:30000}).toBe(true);
     await body.fill('第一版提交后继续写的新内容');
     release();
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v1'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v1'}).waitFor();
     await page.getByText('账号已保存 v1 · 草稿').waitFor();
     expect(await body.inputValue()).toBe('第一版提交后继续写的新内容');
     await page.unroute('**/api/trpc/opc.saveContentManual*');
@@ -2558,14 +2558,14 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     await page.route('**/api/trpc/opc.saveContentManual*',async route=>{
       const response=await route.fetch();expect(response.ok()).toBe(true);await route.abort();
     });
-    await page.getByRole('alert').filter({hasText:'保存结果待核实'}).waitFor();
+    await page.getByRole('alert').filter({hasText:'还不确定有没有保存成功'}).waitFor();
     const before=(await f.service.library({search:'仅本账号内容',from:null,to:null})).businesses
       .flatMap((business:{accounts:Array<{items:any[]}>})=>business.accounts.flatMap(account=>account.items))[0];
     expect(before.content.map((version:{version:number})=>version.version)).toEqual([1,2]);
     await body.fill('未知结果后继续写，不能被旧结果覆盖');
     await page.unroute('**/api/trpc/opc.saveContentManual*');
     await page.getByRole('button',{name:'恢复草稿同步',exact:true}).click();
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v2'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v2'}).waitFor();
     await page.getByText('账号已保存 v2 · 草稿').waitFor();
     expect(await body.inputValue()).toBe('未知结果后继续写，不能被旧结果覆盖');
     const versions=before.content as Array<{id:string;version:number}>;
@@ -2574,7 +2574,7 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     await page.getByRole('alert').filter({hasText:'已有更新版本'}).waitFor();
     expect(await body.inputValue()).toBe('未知结果后继续写，不能被旧结果覆盖');
     await page.getByRole('button',{name:/已比较历史，基于服务端 v3/}).click();
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v4'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v4'}).waitFor();
     expect(other.version).toBe(3);
 
     await context.clearCookies();
@@ -3676,7 +3676,7 @@ it.skipIf(process.env.V3_VERIFY_DELIVERED_PREVIEW !== 'true')("OPC: delivered pr
     await adoptDraft.click();
     await page.getByRole('link',{name:'已采用为草稿 · 查看',exact:true}).waitFor();
     await page.getByLabel('文章正文').fill('先讲真实场景，再说明取景判断，最后安排一次练习。');
-    await page.getByRole('status').filter({hasText:'已在服务端保存 v2'}).waitFor();
+    await page.getByRole('status').filter({hasText:'已保存 v2'}).waitFor();
     await page.getByRole('button',{name:'确认定稿文章',exact:true}).click();
     await expect.poll(async()=>({statuses:await page.getByRole('status').allTextContents(),alerts:await page.getByRole('alert').allTextContents(),version:await page.locator('[class*=version]').allTextContents()}),{timeout:60000}).toMatchObject({statuses:expect.arrayContaining([expect.stringContaining('已定稿')])});
     const contentUrl=page.url();
@@ -3835,7 +3835,7 @@ it("OPC: library finalization closes only on success and account discussion swit
   await dialog.getByRole('button',{name:/选题方向/}).filter({hasText:'改名后的选题方向'}).waitFor();
   await page.route('**/api/trpc/opc.saveContentManual*',route=>route.abort());
   await dialog.getByRole('button',{name:'确认定稿文章',exact:true}).click();
-  await dialog.getByRole('alert').filter({hasText:'保存结果待核实'}).waitFor();
+  await dialog.getByRole('alert').filter({hasText:'还不确定有没有保存成功'}).waitFor();
   expect(await dialog.isVisible()).toBe(true);
   await page.unroute('**/api/trpc/opc.saveContentManual*');
   await dialog.getByRole('button',{name:'恢复草稿同步',exact:true}).click();
@@ -3870,7 +3870,7 @@ it("OPC: library finalization closes only on success and account discussion swit
   await dialog.getByRole('alert').filter({hasText:'已有更新版本'}).waitFor();
   expect(await dialog.getByLabel('文章正文',{exact:true}).inputValue()).toBe('定稿等待期间的展开输入');
   await dialog.getByRole('button',{name:/已比较历史，基于服务端/}).click();
-  await dialog.getByRole('status').filter({hasText:/已在服务端保存.*草稿/}).waitFor();
+  await dialog.getByRole('status').filter({hasText:/已保存 v.*草稿/}).waitFor();
   await dialog.getByRole('button',{name:'← 返回详情',exact:true}).click();
   held=new Promise<void>(resolve=>{release=resolve;});submitted=new Promise<void>(resolve=>{arrived=resolve;});
   await page.route('**/api/trpc/opc.saveContentManual*',async route=>{arrived();await held;await route.continue();});
