@@ -2573,7 +2573,7 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
       sourceContentId:versions[1].id,kind:'brief',status:'draft',title:'仅本账号内容',body:'另一标签已保存'});
     await page.getByRole('alert').filter({hasText:'已有更新版本'}).waitFor();
     expect(await body.inputValue()).toBe('未知结果后继续写，不能被旧结果覆盖');
-    await page.getByRole('button',{name:/已比较历史，基于服务端 v3/}).click();
+    await page.getByRole('button',{name:/我已看过最新版本，在 v3 基础上保留我的编辑/}).click();
     await page.getByRole('status').filter({hasText:'已保存 v4'}).waitFor();
     expect(other.version).toBe(3);
 
@@ -3869,7 +3869,7 @@ it("OPC: library finalization closes only on success and account discussion swit
   await page.getByRole('button',{name:'确认修改',exact:true}).click();
   await dialog.getByRole('alert').filter({hasText:'已有更新版本'}).waitFor();
   expect(await dialog.getByLabel('文章正文',{exact:true}).inputValue()).toBe('定稿等待期间的展开输入');
-  await dialog.getByRole('button',{name:/已比较历史，基于服务端/}).click();
+  await dialog.getByRole('button',{name:/我已看过最新版本，在 v\d+ 基础上保留我的编辑/}).click();
   await dialog.getByRole('status').filter({hasText:/已保存 v.*草稿/}).waitFor();
   await dialog.getByRole('button',{name:'← 返回详情',exact:true}).click();
   held=new Promise<void>(resolve=>{release=resolve;});submitted=new Promise<void>(resolve=>{arrived=resolve;});
@@ -4002,7 +4002,7 @@ it('OPC: boundary browser freezes expanded edits across a delayed real adoption 
   await page.screenshot({path:process.env.V3_WORKBENCH_OUTPUT+'/boundary-adoption-conflict.png'});
   const {writeFileSync}=await import('node:fs');
   writeFileSync(process.env.V3_WORKBENCH_OUTPUT+'/boundary-adoption.json',JSON.stringify({transport:'real local adoption response held after route.fetch',savedDraft,versions:await rows()}));
-  await page.getByRole('button',{name:/已比较历史，基于服务端 v1/}).click();
+  await page.getByRole('button',{name:/我已看过最新版本，在 v1 基础上保留我的编辑/}).click();
   await expect.poll(async()=>(await rows()).length,{timeout:30000}).toBe(2);
   await page.getByText('账号已保存 v2 · 草稿',{exact:true}).waitFor();
   await page.getByRole('button',{name:'展开编辑',exact:true}).click();await page.getByLabel('展开编辑正文',{exact:true}).fill('取消的正文');await page.getByRole('button',{name:'取消',exact:true}).click();
