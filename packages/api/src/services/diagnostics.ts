@@ -6,19 +6,18 @@
 
 import { testRuntimeStopLoss } from './turn/settings/stopLossMonitor';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getRateLimiter, DEFAULT_RATE_LIMIT_CONFIGS } from './rateLimiter';
-import { testBillingPrededuct, testBillingIdempotency, testBillingReconcile } from './diagnosticsBilling';
+import { testBillingReconcile } from './diagnosticsBilling';
 import { openRouterKeyConfigured } from './models/openRouterKey';
 import { logger } from '../lib/logger';
 import { realModelUsedOrStored } from './modelIdentity/usageAliases';
-import { readDiagnosticSummary, readDiagnosticTestHistory, readLatestDiagnosticResults } from './diagnosticsResults';
+import { readDiagnosticSummary, readLatestDiagnosticResults } from './diagnosticsResults';
 
 // ============================================
 // 类型定义
 // ============================================
 
 export type DiagnosticStatus = 'passed' | 'failed' | 'warning' | 'skipped' | 'error';
-export type DiagnosticCategory = 'ai' | 'billing' | 'security' | 'performance' | 'data';
+export type DiagnosticCategory = 'ai' | 'billing';
 
 export interface DiagnosticTestResult {
   testId: string;
@@ -58,26 +57,6 @@ export interface DiagnosticContext {
   runType?: 'manual' | 'cron' | 'ci';
 }
 
-// ============================================
-// 测试定义
-// ============================================
-
-const TEST_DEFINITIONS = [
-  // AI 功能测试
-  { id: 'ai_model_status', name: 'AI 模型状态检查', category: 'ai' as DiagnosticCategory },
-
-  // 计费功能测试 (3项)
-  { id: 'billing_prededuct', name: '预扣记录只读检查', category: 'billing' as DiagnosticCategory },
-  { id: 'billing_idempotency', name: '幂等字段只读检查', category: 'billing' as DiagnosticCategory },
-  { id: 'billing_reconcile', name: '余额对账测试', category: 'billing' as DiagnosticCategory },
-
-  { id: 'runtime_stop_loss', name: 'Runtime 成本与余额告警', category: 'billing' as DiagnosticCategory },
-
-  // 安全功能测试 (3项)
-  { id: 'security_ratelimit', name: '速率限制测试', category: 'security' as DiagnosticCategory },
-  { id: 'security_circuit_breaker', name: '消费熔断测试', category: 'security' as DiagnosticCategory },
-  { id: 'security_rls', name: 'RLS 数据隔离测试', category: 'security' as DiagnosticCategory },
-];
 
 // ============================================
 // 辅助函数
@@ -176,170 +155,15 @@ async function testAIModelStatus(ctx: DiagnosticContext): Promise<DiagnosticTest
   }
 }
 
-async function testRateLimit(ctx: DiagnosticContext): Promise<DiagnosticTestResult> {
-  const testId = 'security_ratelimit';
-  const testName = '速率限制测试';
-  const category: DiagnosticCategory = 'security';
-
-  try {
-    const { result, latencyMs } = await measureLatency(async () => {
-      const rateLimiter = getRateLimiter();
-
-      // 测试速率限制器
-      const testUserId = 'test_diagnostic_user';
-      const checkResult = rateLimiter.check(testUserId, 'ai');
-
-      return {
-        configuredLimits: DEFAULT_RATE_LIMIT_CONFIGS,
-        testResult: checkResult,
-        storeSize: rateLimiter.getStoreSize(),
-        isConfigured: checkResult.limit > 0,
-      };
-    });
-
-    return {
-      testId,
-      testName,
-      category,
-      status: result.isConfigured ? 'warning' : 'failed',
-      message: `仅本地限流器检查: ${result.testResult.limit}/分钟；未验证请求链路限流或 Redis 故障处理`,
-      details: result,
-      latencyMs,
-    };
-  } catch (error) {
-    return {
-      testId,
-      testName,
-      category,
-      status: 'error',
-      message: createDiagnosticFailureMessage(),
-      latencyMs: 0,
-    };
-  }
-}
-
-/**
- * 测试 10: 消费熔断测试
- */
-async function testCircuitBreaker(ctx: DiagnosticContext): Promise<DiagnosticTestResult> {
-  const testId = 'security_circuit_breaker';
-  const testName = '消费熔断测试';
-  const category: DiagnosticCategory = 'security';
-
-  try {
-    const { result, latencyMs } = await measureLatency(async () => {
-      // 检查系统设置中的熔断配置
-      const { data: settings } = await ctx.supabase
-        .from('system_settings')
-        .select('value')
-        .eq('key', 'security')
-        .single();
-
-      const securitySettings = settings?.value as {
-        maxCreditsPerHour?: number;
-        circuitBreakerEnabled?: boolean;
-      } | null;
-
-      // 默认熔断阈值
-      const maxCreditsPerHour = securitySettings?.maxCreditsPerHour ?? 10000;
-      const circuitBreakerEnabled = securitySettings?.circuitBreakerEnabled ?? true;
-
-      return {
-        maxCreditsPerHour,
-        circuitBreakerEnabled,
-        settingsFound: settings !== null,
-      };
-    });
-
-    return {
-      testId,
-      testName,
-      category,
-      status: 'warning',
-      message: '仅读取旧熔断配置及默认值；未验证消费熔断是否在请求链路生效',
-      details: result,
-      latencyMs,
-    };
-  } catch (error) {
-    return {
-      testId,
-      testName,
-      category,
-      status: 'error',
-      message: createDiagnosticFailureMessage(),
-      latencyMs: 0,
-    };
-  }
-}
-
-/**
- * 测试 11: RLS 数据隔离测试
- */
-async function testRLSIsolation(ctx: DiagnosticContext): Promise<DiagnosticTestResult> {
-  const testId = 'security_rls';
-  const testName = 'RLS 数据隔离测试';
-  const category: DiagnosticCategory = 'security';
-
-  try {
-    const { result, latencyMs } = await measureLatency(async () => {
-      // 这里使用的是 service-role 上下文，无法直接验证用户视角的 RLS 效果。
-      // 退而求其次，只做表可访问性检查，并显式标记为未验证，避免误报 passed。
-      const tablesToCheck = [
-        'profiles',
-        'conversations',
-        'messages',
-        'credit_transactions',
-        'billing_history',
-        'tickets',
-        'token_stats',
-        'ai_usage_logs',
-      ];
-
-      const tableStatuses: Record<string, boolean> = {};
-      const inaccessibleTables: string[] = [];
-
-      for (const table of tablesToCheck) {
-        const { error } = await ctx.supabase.from(table).select('id').limit(0);
-        const isAccessible = !error;
-        tableStatuses[table] = isAccessible;
-        if (!isAccessible) {
-          inaccessibleTables.push(table);
-        }
-      }
-
-      const accessibleTables = Object.values(tableStatuses).filter(Boolean).length;
-
-      return {
-        tablesToCheck: tablesToCheck.length,
-        accessibleTables,
-        inaccessibleTables,
-        tableStatuses,
-        rlsConfigured: false,
-        rlsVerified: false,
-        verificationMode: 'service-role-unverified',
-      };
-    });
-
-    return {
-      testId,
-      testName,
-      category,
-      status: 'warning',
-      message: `无法通过 service-role 客户端验证 RLS 隔离，仅确认 ${result.accessibleTables}/${result.tablesToCheck} 张表可访问`,
-      details: result,
-      latencyMs,
-    };
-  } catch (error) {
-    return {
-      testId,
-      testName,
-      category,
-      status: 'error',
-      message: createDiagnosticFailureMessage(),
-      latencyMs: 0,
-    };
-  }
-}
+// Every check here verifies something real. The former read-only probes for pre-deduction, idempotency, the local rate
+// limiter, the retired circuit-breaker setting and table reachability could only ever answer "not verified" and kept the page
+// on a permanent warning; they were removed on 2026-12-03 (Owner decision). Those properties are covered by integration tests.
+type DiagnosticTest = { id: string; name: string; category: DiagnosticCategory; run: (ctx: DiagnosticContext) => Promise<DiagnosticTestResult> };
+const TESTS: DiagnosticTest[] = [
+  { id: 'ai_model_status', name: 'AI 模型状态检查', category: 'ai', run: testAIModelStatus },
+  { id: 'billing_reconcile', name: '余额对账测试', category: 'billing', run: testBillingReconcile },
+  { id: 'runtime_stop_loss', name: 'Runtime 成本与余额告警', category: 'billing', run: testRuntimeStopLoss },
+];
 
 // ============================================
 // 主服务类
@@ -373,17 +197,7 @@ export class DiagnosticsService {
       runType: this.runType,
     };
 
-    // 运行所有测试
-    const testFunctions = [
-      testAIModelStatus,
-      testBillingPrededuct,
-      testBillingIdempotency,
-      testBillingReconcile,
-      testRuntimeStopLoss,
-      testRateLimit,
-      testCircuitBreaker,
-      testRLSIsolation,
-    ];
+    const testFunctions = TESTS.map(test => test.run);
 
     for (const testFn of testFunctions) {
       try {
@@ -426,16 +240,7 @@ export class DiagnosticsService {
       runType: this.runType,
     };
 
-    // 根据类别选择测试
-    const testMap: Record<DiagnosticCategory, Array<(ctx: DiagnosticContext) => Promise<DiagnosticTestResult>>> = {
-      ai: [testAIModelStatus],
-      billing: [testBillingPrededuct, testBillingIdempotency, testBillingReconcile, testRuntimeStopLoss],
-      security: [testRateLimit, testCircuitBreaker, testRLSIsolation],
-      performance: [],
-      data: [],
-    };
-
-    const tests = testMap[category] ?? [];
+    const tests = TESTS.filter(test => test.category === category).map(test => test.run);
 
     for (const testFn of tests) {
       try {
@@ -472,17 +277,7 @@ export class DiagnosticsService {
       runType: this.runType,
     };
 
-    const testMap: Record<string, (ctx: DiagnosticContext) => Promise<DiagnosticTestResult>> = {
-      billing_prededuct: testBillingPrededuct,
-      billing_idempotency: testBillingIdempotency,
-      billing_reconcile: testBillingReconcile,
-      runtime_stop_loss: testRuntimeStopLoss,
-      security_ratelimit: testRateLimit,
-      security_circuit_breaker: testCircuitBreaker,
-      security_rls: testRLSIsolation,
-    };
-
-    const testFn = testMap[testId];
+    const testFn = TESTS.find(test => test.id === testId)?.run;
     if (!testFn) return null;
 
     try {
@@ -496,37 +291,16 @@ export class DiagnosticsService {
   }
 
   /**
-   * 获取测试定义列表
-   */
-  getTestDefinitions() {
-    return TEST_DEFINITIONS;
-  }
-
-  /**
    * 获取最新测试结果
    */
   async getLatestResults(): Promise<DiagnosticTestResult[]> {
-    return (await readLatestDiagnosticResults(this.supabaseAdmin, TEST_DEFINITIONS.map((test) => test.id))).map((row) => ({
+    return (await readLatestDiagnosticResults(this.supabaseAdmin, TESTS.map((test) => test.id))).map((row) => ({
       testId: row.test_id,
       testName: row.test_name,
       category: row.category as DiagnosticCategory,
       status: row.status as DiagnosticStatus,
       message: row.message ?? '',
       details: row.details,
-      latencyMs: row.latency_ms ?? 0,
-    }));
-  }
-
-  /**
-   * 获取测试历史
-   */
-  async getTestHistory(testId: string, limit: number = 10): Promise<DiagnosticTestResult[]> {
-    return (await readDiagnosticTestHistory(this.supabaseAdmin, testId, limit)).map((row) => ({
-      testId,
-      testName: TEST_DEFINITIONS.find((t) => t.id === testId)?.name ?? testId,
-      category: TEST_DEFINITIONS.find((t) => t.id === testId)?.category ?? 'ai',
-      status: row.status as DiagnosticStatus,
-      message: row.message ?? '',
       latencyMs: row.latency_ms ?? 0,
     }));
   }

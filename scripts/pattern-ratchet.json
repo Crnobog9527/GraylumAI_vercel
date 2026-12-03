@@ -19,7 +19,7 @@
       ],
       "regex": "\\.from\\('system_settings'\\)",
       "count": "files",
-      "max": 46
+      "max": 45
     },
     {
       "id": "process-env-direct-read",
