@@ -48,6 +48,8 @@ function createRecordingSupabase(options: { activityInsertError?: { code: string
   return { supabase: { from, rpc }, calls };
 }
 
+// The parametrised cases pick a procedure by name.
+type ByName = Record<string, (input: unknown) => Promise<unknown>>;
 const SELF_ID = '22222222-2222-4222-8222-222222222222';
 
 function createCaller(adminSupabase: unknown, adminId = 'admin-user') {
@@ -65,7 +67,7 @@ function createCaller(adminSupabase: unknown, adminId = 'admin-user') {
     supabasePublic: {},
     supabaseAdmin: adminSupabase,
     hasSupabaseAdminPrivileges: true,
-  } as any);
+  } as unknown as Parameters<typeof adminRouter.createCaller>[0]);
 }
 
 const selectedColumns = (calls: Call[], table: string) =>
@@ -103,7 +105,7 @@ describe('admin user access projections (0144 column grants)', () => {
     ['updateUserRole', { role: 'admin' as const }, { role: 'admin' }, 'role_change'],
   ])('%s writes only the managed column and records the audit entry', async (name, input, update, actionType) => {
     const { supabase, calls } = createRecordingSupabase();
-    const caller = createCaller(supabase) as any;
+    const caller = createCaller(supabase) as unknown as ByName;
 
     await expect(caller[name]({ userId: '11111111-1111-4111-8111-111111111111', ...input }))
       .resolves.toMatchObject({ auditRecorded: true });
@@ -123,7 +125,7 @@ describe('admin user access projections (0144 column grants)', () => {
     ['updateUserRole', { role: 'user' as const }, '不能取消自己的管理员身份'],
   ])('%s refuses an admin locking themselves out and writes nothing', async (name, input, message) => {
     const { supabase, calls } = createRecordingSupabase();
-    const caller = createCaller(supabase, SELF_ID) as any;
+    const caller = createCaller(supabase, SELF_ID) as unknown as ByName;
 
     await expect(caller[name]({ userId: SELF_ID, ...input })).rejects.toMatchObject({
       code: 'BAD_REQUEST', message: expect.stringContaining(message),
@@ -136,7 +138,7 @@ describe('admin user access projections (0144 column grants)', () => {
     ['updateUserRole', { role: 'admin' as const }],
   ])('%s still lets an admin keep their own access', async (name, input) => {
     const { supabase, calls } = createRecordingSupabase();
-    const caller = createCaller(supabase, SELF_ID) as any;
+    const caller = createCaller(supabase, SELF_ID) as unknown as ByName;
 
     await expect(caller[name]({ userId: SELF_ID, ...input })).resolves.toMatchObject({ auditRecorded: true });
     expect(calls.filter((call) => call.op === 'update')).toHaveLength(1);
