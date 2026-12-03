@@ -6,6 +6,11 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, expect as browserExpect, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildPromptSkillPackage, promptSkillDirectoryName } from '@repo/api/skills/promptPackage';
+
+// A module whose Skill this page once wrote from one prompt (version 3 of it).
+const WRITTEN = '0e26a63b-7223-4ea4-aafc-2a3190c78761';
+const writtenPackage = buildPromptSkillPackage({ directoryName: promptSkillDirectoryName(WRITTEN), title: '标题助手', prompt: '旧提示词' });
 
 let browser: Browser;
 let code: string;
@@ -16,7 +21,8 @@ beforeAll(async () => {
   const { build } = await import(pathToFileURL(vite).href);
   const source = fileURLToPath(new URL('./page.tsx', import.meta.url));
   const mock = `
-    if (!globalThis.crypto.randomUUID) { let n = 0; globalThis.crypto.randomUUID = () => 'uuid-' + (++n); }
+    if (!globalThis.crypto.randomUUID) { let n = 0;
+      globalThis.crypto.randomUUID = () => '00000000-0000-4000-8000-' + String(++n).padStart(12, '0'); }
     const mod = over => ({ id: 'm1', title: '写作助手', description: '一句话说明', full_description: null, prompt_content: 'PROMPT',
       system_prompt: null, user_prompt_template: null, model_id: null, platform: 'all', features: null, examples: '["例一","例二"]',
       preparation_questions: null, icon: 'Wand2', image_url: null, badge_type: null, badge_text: null, credits_display: null,
@@ -25,7 +31,8 @@ beforeAll(async () => {
     const modules = [mod({}), mod({ id: 'm2', title: '营销文案', description: null, prompt_content: 'P2', category: 'marketing',
       active: false, is_featured: true, examples: null }), ...(window.withSkills ? [
       mod({ id: 'm3', title: '定位', prompt_content: null, skill_id: 's1', active: true }),
-      mod({ id: 'm4', title: '定位旧入口', prompt_content: null, skill_id: 's1', active: false })] : [])];
+      mod({ id: 'm4', title: '定位旧入口', prompt_content: null, skill_id: 's1', active: false }),
+      mod({ id: '${WRITTEN}', title: '标题助手', prompt_content: null, skill_id: 's2', model_id: 'model-a', active: false })] : [])];
     const skill = over => ({ id: 's1', skill_key: 'positioning', draft_content: '', status: 'published', published_version: 18,
       published_content_hash: 'ab'.repeat(32), published_at: '2026-11-01T00:00:00Z', ...over });
     const skills = [skill({}), skill({ id: 's2', skill_key: 'weekly-topics', published_version: 4 }),
@@ -43,15 +50,18 @@ beforeAll(async () => {
       useUtils: () => ({
         admin: { getPromptsDashboard: { cancel: async () => {}, setData: () => {}, invalidate: async () => {} } },
         // skills.list answers in pages, as the server does (the second page holds the last Skill)
-        skills: { readModule: { fetch: async () => null }, list: { invalidate: async () => {}, fetch: async ({ offset }) => {
-          window.skillReads = (window.skillReads ?? 0) + 1;
-          return { skills: offset === 0 ? skills.slice(0, 2) : skills.slice(2), total: skills.length }; } },
+        skills: { readModule: { fetch: async ({ id }) => id !== '${WRITTEN}' ? null : { skillId: 's2', expectedVersion: 3,
+          directoryName: ${JSON.stringify(writtenPackage.directoryName)}, files: ${JSON.stringify(writtenPackage.files)},
+          workflow: { kind: 'document', steps: ${JSON.stringify(writtenPackage.steps)} } } },
+          list: { invalidate: async () => {}, fetch: async ({ offset }) => {
+            window.skillReads = (window.skillReads ?? 0) + 1;
+            return { skills: offset === 0 ? skills.slice(0, 2) : skills.slice(2), total: skills.length }; } },
           // every module's binding, including one in another category that the table does not show
           moduleBindings: { invalidate: async () => {}, fetch: async () => ({ complete: !window.partialBindings, modules: [
             ...modules.map(m => ({ id: m.id, title: m.title, skill_id: m.skill_id, active: m.active })),
             { id: 'elsewhere', title: '别的分类里的模块', skill_id: 's1', active: true }] }) } },
       }),
-      settings: { getSummaryModels: { useQuery: () => ({ data: undefined }) } },
+      settings: { getSummaryModels: { useQuery: () => ({ data: [{ id: 'model-a', name: '模型 A', available: true }] }) } },
       skills: { saveModule: mutation('saveSkill'), archive: mutation('archiveSkill'), bindModule: mutation('bindModule') },
       admin: {
         getPromptsDashboard: { useQuery: input => { window.queries.push(input);
@@ -69,8 +79,12 @@ beforeAll(async () => {
     plugins: [{ name: 'prompts-local-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;
       if (id === '@/trpc/client' || id.endsWith('/trpc/client')) return '\0prompts-trpc';
+      // The per-module setting cards have their own tests; here only whether they are shown matters.
+      if (id.endsWith('/components/admin/ModuleSettings')) return '\0prompts-module-settings';
     }, load(id: string) {
       if (id === '\0prompts-trpc') return mock;
+      if (id === '\0prompts-module-settings') return `import React from 'react';
+        export const ModuleSettings = () => React.createElement('div', { 'data-testid': 'module-settings' });`;
       if (id === entry) return `import React from 'react'; import { createRoot } from 'react-dom/client';
         import Page from ${JSON.stringify(source)};
         createRoot(document.getElementById('root')).render(React.createElement(Page));`;
@@ -164,51 +178,70 @@ it('the list: counts, row actions, the category filter and every batch action se
   } finally { await page.close(); }
 }, 30000);
 
-it('the editor dialog: a new prompt module and an edited one send the whole form; Skill mode waits for a reviewed Skill', async () => {
-  const { page, errors } = await open();
+type Sent = { moduleId: string; directoryName: string; files: { path: string; base64: string }[] } & Record<string, unknown>;
+const decoded = (base64: string) => Buffer.from(base64, 'base64').toString('utf8');
+async function pickModel(page: Page) {
+  await page.getByRole('dialog').getByText('对话模型 *').locator('xpath=following-sibling::button').click();
+  await page.getByRole('option', { name: '模型 A' }).click();
+}
+
+it('the editor dialog: one prompt is published as a Skill, later saves are new versions of the same Skill', async () => {
+  const { page, errors } = await open(true);
   try {
+    // New module: a name, a model, a prompt and the social media answer are all it takes.
     await page.getByRole('button', { name: '新建模块' }).click();
     const dialog = page.getByRole('dialog');
+    const save = dialog.getByTestId('prompt-save');
     await browserExpect(dialog.getByText('新建功能模块')).toBeVisible();
-    await browserExpect(dialog.getByTestId('prompt-save')).toBeDisabled();
-    await dialog.getByTestId('prompt-name-input').fill('短视频脚本');
-    await browserExpect(dialog.getByTestId('prompt-save')).toBeDisabled();
-    await dialog.getByTestId('prompt-content-input').fill('写一个脚本');
-    await dialog.getByTestId('prompt-description-input').fill('卡片说明');
-    await dialog.getByTestId('prompt-sort-order-input').fill('7');
-    await dialog.getByPlaceholder('每行一个').first().fill('快\n\n 准 ');
-    await dialog.getByTestId('module-featured-switch').click();
-    await browserExpect(dialog.getByTestId('prompt-save')).toHaveText('保存');
-    await dialog.getByTestId('prompt-save').click();
-    expect(await calls(page)).toEqual([['createPrompt', {
-      name: '短视频脚本', description: '卡片说明', content: '写一个脚本', platform: 'all', features: ['快', '准'], icon: 'Wand2',
-      category: 'other', sortOrder: 7, active: true, isFeatured: true,
-    }]]);
-    await browserExpect(dialog).toHaveCount(0);
-
-    await page.getByTestId('admin-prompt-edit-m1').click();
-    await browserExpect(dialog.getByText('编辑功能模块')).toBeVisible();
     await browserExpect(dialog.getByLabel('功能类型')).toHaveValue('prompt');
-    await browserExpect(dialog.getByTestId('prompt-name-input')).toHaveValue('写作助手');
-    await browserExpect(dialog.getByTestId('prompt-content-input')).toHaveValue('PROMPT');
-    await browserExpect(dialog.getByTestId('prompt-sort-order-input')).toHaveValue('3');
-    await browserExpect(dialog.getByPlaceholder('每行一个').nth(1)).toHaveValue('例一\n例二');
-    await dialog.getByTestId('prompt-name-input').fill('写作助手 2');
-    await dialog.getByTestId('module-active-switch').click();
-    await dialog.getByTestId('prompt-save').click();
-    expect((await calls(page))[1]).toEqual(['updatePrompt', {
-      id: 'm1', name: '写作助手 2', description: '一句话说明', fullDescription: null, content: 'PROMPT', systemPrompt: null,
-      userPromptTemplate: null, modelId: null, platform: 'all', features: null, examples: ['例一', '例二'], userQuestions: null,
-      icon: 'Wand2', imageUrl: null, badgeType: null, badgeText: null, creditsDisplay: null, category: 'writing', sortOrder: 3,
-      active: false, isFeatured: false,
-    }]);
+    await dialog.getByTestId('prompt-name-input').fill('短视频脚本');
+    await dialog.getByTestId('prompt-description-input').fill('卡片说明');
+    await dialog.getByTestId('prompt-content-input').fill('你是短视频脚本助手。\n每次给三个开头。');
+    await dialog.getByPlaceholder('每行一个').first().fill('快\n\n 准 ');
+    await browserExpect(save).toBeDisabled(); // no model yet
+    await pickModel(page);
+    await browserExpect(save).toBeDisabled(); // the social media question is not answered yet
+    await dialog.getByRole('radio', { name: /^否/ }).check();
+    await browserExpect(save).toHaveText('保存并发布');
+    await save.click();
     await browserExpect(dialog).toHaveCount(0);
+    const [[name, sent]] = await calls(page) as [[string, Sent]];
+    expect(name).toBe('saveSkill');
+    // the Skills are read again after a publication (two pages on opening, two after), so the new version shows without a reload
+    expect(await page.evaluate('window.skillReads')).toBe(4);
+    expect(sent).toMatchObject({ expectedUpdatedAt: null, expectedVersion: 0, kind: 'document', socialMediaRelated: false,
+      resourcePlanReviewed: true, steps: [{ title: '短视频脚本', resources: ['SKILL.md'] }],
+      module: { title: '短视频脚本', description: '卡片说明', model_id: 'model-a', features: '["快","准"]', active: true } });
+    // the internal name comes from the whole module id, and the file carries the prompt word for word
+    expect(sent.directoryName).toBe(promptSkillDirectoryName(sent.moduleId));
+    expect(sent.files.map(file => file.path)).toEqual(['SKILL.md']);
+    expect(decoded(sent.files[0].base64).endsWith('\n你是短视频脚本助手。\n每次给三个开头。\n')).toBe(true);
+    expect(decoded(sent.files[0].base64)).toContain('description: "卡片说明"');
 
+    // A module this page wrote opens as its prompt again; saving publishes the next version under the same name.
+    await page.getByTestId(`admin-prompt-edit-${WRITTEN}`).click();
+    await browserExpect(dialog.getByLabel('功能类型')).toHaveValue('prompt');
+    await browserExpect(dialog.getByLabel('功能类型')).toBeDisabled();
+    await browserExpect(dialog.getByTestId('prompt-content-input')).toHaveValue('旧提示词');
+    await browserExpect(dialog.getByRole('radio')).toHaveCount(0); // asked only for a first Skill
+    await browserExpect(dialog.getByTestId('module-settings')).toHaveCount(1); // its separate settings stay reachable
+    await dialog.getByTestId('prompt-content-input').fill('  ');
+    await browserExpect(save).toBeDisabled(); // an empty prompt is not published
+    await dialog.getByTestId('prompt-content-input').fill('新提示词');
+    await save.click();
+    await browserExpect(dialog).toHaveCount(0);
+    const again = (await calls(page))[1][1] as Sent;
+    expect(again).toMatchObject({ moduleId: WRITTEN, skillId: 's2', expectedVersion: 3, directoryName: writtenPackage.directoryName,
+      expectedUpdatedAt: '2026-01-02T00:00:00Z' });
+    expect(again).not.toHaveProperty('socialMediaRelated');
+    expect(decoded(again.files[0].base64).endsWith('\n新提示词\n')).toBe(true);
+
+    // The folder kind is unchanged: it waits for an imported, reviewed Skill.
     await page.getByRole('button', { name: '新建模块' }).click();
     await dialog.getByTestId('prompt-name-input').fill('定位 Skill');
     await dialog.getByLabel('功能类型').selectOption('skill');
-    await browserExpect(dialog.getByTestId('prompt-save')).toHaveText('发布 Skill 与模块');
-    await browserExpect(dialog.getByTestId('prompt-save')).toBeDisabled();
+    await browserExpect(save).toHaveText('发布 Skill 与模块');
+    await browserExpect(save).toBeDisabled();
     await browserExpect(dialog.getByTestId('prompt-content-input')).toHaveCount(0);
     await dialog.getByRole('button', { name: '取消' }).click();
     await browserExpect(dialog).toHaveCount(0);
@@ -266,10 +299,10 @@ it('the Skill behind a module: version and status in the list, archive and rebin
     // an off-the-shelf module can switch to another published Skill (never an archived one) or drop its binding
     await page.getByRole('button', { name: '管理 定位旧入口 的 Skill' }).click();
     await panel.getByTestId('admin-module-skill-target').click();
-    await browserExpect(page.getByRole('option')).toHaveText([/^没有模块在用的 Skill（编号 s2.*发布） · 第 4 版$/]);
+    await browserExpect(page.getByRole('option')).toHaveText(['「标题助手」的 Skill · 第 4 版']); // named by the module that uses it
     await page.getByRole('option').first().click();
     await panel.getByRole('button', { name: '更换绑定' }).click();
-    await browserExpect(confirm.locator('dd')).toHaveText(/「定位」、「定位旧入口」、「别的分类里的模块」的 Skill（第 18 版）.*没有模块在用的 Skill（编号 s2.*第 4 版）/);
+    await browserExpect(confirm.locator('dd')).toHaveText(/「定位」、「定位旧入口」、「别的分类里的模块」的 Skill（第 18 版）.*「标题助手」的 Skill（第 4 版）/);
     await confirm.getByRole('button', { name: '确认更换' }).click();
     await panel.getByRole('button', { name: '解除绑定' }).click();
     await browserExpect(confirm).toContainText('不能上架');

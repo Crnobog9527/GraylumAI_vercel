@@ -3,6 +3,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { emptySkillForm, skillPublicationFields, type SkillForm } from './module-skill-editor';
+import {
+  PromptSkillError, buildPromptSkillPackage, promptSkillDirectoryName, promptSkillProblemText, readPromptSkillPackage,
+} from '@repo/api/skills/promptPackage';
 import { trpc } from '@/trpc/client';
 import { allSkills } from '@/components/admin/fusionReviewSettingsView';
 import type { ModuleBinding, ModuleSkill } from './moduleSkillView';
@@ -21,7 +24,7 @@ export interface SkillModelsView { data: inferRouterOutputs<AppRouter>['settings
 export function usePromptsAdmin() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mode, setMode] = useState<'prompt' | 'skill'>('prompt');
-  const skillModels = trpc.settings.getSummaryModels.useQuery({use:'skill'},{enabled:mode==='skill'});
+  const skillModels = trpc.settings.getSummaryModels.useQuery({use:'skill'}); // both types publish a Skill
   const [skillForm, setSkillForm] = useState<SkillForm>(emptySkillForm);
   const [skillIdentity, setSkillIdentity] = useState<{
     moduleId: string; skillId: string; revisionId: string; requestId: string; expectedVersion: number
@@ -90,13 +93,6 @@ export function usePromptsAdmin() {
     const present = new Set((dashboard.modules ?? dashboard.prompts ?? []).map(m => m.id));
     setSelectedModuleIds(ids => ids.filter(id => present.has(id)));
   }, [dashboard]);
-
-  const createPrompt = trpc.admin.createPrompt.useMutation({
-    onSuccess: async () => {
-      await refetch();
-      closeDialog();
-    }
-  });
 
   const updatePrompt = trpc.admin.updatePrompt.useMutation({
     onSuccess: async () => {
@@ -177,6 +173,9 @@ export function usePromptsAdmin() {
         if (session !== editorSession.current) return;
         if (!data) throw new Error('Skill 配置不存在');
         setSkillIdentity(current => current?.moduleId === module.id ? { ...current, skillId: data.skillId, expectedVersion: data.expectedVersion } : current);
+        // A package this page wrote from one prompt opens as that prompt again; any other package opens as files and steps.
+        const written = readPromptSkillPackage(data.files);
+        if (written) { setMode('prompt'); setFormData(current => ({ ...current, content: written.prompt })); }
         setSkillForm({ directoryName: data.directoryName, kind: data.workflow.kind, files: data.files,
           planResources: data.workflow.planResources, reportGeneration: data.workflow.reportGeneration,
           steps: data.workflow.steps.map(s => ({ title: s.title, resources: s.resources, information:s.information })), reviewed: false });
@@ -249,46 +248,36 @@ export function usePromptsAdmin() {
 
   const handleSubmit = () => {
     const payload = buildPayload();
-    if (mode === 'skill') {
-      if (skillReading || skillLoading || saveSkill.isPending || !skillIdentity || !formData.modelId || !skillForm.reviewed) return;
-      setSkillError('');
-      saveSkill.mutate({ ...skillIdentity, expectedUpdatedAt: editingModule?.updated_at ?? null,
-        directoryName: skillForm.directoryName, ...skillPublicationFields(skillForm), resourcePlanReviewed: true,
-        module: { title: formData.title, description: formData.description || null,
-          full_description: formData.fullDescription || null, model_id: formData.modelId,
-          platform: formData.platform, category: formData.category, icon: formData.icon,
-          image_url: formData.imageUrl || null, badge_type: formData.badgeType === 'none' ? null : formData.badgeType,
-          badge_text: formData.badgeText || null, credits_display: formData.creditsDisplay || null,
-          sort_order: parseInt(formData.sortOrder) || 0, active: formData.active, is_featured: formData.isFeatured,
-          features: payload.features ? JSON.stringify(payload.features) : null,
-          examples: payload.examples ? JSON.stringify(payload.examples) : null,
-          preparation_questions: payload.userQuestions ? JSON.stringify(payload.userQuestions) : null,
-        },
-      }, { onError: e => setSkillError(e.message) });
-      return;
+    if (skillReading || skillLoading || saveSkill.isPending || !skillIdentity || !formData.modelId) return;
+    if (mode === 'skill' && !skillForm.reviewed) return;
+    setSkillError('');
+    let publication: ReturnType<typeof skillPublicationFields> & { directoryName: string };
+    if (mode === 'skill') publication = { directoryName: skillForm.directoryName, ...skillPublicationFields(skillForm) };
+    else {
+      // 提示词对话：这段提示词包成只有一个 SKILL.md 的标准 Skill 包，和上传文件夹走同一条发布路径。
+      // 内部名称取已发布包的（发新版本时不变），第一次发布时由模块编号生成。
+      try {
+        const built = buildPromptSkillPackage({ title: formData.title, description: formData.description, prompt: formData.content,
+          directoryName: editingModule?.skill_id && skillForm.directoryName ? skillForm.directoryName
+            : promptSkillDirectoryName(skillIdentity.moduleId) });
+        publication = { ...built, ...(skillForm.socialMediaRelated !== undefined ? { socialMediaRelated: skillForm.socialMediaRelated } : {}) };
+      } catch (error) {
+        setSkillError(error instanceof PromptSkillError ? promptSkillProblemText(error.problem) : '提示词没有保存，请稍后再试。');
+        return;
+      }
     }
-
-    if (editingModule) {
-      updatePrompt.mutate({
-        id: editingModule.id,
-        ...payload,
-        description: formData.description || null,
-        fullDescription: formData.fullDescription || null,
-        systemPrompt: formData.systemPrompt || null,
-        userPromptTemplate: formData.userPromptTemplate || null,
-        modelId: formData.modelId || null,
-        features: payload.features ?? null,
-        examples: payload.examples ?? null,
-        userQuestions: payload.userQuestions ?? null,
-        imageUrl: formData.imageUrl || null,
-        badgeType: formData.badgeType === 'none' ? null : formData.badgeType,
-        badgeText: formData.badgeText || null,
-        creditsDisplay: formData.creditsDisplay || null,
-      });
-      return;
-    }
-
-    createPrompt.mutate(payload);
+    saveSkill.mutate({ ...skillIdentity, expectedUpdatedAt: editingModule?.updated_at ?? null, ...publication, resourcePlanReviewed: true,
+      module: { title: formData.title, description: formData.description || null,
+        full_description: formData.fullDescription || null, model_id: formData.modelId,
+        platform: formData.platform, category: formData.category, icon: formData.icon,
+        image_url: formData.imageUrl || null, badge_type: formData.badgeType === 'none' ? null : formData.badgeType,
+        badge_text: formData.badgeText || null, credits_display: formData.creditsDisplay || null,
+        sort_order: parseInt(formData.sortOrder) || 0, active: formData.active, is_featured: formData.isFeatured,
+        features: payload.features ? JSON.stringify(payload.features) : null,
+        examples: payload.examples ? JSON.stringify(payload.examples) : null,
+        preparation_questions: payload.userQuestions ? JSON.stringify(payload.userQuestions) : null,
+      },
+    }, { onError: e => setSkillError(e.message) });
   };
 
   const handleToggleActive = (module: FeatureModule) => {
@@ -408,7 +397,7 @@ export function usePromptsAdmin() {
     confirmation, setConfirmation, confirmationError, setConfirmationError, confirmationPending,
     // the views only read whether a request is in flight and start the two confirmed ones (the full tRPC mutation
     // type cannot be exported by name)
-    saveSkill: { isPending: saveSkill.isPending }, createPrompt: { isPending: createPrompt.isPending },
+    saveSkill: { isPending: saveSkill.isPending },
     updatePrompt: { isPending: updatePrompt.isPending }, batchUpdatePrompts: { isPending: batchUpdatePrompts.isPending },
     deletePrompt: { isPending: deletePrompt.isPending, mutate: (input: { ids: string[] }) => deletePrompt.mutate(input) },
     batchDeletePrompts: { mutate: (input: { ids: string[] }) => batchDeletePrompts.mutate(input) },

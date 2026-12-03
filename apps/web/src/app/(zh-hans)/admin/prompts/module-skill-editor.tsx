@@ -136,7 +136,7 @@ export function ModuleSkillEditor({ value, onChange, error, onError, onReadingCh
 }
 
 /** New modules must answer this before publishing, so a social media Skill is never enabled unflagged. */
-function NewSkillSocialChoice({ value, onChange }: { value: boolean | undefined; onChange: (next: boolean) => void }) {
+export function NewSkillSocialChoice({ value, onChange }: { value: boolean | undefined; onChange: (next: boolean) => void }) {
   return <fieldset className="space-y-1 rounded border border-[var(--border-primary)] p-3 text-sm">
     <legend className="px-1 font-medium">与社交媒体相关（必选）</legend>
     <label className="flex gap-2"><input type="radio" name="new-skill-social" checked={value === true}
