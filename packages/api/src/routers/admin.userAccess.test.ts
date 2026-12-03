@@ -50,7 +50,7 @@ function createRecordingSupabase(options: { activityInsertError?: { code: string
 
 // The parametrised cases pick a procedure by name.
 type ByName = Record<string, (input: unknown) => Promise<unknown>>;
-const SELF_ID = '22222222-2222-4222-8222-222222222222';
+const SELF_ID = 'abcdef22-2222-4222-8222-2222222222ab';
 
 function createCaller(adminSupabase: unknown, adminId = 'admin-user') {
   const profile = { id: adminId, role: 'admin', status: 'active', nickname: 'A', email: 'a@example.com' };
@@ -124,13 +124,16 @@ describe('admin user access projections (0144 column grants)', () => {
     ['updateUserStatus', { status: 'disabled' as const }, '不能禁用或封禁自己的账号'],
     ['updateUserRole', { role: 'user' as const }, '不能取消自己的管理员身份'],
   ])('%s refuses an admin locking themselves out and writes nothing', async (name, input, message) => {
-    const { supabase, calls } = createRecordingSupabase();
-    const caller = createCaller(supabase, SELF_ID) as unknown as ByName;
+    // The same id in another letter case is the same account to the database, so it is refused as well.
+    for (const userId of [SELF_ID, SELF_ID.toUpperCase()]) {
+      const { supabase, calls } = createRecordingSupabase();
+      const caller = createCaller(supabase, SELF_ID) as unknown as ByName;
 
-    await expect(caller[name]({ userId: SELF_ID, ...input })).rejects.toMatchObject({
-      code: 'BAD_REQUEST', message: expect.stringContaining(message),
-    });
-    expect(calls.filter((call) => call.op === 'update' || call.op === 'insert')).toEqual([]);
+      await expect(caller[name]({ userId, ...input })).rejects.toMatchObject({
+        code: 'BAD_REQUEST', message: expect.stringContaining(message),
+      });
+      expect(calls.filter((call) => call.op === 'update' || call.op === 'insert')).toEqual([]);
+    }
   });
 
   it.each([
