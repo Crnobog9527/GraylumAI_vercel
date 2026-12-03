@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { emptySkillForm, skillPublicationFields, type SkillForm } from './module-skill-editor';
 import { trpc } from '@/trpc/client';
+import { allSkills } from '@/components/admin/fusionReviewSettingsView';
+import type { ModuleBinding, ModuleSkill } from './moduleSkillView';
 import { toast } from 'sonner';
 import {
   BATCH_NO_CHANGE, createEmptyForm, parseJsonArray, stringToArray,
@@ -31,7 +33,8 @@ export function usePromptsAdmin() {
   const currentEditorSession = editorSession.current;
   const utils = trpc.useUtils();
   const saveSkill = trpc.skills.saveModule.useMutation({ onSuccess: async () => {
-    await refetch(); editorSession.current++; setDialogOpen(false); setEditingModule(null); setSkillIdentity(null);
+    // a publication changes the Skill's version (or creates the Skill): the list and the Skills are read again together
+    await Promise.all([refetch(), loadSkillsRef.current()]); editorSession.current++; setDialogOpen(false); setEditingModule(null); setSkillIdentity(null);
     setFormData(createEmptyForm());
   } });
   const resetSkill = (module?: FeatureModule) => {
@@ -54,6 +57,29 @@ export function usePromptsAdmin() {
     icon: BATCH_NO_CHANGE,
     isFeatured: BATCH_NO_CHANGE,
   });
+  // The Skill behind each module (key, published version, status) and the module whose Skill is being managed.
+  // Every Skill, not only the first page of 50, so a module's Skill is found whatever its place in that list.
+  const [skills, setSkills] = useState<ModuleSkill[]>([]);
+  // Which module uses which Skill, for every module: the table below shows one category and at most 50 of them.
+  const [skillBindings, setSkillBindings] = useState<{ modules: ModuleBinding[]; complete: boolean }>({ modules: [], complete: false });
+  const loadSkills = async () => {
+    try {
+      await Promise.all([utils.skills.list.invalidate(), utils.skills.moduleBindings.invalidate()]);
+      const [all, bindings] = await Promise.all([allSkills<ModuleSkill>(offset => utils.skills.list.fetch({ offset })),
+        utils.skills.moduleBindings.fetch()]);
+      setSkills(all); setSkillBindings(bindings);
+    } catch {
+      // The table then says the version was not read and the panel does not offer an archive; the next refresh tries again.
+      setSkillBindings(current => ({ ...current, complete: false }));
+    }
+  };
+  const loadSkillsRef = useRef(loadSkills);
+  loadSkillsRef.current = loadSkills;
+  useEffect(() => { void loadSkillsRef.current(); }, []);
+  // Only the id is kept: the panel always shows the module as the latest list has it, also right after a rebinding.
+  const [skillPanelModuleId, setSkillPanelModuleId] = useState<string | null>(null);
+  const setSkillPanelModule = (module: FeatureModule | null) => setSkillPanelModuleId(module?.id ?? null);
+  const refreshSkills = async () => { await Promise.all([refetch(), loadSkills()]); };
   const { data: dashboard, isLoading, error, refetch } = trpc.admin.getPromptsDashboard.useQuery({
     limit: 50,
     category: categoryFilter === 'all' ? undefined : categoryFilter,
@@ -390,6 +416,8 @@ export function usePromptsAdmin() {
     handleDelete, handleToggleModuleSelection, handleToggleSelectAll, handleBatchSetActive, handleOpenBatchEdit,
     handleBatchEditSubmit, handleBatchDisable,
     modules, hasSelectedModules, allModulesSelected, stats, modelsData,
+    skills, skillPanelModule: modules.find(module => module.id === skillPanelModuleId) ?? null, setSkillPanelModule, refreshSkills,
+    skillBindings,
   };
 }
 

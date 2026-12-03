@@ -8,14 +8,16 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { categoryConfig, type FeatureModule } from './promptsShared';
+import { moduleSkillSummary } from './moduleSkillView';
 import type { PromptsAdmin } from './usePromptsAdmin';
 
 // 功能模块列表。从 page.tsx 原样搬出。
 export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
   const {
     selectedModuleIds, deletePrompt, openEditDialog, handleToggleActive, handleToggleFeatured, handleDelete,
-    handleToggleModuleSelection, handleToggleSelectAll, modules, allModulesSelected,
+    handleToggleModuleSelection, handleToggleSelectAll, modules, allModulesSelected, skills, setSkillPanelModule,
   } = admin;
+  const skillsById = new Map(skills.map(skill => [skill.id, skill]));
 
   return (
     <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
@@ -31,6 +33,7 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
                 />
               </TableHead>
               <TableHead>模块</TableHead>
+              <TableHead>Skill</TableHead>
               <TableHead>分类</TableHead>
               <TableHead>精选</TableHead>
               <TableHead>排序</TableHead>
@@ -70,6 +73,21 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
                         </p>
                       </div>
                     </div>
+                  </TableCell>
+                  <TableCell data-testid={`admin-prompt-skill-${module.id}`}>
+                    {(() => {
+                      const skill = moduleSkillSummary(module, skillsById);
+                      // A module without a Skill opens the same panel: it is where an existing Skill can be bound to it.
+                      const tone = skill.kind === 'prompt' ? 'text-amber-400' : skill.runnable ? '' : 'text-rose-400';
+                      return (
+                        <button type="button" onClick={() => setSkillPanelModule(module)} className="text-left hover:underline"
+                          aria-label={`管理 ${module.title} 的 Skill`}>
+                          <span className={`block break-all text-sm font-medium ${skill.kind === 'prompt' ? tone : ''}`}
+                            style={skill.kind === 'prompt' ? undefined : { color: 'var(--text-primary)' }}>{skill.label}</span>
+                          <span className={`block text-xs ${tone}`} style={tone ? undefined : { color: 'var(--text-tertiary)' }}>{skill.detail}</span>
+                        </button>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell>
                     <Badge className={config.color}>
@@ -146,7 +164,7 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
             })}
             {modules.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-12" style={{ color: 'var(--text-disabled)' }}>
+                <TableCell colSpan={9} className="text-center py-12" style={{ color: 'var(--text-disabled)' }}>
                   暂无功能模块，点击上方按钮创建
                 </TableCell>
               </TableRow>
