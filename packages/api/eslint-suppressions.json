@@ -16,7 +16,7 @@
   },
   "src/routers/admin.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "src/routers/admin.userAccess.test.ts": {
@@ -34,11 +34,6 @@
       "count": 1
     }
   },
-  "src/routers/costs.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "src/routers/credits.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
@@ -54,14 +49,11 @@
   },
   "src/routers/diagnostics.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routers/diagnostics.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
       "count": 3
     }
   },
@@ -115,7 +107,7 @@
   },
   "src/routers/settings.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 12
+      "count": 10
     }
   },
   "src/routers/settings.ts": {
@@ -194,7 +186,7 @@
   },
   "src/services/__tests__/diagnosticsBilling.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "src/services/__tests__/modulePublication.test.ts": {
@@ -273,12 +265,12 @@
   },
   "src/services/diagnostics.ts": {
     "@typescript-eslint/no-unused-vars": {
-      "count": 6
+      "count": 2
     }
   },
   "src/services/diagnosticsResults.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 5
+      "count": 4
     }
   },
   "src/services/membershipEligibility.ts": {

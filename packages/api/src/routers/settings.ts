@@ -23,7 +23,6 @@ import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPac
 import {
   LAUNCH_BASELINE_SETTING_KEY,
   parseLaunchBaselineAt,
-  readLaunchBaselineAt,
 } from '../services/billingReconciliation';
 import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
 import { logger } from '../lib/logger';
@@ -231,7 +230,6 @@ export const settingsRouter = router({
     throw createSafeServiceUnavailableError(error, '付款方式配置暂时无法读取，请稍后重试');
   })),
   setPaymentFailover,
-  getPaymentChannel: adminProcedure.query(({ ctx }) => readPaymentChannel(ctx.supabase)),
   getRoutingModels: adminProcedure.query(async ({ ctx }) => {
     const { data, error } = await ctx.supabase.from('ai_models')
       .select('id,name,model_id').eq('is_active', 'true').order('name');
@@ -295,26 +293,6 @@ export const settingsRouter = router({
     }
 
     return reduceSettings(data ?? []);
-  }),
-
-  getAdminSystemSettings: adminProcedure.query(async ({ ctx }) => {
-    const { data, error } = await ctx.supabase
-      .from('system_settings')
-      .select('key, value');
-
-    if (error) {
-      throw createSafeInternalError(error, '读取系统设置失败，请稍后重试');
-    }
-
-    return reduceSettings(data ?? []);
-  }),
-
-  getLaunchBaseline: adminProcedure.query(async ({ ctx }) => {
-    const result = await readLaunchBaselineAt(ctx.supabase);
-    if (result.status === 'BLOCKED' && result.reason === 'READ_FAILED') {
-      throw createSafeInternalError(new Error('launch baseline read failed'), '读取 Launch baseline 失败，请稍后重试');
-    }
-    return result;
   }),
 
   updateSystemSettings: adminProcedure

@@ -41,16 +41,6 @@ export async function readLatestDiagnosticResults(client: SupabaseClient, testId
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-/** Newest results of one test (the old get_test_history RPC). */
-export async function readDiagnosticTestHistory(client: SupabaseClient, testId: string, limit: number) {
-  const { data, error } = await client.from('diagnostic_results')
-    .select('id, status, message, latency_ms, created_at')
-    .eq('test_id', testId).order('created_at', { ascending: false }).limit(limit);
-  if (error) fail('history read', error);
-  return (data ?? []) as Array<{ id: string; status: string; message: string | null;
-    latency_ms: number | null; created_at: string }>;
-}
-
 /**
  * Window statistics (the old get_diagnostic_summary RPC). Every field comes from one paged read of
  * the whole window, so counts, pass rate and latency are always mutually consistent. Paging runs

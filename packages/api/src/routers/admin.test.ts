@@ -505,7 +505,7 @@ describe('adminRouter performance stats on the per-turn core', () => {
   };
   const usageDays = [{
     model_used: 'model-b', day: '2026-03-28', requests: 4, total_credits: 8, total_cost_usd: '0.03',
-    input_tokens: 20, output_tokens: 10, cached_tokens: 0, cache_creation_tokens: 0,
+    input_tokens: 20, output_tokens: 10, cached_tokens: 5, cache_creation_tokens: 0,
   }];
   const tables = {
     tickets: [{ status: 'open' }, { status: 'open' }, { status: 'in_progress' }, { status: 'closed' }],
@@ -513,7 +513,7 @@ describe('adminRouter performance stats on the per-turn core', () => {
       { id: 'row-a', name: 'Model A', model_id: 'model-a', provider: 'openai', config: null, is_active: 'true' },
       { id: 'row-b', name: 'Model B', model_id: 'model-b', provider: 'openai', config: null, is_active: 'true' },
     ],
-    // One request the retired path left behind; the per-turn core's four requests come from the usage days above.
+    // A row the retired path left behind: this report must not read it.
     token_stats: [{
       model_used: 'model-a', total_credits: 3, total_cost_usd: '0.010000', input_tokens: 100, output_tokens: 50,
       cached_tokens: 10, cache_creation_tokens: 0, created_at: '2026-03-28T08:00:00.000Z',
@@ -530,28 +530,20 @@ describe('adminRouter performance stats on the per-turn core', () => {
 
     const result = await caller.getPerformanceStats({ timeRange: '14d' });
 
-    expect(result.modelUsage[0]?.pricing).toMatchObject({ status: 'unread', label: '未读取', base: null, frozen: null });
-    expect(result.modelUsage[0]).not.toHaveProperty('inputTokenCost');
     // Windows start at a UTC day: today 03-29, the week from 03-22, the month from 02-27, the 14-day range from 03-15.
     expect(result.conversations).toEqual({ total: 100, today: 1, thisWeek: 2, thisMonth: 4, inRange: 3 });
     expect(result.messages).toEqual({ total: 300, userMessages: 120, assistantMessages: 180, today: 2, thisWeek: 3, thisMonth: 5, inRange: 4 });
-    expect(result.tickets).toEqual({ total: 4, open: 2, inProgress: 1, closed: 1 });
     // One failed call in three is 33.33%: health follows the error rate, not the duration of a whole model call.
     expect(result.aiPerformance).toEqual({
-      totalRequests: 180, rangeRequests: 2, avgResponseTime: 200, p95ResponseTime: 300, errorRate: 33.33, cacheHitRate: 7.7,
+      totalRequests: 180, rangeRequests: 2, avgResponseTime: 200, p95ResponseTime: 300, errorRate: 33.33, cacheHitRate: 20,
       healthStatus: 'critical',
     });
-    expect(result.modelUsage).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'row-a', conversationCount: 2, requestCount: 1, creditsConsumed: 3, totalCostUsd: 0.01 }),
-      // A model-and-day group stands for its four requests, not for one.
-      expect.objectContaining({ id: 'row-b', conversationCount: 1, requestCount: 4, creditsConsumed: 8, totalCostUsd: 0.03 }),
-    ]));
-    expect(result.tokenUsage).toMatchObject({ inputTokens: 120, outputTokens: 60, cacheReadTokens: 10 });
-    expect(result.costStats).toMatchObject({ totalCost: 0.04, avgCostPerRequest: 0.008 });
+    // Cost, tokens and per-model usage belong to the AI cost page; this report no longer repeats them.
+    expect(Object.keys(result).sort()).toEqual(['aiPerformance', 'averages', 'conversations', 'dailyChart', 'messages', 'timeRange']);
     expect(result.dailyChart).toHaveLength(14);
     expect(result.dailyChart.at(-1)).toEqual({ date: '2026-03-29', conversations: 1, messages: 2, requests: 1 });
 
-    expect(reads.map(read => read.table).sort()).toEqual(['ai_models', 'tickets', 'token_stats']);
+    expect(reads).toEqual([]); // no table is read: tickets, the model list and the retired token_stats are not this page's
     expect(calls).toEqual(expect.arrayContaining([
       // Charts cover 30 days; finished calls cover the chosen range.
       { name: 'turn_admin_activity', args: { p_from: '2026-02-27T12:00:00.000Z', p_to: '2026-03-29T12:01:00.000Z', p_calls_from: '2026-03-15T12:00:00.000Z' } },
@@ -570,7 +562,6 @@ describe('adminRouter performance stats on the per-turn core', () => {
     const result = await idle.getPerformanceStats({ timeRange: '7d' });
     expect(result.aiPerformance).toMatchObject({ totalRequests: 0, avgResponseTime: 0, p95ResponseTime: 0, errorRate: 0, healthStatus: 'healthy' });
     expect(result.conversations).toEqual({ total: 0, today: 0, thisWeek: 0, thisMonth: 0, inRange: 0 });
-    expect(result.costStats).toMatchObject({ totalCost: 0, avgCostPerRequest: 0 });
   });
 
   it.each([
@@ -2644,16 +2635,6 @@ describe('adminRouter remaining performance-sensitive queries', () => {
       column: 'id',
       value: '00000000-0000-4000-8000-000000000002',
     });
-  });
-
-  it.each([null, { code: '23503' }, { code: '42501' }])('deletes unused modules and reports failures: %j', async (error) => {
-    const builder: any = { delete: () => builder, eq: () => builder, select: () => builder,
-      maybeSingle: async () => ({ data: error ? null : { id: '00000000-0000-4000-8000-000000000003' }, error }) };
-    const caller = createAdminCaller({ from: () => builder });
-    const action = caller.removePrompt({ id: '00000000-0000-4000-8000-000000000003' });
-    if (error?.code === '23503') await expect(action).rejects.toMatchObject({ code: 'CONFLICT' });
-    else if (error) await expect(action).rejects.toThrow();
-    else expect(await action).toMatchObject({ success: true, deletedId: '00000000-0000-4000-8000-000000000003' });
   });
 
   it.each([null, { code: '23503' }, { code: '42501' }])('deletes one atomic batch and reports failures: %j', async error => {

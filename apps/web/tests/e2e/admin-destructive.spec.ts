@@ -78,7 +78,7 @@ test.describe('Admin Destructive Flows', () => {
       const noPersistedHistory = await page.getByText('暂无历史记录').isVisible().catch(() => false);
       if (noPersistedHistory) {
         steps.push('Verify diagnostics cleanup remains safely idle when no persisted history exists');
-        await expect(page.getByTestId('admin-diagnostics-cleanup-status')).toContainText('尚未执行诊断记录清理', { timeout: 15000 });
+        await expect(page.getByTestId('admin-diagnostics-cleanup-status')).toHaveCount(0); // nothing is shown before a cleanup ran
       } else {
         steps.push('Execute diagnostic history cleanup and verify visible feedback');
         page.once('dialog', (dialog) => dialog.accept());

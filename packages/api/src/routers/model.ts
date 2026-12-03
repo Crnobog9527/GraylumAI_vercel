@@ -187,33 +187,6 @@ async function verifyAndPersistConnection(
 }
 
 export const modelRouter = router({
-  // MODEL-IDENTITY-GUARD: returns real model names/ids, so administrators only (no user page calls it).
-  getActiveModels: adminProcedure.query(async ({ ctx }) => {
-    const { data, error } = await ctx.supabase
-      .from('ai_models')
-      .select('id, name, model_id, provider, description, enable_web_search, max_tokens')
-      .eq('is_active', 'true')
-      .order('name');
-
-    if (error) {
-      throw createModelOperationError('读取可用模型', error);
-    }
-    return data;
-  }),
-
-  // Admin only: Get all AI models including inactive
-  getAvailableModels: adminProcedure.query(async ({ ctx }) => {
-    const { data, error } = await ctx.supabase
-      .from('ai_models')
-      .select('id, name, model_id, provider, api_endpoint, description, max_tokens, input_limit, enable_web_search, token_counting_supported, token_counting_method, tokenizer_family, is_active, config, created_at, updated_at')
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      throw createModelOperationError('读取模型列表', error);
-    }
-    return (data ?? []).map((model) => stripInternalModelFields(withTokenCountingMetadata(model)));
-  }),
-
   // Admin only: Get models page bootstrap data
   getAdminModelsDashboard: adminProcedure.query(async ({ ctx }) => {
     const startedAt = Date.now();
@@ -414,31 +387,4 @@ export const modelRouter = router({
 
       return verifyAndPersistConnection(ctx.supabase, model as PersistedModel);
     }),
-
-  // Admin only: Get connection status for all models
-  getConnectionStatus: adminProcedure.query(async ({ ctx }) => {
-    const startedAt = Date.now();
-    const { data, error } = await ctx.supabase
-      .from('ai_models')
-      .select('id, name, config, is_active')
-      .order('name');
-
-    if (error) {
-      throw createModelOperationError('读取模型连接状态', error);
-    }
-
-    const result = buildConnectionStatusFromModels((data ?? []) as Array<{
-      id: string;
-      name: string;
-      config?: Record<string, unknown> | null;
-      is_active: string;
-    }>, await platformKeyConfigured(ctx.supabase));
-
-    logModelEndpointMetric('model.getConnectionStatus', startedAt, {
-      queryCount: 1,
-      modelCount: result.length,
-    });
-
-    return result;
-  }),
 });

@@ -123,7 +123,7 @@ describe('modelRouter error sanitization', () => {
     // MODEL-IDENTITY-GUARD: end users can no longer list models at all.
     const caller = createProtectedCaller({ supabase });
 
-    await expect(caller.getActiveModels()).rejects.toMatchObject<Partial<TRPCError>>({ code: 'FORBIDDEN' });
+    await expect(caller.getAdminModelsDashboard()).rejects.toMatchObject<Partial<TRPCError>>({ code: 'FORBIDDEN' });
   });
 
   it('sanitizes createModel insert failures', async () => {
@@ -480,7 +480,7 @@ describe('modelRouter error sanitization', () => {
     };
 
     const caller = createProtectedCaller({ role: 'admin', supabase });
-    const result = await caller.getAvailableModels();
+    const result = (await caller.getAdminModelsDashboard()).models;
 
     expect(result).toHaveLength(1);
     for (const field of ['input_token_cost', 'output_token_cost', 'input_token_cost_above_200k',

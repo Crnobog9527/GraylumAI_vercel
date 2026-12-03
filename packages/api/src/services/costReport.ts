@@ -49,31 +49,6 @@ export interface TopUser {
   totalUsd: number;
 }
 
-export interface UsageLog {
-  id: string;
-  requestId: string | null;
-  userId: string;
-  userEmail: string;
-  modelId: string;
-  status: string;
-  inputLength: number;
-  latencyMs: number;
-  routingReason: string | null;
-  promptName: string | null;
-  createdAt: string;
-}
-
-export interface TokenStat {
-  id: string;
-  conversationId: string;
-  modelUsed: string;
-  inputTokens: number;
-  outputTokens: number;
-  cachedTokens: number;
-  totalCredits: number;
-  createdAt: string;
-}
-
 export interface CacheEfficiencySummary {
   totalRequests: number;
   cacheHits: number | null;

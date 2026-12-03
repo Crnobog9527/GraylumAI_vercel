@@ -49,23 +49,6 @@ function createProfilesQueryBuilder(result: Promise<unknown>) {
   };
 }
 
-function createBatchResultsQueryBuilder(result: Promise<unknown>) {
-  return {
-    select() {
-      return this;
-    },
-    eq() {
-      return this;
-    },
-    order() {
-      return result;
-    },
-    then: result.then.bind(result),
-    catch: result.catch.bind(result),
-    finally: result.finally.bind(result),
-  };
-}
-
 function createRecentRunsQueryBuilder(result: Promise<unknown>) {
   return {
     select() {
@@ -108,7 +91,6 @@ const cleanupCalls: Array<[string, unknown]> = [];
 
 function createAdminCaller(options?: {
   role?: string;
-  batchResult?: { data: unknown; error: unknown };
   recentRunsResult?: { data: unknown; error: unknown };
   cleanupResult?: { count: number | null; error: unknown };
   profilesResult?: { data: unknown; error: unknown };
@@ -157,9 +139,7 @@ function createAdminCaller(options?: {
           },
         };
         // Since 0146 diagnostic_results is service_role-only; reads also go through this client.
-        const readBuilder = options?.batchResult
-          ? createBatchResultsQueryBuilder(Promise.resolve(options.batchResult))
-          : createRecentRunsQueryBuilder(Promise.resolve(options?.recentRunsResult ?? { data: [], error: null }));
+        const readBuilder = createRecentRunsQueryBuilder(Promise.resolve(options?.recentRunsResult ?? { data: [], error: null }));
         return { ...readBuilder, delete: (opts: unknown) => { cleanupCalls.push(['delete', opts]); return deleteBuilder; } };
       }
       throw new Error(`Unexpected admin-scoped table ${table}`);
@@ -187,65 +167,6 @@ function createAdminCaller(options?: {
   } as any);
 }
 
-function createAdminHealthCaller(options?: {
-  profilesResult?: { data: unknown; error: unknown };
-  aiModelsResult?: { data: unknown; error: unknown };
-}) {
-  let profileCallCount = 0;
-  const authSupabase = {
-    from(table: string) {
-      if (table === 'profiles') {
-        profileCallCount += 1;
-        const result = profileCallCount === 1
-          ? {
-              data: {
-                id: 'admin-user',
-                role: 'admin',
-                status: 'active',
-                nickname: 'Admin',
-                email: 'admin@example.com',
-              },
-              error: null,
-            }
-          : (options?.profilesResult ?? { data: [{ id: 'admin-user' }], error: null });
-        return createProfilesQueryBuilder(
-          Promise.resolve(result),
-        );
-      }
-
-      if (table === 'ai_models') {
-        const result = options?.aiModelsResult ?? { data: [{ id: 'model-1' }], error: null };
-        return createHealthQueryBuilder(Promise.resolve(result));
-      }
-
-      throw new Error(`Unexpected auth table ${table}`);
-    },
-  };
-
-  const adminSupabase = {
-    from(table: string) {
-      throw new Error(`Unexpected admin table ${table}`);
-    },
-  };
-
-  return diagnosticsRouter.createCaller({
-    headers: new Headers(),
-    user: {
-      id: 'admin-user',
-      email: 'admin@example.com',
-      app_metadata: { provider: 'email' },
-      user_metadata: { email_verified: true },
-    },
-    isEmailVerified: true,
-    authProvider: 'email',
-    supabase: authSupabase,
-    supabaseAuth: authSupabase,
-    supabasePublic: {},
-    supabaseAdmin: adminSupabase,
-    hasSupabaseAdminPrivileges: true,
-  } as any);
-}
-
 describe('diagnosticsRouter error sanitization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -261,20 +182,6 @@ describe('diagnosticsRouter error sanitization', () => {
     await expect(caller.runAllTests()).rejects.toMatchObject<Partial<TRPCError>>({
       code: 'INTERNAL_SERVER_ERROR',
       message: '诊断执行失败，请稍后重试',
-    });
-  });
-
-  it('sanitizes database errors when loading batch results', async () => {
-    const caller = createAdminCaller({
-      batchResult: {
-        data: null,
-        error: { message: 'syntax error at or near select' },
-      },
-    });
-
-    await expect(caller.getBatchResults({ batchId: 'batch-1' })).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '读取诊断批次结果失败，请稍后重试',
     });
   });
 
@@ -307,36 +214,25 @@ describe('diagnosticsRouter error sanitization', () => {
   });
 
   it('sanitizes health check database and model failures', async () => {
-    const caller = createAdminHealthCaller({
-      profilesResult: {
-        data: null,
-        error: { message: 'permission denied for table profiles' },
-      },
-      aiModelsResult: {
-        data: null,
-        error: { message: 'relation ai_models does not exist' },
-      },
-    });
+    // The health check is part of the dashboard read (its standalone procedure had no caller and was removed).
+    const health = async (options?: Parameters<typeof createAdminCaller>[0]) => {
+      diagnosticsServiceState.getLatestResults.mockResolvedValueOnce([]);
+      diagnosticsServiceState.getSummaryStats.mockResolvedValueOnce({});
+      return (await createAdminCaller(options).getDashboard()).healthCheck;
+    };
     platformKey.state = 'unavailable';
-
-    await expect(caller.healthCheck()).resolves.toMatchObject({
+    await expect(health({
+      profilesResult: { data: null, error: { message: 'permission denied for table profiles' } },
+      aiModelsResult: { data: null, error: { message: 'relation ai_models does not exist' } },
+    })).resolves.toMatchObject({
       checks: {
-        database: {
-          ok: false,
-          message: '数据库连接异常，请检查服务端日志',
-        },
-        aiModels: {
-          ok: false,
-          message: '模型配置读取异常，请检查服务端日志',
-        },
-        apiKey: {
-          ok: false,
-          message: '暂时无法读取第三方密钥状态，请检查服务端日志',
-        },
+        database: { ok: false, message: '数据库连接异常，请检查服务端日志' },
+        aiModels: { ok: false, message: '模型配置读取异常，请检查服务端日志' },
+        apiKey: { ok: false, message: '暂时无法读取第三方密钥状态，请检查服务端日志' },
       },
     });
     platformKey.state = 'missing';
-    await expect(createAdminHealthCaller().healthCheck()).resolves.toMatchObject({
+    await expect(health()).resolves.toMatchObject({
       checks: { apiKey: { ok: false, message: 'OpenRouter 密钥未填写，请到后台“第三方密钥”页填写' } },
     });
     platformKey.state = 'configured';
