@@ -6,7 +6,7 @@ import { trpc } from '@/trpc/client';
 import { toast } from '@/components/ui/sonner';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import type { AdminUser, UserStatus, MembershipLevel, UserRole } from './usersShared';
-import { describeUserChange, isSameAsCurrent, type PendingUserChange } from './userChange';
+import { creditAdjustmentResult, describeUserChange, isSameAsCurrent, type PendingUserChange } from './userChange';
 
 type User = AdminUser; // the name the moved code uses
 
@@ -68,7 +68,8 @@ export function useUsersAdmin() {
   const updateCredits = trpc.admin.adjustUserCredits.useMutation({
     onSuccess: async (result, input) => {
       await onUserChanged(result);
-      toast.success(`已保存并生效：${input.amount > 0 ? '增加' : '扣除'} ${Math.abs(input.amount).toLocaleString()} 积分`);
+      const outcome = creditAdjustmentResult(input.amount, result);
+      toast[outcome.tone](outcome.text);
       setCreditDialogOpen(false);
       setCreditAdjustment({ amount: 0, reason: '' });
       setSelectedUser(null);
