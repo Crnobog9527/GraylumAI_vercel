@@ -12,7 +12,7 @@ const STATUS_LABELS: Record<ModuleSkill['status'], string> = { draft: '未发布
  * ("module-" and a UUID), so it is never used as a name here.
  */
 export function moduleSkillSummary(module: Pick<FeatureModule, 'skill_id'>, skills: ReadonlyMap<string, ModuleSkill>) {
-  if (!module.skill_id) return { kind: 'prompt' as const, label: '还没有 Skill', detail: '保存一次即可发布', runnable: false };
+  if (!module.skill_id) return { kind: 'prompt' as const, label: '还没有 Skill', detail: '点这里绑定一个已发布的 Skill', runnable: false };
   const skill = skills.get(module.skill_id);
   if (!skill) return { kind: 'skill' as const, label: 'Skill', detail: '版本信息没有读到', runnable: true };
   return {

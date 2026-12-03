@@ -77,13 +77,14 @@ export function PromptsTable({ admin }: { admin: PromptsAdmin }) {
                   <TableCell data-testid={`admin-prompt-skill-${module.id}`}>
                     {(() => {
                       const skill = moduleSkillSummary(module, skillsById);
-                      if (skill.kind === 'prompt') return <span className="text-sm text-amber-400" title={skill.detail}>{skill.label}</span>;
+                      // A module without a Skill opens the same panel: it is where an existing Skill can be bound to it.
+                      const tone = skill.kind === 'prompt' ? 'text-amber-400' : skill.runnable ? '' : 'text-rose-400';
                       return (
                         <button type="button" onClick={() => setSkillPanelModule(module)} className="text-left hover:underline"
                           aria-label={`管理 ${module.title} 的 Skill`}>
-                          <span className="block break-all text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{skill.label}</span>
-                          <span className={`block text-xs ${skill.runnable ? '' : 'text-rose-400'}`}
-                            style={skill.runnable ? { color: 'var(--text-tertiary)' } : undefined}>{skill.detail}</span>
+                          <span className={`block break-all text-sm font-medium ${skill.kind === 'prompt' ? tone : ''}`}
+                            style={skill.kind === 'prompt' ? undefined : { color: 'var(--text-primary)' }}>{skill.label}</span>
+                          <span className={`block text-xs ${tone}`} style={tone ? undefined : { color: 'var(--text-tertiary)' }}>{skill.detail}</span>
                         </button>
                       );
                     })()}

@@ -103,7 +103,8 @@ export function ModuleSkillDialog({ module, modules, skills, onClose, onChanged 
                 {skill && <Badge className={summary.runnable ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}>
                   {summary.detail}</Badge>}
               </p>
-              {!skill && <p style={muted}>{summary.detail}</p>}
+              {!skill && <p style={muted}>{module.skill_id ? summary.detail
+                : '这个模块现在没有 Skill，用户用不了它。可以在下面绑定一个已发布的 Skill，或关掉这里点这一行的编辑来发布一个新的。'}</p>}
               {skill && <p className="break-all font-mono text-xs" style={muted}>
                 内部编号 {skill.skill_key}{skill.published_content_hash ? ` · 内容指纹 ${skill.published_content_hash.slice(0, 16)}…` : ''}</p>}
               {sharing.length > 1 && <p className="text-xs" style={muted}>共 {sharing.length} 个模块在用这个 Skill：{sharing.map(item => item.title).join('、')}</p>}
