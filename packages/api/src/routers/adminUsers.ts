@@ -12,6 +12,7 @@ import {
   withUnrecordedLoginFields,
 } from '../services/adminUserAccess';
 import { readCreditSummary, readUsageStats } from '../services/usageStats';
+import { readAdminUserOverview } from '../services/adminUserOverview';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
 
 // The database reads a UUID in any letter case as the same account, so the comparison must too: an upper-case copy of the
@@ -263,9 +264,10 @@ export const adminUserProcedures = {
       // Usage comes from the per-turn core and the ledger, counted in the database (the functions the user's own profile page
       // uses): the retired chat tables get no new rows, an unpaged read is cut at the row cap, and spend is credits actually
       // charged (the core writes them as 'consumption', never as 'deduction').
-      const [usage, credits, ticketsResult, recentLogsResult] = await Promise.all([
+      const [usage, credits, overview, ticketsResult, recentLogsResult] = await Promise.all([
         readUsageStats(ctx.supabase, input.userId),
         readCreditSummary(ctx.supabase, input.userId, null),
+        readAdminUserOverview(ctx.supabase, input.userId),
         // Tickets created
         ctx.supabase
           .from('tickets')
@@ -296,10 +298,11 @@ export const adminUserProcedures = {
           totalTickets: ticketsResult.count,
         },
         recentActivity: recentLogsResult.data ?? [],
+        ...overview,
       };
 
       logAdminEndpointMetric('admin.getUserDetails', startedAt, {
-        queryCount: 5,
+        queryCount: 10,
         countStrategy: 'database',
         recentActivityCount: result.recentActivity.length,
       });

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { trpc } from '@/trpc/client';
 import { accountIndex, type Brand } from './brands';
@@ -142,6 +143,9 @@ function Benchmarks({ brands, benchmarks, onChanged }: { brands: Brand[]; benchm
   const [link, setLink] = useState(''), [hint, setHint] = useState('');
   const add = trpc.publishMonitor.addBenchmark.useMutation();
   const remove = trpc.publishMonitor.disconnect.useMutation();
+  // The benchmark the user asked to remove: asked once more in a dialog, which also shows a failure (UI-POLISH U2).
+  // `removing` keeps the last one asked about, so the name stays in the title while the dialog fades out.
+  const [removing, setRemoving] = useState<Connection | null>(null), [asking, setAsking] = useState(false);
   const brandName = (id: string) => brands.find(b => b.businessId === id)?.name ?? '品牌';
   return (
     <section className={`${styles.card} ${styles.cardStack}`} aria-labelledby="pm-benchmarks">
@@ -154,7 +158,7 @@ function Benchmarks({ brands, benchmarks, onChanged }: { brands: Brand[]; benchm
               <span>{brandName(b.businessId)} · {platformName(b.platform)} · {b.displayHint ?? '对标账号'}
                 <small>最后更新于 {formatTime(b.lastSuccessAt)}</small></span>
               <Button size="sm" variant="ghost" disabled={remove.isPending}
-                onClick={() => remove.mutate({ connectionId: b.id }, { onSuccess: onChanged })}>移除</Button>
+                onClick={() => { remove.reset(); setRemoving(b); setAsking(true); }}>移除</Button>
             </li>
           ))}
         </ul>
@@ -172,8 +176,15 @@ function Benchmarks({ brands, benchmarks, onChanged }: { brands: Brand[]; benchm
               { onSuccess: () => { setLink(''); setHint(''); onChanged(); } })}>添加</Button>
         </div>
       )}
-      {(add.error ?? remove.error) && <p role="alert" className={styles.error}>
-        {dataErrorMessage(errorCode(add.error ?? remove.error))}</p>}
+      {add.error && <p role="alert" className={styles.error}>{dataErrorMessage(errorCode(add.error))}</p>}
+      <ConfirmDialog open={asking} confirmLabel="移除" pending={remove.isPending}
+        title={<>移除对标账号「<span className="break-all">
+          {removing ? `${platformName(removing.platform)} · ${removing.displayHint ?? '对标账号'}` : ''}</span>」？</>}
+        description="移除后不再读取这个账号，已读到的作品数据会一起删除，不能恢复；以后想看要重新添加，再读取时按实际费用扣积分。"
+        error={remove.error ? '没有移除成功，请稍后再试。' : null}
+        onCancel={() => setAsking(false)}
+        onConfirm={() => removing && remove.mutate({ connectionId: removing.id },
+          { onSuccess: () => { setAsking(false); onChanged(); } })} />
     </section>
   );
 }

@@ -14,7 +14,7 @@ const base: VoiceState = { enabled: true, revision: 1, needsUpdate: false, confi
 const noop = () => undefined;
 const render = (state: Partial<VoiceState> = {}, props: Partial<MyVoiceViewProps> = {}) => renderToStaticMarkup(<MyVoiceView
   state={{ ...base, ...state }} preferred={[]} busy={false} generating={false} onTogglePreferred={noop} onGenerate={noop}
-  onToggleEnabled={noop} onConfirm={noop} onDelete={noop} onOpenDocuments={noop} {...props} />);
+  onToggleEnabled={noop} onConfirm={noop} onDelete={noop} onRemove={async () => null} onOpenDocuments={noop} {...props} />);
 
 describe('MyVoiceView', () => {
   it('without authored documents points to 我的文档 and offers no generation', () => {

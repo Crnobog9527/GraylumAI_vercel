@@ -46,10 +46,9 @@ export function useUsersAdmin() {
     role: roleFilter === 'all' ? undefined : roleFilter,
   });
 
-  const { data: userDetails, isLoading: isLoadingDetails } = trpc.admin.getUserDetails.useQuery(
-    { userId: detailUserId! },
-    { enabled: !!detailUserId && detailSheetOpen }
-  );
+  const { data: userDetails, isLoading: isLoadingDetails, error: detailsError, refetch: refetchDetails } =
+    trpc.admin.getUserDetails.useQuery({ userId: detailUserId! }, { enabled: !!detailUserId && detailSheetOpen });
+  const retryDetails = () => { void refetchDetails(); };
 
   const users = data?.users ?? [];
   const total = data?.total ?? 0;
@@ -140,7 +139,7 @@ export function useUsersAdmin() {
     creditDialogOpen, setCreditDialogOpen, selectedUser, setSelectedUser, creditAdjustment, setCreditAdjustment,
     creditError, setCreditError, pendingChange, changeError, changePending, confirmPendingChange, cancelPendingChange,
     detailSheetOpen, setDetailSheetOpen,
-    isLoading, error, refetch, userDetails, isLoadingDetails, users, total, totalPages,
+    isLoading, error, refetch, userDetails, isLoadingDetails, detailsError: detailsError ?? null, retryDetails, users, total, totalPages,
     // the dialog only reads whether the adjustment is in flight (the full tRPC mutation type cannot be exported by name)
     updateCredits: { isPending: updateCredits.isPending },
     handleAdjustCredits, handleStatusChange, handleMembershipChange, handleRoleChange, openUserDetail,

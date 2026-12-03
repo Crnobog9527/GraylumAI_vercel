@@ -34,7 +34,7 @@ const STUBS: Record<string, string> = {
       ticket({ id: 't3', ticket_number: 'TK-0003', title: '旧的问题', category: 'other', status: 'closed',
         replies: [{ id: 'r1', message: '已经处理好了', is_admin_reply: true, attachments: [], created_at: '2026-10-02T00:00:00Z' }] })];
     window.calls = []; window.refetches = 0;
-    const mutation = name => ({ useMutation: options => ({ isPending: false, mutate: input => {
+    const mutation = name => ({ useMutation: options => ({ isPending: false, error: null, reset() {}, mutate: input => {
       window.calls.push([name, input]); void options?.onSuccess?.({}, input);
     } }) });
     export const trpc = {
@@ -163,7 +163,11 @@ it('back from a closed ticket stays on 已关闭; closing a ticket returns to th
 
     await page.getByRole('button', { name: /现有工单/ }).click();
     await cards(page).filter({ hasText: '登录问题' }).click();
+    // UI-POLISH U2: 关闭工单 asks first; nothing is sent until the dialog's own 关闭工单.
     await detail(page).getByRole('button', { name: '关闭工单' }).click();
+    await browserExpect(page.getByRole('dialog')).toContainText('登录问题');
+    expect(await calls(page)).toEqual([]);
+    await page.getByRole('dialog').getByRole('button', { name: '关闭工单' }).click();
     expect(await calls(page)).toEqual([['closeTicket', { ticketId: 't2' }]]);
     await browserExpect(detail(page)).toHaveCount(0);
     await browserExpect(cards(page)).toHaveCount(2);
