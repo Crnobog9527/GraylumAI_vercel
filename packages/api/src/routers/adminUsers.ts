@@ -15,6 +15,10 @@ import { readCreditSummary, readUsageStats } from '../services/usageStats';
 import { readAdminUserOverview } from '../services/adminUserOverview';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
 
+// The database reads a UUID in any letter case as the same account, so the comparison must too: an upper-case copy of the
+// administrator's own id is still the administrator.
+const isSameAccount = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
 // Part of the admin router (merged in ./admin.ts): the procedure paths stay `admin.<name>`.
 export const adminUserProcedures = {
   /**
@@ -115,7 +119,7 @@ export const adminUserProcedures = {
     }))
     .mutation(async ({ ctx, input }) => {
       // An admin who removes their own role is locked out of the back office with nobody left to undo it.
-      if (input.userId === ctx.profileId && input.role !== 'admin') {
+      if (isSameAccount(input.userId, ctx.profileId) && input.role !== 'admin') {
         throw new TRPCError({ code: 'BAD_REQUEST', message: '不能取消自己的管理员身份，请让另一位管理员操作。' });
       }
       // Get current role
@@ -316,7 +320,7 @@ export const adminUserProcedures = {
       reason: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      if (input.userId === ctx.profileId && input.status !== 'active') {
+      if (isSameAccount(input.userId, ctx.profileId) && input.status !== 'active') {
         throw new TRPCError({ code: 'BAD_REQUEST', message: '不能禁用或封禁自己的账号，请让另一位管理员操作。' });
       }
       // Get current status
