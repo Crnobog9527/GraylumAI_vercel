@@ -48,14 +48,16 @@ function createRecordingSupabase(options: { activityInsertError?: { code: string
   return { supabase: { from, rpc }, calls };
 }
 
-function createCaller(adminSupabase: unknown) {
-  const profile = { id: 'admin-user', role: 'admin', status: 'active', nickname: 'A', email: 'a@example.com' };
+const SELF_ID = '22222222-2222-4222-8222-222222222222';
+
+function createCaller(adminSupabase: unknown, adminId = 'admin-user') {
+  const profile = { id: adminId, role: 'admin', status: 'active', nickname: 'A', email: 'a@example.com' };
   const userScoped = {
     from: () => ({ select() { return this; }, eq() { return this; }, single: async () => ({ data: profile, error: null }) }),
   };
   return adminRouter.createCaller({
     headers: new Headers(),
-    user: { id: 'admin-user', email: 'a@example.com', app_metadata: {}, user_metadata: {} },
+    user: { id: adminId, email: 'a@example.com', app_metadata: {}, user_metadata: {} },
     isEmailVerified: true,
     authProvider: 'email',
     supabase: userScoped,
@@ -113,6 +115,31 @@ describe('admin user access projections (0144 column grants)', () => {
       ['action', 'action_type', 'admin_id', 'details', 'user_id'],
     );
     expect(loggerError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['updateUserStatus', { status: 'banned' as const }, '不能禁用或封禁自己的账号'],
+    ['updateUserStatus', { status: 'disabled' as const }, '不能禁用或封禁自己的账号'],
+    ['updateUserRole', { role: 'user' as const }, '不能取消自己的管理员身份'],
+  ])('%s refuses an admin locking themselves out and writes nothing', async (name, input, message) => {
+    const { supabase, calls } = createRecordingSupabase();
+    const caller = createCaller(supabase, SELF_ID) as any;
+
+    await expect(caller[name]({ userId: SELF_ID, ...input })).rejects.toMatchObject({
+      code: 'BAD_REQUEST', message: expect.stringContaining(message),
+    });
+    expect(calls.filter((call) => call.op === 'update' || call.op === 'insert')).toEqual([]);
+  });
+
+  it.each([
+    ['updateUserStatus', { status: 'active' as const }],
+    ['updateUserRole', { role: 'admin' as const }],
+  ])('%s still lets an admin keep their own access', async (name, input) => {
+    const { supabase, calls } = createRecordingSupabase();
+    const caller = createCaller(supabase, SELF_ID) as any;
+
+    await expect(caller[name]({ userId: SELF_ID, ...input })).resolves.toMatchObject({ auditRecorded: true });
+    expect(calls.filter((call) => call.op === 'update')).toHaveLength(1);
   });
 
   it('keeps the completed admin action and logs a failed audit write without retrying it', async () => {

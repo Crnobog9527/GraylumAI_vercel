@@ -113,6 +113,10 @@ export const adminUserProcedures = {
       reason: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      // An admin who removes their own role is locked out of the back office with nobody left to undo it.
+      if (input.userId === ctx.profileId && input.role !== 'admin') {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '不能取消自己的管理员身份，请让另一位管理员操作。' });
+      }
       // Get current role
       const { data: profile, error: profileError } = await ctx.supabase
         .from('profiles')
@@ -309,6 +313,9 @@ export const adminUserProcedures = {
       reason: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      if (input.userId === ctx.profileId && input.status !== 'active') {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '不能禁用或封禁自己的账号，请让另一位管理员操作。' });
+      }
       // Get current status
       const { data: profile, error: profileError } = await ctx.supabase
         .from('profiles')

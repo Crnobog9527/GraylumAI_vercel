@@ -9,6 +9,7 @@ import { UsersFilters } from './UsersFilters';
 import { UsersTable } from './UsersTable';
 import { UserCreditDialog } from './UserCreditDialog';
 import { UserDetailSheet } from './UserDetailSheet';
+import { UserChangeConfirm } from './UserChangeConfirm';
 
 export default function AdminUsersPage() {
   const admin = useUsersAdmin();
@@ -65,6 +66,8 @@ export default function AdminUsersPage() {
       <UserCreditDialog admin={admin} />
 
       <UserDetailSheet admin={admin} />
+
+      <UserChangeConfirm admin={admin} />
     </div>
   );
 }
