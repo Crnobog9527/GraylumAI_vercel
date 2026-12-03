@@ -2,6 +2,7 @@
 
 import { memo, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { ArrowLeft, Loader2, CheckCircle, Clock, Send, Image as ImageIcon } from 'lucide-react';
 import { trpc } from '@/trpc/client';
@@ -21,6 +22,8 @@ export const TicketDetailView = memo(function TicketDetailView({
   onTicketUpdate: () => void;
 }) {
   const [replyMessage, setReplyMessage] = useState('');
+  // 关闭工单 is asked once more first: a closed ticket cannot be replied to or opened again (UI-POLISH U2).
+  const [confirmingClose, setConfirmingClose] = useState(false);
 
   // tRPC mutations
   const replyMutation = trpc.ticket.replyToTicket.useMutation({
@@ -50,7 +53,8 @@ export const TicketDetailView = memo(function TicketDetailView({
   };
 
   const handleCloseTicket = () => {
-    closeMutation.mutate({ ticketId: ticket.id });
+    closeMutation.reset();
+    setConfirmingClose(true);
   };
 
   const statusStyle = statusColors[ticket.status] || statusColors.pending;
@@ -299,6 +303,17 @@ export const TicketDetailView = memo(function TicketDetailView({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmingClose}
+        title={<>关闭工单「<span className="break-all">{ticket.title}</span>」？</>}
+        description="关闭后这张工单会移到「已关闭」，记录还能查看，但不能再回复，也不能重新打开；之后还有问题请新建工单。"
+        confirmLabel="关闭工单"
+        pending={closeMutation.isPending}
+        error={closeMutation.error ? '工单没有关闭，请稍后再试。' : null}
+        onConfirm={() => closeMutation.mutate({ ticketId: ticket.id })}
+        onCancel={() => setConfirmingClose(false)}
+      />
     </div>
   );
 });
