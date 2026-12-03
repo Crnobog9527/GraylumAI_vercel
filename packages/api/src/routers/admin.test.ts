@@ -2396,7 +2396,9 @@ describe('adminRouter remaining performance-sensitive queries', () => {
             case 'profiles': return { data: { id: 'user-1', email: 'user@example.com', nickname: 'User' }, error: null };
             case 'tickets': return { data: null, error: null, count: answers.ticketCount === undefined ? 1 : answers.ticketCount };
             case 'user_activity_logs': return { data: [{ id: 'log-1', action: 'role_change' }], error: null };
-            // conversations, messages and credit_transactions are not read row by row any more.
+            // The overview next to the profile (A3): a fixed handful of the account's newest rows, never a whole table.
+            case 'user_subscriptions': case 'payment_orders': case 'credit_transactions': return { data: [], error: null, count: 0 };
+            // conversations and messages are not read row by row any more.
             default: throw new Error(`Unexpected admin table ${table}`);
           }
         };
@@ -2432,9 +2434,12 @@ describe('adminRouter remaining performance-sensitive queries', () => {
       { name: 'usage_credit_summary_for_user', args: { p_user_id: USER, p_from: null } },
     ]));
     expect(f.rpcCalls).toHaveLength(2);
-    // Tickets are counted, not read; the retired chat tables and the ledger rows are not read at all.
-    expect(f.selects.find(select => select.table === 'tickets')).toMatchObject({ count: 'exact', head: true });
-    expect(f.tables).toEqual(['profiles', 'tickets', 'user_activity_logs']);
+    // Tickets are counted in the database; the retired chat tables are not read at all. Totals never come from reading rows:
+    // the only row reads are the overview's bounded lists (5 orders, 10 ledger rows, 5 tickets, 1 subscription).
+    expect(f.selects.filter(select => select.table === 'tickets')).toContainEqual(expect.objectContaining({ count: 'exact', head: true }));
+    expect([...new Set(f.tables)].sort()).toEqual(
+      ['credit_transactions', 'payment_orders', 'profiles', 'tickets', 'user_activity_logs', 'user_subscriptions']);
+    expect(result).toMatchObject({ subscription: null, orders: [], ordersTotal: 0, transactions: [] });
   });
 
   it.each([
