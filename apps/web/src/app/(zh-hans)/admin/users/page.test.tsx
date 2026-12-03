@@ -23,7 +23,15 @@ beforeAll(async () => {
       membership_level: 'pro', credits: 0, login_record_status: 'unrecorded' })];
     const details = { profile: user({ last_ip: '203.0.113.9' }),
       stats: { totalConversations: 7, totalMessages: 30, totalCreditsSpent: 1234, totalTickets: 2 },
-      recentActivity: [{ id: 'l1', action: '调整积分', action_type: 'credit_adjust', details: {}, created_at: '2026-01-03T00:00:00Z' }] };
+      recentActivity: [{ id: 'l1', action: '积分调整: +100', action_type: 'credit_adjustment', details: { reason: '活动奖励' },
+        created_at: '2026-01-03T00:00:00Z' }],
+      subscription: { planName: 'Gold', level: 'gold', billingCycle: 'monthly', status: 'active', cancelAtPeriodEnd: true,
+        currentPeriodEnd: '2026-12-31T12:00:00Z', paymentChannel: 'stripe' },
+      orders: [{ id: 'order-1', itemType: 'membership_plan', billingCycle: 'monthly', amountMinor: 4900, currency: 'usd',
+        status: 'completed', paymentStatus: 'paid', createdAt: '2026-12-01T00:00:00Z', fulfilledAt: null }], ordersTotal: 8,
+      transactions: [{ id: 't1', amount: -30, type: 'consumption', description: '对话消耗', balance_after: 120,
+        created_at: '2026-12-02T00:00:00Z' }],
+      tickets: [{ id: 'abcdef12', title: '无法登录', category: 'account', status: 'open', created_at: '2026-12-01T00:00:00Z' }] };
     window.calls = []; window.queries = []; window.detailQueries = []; window.invalidated = 0;
     const mutation = name => ({ useMutation: options => ({ isPending: false, mutate: input => {
       window.calls.push([name, input]);
@@ -37,7 +45,7 @@ beforeAll(async () => {
         getAllUsers: { useQuery: input => { window.queries.push(input);
           return { data: { users, total: 45 }, isLoading: false, error: null, refetch: async () => ({}) }; } },
         getUserDetails: { useQuery: (input, options) => { if (options.enabled) window.detailQueries.push(input);
-          return { data: options.enabled ? details : undefined, isLoading: false }; } },
+          return { data: options.enabled ? details : undefined, isLoading: false, error: null, refetch: async () => ({}) }; } },
         adjustUserCredits: mutation('adjustUserCredits'), updateUserStatus: mutation('updateUserStatus'),
         updateUserMembership: mutation('updateUserMembership'), updateUserRole: mutation('updateUserRole'),
       },
@@ -50,8 +58,11 @@ beforeAll(async () => {
     plugins: [{ name: 'users-local-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;
       if (id === '@/trpc/client' || id.endsWith('/trpc/client')) return '\0users-trpc';
+      if (id === 'next/link') return '\0users-link'; // the page is rendered outside Next: a plain anchor stands in
     }, load(id: string) {
       if (id === '\0users-trpc') return mock;
+      if (id === '\0users-link') return `import React from 'react';
+        export default function Link(props) { return React.createElement('a', props); }`;
       if (id === entry) return `import React from 'react'; import { createRoot } from 'react-dom/client';
         import Page from ${JSON.stringify(source)};
         createRoot(document.getElementById('root')).render(React.createElement(Page));`;
@@ -195,11 +206,32 @@ it('the credit dialog sends the amount only with a typed reason; the details she
     await browserExpect(dialog).toContainText('203.0.113.9');
     const figure = (label: string) => dialog.getByText(label, { exact: true }).locator('xpath=preceding-sibling::p');
     await browserExpect(figure('对话数')).toHaveText('7');
-    await browserExpect(figure('消耗积分')).toHaveText('1,234');
-    await browserExpect(figure('当前余额')).toHaveText('120');
+    await browserExpect(figure('消息数')).toHaveText('30');
+    await browserExpect(figure('累计消耗积分')).toHaveText('1,234');
     await browserExpect(figure('工单数')).toHaveText('2');
-    await browserExpect(dialog).toContainText('调整积分');
-    await browserExpect(dialog).toContainText('credit_adjust');
+    // one place for the whole account: subscription, orders, ledger, tickets and what the back office did to it
+    await browserExpect(dialog.getByTestId('admin-user-detail-subscription')).toContainText(/Gold.*月付.*生效中.*到期，不再续费/);
+    const orders = dialog.getByTestId('admin-user-detail-orders');
+    await browserExpect(orders).toContainText('最近 1 笔，共 8 笔');
+    await browserExpect(orders).toContainText(/会员订阅.*\$49\.00.*已完成/);
+    await browserExpect(orders.getByRole('link', { name: '去支付订单' })).toHaveAttribute('href', '/admin/orders');
+    await browserExpect(dialog.getByTestId('admin-user-detail-transactions')).toContainText(/对话消耗.*消耗.*-30.*余额 120/);
+    await browserExpect(dialog.getByTestId('admin-user-detail-tickets')).toContainText(/无法登录.*待处理.*TK-20261201-ABCDEF/);
+    const activity = dialog.getByTestId('admin-user-detail-activity');
+    await browserExpect(activity).toContainText('积分调整: +100');
+    await browserExpect(activity).toContainText('原因：活动奖励');
+    await browserExpect(activity).not.toContainText('credit_adjustment');
+
+    // the account can be changed from here too, through the same confirmation and the same credit dialog
+    await choose(page, dialog.getByTestId('admin-user-detail-status'), '禁用');
+    const confirm = page.getByTestId('admin-confirm-dialog');
+    await browserExpect(confirm).toContainText('禁用这个账号？');
+    await confirm.getByLabel(/原因/).fill('长期欠费');
+    await confirm.getByRole('button', { name: '确认禁用' }).click();
+    await browserExpect(confirm).toHaveCount(0);
+    expect((await calls(page)).at(-1)).toEqual(['updateUserStatus', { userId: 'u1', status: 'disabled', reason: '长期欠费' }]);
+    await dialog.getByTestId('admin-user-detail-credit').click();
+    await browserExpect(page.getByRole('dialog').filter({ hasText: '调整原因' })).toContainText('当前余额: 120');
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
