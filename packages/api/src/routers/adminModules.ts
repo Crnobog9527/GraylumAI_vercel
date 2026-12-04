@@ -360,12 +360,23 @@ export const adminModuleProcedures = {
       const ids = [...new Set(input.ids)];
       // One database function decides whether every module of the batch was never used and, only then, deletes them with
       // their publication records in the same transaction (Owner 2026-12-03). A used module refuses the whole batch.
+      // In a batch the refusal names the modules that held it back; unnamed when their titles cannot be read.
+      const blockedTitles = async (blockedIds: string[]) => {
+        try {
+          const { data, error } = await ctx.supabase.from('modules').select('id, title').in('id', blockedIds);
+          if (error || !data) return [];
+          const byId = new Map(data.map(row => [row.id, row.title ?? '']));
+          return blockedIds.map(id => byId.get(id) ?? '').filter(Boolean);
+        } catch { return []; }
+      };
       const outcome = await ctx.supabase.rpc('admin_delete_unused_modules', { p_actor_id: ctx.profileId, p_module_ids: ids });
       if (!outcome.error) {
         const result = deleteOutcome.safeParse(outcome.data);
         if (!result.success) throw createAdminOperationError('批量删除功能模块', new Error('unexpected delete outcome'));
         if (result.data.blocked.length) {
-          throw new TRPCError({ code: 'CONFLICT', message: moduleInUseMessage(result.data.blocked[0].reason, ids.length > 1) });
+          const many = ids.length > 1;
+          const titles = many ? await blockedTitles(result.data.blocked.map(block => block.id)) : [];
+          throw new TRPCError({ code: 'CONFLICT', message: moduleInUseMessage(result.data.blocked[0].reason, many, titles) });
         }
         return { success: true, deletedIds: result.data.deleted };
       }

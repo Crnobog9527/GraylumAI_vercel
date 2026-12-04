@@ -44,9 +44,15 @@ export function moduleDeleteBlockMessage(error: { message?: string | null; detai
   return sentence(TABLES[blockingTable(error) ?? ''] ?? '还有别的记录在引用它', many);
 }
 
-/** The sentence for a module the database function found in use. Only modules nobody used can be deleted. */
-export function moduleInUseMessage(reason: string | null | undefined, many: boolean): string {
-  return sentence(USES[reason as ModuleUse] ?? '还有别的记录在引用它', many);
+/** The sentence for a module the database function found in use. Only modules nobody used can be deleted.
+ *  In a batch, `titles` names the modules that held it back (the first one's reason is given), so the administrator knows
+ *  which one to leave out. */
+export function moduleInUseMessage(reason: string | null | undefined, many: boolean, titles: readonly string[] = []): string {
+  const why = USES[reason as ModuleUse] ?? '还有别的记录在引用它';
+  const names = titles.filter(Boolean);
+  if (!many || !names.length) return sentence(why, many);
+  const shown = names.slice(0, 3).map(title => `“${title}”`).join('、') + (names.length > 3 ? ` 等 ${names.length} 个模块` : '');
+  return `选中的模块里，${shown}不能删除（${names.length > 1 ? '第一个的原因：' : ''}${why}），本次一个都没有删除。${WAY_OUT}`;
 }
 
 /** True when the database does not have the function yet (the code was deployed before the migration was applied). */

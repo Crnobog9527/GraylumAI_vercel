@@ -50,4 +50,12 @@ describe('why a module cannot be deleted', () => {
     expect([isMissingFunction({ code: 'PGRST202' }), isMissingFunction({ code: '42883' }), isMissingFunction({ code: '42501' }),
       isMissingFunction(null)]).toEqual([true, true, false, false]);
   });
+
+  it('names the modules that held a batch back', () => {
+    expect(moduleInUseMessage('chat', true, ['甲'])).toMatch(/^选中的模块里，“甲”不能删除（它发布后已经有用户在普通聊天里对话过.*），本次一个都没有删除。/);
+    expect(moduleInUseMessage('conversations', true, ['甲', '乙'])).toContain('“甲”、“乙”不能删除（第一个的原因：已经有用户用它对话过）');
+    expect(moduleInUseMessage('conversations', true, ['a', 'b', 'c', 'd'])).toContain('“a”、“b”、“c” 等 4 个模块不能删除');
+    expect(moduleInUseMessage('conversations', true, [])).toMatch(/^选中的模块里有不能删除的（已经有用户用它对话过）/);
+    expect(moduleInUseMessage('conversations', false, ['甲'])).toMatch(/^这个模块不能删除：/);
+  });
 });

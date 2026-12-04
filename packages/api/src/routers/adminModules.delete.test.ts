@@ -9,7 +9,12 @@ const A = '00000000-0000-4000-8000-000000000001', B = '00000000-0000-4000-8000-0
 function caller(answer: { data?: unknown; error?: { code?: string; message?: string } | null }) {
   const rpc = vi.fn(async () => ({ data: answer.data ?? null, error: answer.error ?? null }));
   const tableDelete = vi.fn();
-  const table = { delete: () => { tableDelete(); return table; }, in: () => table, select: async () => ({ data: [{ id: A }], error: null }) };
+  // A plain delete ends in select('id'); the title lookup of a refused batch is select('id, title').in(...).
+  const titles = [{ id: A, title: '新模块' }, { id: B, title: '社媒定位' }];
+  const table = { delete: () => { tableDelete(); return table; }, in: () => table,
+    select: (columns: string) => (columns === 'id, title'
+      ? { in: async (_: string, wanted: string[]) => ({ data: titles.filter(row => wanted.includes(row.id)), error: null }) }
+      : Promise.resolve({ data: [{ id: A }], error: null })) };
   const profile = { id: ADMIN, role: 'admin', status: 'active', nickname: 'Admin', email: 'admin@example.com' };
   const scoped = { from: () => { const q = { select: () => q, eq: () => q, single: async () => ({ data: profile, error: null }) }; return q; } };
   const context = { headers: new Headers(), user: { id: ADMIN, email: profile.email, app_metadata: { provider: 'email' }, user_metadata: {} },
@@ -42,7 +47,13 @@ describe('deleting modules from the back office', () => {
 
   it('says none was deleted when one of several was used', async () => {
     const f = caller({ data: { deleted: [], blocked: [{ id: B, reason: 'conversations' }], archivedSkills: [] } });
-    await expect(f.remove({ ids: [A, B] })).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('本次一个都没有删除') });
+    const error = await f.remove({ ids: [A, B] }).catch((cause: unknown) => cause) as { code: string; message: string };
+    expect(error.code).toBe('CONFLICT');
+    expect(error.message).toContain('本次一个都没有删除');
+    // names the module that held the batch back, and only that one (Validation handoff step 5)
+    expect(error.message).toContain('“社媒定位”不能删除（已经有用户用它对话过）');
+    expect(error.message).not.toContain('新模块');
+    expect(f.tableDelete).not.toHaveBeenCalled();
   });
 
   it('falls back to the plain delete only when the database does not have the function yet', async () => {
