@@ -3,6 +3,7 @@ import { questionToolCardSchema, readAgentTurnBody, type QuestionCard } from '..
 import type { ReplyLocale } from '../../shared/replyLocales';
 import type { HostTurnContext } from './agent/hostTurn';
 import type { HistoryItem } from './db';
+import { userHasSpoken } from './mentorInput';
 
 /*
  * Owner 2026-11-27 option C (MASTER_PLAN §2.1, "固定问题由系统出卡"): a fixed list of neutral questions, each with its short options.
@@ -17,7 +18,9 @@ import type { HistoryItem } from './db';
  *  - not when the user asks in this turn for no questions or options (that request overrides the question rules, agentTurnPrompt.ts;
  *    review of #2060);
  *  - never twice in a round, and not when the user answered the field in the same turn (the organizer wrote it);
- *  - never about the field whose card the user is answering in this turn: the next question waits for the organizer's write.
+ *  - never about the field whose card the user is answering in this turn: the next question waits for the organizer's write. The
+ *    conversation's first opening asks that way too, in the coach's words and without a card, so the same holds for the first
+ *    reply after it (staging 2026-12-07: the goal was asked again word for word).
  * Cards carry no recommendation; the page adds the "Other" entry. The questions and options are copy (the decision allows edits).
  */
 type Localized = Record<ReplyLocale, string>;
@@ -116,7 +119,10 @@ function plan(input: Pick): { next: string | null; questions: Map<string, Chosen
   const fields = host.checklist.find(step => step.id === host.stepId)?.fields ?? [];
   // The field the user is answering in this turn is not asked about again in it (pay4 2026-11-27, seq 13-14): the organizer
   // writes this turn's answer only after the coach's reply, so before it the field still reads empty.
-  const answering = input.words.trim() ? answeredField(input.history) : null;
+  // Only host markers so far (the opening's saved input), no words of the user's.
+  const afterOpening = input.history.some(item => item.role === 'user') && !userHasSpoken(input.history);
+  const answering = !input.words.trim() ? null : answeredField(input.history)
+    ?? (afterOpening ? fields.find(field => field.required && field.status === 'missing' && field.role === 'user_fact')?.id : null);
   const missing = fields.filter(field => field.required && field.status === 'missing' && field.id !== answering);
   // The next field the user is asked about: the first empty one the user supplies; in a step of the coach's drafts only (step 2),
   // the first empty one with a fixed question.
