@@ -62,6 +62,12 @@ describe('Owner 2026-12-07: the benchmark card', () => {
     for (const output of [{ patches: [] }, { inputKind: 'nope', patches: [], notes: [] }, 'text'])
       expect(patches(withBenchmarkAnswer(output, { answered: answered(), words: A, stepId: 'step-1' }))[0]!.value).toBe(A);
   });
+  it('does not count an organizer patch that turn_close would discard (no status, nature or basis)', () => {
+    const broken = { inputKind: 'answer', notes: [], patches: [{ stepId: 'step-1', fieldId: 'benchmarks', value: A }] };
+    expect(patches(withBenchmarkAnswer(broken, { answered: answered(), words: A, stepId: 'step-1' })).map(p => p.value)).toEqual([A]);
+    expect(patches(withBenchmarkAnswer(broken, { answered: answered(1), words: card.options[1]!, stepId: 'step-1' })).map(p => p.value))
+      .toEqual([card.options[1]]);
+  });
   it('drops tracking queries from profile links and says how many links did not fit', () => {
     const long = B + '?xsec_token=' + 'x'.repeat(200);
     const value = (words: string) => patches(withBenchmarkAnswer(empty, { answered: answered(), words, stepId: 'step-1' }))[0]!.value;

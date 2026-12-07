@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { CAPTURE_VALUE_LIMIT } from '../../shared/conversationCapture';
+import { CAPTURE_VALUE_LIMIT, readCaptureOutput } from '../../shared/conversationCapture';
 import type { AnsweredCard } from '../opc/answerCard';
 import { parseProfileLink } from '../research/tools/accountLinks';
 import { FIXED_QUESTIONS } from './fixedQuestions';
@@ -50,16 +50,14 @@ export function withBenchmarkAnswer(output: unknown, input: { answered: Answered
     withdrawals?: unknown };
   const patches = Array.isArray(given.patches) ? given.patches as Patch[] : [];
   const mine = (patch: Patch) => patch?.stepId === stepId && patch.fieldId === FIELD;
-  // turn_close refuses a malformed output as a whole, the added patch with it.
-  const valid = INPUT_KINDS.includes(given.inputKind as string) && Array.isArray(given.patches) && Array.isArray(given.notes);
-  const written = patches.find(mine)?.value;
-  if (valid && typeof written === 'string' && written.trim() && Array.from(written).length <= CAPTURE_VALUE_LIMIT
-    && links.every(link => written.includes(short(link)))) return output;
+  // Only a patch turn_close would write counts: it refuses a malformed output as a whole and discards a malformed patch.
+  const written = readCaptureOutput(JSON.stringify(output), { [stepId]: { schema: [{ id: FIELD }] } })?.patches.find(mine)?.value;
+  if (written !== undefined && links.every(link => written.includes(short(link)))) return output;
   const value = none ? words : linkValue(words, links);
   if (!value) return output;
   return { inputKind: INPUT_KINDS.includes(given.inputKind as string) ? given.inputKind : 'answer',
     notes: Array.isArray(given.notes) ? given.notes : [],
-    ...(Array.isArray(given.withdrawals) ? { withdrawals: given.withdrawals } : {}),
+    ...(Array.isArray(given.withdrawals) ? { withdrawals: given.withdrawals.slice(0, 12) } : {}),
     patches: [{ stepId, fieldId: FIELD, value, status: 'provisional', nature: 'fact', basis: 'user_statement' },
       ...patches.filter(patch => !mine(patch))].slice(0, 12) };
 }
