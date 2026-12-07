@@ -4,6 +4,7 @@ import type { CallIdentity, TransportObservation } from './provider/fixtureAdapt
 import { consumeOpenRouterNotStarted } from './provider/openRouterAdapter';
 import { openRouterEvidence } from './provider/openRouterEvidence';
 import { openRouterRejection } from './provider/openRouterRejection';
+import { providerErrorSummary } from './provider/openRouterErrorSummary';
 import { nominalCost, type NominalPricing } from '../../shared/nominalPricing';
 import { withByok } from './provider/openRouterByok';
 import { acquireSlot, ProviderBusyError, type CounterStore } from './limiter';
@@ -29,7 +30,8 @@ export class TurnStop extends Error {
 }
 /**
  * Why a call ended without a final receipt. An unknown call keeps no response body, so without this line nobody can tell a provider
- * stream error from a dropped connection afterwards (staging turn 2024, round 12). Only fixed codes and numbers: never body text.
+ * stream error from a dropped connection afterwards (staging turn 2024, round 12). Fixed codes and numbers, plus, for a non-2xx
+ * reply, the provider's error envelope cut short and with anything key-like masked (providerErrorSummary; never a header).
  */
 const logUnknown = (deps: CallDeps, call: ModelCall, seq: number, detail: Record<string, unknown>) =>
   logger.warn('ai', 'turn_call_unknown', { turnId: deps.turnId, seq, modelId: call.modelId, ...detail });
@@ -124,9 +126,13 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     await identity();
     const rejection = openRouterRejection(observation, call.identity, requestHash);
     if (rejection && observation.httpStatus === 402) {
-      // 402: the platform account could not pay; never charged (Owner item 53).
+      // 402: the platform account could not pay; never charged (Owner item 53). Its cause (OpenRouter credits, the key's limit,
+      // the in-flight budget, a BYOK provider) is kept, redacted, in the log and as the call's raw body, so it can be read later.
+      const providerError = providerErrorSummary(observation);
+      logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError });
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
-        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody), raw: null });
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        raw: providerError ? JSON.stringify({ providerError }) : null });
       // ALERT-FEISHU: every user's AI calls fail until the account is topped up. At most every 30 minutes; awaited so the function
       // is not frozen before the send, within a 2 s budget (the call has already failed; notifyOwner never throws).
       await notifyOwner('provider_402', { provider: 'openrouter' }, { budgetMs: OWNER_ALERT_TURN_BUDGET_MS });
@@ -150,7 +156,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       if (completion) return JSON.stringify(completion);
       logUnknown(deps, call, seq, { stage: 'observation', httpStatus: observation.httpStatus, complete: observation.complete,
         transportIssue: observation.transportIssue, observedBytes: observation.observedByteLength ?? observation.rawBody.length,
-        providerIdSeen: Boolean(seenId) });
+        providerIdSeen: Boolean(seenId), providerError: providerErrorSummary(observation) });
       throw new TurnStop('TURN_CALL_UNKNOWN');
     }
     const nominal = ceil12(nominalUsd);

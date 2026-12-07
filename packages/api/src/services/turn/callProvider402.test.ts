@@ -53,6 +53,36 @@ it.each([['streamed', streamed], ['plain', plain]])('a %s request answered 402 a
   expect(transport).toHaveBeenCalledTimes(1);
 });
 
+// PROVIDER-402 (controller-15): the 402's cause is kept, redacted, in the log and as the call's raw body.
+it('a 402 keeps its cause, cut short and without anything key-like, in the log and the raw body', async () => {
+  const h = harness(), warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const secret = 'sk-or-v1-' + 'f'.repeat(64);
+  const body = JSON.stringify({ error: { code: 402, message: `Insufficient credits for key ${secret}. ` + 'x'.repeat(400),
+    metadata: { provider_name: 'Anthropic', raw: { error: { type: 'billing', detail: 'Authorization: Bearer abc.def' } }, reason: 'key_limit_exceeded' } } });
+  const transport = vi.fn(async () => new Response(body, { status: 402, headers: { 'x-generation-id': 'gen-402' } }));
+  await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_PROVIDER_402');
+  const logged = warn.mock.calls.find(([, label]) => label === 'turn_call_provider_402')?.[2] as Record<string, unknown>;
+  warn.mockRestore();
+  const raw = String(h.writes[1]![1].raw);
+  expect(JSON.parse(raw)).toEqual({ providerError: logged.providerError });
+  expect(logged.providerError).toMatchObject({ httpStatus: 402, code: 402,
+    metadata: { provider_name: 'Anthropic', reason: 'key_limit_exceeded' } });
+  const summary = logged.providerError as { message: string; metadata: { raw: string } };
+  expect(summary.message.startsWith('Insufficient credits for key [redacted].')).toBe(true);
+  expect(Array.from(summary.message).length).toBeLessThanOrEqual(301);
+  expect(summary.metadata.raw).toContain('billing');
+  for (const leaked of [secret, 'abc.def', 'KEY']) expect(raw).not.toContain(leaked);
+});
+
+it('a non-2xx reply that ends unknown names the provider\'s error in the log', async () => {
+  const h = harness(), warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const transport = vi.fn(async () => new Response('<html>upstream connect error token=abcdef</html>', { status: 503 }));
+  await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_CALL_UNKNOWN');
+  const logged = warn.mock.calls.find(([, label]) => label === 'turn_call_unknown')?.[2] as Record<string, unknown>;
+  warn.mockRestore();
+  expect(logged.providerError).toEqual({ httpStatus: 503, bodyBytes: 48, bodyPreview: '<html>upstream connect error token=[redacted]</html>' });
+});
+
 it('a 402 body that carries any generation evidence is still not taken as a refusal', async () => {
   const h = harness();
   const transport = vi.fn(async () => new Response(JSON.stringify({ ...JSON.parse(keyLimit), usage: { cost: 0 } }), { status: 402 }));
