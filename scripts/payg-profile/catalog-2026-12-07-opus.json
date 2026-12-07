@@ -1,0 +1,94 @@
+{
+ "retrievedAt": "2026-12-07T13:21:31.834Z",
+ "source": "OpenRouter public /api/v1/models/anthropic/claude-opus-5.5/endpoints and /api/v1/models, 2026-12-07",
+ "routes": [
+  {
+   "url": "https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints",
+   "model": "anthropic/claude-opus-5.5",
+   "endpoint": {
+    "name": "Anthropic | anthropic/claude-opus-5.5-20260921",
+    "model_id": "anthropic/claude-opus-5.5",
+    "model_name": "Anthropic: Claude Opus 5.5",
+    "context_length": 1000000,
+    "pricing": {
+     "prompt": "0.000004",
+     "completion": "0.00002",
+     "web_search": "0.01",
+     "input_cache_read": "0.0000002",
+     "input_cache_write": "0.000005",
+     "input_cache_write_1h": "0.000008",
+     "discount": 0
+    },
+    "provider_name": "Anthropic",
+    "tag": "anthropic",
+    "service_tier": null,
+    "quantization": "unknown",
+    "max_completion_tokens": 128000,
+    "max_prompt_tokens": null,
+    "supported_parameters": [
+     "reasoning",
+     "include_reasoning",
+     "max_tokens",
+     "stop",
+     "tool_choice",
+     "tools",
+     "structured_outputs",
+     "response_format",
+     "verbosity",
+     "reasoning_effort"
+    ],
+    "supports_tool_choice": {
+     "none": true,
+     "auto": true,
+     "required": false,
+     "function": false
+    },
+    "status": 0,
+    "supports_implicit_caching": false,
+    "native_tools": {
+     "openrouter:web_search": {
+      "type": "web_search_20260209"
+     },
+     "openrouter:web_fetch": {
+      "type": "web_fetch_20260209"
+     },
+     "openrouter:bash": {
+      "type": "bash_20250124"
+     },
+     "openrouter:advisor": {
+      "type": "advisor_20260301"
+     }
+    },
+    "supports_voice_cloning": false,
+    "supports_multiple_audio_references": false,
+    "supports_image_reference": false,
+    "supports_diarization": false
+   },
+   "modelReasoning": {
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "xhigh",
+     "high",
+     "medium",
+     "low"
+    ],
+    "default_effort": "high"
+   },
+   "modelSupportedParameters": [
+    "include_reasoning",
+    "max_completion_tokens",
+    "max_tokens",
+    "reasoning",
+    "reasoning_effort",
+    "response_format",
+    "stop",
+    "structured_outputs",
+    "tool_choice",
+    "tools",
+    "verbosity"
+   ],
+   "retrievedAt": "2026-12-07T13:21:31.834Z"
+  }
+ ]
+}

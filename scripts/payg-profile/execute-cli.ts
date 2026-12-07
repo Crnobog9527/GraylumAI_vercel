@@ -7,6 +7,7 @@ export {failureCode} from './executor';
 import {checkPriorAccounting} from './prior-accounting';
 import {verifyProxyCountry} from './proxy-preflight';
 import {executePlan,verifiedPlan,verifyCatalog,type Event} from './executor';
+import {OPUS_ID} from './batch-opus';
 
 export async function main(args:string[]){
  const [mode,pricesPath,manifestPath,approvedHash,authorization,...rest]=args;
@@ -22,7 +23,9 @@ export async function main(args:string[]){
   catch(error){if((error as {code?:string}).code!=='ENOENT')throw error;}
  }
  await checkPriorAccounting(stateRoot,plan.manifest.batch.previous);
- const catalog=JSON.parse(await readFile(resolve('scripts/payg-profile/catalog-2026-10-06-r7.json'),'utf8'));
+ const opus=plan.manifest.batch.id===OPUS_ID;
+ const catalog=JSON.parse(await readFile(resolve(opus?'scripts/payg-profile/catalog-2026-12-07-opus.json'
+  :'scripts/payg-profile/catalog-2026-10-06-r7.json'),'utf8'));
  // Validate without creating any persistent claim or loading a fallback credential.
  const key=process.env.GRAYLUM_PAYG_TEST_OPENROUTER_KEY;
  if(!key?.trim())throw new Error('APPROVED_TEST_CREDENTIAL_MISSING');
@@ -45,7 +48,9 @@ export async function main(args:string[]){
   }};
  try{
   const result=await executePlan({prices,manifest,approvedHash,journal,transport,egressCountry,
-   credential:async()=>key,preflight:model=>verifyCatalog(prices,catalog,model,transport)});
+   credential:async()=>key,preflight:model=>verifyCatalog(prices,catalog,model,transport),
+   // Opus: about one minute per largest request, so one lane stays far below the route's per-minute input limit.
+   pause:opus?sample=>new Promise(done=>setTimeout(done,Math.max(5000,Math.round(Number(sample.T)/204800*60000)))):undefined});
   await writeFile(join(directory,'report.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});
   const reason=events.findLast(e=>e.type==='halt')?.reason??null;
   console.log(JSON.stringify({manifestHash:approvedHash,attempts:events.filter(e=>e.type==='attempt').length,

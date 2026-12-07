@@ -8,9 +8,9 @@ import {pathToFileURL} from 'node:url';
 const require=createRequire(new URL('../packages/api/package.json',import.meta.url));
 const viteRequire=createRequire(require.resolve('vite'));
 const {build}=await import(pathToFileURL(viteRequire.resolve('esbuild')).href);
-const [mode,input,output,receipts]=process.argv.slice(2);
+const [mode,input,output,receipts,cap]=process.argv.slice(2);
 if(!['plan','record'].includes(mode)||!input||!output||(mode==='record'&&!receipts))
- throw new Error('Usage: payg-profile.mjs plan prices.json manifest.json r9 | record manifest.json report.json receipts.json');
+ throw new Error('Usage: payg-profile.mjs plan prices.json manifest.json r9|opus [capUsd] | record manifest.json report.json receipts.json');
 const temporary=await mkdtemp(join(tmpdir(),'graylum-payg-offline-'));
 try{
  const modulePath=join(temporary,'sampling.cjs');
@@ -19,7 +19,12 @@ try{
  const sampling=require(modulePath);
  const value=JSON.parse(await readFile(input,'utf8'));
  let planner=sampling.createSamplePlan;
- if(mode==='plan'&&(!receipts||receipts==='r9'||receipts==='r8'||receipts==='r7'||receipts==='r6'||receipts==='r5b')){
+ if(mode==='plan'&&receipts==='opus'){
+  const current=join(temporary,'opus.cjs');
+  await build({entryPoints:[resolve('scripts/payg-profile/batch-opus.ts')],outfile:current,bundle:true,platform:'node',format:'cjs'});
+  const createOpusPlan=require(current).createOpusPlan;
+  planner=prices=>createOpusPlan(prices,cap??'10');
+ }else if(mode==='plan'&&(!receipts||receipts==='r9'||receipts==='r8'||receipts==='r7'||receipts==='r6'||receipts==='r5b')){
   const batch=receipts??'r9',current=join(temporary,`${batch}.cjs`);
   await build({entryPoints:[resolve(`scripts/payg-profile/batch-${batch}.ts`)],outfile:current,bundle:true,platform:'node',format:'cjs'});
   planner=require(current)[batch==='r9'?'createR9Plan':batch==='r8'?'createR8Plan':batch==='r7'?'createR7Plan':batch==='r6'?'createR6Plan':'createR5bPlan'];

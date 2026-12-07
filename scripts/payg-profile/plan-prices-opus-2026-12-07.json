@@ -1,0 +1,58 @@
+{
+ "source": "OpenRouter public anthropic/claude-opus-5.5 exact anthropic endpoint and model reasoning catalog, 2026-12-07; catalog-2026-12-07-opus.json",
+ "currentVerified": true,
+ "routes": [
+  {
+   "model": "anthropic/claude-opus-5.5",
+   "endpointTag": "anthropic",
+   "contextTokens": 1000000,
+   "prompt": "4.000000000000",
+   "write": "5.000000000000",
+   "completion": "20.000000000000",
+   "request": "0",
+   "perCallCap": "1.10",
+   "modelCap": "30",
+   "reasoning": [
+    {
+     "effort": "medium"
+    }
+   ],
+   "read": "0.200000000000",
+   "matrixReasoning": {
+    "effort": "medium"
+   },
+   "providerName": "Anthropic",
+   "maxCompletionTokens": 128000,
+   "supportedParameters": [
+    "reasoning",
+    "include_reasoning",
+    "max_tokens",
+    "stop",
+    "tool_choice",
+    "tools",
+    "structured_outputs",
+    "response_format",
+    "verbosity",
+    "reasoning_effort"
+   ],
+   "outputCapIncludesReasoning": true,
+   "outputCapEvidence": "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#reasoning-tokens-and-max_tokens",
+   "catalogUrl": "https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints",
+   "reasoningCatalog": {
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "xhigh",
+     "high",
+     "medium",
+     "low"
+    ],
+    "default_effort": "high"
+   },
+   "priceNotes": "Request fee absent in catalog = 0; no server tools, media or 1h cache. Interactive reasoning on staging is effort medium.",
+   "outputCapBasis": "Documented combined reasoning + visible output; Opus fusion evidence 2026-10-17 reached 2048 including reasoning on this route."
+  }
+ ],
+ "retrievedAt": "2026-12-07T13:21:31.834Z",
+ "catalogHash": "d833c62691b248dece7beb6b9c1d4caffdfd8d4bda7bc73afd19bd592e9810e3"
+}

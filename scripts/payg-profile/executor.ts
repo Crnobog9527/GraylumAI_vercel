@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {priceSchema,recordSamples,outputPressurePassed} from './sampling';
 import {createR9Plan,R9_ID} from './batch-r9';
+import {createOpusPlan,OPUS_ID} from './batch-opus';
 import {streamMetadata} from './stream-metadata';
 import {openRouterAdapter} from '../../packages/api/src/services/turn/provider/openRouterAdapter';
 import {decimal} from '../../packages/api/src/services/turn/provider/decimal';
@@ -17,11 +18,28 @@ export type Event=Record<string,unknown>;
 export type Journal={append:(event:Event)=>Promise<void>;events:Event[];
  saveObservation:(sampleId:string,source:string,observation:TransportObservation)=>Promise<void>};
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+const money=(n:bigint)=>`${n/1000000000000n}.${String(n%1000000000000n).padStart(12,'0')}`;
 const integer=(value:unknown):number|null=>typeof value==='string'&&/^\d+$/.test(value)
  &&Number.isSafeInteger(Number(value))?Number(value):null;
 
+/** The Opus batch is gated on actual spend (actualCapUsd), not on the sum of its per-call upper bounds. */
+const OPUS_CAP_CEILING='11';
+function verifiedOpusPlan(prices:unknown,manifest:unknown,approvedHash:string):Plan{
+ const cap=(manifest as {actualCapUsd?:unknown}).actualCapUsd;
+ if(typeof cap!=='string'||!/^\d+(\.\d{1,12})?$/.test(cap))throw new Error('APPROVED_MANIFEST_MISMATCH');
+ const plan=createOpusPlan(prices,cap);
+ if(!isDeepStrictEqual(plan.manifest,manifest)||approvedHash!==plan.manifest.manifestHash)
+  throw new Error('APPROVED_MANIFEST_MISMATCH');
+ if(!plan.manifest.currentPricesVerified||decimal(cap)<=0n||decimal(cap)>decimal(OPUS_CAP_CEILING)
+  ||plan.manifest.blockers.some(b=>!['REAL_SAMPLING_NOT_AUTHORIZED','PROFILE_EVIDENCE_NOT_COLLECTED'].includes(b)))
+  throw new Error('PLAN_NOT_EXECUTABLE');
+ if(new Set(plan.requests.map(r=>r.id)).size!==plan.requests.length)throw new Error('DUPLICATE_SAMPLE');
+ return plan as unknown as Plan;
+}
+
 export function verifiedPlan(prices:unknown,manifest:unknown,approvedHash:string){
  const id=(manifest as {batch?:{id?:string}}|null)?.batch?.id;
+ if(id===OPUS_ID)return verifiedOpusPlan(prices,manifest,approvedHash);
  if(id!==R9_ID)throw new Error('APPROVED_MANIFEST_MISMATCH');
  const plan=createR9Plan(prices);
  if(!isDeepStrictEqual(plan.manifest,manifest)||approvedHash!==plan.manifest.manifestHash)
@@ -136,7 +154,8 @@ export function observationEvent(adapter:ReturnType<typeof openRouterAdapter>,ob
 }
 
 export async function executePlan(options:{prices:unknown;manifest:unknown;approvedHash:string;journal:Journal;
- credential:()=>Promise<string>;preflight:(model:string)=>Promise<void>;transport?:typeof fetch;egressCountry?:string}){
+ credential:()=>Promise<string>;preflight:(model:string)=>Promise<void>;transport?:typeof fetch;egressCountry?:string;
+ pause?:(sample:Sample)=>Promise<void>}){
  const plan=verifiedPlan(options.prices,options.manifest,options.approvedHash);
  const {journal}=options;
  // A used directory never dispatches again: crashes and ambiguous sends need a human audit, not a resume loop.
@@ -145,13 +164,20 @@ export async function executePlan(options:{prices:unknown;manifest:unknown;appro
  await append({type:'batch',manifestHash:plan.manifest.manifestHash,totalCapUsd:plan.manifest.totalUsd,egressCountry:options.egressCountry,version:1});
  const receipts:unknown[]=[];
  const generationIds=new Set<string>();
- let committed=0n;
- for(const sample of plan.manifest.samples){
+ let committed=0n,spent=0n;
+ const actualCap=(plan.manifest as {actualCapUsd?:string}).actualCapUsd;
+ for(const [index,sample] of plan.manifest.samples.entries()){
   const body=plan.requests.find(r=>r.id===sample.id)?.body;
   if(!body||hash(body)!==sample.requestHash||Buffer.byteLength(body)!==sample.B)throw new Error('REQUEST_HASH_MISMATCH');
   const cap=decimal(String(sample.spendCapUsd));
   if(cap!==decimal(String(sample.upperUsd))||cap>decimal(String(sample.approvedCap))
-   ||committed+cap>decimal(plan.manifest.totalUsd))throw new Error('SAMPLE_BUDGET_EXCEEDED');
+   ||actualCap===undefined&&committed+cap>decimal(plan.manifest.totalUsd))throw new Error('SAMPLE_BUDGET_EXCEEDED');
+  // Spend-gated batch: stop before a sample whose worst case could take the known spend past the cap.
+  if(actualCap!==undefined&&spent+cap>decimal(actualCap)){
+   await append({type:'halt',reason:'ACTUAL_BUDGET_REACHED',nextSampleId:sample.id,spentUsd:money(spent)});break;
+  }
+  // Single lane, slowly: leave the shared provider rate limit room between samples.
+  if(index>0&&options.pause)await options.pause(sample);
   try{await options.preflight(String(sample.model));}
   catch(error){await append({type:'halt',reason:failureCode(error)});break;}
   const identity=identityFor(sample,options.prices);
@@ -222,7 +248,7 @@ export async function executePlan(options:{prices:unknown;manifest:unknown;appro
    cacheWriteTokens:valid.cacheWriteTokens??observations[0].cacheWriteTokens,
    source:valid.source==='response'?'response.prompt_tokens':'lookup.native_tokens_prompt',includesReasoning:true,
    finishReason:typeof valid.finishReason==='string'?valid.finishReason:null};
-  receipts.push(receipt);
+  receipts.push(receipt);spent+=decimal(String(valid.costUsd));
   const result=recordSamples(plan.manifest,receipts).find(s=>s.id===sample.id)!;
   const outputCapReached=outputPressurePassed(valid.finishReason,valid.nativeCompletionTokens,Number(sample.O),plan.manifest.outputPressureCriterion);
   await append({type:'result',...result,receipt,finishReason:valid.finishReason,outputCapReached});

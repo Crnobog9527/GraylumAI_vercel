@@ -24,7 +24,8 @@ const route=z.object({model:z.string(),endpointTag:z.string(),contextTokens:z.nu
   default_effort:z.string(),default_enabled:z.boolean().optional()}).strict(),priceNotes:z.string()}).strict();
 export const priceSchema=z.object({source:z.string(),currentVerified:z.boolean(),
  catalogHash:z.string().regex(/^[a-f0-9]{64}$/),retrievedAt:z.string().datetime({offset:true}),
- routes:z.array(route).length(3)}).strict();
+ // Three routes for the October batches; one route for a single-model batch (batch-opus.ts).
+ routes:z.array(route).min(1).max(3)}).strict();
 type Route=z.infer<typeof route>;
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const money=(n:bigint)=>`${n/1000000000000n}.${String(n%1000000000000n).padStart(12,'0')}`;
