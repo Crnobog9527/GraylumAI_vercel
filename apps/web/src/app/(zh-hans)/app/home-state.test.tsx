@@ -177,6 +177,16 @@ it('still offers onboarding when the drafts hold nothing confirmed, and an accou
  const html=renderToStaticMarkup(<HomePage/>);
  expect(html).toMatch(/<a href="\/app\/library">查看正式定位<\/a>/);expect(html).not.toContain('开始新手引导');
 });
+// POSITIONING-FIX (Owner 2026-12-07): every positioning deleted (their conversations deleted, read-only), the accounts left behind,
+// and the home page still said 进入对话 / 查看正式定位. Such a user is a new user again.
+it('offers onboarding again when every positioning was deleted, even with the accounts it left behind',()=>{
+ state.drafts={...state.drafts,data:{drafts:[{draftId:'d-1',state:'published',currentVersion:4,conversationDeleted:true},
+  {draftId:'d-2',state:'published',currentVersion:1,conversationDeleted:true}]}};
+ state.library={...state.library,data:{businesses:[{accounts:[{strategyDraftId:'d-2'},{strategyDraftId:null}]}]}};
+ const html=renderToStaticMarkup(<HomePage/>);
+ expect(html).toContain('开始新手引导');expect(html).toContain('我已有定位');
+ expect(html).not.toContain('进入对话');expect(html).not.toContain('查看正式定位');
+});
 it.each([['being read',{isSuccess:false,isPending:true,data:undefined,error:null}],
  ['unreadable',{isSuccess:false,isPending:false,data:undefined,error:{message:'x'}}]])(
  'treats the user as an existing one while the drafts are %s: no onboarding, and no claim either way',(_name,drafts)=>{

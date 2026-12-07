@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentTurnBody } from '../../shared/agentTurn';
 import { captureHostContext, type CaptureState } from '../opc/captureContext';
-import { FIXED_QUESTIONS, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, KEYWORDS_BEFORE_KIND, KEYWORDS_BEFORE_STEP, keywordCardHeld,
+import { FIXED_QUESTION_NOTE, FIXED_QUESTIONS, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, KEYWORDS_BEFORE_KIND, KEYWORDS_BEFORE_STEP, keywordCardHeld,
   laterFixedQuestions, organizerWrote } from './fixedQuestions';
 import { mentorReplyBody } from './mentorInput';
 import type { HistoryItem } from './db';
@@ -57,6 +57,15 @@ describe('Owner 2026-12-07: the kind of account is explained, and not asked when
     expect(pick(step2(own.benchmarks), { words: '' })).toBeNull();
     expect(keywordCardHeld({ host: step2(own.benchmarks), history: [], roundId: 'r1', mode: 'mentor' })).toBeNull();
     expect(keywordCardHeld({ host: step2('没有'), history: [], roundId: 'r1', mode: 'mentor' })).toBe(KEYWORDS_BEFORE_KIND);
+  });
+});
+
+describe('Owner 2026-12-07: an answered fixed question is not asked again', () => {
+  // staging 2026-12-07: "给我的两个 AI SaaS 应用带来客户" answered the goal; the coach called it too broad and asked it again word
+  // for word, while the organizer recorded it, so no card came with the repeated question.
+  it('the coach is told that a brief or broad answer is an answer', () => {
+    expect(FIXED_QUESTION_NOTE).toContain('A brief or broad answer still answers it');
+    expect(FIXED_QUESTION_NOTE).toContain('never ask this question again');
   });
 });
 

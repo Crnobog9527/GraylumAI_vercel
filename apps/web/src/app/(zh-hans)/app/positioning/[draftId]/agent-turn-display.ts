@@ -134,7 +134,8 @@ export function livePhaseNotice(phase: string) {
   if (phase === "waiting") return "正在回复…";
   if (phase === "stopped") return STOP_SAVING_NOTICE;
   if (phase === "stop_unconfirmed") return STOP_UNCONFIRMED_NOTICE;
-  return "这一轮正在进行，进度见上方各步；完成后才结算费用。";
+  // The coach's bubble and the step list already show the progress (POSITIONING-FIX): this line only says when it is charged.
+  return "这一轮完成后才结算费用。";
 }
 
 export type MentorReplySource = {

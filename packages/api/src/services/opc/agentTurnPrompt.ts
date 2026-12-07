@@ -56,7 +56,9 @@ const hostRules = (normalOpening = true) => [
   "\n",
   "Use current checklist values and frozen scopeMaterial. Task is identity, not topic restriction. Respond to the user; ",
   "the extractor records volunteered later-step information there, but do not expand into that step's work. ",
-  "Do not re-ask draft or confirmed information except for contradictions, or rewrite confirmed values. ",
+  // Owner 2026-12-07: the coach asked who the customers were right after the user had described them.
+  "Do not re-ask draft or confirmed information, nor what the user has stated (the checklist updates after your reply), ",
+  "except for contradictions; never rewrite confirmed values. ",
   "source user means user input; preserve nature/uncertainty. Never adopt pending suggestions. valueOmitted means compressed. ",
   "updatedFieldIds is a host notice, not speech. Never pull the user back to a numbered question.\n",
   "Step confirmation gate overrides opening, gap, card and no-question rules. Use hostTurnContext.confirmation: ",

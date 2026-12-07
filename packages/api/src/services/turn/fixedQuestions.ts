@@ -82,7 +82,8 @@ export const FIXED_QUESTIONS: readonly FixedQuestion[] = [
 /** Fixed host text that comes with the question (per-turn data in the current message, never in the cached instructions). */
 export const FIXED_QUESTION_NOTE = 'Host question of this turn. Unless the user\'s message already answers it, end your reply with exactly '
   + 'this question as your one main question. The host shows its options on a card under your reply: never list options, examples '
-  + 'or categories for it in prose, and do not call ask_question. A short acknowledgement and why you ask are fine.';
+  + 'or categories for it in prose, and do not call ask_question. A short acknowledgement and why you ask are fine. A brief or '
+  + 'broad answer still answers it: then never ask this question again, not even to narrow it down.';
 
 /** The user asks for no questions or options in this turn ("先不要提问或给选项，只回答我的问题"). */
 // Simplified and Traditional forms both (a zh-Hant user writes Traditional characters).
