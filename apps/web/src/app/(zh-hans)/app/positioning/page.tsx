@@ -99,6 +99,8 @@ export default function PositioningHome() {
     } finally {startLock.current=false;}
   }
   async function begin(mode:StartMode) {
+    // POSITIONING-FIX (Owner 2026-12-07): the start screen shows at once (正在建立定位草稿…, or why it cannot start), never the chat page.
+    setDirectEntry(mode);
     if(pendingStart){setError("请先恢复上次开始请求；恢复完成后再选择其他业务。");return;}
     const registration = catalog.data?.[0]?.id;
     if (!registration) return;

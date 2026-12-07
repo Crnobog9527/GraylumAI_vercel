@@ -14,6 +14,7 @@ import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
+import { activeDraftOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
 import { useSidebarReviewMarks } from './use-sidebar-review-marks';
 import { useRailGoldTools } from './rail-gold-tools';
 import { useConversationRename } from '@/hooks/use-conversation-rename';
@@ -194,6 +195,10 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
  const unassigned=((drafts.data?.drafts??[]) as Draft[]).filter(draft=>!assigned.has(draft.draftId));
+ // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
+ const activeDraft=activeDraftOf(pathname);
+ useRevealActiveDraft({draftId:activeDraft,groups:activeDraft?groupsHolding(activeDraft,unassigned,platforms):[],
+  ready:library.isSuccess&&drafts.isSuccess&&!archiveView,historyRef,setGroupOpen});
  async function changeRecord(item:Item,action:'rename'|'pin'|'unpin'|'archive'|'restore'|'delete',name?:string){
   if(changeWorkUi.isPending)return;
   const key='opc-work-ui:'+item.workItemId;
@@ -256,6 +261,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
          onStartRename={()=>{setRenameAccountId(account.projectId);setRenameAccountValue(accountName);}}
          onSaveRename={()=>void renameAccount(account)} onCancelRename={()=>setRenameAccountId('')}>
          {showStrategy&&account.strategyDraftId?<RailStrategyRow draftId={account.strategyDraftId} accountName={accountName}
+          active={account.strategyDraftId===activeDraft}
           confirmed={Boolean(account.sourceVersionId)} statusLabel={account.sourceVersion?`当前 v${account.sourceVersion}`:'已确认'}
           reviewNote={reviewNote(account.strategyDraftId)} onOpen={()=>setStrategyAccount(account)}
           menuOpen={menuId==='strategy:'+account.projectId} menuPosition={menuPosition}
@@ -275,6 +281,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onDelete={()=>setDeletingConversation({id:conversation.sessionId,
        name:conversationRename.titleOf(conversation.sessionId,conversation.title)})} rename={conversationRename}/>)}</RailGroup>}
      {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><DraftRow key={draft.draftId} draft={draft} review={reviewMarks.label(draft.draftId)}
+      active={draft.draftId===activeDraft}
       menuOpen={menuId==='draft:'+draft.draftId} menuPosition={menuPosition} onCloseMenu={()=>setMenuId('')}
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
