@@ -94,7 +94,8 @@ const streaming = (body: string) => { try { return (JSON.parse(body) as { stream
 /**
  * Whether a failed attempt may be sent again: only when nothing was shown and nothing was generated that the user would pay for twice.
  * - a complete answer with a transient status (408, 429, 5xx): OpenRouter refused before generating;
- * - a stream that answered 2xx and then broke or ended without one output frame (an upstream that dropped at the start);
+ * - a stream that answered 2xx and then broke or ended without one output frame (an upstream that dropped at the start), unless
+ *   the turn's deadline is what stopped the read (body_timeout);
  * - a streaming request whose connection failed before any response (no headers: OpenRouter streams headers at once, so the
  *   request never started a generation). A timeout is not retried: the turn's time budget is what ran out.
  * A non-streaming 2xx that broke mid-body is never retried: its generation may have run in full.
@@ -105,7 +106,9 @@ function transientFailure(failure: { observation: TransportObservation } | { err
     const name = failure.error instanceof Error ? failure.error.name : '';
     return failure.stream && name !== 'TimeoutError' && name !== 'AbortError';
   }
-  const { httpStatus, stream } = failure.observation;
+  const { httpStatus, stream, transportIssue } = failure.observation;
+  // The turn's own deadline ended the read (the adapter's signal): its time budget is what ran out, as for a send timeout.
+  if (transportIssue === 'body_timeout') return false;
   if (TRANSIENT_STATUSES.has(httpStatus)) return true;
   return stream === true && httpStatus >= 200 && httpStatus < 300;
 }

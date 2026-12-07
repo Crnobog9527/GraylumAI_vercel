@@ -108,6 +108,19 @@ describe('transient provider failures are sent again within the turn (Owner: 不
     expect(once).toHaveBeenCalledTimes(1);
   });
 
+  // CI sim provider-deadline-headers: headers arrived, then nothing until the turn's 240 s deadline. The time budget is spent, so
+  // the attempt stays the user's unknown call (frozen until recovery), never replaced and sent again.
+  it('a stream whose read the turn\'s deadline ended (headers, then silence) is not retried', async () => {
+    const h = harness();
+    const observation = { httpStatus: 200, stream: true, complete: false, transportIssue: 'body_timeout', rawBody: '',
+      sourceHash: 'e'.repeat(64), observedByteLength: 0 };
+    const send = vi.fn(async () => observation);
+    const adapter = { prepareDispatch: vi.fn(async () => send) } as never;
+    await expect(modelCall({ ...h.deps, adapter }, call, streamed)).rejects.toThrow('TURN_CALL_UNKNOWN');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(kinds(h.writes)).toEqual(['begin']);
+  });
+
   it('gives up after three attempts in all', async () => {
     const h = harness();
     const transport = vi.fn(async () => new Response(JSON.stringify({ error: { code: 503, message: 'down' } }), { status: 503 }));
