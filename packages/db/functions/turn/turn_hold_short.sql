@@ -11,5 +11,5 @@ AS $function$
  SELECT t.reserved_credits - coalesce(sum(CASE WHEN status = 'ok' THEN ceil((t.policy->>'q')::numeric * nominal_usd * multiplier)
      WHEN status IN ('dispatched','identified','unknown') THEN ceil((t.policy->>'q')::numeric * upper_usd * multiplier) ELSE 0 END), 0)
    < ceil((t.policy->>'q')::numeric * p_upper_usd * p_multiplier)
- FROM turn_calls WHERE turn_id = t.id AND call_kind <> 'decision'
+ FROM turn_calls WHERE turn_id = t.id AND call_kind <> 'decision' AND superseded_at IS NULL
 $function$;

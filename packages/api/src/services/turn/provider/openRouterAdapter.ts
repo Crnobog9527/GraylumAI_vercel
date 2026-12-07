@@ -25,6 +25,15 @@ export function consumeOpenRouterNotStarted(error:unknown,requestHash:string,sen
  const proof=unstarted.get(error);if(proof?.requestHash!==requestHash||proof.send!==send)return false;
  unstarted.delete(error);return true;
 }
+/** A rate-limited or overloaded answer's Retry-After (seconds or an HTTP date), kept beside the observation so its shape (and
+ * every receipt built from it) is unchanged. Read only by the turn's automatic retry (call.ts). */
+const retryAfter=new WeakMap<TransportObservation,number>();
+export const openRouterRetryAfterMs=(observation:TransportObservation):number|undefined=>retryAfter.get(observation);
+function parseRetryAfter(value:string|null,now=Date.now()):number|undefined{
+ if(!value)return undefined;const text=value.trim();
+ if(/^\d{1,6}$/.test(text))return Number(text)*1000;
+ const at=Date.parse(text);return Number.isFinite(at)?Math.max(0,at-now):undefined;
+}
 const requestFields=new Set(['model','stream','stream_options','store','messages','provider','max_tokens','max_completion_tokens','temperature','top_p','parallel_tool_calls','response_format','reasoning_effort','reasoning']);
 /** The only plugin value accepted: web research explicitly off (Fusion review requests, FUSION-REVIEW §4.1),
  * since an account may default the legacy web plugin on. Never with tools; any other plugin is still denied. */
@@ -134,7 +143,10 @@ export function openRouterAdapter(options:{credential:(identity:OpenRouterIdenti
    // only bytes that are not exact text keep base64 (and no lossy text).
    !exactText?{rawBody:'',rawBodyBase64:buffer.toString('base64'),sourceHash:retainedHash}:
    {rawBody,sourceHash:retainedHash};
-  return {...raw,httpStatus:response.status,complete,transportIssue,...(generationId?{generationId}:{})};
+  const observation:TransportObservation={...raw,httpStatus:response.status,complete,transportIssue,...(generationId?{generationId}:{})};
+  const wait=response.ok?undefined:parseRetryAfter(response.headers.get('retry-after'));
+  if(wait!==undefined)retryAfter.set(observation,wait);
+  return observation;
  }
  async function prepareDispatch(input:unknown,identity:CallIdentity,onChunk?:(chunk:string)=>void,onIdentity?:(id:string)=>void){
    options.budget?.modelCallTimeout(OPENROUTER_RESPONSE_TIMEOUT_MS);

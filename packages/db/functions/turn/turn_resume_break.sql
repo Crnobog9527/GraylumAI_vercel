@@ -13,7 +13,7 @@ BEGIN
   -- The first call of this turn a resume cannot answer from its receipt (none: 2147483647). Each turn of a chain has its own: what a
   -- turn made after an earlier turn's break is exactly the calls that break made again, so it follows that turn's good receipts.
   SELECT min(c.seq) INTO found_at FROM turn_calls c LEFT JOIN turn_call_raw r ON r.turn_id = c.turn_id AND r.seq = c.seq
-   WHERE c.turn_id = p_turn_id AND c.status IN ('ok','unusable') AND c.call_kind IN ('model','tool')
+   WHERE c.turn_id = p_turn_id AND c.status IN ('ok','unusable') AND c.call_kind IN ('model','tool') AND c.superseded_at IS NULL
      AND NOT (c.call_kind = 'tool' AND c.upper_usd = 0)
      AND NOT coalesce(CASE c.call_kind WHEN 'model' THEN position('"choices"' IN r.body) > 0 ELSE r.body LIKE '[%' END, false);
   RETURN coalesce(found_at, 2147483647);

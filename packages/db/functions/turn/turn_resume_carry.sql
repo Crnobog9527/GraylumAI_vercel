@@ -19,7 +19,8 @@ BEGIN
   END IF;
   -- A model call whose cost is not final yet would be lost to the carry (the paused turn is refunded in full when it closes):
   -- the resume waits until its receipt arrives. A third-party tool's unknown cost is 0 to the user (2.5.2), so it does not wait.
-  IF EXISTS (SELECT 1 FROM turn_calls WHERE turn_id = p_resume_of AND call_kind = 'model'
+  -- A replaced attempt (0553) is the platform's and never carried, so it does not wait either.
+  IF EXISTS (SELECT 1 FROM turn_calls WHERE turn_id = p_resume_of AND call_kind = 'model' AND superseded_at IS NULL
              AND status IN ('dispatched','identified','unknown')) THEN
     RAISE EXCEPTION 'TURN_RESUME_COST_PENDING' USING ERRCODE='55000';
   END IF;
@@ -31,7 +32,8 @@ BEGIN
          count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd = 0),
          count(*) FILTER (WHERE call_kind = 'decision')
     INTO n_model, n_paid, n_free, n_decision
-  FROM turn_calls WHERE turn_id = p_resume_of AND status NOT IN ('not_sent','rejected','no_charge_402') AND (seq < broke OR call_kind = 'decision');
+  FROM turn_calls WHERE turn_id = p_resume_of AND status NOT IN ('not_sent','rejected','no_charge_402') AND superseded_at IS NULL
+    AND (seq < broke OR call_kind = 'decision');
   IF (p_policy->'limits'->>'model')::int > (prior.policy->'limits'->>'model')::int - n_model
     -- Rows, not calls: a benchmark call settles in several (limits.toolRows, as turn_call_begin counts them).
     OR coalesce((p_policy->'limits'->>'toolRows')::int, (p_policy->'limits'->>'paidTools')::int)
@@ -44,7 +46,7 @@ BEGIN
   -- charged there: it is carried into the turn that continues it and settled with it, once, by that turn's rule (a fixed
   -- price stays the fixed price; an expiry refunds the whole chain).
   SELECT least(ceil((prior.policy->>'q')::numeric * coalesce(sum(nominal_usd * multiplier)
-           FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND seq < broke), 0))::integer
+           FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL AND seq < broke), 0))::integer
            + coalesce((prior.policy->>'carriedCredits')::int, 0),
          prior.reserved_credits + coalesce((prior.policy->>'carriedCredits')::int, 0))
     INTO carried

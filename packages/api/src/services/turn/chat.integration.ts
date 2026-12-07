@@ -206,6 +206,11 @@ const brokenAfter = (id: string, frames: string[]): typeof fetch => async () => 
     else controller.error(new Error('connection lost'));
   } }), { headers: { 'content-type': 'text/event-stream', 'x-generation-id': id } });
 };
+/** Per model call of the actor's turns, in order: whether it was replaced by its automatic retry (0553). */
+const replaced = async (actor: string) => (await db.query(`select c.superseded_at is not null r from turn_calls c
+  join turns t on t.id=c.turn_id and t.actor_id=c.actor_id where t.actor_id=$1 and c.call_kind='model' order by c.seq`, [actor])).rows.map(r => r.r);
+/** The platform's known spend of every bucket (the stop-loss), as a decimal string. */
+const spent = async () => (await db.query('select coalesce(sum(spent_usd),0)::text s from daily_spend')).rows[0].s as string;
 const modelCalls = async (actor: string) => (await db.query(`select c.seq,c.status,c.cost_pending,c.provider_id from turn_calls c
   join turns t on t.id=c.turn_id and t.actor_id=c.actor_id where t.actor_id=$1 and c.call_kind='model' order by c.seq`, [actor])).rows;
 
@@ -242,26 +247,106 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken after text was shown keeps th
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - settled.charged_credits);
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown saves nothing, keeps the freeze for recovery and is then charged nothing', async () => {
+it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown, every time, saves nothing, keeps the freeze for recovery and is then charged nothing', async () => {
   const f = await setup();
-  // The role frame carries no text: the user was shown nothing.
-  const transport = brokenAfter('gen-empty', [frame('gen-empty', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })]);
+  // The role frame carries no text: the user was shown nothing. Each attempt breaks the same way, so the automatic retries
+  // (POSITIONING-FIX, 0553) run out: three attempts, each kept unknown with its provider id for recovery, the first two marked
+  // replaced by their retry (the platform's).
+  let posts = 0;
+  const transport: typeof fetch = async (...args) => { const id = 'gen-empty-' + ++posts;
+    return brokenAfter(id, [frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args); };
   const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
   expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'error']);
   expect(out.events.at(-1)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
+  expect(posts).toBe(3);
   const calls = await modelCalls(f.actor);
-  expect(calls).toEqual([{ seq: calls[0]!.seq, status: 'unknown', cost_pending: true, provider_id: 'gen-empty' }]);
+  expect(calls).toEqual([1, 2, 3].map((n, i) => ({ seq: calls[i]!.seq, status: 'unknown', cost_pending: true, provider_id: 'gen-empty-' + n })));
+  expect(await replaced(f.actor)).toEqual([true, true, false]);
   const t = (await db.query('select id,close_kind,settlement,charged_credits,reserved_credits,delivered from turns where actor_id=$1', [f.actor])).rows[0];
   expect(t).toMatchObject({ close_kind: 'interrupted', settlement: 'pending', charged_credits: null, delivered: false });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.reserved_credits);
   expect((await db.query('select count(*)::int n from session_messages where session_id=$1', [f.session])).rows[0].n).toBe(0);
-  // Owner 2026-11-11: nothing was shown or saved, so the receipt recovery finds is Graylum's; the whole freeze returns.
-  const admin = countingAdmin().admin, turnId = Number(t.id);
-  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.000003',
-    p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-empty', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+  // Owner 2026-11-11: nothing was shown or saved, so the receipts recovery finds are Graylum's; the whole freeze returns. Every
+  // receipt is still counted in the platform's spend (the stop-loss).
+  const admin = countingAdmin().admin, turnId = Number(t.id), spentBefore = await spent();
+  for (const [i, call] of calls.entries()) {
+    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.000003',
+      p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+  }
   expect((await admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' })).data)
     .toMatchObject({ closeKind: 'interrupted', chargedCredits: 0, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000);
+  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.000009, 12);
+});
+
+// POSITIONING-FIX 2026-12-07 (Owner: 连接不稳定时应该自动续上，不用用户按重试; migration 0553). A connection that dropped before any text
+// was shown is sent again within the same turn. The dropped attempt is marked replaced: it is the platform's, so the user is
+// charged for the answer only, at once, even while the dropped attempt's cost is still unknown, and a cost found for it later
+// goes to the platform's spend, never to the user.
+it('RUNTIME: POSITIONING-FIX: a dropped attempt is sent again, the answer is delivered in the same turn and the dropped cost found later is never the user\'s', async () => {
+  const f = await setup();
+  let posts = 0;
+  const transport: typeof fetch = async (...args) => {
+    if (++posts === 1) return brokenAfter('gen-drop', [frame('gen-drop', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args);
+    return sse('gen-again', ['Hello ', 'again']);
+  };
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result' });
+  expect(posts).toBe(2);
+  expect((await db.query('select role,content from session_messages where session_id=$1 order by seq', [f.session])).rows)
+    .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'Hello again' }]);
+  const calls = await modelCalls(f.actor);
+  expect(calls.map(c => [c.status, c.provider_id])).toEqual([['unknown', 'gen-drop'], ['ok', 'gen-again']]);
+  expect(await replaced(f.actor)).toEqual([true, false]);
+  // Settled for the user at the close: only the delivered answer's receipt; the platform's part stays pending for recovery.
+  const t = (await db.query('select id,close_kind,delivered,settlement,charged_credits from turns where actor_id=$1', [f.actor])).rows[0];
+  expect(t).toMatchObject({ close_kind: 'completed', delivered: true, settlement: 'pending' });
+  expect(t.charged_credits).toBeGreaterThan(0);
+  const credits = (await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits;
+  expect(credits).toBe(1000 - t.charged_credits);
+  // Recovery finds the dropped attempt did cost something (an expensive one): the platform's spend, never the user's.
+  const admin = countingAdmin().admin, turnId = Number(t.id), spentBefore = await spent();
+  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.01',
+    p_actual_usd: '0.01', p_usage: {}, p_provider_id: 'gen-drop', p_payload_hash: 'd'.repeat(64), p_raw: null })).error).toBeNull();
+  expect((await admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' })).data)
+    .toMatchObject({ closeKind: 'completed', chargedCredits: t.charged_credits, settlement: 'done' });
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(credits);
+  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.01, 12);
+});
+
+// 0553: the database is the one that allows a replacement. Two writers replacing the same attempt at once mark it once; at most
+// two attempts of a turn are ever replaced, whoever asks; a replaced attempt never blocks the retry's own begin.
+it('RUNTIME: POSITIONING-FIX: replacing attempts is serialized on the turn and capped at two per turn', async () => {
+  const f = await setup();
+  const admin = countingAdmin().admin;
+  const open = async () => (await db.query(`select c.turn_id,c.seq from turn_calls c join turns t on t.id=c.turn_id and t.actor_id=c.actor_id
+    where t.actor_id=$1 order by c.seq desc limit 1`, [f.actor])).rows[0];
+  const supersede = (c: { turn_id: string; seq: number }) =>
+    admin.rpc('turn_call_supersede', { p_actor_id: f.actor, p_turn_id: Number(c.turn_id), p_seq: c.seq });
+  const answers: unknown[] = [];
+  let posts = 0;
+  const transport: typeof fetch = async (...args) => {
+    const c = await open(), n = ++posts;
+    if (n < 3) {
+      // Two at once on the attempt in flight: one marks it, the other sees it marked (the turn row serializes them).
+      const both = await Promise.all([supersede(c), supersede(c)]);
+      answers.push(both.map(r => r.data));
+      return brokenAfter('gen-race-' + n, [frame('gen-race-' + n, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args);
+    }
+    answers.push((await supersede(c)).data);
+    return sse('gen-race-3', ['Done']);
+  };
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result' });
+  expect(posts).toBe(3);
+  for (const pair of answers.slice(0, 2) as Array<Array<{ superseded: boolean; replay: boolean }>>) {
+    expect(pair.map(a => a.superseded)).toEqual([true, true]);
+    expect(pair.map(a => a.replay).sort()).toEqual([false, true]);
+  }
+  // The third attempt (in flight, not broken) cannot be replaced: two already were.
+  expect(answers[2]).toEqual({ superseded: false, reason: 'limit' });
+  expect(await replaced(f.actor)).toEqual([true, true, false]);
+  expect((await modelCalls(f.actor)).at(-1)).toMatchObject({ status: 'ok', provider_id: 'gen-race-3' });
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-4a: the client gets text before the provider response ends', async () => {
