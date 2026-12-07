@@ -159,7 +159,7 @@ const modelCredits = (actor: string) => db.query(`select ceil(100 * coalesce(sum
   .then(r => r.rows[0].n as number);
 const rows = (actor: string) => db.query(`select c.seq,c.call_kind,c.tool_name,c.status,c.nominal_usd::float8 n,c.actual_usd::float8 c,
   c.upper_usd::float8 u,c.cost_pending from turn_calls c join turns t on t.id=c.turn_id and t.actor_id=c.actor_id where t.actor_id=$1
-  order by c.seq`, [actor]).then(r => r.rows);
+  order by c.seq, t.id`, [actor]).then(r => r.rows); // each turn numbers from 1: the older turn first
 
 
 /** The credit record's search list (research_user_tool_charges) for the turn's spend row of this actor; null without one. */
