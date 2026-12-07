@@ -68,14 +68,14 @@ describe('transient provider failures are sent again within the turn (Owner: 不
     expect(h.writes.filter(([k]) => k === 'begin').map(([, a]) => a.seq)).toEqual([1, 2]);
   });
 
-  it('a 429 waits its Retry-After before the retry; one asking for longer than a few seconds is not retried', async () => {
+  it('a 429 waits the rate-limit backoff (or its longer Retry-After) before the retry; one asking past the budget is not retried', async () => {
     const limited = (after: string) => new Response(JSON.stringify({ error: { code: 429, message: 'rate limited' } }),
       { status: 429, headers: { 'retry-after': after } });
     const h = harness();
     const transport = vi.fn().mockResolvedValueOnce(limited('2'))
       .mockResolvedValueOnce(new Response(completion('gen-ok'), { headers: { 'x-generation-id': 'gen-ok' } }));
     await modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain);
-    expect(h.waits).toEqual([2000]);
+    expect(h.waits).toEqual([5000]);
     expect(transport).toHaveBeenCalledTimes(2);
 
     const slow = harness(), once = vi.fn().mockResolvedValue(limited('60'));
@@ -114,6 +114,74 @@ describe('transient provider failures are sent again within the turn (Owner: 不
     await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_CALL_UNKNOWN');
     expect(transport).toHaveBeenCalledTimes(3);
     expect(h.waits).toEqual([500, 1000]);
+  });
+});
+
+// POSITIONING-FIX 2026-12-07, staging turns 7008-7019 (OpenRouter Logs: Final Provider Anthropic, Key Type BYOK, upstream 429, one
+// attempt, no fallback): the Owner's own Anthropic key was rate limited and OpenRouter answered 402. That 402 is momentary.
+describe('a 402 that is the upstream provider\'s rate limit (BYOK) is waited out and sent again', () => {
+  const upstream = (detail: Record<string, unknown>) => JSON.stringify({ user_id: 'synthetic-user', error: { code: 402,
+    message: 'Provider returned error', metadata: { provider_name: 'Anthropic', ...detail } } });
+  const anthropic429 = upstream({ raw: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error',
+    message: 'This request would exceed the rate limit for your organization of 50,000 input tokens per minute.' } }) });
+  const ok = () => new Response(completion('gen-ok'), { headers: { 'x-generation-id': 'gen-ok' } });
+  const refused = (body: string, headers: Record<string, string> = {}) =>
+    new Response(body, { status: 402, headers: { 'x-generation-id': 'gen-402', ...headers } });
+
+  it.each([['an Anthropic rate_limit_error', anthropic429], ['provider_code 429', upstream({ provider_code: '429' })],
+    ['an overloaded upstream', upstream({ raw: '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' })]])(
+    '%s: recorded free, waited 5 s, sent again and delivered, with the page told it is retrying', async (_, body) => {
+    const h = harness(), shown: string[] = [];
+    const transport = vi.fn().mockResolvedValueOnce(refused(body)).mockResolvedValueOnce(ok());
+    const out = JSON.parse(await modelCall({ ...h.deps, onRetry: s => shown.push(s), adapter: adapterFor(transport) }, call, plain));
+    expect(out.choices[0].message.content).toBe('hello');
+    // Certainly free and not counted against the call limit: no supersede needed.
+    expect(kinds(h.writes)).toEqual(['begin', 'record:no_charge_402', 'begin', 'identity', 'record:ok']);
+    expect(h.writes[1]![1]).toMatchObject({ seq: 1, actualUsd: null, nominalUsd: null });
+    expect(JSON.parse(String(h.writes[1]![1].raw)).providerError.metadata.provider_name).toBe('Anthropic');
+    expect(h.waits).toEqual([5000]);
+    expect(shown).toEqual(['retrying', 'recovered']);
+  });
+
+  it('waits 5 s then 15 s (at most 30 s in all) and then ends busy, refunded, never unknown', async () => {
+    const h = harness(), shown: string[] = [];
+    const transport = vi.fn(async () => refused(anthropic429));
+    await expect(modelCall({ ...h.deps, onRetry: s => shown.push(s), adapter: adapterFor(transport) }, call, plain))
+      .rejects.toThrow('TURN_PROVIDER_BUSY');
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(h.waits).toEqual([5000, 15000]);
+    expect(kinds(h.writes)).toEqual(['begin', 'record:no_charge_402', 'begin', 'record:no_charge_402', 'begin', 'record:no_charge_402']);
+    expect(shown).toEqual(['retrying', 'retrying']);
+  });
+
+  it('honours a longer Retry-After within the 30 s budget, and does not wait past it', async () => {
+    const h = harness();
+    const transport = vi.fn().mockResolvedValueOnce(refused(anthropic429, { 'retry-after': '20' })).mockResolvedValueOnce(ok());
+    await modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain);
+    expect(h.waits).toEqual([20000]);
+    const late = harness(), once = vi.fn(async () => refused(anthropic429, { 'retry-after': '45' }));
+    await expect(modelCall({ ...late.deps, adapter: adapterFor(once) }, call, plain)).rejects.toThrow('TURN_PROVIDER_BUSY');
+    expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['OpenRouter credits', JSON.stringify({ error: { code: 402, message: 'Insufficient credits. Too many requests in flight? No: add credits.',
+      metadata: { limit_source: 'openrouter_credits', reason: 'weight_exceeds_budget', remedy_hint: 'add credits' } } })],
+    ['a key limit', JSON.stringify({ error: { code: 402, message: 'Key limit exceeded', metadata: { limit_source: 'openrouter_key_limit' } } })],
+    ['an unreadable cause', JSON.stringify({ error: { code: 402, message: 'Payment required' } })],
+  ])('%s still ends the turn at once with no charge (TURN_PROVIDER_402)', async (_, body) => {
+    const h = harness();
+    const transport = vi.fn(async () => refused(body));
+    await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_PROVIDER_402');
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(kinds(h.writes)).toEqual(['begin', 'record:no_charge_402']);
+  });
+
+  it('a caller that opts out (Fusion columns) ends busy at once', async () => {
+    const h = harness();
+    const transport = vi.fn(async () => refused(anthropic429));
+    await expect(modelCall({ ...h.deps, retryTransient: false, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_PROVIDER_BUSY');
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 });
 

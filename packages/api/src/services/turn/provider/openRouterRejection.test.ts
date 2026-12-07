@@ -28,12 +28,29 @@ it.each([
  expect(openRouterRejection({...observation(error()),...patch},identity,requestHash)).toBeNull();
 });
 it.each([
- {error:{code:402,message:'no metadata'}},error('unknown'),{...error(),id:'gen-1'},
+ {...error(),id:'gen-1'},
  {...error(),usage:{cost:0}},{...error(),choices:[]},{...error(),output:[]},
  {error:{code:'402',metadata:{limit_source:'openrouter_key_limit'}}},
  '{"error":{"code":200,"code":402,"message":"x","metadata":{"limit_source":"openrouter_key_limit"}}}',
  'data: {"error":{"code":402}}\n\n',
 ])('rejects bodies without exclusive no-generation evidence %#',body=>{
+ expect(openRouterRejection(observation(body),identity,requestHash)).toBeNull();
+});
+
+// POSITIONING-FIX 2026-12-07: a complete 402 is never charged whatever its metadata says (staging turns 7008-7019 carried a
+// metadata the old whitelist did not know, and were left unknown). Generation evidence anywhere in the body still refuses it.
+it.each([
+ {error:{code:402,message:'no metadata'}},error('unknown'),
+ {error:{code:402,message:'key limit',metadata:{provider_name:null,reason:'key_limit_exceeded',detail:{scope:'key'}}},user_id:'u'},
+ {error:{code:402,message:'credits',metadata:{limit_source:'openrouter_credits'},type:'insufficient_credits'},user_id:null,note:'x'},
+])('accepts any complete 402 error envelope %#',body=>{
+ for(const stream of [false,true])expect(openRouterRejection(observation(body,stream),identity,requestHash))
+  .toMatchObject({evidenceKind:'provider_rejection',cost:null,final:false});
+});
+it.each([
+ {error:{code:402,message:'x',metadata:{usage:{prompt_tokens:1}}}},{error:{code:402,message:'x'},choices:[]},
+ {error:{code:402,message:'x',metadata:{nested:[{output:[]}]}}},{error:{code:402,message:'x'},total_cost:'0'},
+])('still refuses a 402 that carries generation evidence %#',body=>{
  expect(openRouterRejection(observation(body),identity,requestHash)).toBeNull();
 });
 

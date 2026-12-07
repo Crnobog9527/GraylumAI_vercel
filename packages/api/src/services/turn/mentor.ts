@@ -33,7 +33,7 @@ import { answeredText, askedInStep, confirmationAsked, mentorAnsweredCard, mento
 import { mentorSystem, mentorUserMessage, organizerInput, organizerInstructions, projectMentorHistory } from './mentorPrompt';
 import { loadMentorSkill, mentorSkillAvailable, mentorSkillFileTool, mentorSkillSource, prepareMentorFiles, skillFileReserveBytes } from './mentorSkill';
 import type { ChatQuote } from './quote';
-import type { StepEvent, TurnEvent } from './sse';
+import { retryStep, type StepEvent, type TurnEvent } from './sse';
 import { METHOD_STEP_ID, withStepEvents } from './tools/announce';
 import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
@@ -173,7 +173,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   const stepLog = new Map<string, StepEvent>();
   const emitStep = (event: TurnEvent) => { if (event.type === 'step') stepLog.set(event.id, event); emit(event); };
   const callDeps = (q: ChatQuote) => ({ db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq,
-    adapter: openRouterAdapter({ allowAgentTools: true, credential: q.credential, transport: deps.transport, budget }) });
+    // Not through emitStep: the retry line is display only and never saved with the reply.
+    onRetry: retryStep(emit), adapter: openRouterAdapter({ allowAgentTools: true, credential: q.credential, transport: deps.transport, budget }) });
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
     refundAll?: boolean; failureCode?: string; kindResult?: Record<string, unknown> } = {}) =>
     db.close({ actorId: input.actorId, turnId: opened.turnId, kind, messages: extra.messages ?? [], delivered: extra.delivered ?? false,

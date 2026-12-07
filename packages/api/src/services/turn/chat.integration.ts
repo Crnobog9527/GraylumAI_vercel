@@ -314,6 +314,33 @@ it('RUNTIME: POSITIONING-FIX: a dropped attempt is sent again, the answer is del
   expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.01, 12);
 });
 
+// POSITIONING-FIX 2026-12-07, staging turns 7008-7019: the Owner's own Anthropic key (BYOK behind OpenRouter) was rate limited and
+// OpenRouter answered 402 within milliseconds. That 402 is recorded free, waited out (5 s) and sent again; the page shows it is retrying.
+it('RUNTIME: POSITIONING-FIX: a 402 that is the BYOK upstream\'s 429 is waited out and sent again, and the answer is delivered and charged once', async () => {
+  const f = await setup();
+  let posts = 0;
+  const limited = JSON.stringify({ error: { code: 402, message: 'Provider returned error', metadata: { provider_name: 'Anthropic',
+    raw: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'Number of request tokens has exceeded your per-minute rate limit' } }) } } });
+  const transport: typeof fetch = async () => ++posts === 1
+    ? new Response(limited, { status: 402, headers: { 'x-generation-id': 'gen-limited' } }) : sse('gen-after', ['Hello ', 'again']);
+  const started = Date.now();
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result' });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(5000);
+  expect(posts).toBe(2);
+  expect(out.events.filter(e => e.type === 'step')).toEqual([
+    { type: 'step', id: 'retry', tool: 'other', state: 'running', reason: 'provider_retrying' },
+    { type: 'step', id: 'retry', tool: 'other', state: 'done', reason: 'provider_retrying' }]);
+  expect((await modelCalls(f.actor)).map(c => [c.status, c.provider_id])).toEqual([['no_charge_402', 'gen-limited'], ['ok', 'gen-after']]);
+  expect(await replaced(f.actor)).toEqual([false, false]);
+  const raw = (await db.query(`select r.body from turn_call_raw r join turns t on t.id=r.turn_id where t.actor_id=$1 order by r.seq limit 1`,
+    [f.actor])).rows[0].body as string;
+  expect(JSON.parse(raw).providerError).toMatchObject({ httpStatus: 402, metadata: { provider_name: 'Anthropic' } });
+  const t = (await db.query('select close_kind,delivered,settlement,charged_credits from turns where actor_id=$1', [f.actor])).rows[0];
+  expect(t).toMatchObject({ close_kind: 'completed', delivered: true, settlement: 'done' });
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
+});
+
 // 0553: the database is the one that allows a replacement. Two writers replacing the same attempt at once mark it once; at most
 // two attempts of a turn are ever replaced, whoever asks; a replaced attempt never blocks the retry's own begin.
 it('RUNTIME: POSITIONING-FIX: replacing attempts is serialized on the turn and capped at two per turn', async () => {

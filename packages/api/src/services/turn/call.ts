@@ -4,6 +4,7 @@ import type { CallIdentity, TransportObservation } from './provider/fixtureAdapt
 import { consumeOpenRouterNotStarted, openRouterRetryAfterMs } from './provider/openRouterAdapter';
 import { openRouterEvidence } from './provider/openRouterEvidence';
 import { openRouterRejection } from './provider/openRouterRejection';
+import { providerErrorSummary, upstreamRateLimited } from './provider/openRouterErrorSummary';
 import { nominalCost, type NominalPricing } from '../../shared/nominalPricing';
 import { withByok } from './provider/openRouterByok';
 import { acquireSlot, ProviderBusyError, type CounterStore } from './limiter';
@@ -24,8 +25,11 @@ import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
  * no longer counts against the turn's call limit or the user's freeze, and a cost recovery finds for it later is never the
  * user's). The database allows that only for a running turn's open model call, at most twice per turn; when it refuses (or is
  * not migrated yet) the call ends unknown as before. Each retry is an ordinary begin (freeze, stop-loss, concurrency slot).
- * A definite rejection (402, any other 4xx)
- * and any failure after output reached the user are never sent again. The SDK itself never retries (runner.ts maxRetries 0).
+ * A rate limit waits longer (RATE_LIMIT_DELAYS_MS, at most RATE_LIMIT_WAIT_BUDGET_MS in all), enough for a provider's per-minute
+ * window to roll: a 429, and a 402 whose body shows the upstream refused with 429 or overload (staging 2026-12-07: the Owner's own
+ * Anthropic key behind OpenRouter BYOK, which OpenRouter answers as 402). That 402 is certainly free (no_charge_402, not counted
+ * against the call limit), so it needs no supersede. Any other 402 (credits, a key limit, an unreadable body), any other 4xx and
+ * any failure after output reached the user are never sent again. The SDK itself never retries (runner.ts maxRetries 0).
  */
 export class TurnStop extends Error {
   constructor(readonly code: 'TURN_PAUSED_FOR_CREDITS' | 'TURN_TOMBSTONED' | 'TURN_CALL_UNKNOWN' | 'TURN_PROVIDER_402'
@@ -36,7 +40,8 @@ export class TurnStop extends Error {
 }
 /**
  * Why a call ended without a final receipt. An unknown call keeps no response body, so without this line nobody can tell a provider
- * stream error from a dropped connection afterwards (staging turn 2024, round 12). Only fixed codes and numbers: never body text.
+ * stream error from a dropped connection afterwards (staging turn 2024, round 12). Fixed codes and numbers, plus, for a non-2xx
+ * reply, the provider's error envelope cut short and with anything key-like masked (providerErrorSummary; never a header).
  */
 const logUnknown = (deps: CallDeps, call: ModelCall, seq: number, detail: Record<string, unknown>) =>
   logger.warn('ai', 'turn_call_unknown', { turnId: deps.turnId, seq, modelId: call.modelId, ...detail });
@@ -59,8 +64,14 @@ export type CallDeps = {
   sleep?: (ms: number) => Promise<void>; now?: () => number;
   /** false: a transient failure is not sent again (Fusion columns: each column already settles and shows its own failure). */
   retryTransient?: boolean;
+  /** Display only: the call is waiting to be sent again ('retrying'), or a retried call has now answered ('recovered'). */
+  onRetry?: (state: 'retrying' | 'recovered') => void;
 };
-const MAX_ATTEMPTS = 3, RETRY_DELAY_MS = 500, RETRY_AFTER_CAP_MS = 5_000, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
+const MAX_ATTEMPTS = 3, RETRY_DELAY_MS = 500, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
+/** A rate limit's waits before the 2nd and 3rd attempt, and the most one call waits for rate limits in all (a longer Retry-After
+ *  is not worth holding the user's turn for). */
+export const RATE_LIMIT_DELAYS_MS: readonly number[] = [5_000, 15_000];
+export const RATE_LIMIT_WAIT_BUDGET_MS = 30_000;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 /** HTTP statuses OpenRouter answers before any generation when it or the upstream is momentarily unable: worth one more try. */
 const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
@@ -112,6 +123,21 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
   const requestHash = sha256(body);
   const input = { input: body, maxOutputTokens: call.identity.outputLimit, automaticRetry: false, hiddenTools: false };
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  let waited = 0, retried = false;
+  /** The wait before the next attempt, or undefined when the turn should not wait that long. */
+  const rateLimitWait = (attempt: number, asked: number | undefined) => {
+    const wait = Math.max(asked ?? 0, RATE_LIMIT_DELAYS_MS[attempt - 1] ?? Infinity);
+    return waited + wait <= RATE_LIMIT_WAIT_BUDGET_MS ? wait : undefined;
+  };
+  const pause = async (ms: number) => {
+    retried = true; waited += ms;
+    try { deps.onRetry?.('retrying'); } catch { /* display only */ }
+    await sleep(ms);
+  };
+  const answered = (completion: unknown) => {
+    if (retried) try { deps.onRetry?.('recovered'); } catch { /* display only */ }
+    return JSON.stringify(completion);
+  };
   for (let attempt = 1; ; attempt++) {
     const seq = deps.nextSeq();
     const begun = await deps.db.begin({ actorId: deps.actorId, turnId: deps.turnId, seq, callKind: 'model', modelId: call.modelId,
@@ -160,23 +186,33 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         // Proven unstarted (the time budget refused it before the transport): certainly free, retried once.
         if (consumeOpenRouterNotStarted(error, requestHash, send)) {
           await notSent();
-          if (retryable) { await sleep(RETRY_DELAY_MS); continue; }
+          if (retryable) { await pause(RETRY_DELAY_MS); continue; }
           throw new TurnStop('TURN_CALL_UNKNOWN');
         }
         // Started and broke (disconnect, timeout): the outcome is unknown. Kept for recovery; sent again only when transient.
         await identity();
         const again = retryTransient && transientFailure({ error, stream: streaming(body) }, output) && await supersede(deps, seq);
         logUnknown(deps, call, seq, { stage: 'send', code: errorCode(error), providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
-        if (again) { await sleep(RETRY_DELAY_MS * attempt); continue; }
+        if (again) { await pause(RETRY_DELAY_MS * attempt); continue; }
         throw new TurnStop('TURN_CALL_UNKNOWN');
       }
     } finally { await release(); }
     await identity();
     const rejection = openRouterRejection(observation, call.identity, requestHash);
     if (rejection && observation.httpStatus === 402) {
-      // 402: the platform account could not pay; never charged (Owner item 53).
+      // 402: the platform account could not pay; never charged (Owner item 53). Its cause (OpenRouter credits, the key's limit,
+      // the in-flight budget, a BYOK provider) is kept, redacted, in the log and as the call's raw body, so it can be read later.
+      const providerError = providerErrorSummary(observation);
+      const limited = providerError !== undefined && upstreamRateLimited(providerError);
+      const wait = limited && retryTransient ? rateLimitWait(attempt, openRouterRetryAfterMs(observation)) : undefined;
+      logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
+        ...(limited ? { upstreamRateLimited: true } : {}), ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
-        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody), raw: null });
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        raw: providerError ? JSON.stringify({ providerError }) : null });
+      // The upstream's rate limit (a BYOK key's per-minute window): not the account, so no 402 alert; waited out, then sent again.
+      if (wait !== undefined) { await pause(wait); continue; }
+      if (limited) throw new TurnStop('TURN_PROVIDER_BUSY');
       // ALERT-FEISHU: every user's AI calls fail until the account is topped up. At most every 30 minutes; awaited so the function
       // is not frozen before the send, within a 2 s budget (the call has already failed; notifyOwner never throws).
       await notifyOwner('provider_402', { provider: 'openrouter' }, { budgetMs: OWNER_ALERT_TURN_BUDGET_MS });
@@ -197,18 +233,16 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (!evidence.final || typeof evidence.cost !== 'string' || !usage || nominalUsd === null) {
       if (!seenId && evidence.providerId) onIdentity(evidence.providerId);
       await identity();
-      if (completion) return JSON.stringify(completion);
-      // A Retry-After (429/503) is honoured up to a few seconds; a longer wait is not worth holding the user's turn for.
+      if (completion) return answered(completion);
+      // A rate limit (429) waits for the provider's window, within the budget; another transient failure retries at once.
       const asked = openRouterRetryAfterMs(observation);
-      const again = retryTransient && transientFailure({ observation }, output)
-        && !(asked !== undefined && asked > RETRY_AFTER_CAP_MS) && await supersede(deps, seq);
+      const wait = observation.httpStatus === 429 ? rateLimitWait(attempt, asked)
+        : asked === undefined || asked <= RATE_LIMIT_DELAYS_MS[0]! ? Math.max(asked ?? 0, RETRY_DELAY_MS * attempt) : undefined;
+      const again = retryTransient && wait !== undefined && transientFailure({ observation }, output) && await supersede(deps, seq);
       logUnknown(deps, call, seq, { stage: 'observation', httpStatus: observation.httpStatus, complete: observation.complete,
         transportIssue: observation.transportIssue, observedBytes: observation.observedByteLength ?? observation.rawBody.length,
-        providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
-      if (again) {
-        await sleep(Math.max(asked ?? 0, RETRY_DELAY_MS * attempt));
-        continue;
-      }
+        providerIdSeen: Boolean(seenId), providerError: providerErrorSummary(observation), ...(again ? { retry: attempt } : {}) });
+      if (again) { await pause(wait!); continue; }
       throw new TurnStop('TURN_CALL_UNKNOWN');
     }
     const nominal = ceil12(nominalUsd);
@@ -220,6 +254,6 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       actualUsd: evidence.cost, usage: receiptUsage, providerId: evidence.providerId ?? null,
       payloadHash: evidence.sourceHash, raw: evidence.rawBody || null });
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
-    return JSON.stringify(completion);
+    return answered(completion);
   }
 }
