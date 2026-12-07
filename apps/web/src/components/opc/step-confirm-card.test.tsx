@@ -138,9 +138,14 @@ describe("StepConfirmCard", () => {
     // The review confirms too, so it waits for the same conditions.
     expect(button(props({ canConfirm: false }), "逐项核对或暂缓")!.disabled).toBe(true);
   });
-  it("names what is missing and keeps the deferral entry", () => {
+  it("says nothing about missing items while the user is still chatting (Owner 2026-12-07)", () => {
     const i = info(); i.values!.audience = v("");
-    const p = props({ info: i });
+    expect(html(props({ info: i }))).toBe("");
+    expect(html(props({ info: i, movingOn: false }))).not.toContain("还差");
+  });
+  it("names what is missing and keeps the deferral entry once the user tries to move on", () => {
+    const i = info(); i.values!.audience = v("");
+    const p = props({ info: i, movingOn: true });
     const out = html(p);
     expect(out).toContain("还差：受众");
     expect(out).not.toContain("没问题，进入下一步");

@@ -101,11 +101,14 @@ const NOT_IN_LINK = /[<>"'()[\],;!?]/;
 /** Sentence-ending dots or colons are not part of a link; no supported handle can end with them. */
 const TRAILING = /[.:]+$/;
 
+/** Links typed with only an ASCII comma between them ("…/a,https://…") are separate links (the benchmark card, 2026-12-07). */
+const COMMA_JOINED = /,(?=https?:\/\/)/i;
+
 /** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
 export function linksIn(text: string): string[] {
-  return [...text.matchAll(LINK)].map(match => {
-    const cut = match[0].search(NOT_IN_LINK);
-    return (cut === -1 ? match[0] : match[0].slice(0, cut)).replace(TRAILING, '');
+  return [...text.matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
+    const cut = link.search(NOT_IN_LINK);
+    return (cut === -1 ? link : link.slice(0, cut)).replace(TRAILING, '');
   });
 }
 

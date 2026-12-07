@@ -9,6 +9,9 @@ export { useOpeningFailureNotice } from "./opening-notice";
 /** The failed explicit retry of a retained request; the retry notice already says the same. */
 export const RETRY_PENDING_NOTICE = "原请求仍未确认结果，已继续保留。请稍后再点“重试”，不会重复发送或重复扣费。";
 
+/** A user action that failed with no more specific notice (page.tsx run()). */
+export const RUN_FAILED_NOTICE = "操作未完成或版本已变化。编辑已保留；请重新读取状态，确认当前版本后再操作。";
+
 type Action = { onClick: () => void; disabled?: boolean };
 
 /**
@@ -49,7 +52,9 @@ export function mentorTailNotices(ctx: {
     notices.push({ id: "opening-offer", tone: "status", text: OPENING_OFFER_NOTICE,
       actions: [{ label: "开始这一步", onClick: ctx.opening.onClick, disabled: ctx.opening.disabled }] });
   const shownByTurn = Boolean(ctx.error && ctx.lastTurnText?.split("\n").includes(ctx.error));
-  if (ctx.error && !shownByTurn && !(ctx.recovery && ctx.error === RETRY_PENDING_NOTICE)) notices.push({ id: "error", tone: "error", text: ctx.error });
+  // Under the retry of a retained request, an unspecific failure of the same send says nothing more (Owner 2026-12-07: two notices).
+  const saidByRetry = ctx.recovery && [RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE].includes(ctx.error);
+  if (ctx.error && !shownByTurn && !saidByRetry) notices.push({ id: "error", tone: "error", text: ctx.error });
   if (ctx.notice) notices.push({ id: "notice", tone: "warning", text: ctx.notice });
   if (ctx.freeError) notices.push({ id: "free", tone: "error", text: ctx.freeError });
   return notices;

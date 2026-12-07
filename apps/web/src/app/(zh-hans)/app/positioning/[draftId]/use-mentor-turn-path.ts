@@ -87,7 +87,9 @@ export function useMentorTurnPath(sessionId: string | undefined, draftId: string
       isError: failed && !view,
       refetch: async () => {
         const next = await reload();
-        return { data: next ? { executions: turnHistory(next).executions, activeExecution: turnHistory(next).activeExecution } : undefined,
+        // lastTurn: why the latest closed turn failed, for a sent message whose turn ended without a reply (failed-turn.ts).
+        return { data: next ? { executions: turnHistory(next).executions, activeExecution: turnHistory(next).activeExecution,
+          lastTurn: next.lastTurn } : undefined,
           error: next ? null : new Error("TURN_VIEW_UNREADABLE") };
       },
     },

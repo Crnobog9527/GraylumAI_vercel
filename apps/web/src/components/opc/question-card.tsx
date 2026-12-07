@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
@@ -17,6 +17,10 @@ export const OTHER_PLACEHOLDER = "其他：自己补充";
  * sends nothing: it moves focus to the message box, where the user answers in
  * their own words. The card never locks that box.
  *
+ * A card with `input` has one option that sends nothing either: it opens a
+ * box on the card (profile links, one per line) with the line saying how to
+ * fill it; what the user types there is sent as a free answer.
+ *
  * Only an unanswered question is ever shown. Once answered the card simply
  * disappears: the answer is an ordinary user message, and the question and
  * answer stay stored and in the Agent's context as before.
@@ -33,7 +37,8 @@ export function QuestionCardView({
   card: QuestionCard;
   /** Temporarily not sendable, for example while another reply is running. */
   disabled?: boolean;
-  onAnswer?: (input: string, optionIndex: number) => void;
+  /** No option index: the text was typed in the card's own box. */
+  onAnswer?: (input: string, optionIndex?: number) => void;
   /** Called by the fixed "其他" entry; the page focuses its message box. */
   onOther?: () => void;
   /** Shown attached above the message box. */
@@ -50,6 +55,7 @@ export function QuestionCardView({
   const reasonId = useId();
   const reasonIndex = card.recommendationReason ? card.recommended : null;
   const ref = useRef<HTMLElement>(null);
+  const [boxOpen, setBoxOpen] = useState(false);
   // Once per card: the page parses the card again on every render (typing included), so the effect keys on what the card says,
   // not on the object; a card shown again after being folded mounts anew and is revealed once more (review of #2061).
   const identity = card.question + "\n" + card.options.join("\n");
@@ -62,7 +68,9 @@ export function QuestionCardView({
         {card.options.map((option, index) => (
           <div key={option} className={styles.optionItem}>
             <button type="button" className={styles.option} disabled={disabled}
-              aria-describedby={index === reasonIndex ? reasonId : undefined} onClick={() => onAnswer?.(option, index)}>
+              aria-describedby={index === reasonIndex ? reasonId : undefined}
+              aria-expanded={index === card.input?.option ? boxOpen : undefined}
+              onClick={() => index === card.input?.option ? setBoxOpen(open => !open) : onAnswer?.(option, index)}>
               {option}
               {index === card.recommended && <span className={styles.tag}>推荐</span>}
             </button>
@@ -73,11 +81,34 @@ export function QuestionCardView({
           {OTHER_LABEL}
         </button>
       </div>
+      {card.input && boxOpen && <LinkBox hint={card.input.hint} disabled={disabled}
+        onSend={text => onAnswer?.(linkAnswer(card.input!.prefix, text))}/>}
       {/* Last in reading order so the options come first; drawn top-right. */}
       {docked && onDismiss && (
         <button type="button" className={styles.dismiss} aria-label="收起提问" onClick={onDismiss}><X size={15}/></button>
       )}
     </section>
+  );
+}
+
+/** What the box sends: the card's prefix, then the typed text with a space before a link stuck to a number or label ("1.https://"). */
+export const linkAnswer = (prefix: string, text: string) => prefix + "\n" + text.trim().replace(/([.):：,;])(?=https?:\/\/)/gi, "$1 ");
+
+/** The card's own box for profile links. It sends only text that carries a link, so a stray word is not sent as the answer. */
+export function LinkBox({ hint, disabled, onSend }: { hint: string; disabled?: boolean; onSend: (text: string) => void }) {
+  const hintId = useId(), [text, setText] = useState(""), [missing, setMissing] = useState(false);
+  const send = () => {
+    if (!/https?:\/\//i.test(text)) return setMissing(true);
+    onSend(text);
+  };
+  return (
+    <div className={styles.box}>
+      <p id={hintId} className={styles.hint}>{hint}</p>
+      <textarea aria-label="对标账号主页链接" aria-describedby={hintId} className={styles.input} rows={3} maxLength={2000}
+        autoFocus placeholder="https://…" value={text} onChange={event => { setText(event.target.value); setMissing(false); }}/>
+      {missing && <p role="alert" className={styles.warn}>没有看到链接，请粘贴以 https:// 开头的主页地址。</p>}
+      <button type="button" className={styles.send} disabled={disabled || !text.trim()} onClick={send}>发送链接</button>
+    </div>
   );
 }
 

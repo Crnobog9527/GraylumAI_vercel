@@ -50,7 +50,7 @@ describe("MentorTurnSteps", () => {
 
   // TURN-STEPS for the positioning coach: the folded line stays after the reply ended, and after a reload.
   it("keeps the folded steps line above a reply that has ended, from the steps this page watched", () => {
-    const steps = [{ id: "method", tool: "load_skill", state: "done", label: "选定位方向" }];
+    const steps = [{ id: "method", tool: "load_skill", state: "done", label: "选定位方向" }, { id: "2", tool: "read_source", state: "done" }];
     const ended = html({ live: liveReply({ steps, text: "好", finished: true, phase: "done" }), reply: { text: "好" },
       execution: { executionId: "e1", state: "completed" } });
     expect(ended).toContain('data-turn-step-list="folded"');
@@ -61,9 +61,25 @@ describe("MentorTurnSteps", () => {
     const saved = [{ id: "method", tool: "load_skill", state: "done", label: "选定位方向" }, { id: "1", tool: "research", state: "done", count: 3 }];
     const reloaded = html({ reply: { text: "好" }, execution: { executionId: "e1", state: "completed", steps: saved as never } });
     expect(reloaded).toContain('data-turn-step-list="folded"');
-    expect(reloaded).toContain("已完成 2 个步骤");
+    expect(reloaded).toContain("已完成 1 个步骤");
     expect(html({ reply: { text: "好" }, calls: [{ id: "c1", state: "done" }] as never,
-      execution: { executionId: "e1", state: "completed", steps: saved as never } })).toContain("已完成 1 个步骤");
+      execution: { executionId: "e1", state: "completed", steps: saved as never } })).not.toContain("data-turn-step-list");
+  });
+
+  // Owner 2026-12-07: every reply said "已完成 1 个步骤 · 了解你"; the method is read before every call, so it is not a step for the user.
+  it("never lists the coach's method step, live or read back, while real tool steps stay", () => {
+    const method = { id: "method", tool: "load_skill", state: "done", label: "了解你" };
+    const ended = html({ live: liveReply({ steps: [method], text: "好", finished: true, phase: "done" }), reply: { text: "好" },
+      execution: { executionId: "e1", state: "completed" } });
+    expect(ended).not.toContain("data-turn-step-list");
+    expect(html({ reply: { text: "好" }, execution: { executionId: "e1", state: "completed", steps: [method] as never } }))
+      .not.toContain("已完成");
+    const running = html({ live: liveReply({ steps: [{ ...method, state: "running" }] }) });
+    expect(running).not.toContain("了解你");
+    expect(running).toContain("正在思考…");
+    const withSearch = html({ live: liveReply({ steps: [method, { id: "s1", tool: "web_search", state: "done" }], text: "好", points: 1 }),
+      reply: { text: "好" } });
+    expect(withSearch).toContain("已完成 1 个步骤");
   });
 
   it("shows nothing for a finished turn", () => {

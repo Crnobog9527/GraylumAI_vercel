@@ -3,7 +3,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { UNSURE_INPUT } from "@repo/api/src/shared/agentTurn";
-import { OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
+import { LinkBox, linkAnswer, OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
 
 const card = { question: "你的内容主要写给谁？", options: ["刚入行的新人", "有经验的同行", "想转行的人"], recommended: null };
 type Props = Parameters<typeof QuestionCardView>[0];
@@ -150,5 +150,32 @@ describe("OpenQuestionRecord", () => {
     expect(buttons.map(button => button.label)).toEqual(["显示选项"]);
     buttons[0].click();
     expect(onShow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("QuestionCardView: a card with its own box for links (Owner 2026-12-07)", () => {
+  const links = { question: "你有没有对标账号？", options: ["我有对标账号", "我没有对标账号，你帮我找"], recommended: null,
+    input: { option: 0, hint: "粘贴主页链接，多个链接一行一个。", prefix: "我的对标账号：" } };
+
+  it("the link option opens the box instead of answering; the other one answers", () => {
+    const onAnswer = vi.fn();
+    const buttons = clickables(tree({ card: links, onAnswer }));
+    buttons.find(button => button.label.includes("我有对标账号"))!.click();
+    expect(onAnswer).not.toHaveBeenCalled();
+    buttons.find(button => button.label.includes("你帮我找"))!.click();
+    expect(onAnswer).toHaveBeenCalledWith("我没有对标账号，你帮我找", 1);
+    expect(render({ card: links })).toContain('aria-expanded="false"');
+  });
+
+  it("sends the prefix and the links, parted from a number or a label", () => {
+    expect(linkAnswer("我的对标账号：", " 1.https://a.example/x\n抖音:https://b.example/y "))
+      .toBe("我的对标账号：\n1. https://a.example/x\n抖音: https://b.example/y");
+  });
+
+  it("the box says how to separate links and cannot send while empty", () => {
+    const html = renderToStaticMarkup(createElement(LinkBox, { hint: links.input.hint, onSend: () => {} }));
+    expect(html).toContain(links.input.hint);
+    expect(html).toContain("<textarea");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>发送链接<\/button>/);
   });
 });
