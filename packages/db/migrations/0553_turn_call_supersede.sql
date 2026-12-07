@@ -8,9 +8,10 @@
 --     and its unknown cost never holds the user's settlement (turn_close, both the close and the later settlement pass);
 --   - it is never carried into, replayed by or waited for by a resume (turn_resume_carry, turn_resume_close, turn_resume_break,
 --     turn_resume_read).
--- Abuse bound: at most 2 replaced attempts per turn, only for a running turn's open model call, never for Fusion turns; each
--- retry is an ordinary turn_call_begin (stop-loss, freeze, concurrency slot), and the stop-loss still counts every replaced
--- attempt's bound until its cost is known.
+-- Abuse bound: at most 2 replaced attempts per turn, only for a running turn's open model call, never for Fusion turns, and
+-- only for a turn that tops up its reserve per call (policy.holdUsd: chat and mentor), so each retry is an ordinary
+-- turn_call_begin that reserves its bound and passes the daily stop-loss before it is sent (freeze, concurrency slot too);
+-- the stop-loss still counts every replaced attempt's bound until its cost is known.
 --
 -- Compatibility: the column is nullable and every changed function reads only "superseded_at IS NULL", so with no replaced row
 -- (the old application never calls turn_call_supersede) every function returns exactly what it returned before. The new
@@ -49,6 +50,10 @@ BEGIN
     OR c.status NOT IN ('dispatched','identified') THEN
     RETURN jsonb_build_object('superseded', false, 'reason', 'not_open');
   END IF;
+  -- Only a turn that reserves more as it goes (policy.holdUsd: chat and mentor turns): turn_call_begin then tops up the
+  -- reserve and checks the daily stop-loss before the retry is sent. A turn that reserved only its planned calls at the open
+  -- (plan, report, ...) would send the retry's cost unreserved and unchecked, so its attempt ends unknown as before.
+  IF NOT (t.policy ? 'holdUsd') THEN RETURN jsonb_build_object('superseded', false, 'reason', 'no_hold'); END IF;
   SELECT count(*) INTO n FROM turn_calls WHERE turn_id = p_turn_id AND superseded_at IS NOT NULL;
   IF n >= 2 THEN RETURN jsonb_build_object('superseded', false, 'reason', 'limit'); END IF;
   -- The attempt is over: its cost is unknown until recovery looks it up (never presumed zero), and it is the platform's.

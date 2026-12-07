@@ -342,6 +342,28 @@ it('RUNTIME: POSITIONING-FIX: a 402 that is the BYOK upstream\'s 429 is waited o
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
 });
 
+// 0553 review (P1): only a turn that tops up its reserve per call (policy.holdUsd: chat, mentor) may replace an attempt; a turn
+// that reserved only its planned calls at the open (plan, report) would send the retry's cost unreserved, past the stop-loss.
+it('RUNTIME: POSITIONING-FIX: a turn without a per-call reserve top-up never replaces an attempt, so nothing unreserved is sent again', async () => {
+  const f = await setup();
+  const admin = countingAdmin().admin;
+  let posts = 0, answer: unknown;
+  const transport: typeof fetch = async (...args) => {
+    posts++;
+    // The turn as a plan or report turn is: no holdUsd in its frozen policy.
+    const c = (await db.query(`update turns set policy = policy - 'holdUsd' where actor_id=$1 returning id`, [f.actor])).rows[0];
+    const call = (await db.query('select seq from turn_calls where turn_id=$1 order by seq desc limit 1', [c.id])).rows[0];
+    answer = (await admin.rpc('turn_call_supersede', { p_actor_id: f.actor, p_turn_id: Number(c.id), p_seq: call.seq })).data;
+    return brokenAfter('gen-nohold', [frame('gen-nohold', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args);
+  };
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  expect(answer).toEqual({ superseded: false, reason: 'no_hold' });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
+  expect(posts).toBe(1);
+  expect((await modelCalls(f.actor)).map(c => [c.status, c.provider_id])).toEqual([['unknown', 'gen-nohold']]);
+  expect(await replaced(f.actor)).toEqual([false]);
+});
+
 // 0553: the database is the one that allows a replacement. Two writers replacing the same attempt at once mark it once; at most
 // two attempts of a turn are ever replaced, whoever asks; a replaced attempt never blocks the retry's own begin.
 it('RUNTIME: POSITIONING-FIX: replacing attempts is serialized on the turn and capped at two per turn', async () => {

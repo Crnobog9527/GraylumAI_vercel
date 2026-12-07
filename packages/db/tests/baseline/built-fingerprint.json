@@ -4079,7 +4079,7 @@
   "fn:turn_call_settle_absent(uuid,bigint,integer,text,integer,text)": "f14ff941fc03",
   "fn:turn_call_settle_no_identity(uuid,bigint,integer)": "179261d44341",
   "fn:turn_call_spent_usd(text,numeric,numeric)": "5d8a4767f2ec",
-  "fn:turn_call_supersede(uuid,bigint,integer)": "5fbc828ab961",
+  "fn:turn_call_supersede(uuid,bigint,integer)": "c70f29c7757f",
   "fn:turn_chat_screenshots_apply(uuid,jsonb)": "b8831d648e93",
   "fn:turn_chat_steps_apply(uuid,bigint,jsonb)": "54e7b7f9f6f2",
   "fn:turn_close(uuid,bigint,text,jsonb,boolean,boolean,text,jsonb)": "a9d20e4303cb",
