@@ -154,9 +154,14 @@ const POINTING = /[这那][个种类位家].*$/u;
 const HANDLE_LINK = /^https?:\/\/(?:(?:www|m|mobile)\.)?youtube\.com\/@[^/?#]*$/i;
 
 function wholeHandleLink(text: string, { link, end }: { link: string; end: number }): string {
-  const more = HANDLE_LINK.test(link) && /^[^\x00-\x7f]/.test(text.slice(end)) ? NAME_GOES_ON.exec(text.slice(end))?.[0] : undefined;
+  const rest = text.slice(end);
+  const more = HANDLE_LINK.test(link) && /^[^\x00-\x7f]/.test(rest) ? NAME_GOES_ON.exec(rest)?.[0] : undefined;
   if (!more || (!link.endsWith('@') && PROSE_AFTER_ASCII.test(more))) return link;
-  return (link + more).replace(POINTING, '').replace(TRAILING, '');
+  const name = link + more;
+  if (POINTING.test(name)) return name.replace(POINTING, '').replace(TRAILING, '');
+  // What follows the name is still the link's path: a post or sub-page link does not name the channel.
+  const path = /^\/[\x21-\x7e]*/.exec(rest.slice(more.length))?.[0].split(NOT_IN_LINK)[0] ?? '';
+  return (name + path).replace(TRAILING, '');
 }
 
 /** The YouTube @handle channel links in a message, as accounts. */

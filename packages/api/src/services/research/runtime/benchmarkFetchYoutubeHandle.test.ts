@@ -90,6 +90,11 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(read('youtube.com/@Some-Name这个账号和youtube.com/@other的频道')).toEqual(['@some-name', '@other']);
     expect(read('youtube.com/@中文频道这个号')).toEqual(['@中文频道']);
     expect(read('https://evil.example/r?to=a,youtube.com/@中文频道')).toEqual([]);
+    // A post or sub-page link is not the channel's own, whatever the name is written in.
+    for (const link of ['youtube.com/@abc中文/community/post', 'https://youtube.com/@中文频道/community', 'youtube.com/@some-name/community/post']) {
+      expect(read(link)).toEqual([]);
+    }
+    expect(read('youtube.com/@abc中文/videos?si=1，谢谢')).toEqual(['@abc中文']);
   });
 
   it('looks the channel id up once and fetches that channel', async () => {
