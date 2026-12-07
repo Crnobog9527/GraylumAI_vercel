@@ -4,7 +4,7 @@ import type { CallIdentity, TransportObservation } from './provider/fixtureAdapt
 import { consumeOpenRouterNotStarted, openRouterRetryAfterMs } from './provider/openRouterAdapter';
 import { openRouterEvidence } from './provider/openRouterEvidence';
 import { openRouterRejection } from './provider/openRouterRejection';
-import { providerErrorSummary, upstreamRateLimited } from './provider/openRouterErrorSummary';
+import { platformCreditsLow, PLATFORM_CREDITS_LOW, providerErrorSummary, upstreamRateLimited } from './provider/openRouterErrorSummary';
 import { nominalCost, type NominalPricing } from '../../shared/nominalPricing';
 import { withByok } from './provider/openRouterByok';
 import { acquireSlot, ProviderBusyError, type CounterStore } from './limiter';
@@ -208,7 +208,11 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       const providerError = providerErrorSummary(observation);
       const limited = providerError !== undefined && upstreamRateLimited(providerError);
       const wait = limited && retryTransient ? rateLimitWait(attempt, openRouterRetryAfterMs(observation)) : undefined;
-      logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
+      const creditsLow = platformCreditsLow(providerError);
+      // OpenRouter's own credits below this request's maximum cost: an error under a fixed keyword, so an alert can search for it.
+      if (creditsLow) logger.error('ai', 'turn_call_provider_402', { alert: PLATFORM_CREDITS_LOW, turnId: deps.turnId, seq,
+        modelId: call.modelId, providerError });
+      else logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
         ...(limited ? { upstreamRateLimited: true } : {}), ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
         usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),

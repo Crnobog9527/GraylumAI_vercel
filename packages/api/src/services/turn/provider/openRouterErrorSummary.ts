@@ -78,3 +78,10 @@ export function upstreamRateLimited(summary: ProviderErrorSummary): boolean {
   const m = summary.metadata ?? {};
   return [m.provider_code, m.raw, m.reason, m.error_type, summary.message].some(value => value !== undefined && RATE_LIMITED.test(value));
 }
+
+/** A 402 because OpenRouter's own credits cannot cover this request's maximum cost (limit_source openrouter_credits): the platform
+ *  account needs topping up. Never retried, never charged; logged as an error under PLATFORM_CREDITS_LOW so an alert can find it. */
+export const PLATFORM_CREDITS_LOW = 'platform_credits_low';
+export function platformCreditsLow(summary: ProviderErrorSummary | undefined): boolean {
+  return summary?.httpStatus === 402 && summary.metadata?.limit_source === 'openrouter_credits';
+}
