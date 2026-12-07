@@ -32,8 +32,8 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
     expect(pick(host('step-1', before('resources')), { locale: 'en' })?.question).toBe('How much time can you give the account each week?');
     expect(pick(host('step-1', before('resources')), { locale: 'zh-Hant' })?.question).toBe('你每週大概能拿出多少時間做帳號？');
   });
-  it('a personal field next (track, audience, benchmarks, assets) gets no card, even with a list field empty after it', () => {
-    for (const field of ['track', 'audience', 'benchmarks', 'assets']) expect(pick(host('step-1', before(field)))).toBeNull();
+  it('a personal field next (track, audience, assets) gets no card, even with a list field empty after it', () => {
+    for (const field of ['track', 'audience', 'assets']) expect(pick(host('step-1', before(field)))).toBeNull();
   });
   it('the first opening, a step summary, a ready or confirmed step get no card', () => {
     expect(pick(host('step-1', {}, { opening: true }), { firstOpening: true })).toBeNull();
@@ -76,7 +76,8 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
       expect(card.recommended).toBeNull();
       expect(card.options.length).toBeGreaterThanOrEqual(2);
       expect(card.options.length).toBeLessThanOrEqual(5);
-      for (const option of card.options) expect(option.length).toBeLessThanOrEqual(locale === 'en' ? 30 : 10);
+      // The benchmark card's second option is the Owner's own wording (2026-12-07), a little longer.
+      for (const option of card.options) expect(option.length).toBeLessThanOrEqual(locale === 'en' ? 30 : q.id === 'benchmarks' ? 12 : 10);
     }
   });
   it('the user answered the field in passing when the organizer wrote it this turn', () => {
@@ -94,7 +95,7 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
     expect(pick(atSeq9, { words })).toBeNull();
     const later = laterFixedQuestions({ host: atSeq9, history: [], roundId: 'r1', locale: 'zh-Hans', firstOpening: false, summary: false,
       mode: 'mentor', words });
-    expect(later.map(q => q.fixed.id)).toEqual(['platform', 'weekly_time']);
+    expect(later.map(q => q.fixed.id)).toEqual(['platform', 'benchmarks', 'weekly_time']);
     const wrote = (ids: string[]) => (fieldId: string) => ids.includes(fieldId);
     const reply = '这些内容很贴合你的目标。接下来想了解平台。\n\n**你打算先在哪个平台做？**';
     expect(fixedCardChoice({ chosen: null, later, reply, written: wrote(['track']) })?.fixed.id).toBe('platform');
@@ -109,7 +110,7 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
     const later11 = laterFixedQuestions({ host: atSeq11, history: [], roundId: 'r1', locale: 'zh-Hans', firstOpening: false,
       summary: false, mode: 'mentor', words: '我想先从小红书开始。' });
     expect(chosen?.fixed.id).toBe('platform');
-    expect(later11.map(q => q.fixed.id)).toEqual(['weekly_time']);
+    expect(later11.map(q => q.fixed.id)).toEqual(['benchmarks', 'weekly_time']);
     expect(fixedCardChoice({ chosen, later: later11, reply: '记下了。**你每周大概能拿出多少时间做账号？**', written: wrote(['platforms']) })
       ?.fixed.id).toBe('weekly_time');
     // Without a quoted question the host's own question keeps its card, unless the user answered it.
@@ -123,7 +124,7 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
   // once; the host, before the organizer wrote resources, handed the coach the filming question, and seq 14 asked it with no card.
   it('the field whose card the user is answering this turn is not asked about again in it', () => {
     const atSeq13 = host('step-1', { goal: '给生意带客户', track: '手工制作过程和成品', audience: '附近喜欢 DIY 的年轻女性',
-      platforms: '小红书', assets: '杭州周末皮具手作体验课' });
+      platforms: '小红书', benchmarks: '没有', assets: '杭州周末皮具手作体验课' });
     const time = FIXED_QUESTIONS.find(q => q.id === 'weekly_time')!;
     const timeCard = fixedQuestionCard({ fixed: time, question: time.question['zh-Hans'], options: time.options['zh-Hans'] },
       '选小红书，我记下了。接下来要排内容节奏，所以想问你这一项：\n\n你每周大概能拿出多少时间做账号？');
@@ -140,9 +141,18 @@ describe('Owner 2026-11-27 option C: which fixed question the host asks, and whe
     // When the organizer did not write the field (the user answered something else), the next turn asks its next question.
     const after = [...history, { seq: 13, role: 'user' as const, content: '我想先问问别的。', contentHash: 'b'.repeat(64) },
       reply(14, agentTurnBody('好的，先说你的问题。', null))];
-    expect(laterFixedQuestions({ ...at('再说说吧。'), history: after }).map(q => q.fixed.id)).toEqual(['filming']);
+    expect(fixedQuestionFor({ ...at('再说说吧。'), history: after })?.fixed.id).toBe('filming');
     // A turn without the user's words (a later step's opening, a refresh of the current question) is not an answer.
-    expect(laterFixedQuestions(at('')).map(q => q.fixed.id)).toEqual(['filming']);
+    expect(fixedQuestionFor(at(''))?.fixed.id).toBe('filming');
+  });
+});
+
+describe('Owner 2026-12-07: the benchmark accounts are asked with a card', () => {
+  it('asks it when benchmarks is the next empty field, with the box for the links', () => {
+    const chosen = pick(host('step-1', before('benchmarks')))!;
+    expect(chosen).toMatchObject({ question: '你有没有觉得“我想做成这样”的账号？', options: ['我有对标账号', '我没有对标账号，你帮我找'],
+      input: { option: 0 } });
+    expect(fixedQuestionCard(chosen, '好的。').input?.hint).toContain('一行一个');
   });
 });
 
