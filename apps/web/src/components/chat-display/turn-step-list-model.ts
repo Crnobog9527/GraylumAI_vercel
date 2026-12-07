@@ -30,11 +30,16 @@ const quoted = (label?: string) => label ? `「${label}」` : '';
 const INTERNAL_NAME = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/;
 const skillName = (label?: string) => label && !INTERNAL_NAME.test(label.trim()) ? label : undefined;
 
+/** Typed as a string: the reason is added to StepEvent by #2096, and this reads it whether or not that has landed. */
+const PROVIDER_RETRYING: string = 'provider_retrying';
+
 /** The one line of a step. Neutral words: a step that did not work says what happens instead, not "error". */
 export function stepLine(step: ReplyStep): string {
   const { tool, state, detail, count } = step;
   if (tool === 'think') return step.label || '正在思考…';
   const label = tool === 'load_skill' ? skillName(step.label) : step.label;
+  // A model call being sent again after a busy or dropped provider (#2096 sse.ts retryStep): display only, never saved with the reply.
+  if (PROVIDER_RETRYING === step.reason && state !== 'failed' && state !== 'skipped') return state === 'running' ? '模型服务有点忙，正在自动重试…' : '已自动重试';
   if (state === 'running') {
     switch (tool) {
       case 'load_skill': return label ? `正在读取${quoted(label)}方法…` : '正在读取方法…';

@@ -14,6 +14,13 @@ describe('the line of each step', () => {
     expect(stepLine(step('coach_review', 'running'))).toBe('正在读取你的作品数据…');
     expect(stepLine(step('other', 'running'))).toBe('正在处理…');
   });
+  it('a model call being sent again after a busy provider (#2096 retryStep): says so in plain words, not "正在处理"', () => {
+    // The reason is added to StepEvent by #2096; cast so this reads the same before and after it lands.
+    const retry = { id: 'retry', tool: 'other', reason: 'provider_retrying' as ReplyStep['reason'] } as const;
+    expect(stepLine({ ...retry, state: 'running' })).toBe('模型服务有点忙，正在自动重试…');
+    expect(stepLine({ ...retry, state: 'done' })).toBe('已自动重试');
+    expect(stepLine(mergeStep([{ ...retry, state: 'running' }], { ...retry, state: 'running' })[0]!)).toBe('模型服务有点忙，正在自动重试…');
+  });
   it('done: what was done, with the count when there is one', () => {
     expect(stepLine(step('load_skill', 'done', { label: '分镜脚本' }))).toBe('已读取「分镜脚本」方法');
     // LOAD-SKILL: an internal package name saved by an older reply never reaches the user.
