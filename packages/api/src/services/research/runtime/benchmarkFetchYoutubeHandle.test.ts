@@ -95,7 +95,7 @@ describe('a YouTube @handle link in the user\'s message', () => {
     await first.run();
     const journal = first.turnStore.journal()!;
     const again = fixture({ cache, executionId: next,
-      prepared: preparedResearch.parse({ fetches: journal.fetches.map(({ pasted: _pasted, ...row }) => row) }) });
+      prepared: preparedResearch.parse({ fetches: journal.fetches }) });
     const result = await again.run();
     expect(again.sent()).toEqual([]);
     expect(again.record).not.toHaveBeenCalled();
