@@ -22,14 +22,20 @@ export function groupsHolding(draftId: string, unassigned: readonly { draftId: s
   return [];
 }
 
+/** The most frames the reveal waits for the rail to finish restoring its scroll position (about a second). */
+const SETTLE_FRAMES = 60;
+
 /**
- * Once per draft shown, when the lists have loaded: opens the groups holding it, then scrolls its marked row into view (after the
- * rail restored its saved scroll position, two frames, so the restore does not move it away again).
+ * Once per draft shown: opens the groups holding it, then scrolls its marked row into view. `ready` must hold only once the lists
+ * have loaded and the rail restored its saved open groups (else the restore would fold the group again, review of #2101);
+ * the scroll waits until `scrollSettled()` says the rail's own scroll restore is done, so that restore does not move it away.
  */
-export function useRevealActiveDraft({ draftId, groups, ready, historyRef, setGroupOpen }: {
-  draftId: string | null; groups: readonly string[]; ready: boolean; historyRef: RefObject<HTMLElement | null>;
-  setGroupOpen: Dispatch<SetStateAction<Record<string, boolean>>>;
+export function useRevealActiveDraft({ draftId, groups, ready, scrollSettled, historyRef, setGroupOpen }: {
+  draftId: string | null; groups: readonly string[]; ready: boolean; scrollSettled: () => boolean;
+  historyRef: RefObject<HTMLElement | null>; setGroupOpen: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
+  const settled = useRef(scrollSettled);
+  settled.current = scrollSettled;
   const revealed = useRef<string | null>(null);
   const key = groups.join('|');
   useEffect(() => {
@@ -37,9 +43,12 @@ export function useRevealActiveDraft({ draftId, groups, ready, historyRef, setGr
     revealed.current = draftId;
     setGroupOpen(current => key.split('|').every(group => current[group] !== false) ? current
       : { ...current, ...Object.fromEntries(key.split('|').map(group => [group, true])) });
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
+    let frame = 0, waited = 0;
+    const scroll = () => {
+      if (!settled.current() && waited++ < SETTLE_FRAMES) { frame = requestAnimationFrame(scroll); return; }
       historyRef.current?.querySelector('[data-active-draft]')?.scrollIntoView({ block: 'nearest' });
-    }); }); });
+    };
+    frame = requestAnimationFrame(scroll);
     return () => cancelAnimationFrame(frame);
   }, [draftId, ready, key, historyRef, setGroupOpen]);
 }

@@ -21,7 +21,7 @@ const OTHER = '00000000-0000-4000-8000-0000000000c3';
 // Everything around the list is stubbed. The deletion call is held by the page (window.erasures), so a
 // test decides when and how the server answers and can check what the list shows meanwhile.
 const stubs: Array<[(id: string) => boolean, string]> = [
-  [id => id.endsWith('/trpc/client'), `const q=data=>({data,error:null,isPending:false,isSuccess:true,refetch:async()=>{}});
+  [id => id.endsWith('/trpc/client'), `import React from 'react';const q=data=>({data,error:null,isPending:false,isSuccess:true,refetch:async()=>{}});
     const m=()=>({isPending:false,mutate(){},mutateAsync:async()=>({})});
     // Any utils path (utils.opc.conversations.setData…) is a no-op; the list itself stays static.
     const deep=()=>new Proxy(()=>{},{get:(_,key)=>key==='then'?undefined:deep(),apply:()=>undefined});
@@ -45,7 +45,11 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
         workUiChange:{useMutation:m},accountUiChange:{useMutation:m}},
-      user:{getUserProfile:{useQuery:()=>q(location.hash==='#drafts-on-screen'?{id:'u1'}:null)},getEntitlements:{useQuery:()=>q(undefined)}},
+      user:{getUserProfile:{useQuery:()=>{
+        // '#drafts-late-profile': the account arrives after the lists (review of #2101), as on a slow first load.
+        const late=location.hash==='#drafts-late-profile',[profile,setProfile]=React.useState(late?null:location.hash==='#drafts-on-screen'?{id:'u1'}:null);
+        React.useEffect(()=>{if(!late)return;const timer=setTimeout(()=>setProfile({id:'u1'}),400);return()=>clearTimeout(timer);},[]);
+        return q(profile);}},getEntitlements:{useQuery:()=>q(undefined)}},
       publishMonitor:{features:{useQuery:()=>q(undefined)}},ticket:{createTicket:{useMutation:m}},
       // The rail's two tool entries read these; both are left off here, so the rail is the one these cases were written for.
       fusionCompare:{options:{useQuery:()=>q(undefined)}},fusionReview:{mine:{useQuery:()=>q([])},available:{useQuery:()=>q({enabled:false})}}};`],
@@ -109,7 +113,7 @@ async function open(width: number, run: (page: Page) => Promise<void>, hash = ''
       ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
     await page.goto('http://frame.test/' + hash);
     // On a positioning page whose 待归类 group the user had folded (the rail keeps that per tab).
-    if (hash === '#drafts-on-screen') await page.evaluate(() => {
+    if (hash === '#drafts-on-screen' || hash === '#drafts-late-profile') await page.evaluate(() => {
       (window as unknown as { testPath: string }).testPath = '/app/positioning/d-live';
       sessionStorage.setItem('opc-sidebar-view:u1', JSON.stringify({ groupOpen: { unassigned: false } }));
     });
@@ -496,6 +500,14 @@ it('待归类: the positioning on screen is marked and its folded group opens to
   const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
   await ui(unassigned).toHaveAttribute('open', '');
 }, '#drafts-on-screen'));
+
+it('待归类: the positioning on screen still opens when the account arrives after the lists and restores a folded group', () =>
+  open(1280, async page => {
+    await page.waitForTimeout(800);
+    const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
+    await ui(unassigned).toHaveAttribute('open', '');
+    await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).toBeVisible();
+  }, '#drafts-late-profile'));
 
 it('待归类: a read-only draft is labelled and offers deleting the whole draft through the work deletion', () => open(1280, async page => {
   await ui(page.getByText('对话已删除 · 只读')).toBeVisible();

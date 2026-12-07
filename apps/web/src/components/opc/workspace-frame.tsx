@@ -197,8 +197,10 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const unassigned=((drafts.data?.drafts??[]) as Draft[]).filter(draft=>!assigned.has(draft.draftId));
  // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
  const activeDraft=activeDraftOf(pathname);
+ // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
  useRevealActiveDraft({draftId:activeDraft,groups:activeDraft?groupsHolding(activeDraft,unassigned,platforms):[],
-  ready:library.isSuccess&&drafts.isSuccess&&!archiveView,historyRef,setGroupOpen});
+  ready:library.isSuccess&&drafts.isSuccess&&conversations.isSuccess&&Boolean(sidebarActor)&&restoredActor===sidebarActor&&!archiveView,
+  scrollSettled:()=>pendingScroll.current===null,historyRef,setGroupOpen});
  async function changeRecord(item:Item,action:'rename'|'pin'|'unpin'|'archive'|'restore'|'delete',name?:string){
   if(changeWorkUi.isPending)return;
   const key='opc-work-ui:'+item.workItemId;

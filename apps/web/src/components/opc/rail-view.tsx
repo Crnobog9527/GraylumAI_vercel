@@ -114,11 +114,20 @@ export function RailHistory({ historyRef, archiveView, onToggleArchive, onContro
   </div>;
 }
 
+/**
+ * A <details> reports every change of its open state, the page's own included, and the report comes later, as a task. A report
+ * that only repeats the state the page set is dropped: arriving after a newer change (the rail opening the group of the
+ * positioning on screen right after restoring it folded, review of #2101) it would fold the group again.
+ */
+function userToggle(next: boolean, shown: boolean, onToggle?: (open: boolean) => void) {
+  if (next !== shown) onToggle?.(next);
+}
+
 /** A collapsible group: a platform, "对话" or "待归类". */
 export function RailGroup({ title, open, onToggle, children }: {
   title: string; open: boolean; onToggle?: (open: boolean) => void; children: ReactNode;
 }) {
-  return <details open={open} onToggle={event=>onToggle?.(event.currentTarget.open)}>
+  return <details open={open} onToggle={event=>userToggle(event.currentTarget.open,open,onToggle)}>
     <summary>{title}<ChevronDown size={14}/></summary>{children}</details>;
 }
 
@@ -138,7 +147,7 @@ export function RailAccount({ name, open, onToggle, renaming, renameValue, onRen
     event.stopPropagation();
     if (renaming) onSaveRename?.(); else onStartRename?.();
   };
-  return <details open={open} onToggle={event=>onToggle?.(event.currentTarget.open)} className={styles.account}>
+  return <details open={open} onToggle={event=>userToggle(event.currentTarget.open,open,onToggle)} className={styles.account}>
     <summary>{renaming
       ?<input className={styles.accountRename} aria-label="重命名账号" maxLength={120} autoFocus value={renameValue}
         onClick={event=>event.stopPropagation()} onChange={event=>onRenameValue?.(event.target.value)} onKeyDown={key}/>
