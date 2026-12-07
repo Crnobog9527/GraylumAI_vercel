@@ -148,7 +148,8 @@ export function youtubeHandle(value: string): string | null {
 
 // A YouTube name may itself be Chinese, so a link ending in one is read past the ASCII cut. Chinese typed straight after a
 // name is part of it unless it plainly starts a sentence: a shorter reading could be somebody else's channel.
-const NAME_GOES_ON = /^(?:(?![\x00-\x7f])[\p{L}\p{M}\p{N}·]|[A-Za-z0-9_.-])+/u;
+// "%" belongs to the name too (raw and percent-encoded characters mixed): the whole of it is decoded and checked afterwards.
+const NAME_GOES_ON = /^(?:(?![\x00-\x7f])[\p{L}\p{M}\p{N}·]|[A-Za-z0-9_.%-])+/u;
 const PROSE_AFTER_ASCII = /^(?:这|那[个种类样位家]|和|跟|与|及|或|还有|里|吧|吗|呢|啊|呀|的(?:账号|频道|主页|号|内容|视频|风格))/;
 const POINTING = /[这那][个种类位家].*$/u;
 const HANDLE_LINK = /^https?:\/\/(?:(?:www|m|mobile)\.)?youtube\.com\/@[^/?#]*$/i;

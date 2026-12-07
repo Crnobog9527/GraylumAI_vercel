@@ -90,6 +90,10 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(read('youtube.com/@Some-Name这个账号和youtube.com/@other的频道')).toEqual(['@some-name', '@other']);
     expect(read('youtube.com/@中文频道这个号')).toEqual(['@中文频道']);
     expect(read('https://evil.example/r?to=a,youtube.com/@中文频道')).toEqual([]);
+    // Raw and percent-encoded characters in one name: all of it or nothing, never the part before the "%".
+    expect(read('youtube.com/@abc中文%E9%A2%91%E9%81%93')).toEqual(['@abc中文频道']);
+    expect(read('youtube.com/@%E4%B8%AD文%E9%A2%91道')).toEqual(['@中文频道']);
+    expect(read('youtube.com/@abc中文%zz')).toEqual([]);
     // A post or sub-page link is not the channel's own, whatever the name is written in.
     for (const link of ['youtube.com/@abc中文/community/post', 'https://youtube.com/@中文频道/community', 'youtube.com/@some-name/community/post']) {
       expect(read(link)).toEqual([]);
