@@ -25,6 +25,21 @@ const pick = (h: ReturnType<typeof host>, extra: Partial<Parameters<typeof fixed
   fixedQuestionFor({ host: h, history: [], roundId: 'r1', locale: 'zh-Hans', firstOpening: false, summary: false, mode: 'mentor', words: '我在杭州教周末皮具手作。', ...extra });
 const before = (upTo: string) => Object.fromEntries(STEP1.slice(0, STEP1.indexOf(upTo)).map(id => [id, '已说过']));
 
+describe('Owner 2026-12-07: a card answered in the user\'s own words ("其他") is not asked again', () => {
+  it('the turn that answers it, and every later turn of the round, even while the organizer has not written the field', () => {
+    const goalCard = fixedQuestionCard(pick(host('step-1'))!, '先说目标。');
+    const asked = [reply(2, agentTurnBody('先说目标。', goalCard))];
+    const words = '我想先卖自己的 AI 产品，同时给线下门店带客户。';
+    // The answering turn: the words answer the card's field, so it is not the next question.
+    expect(pick(host('step-1'), { history: asked, words })?.fixed.id).not.toBe('goal');
+    // The organizer did not write it (goal still empty), the coach replied without a card: the goal card is never shown again.
+    const later = [...asked, reply(4, agentTurnBody('明白了，你想卖自己的产品。', null))];
+    expect(pick(host('step-1'), { history: later, words: '对，就是这样。' })?.fixed.id).not.toBe('goal');
+    expect(laterFixedQuestions({ host: host('step-1'), history: later, roundId: 'r1', locale: 'zh-Hans', firstOpening: false, summary: false,
+      mode: 'mentor', words: '对' }).map(q => q.fixed.id)).not.toContain('goal');
+  });
+});
+
 describe('Owner 2026-11-27 option C: which fixed question the host asks, and when none', () => {
   it('asks the list question when the next empty field of the step is its field, in the reply language', () => {
     expect(pick(host('step-1'))?.fixed.id).toBe('goal');

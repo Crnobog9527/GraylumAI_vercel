@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from "vitest";
-import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE } from "./mentor-notices";
+import { RUN_FAILED_NOTICE, mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE } from "./mentor-notices";
 
 const base = { livePhase: null, replying: false, lastTurnOpen: false, saving: false, recovery: null, error: "", notice: "", freeError: "" };
 
@@ -41,7 +41,7 @@ describe("mentorTailNotices", () => {
 
   it("does not repeat a failed retry under its retry notice", () => {
     const notices = mentorTailNotices({ ...base, error: RETRY_PENDING_NOTICE, recovery: { readable: true, onClick: vi.fn() } });
-    expect(notices.map(notice => notice.id)).toEqual(["recovery"]);
+  expect(notices.map(notice => notice.id)).toEqual(["recovery"]);
     expect(mentorTailNotices({ ...base, error: RETRY_PENDING_NOTICE }).map(notice => notice.id)).toEqual(["error"]);
   });
 
@@ -68,4 +68,10 @@ it("does not repeat an error the last turn already shows", () => {
   const error = "服务暂时不可用，没有扣积分。";
   expect(mentorTailNotices({ ...base, error, lastTurnText: error + "\n较早的部分对话记录无法使用，本轮回复未参考它们" })).toEqual([]);
   expect(mentorTailNotices({ ...base, error, lastTurnText: "本次执行已停止" }).map(notice => notice.id)).toEqual(["error"]);
+});
+
+it("under the retry of a retained request, the unspecific failure of the same send is not a second notice (Owner 2026-12-07)", () => {
+  const notices = mentorTailNotices({ ...base, error: RUN_FAILED_NOTICE, recovery: { readable: true, onClick: vi.fn() } });
+  expect(notices.map(notice => notice.id)).toEqual(["recovery"]);
+  expect(mentorTailNotices({ ...base, error: RUN_FAILED_NOTICE }).map(notice => notice.id)).toEqual(["error"]);
 });
