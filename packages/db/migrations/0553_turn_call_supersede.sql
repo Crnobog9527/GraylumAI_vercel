@@ -24,6 +24,7 @@
 -- previous function definitions (packages/db/functions at 0552), then DROP COLUMN superseded_at.
 
 BEGIN;
+SET LOCAL lock_timeout='5s';
 
 ALTER TABLE public.turn_calls ADD COLUMN IF NOT EXISTS superseded_at timestamptz;
 
