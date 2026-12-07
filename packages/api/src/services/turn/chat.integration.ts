@@ -256,7 +256,8 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown, ev
   const transport: typeof fetch = async (...args) => { const id = 'gen-empty-' + ++posts;
     return brokenAfter(id, [frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args); };
   const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
-  expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'error']);
+  // The page is told twice that the call is being sent again (display only), then the error.
+  expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'step', 'step', 'error']);
   expect(out.events.at(-1)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
   expect(posts).toBe(3);
   const calls = await modelCalls(f.actor);
