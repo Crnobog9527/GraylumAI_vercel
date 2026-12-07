@@ -87,7 +87,7 @@ export function MentorReply({ kind, stepLabel, text, live = false, result, summa
         {summary ? "本步小结" : kind === "opening" ? "AI 自媒体陪跑教练 · 主动引导" : "AI 自媒体陪跑教练"}{stepLabel}</span>
       <MentorMarkdown className={`mt-1 ${resultStyles.messageBody}`} text={text} live={live} result={result}/>
       {summaryHint &&
-        <p className="mt-2 text-xs text-[var(--text-secondary)]">小结不会自动确认这一步；请在下方确认卡核对后再点确认。</p>}
+        <p className="mt-2 text-xs text-[var(--text-secondary)]">小结不会自动确认这一步；请在右侧定位清单核对后再点“确认这一步”。</p>}
     </div>
   );
 }

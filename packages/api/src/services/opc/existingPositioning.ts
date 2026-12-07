@@ -5,12 +5,12 @@ import {agentTurnInstructions, researchOpeningInstructions} from './agentTurnPro
 const REVIEW = [
   'Existing-positioning entry: review the supplied positioning, do not restart the interview.',
   'Use the current user message and recorded material; the organizer maps it across the pinned Skill fields.',
-  'Review only this step, ask only genuine gaps or contradictions, and retain the confirmation-card gate.',
+  'Review only this step, ask only genuine gaps or contradictions, and retain the checklist confirmation gate.',
   'Never treat supplied positioning or verbal assent as confirmation or advance for the user.',
 ].join(' ');
 const INTAKE = [
   'For this empty opening, override the normal first-gap question: ask the user to paste or describe their existing positioning.',
-  'Explain that it will be organized into step notes and checked one step at a time with confirmation cards.',
+  'Explain that it will be organized into step notes and checked and confirmed one step at a time in the positioning checklist on the right.',
   'Do not ask the first interview question, propose positioning, or claim anything has been recorded yet.',
 ].join(' ');
 

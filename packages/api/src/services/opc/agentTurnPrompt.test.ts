@@ -70,7 +70,7 @@ describe('conversation checklist mentor prompt',()=>{
 
 it('confirmation gate overrides opening and question rules without turning assent into authorization',()=>{
  expect(prompt).toContain('Step confirmation gate overrides opening, gap, card and no-question rules');
- expect(prompt).toContain('never generate it or call ask_question for confirmation');
+ expect(prompt).toContain('Never call ask_question for confirmation');
  expect(prompt).toContain('snapshot and prerequisite-version checks');
  expect(prompt).toContain('neither mentor nor extractor can confirm');
  expect(prompt).toContain('volunteered later-step information');
@@ -104,11 +104,11 @@ describe('Owner 2026-11-27 real-model run: nothing the user declined is asked fo
     expect(AGENT_TURN_STABLE_PREFIX).toContain('list or recommend it as an option, or seek a stand-in');
     expect(AGENT_TURN_STABLE_PREFIX).toContain('only the user may reopen it');
   });
-  it('the confirmation card click is requested once per step, and verbal assent gets one pointer to the card', () => {
-    expect(AGENT_TURN_STABLE_PREFIX).toContain('request a click on the chat confirmation card once per step');
-    expect(AGENT_TURN_STABLE_PREFIX).toContain('once per step; it stays on screen.');
+  it('the checklist confirmation is asked once per step, and verbal assent gets one pointer to the checklist', () => {
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('once per step ask to 到右侧定位清单核对并确认');
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('(the chat has no confirm card).');
     expect(AGENT_TURN_STABLE_PREFIX).not.toContain('request the card click again');
-    expect(AGENT_TURN_STABLE_PREFIX).toContain('point to the card in one sentence, without advancing');
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('point to the checklist in one sentence, without advancing');
   });
 });
 
@@ -121,8 +121,8 @@ describe('Owner 2026-11-27 pay2 run: a declined link is never offered again, and
     expect(opening).toContain('If the user said they have or want no profile links, ask only for keywords and never for links.');
     expect(opening.indexOf('ask only for keywords')).toBeLessThan(opening.indexOf('ask for full profile URLs'));
   });
-  it('confirmationAsked tells the coach the card was already requested: no summary, no card, just record (seq 12–18)', () => {
-    expect(AGENT_TURN_STABLE_PREFIX).toContain('With hostTurnContext.confirmationAsked it was requested');
-    expect(AGENT_TURN_STABLE_PREFIX).toContain('never summarize the step or mention the card again');
+  it('confirmationAsked tells the coach it was already asked: no summary, no repeat, just record (seq 12–18)', () => {
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('With hostTurnContext.confirmationAsked it was asked');
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('never summarize the step or ask again');
   });
 });

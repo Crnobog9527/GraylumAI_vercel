@@ -10,13 +10,24 @@ const BARE = new RegExp(STARTS + '(?:(?:(?:www|m|mobile|space|v)\\.)?' + SITES +
 /** "@www.youtube.com/…" or "@https://…", as a mention pastes it: the "@" is not part of the address. */
 const MENTION = /(?<=^|\s)@(?=https?:\/\/|www\.)/gi;
 
-/** A comma inside another address's query or fragment ("…?to=a,x.com/b") starts nothing. */
-const IN_QUERY = /[?#][\x21-\x7e]*,$/;
+/** A platform address as it may stand in a comma-joined list: bare or full, after a list number or a label. */
+const PLATFORM_ADDRESS = new RegExp('^(?:\\d{1,2}[.)]|[A-Za-z]{1,12}:(?!//))?@?(?:https?://)?(?:(?:www|m|mobile|space|v)\\.)?'
+  + SITES + '/', 'i');
+/**
+ * An ASCII comma may be part of another address ("evil.example/a,x.com/b", "…?to=a,x.com/b"). Completed after one only when
+ * every address joined before it is a platform's own, without a query: nothing inside someone else's address starts a link.
+ */
+function insideAnotherAddress(before: string): boolean {
+  if (!before.endsWith(',')) return false;
+  const run = /[\x21-\x7e]*$/.exec(before)![0];
+  return run.split(',').some(part => /[/?#]/.test(part)
+    && (/[?#]/.test(part) || !PLATFORM_ADDRESS.test(part.replace(/^[(\[<"'{]+/, ''))));
+}
 
 export const withScheme = (text: string): string => text.replace(MENTION, '')
   .replace(BARE, (address: string, offset: number, whole: string) => {
     const before = whole.slice(Math.max(0, offset - 2000), offset);
-    if (IN_QUERY.test(before)) return address;
+    if (insideAnotherAddress(before)) return address;
     // After a list number or a label ("1.", "ig:") the completed link needs its own start.
     return (/[.):]$/.test(before) ? ' ' : '') + 'https://' + address;
   });

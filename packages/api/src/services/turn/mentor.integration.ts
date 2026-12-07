@@ -1395,3 +1395,46 @@ it('RUNTIME: CORE-PATH-V2 close: a mentor reply cut off after text was shown sav
   expect((await db.query(`select status,cost_pending,provider_id from turn_calls where turn_id=$1 and call_kind='model' order by seq`, [t.id])).rows)
     .toEqual([{ status: 'unknown', cost_pending: true, provider_id: 'gen-cut' }]);
 });
+
+// POSITIONING-FIX 2026-12-07: the administrator switched the positioning module to Opus 5.5 mid-conversation. While the new model has no
+// profile for this use, a turn is refused before anything opens (nothing charged, the message not stored); once it is admitted, the
+// next turn goes to it with the whole conversation so far: the history is the saved messages, not anything of the previous model.
+it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with the conversation, and is refused cleanly until admitted', async () => {
+  const f = await setup();
+  const said = 'I want to sell coffee to students', answered = 'Good. Who buys it?';
+  const before = transport((_body, n) => prose('gen-a-' + n, answered));
+  const first = await turn(f, { text: said, transport: before.fn, organizeAfter: false });
+  expect(first.events.at(-1)?.type, JSON.stringify(first.events)).toBe('result');
+  expect(before.bodies.map(b => b.model)).toEqual([MENTOR]);
+
+  // The administrator puts the other model on the module; its billing profile does not cover positioning turns yet.
+  const other = (await db.query("select value from system_settings where key='v3_summary_model_id'")).rows[0].value as string;
+  await db.query('update modules set model_id=$1 where id=$2', [other, f.moduleId]);
+  const payg = (await db.query('select value from system_settings where key=$1', [RUNTIME_PAYG_SETTING])).rows[0].value;
+  const narrowed = { ...payg, profiles: payg.profiles.map((p: { model: string; purposes: string[] }) => p.model === ORGANIZER
+    ? { ...p, purposes: ['attached_organizer'] } : p) };
+  await db.query('update system_settings set value=$1 where key=$2', [JSON.stringify(narrowed), RUNTIME_PAYG_SETTING]);
+  clearCatalogCache();
+  const turns = async () => Number((await db.query('select count(*) from turns where actor_id=$1', [f.actor])).rows[0].count);
+  const opened = await turns();
+  const refused = transport(() => { throw new Error('no call may be sent'); });
+  const denied = await turn(f, { text: 'Students on campus', transport: refused.fn, organizeAfter: false });
+  expect(denied.events).toEqual([{ type: 'error', code: 'TURN_MODEL_NOT_ADMITTED' }]);
+  expect(refused.bodies).toEqual([]);
+  expect(await turns()).toBe(opened);
+
+  // Admitted: the next turn is the new model's, and it receives the earlier exchange in full.
+  await db.query('update system_settings set value=$1 where key=$2', [JSON.stringify(payg), RUNTIME_PAYG_SETTING]);
+  await db.query(`update system_settings set value=jsonb_set(value,'{thresholds}',value->'thresholds' || $1::jsonb)
+    where key='billing_payg_start_thresholds'`, [JSON.stringify([{ model: ORGANIZER, purpose: 'skill', typicalUsd: '0.04' }])]);
+  clearCatalogCache();
+  const after = transport((_body, n) => prose('gen-b-' + n, 'Students on campus, then.', ORGANIZER));
+  const second = await turn(f, { text: 'Students on campus', transport: after.fn, organizeAfter: false });
+  expect(second.events.at(-1)?.type, JSON.stringify(second.events)).toBe('result');
+  expect(after.bodies.map(b => b.model)).toEqual([ORGANIZER]);
+  const sent = JSON.stringify(after.bodies[0]!.messages);
+  expect(sent).toContain(said);
+  expect(sent).toContain(answered);
+  const settled = (await db.query("select state, close_kind from turns where actor_id=$1 order by id desc limit 1", [f.actor])).rows[0];
+  expect(settled).toMatchObject({ state: 'closed', close_kind: 'completed' });
+});

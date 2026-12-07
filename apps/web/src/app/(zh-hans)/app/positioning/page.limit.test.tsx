@@ -35,7 +35,10 @@ const STUBS: Record<string, string> = {
         archiveBusiness: { useMutation: () => ({ isPending: false, mutateAsync: async () => ({}) }) },
         // The allowance is used: every start is refused, as the server refuses it.
         start: { useMutation: () => ({ isPending: false, mutateAsync: async request => {
-          window.starts.push(request); throw new Error('OPC_PROFILE_LIMIT');
+          window.starts.push(request);
+          // A start still on its way (window.holdStart): it never answers, as a slow server.
+          if (window.holdStart) return new Promise(() => {});
+          throw new Error('OPC_PROFILE_LIMIT');
         } }) },
       },
     };
@@ -119,6 +122,22 @@ it('a start from this page that is refused shows the same ways out', async () =>
     await page.getByRole('dialog', { name: '梳理账号定位' }).getByRole('button', { name: '我已有定位' }).click();
     await expectWaysOut(page);
     expect(await page.evaluate('window.starts')).toEqual([expect.objectContaining({ mode: 'manual' })]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+// POSITIONING-FIX (Owner 2026-12-07): after 从头分析新定位 the chat page stayed on screen until the start answered, and the user typed
+// into its box meanwhile. The start screen now shows at once, while the draft is being made.
+it('从头分析新定位 leaves the chat page at once for the start screen, while the start is still on its way', async () => {
+  const { page, errors } = await open('');
+  try {
+    await page.evaluate('window.holdStart = true');
+    await browserExpect(page.getByText('今天，想推进什么？')).toBeVisible();
+    await page.getByRole('button', { name: '梳理账号定位' }).click();
+    await page.getByRole('dialog', { name: '梳理账号定位' }).getByRole('button', { name: '从头分析新定位' }).click();
+    await browserExpect(page.getByRole('heading', { name: '开始定位分析' })).toBeVisible();
+    await browserExpect(page.getByText('今天，想推进什么？')).toHaveCount(0);
+    expect(await page.evaluate('window.starts')).toEqual([expect.objectContaining({ mode: 'mentor' })]);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
