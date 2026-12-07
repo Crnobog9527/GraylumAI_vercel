@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { withScheme } from '../../shared/profileLinks';
 import { CAPTURE_VALUE_LIMIT, readCaptureOutput } from '../../shared/conversationCapture';
 import type { AnsweredCard } from '../opc/answerCard';
 import { parseProfileLink } from '../research/tools/accountLinks';
@@ -46,7 +47,7 @@ function linkValue(words: string, links: readonly string[]): string {
 export function withBenchmarkAnswer(output: unknown, input: { answered: AnsweredCard | undefined; words: string; stepId: string }): unknown {
   const { answered, stepId } = input;
   if (!answered || !Object.values(QUESTION.question).includes(answered.card.question.trim())) return output;
-  const words = input.words.trim();
+  const words = withScheme(input.words.trim());
   // Every link, also one the data tools cannot read (a channel handle, a share link): the user still gave it.
   const links: string[] = words.match(TYPED_LINK) ?? [];
   const none = answered.optionIndex !== undefined && answered.optionIndex !== QUESTION.input!.option;
@@ -58,7 +59,7 @@ export function withBenchmarkAnswer(output: unknown, input: { answered: Answered
   const mine = (patch: Patch) => patch?.stepId === stepId && patch.fieldId === FIELD;
   // Only a patch turn_close would write counts: it refuses a malformed output as a whole and discards a malformed patch.
   const written = readCaptureOutput(JSON.stringify(output), { [stepId]: { schema: [{ id: FIELD }] } })?.patches.find(mine)?.value;
-  const kept = new Set((written?.match(TYPED_LINK) ?? []).map(linkKey));
+  const kept = new Set((withScheme(written ?? '').match(TYPED_LINK) ?? []).map(linkKey));
   if (written !== undefined && links.every(link => kept.has(linkKey(link)))) return output;
   const value = none ? words : linkValue(words, links);
   if (!value) return output;

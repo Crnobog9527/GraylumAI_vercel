@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Profile links → (platform, canonical account) for benchmark authorization (plan §2.1 `user_message`).
 // The host parses links itself and only trusts whole profile links, never substrings of the message.
+import { withScheme } from '../../../shared/profileLinks';
 import { accountPatternFor } from '../vendors/tikhub';
 import type { SocialPlatform } from '../vendors/types';
 
@@ -106,7 +107,7 @@ const COMMA_JOINED = /,(?=https?:\/\/)/i;
 
 /** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
 export function linksIn(text: string): string[] {
-  return [...text.matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
+  return [...withScheme(text).matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
     const cut = link.search(NOT_IN_LINK);
     return (cut === -1 ? link : link.slice(0, cut)).replace(TRAILING, '');
   });

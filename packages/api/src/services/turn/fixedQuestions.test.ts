@@ -40,6 +40,26 @@ describe('Owner 2026-12-07: a card answered in the user\'s own words ("其他") 
   });
 });
 
+describe('Owner 2026-12-07: the kind of account is explained, and not asked when the user gave their own', () => {
+  const own = { benchmarks: 'https://www.youtube.com/@DAOJIE www.youtube.com/@qiuzhi2046' };
+  const step2 = (benchmarks: string) => captureHostContext(steps, { 'step-1': state(STEP1, 'user_fact',
+    { ...Object.fromEntries(STEP1.map(id => [id, 'x'])), benchmarks }), 'step-2': state(STEP2, 'agent_proposal', {}) },
+  'step-2', true, undefined, { 'step-1': true });
+
+  it('every option of the kind card carries its own line, in all three languages', () => {
+    for (const locale of ['zh-Hans', 'zh-Hant', 'en'] as const) {
+      const chosen = pick(step2('没有'), { locale, words: '' })!;
+      expect(chosen.fixed.id).toBe('benchmark_kind');
+      expect(fixedQuestionCard(chosen, '说明').descriptions).toHaveLength(chosen.options.length);
+    }
+  });
+  it('with the user\'s own links on the list there is no kind card and the keyword card is not held for it', () => {
+    expect(pick(step2(own.benchmarks), { words: '' })).toBeNull();
+    expect(keywordCardHeld({ host: step2(own.benchmarks), history: [], roundId: 'r1', mode: 'mentor' })).toBeNull();
+    expect(keywordCardHeld({ host: step2('没有'), history: [], roundId: 'r1', mode: 'mentor' })).toBe(KEYWORDS_BEFORE_KIND);
+  });
+});
+
 describe('Owner 2026-11-27 option C: which fixed question the host asks, and when none', () => {
   it('asks the list question when the next empty field of the step is its field, in the reply language', () => {
     expect(pick(host('step-1'))?.fixed.id).toBe('goal');

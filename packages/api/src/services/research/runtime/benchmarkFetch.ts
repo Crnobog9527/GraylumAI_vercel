@@ -4,6 +4,7 @@ import { classifyAccount, excludeOffTopic, qualifyFetchedAccount } from '../benc
 import { offTopic, topicRelevance } from '../benchmark/relevance';
 import { judgedKeywords, relevanceBasis } from '../benchmark/relevanceBasis';
 import { authorizeBenchmarkFetch } from '../tools/authorize';
+import { logger } from '../../../lib/logger';
 import { swallow } from '../../../lib/swallow';
 import { shortfallNotice } from './shortfall';
 import { toolEnvelope } from '../tools/envelope';
@@ -55,7 +56,12 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
   // A user_message source without an id names the message this reply answers (this execution's own input).
   if (args.source.kind === 'user_message' && !args.source.messageId) args = { ...args, source: { ...args.source, messageId: ctx.executionId } };
   const authorization = await authorizeBenchmarkFetch(ctx.scope, args, ctx.store.authorization);
-  if (!authorization.ok) return toolEnvelope({ status: 'not_confirmed', reason: authorization.reason });
+  if (!authorization.ok) {
+    // The turn's step shows "skipped" and nothing else did (staging 2026-12-07): say why, without the accounts themselves.
+    logger.warn('api', 'research_benchmark_fetch_skipped', { reason: authorization.reason, source: args.source.kind,
+      platforms: [...new Set(args.accounts.map(account => account.platform))].join(','), accounts: args.accounts.length });
+    return toolEnvelope({ status: 'not_confirmed', reason: authorization.reason });
+  }
   const rows: ResearchItem[] = [];
   let partial = false;
   // Read at most once per call, and only when an account was really fetched; a read failure only drops the label.
@@ -72,6 +78,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
   for (const account of authorization.accounts) {
     const routes = BENCHMARK_ROUTE_KINDS[account.platform];
     if (!routes?.verified || routes.kinds.some(kind => !socialRequest(ctx, account.platform, kind, { account: account.account }))) {
+      logger.warn('api', 'research_benchmark_account_skipped', { platform: account.platform,
+        reason: routes?.verified ? 'ROUTE_UNAVAILABLE' : 'PLATFORM_UNVERIFIED' });
       partial = true;
       continue;
     }

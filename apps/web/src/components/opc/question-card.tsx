@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
+import { withScheme } from "@repo/api/src/shared/profileLinks";
 import styles from "./question-card.module.css";
 
 /** Label of the fixed last entry; the message box placeholder uses the same wording. */
@@ -19,7 +20,9 @@ export const OTHER_PLACEHOLDER = "其他：自己补充";
  *
  * A card with `input` has one option that sends nothing either: it opens a
  * box on the card (profile links, one per line) with the line saying how to
- * fill it; what the user types there is sent as a free answer.
+ * fill it; what the user types there is sent as a free answer. Addresses
+ * typed without "https://" get it added; the box never turns an answer away.
+ * A card with `descriptions` shows one line under each option.
  *
  * Only an unanswered question is ever shown. Once answered the card simply
  * disappears: the answer is an ordinary user message, and the question and
@@ -64,7 +67,7 @@ export function QuestionCardView({
     <section ref={ref} aria-label="AI 教练提问" data-question-card="open" className={cn(styles.card, docked && styles.docked)}>
       <p className={styles.head}>AI 教练提问</p>
       <p className={styles.question}>{card.question}</p>
-      <div role="group" aria-label="建议选项" className={styles.options}>
+      <div role="group" aria-label="建议选项" className={cn(styles.options, card.descriptions && styles.described)}>
         {card.options.map((option, index) => (
           <div key={option} className={styles.optionItem}>
             <button type="button" className={styles.option} disabled={disabled}
@@ -73,6 +76,7 @@ export function QuestionCardView({
               onClick={() => index === card.input?.option ? setBoxOpen(open => !open) : onAnswer?.(option, index)}>
               {option}
               {index === card.recommended && <span className={styles.tag}>推荐</span>}
+              {card.descriptions && <span className={styles.detail}>{card.descriptions[index]}</span>}
             </button>
             {index === reasonIndex && <p id={reasonId} className={styles.reason}>{card.recommendationReason}</p>}
           </div>
@@ -91,23 +95,20 @@ export function QuestionCardView({
   );
 }
 
-/** What the box sends: the card's prefix, then the typed text with a space before a link stuck to a number or label ("1.https://"). */
-export const linkAnswer = (prefix: string, text: string) => prefix + "\n" + text.trim().replace(/([.):：,;])(?=https?:\/\/)/gi, "$1 ");
+/** What the box sends: the card's prefix, then the typed text with "https://" added to bare addresses and a space before a link
+ * stuck to a number or label ("1.https://"). */
+export const linkAnswer = (prefix: string, text: string) =>
+  prefix + "\n" + withScheme(text.trim()).replace(/([.):：,;])(?=https?:\/\/)/gi, "$1 ");
 
-/** The card's own box for profile links. It sends only text that carries a link, so a stray word is not sent as the answer. */
+/** The card's own box for profile links. Whatever the user typed is sent: the coach asks about what it cannot read. */
 export function LinkBox({ hint, disabled, onSend }: { hint: string; disabled?: boolean; onSend: (text: string) => void }) {
-  const hintId = useId(), [text, setText] = useState(""), [missing, setMissing] = useState(false);
-  const send = () => {
-    if (!/https?:\/\//i.test(text)) return setMissing(true);
-    onSend(text);
-  };
+  const hintId = useId(), [text, setText] = useState("");
   return (
     <div className={styles.box}>
       <p id={hintId} className={styles.hint}>{hint}</p>
       <textarea aria-label="对标账号主页链接" aria-describedby={hintId} className={styles.input} rows={3} maxLength={2000}
-        autoFocus placeholder="https://…" value={text} onChange={event => { setText(event.target.value); setMissing(false); }}/>
-      {missing && <p role="alert" className={styles.warn}>没有看到链接，请粘贴以 https:// 开头的主页地址。</p>}
-      <button type="button" className={styles.send} disabled={disabled || !text.trim()} onClick={send}>发送链接</button>
+        autoFocus placeholder="例如 youtube.com/@名字" value={text} onChange={event => setText(event.target.value)}/>
+      <button type="button" className={styles.send} disabled={disabled || !text.trim()} onClick={() => onSend(text)}>发送链接</button>
     </div>
   );
 }
