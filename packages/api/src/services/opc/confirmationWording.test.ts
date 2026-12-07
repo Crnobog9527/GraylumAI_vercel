@@ -15,8 +15,11 @@ describe('the coach is sent to the checklist, never to a chat confirmation card'
   });
   it('a request to confirm in the checklist counts as asking', () => {
     for (const sentence of ['请到右侧定位清单核对并确认。', '没问题的话去定位清单里确认这一步。', '右侧定位清单里点一下确认这一步就行。',
+      '到右侧定位清单核对并确认就行。', '你到定位清单里核对一下。',
       'Please open the checklist on the right and confirm this step.']) expect(asksForConfirmationCard(sentence)).toBe(true);
-    for (const sentence of ['你确认的目标已经记到右侧定位清单里了。', '定位清单会跟着更新。', 'The checklist updates as we talk.']) {
+    for (const sentence of ['你确认的目标已经记到右侧定位清单里了。', '定位清单会跟着更新。', 'The checklist updates as we talk.',
+      '我已把材料整理到右侧定位清单，尚未确认的定价仍保留为建议。', '定价记到定位清单了，等你想好再确认。', '定位清单里那一点还没确认。',
+      'You do not need to confirm anything in the checklist yet.', 'I added it to the checklist; nothing is confirmed.']) {
       expect(asksForConfirmationCard(sentence)).toBe(false);
     }
   });
