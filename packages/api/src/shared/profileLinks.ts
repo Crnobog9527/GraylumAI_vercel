@@ -10,4 +10,13 @@ const BARE = new RegExp(STARTS + '(?:(?:(?:www|m|mobile|space|v)\\.)?' + SITES +
 /** "@www.youtube.com/…" or "@https://…", as a mention pastes it: the "@" is not part of the address. */
 const MENTION = /(?<=^|\s)@(?=https?:\/\/|www\.)/gi;
 
-export const withScheme = (text: string): string => text.replace(MENTION, '').replace(BARE, 'https://$&');
+/** A comma inside another address's query or fragment ("…?to=a,x.com/b") starts nothing. */
+const IN_QUERY = /:\/\/[\x21-\x7e]*[?#][\x21-\x7e]*,$/;
+
+export const withScheme = (text: string): string => text.replace(MENTION, '')
+  .replace(BARE, (address: string, offset: number, whole: string) => {
+    const before = whole.slice(Math.max(0, offset - 2000), offset);
+    if (IN_QUERY.test(before)) return address;
+    // After a list number or a label ("1.", "ig:") the completed link needs its own start.
+    return (/[.):]$/.test(before) ? ' ' : '') + 'https://' + address;
+  });

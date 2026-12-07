@@ -2,6 +2,7 @@
 import { questionToolCardSchema, readAgentTurnBody, type QuestionCard } from '../../shared/agentTurn';
 import type { ReplyLocale } from '../../shared/replyLocales';
 import { linksIn } from '../research/tools/accountLinks';
+import { withScheme } from '../../shared/profileLinks';
 import type { HostTurnContext } from './agent/hostTurn';
 import type { HistoryItem } from './db';
 
@@ -118,7 +119,7 @@ function answeredField(history: readonly HistoryItem[]): string | null {
 
 /** The user's own benchmark links are on the list: they are judged directly, no kind of account is asked (Owner 2026-12-07). */
 const ownBenchmarks = (host: HostTurnContext) => host.checklist.some(step => step.fields.some(field =>
-  field.id === 'benchmarks' && linksIn(field.value ?? '').length > 0));
+  field.id === 'benchmarks' && linksIn(withScheme(field.value ?? '')).length > 0));
 
 type Pick = { host: HostTurnContext; history: readonly HistoryItem[]; roundId: string; locale: ReplyLocale;
   firstOpening: boolean; summary: boolean; mode: unknown; words: string };

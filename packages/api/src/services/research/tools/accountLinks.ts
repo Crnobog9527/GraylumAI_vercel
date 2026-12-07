@@ -107,17 +107,17 @@ const COMMA_JOINED = /,(?=https?:\/\/)/i;
 
 /** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
 export function linksIn(text: string): string[] {
-  return [...withScheme(text).matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
+  return [...text.matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
     const cut = link.search(NOT_IN_LINK);
     return (cut === -1 ? link : link.slice(0, cut)).replace(TRAILING, '');
   });
 }
 
-/** Every distinct profile account linked in a message, in order of appearance. */
+/** Every distinct profile account the user linked in a message, with or without "https://", in order of appearance. */
 export function profileLinksIn(message: string): CanonicalAccount[] {
   const seen = new Set<string>();
   const found: CanonicalAccount[] = [];
-  for (const link of linksIn(message)) {
+  for (const link of linksIn(withScheme(message))) {
     const parsed = parseProfileLink(link);
     if (!parsed) continue;
     const key = `${parsed.platform}:${parsed.account}`;
