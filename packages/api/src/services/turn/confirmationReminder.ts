@@ -14,6 +14,10 @@ const CARD = /确认卡|確認卡|卡片|confirmation card|the card/i;
 // Simplified and Traditional forms both (review of #2062: a zh-Hant reply is written in Traditional characters).
 const ASK = new RegExp(['点', '點', '按一下', 'click', 'tap', 'press', '(还|還|仍)在(聊天|对话|對話)', '在聊天(里|裡)',
   'still (in|on) (the )?(chat|screen)', '(请|請).{0,8}(确认|確認)', '去(确认|確認)', 'confirm (this|the) step'].join('|'), 'i');
+// Since 2026-12-07 the step is confirmed in the checklist on the right: a request sends the user there to check or confirm.
+const CHECKLIST_ASK = new RegExp(['(请|請|麻烦|麻煩|去|到)[^。！？\\n]{0,10}(定位清单|定位清單)[^。！？\\n]{0,12}(核对|核對|确认|確認)',
+  '(定位清单|定位清單)[^。！？\\n]{0,12}(点|點)[^。！？\\n]{0,8}(确认|確認)',
+  '\\b(go to|open|check|review|click)\\b[^.!?]{0,40}\\bchecklist\\b[^.!?]{0,40}\\bconfirm', '\\bconfirm\\b[^.!?]{0,40}\\bchecklist\\b'].join('|'), 'i');
 const ASSENT = /^\s*(继续|繼續|下一步|没问题|沒問題|好的?|可以|行|确认|確認|ok(ay)?|next|continue|go on)[\s。.!！~～了吧啊呀]*$/i;
 const END = '。！？!?';
 const CLOSER = '*”"’）)」』';
@@ -41,8 +45,8 @@ function sentences(text: string, final: boolean): { done: string[]; rest: string
   }
   return { done, rest: text.slice(start) };
 }
-/** A sentence that asks again for the confirmation card. */
-export const asksForConfirmationCard = (sentence: string) => CARD.test(sentence) && ASK.test(sentence);
+/** A sentence that asks (again) for the step's confirmation: the checklist, or the card older replies named. */
+export const asksForConfirmationCard = (sentence: string) => CHECKLIST_ASK.test(sentence) || (CARD.test(sentence) && ASK.test(sentence));
 
 /*
  * pay4 2026-11-27, seq 26: a discovery round that ran out of lookups goes on by itself (the page sends the next reply, Owner

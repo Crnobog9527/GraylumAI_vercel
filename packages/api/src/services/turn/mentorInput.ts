@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { anySentence, asksForConfirmationCard } from './confirmationReminder';
 import { z } from 'zod';
 import { readAgentTurnBody } from '../../shared/agentTurn';
 import { CHECKLIST_UPDATED_INPUT, isOpeningInput, readChecklistUpdatedInput } from '../../shared/opcQuestions';
@@ -68,7 +69,8 @@ const CONFIRMATION_REQUEST = /确认卡|確認卡|confirmation card/i;
  * then records what the user adds without asking again (agentTurnPrompt.ts). Only replies of the same step and round count.
  */
 export function confirmationAsked(history: readonly HistoryItem[], stepId: string, roundId: string): boolean {
-  return askedInStep(history, stepId, roundId, message => CONFIRMATION_REQUEST.test(message));
+  return askedInStep(history, stepId, roundId,
+    message => CONFIRMATION_REQUEST.test(message) || anySentence(message, asksForConfirmationCard));
 }
 
 /** Whether a saved reply of this step and round says `asks` (its message as shown). */
