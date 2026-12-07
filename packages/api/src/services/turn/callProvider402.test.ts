@@ -88,3 +88,57 @@ it('a 402 body that carries any generation evidence is still not taken as a refu
   const transport = vi.fn(async () => new Response(JSON.stringify({ ...JSON.parse(keyLimit), usage: { cost: 0 } }), { status: 402 }));
   await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_CALL_UNKNOWN');
 });
+
+// POSITIONING-FIX 2026-12-07 (staging turns 7022-7026): OpenRouter's credits below the request's maximum cost. Not retried, not charged,
+// and logged as an error under the fixed keyword platform_credits_low, so an alert can search for it.
+it('a 402 for OpenRouter credits is an error under platform_credits_low, sent once and never charged', async () => {
+  const h = harness(), warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  const body = JSON.stringify({ error: { code: 402, message: "This request's maximum cost exceeds your available credits. Add credits, "
+    + 'or lower max_tokens or prompt size.', metadata: { reason: 'weight_exceeds_budget', limit_source: 'openrouter_credits' } } });
+  const transport = vi.fn(async () => new Response(body, { status: 402, headers: { 'x-generation-id': 'gen-402' } }));
+  await expect(modelCall({ ...h.deps, adapter: adapterFor(transport), retryTransient: true }, call, plain)).rejects.toThrow('TURN_PROVIDER_402');
+  const logged = error.mock.calls.find(([, label]) => label === 'turn_call_provider_402')?.[2] as Record<string, unknown>;
+  const warned = warn.mock.calls.some(([, label]) => label === 'turn_call_provider_402');
+  warn.mockRestore(); error.mockRestore();
+  expect(logged).toMatchObject({ alert: 'platform_credits_low',
+    providerError: { httpStatus: 402, metadata: { reason: 'weight_exceeds_budget', limit_source: 'openrouter_credits' } } });
+  expect(warned).toBe(false);
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(kinds(h.writes)).toEqual(['begin', 'record:no_charge_402']);
+  expect(h.writes[1]![1]).toMatchObject({ actualUsd: null, nominalUsd: null });
+});
+
+it('a 402 for a key limit stays a warning, without the platform_credits_low keyword', async () => {
+  const h = harness(), warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  const transport = vi.fn(async () => new Response(keyLimit, { status: 402 }));
+  await expect(modelCall({ ...h.deps, adapter: adapterFor(transport) }, call, plain)).rejects.toThrow('TURN_PROVIDER_402');
+  const errored = error.mock.calls.some(([, label]) => label === 'turn_call_provider_402');
+  const logged = warn.mock.calls.find(([, label]) => label === 'turn_call_provider_402')?.[2] as Record<string, unknown>;
+  warn.mockRestore(); error.mockRestore();
+  expect(errored).toBe(false);
+  expect(logged.alert).toBeUndefined();
+});
+
+// Owner 2026-12-07 turned on OpenRouter's BYOK-only routing: a model with no platform-owned provider key now fails before any
+// generation with a plain 4xx (not a 402). It is never a transient failure: sent once, never superseded, never retried, and it ends
+// TURN_CALL_UNKNOWN (the page says the reply broke off, nothing is charged, the hold comes back after the check). The exact status
+// OpenRouter uses is not pinned here, so each plausible one is covered.
+it.each([400, 403, 404])('a BYOK-only %s (no provider key for the model) is sent once and ends unknown, never retried', async status => {
+  const h = harness(), warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const body = JSON.stringify({ error: { code: status, message: 'No allowed providers are available for the selected model.',
+    metadata: { reason: 'byok_only_no_key' } } });
+  const transport = vi.fn(async () => new Response(body, { status }));
+  const supersede = vi.fn(async () => ({ superseded: true }));
+  const failure = await modelCall({ ...h.deps, db: { ...h.deps.db, supersede } as unknown as TurnDatabase, adapter: adapterFor(transport),
+    retryTransient: true }, call, streamed).catch(e => e);
+  const logged = warn.mock.calls.find(([, label]) => label === 'turn_call_unknown')?.[2] as Record<string, unknown>;
+  warn.mockRestore();
+  expect(failure.code).toBe('TURN_CALL_UNKNOWN');
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(supersede).not.toHaveBeenCalled();
+  expect(kinds(h.writes)).toEqual(['begin']);
+  expect(logged).toMatchObject({ httpStatus: status, providerError: { httpStatus: status, metadata: { reason: 'byok_only_no_key' } } });
+  expect(logged.retry).toBeUndefined();
+});
