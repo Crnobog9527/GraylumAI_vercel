@@ -105,12 +105,23 @@ const TRAILING = /[.:]+$/;
 /** Links typed with only an ASCII comma between them ("…/a,https://…") are separate links (the benchmark card, 2026-12-07). */
 const COMMA_JOINED = /,(?=https?:\/\/)/i;
 
+/** Each link standing in a text, cut at its end, with the index in the text where it stopped. */
+function standingLinks(text: string): { link: string; end: number }[] {
+  return [...text.matchAll(LINK)].flatMap(match => {
+    let start = match.index;
+    return match[0].split(COMMA_JOINED).map(part => {
+      const cut = part.search(NOT_IN_LINK);
+      const link = cut === -1 ? part : part.slice(0, cut);
+      const end = start + link.length;
+      start += part.length + 1;
+      return { link: link.replace(TRAILING, ''), end };
+    });
+  });
+}
+
 /** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
 export function linksIn(text: string): string[] {
-  return [...text.matchAll(LINK)].flatMap(match => match[0].split(COMMA_JOINED)).map(link => {
-    const cut = link.search(NOT_IN_LINK);
-    return (cut === -1 ? link : link.slice(0, cut)).replace(TRAILING, '');
-  });
+  return standingLinks(text).map(found => found.link);
 }
 
 /** A channel's own tabs: their link still names the channel. */
@@ -135,9 +146,23 @@ export function youtubeHandle(value: string): string | null {
   return accountPatternForHandle.test(handle) ? handle.toLowerCase() : null;
 }
 
+// A YouTube name may itself be Chinese, so a link ending in one is read past the ASCII cut. Chinese typed straight after a
+// name is part of it unless it plainly starts a sentence: a shorter reading could be somebody else's channel.
+const NAME_GOES_ON = /^(?:(?![\x00-\x7f])[\p{L}\p{M}\p{N}·]|[A-Za-z0-9_.-])+/u;
+const PROSE_AFTER_ASCII = /^(?:这|那[个种类样位家]|和|跟|与|及|或|还有|里|吧|吗|呢|啊|呀|的(?:账号|频道|主页|号|内容|视频|风格))/;
+const POINTING = /[这那][个种类位家].*$/u;
+const HANDLE_LINK = /^https?:\/\/(?:(?:www|m|mobile)\.)?youtube\.com\/@[^/?#]*$/i;
+
+function wholeHandleLink(text: string, { link, end }: { link: string; end: number }): string {
+  const more = HANDLE_LINK.test(link) && /^[^\x00-\x7f]/.test(text.slice(end)) ? NAME_GOES_ON.exec(text.slice(end))?.[0] : undefined;
+  if (!more || (!link.endsWith('@') && PROSE_AFTER_ASCII.test(more))) return link;
+  return (link + more).replace(POINTING, '').replace(TRAILING, '');
+}
+
 /** The YouTube @handle channel links in a message, as accounts. */
 export function youtubeHandlesIn(message: string): CanonicalAccount[] {
-  const found = linksIn(withScheme(message)).flatMap(link => youtubeHandle(link) ?? []);
+  const text = withScheme(message);
+  const found = standingLinks(text).flatMap(standing => youtubeHandle(wholeHandleLink(text, standing)) ?? []);
   return [...new Set(found)].map(account => ({ platform: 'youtube' as const, account }));
 }
 

@@ -37,12 +37,14 @@ type ChannelLookup = { id: string } | { missing: 'channel_not_found' | 'lookup_u
  * supplier answered and had none; anything else (refused, timed out, never sent) is "lookup_unavailable".
  */
 async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, request: SupplierRequest, handle: string,
-  args: ResearchToolArgs<'benchmark_fetch'>): Promise<ChannelLookup> {
+  args: ResearchToolArgs<'benchmark_fetch'>, canPay: () => boolean): Promise<ChannelLookup> {
   const cached = (await ctx.profileCache?.read('youtube', 'channel_id', [handle]))?.get(handle)?.profile.fields.id;
   if (typeof cached === 'string') return { id: cached };
   const operationId = stableResearchId(ctx.executionId, 'youtube_channel_id', handle);
-  const outcome = await savedSubcall(ctx, operationId)
-    ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
+  const saved = await savedSubcall(ctx, operationId);
+  // Never pay for the lookup when the fetch behind it cannot run.
+  if (!saved && !canPay()) return { stop: 'ROUND_LIMIT', budget: true };
+  const outcome = saved ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
   if (!outcome.sent) return { stop: outcome.stop, budget: outcome.budget };
   const item = ['ok', 'partial'].includes(outcome.result.outcome) ? outcome.result.items[0] : undefined;
   if (typeof item?.fields.id !== 'string') {
@@ -116,14 +118,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         partial = true;
         continue;
       }
-      // Never pay for the lookup when the fetch behind it cannot run.
-      if (budget.left < 1 + routes.kinds.length + extraPages || ctx.lookupTime?.() === false) {
-        partial = true;
-        stopReason = 'ROUND_LIMIT';
-        stopBudget = true;
-        break;
-      }
-      const channel = await youtubeChannel(ctx, budget, request, handle, args);
+      const channel = await youtubeChannel(ctx, budget, request, handle, args,
+        () => budget.left >= 1 + routes.kinds.length + extraPages && ctx.lookupTime?.() !== false);
       if ('stop' in channel) { partial = true; stopReason = channel.stop; stopBudget = channel.budget; break; }
       if ('missing' in channel) {
         logger.warn('api', 'research_benchmark_account_skipped', { platform: 'youtube', reason: channel.missing.toUpperCase() });

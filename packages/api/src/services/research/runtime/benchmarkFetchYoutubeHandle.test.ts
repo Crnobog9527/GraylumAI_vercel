@@ -81,6 +81,17 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(profileLinksIn(message)).toEqual([]);
   });
 
+  it('reads a Chinese or mixed name whole, never a shorter name that could be another channel', () => {
+    const read = (text: string) => youtubeHandlesIn(text).map(item => item.account);
+    expect(read('https://youtube.com/@中文频道')).toEqual(['@中文频道']);
+    expect(read('看看youtube.com/@abc中文频道，还有 youtube.com/@老王的店/videos')).toEqual(['@abc中文频道', '@老王的店']);
+    expect(read('youtube.com/@%E4%B8%AD%E6%96%87%E9%A2%91%E9%81%93')).toEqual(['@中文频道']);
+    // Chinese that plainly starts a sentence is not part of the name.
+    expect(read('youtube.com/@Some-Name这个账号和youtube.com/@other的频道')).toEqual(['@some-name', '@other']);
+    expect(read('youtube.com/@中文频道这个号')).toEqual(['@中文频道']);
+    expect(read('https://evil.example/r?to=a,youtube.com/@中文频道')).toEqual([]);
+  });
+
   it('looks the channel id up once and fetches that channel', async () => {
     const f = fixture();
     const result = await f.run();
@@ -100,6 +111,18 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(again.sent()).toEqual([]);
     expect(again.record).not.toHaveBeenCalled();
     expect(result.items[0].fields.account).toBe(channel);
+  });
+
+  it('with the id cached, needs no allowance for the lookup, and none at all for evidence already there', async () => {
+    const cache = memoryCache();
+    const first = fixture({ cache });
+    await first.run();
+    const fresh = fixture({ cache, executionId: next });
+    expect((await fresh.run(2)).items[0].fields.account).toBe(channel);
+    expect(fresh.sent()).toEqual([`account_posts:${channel}`, 'post_detail:abcdefghijk']);
+    const known = fixture({ cache, executionId: next, prepared: preparedResearch.parse({ fetches: first.turnStore.journal()!.fetches }) });
+    expect((await known.run(0)).items[0].fields.account).toBe(channel);
+    expect(known.sent()).toEqual([]);
   });
 
   it('the same request replayed reads its saved lookups, even with no cache', async () => {
