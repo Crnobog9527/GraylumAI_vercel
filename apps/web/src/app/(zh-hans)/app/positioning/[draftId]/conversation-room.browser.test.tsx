@@ -217,24 +217,25 @@ it('the confirmation card\'s "暂时无法确定，写原因暂缓" opens the st
   } finally { await page.close(); }
 }, 60000);
 
+// POSITIONING-FIX (Owner 2026-12-07): the step's information is no longer listed above the box (a narrow copy of the checklist); the
+// card points to the right checklist, whose "确认这一步" opens the one dialog that asks to check each item.
 for (const [width, height] of [[1280, 800], [360, 640]] as const) {
-  it(`${width}x${height}: the folded card opens to every value, and only then confirms; it folds again`, async () => {
+  it(`${width}x${height}: a ready step points to the checklist instead of listing it; the checklist's confirmation opens one dialog`, async () => {
     const { page, errors } = await open(width, height, { values: ready, withCard: true });
     try {
       const region = page.getByRole('region', { name: '本步确认' });
-      await ui(region.getByRole('button', { name: '没问题，进入下一步' })).toHaveCount(0);
-      await region.getByRole('button', { name: '展开核对' }).click();
-      for (const field of fields) await ui(region.getByText(long(field.title))).toHaveCount(1);
-      const confirm = region.getByRole('button', { name: '没问题，进入下一步' });
+      await ui(region.getByText(/请到右侧定位清单逐项核对/)).toBeVisible();
+      for (const field of fields) await ui(region.getByText(long(field.title))).toHaveCount(0);
+      await ui(region.getByRole('button', { name: /没问题|展开核对/ })).toHaveCount(0);
+      await region.getByRole('button', { name: '去定位清单核对' }).click();
+      const confirm = page.getByRole('button', { name: '确认这一步', exact: true });
       await confirm.scrollIntoViewIfNeeded();
-      expect(await reachable(confirm), 'confirm button of the opened card').toBe(true);
-      // The box and send stay reachable with the card open (the step scrolls as a whole on a short phone).
-      await page.getByRole('button', { name: '发送', exact: true }).scrollIntoViewIfNeeded();
-      expect(await reachable(page.getByRole('button', { name: '发送', exact: true })), 'send').toBe(true);
-      await region.getByRole('button', { name: '收起' }).click();
-      await ui(region.getByRole('button', { name: '展开核对' })).toBeVisible();
-      await page.getByRole('log', { name: '完整 AI 教练消息' }).scrollIntoViewIfNeeded();
-      expect((await logRoom(page)).visible).toBeGreaterThanOrEqual(180);
+      expect(await reachable(confirm), 'the checklist\'s confirm button').toBe(true);
+      await confirm.click();
+      const dialog = page.getByRole('dialog');
+      await ui(dialog.getByText(/越丰富、越准确，最后的评估结果就越好/)).toBeVisible();
+      await ui(dialog.getByRole('button', { name: '确认无误，进入下一步' })).toBeVisible();
+      await ui(page.getByRole('dialog')).toHaveCount(1);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 60000);

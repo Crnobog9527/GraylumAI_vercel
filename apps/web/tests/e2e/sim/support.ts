@@ -104,12 +104,31 @@ export const replies = (page: Page) => page.getByRole('button', { name: /保存�
 
 /** Starts a free conversation from the start page; returns its session id. */
 export async function startFreeChat(page: Page, text: string): Promise<string> {
+  let answer = turnPost(page);
   await page.goto('/app/positioning');
   await page.getByRole('textbox', { name: '新任务内容' }).click();
   await page.keyboard.insertText(text);
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.waitForURL(/\/app\/runtime\?session=[0-9a-f-]{36}/, { timeout: 120_000 });
+  // The first send can be refused before anything is stored: the rate limiter fails closed when its check outlasts its one-second
+  // deadline, which a busy CI dev server can cause (journeys-b on 2026-12-07: "发送太频繁", the app code took 983ms while the event
+  // loop stalled up to 2.6s). The page keeps the words in the box and asks to try again; a user would press send again, so the
+  // journey does too, at most twice. Anything else, a second refusal included, is left for the test to see.
+  for (let retry = 0; retry < 2; retry += 1) {
+    const response = await answer;
+    if (!response || response.status() !== 429 || !(await response.text()).includes('TURN_RATE_LIMITED')) break;
+    await expect(page.getByText('发送太频繁，这条消息没有发送。请稍后再试。')).toBeVisible();
+    await page.waitForTimeout(2_000);
+    answer = turnPost(page);
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+  }
   return new URL(page.url()).searchParams.get('session')!;
+}
+
+/** The answer to the page's next POST /api/turn (its headers; a reply streams on after them), or null if none comes. */
+function turnPost(page: Page) {
+  return page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/turn',
+    { timeout: 180_000 }).catch(() => null);
 }
 
 /** Runs the recovery job once, as the every-minute scheduler does (it settles turns whose cost was unknown). */

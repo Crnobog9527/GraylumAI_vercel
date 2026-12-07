@@ -27,6 +27,15 @@ const admittedRoutes: Readonly<Record<string,string>> = {
   'openai/gpt-6.1-sol':'openai',
   'anthropic/claude-opus-5.5':'anthropic',
 };
+/*
+ * POSITIONING-FIX (Owner 2026-12-07: "不用再去测试 opus5.5 模型了。我们现在本质上只是切换了一个模型来正常利用现在的功能，
+ * 所以现有的机制能防的都防得住。"): a model listed here may carry, unchanged, the full-matrix evidence of the listed model of the
+ * same family, tokenizer and route instead of its own paid sampling. Only these pairs; the source must sit in the same settings
+ * with the same evidence (borrowedEvidenceSources). Prices stay the model's own (catalog snapshot and window quote).
+ */
+const evidenceFamilies: Readonly<Record<string,{model:string;endpointTag:string}>> = {
+  'anthropic/claude-opus-5.5': { model: 'anthropic/claude-sonnet-5.5', endpointTag: 'anthropic' },
+};
 /** The model/route pairs whose request shape and output semantics were approved (staging and production alike). */
 export const isAdmittedRoute = (model: string, endpointTag: string) => admittedRoutes[model] === endpointTag;
 // fusion_review / fusion_summary: FUSION-REVIEW per-model calls, claimed only as a billing group (0234).
@@ -89,8 +98,10 @@ const profileFields = {
     testedOutputLimit: z.number().int().positive().max(PURPOSE_OUTPUT_CAP),
     evidenceReference: reference, manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
     outputStressSamples: z.number().int().min(0), includesReasoning: z.literal(true),
-    outputSemanticsEvidence: z.literal('same-route-none').optional(),
+    // same-model-direct: only in a borrowed-evidence profile, another effort of this model whose own truncation receipts are listed.
+    outputSemanticsEvidence: z.enum(['same-route-none', 'same-model-direct']).optional(),
   }).strict()).min(1).max(16),
+  evidenceSource: z.object({ model: reference, endpointTag: reference, basis: z.literal('same-family-tokenizer') }).strict().optional(),
   outputLimit: z.number().int().min(1).max(PURPOSE_OUTPUT_CAP),
   evidence: z.union([z.object({
     reference, manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -114,6 +125,10 @@ const outputEvidence = (p: ProfileCore) => p.outputLimit <= p.evidence.outputLim
     && v.testedOutputLimit === p.evidence.testedOutputLimit);
 const sameRouteEvidence = (p: ProfileCore) => p.reasoningVariants.every(v => {
   if (!v.outputSemanticsEvidence) return v.outputStressSamples >= 2;
+  if (v.outputSemanticsEvidence === 'same-model-direct') return !!p.evidenceSource && v.outputStressSamples === 0
+    && p.reasoningVariants.some(source => !source.outputSemanticsEvidence && source.outputStressSamples >= 2
+      && source.testedOutputLimit === v.testedOutputLimit && source.outputLimit >= v.outputLimit
+      && source.evidenceReference === v.evidenceReference && source.manifestHash === v.manifestHash);
   return p.model === 'anthropic/claude-sonnet-5.5' && p.endpointTag === 'anthropic'
     && isDeepStrictEqual(v.reasoning, {effort:'low'}) && v.outputStressSamples === 0 && v.testedOutputLimit === 2048
     && p.reasoningVariants.some(source => !source.outputSemanticsEvidence
@@ -121,25 +136,39 @@ const sameRouteEvidence = (p: ProfileCore) => p.reasoningVariants.every(v => {
       && source.testedOutputLimit === 2048 && source.outputLimit >= v.outputLimit
       && source.evidenceReference === v.evidenceReference && source.manifestHash === v.manifestHash);
 });
+/** A borrowed-evidence profile: an approved family pair on the same route, borrowing a full #665 matrix (never fusion shape evidence). */
+const borrowedEvidence = (p: ProfileCore) => {
+  if (!p.evidenceSource) return true;
+  const family = evidenceFamilies[p.model];
+  return !!family && family.model === p.evidenceSource.model && family.endpointTag === p.evidenceSource.endpointTag
+    && p.endpointTag === family.endpointTag && !('scope' in p.evidence);
+};
+/** Settings level: the source profile is present, evidenced itself, and its evidence is exactly the borrowed evidence. */
+const borrowedEvidenceSources = (profiles: readonly ProfileCore[]) => profiles.every(p => !p.evidenceSource
+  || profiles.filter(source => source.model === p.evidenceSource!.model && source.endpointTag === p.evidenceSource!.endpointTag
+    && !source.evidenceSource && isDeepStrictEqual(source.evidence, p.evidence)).length === 1);
 export const paygHostProfile = z.object({ ...profileFields, expiresAt: z.string().datetime() }).strict()
+  .refine(borrowedEvidence, { message: 'PAYG_BORROWED_EVIDENCE_NOT_ALLOWED' })
   .refine(fusionScope, { message: 'PAYG_FUSION_EVIDENCE_SCOPE' })
   .refine(outputEvidence, { message: 'PAYG_OUTPUT_EVIDENCE_REQUIRED' })
   .refine(sameRouteEvidence, { message: 'PAYG_SAME_ROUTE_NONE_EVIDENCE_REQUIRED' });
 /** RUNTIME-PROD: the same evidence rules without a calendar expiry (Owner 2026-10-07: production admission has no
  * fixed end date; it is resampled only when the model, route or live metering changes). */
 export const paygProductionProfile = z.object(profileFields).strict()
+  .refine(borrowedEvidence, { message: 'PAYG_BORROWED_EVIDENCE_NOT_ALLOWED' })
   .refine(fusionScope, { message: 'PAYG_FUSION_EVIDENCE_SCOPE' })
   .refine(outputEvidence, { message: 'PAYG_OUTPUT_EVIDENCE_REQUIRED' })
   .refine(sameRouteEvidence, { message: 'PAYG_SAME_ROUTE_NONE_EVIDENCE_REQUIRED' });
 export const paygHostSettings = z.object({
   version: z.literal(1), enabled: z.boolean(), windowId: z.string().uuid(),
-  profiles: z.array(paygHostProfile).max(16),
+  profiles: z.array(paygHostProfile).max(16).refine(borrowedEvidenceSources, { message: 'PAYG_BORROWED_EVIDENCE_SOURCE' }),
 }).strict();
 /** RUNTIME-PROD production profiles (productionPolicy.ts): no window binding, a version every new run freezes. */
 export const PAYG_PRODUCTION_SETTING = 'runtime_payg_production';
 export const paygProductionSettings = z.object({
   version: z.literal(1), enabled: z.boolean(), policyVersion: reference,
-  profiles: z.array(paygProductionProfile).min(1).max(16),
+  profiles: z.array(paygProductionProfile).min(1).max(16)
+    .refine(borrowedEvidenceSources, { message: 'PAYG_BORROWED_EVIDENCE_SOURCE' }),
   /** CORE-PATH-V2 3.3.2 item 10: in-flight calls per OpenRouter model id. Each value is checked where it is read (quote.ts
    * modelConcurrency), so one bad value falls back to the default for that model and never disables the whole setting. */
   modelConcurrency: z.record(z.string(), z.unknown()).optional(),

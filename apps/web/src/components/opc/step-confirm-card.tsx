@@ -90,6 +90,11 @@ export type StepConfirmCardProps = {
    * server either way.
    */
   movingOn?: boolean;
+  /**
+   * POSITIONING-FIX (Owner 2026-12-07): with this, a step whose information is complete no longer lists it above the message box
+   * (a narrow copy of the right checklist); the card only points to the checklist, where each item is read and the step confirmed.
+   */
+  onShowChecklist?: () => void;
 };
 
 /**
@@ -119,7 +124,7 @@ function useShownSince(content: string) {
 
 /** The one confirmation card of a step, pinned above the message box until the step is confirmed. */
 export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, disabled, stays, canConfirm, onConfirm, onEdit, onReview,
-  startOpen = false, movingOn = false }: StepConfirmCardProps) {
+  startOpen = false, movingOn = false, onShowChecklist }: StepConfirmCardProps) {
   const model = confirmCardModel(info, edits, readStepSignal(signal));
   const [open, setOpen] = useState<{ stepId: string; open: boolean }>({ stepId, open: startOpen });
   // Another step starts folded again.
@@ -141,6 +146,17 @@ export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, 
       </div>
     </section>
   );
+  if (!resuming && onShowChecklist) {
+    const guide = `“${title}”的信息齐了，请到右侧定位清单逐项核对，再点“确认这一步”` +
+      (model.look.length ? `（${model.look.length} 项请特别看一眼）` : "");
+    // One line, like the folded card: the message list keeps its room.
+    return (
+      <section className={`${styles.confirmCard} ${styles.confirmFolded}`} aria-label="本步确认" data-folded="" data-checklist-guide="">
+        <p title={guide}>{guide}</p>
+        <div><Button disabled={disabled} onClick={onShowChecklist}>去定位清单核对</Button></div>
+      </section>
+    );
+  }
   if (!resuming && !opened) return (
     <section className={`${styles.confirmCard} ${styles.confirmFolded}`} aria-label="本步确认" data-folded="">
       <p title={`“${title}”的信息齐了，共 ${model.rows.length} 项`}>“{title}”的信息齐了，共 {model.rows.length} 项{model.look.length
