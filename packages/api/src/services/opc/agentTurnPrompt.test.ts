@@ -93,6 +93,8 @@ describe('Owner 2026-11-27 option C: neutral cards come only from the host\'s fi
   });
   it('the mentor never asks again what the user already answered', () => {
     expect(AGENT_TURN_STABLE_PREFIX).toContain('Never re-ask an answered question');
+    // Owner 2026-12-07: the checklist is written after the reply, so this turn's words count as answered too.
+    expect(AGENT_TURN_STABLE_PREFIX).toContain('nor what the user has stated (the checklist updates after your reply)');
   });
 });
 
