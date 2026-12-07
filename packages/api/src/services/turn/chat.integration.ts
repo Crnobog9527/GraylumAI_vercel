@@ -242,52 +242,26 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken after text was shown keeps th
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - settled.charged_credits);
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown, every time, saves nothing, keeps the freeze for recovery and is then charged nothing', async () => {
+it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown saves nothing, keeps the freeze for recovery and is then charged nothing', async () => {
   const f = await setup();
-  // The role frame carries no text: the user was shown nothing. Each attempt breaks the same way, so the automatic retries
-  // (POSITIONING-FIX 2026-12-07) run out: three attempts, each kept unknown with its provider id for recovery.
-  let posts = 0;
-  const transport: typeof fetch = async (...args) => { const id = 'gen-empty-' + ++posts;
-    return brokenAfter(id, [frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args); };
+  // The role frame carries no text: the user was shown nothing.
+  const transport = brokenAfter('gen-empty', [frame('gen-empty', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })]);
   const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
   expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'error']);
   expect(out.events.at(-1)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
-  expect(posts).toBe(3);
   const calls = await modelCalls(f.actor);
-  expect(calls).toEqual([1, 2, 3].map((n, i) => ({ seq: calls[i]!.seq, status: 'unknown', cost_pending: true, provider_id: 'gen-empty-' + n })));
+  expect(calls).toEqual([{ seq: calls[0]!.seq, status: 'unknown', cost_pending: true, provider_id: 'gen-empty' }]);
   const t = (await db.query('select id,close_kind,settlement,charged_credits,reserved_credits,delivered from turns where actor_id=$1', [f.actor])).rows[0];
   expect(t).toMatchObject({ close_kind: 'interrupted', settlement: 'pending', charged_credits: null, delivered: false });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.reserved_credits);
   expect((await db.query('select count(*)::int n from session_messages where session_id=$1', [f.session])).rows[0].n).toBe(0);
   // Owner 2026-11-11: nothing was shown or saved, so the receipt recovery finds is Graylum's; the whole freeze returns.
   const admin = countingAdmin().admin, turnId = Number(t.id);
-  for (const [i, call] of calls.entries()) {
-    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.000003',
-      p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
-  }
+  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.000003',
+    p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-empty', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
   expect((await admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' })).data)
     .toMatchObject({ closeKind: 'interrupted', chargedCredits: 0, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000);
-});
-
-// POSITIONING-FIX 2026-12-07 (Owner: 连接不稳定时应该自动续上，不用用户按重试). A connection that dropped before any text was shown is
-// sent again within the same turn: the user gets the answer in one go; the dropped attempt keeps its row for recovery.
-it('RUNTIME: POSITIONING-FIX: a response broken before any text was shown is sent again and the answer is delivered in the same turn', async () => {
-  const f = await setup();
-  let posts = 0;
-  const transport: typeof fetch = async (...args) => {
-    if (++posts === 1) return brokenAfter('gen-drop', [frame('gen-drop', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args);
-    return sse('gen-again', ['Hello ', 'again']);
-  };
-  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
-  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result' });
-  expect(posts).toBe(2);
-  expect((await db.query('select role,content from session_messages where session_id=$1 order by seq', [f.session])).rows)
-    .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'Hello again' }]);
-  const calls = await modelCalls(f.actor);
-  expect(calls.map(c => [c.status, c.provider_id])).toEqual([['unknown', 'gen-drop'], ['ok', 'gen-again']]);
-  const t = (await db.query('select close_kind,delivered from turns where actor_id=$1', [f.actor])).rows[0];
-  expect(t).toMatchObject({ close_kind: 'completed', delivered: true });
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-4a: the client gets text before the provider response ends', async () => {

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createHash } from 'node:crypto';
 import type { CallIdentity, TransportObservation } from './provider/fixtureAdapter';
-import { consumeOpenRouterNotStarted, openRouterRetryAfterMs } from './provider/openRouterAdapter';
+import { consumeOpenRouterNotStarted } from './provider/openRouterAdapter';
 import { openRouterEvidence } from './provider/openRouterEvidence';
 import { openRouterRejection } from './provider/openRouterRejection';
 import { nominalCost, type NominalPricing } from '../../shared/nominalPricing';
@@ -17,12 +17,8 @@ import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
  * turn_call_identity as soon as the provider names the generation (recovery looks the cost up by it); turn_call_record with
  * the final receipt and the full response. Only attempts that certainly cost nothing are retried, as a new row (new seq):
  * not_sent (the request never left), at most two attempts per logical call. Anything else whose outcome is not a final receipt
- * stays dispatched/identified: never presumed free; turn_close marks it unknown and recovery settles it.
- * POSITIONING-FIX 2026-12-07 (Owner: "连接不稳定时应该自动续上，不用用户按重试"): a transient failure before the user was shown
- * anything is sent again within the same turn, as a new row, up to MAX_ATTEMPTS in all (transientFailure below says which).
- * The broken attempt keeps its row (unknown, recovery settles it); begin re-checks the freeze, the call limit and the
- * stop-loss for every attempt, so a retry can never spend past what the turn froze. A definite rejection (402, any other 4xx)
- * and any failure after output reached the user are never sent again. The SDK itself never retries (runner.ts maxRetries 0).
+ * stays dispatched/identified: never retried, never presumed free; turn_close marks it unknown and recovery settles it.
+ * The SDK itself never retries (runner.ts maxRetries 0).
  */
 export class TurnStop extends Error {
   constructor(readonly code: 'TURN_PAUSED_FOR_CREDITS' | 'TURN_TOMBSTONED' | 'TURN_CALL_UNKNOWN' | 'TURN_PROVIDER_402'
@@ -54,42 +50,9 @@ export type CallDeps = {
   /** The next free call sequence of this turn (one per attempt). */
   nextSeq: () => number;
   sleep?: (ms: number) => Promise<void>; now?: () => number;
-  /** false: a transient failure is not sent again (Fusion columns: each column already settles and shows its own failure). */
-  retryTransient?: boolean;
 };
-const MAX_ATTEMPTS = 3, RETRY_DELAY_MS = 500, RETRY_AFTER_CAP_MS = 5_000, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
+const MAX_ATTEMPTS = 2, RETRY_DELAY_MS = 500, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-/** HTTP statuses OpenRouter answers before any generation when it or the upstream is momentarily unable: worth one more try. */
-const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
-/** A stream frame that carries model output (text, reasoning, a tool call): once one arrived, the attempt is never sent again. */
-export function frameCarriesOutput(data: string): boolean {
-  try {
-    const value = JSON.parse(data) as { choices?: Array<{ delta?: Record<string, unknown> }> };
-    const delta = value?.choices?.[0]?.delta;
-    if (!delta || typeof delta !== 'object') return false;
-    return Object.entries(delta).some(([key, part]) => key !== 'role' && part !== null && part !== ''
-      && !(Array.isArray(part) && part.length === 0));
-  } catch { return false; }
-}
-const streaming = (body: string) => { try { return (JSON.parse(body) as { stream?: unknown }).stream === true; } catch { return false; } };
-/**
- * Whether a failed attempt may be sent again: only when nothing was shown and nothing was generated that the user would pay for twice.
- * - a complete answer with a transient status (408, 429, 5xx): OpenRouter refused before generating;
- * - a stream that answered 2xx and then broke or ended without one output frame (an upstream that dropped at the start);
- * - a streaming request whose connection failed before any response (no headers: OpenRouter streams headers at once, so the
- *   request never started a generation). A timeout is not retried: the turn's time budget is what ran out.
- * A non-streaming 2xx that broke mid-body is never retried: its generation may have run in full.
- */
-function transientFailure(failure: { observation: TransportObservation } | { error: unknown; stream: boolean }, output: boolean): boolean {
-  if (output) return false;
-  if ('error' in failure) {
-    const name = failure.error instanceof Error ? failure.error.name : '';
-    return failure.stream && name !== 'TimeoutError' && name !== 'AbortError';
-  }
-  const { httpStatus, stream } = failure.observation;
-  if (TRANSIENT_STATUSES.has(httpStatus)) return true;
-  return stream === true && httpStatus >= 200 && httpStatus < 300;
-}
 // numeric(20,12): a nominal cost with more digits is rounded up, never down.
 export function ceil12(value: string): string {
   const [whole, fraction = ''] = value.split('.');
@@ -103,7 +66,6 @@ export function ceil12(value: string): string {
 export async function modelCall(deps: CallDeps, call: ModelCall, body: string, onChunk?: (chunk: string) => void): Promise<string> {
   const requestHash = sha256(body);
   const input = { input: body, maxOutputTokens: call.identity.outputLimit, automaticRetry: false, hiddenTools: false };
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   for (let attempt = 1; ; attempt++) {
     const seq = deps.nextSeq();
     const begun = await deps.db.begin({ actorId: deps.actorId, turnId: deps.turnId, seq, callKind: 'model', modelId: call.modelId,
@@ -136,12 +98,10 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     const onIdentity = (providerId: string) => { if (seenId) return; seenId = providerId; writing = writeIdentity(); };
     /** Before the call ends: the first write has finished, and one more bounded round if it did not save. */
     const identity = async () => { await writing; if (seenId && !saved) await writeIdentity(); };
-    let observation: TransportObservation, output = false;
-    const observe = (chunk: string) => { if (!output && frameCarriesOutput(chunk)) output = true; onChunk?.(chunk); };
-    const retryable = attempt < MAX_ATTEMPTS, retryTransient = retryable && deps.retryTransient !== false;
+    let observation: TransportObservation;
     try {
       let send: () => Promise<TransportObservation>;
-      try { send = await deps.adapter.prepareDispatch(input, call.identity, observe, onIdentity); }
+      try { send = await deps.adapter.prepareDispatch(input, call.identity, onChunk, onIdentity); }
       catch {
         // Refused locally before any byte left (shape whitelist, quote): certainly free, not worth a retry (the request is wrong).
         await notSent();
@@ -152,14 +112,12 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         // Proven unstarted (the time budget refused it before the transport): certainly free, retried once.
         if (consumeOpenRouterNotStarted(error, requestHash, send)) {
           await notSent();
-          if (retryable) { await sleep(RETRY_DELAY_MS); continue; }
+          if (attempt < MAX_ATTEMPTS) { await (deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms))))(RETRY_DELAY_MS); continue; }
           throw new TurnStop('TURN_CALL_UNKNOWN');
         }
-        // Started and broke (disconnect, timeout): the outcome is unknown. Kept for recovery; sent again only when transient.
+        // Started and broke (disconnect, timeout): the outcome is unknown. Keep it for recovery; never send it again.
         await identity();
-        const again = retryTransient && transientFailure({ error, stream: streaming(body) }, output);
-        logUnknown(deps, call, seq, { stage: 'send', code: errorCode(error), providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
-        if (again) { await sleep(RETRY_DELAY_MS * attempt); continue; }
+        logUnknown(deps, call, seq, { stage: 'send', code: errorCode(error), providerIdSeen: Boolean(seenId) });
         throw new TurnStop('TURN_CALL_UNKNOWN');
       }
     } finally { await release(); }
@@ -190,17 +148,9 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       if (!seenId && evidence.providerId) onIdentity(evidence.providerId);
       await identity();
       if (completion) return JSON.stringify(completion);
-      const again = retryTransient && transientFailure({ observation }, output);
       logUnknown(deps, call, seq, { stage: 'observation', httpStatus: observation.httpStatus, complete: observation.complete,
         transportIssue: observation.transportIssue, observedBytes: observation.observedByteLength ?? observation.rawBody.length,
-        providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
-      if (again) {
-        // A Retry-After (429/503) is honoured up to a few seconds; a longer wait is not worth holding the user's turn for.
-        const asked = openRouterRetryAfterMs(observation);
-        if (asked !== undefined && asked > RETRY_AFTER_CAP_MS) throw new TurnStop('TURN_CALL_UNKNOWN');
-        await sleep(Math.max(asked ?? 0, RETRY_DELAY_MS * attempt));
-        continue;
-      }
+        providerIdSeen: Boolean(seenId) });
       throw new TurnStop('TURN_CALL_UNKNOWN');
     }
     const nominal = ceil12(nominalUsd);
