@@ -21,6 +21,8 @@ import { PublishEntry } from '../publish-monitor/publish/publish-entry';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
+import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
+import { isNewUser } from '@/lib/confirmed-positioning';
 
 const INTRO:Record<LibraryTab,string>={documents:'上传和管理你自己写的文章和参考资料。',
  voice:'让 AI 教练学会你的说话习惯，写出来的稿子像你本人。',
@@ -99,7 +101,10 @@ export default function LibraryPage(){
  const libraryReady=library.isSuccess&&!library.error;
  const count=(value:number)=>libraryReady?value:'—';
  const businesses=(library.data?.businesses??[]) as Business[];
- const accounts=businesses.flatMap(business=>business.accounts);
+ // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
+ const accounts=businesses.flatMap(business=>business.accounts).filter(accountHasContent);
+ // "返回当前工作" never leads to a positioning the user no longer has; with no work to return to it offers to start one.
+ const drafts=trpc.opc.list.useQuery(),back=liveWorkReturn(returnHref,drafts)??'/app/positioning',startNew=back==='/app/positioning'&&isNewUser(drafts);
  const selectedAccount=accounts.find(account=>account.projectId===selectedProject);
  const scopeAccounts=selectedAccount?[selectedAccount]:accounts;
  // Report version marks (已评审 / 衍生) of every card in one call (Owner 2026-10-20).
@@ -107,7 +112,8 @@ export default function LibraryPage(){
  const rows=accounts.filter(account=>!selectedProject||account.projectId===selectedProject).flatMap(account=>account.items.map(item=>({account,item,latest:item.content.filter(version=>version.kind===(item.contentType==='video'?'script':'brief')).sort((a,b)=>b.version-a.version)[0]}))).filter(row=>!search.trim()||[row.item.title,row.item.brief,row.account.platform,platformName(row.account.platform),row.account.displayName,row.account.account].some(value=>value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))).filter(row=>statusFilter==='all'||(statusFilter==='new'?!row.latest:statusFilter==='draft'?row.latest?.status==='draft':statusFilter==='published'?row.item.publication?.status==='published':row.latest?.status==='final')).sort((a,b)=>sortOrder==='created'?(b.item.createdAt??'').localeCompare(a.item.createdAt??''):sortOrder==='scheduled'?(a.item.publication?.plannedDate??'9999').localeCompare(b.item.publication?.plannedDate??'9999'):(b.item.lastActivityAt??b.item.createdAt??'').localeCompare(a.item.lastActivityAt??a.item.createdAt??''));
  const pages=Math.max(1,Math.ceil(rows.length/15));const currentPage=Math.min(page,pages);const pagedRows=rows.slice((currentPage-1)*15,currentPage*15);
  return <WorkspaceFrame area="library"><main className={styles.page}>
-  <header className={styles.header}><h1>资料库</h1><Link aria-label="返回当前工作" href={returnHref}>返回当前工作 →</Link></header>
+  <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
+   :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>
   <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
    <button type="button" role="tab" aria-selected={tab==='topics'} onClick={()=>chooseTab('topics')}>选题与稿件</button>
    <button type="button" role="tab" aria-selected={tab==='documents'} onClick={()=>chooseTab('documents')}>我的文档</button>

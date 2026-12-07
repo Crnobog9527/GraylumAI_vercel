@@ -72,9 +72,15 @@ it(`lists the mentor reply's steps as they come, then folds them into one line w
     await page.addScriptTag({ content: code });
     const next = page.getByRole('button', { name: '下一个事件' });
     const list = page.getByRole('status', { name: '这条回复的步骤' });
-    await ui(list.getByText('正在思考…')).toBeVisible();
+    // POSITIONING-FIX (Owner 2026-12-07, two "正在思考" at once): one spinner, in the coach's bubble; the step list has no thinking line.
+    const thinking = page.getByText('正在思考…');
+    await ui(thinking).toHaveCount(1);
+    await ui(page.locator('[data-coach-thinking]')).toBeVisible();
+    await ui(page.locator('[data-coach-thinking] svg')).toHaveCount(1);
     await next.click();
     await ui(list.getByText('正在读取方法…')).toBeVisible();
+    await ui(thinking).toHaveCount(1);
+    await ui(list.getByText('正在思考…')).toHaveCount(0);
     await shot(page, `positioning-${label}-1-reading`);
     await next.click();
     await ui(list.getByText('已读取方法')).toBeVisible();
@@ -85,6 +91,8 @@ it(`lists the mentor reply's steps as they come, then folds them into one line w
     await shot(page, `positioning-${label}-2-searched`);
     await next.click();
     await ui(page.getByText('先说说你的情况。', { exact: true })).toBeVisible();
+    // The first text takes the bubble's place: nothing says it is still thinking.
+    await ui(thinking).toHaveCount(0);
     const fold = page.getByRole('button', { name: '已完成 2 个步骤' });
     await ui(fold).toBeVisible();
     await ui(page.getByText('已搜索，找到 6 条结果')).toHaveCount(0);

@@ -16,6 +16,7 @@ import { AccountAvatar } from '@/components/profile/AccountAvatar';
 import { HomeMethod } from './home-method';
 import { startEntryHref, type StartMode } from './positioning/start-entry';
 import { confirmedDraftId, isNewUser } from '@/lib/confirmed-positioning';
+import { deletedDraftIds } from '@/lib/live-positioning';
 
 /** What the product goes on to do after positioning. Named, not linked: these are not entries (home.module.css). */
 const CAPABILITIES=[['AI 对话','持续讨论，获得建议',MessageCircle],['内容创作','选题、起草、修改与定稿',PenLine],
@@ -40,7 +41,9 @@ export default function HomePage(){
  // 待归类 · 已确认). Such a user must not be led to start another, so the drafts are asked too, by the rule the positioning
  // page, the publish schedule and the start page share. Until both reads answer, nothing is claimed either way.
  const drafts=trpc.opc.list.useQuery(undefined,{retry:false});
- const libraryOk=library.isSuccess&&!library.error,onAccount=accounts.some(account=>account.strategyDraftId);
+ // An account whose positioning was deleted (its conversation deleted, read-only) has none left (live-positioning.ts).
+ const deleted=deletedDraftIds(drafts);
+ const libraryOk=library.isSuccess&&!library.error,onAccount=accounts.some(account=>account.strategyDraftId&&!deleted.has(account.strategyDraftId));
  const confirmedId=onAccount?null:confirmedDraftId(drafts);
  const hasStrategy=onAccount||Boolean(confirmedId);
  const libraryReady=libraryOk&&(hasStrategy||isNewUser(drafts));

@@ -12,6 +12,13 @@ describe('whether the user has a confirmed positioning', () => {
     expect(draftConfirmed({ state: 'draft' })).toBe(false);
   });
 
+  it('does not count a positioning whose conversation was deleted (read-only): POSITIONING-FIX, Owner 2026-12-07', () => {
+    expect(draftConfirmed({ state: 'published', currentVersion: 4, conversationDeleted: true })).toBe(false);
+    const deleted = read([{ draftId: 'a', state: 'published', currentVersion: 4, conversationDeleted: true }, { draftId: 'b', state: 'draft' }]);
+    expect(confirmedDraftId(deleted)).toBeNull();
+    expect(isNewUser(deleted)).toBe(true);
+  });
+
   it('names the first confirmed draft, and none when the list has none', () => {
     expect(confirmedDraftId(read([{ draftId: 'a', state: 'draft' }, { draftId: 'b', state: 'published' }, { draftId: 'c', state: 'published' }]))).toBe('b');
     expect(confirmedDraftId(read([{ draftId: 'a', state: 'draft' }]))).toBeNull();
