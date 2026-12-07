@@ -3,7 +3,7 @@
 // pass means `not_confirmed`: no supplier request, no charge, nothing written to the benchmark table.
 // Storage (selection cards, confirmations, refresh grants) arrives with the RT-3 migration; this module
 // only depends on the narrow store interface below.
-import { canonicalAccount, profileLinksIn, type CanonicalAccount } from './accountLinks';
+import { canonicalAccount, profileLinksIn, youtubeHandle, youtubeHandlesIn, type CanonicalAccount } from './accountLinks';
 import type { ResearchToolArgs } from './schemas';
 import type { SocialPlatform } from '../vendors/types';
 
@@ -39,7 +39,9 @@ export async function authorizeBenchmarkFetch(
 ): Promise<FetchAuthorization> {
   const requested: CanonicalAccount[] = [];
   for (const item of args.accounts) {
-    const account = canonicalAccount(item.platform as SocialPlatform, item.account);
+    // A YouTube @handle is resolved to its channel id by the fetch itself, after this check.
+    const account = canonicalAccount(item.platform as SocialPlatform, item.account)
+      ?? (item.platform === 'youtube' ? youtubeHandle(item.account) : null);
     if (account === null) return { ok: false, reason: 'ACCOUNT_INVALID' };
     requested.push({ platform: item.platform, account });
   }
@@ -51,7 +53,7 @@ export async function authorizeBenchmarkFetch(
     allowed = await store.candidateConfirmation(scope, source.confirmationId);
   } else if (source.kind === 'user_message') {
     const body = source.messageId ? await store.userMessage(scope, source.messageId) : null;
-    allowed = body === null ? null : profileLinksIn(body);
+    allowed = body === null ? null : [...profileLinksIn(body), ...youtubeHandlesIn(body)];
   } else {
     const grant = await store.refreshGrant(scope, source.refreshId);
     if (!grant) return { ok: false, reason: 'NOT_CONFIRMED' };

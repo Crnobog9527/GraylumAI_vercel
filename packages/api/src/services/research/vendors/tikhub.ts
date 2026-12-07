@@ -11,9 +11,10 @@ import type {
 
 export const TIKHUB_BASE = 'https://api.tikhub.io/api/v1';
 export const MAX_POSTS = 30;
+export const YOUTUBE_HANDLE = /^@[\p{L}\p{M}\p{N}_.·-]{3,30}$/u;
 
 type AccountId = 'tiktok_handle' | 'x_handle' | 'instagram_handle' | 'numeric' | 'youtube_channel' | 'xhs_user' | 'youtube_video'
-  | 'douyin_sec_uid';
+  | 'douyin_sec_uid' | 'youtube_handle';
 interface TikhubRoute {
   method: 'GET' | 'POST';
   path: string;
@@ -105,6 +106,12 @@ export const TIKHUB_ROUTES: Partial<Record<`${SocialPlatform}:${SocialKind}`, Ti
     method: 'GET', path: '/youtube/web_v2/get_general_search_v2',
     params: ({ keyword, cursor }) => ({ keyword: keyword!, type: 'video', ...keywordCursorParams('youtube', cursor) }),
   },
+  // POSITIONING-FIX 2026-12-07 (TikHub OpenAPI, shape not yet checked with a real call): a profile link is usually
+  // youtube.com/@name, and the routes below need the UC channel id.
+  'youtube:channel_id': {
+    method: 'GET', path: '/youtube/web_v2/get_channel_id', account: 'youtube_handle',
+    params: ({ account }) => ({ channel_url: `https://www.youtube.com/${account}` }),
+  },
   // Tested in RESEARCH-0. Abbreviated subscriber labels ("1.2M") stay missing, so YouTube is not
   // benchmark-capable; the profile still serves ordinary account lookups.
   'youtube:account_profile': {
@@ -152,6 +159,7 @@ const ACCOUNT_PATTERNS: Record<AccountId, RegExp> = {
   // Xiaohongshu user ids are 24 lowercase hex characters (e.g. 61b46d790000000010008153).
   xhs_user: /^[0-9a-f]{24}$/,
   youtube_video: /^[A-Za-z0-9_-]{11}$/,
+  youtube_handle: YOUTUBE_HANDLE,
   // Douyin sec_user_id: base64url text that always starts with MS4wLjABAAAA.
   douyin_sec_uid: /^MS4wLjABAAAA[A-Za-z0-9_-]{20,120}$/,
 };

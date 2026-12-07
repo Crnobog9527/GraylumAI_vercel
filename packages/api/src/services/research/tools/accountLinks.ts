@@ -2,7 +2,7 @@
 // Profile links → (platform, canonical account) for benchmark authorization (plan §2.1 `user_message`).
 // The host parses links itself and only trusts whole profile links, never substrings of the message.
 import { withScheme } from '../../../shared/profileLinks';
-import { accountPatternFor } from '../vendors/tikhub';
+import { accountPatternFor, YOUTUBE_HANDLE as accountPatternForHandle } from '../vendors/tikhub';
 import type { SocialPlatform } from '../vendors/types';
 
 export interface CanonicalAccount {
@@ -111,6 +111,34 @@ export function linksIn(text: string): string[] {
     const cut = link.search(NOT_IN_LINK);
     return (cut === -1 ? link : link.slice(0, cut)).replace(TRAILING, '');
   });
+}
+
+/** A channel's own tabs: their link still names the channel. */
+const YOUTUBE_TABS = new Set(['videos', 'featured', 'shorts', 'streams', 'about']);
+
+/**
+ * "@name" of a YouTube handle written as "@name" or as a channel link youtube.com/@name (lower case: handles ignore it);
+ * null otherwise. Only the benchmark fetch accepts it: the host looks up its channel id before anything else.
+ */
+export function youtubeHandle(value: string): string | null {
+  let handle = value.trim();
+  const link = withScheme(handle);
+  if (/^https?:\/\//i.test(link)) {
+    try {
+      const url = new URL(link);
+      const parts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part));
+      if (!hostIs(url.hostname.toLowerCase(), 'youtube.com') || url.username || url.password || url.port) return null;
+      if (parts.length < 1 || parts.length > 2 || (parts.length === 2 && !YOUTUBE_TABS.has(parts[1]!))) return null;
+      handle = parts[0]!;
+    } catch { return null; }
+  }
+  return accountPatternForHandle.test(handle) ? handle.toLowerCase() : null;
+}
+
+/** The YouTube @handle channel links in a message, as accounts. */
+export function youtubeHandlesIn(message: string): CanonicalAccount[] {
+  const found = linksIn(withScheme(message)).flatMap(link => youtubeHandle(link) ?? []);
+  return [...new Set(found)].map(account => ({ platform: 'youtube' as const, account }));
 }
 
 /** Every distinct profile account the user linked in a message, with or without "https://", in order of appearance. */

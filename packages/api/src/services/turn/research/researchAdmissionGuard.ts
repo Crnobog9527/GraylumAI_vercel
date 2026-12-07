@@ -6,7 +6,7 @@ import {attachResearchTurn} from './researchAdmission';
 import type {ResearchAdmissionRejection} from './researchAdmissionDiagnostics';
 import {hostTurnContextSchema, type HostTurnContext} from '../agent/hostTurn';
 import {StagingAccessError} from '../settings/stagingErrors';
-import {profileLinksIn} from '../../research/tools/accountLinks';
+import {profileLinksIn, youtubeHandlesIn} from '../../research/tools/accountLinks';
 
 /** The published field contract (CONVERSATION_CAPTURE_WRITEBACK_V2_FIELDS), not a step number, title or user text. */
 export function requiresBenchmarkResearch(host: HostTurnContext | undefined): boolean {
@@ -32,7 +32,8 @@ type GuardInput = Omit<AttachInput, 'billing' | 'onRejected' | 'requiredTools'> 
  * step. It then needs the tools as much as a benchmark step does: refusing before any charge beats a paid reply that
  * says "no tool". Same parser as authorizeBenchmarkFetch, so only whole profile links count.
  */
-export const carriesAccountLink = (userText: string | undefined): boolean => Boolean(userText) && profileLinksIn(userText!).length > 0;
+export const carriesAccountLink = (userText: string | undefined): boolean => Boolean(userText)
+  && (profileLinksIn(userText!).length > 0 || youtubeHandlesIn(userText!).length > 0);
 
 /** Await the existing server-only log insert; a log outage still leaves the same sanitized event in platform logs. */
 async function recordRejection(input: GuardInput, rejection: ResearchAdmissionRejection, required: boolean) {
