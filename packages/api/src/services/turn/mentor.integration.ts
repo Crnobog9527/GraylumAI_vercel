@@ -1435,6 +1435,6 @@ it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with th
   const sent = JSON.stringify(after.bodies[0]!.messages);
   expect(sent).toContain(said);
   expect(sent).toContain(answered);
-  const settled = (await db.query("select state, settlement from turns where actor_id=$1 order by id desc limit 1", [f.actor])).rows[0];
-  expect(settled.state).toBe('completed');
+  const settled = (await db.query("select state, close_kind from turns where actor_id=$1 order by id desc limit 1", [f.actor])).rows[0];
+  expect(settled).toMatchObject({ state: 'closed', close_kind: 'completed' });
 });
