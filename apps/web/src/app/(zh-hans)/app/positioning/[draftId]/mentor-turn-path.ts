@@ -16,7 +16,8 @@ import { parseStepEnvelope, STREAM_INTERRUPTED, type MentorExecution, type Mento
  */
 export const turnExecutionId = (turnId: number) => `turn:${turnId}`;
 export const isTurnExecution = (id: string) => id.startsWith("turn:");
-export type TurnHistory = { executions: (MentorExecution & { replySeq?: number })[]; activeExecution: string | null };
+/** `requestIds`: the request this exchange answered, and the one a resumed turn continues (failed-turn.ts: a request saved elsewhere). */
+export type TurnHistory = { executions: (MentorExecution & { replySeq?: number; requestIds?: string[] })[]; activeExecution: string | null };
 
 /** The step and round a saved reply names; a reply saved before rounds were written has no round. */
 const placeOf = (body: string) => {
@@ -40,8 +41,11 @@ export function turnHistory(view: TurnView): TurnHistory & { turns: MentorTurn[]
   for (const reply of view.messages) {
     if (reply.role !== "assistant" || reply.turnId === null) continue;
     const executionId = turnExecutionId(reply.turnId), { stepId, ...round } = placeOf(reply.content);
-    const input = view.messages.find(message => message.role === "user" && message.turnId === reply.turnId)?.content ?? null;
+    const exchange = view.messages.filter(message => message.turnId === reply.turnId);
+    const input = exchange.find(message => message.role === "user")?.content ?? null;
+    const requestIds = [...new Set(exchange.flatMap(message => [message.requestId, message.rootRequestId]).filter((id): id is string => Boolean(id)))];
     executions.push({ executionId, input, body: reply.content, primaryBody: reply.content, summary: null, state: "completed", replySeq: reply.seq,
+      ...(requestIds.length ? { requestIds } : {}),
       ...(reply.steps?.length ? { steps: reply.steps } : {}) });
     if (stepId) turns.push({ executionId, stepId, ...round, questionId: null, kind: isOpeningInput(input ?? "") ? "opening" : "mentor" });
   }

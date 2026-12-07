@@ -16,6 +16,13 @@ describe("mentor on the turn path", () => {
     expect(history.executions.map(e => [e.executionId, e.state, e.input])).toEqual([["turn:4", "completed", "我做健身"], ["turn:5", "running", null]]);
     expect(history.activeExecution).toBe("turn:5");
   });
+  it("names the request each saved exchange answered and the one a resumed turn continued (review of #2095)", () => {
+    const own = "6f1c2b3a-1111-4222-8333-444455556666", root = "7a2d3c4b-2222-4333-8444-555566667777";
+    const history = turnHistory(view([{ seq: 1, role: "user", turnId: 9, content: "我做健身", requestId: own, rootRequestId: root },
+      { ...reply(2, 9), requestId: own }, reply(4, 10)]));
+    expect(history.executions[0]!.requestIds).toEqual([own, root]);
+    expect(Object.hasOwn(history.executions[1]!, "requestIds")).toBe(false);
+  });
   it("carries the steps a reply kept onto its execution, so a reload shows them; a reply without any carries none", () => {
     const steps = [{ id: "method", tool: "load_skill", state: "done", label: "选定位方向" }];
     const history = turnHistory(view([{ ...reply(2, 4), steps }, reply(4, 6)]));

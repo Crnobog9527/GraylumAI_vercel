@@ -380,7 +380,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         if (releaseRejectedAnswer(sessionStorage, key, request.requestId, cause, text => setMentorInput(old => old.trim() ? old : text), !!executionId)) {
           setPendingBubble(old => old?.requestId === request.requestId ? null : old); live.clear();
           await Promise.all([read.refetch(), history.refetch()]);
-        } else if (sentTurnState((await history.refetch()).data, executionId) !== "open") { // The server ended it: read back below.
+        } else if (sentTurnState((await history.refetch()).data, executionId, request.requestId) !== "open") { // The server ended it: read back below.
           failureCode = cause instanceof TurnRefused ? cause.code : null; return { state: "completed", executionId } as AgentTurnOutcome;
         }
         throw summaryRefusal(request, cause);
@@ -395,7 +395,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     if (!settleEnvelope(sessionStorage, key, request.requestId, executionId, result)) return;
     setPendingBubble(old=>old?.requestId===request.requestId?null:old);
     live.clear(); // A turn that ended without a reply puts the words back (Owner 2026-12-07): one notice, nothing left to retry.
-    const ended = endedTurnNotice(historyRead.data, executionId, failureCode, () => restoreInput(step.id, request.input));
+    const ended = endedTurnNotice(historyRead.data, { executionId, requestId: request.requestId }, failureCode, () => restoreInput(step.id, request.input));
     if (ended) throw new TurnEnded(ended);
   }
   function restoreInput(stepId: string, input: string) {

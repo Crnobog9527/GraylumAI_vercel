@@ -10,16 +10,19 @@ import { isTurnExecution } from "./mentor-turn-path";
  * box with one plain notice, and nothing is left for "重试" (the server already ended that turn).
  */
 
-type History = { executions: readonly { executionId: string }[]; activeExecution: string | null };
+type History = { executions: readonly { executionId: string; requestIds?: readonly string[] }[]; activeExecution: string | null };
 
 /**
  * What became of a sent turn, read back from the conversation: still `open` (running, or paused for credits), `saved` (its reply,
  * with the user's words, is in the conversation), or `lost` (closed without a reply). Only a turn-path turn whose id the server gave
  * is judged; a request never admitted, or an unread history, stays `open` and keeps its retained request.
+ * A turn paused for credits and continued elsewhere (another tab or device) saves its reply under the continuation's turn, which names
+ * this request as its root (review of #2095): that request is `saved`, never `lost`.
  */
-export function sentTurnState(history: History | undefined, executionId: string | undefined): "open" | "saved" | "lost" {
+export function sentTurnState(history: History | undefined, executionId: string | undefined, requestId?: string): "open" | "saved" | "lost" {
   if (!history || !executionId || !isTurnExecution(executionId) || history.activeExecution === executionId) return "open";
-  return history.executions.some(execution => execution.executionId === executionId) ? "saved" : "lost";
+  return history.executions.some(execution => execution.executionId === executionId
+    || Boolean(requestId && execution.requestIds?.includes(requestId))) ? "saved" : "lost";
 }
 
 /** The failure code of the conversation's last closed turn, when it is this turn (GET /api/turn `lastTurn`). */
@@ -54,9 +57,9 @@ type ReadBack = History & { lastTurn?: { turnId: number; failureCode: string | n
  * checklist-nudge.ts refusedTurn); the notice says so only then. Closed with its reply saved but a failure code (TURN_REPLY_CUT): that code's notice.
  * `failureCode` is the code the stream ended with, if any; otherwise the conversation's `lastTurn` says it.
  */
-export function endedTurnNotice(history: ReadBack | undefined, executionId: string | undefined, failureCode: string | null,
+export function endedTurnNotice(history: ReadBack | undefined, sent: { executionId?: string; requestId: string }, failureCode: string | null,
   restore: () => boolean): string | null {
-  const state = sentTurnState(history, executionId);
+  const { executionId } = sent, state = sentTurnState(history, executionId, sent.requestId);
   if (state === "open") return null;
   const code = failureCode ?? lastTurnFailure(history?.lastTurn, executionId!);
   if (state === "saved") return code ? turnCodeNotice(code).text : null;
