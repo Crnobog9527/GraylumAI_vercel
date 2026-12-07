@@ -14,6 +14,7 @@ import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
+import { accountHasContent } from '@/lib/live-positioning';
 import { useSidebarReviewMarks } from './use-sidebar-review-marks';
 import { useRailGoldTools } from './rail-gold-tools';
 import { useConversationRename } from '@/hooks/use-conversation-rename';
@@ -189,7 +190,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  async function signOut(){if(loggingOut)return;setLoggingOut(true);if(!await signOutToHome())setLoggingOut(false);}
  const businesses=(library.data?.businesses??[]) as Business[];
  const platforms=new Map<string,Account[]>();
- for(const business of businesses)for(const account of business.accounts){
+ // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
+ for(const business of businesses)for(const account of business.accounts.filter(accountHasContent)){
   const group=platforms.get(account.platform)??[];group.push(account);platforms.set(account.platform,group);
  }
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
