@@ -68,6 +68,15 @@ describe('Owner 2026-12-07: the benchmark card', () => {
     expect(patches(withBenchmarkAnswer(broken, { answered: answered(1), words: card.options[1]!, stepId: 'step-1' })).map(p => p.value))
       .toEqual([card.options[1]]);
   });
+  it('compares whole links, not substrings, with what the organizer kept', () => {
+    const kept = (value: string) => ({ inputKind: 'answer', notes: [], patches: [{ stepId: 'step-1', fieldId: 'benchmarks', value,
+      status: 'provisional', nature: 'fact', basis: 'user_statement' }] });
+    const words = A + '\n' + A + '2';
+    expect(patches(withBenchmarkAnswer(kept(A + '2'), { answered: answered(), words, stepId: 'step-1' }))[0]!.value).toBe(words);
+    // The same accounts written another way still count.
+    const same = kept('两个账号：' + A.replace('@alpha', '@Alpha') + '/，' + A + '2?lang=zh。');
+    expect(withBenchmarkAnswer(same, { answered: answered(), words, stepId: 'step-1' })).toBe(same);
+  });
   it('drops tracking queries from profile links and says how many links did not fit', () => {
     const long = B + '?xsec_token=' + 'x'.repeat(200);
     const value = (words: string) => patches(withBenchmarkAnswer(empty, { answered: answered(), words, stepId: 'step-1' }))[0]!.value;

@@ -24,10 +24,16 @@ type Patch = { stepId?: unknown; fieldId?: unknown; value?: unknown };
 
 /** A recognised profile link without its tracking query (the account is in the path); any other link as typed. */
 const short = (link: string) => parseProfileLink(link) ? link.replace(/[?#].*$/, '') : link;
+/** One link's identity: the account of a profile link, else the link without sentence punctuation or a closing slash. */
+function linkKey(link: string): string {
+  const bare = link.replace(/[.:!?)\]"'>]+$/, '');
+  const found = parseProfileLink(bare);
+  return found ? found.platform + ':' + found.account : bare.replace(/\/+$/, '');
+}
 
 /** The user's words when they fit the field, else as many whole links as fit and how many are only in the conversation. */
 function linkValue(words: string, links: readonly string[]): string {
-  const compact = links.reduce((text, link) => text.replace(link, short(link)), words);
+  const compact = words.replace(TYPED_LINK, short);
   if (Array.from(compact).length <= CAPTURE_VALUE_LIMIT) return compact;
   const room = CAPTURE_VALUE_LIMIT - 30, kept: string[] = [];
   for (const link of links.map(short)) if ([...kept, link].join('\n').length <= room) kept.push(link);
@@ -44,7 +50,7 @@ export function withBenchmarkAnswer(output: unknown, input: { answered: Answered
   // Every link, also one the data tools cannot read (a channel handle, a share link): the user still gave it.
   const links: string[] = words.match(TYPED_LINK) ?? [];
   const none = answered.optionIndex !== undefined && answered.optionIndex !== QUESTION.input!.option;
-  const onlyLinks = links.length > 0 && !/\p{L}/u.test(links.reduce((text, link) => text.replace(link, ''), words));
+  const onlyLinks = links.length > 0 && !/\p{L}/u.test(words.replace(TYPED_LINK, ''));
   if (!none && !(links.length && (onlyLinks || PREFIXES.some(prefix => words.startsWith(prefix))))) return output;
   const given = (output && typeof output === 'object' ? output : {}) as { inputKind?: unknown; patches?: unknown; notes?: unknown;
     withdrawals?: unknown };
@@ -52,7 +58,8 @@ export function withBenchmarkAnswer(output: unknown, input: { answered: Answered
   const mine = (patch: Patch) => patch?.stepId === stepId && patch.fieldId === FIELD;
   // Only a patch turn_close would write counts: it refuses a malformed output as a whole and discards a malformed patch.
   const written = readCaptureOutput(JSON.stringify(output), { [stepId]: { schema: [{ id: FIELD }] } })?.patches.find(mine)?.value;
-  if (written !== undefined && links.every(link => written.includes(short(link)))) return output;
+  const kept = new Set((written?.match(TYPED_LINK) ?? []).map(linkKey));
+  if (written !== undefined && links.every(link => kept.has(linkKey(link)))) return output;
   const value = none ? words : linkValue(words, links);
   if (!value) return output;
   return { inputKind: INPUT_KINDS.includes(given.inputKind as string) ? given.inputKind : 'answer',
