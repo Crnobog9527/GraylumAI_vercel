@@ -1428,7 +1428,7 @@ it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with th
   await db.query(`update system_settings set value=jsonb_set(value,'{thresholds}',value->'thresholds' || $1::jsonb)
     where key='billing_payg_start_thresholds'`, [JSON.stringify([{ model: ORGANIZER, purpose: 'skill', typicalUsd: '0.04' }])]);
   clearCatalogCache();
-  const after = transport((_body, n) => prose('gen-b-' + n, 'Students on campus, then.'));
+  const after = transport((_body, n) => prose('gen-b-' + n, 'Students on campus, then.', ORGANIZER));
   const second = await turn(f, { text: 'Students on campus', transport: after.fn, organizeAfter: false });
   expect(second.events.at(-1)?.type, JSON.stringify(second.events)).toBe('result');
   expect(after.bodies.map(b => b.model)).toEqual([ORGANIZER]);

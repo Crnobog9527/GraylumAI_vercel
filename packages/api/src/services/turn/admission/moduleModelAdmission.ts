@@ -5,6 +5,8 @@ import { AGENT_TURN_REQUEST_FORMAT } from '../provider/providerRequest';
 import { admittedOutputLimit } from './admissionLimits';
 import { isAdmittedRoute, matchedProfile, paygProductionSettings } from './paygHostPolicy';
 import { admitReasoning } from './reasoningAdmission';
+import { readAdmissionConfiguration } from './admissionConfiguration';
+import { rowFor } from '../settings/settingsRows';
 
 /*
  * POSITIONING-FIX 2026-12-07: a module's model is what every mentor turn of that module is quoted with (mentorCatalog.ts, phase
@@ -19,10 +21,12 @@ export const MODULE_MODEL_NOT_ADMITTED = '这个模型还没有通过对话准�
 export type ModuleModelAdmission = { ok: true } | { ok: false; reason: 'model_inactive' | 'payg_disabled' | 'no_profile' | 'reasoning' };
 
 export async function moduleModelAdmission(admin: SupabaseClient, modelId: string): Promise<ModuleModelAdmission> {
-  const [row, setting] = await Promise.all([
+  // The settings through admission's own reader (the same rows and cache a turn reads), the model row read fresh.
+  const [row, rows] = await Promise.all([
     admin.from('ai_models').select('id,model_id,is_active,max_tokens,config').eq('id', modelId).maybeSingle(),
-    admin.from('system_settings').select('value').eq('key', RUNTIME_PAYG_SETTING).maybeSingle(),
+    readAdmissionConfiguration(admin),
   ]);
+  const setting = rowFor(rows, RUNTIME_PAYG_SETTING);
   if (row.error || setting.error) throw new Error('MODULE_MODEL_ADMISSION_UNAVAILABLE');
   if (!row.data || String(row.data.is_active) !== 'true') return { ok: false, reason: 'model_inactive' };
   const parsed = paygProductionSettings.safeParse(setting.data?.value);

@@ -1,7 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { moduleModelAdmission } from './moduleModelAdmission';
+
+// The settings come through admission's reader (one cached query); here the rows it returns.
+const configured = vi.hoisted(() => ({ value: undefined as unknown }));
+vi.mock('./admissionConfiguration', () => ({ readAdmissionConfiguration: async () =>
+  ({ data: [{ key: 'runtime_payg', value: configured.value, raw: '' }], error: null }) }));
 
 /*
  * POSITIONING-FIX 2026-12-07: staging's runtime_payg had Opus 5.5 profiled only for the jury (fusion_summary, fusion_compare), so a
@@ -40,10 +45,11 @@ const models: Record<string, Record<string, unknown>> = {
   OFF: { id: 'OFF', model_id: 'anthropic/claude-sonnet-5.5', is_active: 'false', max_tokens: 128000, config: {} },
 };
 function admin(setting: unknown) {
-  return { from: (table: string) => {
+  configured.value = setting;
+  return { from: () => {
     let id = '';
     const q = { select: () => q, eq: (_: string, value: string) => { id = value; return q; },
-      maybeSingle: async () => ({ data: table === 'ai_models' ? models[id] ?? null : { value: setting }, error: null }) };
+      maybeSingle: async () => ({ data: models[id] ?? null, error: null }) };
     return q;
   } } as unknown as SupabaseClient;
 }
