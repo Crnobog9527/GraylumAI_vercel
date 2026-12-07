@@ -22,8 +22,12 @@ export type StepEvent = { type: 'step'; id: string; tool: StepKind; state: StepS
   /** A search's first words (about 20 characters), or a page's host; never the whole question. */ detail?: string;
   /** How many results came back, when the result says. */ count?: number;
   /** Why a step was not used, when the page says it in its own words: the account has no brand connected yet; for an image, why it
-   *  was not made (or that it is still being made). */ reason?: 'no_brand' | ImageStepReason;
+   *  was not made (or that it is still being made); provider_retrying: the model call is being sent again after a busy or dropped
+   *  provider (call.ts), never saved with the reply. */ reason?: 'no_brand' | 'provider_retrying' | ImageStepReason;
   /** An image step: the Shotviva job, for the card to show it (never the signed image address, which expires). */ job?: string };
+/** POSITIONING-FIX: the page's "retrying" line while a model call waits to be sent again (display only, never saved). */
+export const retryStep = (emit: (event: StepEvent) => void) => (state: 'retrying' | 'recovered') =>
+  emit({ type: 'step', id: 'retry', tool: 'other', state: state === 'retrying' ? 'running' : 'done', reason: 'provider_retrying' });
 export type TurnEvent =
   // tools: what this turn can use and what was trimmed and why (2.7, V2-6); absent for a turn without tools.
   | { type: 'opened'; turnId: number; reservedCredits: number; replay: boolean; tools?: ToolAvailability;

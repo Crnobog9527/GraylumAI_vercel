@@ -38,9 +38,10 @@ BEGIN
       q := (t.policy->>'q')::numeric;
       -- The user's base is what it was at the close plus the late model receipts: a tool whose result was unknown at the close
       -- stays 0 to the user (2.5.2) however late its receipt comes; only its cost goes to the stop-loss above.
+      -- A replaced attempt's late receipt (0553) is the platform's: never in the user's base, never holding their settlement.
       SELECT ceil(q * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision'
-               AND NOT (call_kind = 'tool' AND settled_at > t.closed_at)), 0))::integer,
-             coalesce(bool_or(cost_pending), false), coalesce(bool_or(cost_pending AND call_kind = 'model'), false)
+               AND superseded_at IS NULL AND NOT (call_kind = 'tool' AND settled_at > t.closed_at)), 0))::integer,
+             coalesce(bool_or(cost_pending), false), coalesce(bool_or(cost_pending AND call_kind = 'model' AND superseded_at IS NULL), false)
         INTO credits, pending, user_pending
       FROM turn_calls WHERE turn_id = p_turn_id;
       credits := credits + coalesce((t.policy->>'carriedCredits')::int, 0);
@@ -152,13 +153,15 @@ BEGIN
   -- N = ceil(q x sum(n_i x m_i)) over the known receipts the user pays for (never the positioning check); n_total is the provider
   -- cost of every receipt, the positioning check and the platform-paid unusable results included, which the stop-loss counts; a
   -- tool receipt counts its whole known supplier cost (turn_call_spent_usd), the subcalls the user does not pay for included.
-  SELECT ceil(q * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision'), 0))::integer,
+  -- An attempt replaced by its automatic retry (turn_call_supersede, 0553) is the platform's: its cost is in n_total and the
+  -- stop-loss as any other, never in the user's base N, and its unknown cost does not hold the user's settlement.
+  SELECT ceil(q * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL), 0))::integer,
          coalesce(sum(turn_call_spent_usd(call_kind, nominal_usd, actual_usd)) FILTER (WHERE status = 'ok'), 0) + coalesce(sum(actual_usd) FILTER (WHERE status = 'unusable'), 0),
          coalesce(sum(upper_usd) FILTER (WHERE cost_pending), 0),
          coalesce(bool_or(cost_pending), false),
          -- Only an unknown model call holds the user's settlement: a third-party tool whose result is unknown is 0 to the user
          -- (Owner 10-13, plan 2.5.2) and the positioning check is never theirs; both keep only the provider cost pending.
-         coalesce(bool_or(cost_pending AND call_kind = 'model'), false)
+         coalesce(bool_or(cost_pending AND call_kind = 'model' AND superseded_at IS NULL), false)
     INTO credits, n_total, pending_upper, pending, user_pending
   FROM turn_calls WHERE turn_id = p_turn_id;
   -- Credits a resumed turn carried from the turn it continues (V2-8): settled here, once, under this turn's rule.

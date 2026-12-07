@@ -37,13 +37,14 @@ BEGIN
     RAISE EXCEPTION 'TURN_MODEL_METERING_BLOCKED' USING ERRCODE='P0001';
   END IF;
   -- Frozen limits (2.5.3): attempts that certainly cost nothing (not_sent, rejected, 402) do not count against them. M counts
-  -- the model calls the user pays for; the positioning check (decision) is its own limit outside M (Fable 10-28).
+  -- the model calls the user pays for; the positioning check (decision) is its own limit outside M (Fable 10-28). An attempt
+  -- replaced by its automatic retry (turn_call_supersede, 0553) is the platform's: the retry takes its place in M.
   SELECT count(*) FILTER (WHERE call_kind = 'model'),
          count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd > 0),
          count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd = 0),
          count(*) FILTER (WHERE call_kind = 'decision')
     INTO n_model, n_paid, n_free, n_decision
-  FROM turn_calls WHERE turn_id = p_turn_id AND status NOT IN ('not_sent','rejected','no_charge_402');
+  FROM turn_calls WHERE turn_id = p_turn_id AND status NOT IN ('not_sent','rejected','no_charge_402') AND superseded_at IS NULL;
   IF (p_call_kind = 'model' AND n_model >= (t.policy->'limits'->>'model')::int)
     OR (p_call_kind = 'decision' AND n_decision >= coalesce((t.policy->'limits'->>'decisions')::int, 0))
     OR (p_call_kind = 'tool' AND p_paid AND n_paid >= coalesce((t.policy->'limits'->>'toolRows')::int, (t.policy->'limits'->>'paidTools')::int))
@@ -67,7 +68,7 @@ BEGIN
     SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                              WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                              ELSE 0 END), 0) INTO used
-    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision';
+    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision' AND superseded_at IS NULL;
   END IF;
   -- A jury adoption is free to the user (10-20): nothing is frozen and nothing needs to be.
   need := CASE WHEN p_call_kind = 'decision' OR t.kind = 'jury_adopt' THEN 0
@@ -96,7 +97,8 @@ BEGIN
   END IF;
   -- The stop-loss the same way (2.5.1, Owner 11-01): every call's bound is reserved before it is sent. Last before the insert: the
   -- bucket row is held shortest, turn then bucket as turn_close. Own bucket first, then the day's sum, then the check of turn_open;
-  -- the refusal rolls this begin back (no call row, no freeze). The row of the turn's open day, as its close releases.
+  -- the refusal rolls this begin back (no call row, no freeze). The row of the turn's open day, as its close releases. A replaced
+  -- attempt (0553) still counts here: its cost, known or not, is the platform's and stays inside the stop-loss.
   IF t.policy ? 'holdUsd' AND p_upper_usd > 0 THEN
     SELECT coalesce(sum(CASE WHEN status = 'ok' THEN turn_call_spent_usd(call_kind, nominal_usd, actual_usd)
                              WHEN status = 'unusable' THEN coalesce(actual_usd, 0)

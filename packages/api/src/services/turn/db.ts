@@ -146,6 +146,13 @@ export function turnDatabase(clients: TurnClients) {
     identity: (a: { actorId: string; turnId: number; seq: number; providerId: string }) =>
       call(w, 'turn_call_identity', { p_actor_id: a.actorId, p_turn_id: a.turnId, p_seq: a.seq, p_provider_id: a.providerId },
         z.object({ status: z.string() })),
+    /**
+     * POSITIONING-FIX (0553): before a transient failure is sent again, the broken attempt is marked replaced by its retry. The
+     * database decides (a running turn's open model call, not Fusion, at most two per turn); only { superseded: true } allows the retry.
+     */
+    supersede: (a: { actorId: string; turnId: number; seq: number }) =>
+      call(w, 'turn_call_supersede', { p_actor_id: a.actorId, p_turn_id: a.turnId, p_seq: a.seq },
+        z.object({ superseded: z.boolean(), reason: z.string().optional(), replay: z.boolean().optional() })),
     record: (a: { actorId: string; turnId: number; seq: number; status: CallStatus; nominalUsd: string | null; actualUsd: string | null;
       usage: Record<string, unknown>; providerId: string | null; payloadHash: string; raw: string | null }) =>
       call(w, 'turn_call_record', { p_actor_id: a.actorId, p_turn_id: a.turnId, p_seq: a.seq, p_status: a.status,

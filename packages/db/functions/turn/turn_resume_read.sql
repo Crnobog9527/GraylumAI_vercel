@@ -25,7 +25,8 @@ BEGIN
   SELECT count(*) FILTER (WHERE call_kind = 'model'), count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd > 0),
          count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd = 0), count(*) FILTER (WHERE call_kind = 'decision')
     INTO n_model, n_paid, n_free, n_decision
-  FROM turn_calls WHERE turn_id = t.id AND status NOT IN ('not_sent','rejected','no_charge_402') AND (seq < broke OR call_kind = 'decision');
+  FROM turn_calls WHERE turn_id = t.id AND status NOT IN ('not_sent','rejected','no_charge_402') AND superseded_at IS NULL
+    AND (seq < broke OR call_kind = 'decision');
   RETURN jsonb_build_object('kind', t.kind,
     'limits', jsonb_build_object('model', (t.policy->'limits'->>'model')::int - n_model,
       'paidTools', coalesce((t.policy->'limits'->>'toolRows')::int, (t.policy->'limits'->>'paidTools')::int) - n_paid, 'freeTools', (t.policy->'limits'->>'freeTools')::int - n_free,
@@ -39,6 +40,7 @@ BEGIN
       SELECT coalesce(jsonb_agg(jsonb_build_object('seq', c.seq, 'callKind', c.call_kind, 'toolName', c.tool_name, 'status', c.status,
           'body', r.body) ORDER BY c.turn_id, c.seq), '[]'::jsonb)
       FROM chain x JOIN turn_calls c ON c.turn_id = x.id AND c.call_kind IN ('model', 'tool') AND c.status IN ('ok', 'unusable')
+        AND c.superseded_at IS NULL
         AND NOT (c.call_kind = 'tool' AND c.upper_usd = 0) AND c.seq < public.turn_resume_break(p_actor_id, c.turn_id)
       LEFT JOIN turn_call_raw r ON r.turn_id = c.turn_id AND r.seq = c.seq));
 END $function$;

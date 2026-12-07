@@ -69,3 +69,12 @@ export function providerErrorSummary(observation: TransportObservation): Provide
   }
   return summary;
 }
+
+/** A 402 whose body says the upstream provider refused for its own rate limit or overload (a BYOK key behind OpenRouter), not for
+ *  OpenRouter credits or a key's limit (which name a limit_source): momentary, worth waiting out. Unreadable: not this. */
+const RATE_LIMITED = /\b(?:429|529)\b|rate[\s_-]?limit|too many requests|overloaded/i;
+export function upstreamRateLimited(summary: ProviderErrorSummary): boolean {
+  if (summary.httpStatus !== 402 || summary.metadata?.limit_source !== undefined) return false;
+  const m = summary.metadata ?? {};
+  return [m.provider_code, m.raw, m.reason, m.error_type, summary.message].some(value => value !== undefined && RATE_LIMITED.test(value));
+}

@@ -15,7 +15,7 @@ BEGIN
   -- Keep in step with turn_close: the turn-core recovery suite compares this close with turn_close's on the same paused turn.
   UPDATE turn_calls SET status = 'unknown', cost_pending = true
    WHERE turn_id = p_turn_id AND status IN ('dispatched','identified');
-  SELECT ceil((t.policy->>'q')::numeric * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision'), 0))::integer,
+  SELECT ceil((t.policy->>'q')::numeric * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL), 0))::integer,
          coalesce(sum(turn_call_spent_usd(call_kind, nominal_usd, actual_usd)) FILTER (WHERE status = 'ok'), 0) + coalesce(sum(actual_usd) FILTER (WHERE status = 'unusable'), 0),
          coalesce(sum(upper_usd) FILTER (WHERE cost_pending), 0),
          coalesce(bool_or(cost_pending), false)

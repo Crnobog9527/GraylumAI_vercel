@@ -31,7 +31,7 @@ import { historyRoom, projectHistory, trimHistory, turnSession } from './history
 import type { CounterStore } from './limiter';
 import { startThresholdCredits, stopLossSettings, turnPolicy } from './policy';
 import { chatQuote, QuoteError } from './quote';
-import type { StepEvent, TurnEvent } from './sse';
+import { retryStep, type StepEvent, type TurnEvent } from './sse';
 import { swallow } from '../../lib/swallow';
 import { logger } from '../../lib/logger';
 import { markStage, noteStageTurn } from './stageTiming';
@@ -301,7 +301,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     videoRequired: false, requestId: workRequest }), undefined, { category: 'api' });
 
   let seq = 0;
-  const callDeps = { db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq,
+  const callDeps = { db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq, onRetry: retryStep(emit),
     // allowWorkspaceRead: the free-chat request shape, which may carry a history cache marker (PROMPT-CACHE-ALL).
     adapter: openRouterAdapter({ allowWorkspaceRead: true, credential: quote.credential, transport: deps.transport, budget }) };
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
