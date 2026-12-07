@@ -9,6 +9,10 @@ import { makePackage } from './fixtures/artifacts';
 // ADMIN-SECRETS OR-1: the platform OpenRouter key is filled in unless a test says otherwise.
 const keyState = vi.hoisted(() => ({ configured: true }));
 vi.mock('../models/openRouterKey', () => ({ openRouterKeyConfigured: async () => keyState.configured }));
+// POSITIONING-FIX: the module's model is admitted here (moduleModelAdmission.test.ts covers the check itself).
+const admission = vi.hoisted(() => ({ ok: true, current: null as string | null, checked: [] as string[] }));
+vi.mock('../turn/admission/moduleModelAdmission', () => ({ moduleModelAdmission: async (_db: unknown, id: string) => {
+  admission.checked.push(id); return admission.ok ? { ok: true } : { ok: false, reason: 'no_profile' }; } }));
 export function moduleInput(): ModuleSkillInput {
   const pack = makePackage();
   return { moduleId: randomUUID(), skillId: pack.id, revisionId: pack.revisionId, requestId: pack.requestId,
@@ -56,7 +60,7 @@ describe('administrator module publication', () => {
       await expect(saveModuleSkill(db as any, randomUUID(), input)).rejects.toThrow(); expect(db.rpc).not.toHaveBeenCalled(); }
   });
   it('writes package, binding, workflow and visibility through one atomic RPC with server actor', async () => {
-    const input = moduleInput(), actor = randomUUID(), db = { from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:{id:input.module.model_id,name:'Qwen',model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null})}), rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) };
+    const input = moduleInput(), actor = randomUUID(), db = { from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{id:input.module.model_id,name:'Qwen',model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null})}), rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) };
     await saveModuleSkill(db as any, actor, input);
     expect(db.rpc).toHaveBeenCalledExactlyOnceWith('admin_publish_skill_module', expect.objectContaining({
       p_actor_id: actor, p_metadata: input.module, p_expected_updated_at: null, p_request_id: input.requestId,
@@ -64,7 +68,7 @@ describe('administrator module publication', () => {
   });
   it('reports the POSITIONING-GATE refusal distinctly and keeps other database failures generic', async () => {
     const model = {data:{id:'',name:'Qwen',model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null};
-    const db = (message: string) => ({ from:()=>({select(){return this;},eq(){return this;},single:async()=>model}),
+    const db = (message: string) => ({ from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>model}),
       rpc: vi.fn().mockResolvedValue({ data: null, error: { code: 'P0001', message } }) });
     await expect(saveModuleSkill(db('SOCIAL_MEDIA_FLAG_POSITIONING_SKILL') as never, randomUUID(), moduleInput()))
       .rejects.toThrow(/^SOCIAL_MEDIA_FLAG_POSITIONING_SKILL$/);
@@ -77,13 +81,13 @@ describe('administrator module publication', () => {
       endpoints:[{...configuredReasoning.reasoning.catalog.endpoints[0],supportedParameters:['reasoning_effort']}]}}}, '不支持工具调用'],
     // A model outside the old fixed list (artifacts/modelPolicy.ts) is publishable once configured.
   ])('refuses a Skill model with %s before publishing', async (_name, config, message) => {
-    const input = moduleInput(), db = { from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:{id:input.module.model_id,name:'Qwen',
+    const input = moduleInput(), db = { from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{id:input.module.model_id,name:'Qwen',
       model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config},error:null})}),
       rpc: vi.fn() };
     await expect(saveModuleSkill(db as any, randomUUID(), input)).rejects.toThrow(message); expect(db.rpc).not.toHaveBeenCalled();
   });
   it('refuses publishing while the platform OpenRouter key is not filled in', async () => {
-    const input = moduleInput(), db = { from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:{id:input.module.model_id,name:'Qwen',
+    const input = moduleInput(), db = { from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{id:input.module.model_id,name:'Qwen',
       model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null})}),
       rpc: vi.fn() };
     keyState.configured = false;
@@ -94,7 +98,7 @@ describe('administrator module publication', () => {
   });
   it('publishes a configured model that the old fixed model list never allowed', async () => {
     const input = moduleInput(), config = {reasoning:{...configuredReasoning.reasoning,catalog:{...configuredReasoning.reasoning.catalog,model:'deepseek/deepseek-v4.1-flash'}}};
-    const db = { from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:{id:input.module.model_id,name:'DeepSeek',
+    const db = { from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{id:input.module.model_id,name:'DeepSeek',
       model_id:'deepseek/deepseek-v4.1-flash',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config},error:null})}),
       rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) };
     await saveModuleSkill(db as any, randomUUID(), input); expect(db.rpc).toHaveBeenCalledOnce();
@@ -142,7 +146,7 @@ describe('administrator module publication', () => {
     const published = prepareModuleSkill(input).workflow.steps[0].information;
     expect(published).toEqual([{ id: 'legacy_fact', title: '旧版字段', required: true, profileKey: 'legacy_fact' }]);
     expect(published?.[0]).not.toHaveProperty('elicitation');
-    const db = { from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:{id:input.module.model_id,name:'Qwen',model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null})}), rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) };
+    const db = { from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{id:input.module.model_id,name:'Qwen',model_id:'qwen/qwen3.8-27b',provider:'openai',is_active:'true',max_tokens:4096,input_limit:800000,api_endpoint:'',config:configuredReasoning},error:null})}), rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) };
     await expect(saveModuleSkill(db as any, randomUUID(), input)).resolves.toBeTruthy();
     expect(db.rpc).toHaveBeenCalledOnce();
   });
@@ -192,4 +196,24 @@ describe('bounded organizer descriptions in pinned workflows',()=>{
   input.steps[0]!.information![0]!.description='已经完成的成果';
   expect(()=>prepareModuleSkill(input)).toThrow('workflow.yaml 与提交的步骤或问题不一致');
  });
+});
+
+// POSITIONING-FIX 2026-12-07: a model newly put on a module must be admitted for its conversations; one it already uses is not checked.
+it('refuses to publish a module with a newly chosen model that has no conversation admission, before anything is written', async () => {
+  const input = moduleInput();
+  const db = (current: string | null) => ({ from: () => ({ select() { return this; }, eq() { return this; },
+    maybeSingle: async () => ({ data: current ? { model_id: current, skill_id: 'bound' } : null, error: null }),
+    single: async () => ({ data: { id: input.module.model_id, name: 'Qwen', model_id: 'qwen/qwen3.8-27b', provider: 'openai', is_active: 'true',
+      max_tokens: 4096, input_limit: 800000, api_endpoint: '', config: configuredReasoning }, error: null }) }),
+    rpc: vi.fn().mockResolvedValue({ data: { moduleId: input.moduleId }, error: null }) });
+  admission.ok = false; admission.checked = [];
+  const fresh = db(null);
+  await expect(saveModuleSkill(fresh as never, randomUUID(), input)).rejects.toThrow('MODULE_MODEL_NOT_ADMITTED');
+  expect(fresh.rpc).not.toHaveBeenCalled();
+  expect(admission.checked).toEqual([input.module.model_id]);
+  // The module already uses this model: republishing its Skill is not held back by it.
+  const kept = db(input.module.model_id);
+  await expect(saveModuleSkill(kept as never, randomUUID(), { ...input, expectedUpdatedAt: '2026-12-07T00:00:00.000Z' })).resolves.toBeTruthy();
+  expect(admission.checked).toHaveLength(1);
+  admission.ok = true;
 });
