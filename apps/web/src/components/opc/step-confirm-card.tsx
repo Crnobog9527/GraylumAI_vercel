@@ -84,6 +84,12 @@ export type StepConfirmCardProps = {
    * strip). Folded, it offers no confirmation: one click confirms only what the user has opened and seen. Default folded.
    */
   startOpen?: boolean;
+  /**
+   * The user tried to move on from this step (for example "这一步先到这里"). Only then does a step with missing required items say
+   * what is missing; while the user is still chatting nothing is shown (Owner 2026-12-07). Entering the next step stays gated on the
+   * server either way.
+   */
+  movingOn?: boolean;
 };
 
 /**
@@ -113,7 +119,7 @@ function useShownSince(content: string) {
 
 /** The one confirmation card of a step, pinned above the message box until the step is confirmed. */
 export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, disabled, stays, canConfirm, onConfirm, onEdit, onReview,
-  startOpen = false }: StepConfirmCardProps) {
+  startOpen = false, movingOn = false }: StepConfirmCardProps) {
   const model = confirmCardModel(info, edits, readStepSignal(signal));
   const [open, setOpen] = useState<{ stepId: string; open: boolean }>({ stepId, open: startOpen });
   // Another step starts folded again.
@@ -125,6 +131,7 @@ export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, 
   const confirmNow = canConfirm && (resuming || model.current);
   // Nothing recorded yet: the conversation has just started, no card.
   if (!model.ready && !model.rows.length && !resuming) return null;
+  if (!model.ready && !resuming && !movingOn) return null;
   if (!model.ready && !resuming) return (
     <section className={`${styles.confirmCard} ${styles.confirmMissing}`} aria-label="本步确认">
       <p>“{title}”还差：{model.missing.map(field => field.title).join("、")}。可以继续和 AI 教练聊，或在右侧直接填写。</p>

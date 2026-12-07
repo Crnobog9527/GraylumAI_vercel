@@ -86,7 +86,10 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(width: number, height: number, state: { values: Record<string, unknown>; withCard: boolean; card?: typeof card }) {
+/** A stand-in for the turn path: what POST /api/turn answers, and what GET /api/turn reads after it. */
+type TurnServer = { post: (body: Record<string, unknown>) => { status: number; body: string; sse?: boolean }; view?: () => Record<string, unknown> };
+async function open(width: number, height: number,
+  state: { values: Record<string, unknown>; withCard: boolean; card?: typeof card; turn?: TurnServer }) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -95,19 +98,38 @@ async function open(width: number, height: number, state: { values: Record<strin
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html',
       body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><div id="root"></div>' });
+    if (path === '/api/turn' && route.request().method() === 'POST' && state.turn) {
+      const answer = state.turn.post(JSON.parse(route.request().postData() ?? '{}'));
+      return route.fulfill({ status: answer.status, contentType: answer.sse ? 'text/event-stream' : 'application/json', body: answer.body });
+    }
     if (path === '/api/turn') return route.fulfill({ contentType: 'application/json',
-      body: JSON.stringify({ activeTurn: null, lastTurn: null, messages: messages(state.withCard, state.card), calls: [] }) });
+      body: JSON.stringify({ activeTurn: null, lastTurn: null, messages: messages(state.withCard, state.card), calls: [], ...state.turn?.view?.() }) });
     const result = path.endsWith('/opc.read') ? data : path.endsWith('/runtime.choices') ? {}
       : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
         : path.endsWith('/opc.capturePending') ? { processed: [] } : {};
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
   });
   await page.goto('http://room.test/');
+  // http://room.test is not a secure context, so it has no crypto.randomUUID; a send needs one for its request id.
+  await page.evaluate(() => { let n = 0; Object.assign(crypto, { randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}` }); });
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: code });
   await page.getByRole('textbox', { name: '给 AI 教练的回复' }).waitFor();
   await ui(page.getByText('第 6 段回复', { exact: false })).toBeVisible();
   return { page, errors };
+}
+
+/** POST /api/turn refused before anything is stored (a fixed code, nothing kept): the click changes nothing on the server. */
+const refused: TurnServer = { post: () => ({ status: 429, body: JSON.stringify({ error: 'TURN_RATE_LIMITED' }) }) };
+/** One SSE body: the events of one turn, as POST /api/turn streams them. */
+const sse = (...events: object[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
+/**
+ * Owner 2026-12-07: the missing items are named only once the user tries to move on. "这一步先到这里" is that attempt; the server
+ * refuses it here, so nothing else changes on the page.
+ */
+async function moveOn(page: Page) {
+  await page.getByRole('button', { name: '这一步先到这里' }).click();
+  await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
 }
 
 /** The part of the message list on screen, uncovered: its box clipped to the viewport, less anything drawn over it. */
@@ -138,10 +160,11 @@ const SIZES: Array<[number, number, number | 'half']> = [[1440, 900, 'half'], [1
 const stepHeight = (page: Page) => page.evaluate(() => document.querySelector('section[aria-label="当前定位步骤"]')!.getBoundingClientRect().height);
 for (const [width, height, floor] of SIZES) {
   for (const state of [{ name: 'step ready (every field listed) and a docked question card', values: ready, withCard: true },
-    { name: 'two fields still missing', values: missing, withCard: false }]) {
+    { name: 'two fields still missing, after trying to move on', values: missing, withCard: false, turn: refused }]) {
     it(`${width}x${height}, ${state.name}: the message list keeps ${floor === 'half' ? 'half the step' : floor + 'px'} on screen, uncovered`, async () => {
       const { page, errors } = await open(width, height, state);
       try {
+        if (state.values === missing) await moveOn(page);
         await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
         const minimum = floor === 'half' ? Math.floor(await stepHeight(page) / 2) : floor;
         // The complete card is one line until it is opened.
@@ -169,8 +192,9 @@ for (const [width, height, floor] of SIZES) {
 }
 
 it('the confirmation card\'s buttons work: "去右侧补充" opens the checklist at the first missing field', async () => {
-  const { page, errors } = await open(1280, 800, { values: missing, withCard: false });
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: false, turn: refused });
   try {
+    await moveOn(page);
     const region = page.getByRole('region', { name: '本步确认' });
     const add = region.getByRole('button', { name: '去右侧补充' });
     await ui(add).toBeEnabled();
@@ -181,8 +205,9 @@ it('the confirmation card\'s buttons work: "去右侧补充" opens the checklist
 }, 60000);
 
 it('the confirmation card\'s "暂时无法确定，写原因暂缓" opens the step review on a phone, above the box', async () => {
-  const { page, errors } = await open(390, 844, { values: missing, withCard: false });
+  const { page, errors } = await open(390, 844, { values: missing, withCard: false, turn: refused });
   try {
+    await moveOn(page);
     const defer = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '暂时无法确定，写原因暂缓' });
     await ui(defer).toBeEnabled();
     expect(await reachable(defer)).toBe(true);
@@ -239,8 +264,9 @@ const inView = (target: import('@playwright/test').Locator) => target.evaluate(e
 // and "其他" must now be on screen without scrolling anything, at the four sizes.
 for (const [width, height] of SIZES) {
   it(`${width}x${height}, two fields missing and the five-option goal card docked: every option is directly visible`, async () => {
-    const { page, errors } = await open(width, height, { values: missing, withCard: true, card: goalCard });
+    const { page, errors } = await open(width, height, { values: missing, withCard: true, card: goalCard, turn: refused });
     try {
+      await moveOn(page);
       const options = page.getByRole('region', { name: 'AI 教练提问' }).getByRole('group', { name: '建议选项' }).getByRole('button');
       await ui(options).toHaveCount(6);
       for (const label of [...goalCard.options, '其他']) {
@@ -290,3 +316,78 @@ it('360x640, the goal card docked: after "其他", typing with the keyboard up k
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 60000);
+
+// Owner 2026-12-07 (3): while the user is still chatting, a step with missing items shows no "还差" banner at all.
+it('two fields missing, still chatting: no missing-items banner until the user tries to move on', async () => {
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: false, turn: refused });
+  try {
+    await ui(page.getByRole('button', { name: '这一步先到这里' })).toBeVisible();
+    await ui(page.getByRole('region', { name: '本步确认' })).toHaveCount(0);
+    await ui(page.getByRole('button', { name: '去右侧补充' })).toHaveCount(0);
+    await moveOn(page);
+    await ui(page.getByRole('region', { name: '本步确认' })).toContainText('“了解你”还差：已有条件、内容方向');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);
+
+/*
+ * Owner 2026-12-07 (1, 2): the user answered the docked card with their own words ("其他"), the model provider refused the turn
+ * (OpenRouter 402), and the message was gone: the turn path saves the words only with a reply, the page kept a retained request
+ * and a red "操作未完成" next to "重试", and the retry dropped the request. The card was still the latest question, so it came
+ * back; typing again failed again, and only a fixed option (sent after the provider recovered) moved on. Now the words go back
+ * into the box with one plain notice, nothing is left to retry, and the card stays answerable.
+ */
+const ownWords = '我想先卖自己的 AI 产品，同时给线下门店带客户。';
+const failedTurn = (code: string | null) => ({ lastTurn: { turnId: 7, kind: 'mentor', closeKind: 'failed', failureCode: code,
+  settlement: 'done', chargedCredits: 0, closedAt: '2026-12-07T06:43:54Z' } });
+async function answerInOwnWords(page: Page) {
+  await page.getByRole('region', { name: 'AI 教练提问' }).getByRole('button', { name: '其他' }).click();
+  const box = page.getByRole('textbox', { name: '给 AI 教练的回复' });
+  await ui(box).toBeFocused();
+  await page.keyboard.type(ownWords);
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  return box;
+}
+async function expectWordsBack(page: Page, box: import('@playwright/test').Locator, notice: string) {
+  await ui(box).toHaveText(ownWords);
+  await ui(page.getByText(notice + '你发的内容已放回输入框，可以直接重新发送。')).toHaveCount(1);
+  await ui(page.getByText('操作未完成', { exact: false })).toHaveCount(0);
+  await ui(page.getByText('原请求已保留', { exact: false })).toHaveCount(0);
+  await ui(page.getByRole('button', { name: '重试' })).toHaveCount(0);
+  // The card is still the open question: it can be answered again, with an option or the words in the box.
+  await ui(page.getByRole('button', { name: goalCard.options[1] })).toBeEnabled();
+  await ui(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
+}
+
+it('a typed answer to the card whose turn the provider refused goes back into the box, with one plain notice', async () => {
+  const sent: Record<string, unknown>[] = [];
+  let ended = false;
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: true, card: goalCard, turn: {
+    post: body => { sent.push(body); ended = true; return { status: 200, sse: true,
+      body: sse({ type: 'opened', turnId: 7, reservedCredits: 864, replay: false }, { type: 'error', code: 'TURN_PROVIDER_402', turnId: 7 }) }; },
+    view: () => ended ? failedTurn('turn_provider_402') : {} } });
+  try {
+    const box = await answerInOwnWords(page);
+    await expectWordsBack(page, box, '模型服务暂时不可用，本轮已全额退回积分。');
+    // The "其他" answer named the card it answered (the latest reply, seq 12) and no option: the server takes the words as the answer.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: 'mentor', stepId: 's', text: ownWords, answer: { sourceSeq: 12 } });
+    expect(sent[0]!.answer).not.toHaveProperty('optionIndex');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);
+
+it('a typed answer whose stream dropped and whose turn then closed without a reply also comes back, without a retry', async () => {
+  let reads = 0, posted = false;
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: true, card: goalCard, turn: {
+    // The connection drops after `opened`: the page reads the turn back; it is still running once, then closes with no reply.
+    post: () => { posted = true; return { status: 200, sse: true, body: sse({ type: 'opened', turnId: 7, reservedCredits: 864, replay: false }) }; },
+    view: () => !posted ? {} : reads++ < 1
+      ? { activeTurn: { turnId: 7, kind: 'mentor', state: 'running', pauseReason: null, openedAt: 'x', updatedAt: 'x' } }
+      : failedTurn('turn_call_unknown') } });
+  try {
+    const box = await answerInOwnWords(page);
+    await expectWordsBack(page, box, '模型回复中断，这一轮没有完成，不扣积分；已冻结的积分核对后会退回。');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 90000);

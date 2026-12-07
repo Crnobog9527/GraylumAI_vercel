@@ -1,0 +1,66 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { describe, expect, it, vi } from "vitest";
+import { admissionMessage } from "./admission-message";
+import { endedTurnNotice, lastTurnFailure, lostTurnNotice, RESTORED_NOTE, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn";
+
+const read = (executions: string[], activeExecution: string | null = null, lastTurn: { turnId: number; failureCode: string | null } | null = null) =>
+  ({ executions: executions.map(executionId => ({ executionId })), activeExecution, lastTurn });
+
+describe("a sent turn, read back (Owner 2026-12-07: a failed turn's message disappeared)", () => {
+  it("is lost when it closed without a reply, saved when its reply is there, open while it runs or before it was admitted", () => {
+    expect(sentTurnState(read(["turn:6"]), "turn:7")).toBe("lost");
+    expect(sentTurnState(read(["turn:6", "turn:7"]), "turn:7")).toBe("saved");
+    // Running, or paused for credits (the server's active turn): its retained request stays for 继续 / 重试.
+    expect(sentTurnState(read(["turn:6"], "turn:7"), "turn:7")).toBe("open");
+    // Never admitted, or the history could not be read: nothing is judged, the request stays retained.
+    expect(sentTurnState(read(["turn:6"]), undefined)).toBe("open");
+    expect(sentTurnState(undefined, "turn:7")).toBe("open");
+    // An execution of the old path is not judged here.
+    expect(sentTurnState(read([]), "6f1c2b3a-1111-4222-8333-444455556666")).toBe("open");
+  });
+
+  it("takes the failure code of the conversation's last turn only when it is this turn", () => {
+    expect(lastTurnFailure({ turnId: 7, failureCode: "turn_provider_402" }, "turn:7")).toBe("TURN_PROVIDER_402");
+    expect(lastTurnFailure({ turnId: 8, failureCode: "turn_provider_402" }, "turn:7")).toBeNull();
+    expect(lastTurnFailure({ turnId: 7, failureCode: null }, "turn:7")).toBeNull();
+    expect(lastTurnFailure(null, "turn:7")).toBeNull();
+  });
+
+  it("says plainly what happened and that the words are back; never a code, never 'refresh and read the result'", () => {
+    expect(lostTurnNotice("TURN_PROVIDER_402")).toBe("模型服务暂时不可用，本轮已全额退回积分。" + RESTORED_NOTE);
+    expect(lostTurnNotice("TURN_CALL_UNKNOWN")).toContain("模型回复中断");
+    for (const code of ["TURN_SOMETHING_NEW", null]) {
+      const text = lostTurnNotice(code);
+      expect(text).toBe("这一轮没有完成，回复没有保存。" + RESTORED_NOTE);
+      expect(text).not.toContain("代码");
+      expect(text).not.toContain("请刷新");
+    }
+    // A host click (这一步先到这里) has no words to put back: the notice does not say it put any back.
+    expect(lostTurnNotice("TURN_PROVIDER_402", false)).toBe("模型服务暂时不可用，本轮已全额退回积分。");
+  });
+
+  it("puts the words back into the box, before anything typed since, and never twice", () => {
+    expect(restoreSentText("", "我想卖 AI 产品")).toBe("我想卖 AI 产品");
+    expect(restoreSentText("还有一点", "我想卖 AI 产品")).toBe("我想卖 AI 产品\n\n还有一点");
+    expect(restoreSentText("我想卖 AI 产品", "我想卖 AI 产品")).toBe("我想卖 AI 产品");
+  });
+
+  it("restores and gives one notice only for a lost turn; a saved one with a failure code gives that code's notice", () => {
+    const restore = vi.fn(() => true);
+    expect(endedTurnNotice(read(["turn:6"], null, { turnId: 7, failureCode: "turn_provider_402" }), "turn:7", null, restore))
+      .toBe("模型服务暂时不可用，本轮已全额退回积分。" + RESTORED_NOTE);
+    expect(restore).toHaveBeenCalledTimes(1);
+    // The code the stream ended with wins over the read-back.
+    expect(endedTurnNotice(read([]), "turn:7", "TURN_PROVIDER_BUSY", restore)).toContain("模型服务繁忙");
+    restore.mockClear();
+    expect(endedTurnNotice(read(["turn:7"]), "turn:7", "TURN_REPLY_CUT", restore)).toContain("已显示的内容已经保存");
+    expect(endedTurnNotice(read(["turn:7"]), "turn:7", null, restore)).toBeNull();
+    expect(endedTurnNotice(read([], "turn:7"), "turn:7", "TURN_PROVIDER_402", restore)).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("is the page's one notice for that send", () => {
+    expect(admissionMessage(new TurnEnded("模型服务暂时不可用，本轮已全额退回积分。" + RESTORED_NOTE)))
+      .toBe("模型服务暂时不可用，本轮已全额退回积分。" + RESTORED_NOTE);
+  });
+});

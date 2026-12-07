@@ -1,5 +1,5 @@
 "use client";
-import { type AgentTurnEvent } from "@repo/api/src/shared/agentTurn";
+import { type AgentTurnEvent, type AgentTurnOutcome } from "@repo/api/src/shared/agentTurn";
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useMemo, use, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -27,7 +27,8 @@ import { PositioningHeader, PositioningResultPanel, PositioningStepStrip } from 
 import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage, MentorReply, MentorTurnGroup, MentorUserMessage,
   MentorWelcome } from "@/components/chat-display/mentor-messages";
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
-import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
+import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
+import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
 import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery";
 import { executionSettled } from "./step-recovery";
 import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
@@ -41,7 +42,7 @@ import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, STEP_SUMMARY
 import { sameRequest, releaseRejectedAnswer, openingRequest, parseStepEnvelope, type MentorRequest,
   retainExecution, settleEnvelope, turnResultNotice, type MentorTurn, type MentorExecution } from "./mentor-turn";
 import { checklistUpdatedInput, isOpeningInput, openingEntryKey } from "@repo/api/src/shared/opcQuestions";
-import { clearSavedFields, freeAnswerSource, isHostAction, noteSavedFields, nudgeNotice, savedFields, shownInput } from "./checklist-nudge";
+import { clearSavedFields, freeAnswerSource, isHostAction, noteSavedFields, nudgeNotice, refusedTurn, savedFields, shownInput } from "./checklist-nudge";
 type Step = { id: string; title: string; dependsOn?: string[] };
 import { type Information, type StepEnvelope } from "./confirm-envelope";
 import { MentorTurnSteps } from "./mentor-turn-steps"; import { WorkspaceSkeleton } from "@/components/opc/workspace-skeleton";
@@ -60,7 +61,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const discussionAccount = discussionAccounts.length===1?discussionAccounts[0]:undefined;
   const list = trpc.opc.list.useQuery(), turnPath = useMentorTurnPath(read.data?.sessionId, draftId);
   const [pendingBubble,setPendingBubble]=useState<MentorRequest|null>(null);
-  const [foldedCard,setFoldedCard]=useState(''); // Execution whose docked question card the user folded away.
+  // The execution whose docked question card the user folded away; the step whose missing items the user asked about by trying to move on.
+  const [foldedCard,setFoldedCard]=useState(''), [movingOn,setMovingOn]=useState('');
   const mentorSendInFlight=useRef(false);
   /** One turn's events: a resumed execution passes its id, a new turn learns it from `admitted`. */
   const streamTurn=(open:()=>Promise<AsyncIterable<AgentTurnEvent>>,executionId?:string,onAdmitted?:(id:string)=>void)=>
@@ -221,12 +223,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     } catch {
       /* Ignore a malformed local buffer. */
     }
-    const restoredActiveStep =
-      typeof local.activeStep === "string" ? local.activeStep : null;
-    const legacyMentorInputs =
-      local.mentorInputs && typeof local.mentorInputs === "object"
-        ? (local.mentorInputs as Record<string, string>)
-        : {};
+    const restoredActiveStep = typeof local.activeStep === "string" ? local.activeStep : null;
+    const legacyMentorInputs = local.mentorInputs && typeof local.mentorInputs === "object" ? (local.mentorInputs as Record<string, string>) : {};
     setActiveStep(restoredActiveStep);
     setMentorInput(
       typeof local.mentorInput === "string"
@@ -247,15 +245,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       // Merge rather than replace: the buffer may carry entries an earlier version of this page left behind.
       const raw = sessionStorage.getItem("opc-edit:" + draftId);
       const previous = raw ? (JSON.parse(raw) ?? {}) : {};
-      sessionStorage.setItem(
-        "opc-edit:" + draftId,
-        JSON.stringify({
-          ...previous,
-          infoEdits,
-          activeStep,
-          mentorInput,
-        }),
-      );
+      sessionStorage.setItem("opc-edit:" + draftId, JSON.stringify({ ...previous, infoEdits, activeStep, mentorInput }));
     } catch {
       /* A malformed local buffer must not break persistence. */
     }
@@ -264,13 +254,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [
-    draftId,
-    hydratedDraft,
-    infoEdits,
-    activeStep,
-    mentorInput,
-  ]);
+  }, [draftId, hydratedDraft, infoEdits, activeStep, mentorInput]);
   useEffect(() => {
     if (hydratedDraft !== draftId || activeStep || !snap) return;
     const initial =
@@ -364,9 +348,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       await list.refetch();
       await history.refetch();
     } catch (cause) {
-      setError(admissionMessage(cause) ??
-        "操作未完成或版本已变化。编辑已保留；请重新读取状态，确认当前版本后再操作。",
-      );
+      setError(admissionMessage(cause) ?? RUN_FAILED_NOTICE);
       return cause;
     } finally {
       setRunning(false);
@@ -392,12 +374,14 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     }
     const request = fixed.request;
     if (!request.input?.trim()) throw new Error("OPC_INPUT_REQUIRED");
-    let executionId = fixed.executionId;
+    let executionId = fixed.executionId, failureCode = null as string | null;
     const result = executionId ? await execute.mutateAsync({ executionId })
       : await mentorTurn(request, id => { executionId = id; retainExecution(sessionStorage, key, request.requestId, id); }).catch(async cause => {
         if (releaseRejectedAnswer(sessionStorage, key, request.requestId, cause, text => setMentorInput(old => old.trim() ? old : text), !!executionId)) {
           setPendingBubble(old => old?.requestId === request.requestId ? null : old); live.clear();
           await Promise.all([read.refetch(), history.refetch()]);
+        } else if (sentTurnState((await history.refetch()).data, executionId) !== "open") { // The server ended it: read back below.
+          failureCode = cause instanceof TurnRefused ? cause.code : null; return { state: "completed", executionId } as AgentTurnOutcome;
         }
         throw summaryRefusal(request, cause);
       });
@@ -410,7 +394,14 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     // A running execution keeps envelope and bubble until a resume sees a terminal result; a Q1 refusal refills the box.
     if (!settleEnvelope(sessionStorage, key, request.requestId, executionId, result)) return;
     setPendingBubble(old=>old?.requestId===request.requestId?null:old);
-    live.clear();
+    live.clear(); // A turn that ended without a reply puts the words back (Owner 2026-12-07): one notice, nothing left to retry.
+    const ended = endedTurnNotice(historyRead.data, executionId, failureCode, () => restoreInput(step.id, request.input));
+    if (ended) throw new TurnEnded(ended);
+  }
+  function restoreInput(stepId: string, input: string) {
+    let restored = false;
+    refusedTurn(sessionStorage, draftId, stepId, input, () => { restored = true; setMentorInput(old => restoreSentText(old, input)); });
+    return restored;
   }
   async function resumeInterruptedOpening() {
     // An Agent opening interrupted by a reload can still own the session's
@@ -579,7 +570,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     if (steps.some(other => other.id !== step.id && confirmation.envelopeState(other.id).kind === "valid")) return false;
     return Boolean(d.accountRevision) || (step.dependsOn ? step.dependsOn.every(id => snap.steps[id]?.valid) : steps.indexOf(step) <= firstPending);
   }
-  function openReview(stepId: string) { setActiveStep(stepId); confirmation.open(stepId, d.information[stepId], infoEditsRef.current[stepId], snap.steps); }
+  function openReview(stepId: string) {
+    setActiveStep(stepId); setMovingOn(stepId); confirmation.open(stepId, d.information[stepId], infoEditsRef.current[stepId], snap.steps); }
   const highlightFields = (step: string) => (ids: string[]) => { // “我要改”: show the checklist, mark these fields, cursor in the first.
     setResultOpen(true); setReveal(n => n + 1); setHighlight({ stepId: step, fieldIds: ids }); focusChecklistField(step, ids[0]); };
   function retrySave(stepId: string) {
@@ -714,12 +706,14 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     title={step.title} info={d.information[step.id]} edits={infoEdits[step.id]} resuming={confirmation.displayState(step.id) === "valid"}
                     stepId={step.id} canConfirm={confirmableStep(step)} disabled={busy || hasPendingStepRequest} signal={d.stepConfirmation?.[step.id]}
                     onConfirm={settled => confirmation.confirmNow(step.id, d.information[step.id], infoEdits[step.id], snap.steps, settled)}
-                    onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}/>
+                    onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
+                    movingOn={movingOn === step.id}/>
                   {offersStepSummary(mentorExecutions.filter(execution => {
                     const turn = mentorTurns.get(execution.executionId);
                     return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
                   })) && <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="sm" disabled={sendLocked} onClick={() => void ask(step, STEP_SUMMARY_INPUT)}>{STEP_SUMMARY_LABEL}</Button>
+                    <Button variant="outline" size="sm" disabled={sendLocked}
+                      onClick={() => { setMovingOn(step.id); void ask(step, STEP_SUMMARY_INPUT); }}>{STEP_SUMMARY_LABEL}</Button>
                     <span className="text-xs text-[var(--text-secondary)]">让 AI 教练先整理这一步的小结，还缺什么会如实列出；确认仍由你来点。</span>
                   </div>}</div>}
                   <WorkComposer references={false} value={mentorInput} onChange={setMentorInput} label="给 AI 教练的回复" placeholder={OTHER_PLACEHOLDER} attachment={dock} maxLength={8000} disabled={snap.state!=="draft"} sendDisabled={sendLocked} onSend={skill=>{if(skill)void free.send(mentorInput,skill);else void ask(step);}}/>
