@@ -20,6 +20,8 @@ const REFUSED: Record<string, string> = {
   TURN_IMAGE_INVALID: '这张截图读不了（需要压缩后不超过 600 KB、边长不超过 2048 像素），这条消息没有发送，也没有扣费。请换一张截图再试。',
   TURN_IMAGE_UNSUPPORTED: '当前模型不支持看图，这条消息没有发送，也没有扣费。可以去掉截图，或把截图里的数字直接打出来再发送。',
   TURN_CORE_DISABLED: '对话服务正在切换，请刷新页面后再试。',
+  // POSITIONING-FIX 2026-12-07: the module's model has no admission for this conversation; refused before any turn opened.
+  TURN_MODEL_NOT_ADMITTED: '当前模型暂时不可用，这条消息没有发送，也没有扣费。请稍后再试。',
   TURN_SESSION_ERASED: '这个对话已删除。',
   TURN_SESSION_DENIED: '无法访问这个对话。',
   TURN_ACCOUNT_DENIED: '当前账号无法发送消息。',

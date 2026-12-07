@@ -4,6 +4,18 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { isMissingFunction, moduleDeleteBlockMessage, moduleInUseMessage } from '../services/moduleDeleteBlock';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
+import { MODULE_MODEL_NOT_ADMITTED, moduleModelAdmission } from '../services/turn/admission/moduleModelAdmission';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+/** POSITIONING-FIX 2026-12-07: a model newly put on a module must be admitted for its conversations (moduleModelAdmission.ts).
+ * A module whose model does not change is not checked again, so its other fields can still be edited. */
+async function assertModuleModel(admin: SupabaseClient, modelId: string | null | undefined, current?: string | null) {
+  if (!modelId || modelId === current) return;
+  let admission;
+  try { admission = await moduleModelAdmission(admin, modelId); }
+  catch (error) { throw createAdminOperationError('检查模型准入', error); }
+  if (!admission.ok) throw new TRPCError({ code: 'BAD_REQUEST', message: MODULE_MODEL_NOT_ADMITTED });
+}
 
 // What admin_delete_unused_modules answers: the modules it deleted, or the ones that were used and why (then none is deleted).
 const deleteOutcome = z.object({ deleted: z.array(z.string()), blocked: z.array(z.object({ id: z.string(), reason: z.string() })) });
@@ -161,6 +173,7 @@ export const adminModuleProcedures = {
       active: moduleBooleanSchema.default(true),
     }))
     .mutation(async ({ ctx, input }) => {
+      await assertModuleModel(ctx.supabase as SupabaseClient, input.modelId);
       const { data, error } = await ctx.supabase
         .from('modules')
         .insert({
@@ -230,7 +243,12 @@ export const adminModuleProcedures = {
       if (input.content !== undefined) updateData.prompt_content = input.content;
       if (input.systemPrompt !== undefined) updateData.system_prompt = input.systemPrompt;
       if (input.userPromptTemplate !== undefined) updateData.user_prompt_template = input.userPromptTemplate;
-      if (input.modelId !== undefined) updateData.model_id = input.modelId;
+      if (input.modelId !== undefined) {
+        const current = await ctx.supabase.from('modules').select('model_id').eq('id', input.id).maybeSingle();
+        if (current.error) throw createAdminOperationError('读取功能模块', current.error);
+        await assertModuleModel(ctx.supabase as SupabaseClient, input.modelId, current.data?.model_id ?? null);
+        updateData.model_id = input.modelId;
+      }
       if (input.platform !== undefined) updateData.platform = input.platform;
       if (input.features !== undefined) updateData.features = serializeTextList(input.features);
       if (input.examples !== undefined) updateData.examples = serializeTextList(input.examples);
@@ -274,7 +292,14 @@ export const adminModuleProcedures = {
       if (input.patch.content !== undefined) updateData.prompt_content = input.patch.content;
       if (input.patch.systemPrompt !== undefined) updateData.system_prompt = input.patch.systemPrompt;
       if (input.patch.userPromptTemplate !== undefined) updateData.user_prompt_template = input.patch.userPromptTemplate;
-      if (input.patch.modelId !== undefined) updateData.model_id = input.patch.modelId;
+      if (input.patch.modelId !== undefined) {
+        // One model for every selected module: checked once, unless every one of them already uses it.
+        const current = await ctx.supabase.from('modules').select('model_id').in('id', input.ids);
+        if (current.error) throw createAdminOperationError('读取功能模块', current.error);
+        const same = (current.data ?? []).length > 0 && (current.data ?? []).every(row => row.model_id === input.patch.modelId);
+        if (!same) await assertModuleModel(ctx.supabase as SupabaseClient, input.patch.modelId);
+        updateData.model_id = input.patch.modelId;
+      }
       if (input.patch.platform !== undefined) updateData.platform = input.patch.platform;
       if (input.patch.features !== undefined) updateData.features = serializeTextList(input.patch.features);
       if (input.patch.examples !== undefined) updateData.examples = serializeTextList(input.patch.examples);
