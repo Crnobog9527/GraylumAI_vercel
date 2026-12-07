@@ -111,13 +111,13 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(replay.sent()).toEqual([]);
   });
 
-  it('a lookup the supplier refuses is not charged and nothing else is sent', async () => {
+  it('a lookup the supplier refuses is not charged, and is not reported as a missing channel', async () => {
     const f = fixture({ lookup: new Response('{"detail":{"message":"bad"}}', { status: 500 }) });
     const result = await f.run();
     expect(f.sent()).toEqual(['channel_id:@some-name']);
     expect(f.record.mock.calls[0]![1]).toMatchObject({ cost: '0' });
     expect(f.turnStore.journal()?.fetches ?? []).toEqual([]);
-    expect(result.items[0].fields).toMatchObject({ account: '@some-name', status: 'channel_not_found' });
+    expect(result.items[0].fields).toMatchObject({ account: '@some-name', status: 'lookup_unavailable' });
   });
 
   it('a handle with no channel claims no account and says so', async () => {

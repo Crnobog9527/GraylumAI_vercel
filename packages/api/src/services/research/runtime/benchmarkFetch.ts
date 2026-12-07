@@ -30,9 +30,14 @@ async function savedSubcall(ctx: ResearchToolContext, operationId: string): Prom
     ...(typeof saved.nextCursor === 'string' ? { nextCursor: saved.nextCursor } : {}) } };
 }
 
-/** The @handle's channel id: the shared cache first, else one billed lookup. null = the supplier found no channel. */
+type ChannelLookup = { id: string } | { missing: 'channel_not_found' | 'lookup_unavailable' } | { stop: string; budget: boolean };
+
+/**
+ * The @handle's channel id: the shared cache first, else one billed lookup. Without an id: "channel_not_found" only when the
+ * supplier answered and had none; anything else (refused, timed out, never sent) is "lookup_unavailable".
+ */
 async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, request: SupplierRequest, handle: string,
-  args: ResearchToolArgs<'benchmark_fetch'>): Promise<{ id: string | null } | { stop: string; budget: boolean }> {
+  args: ResearchToolArgs<'benchmark_fetch'>): Promise<ChannelLookup> {
   const cached = (await ctx.profileCache?.read('youtube', 'channel_id', [handle]))?.get(handle)?.profile.fields.id;
   if (typeof cached === 'string') return { id: cached };
   const operationId = stableResearchId(ctx.executionId, 'youtube_channel_id', handle);
@@ -40,7 +45,9 @@ async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, r
     ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
   if (!outcome.sent) return { stop: outcome.stop, budget: outcome.budget };
   const item = ['ok', 'partial'].includes(outcome.result.outcome) ? outcome.result.items[0] : undefined;
-  if (typeof item?.fields.id !== 'string') return { id: null };
+  if (typeof item?.fields.id !== 'string') {
+    return { missing: outcome.result.reason === 'EMPTY_OR_UNRECOGNIZED' ? 'channel_not_found' : 'lookup_unavailable' };
+  }
   await ctx.profileCache?.write('youtube', 'channel_id', [{ account: handle, profile: item, fetchedAt: outcome.result.fetchedAt }]);
   return { id: item.fields.id };
 }
@@ -118,9 +125,9 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       }
       const channel = await youtubeChannel(ctx, budget, request, handle, args);
       if ('stop' in channel) { partial = true; stopReason = channel.stop; stopBudget = channel.budget; break; }
-      if (!channel.id) {
-        logger.warn('api', 'research_benchmark_account_skipped', { platform: 'youtube', reason: 'CHANNEL_NOT_FOUND' });
-        rows.push({ fields: { platform: 'youtube', account: handle, status: 'channel_not_found' }, missing: [] });
+      if ('missing' in channel) {
+        logger.warn('api', 'research_benchmark_account_skipped', { platform: 'youtube', reason: channel.missing.toUpperCase() });
+        rows.push({ fields: { platform: 'youtube', account: handle, status: channel.missing }, missing: [] });
         partial = true;
         continue;
       }
