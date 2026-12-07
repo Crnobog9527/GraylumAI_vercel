@@ -42,6 +42,7 @@ import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCh
   SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   keywordCardHeld, organizerWrote } from './fixedQuestions';
+import { withBenchmarkAnswer } from './benchmarkAnswer';
 import { benchmarkReady, benchmarkToolBytes, turnBenchmarkTools, type BenchmarkDeps } from './tools/benchmark';
 import { preparedResearch, type PreparedResearch } from './tools/benchmarkStore';
 import { logSwallowed, swallow } from '../../lib/swallow';
@@ -369,6 +370,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
           || error.code === 'STOP_LOSS_REACHED')) throw error;
         logSwallowed('turn_mentor_organizer_failed', error, { category: 'ai' });
       }
+      // What the user answered on the benchmark card is written even when the organizer missed it (benchmarkAnswer.ts).
+      organized = withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId });
     }
 
     // The fixed question's card goes under the coach's words (or a later field's, when the coach asked exactly its question),

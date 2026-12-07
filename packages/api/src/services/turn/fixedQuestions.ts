@@ -8,7 +8,8 @@ import type { HistoryItem } from './db';
  * Owner 2026-11-27 option C (MASTER_PLAN §2.1, "固定问题由系统出卡"): a fixed list of neutral questions, each with its short options.
  * The host, not the model, decides when one is asked and shows its card, so a list question always gets its card:
  *  - only a field that has a fixed question gets one; personal fields (experience, strengths, stories, customers, what the user
- *    already has) stay prose, as everything outside the list does;
+ *    already has) stay prose, as everything outside the list does. Benchmark accounts have one (Owner 2026-12-07): "I have some"
+ *    opens a box on the card for the profile links, or "I have none, find them for me";
  *  - only when the next empty field of the step is that field, so the coach's own order of questions is kept, or when the coach
  *    asks a later list field's question word for word (laterFixedQuestions);
  *  - never on the conversation's first opening, a step summary, or once the step is ready or confirmed;
@@ -21,6 +22,8 @@ import type { HistoryItem } from './db';
  */
 type Localized = Record<ReplyLocale, string>;
 export type FixedQuestion = { id: string; fieldId: string; question: Localized; options: Record<ReplyLocale, readonly string[]>;
+  /** The option that opens a box for typing on the card, and the line saying how to fill it. */
+  input?: { option: number; hint: Localized };
   /** Asked only while the step's benchmark search has not started (no keyword or candidate card, no qualified account). */
   beforeResearch?: true };
 
@@ -35,6 +38,14 @@ export const FIXED_QUESTIONS: readonly FixedQuestion[] = [
     question: { 'zh-Hans': '你打算先在哪个平台做？', 'zh-Hant': '你打算先在哪個平台做？', en: 'Which platform do you want to start on?' },
     options: { 'zh-Hans': ['小红书', '抖音', '视频号', 'B站'], 'zh-Hant': ['小紅書', '抖音', 'YouTube', 'Instagram'],
       en: ['TikTok', 'YouTube', 'Instagram', 'Xiaohongshu'] } },
+  { id: 'benchmarks', fieldId: 'benchmarks',
+    question: { 'zh-Hans': '你有没有觉得“我想做成这样”的账号？', 'zh-Hant': '你有沒有覺得「我想做成這樣」的帳號？',
+      en: 'Is there an account you would like yours to be like?' },
+    options: { 'zh-Hans': ['我有对标账号', '我没有对标账号，你帮我找'], 'zh-Hant': ['我有對標帳號', '我沒有對標帳號，你幫我找'],
+      en: ['I have some', 'I have none, find them for me'] },
+    input: { option: 0, hint: { 'zh-Hans': '粘贴主页链接，多个链接一行一个。要完整的主页地址，分享短链认不出来。',
+      'zh-Hant': '貼上主頁連結，多個連結一行一個。要完整的主頁網址，分享短連結認不出來。',
+      en: 'Paste profile links, one per line. Use the full profile address; short share links are not recognised.' } } },
   { id: 'weekly_time', fieldId: 'resources',
     question: { 'zh-Hans': '你每周大概能拿出多少时间做账号？', 'zh-Hant': '你每週大概能拿出多少時間做帳號？',
       en: 'How much time can you give the account each week?' },
@@ -66,7 +77,8 @@ const NO_QUESTIONS = new RegExp(['(不要|别|別|不用|先别|先別|暂时不
   '只(回答|说|說)(我的)?(这个|這個)?(问题|問題)', '直接(回答|(说|說)(结论|結論))',
   '\\bno (more )?(questions|options)\\b', "\\bdon'?t ask\\b", '\\bwithout (any )?(questions|options)\\b', '\\bjust answer\\b'].join('|'), 'i');
 
-export type ChosenQuestion = { fixed: FixedQuestion; question: string; options: readonly string[] };
+export type ChosenQuestion = { fixed: FixedQuestion; question: string; options: readonly string[];
+  input?: { option: number; hint: string } };
 
 /** The question texts of the cards saved in this round (any step), from the saved replies (mentorReplyBody). */
 function askedInRound(history: readonly HistoryItem[], roundId: string): Set<string> {
@@ -116,7 +128,8 @@ function plan(input: Pick): { next: string | null; questions: Map<string, Chosen
   for (const field of missing) {
     const fixed = FIXED_QUESTIONS.find(q => q.fieldId === field.id && !(q.beforeResearch && researchStarted)
       && !Object.values(q.question).some(text => asked.has(text)));
-    if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale] });
+    if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale],
+      ...(fixed.input ? { input: { option: fixed.input.option, hint: fixed.input.hint[input.locale] } } : {}) });
   }
   return { next: next?.id ?? null, questions };
 }
@@ -171,7 +184,7 @@ export function organizerWrote(output: unknown, stepId: string, fieldId: string)
 /** The card the host shows under the coach's words: no recommendation; the coach's words are its message. */
 export function fixedQuestionCard(chosen: ChosenQuestion, message: string): QuestionCard {
   return questionToolCardSchema.parse({ question: chosen.question, options: [...chosen.options], recommended: null, message,
-    recommendationReason: null });
+    recommendationReason: null, ...(chosen.input ? { input: chosen.input } : {}) });
 }
 
 /** Fixed host text when the keyword card is held back (Owner 2026-11-28, J); never model-written. */

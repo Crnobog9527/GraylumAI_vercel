@@ -85,14 +85,20 @@ export const questionCardSchema = z
   .refine(card => card.recommended === null || card.recommended < card.options.length, "recommended out of range");
 export const questionMessageSchema = cardText(AGENT_TURN_MESSAGE_LIMIT);
 /** New calls require all five fields. Legacy storage remains readable separately. */
+/**
+ * Host-only (the model's tool schema has no such field): the option at `option` is not sent on a click; it opens a box in the
+ * card where the user types several lines (profile links), with `hint` saying how. The typed text is sent as a free answer.
+ */
+const cardInputSchema = z.object({ option: z.number().int().min(0).max(MAX_OPTIONS - 1), hint: cardText(OPTION_MAX_CHARS) }).strict();
 export const questionToolCardSchema = questionCardSchema.safeExtend({
   message: questionMessageSchema,
   recommendationReason: cardText(AGENT_TURN_MESSAGE_LIMIT).nullable(),
-}).refine(card => card.recommended === null
+  input: cardInputSchema.optional(),
+}).refine(card => !card.input || card.input.option < card.options.length, "input option out of range").refine(card => card.recommended === null
   ? card.recommendationReason === null : card.recommendationReason !== null,
 "recommendation reason must match recommended");
 export type QuestionCard = z.infer<typeof questionCardSchema> & {
-  message?: string; recommendationReason?: string | null;
+  message?: string; recommendationReason?: string | null; input?: z.infer<typeof cardInputSchema>;
 };
 
 /**
