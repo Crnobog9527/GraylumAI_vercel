@@ -112,6 +112,8 @@ export function researchOpeningInstructions(host: Pick<HostTurnContext, 'opening
     'If the user said they have or want no profile links, ask only for keywords and never for links.',
     'Otherwise, if saved benchmark names lack links, ask for full profile URLs; else ask for keywords or profile URLs.',
     'Say availability will be checked when the user replies; do not promise a search or verification.',
+    'If the user already gave benchmark links, name them, judge them from the data you have or say they are not checked yet,',
+    'and never ask which kind of account to learn from.',
   ].join(' ');
 }
 

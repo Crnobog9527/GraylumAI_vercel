@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { questionToolCardSchema, readAgentTurnBody, type QuestionCard } from '../../shared/agentTurn';
 import type { ReplyLocale } from '../../shared/replyLocales';
+import { linksIn } from '../research/tools/accountLinks';
+import { withScheme } from '../../shared/profileLinks';
 import type { HostTurnContext } from './agent/hostTurn';
 import type { HistoryItem } from './db';
 
@@ -24,6 +26,8 @@ type Localized = Record<ReplyLocale, string>;
 export type FixedQuestion = { id: string; fieldId: string; question: Localized; options: Record<ReplyLocale, readonly string[]>;
   /** The option that opens a box for typing on the card, and the line saying how to fill it. */
   input?: { option: number; hint: Localized; prefix: Localized };
+  /** One line under each option: what it means and when to choose it. */
+  descriptions?: Record<ReplyLocale, readonly string[]>;
   /** Asked only while the step's benchmark search has not started (no keyword or candidate card, no qualified account). */
   beforeResearch?: true };
 
@@ -64,7 +68,15 @@ export const FIXED_QUESTIONS: readonly FixedQuestion[] = [
   { id: 'benchmark_kind', fieldId: 'benchmark_findings', beforeResearch: true,
     question: { 'zh-Hans': '你想先参考哪一类账号？', 'zh-Hant': '你想先參考哪一類帳號？', en: 'Which kind of account do you want to learn from first?' },
     options: { 'zh-Hans': ['本地同行', '外地同类博主', '相邻品类'], 'zh-Hant': ['本地同行', '外地同類創作者', '相鄰品類'],
-      en: ['Local peers', 'Similar creators elsewhere', 'Neighbouring niches'] } },
+      en: ['Local peers', 'Similar creators elsewhere', 'Neighbouring niches'] },
+    descriptions: {
+      'zh-Hans': ['和你同城、同一行业的账号。靠到店或本地客户赚钱时选它。', '别的地方做同样内容的账号。生意不限本地、想直接借鉴选题和拍法时选它。',
+        '看你内容的是同一批人，但做的是别的题材。同类账号很少或想做出差别时选它。'],
+      'zh-Hant': ['和你同城、同一行業的帳號。靠到店或本地客人賺錢時選它。', '別的地方做同樣內容的帳號。生意不限本地、想直接借鏡選題和拍法時選它。',
+        '看你內容的是同一批人，但做的是別的題材。同類帳號很少或想做出差別時選它。'],
+      en: ['Same city, same trade. Choose it when your customers are local.',
+        'The same content made elsewhere. Choose it to borrow topics and formats when you are not tied to one place.',
+        'Same audience, a different subject. Choose it when few accounts do what you do, or to stand apart.'] } },
 ];
 
 /** Fixed host text that comes with the question (per-turn data in the current message, never in the cached instructions). */
@@ -79,7 +91,7 @@ const NO_QUESTIONS = new RegExp(['(不要|别|別|不用|先别|先別|暂时不
   '只(回答|说|說)(我的)?(这个|這個)?(问题|問題)', '直接(回答|(说|說)(结论|結論))',
   '\\bno (more )?(questions|options)\\b', "\\bdon'?t ask\\b", '\\bwithout (any )?(questions|options)\\b', '\\bjust answer\\b'].join('|'), 'i');
 
-export type ChosenQuestion = { fixed: FixedQuestion; question: string; options: readonly string[];
+export type ChosenQuestion = { fixed: FixedQuestion; question: string; options: readonly string[]; descriptions?: readonly string[];
   input?: { option: number; hint: string; prefix: string } };
 
 /** The question texts of the cards saved in this round (any step), from the saved replies (mentorReplyBody). */
@@ -106,6 +118,10 @@ function answeredField(history: readonly HistoryItem[]): string | null {
   return FIXED_QUESTIONS.find(q => Object.values(q.question).includes(question))?.fieldId ?? null;
 }
 
+/** The user's own benchmark links are on the list: they are judged directly, no kind of account is asked (Owner 2026-12-07). */
+const ownBenchmarks = (host: HostTurnContext) => host.checklist.some(step => step.fields.some(field =>
+  field.id === 'benchmarks' && linksIn(withScheme(field.value ?? '')).length > 0));
+
 type Pick = { host: HostTurnContext; history: readonly HistoryItem[]; roundId: string; locale: ReplyLocale;
   firstOpening: boolean; summary: boolean; mode: unknown; words: string };
 
@@ -128,9 +144,10 @@ function plan(input: Pick): { next: string | null; questions: Map<string, Chosen
   const asked = askedInRound(input.history, input.roundId);
   const questions = new Map<string, ChosenQuestion>();
   for (const field of missing) {
-    const fixed = FIXED_QUESTIONS.find(q => q.fieldId === field.id && !(q.beforeResearch && researchStarted)
+    const fixed = FIXED_QUESTIONS.find(q => q.fieldId === field.id && !(q.beforeResearch && (researchStarted || ownBenchmarks(host)))
       && !Object.values(q.question).some(text => asked.has(text)));
     if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale],
+      ...(fixed.descriptions ? { descriptions: fixed.descriptions[input.locale] } : {}),
       ...(fixed.input ? { input: { option: fixed.input.option, hint: fixed.input.hint[input.locale],
         prefix: fixed.input.prefix[input.locale] } } : {}) });
   }
@@ -187,7 +204,8 @@ export function organizerWrote(output: unknown, stepId: string, fieldId: string)
 /** The card the host shows under the coach's words: no recommendation; the coach's words are its message. */
 export function fixedQuestionCard(chosen: ChosenQuestion, message: string): QuestionCard {
   return questionToolCardSchema.parse({ question: chosen.question, options: [...chosen.options], recommended: null, message,
-    recommendationReason: null, ...(chosen.input ? { input: chosen.input } : {}) });
+    recommendationReason: null, ...(chosen.input ? { input: chosen.input } : {}),
+    ...(chosen.descriptions ? { descriptions: [...chosen.descriptions] } : {}) });
 }
 
 /** Fixed host text when the keyword card is held back (Owner 2026-11-28, J); never model-written. */
@@ -213,5 +231,6 @@ export function keywordCardHeld(input: { host: HostTurnContext; history: readonl
   const research = host.research;
   const started = Boolean(research && (research.cards.length > 0 || research.benchmarks.qualified > 0));
   const shown = Object.values(kind.question).some(text => askedInRound(input.history, input.roundId).has(text));
-  return input.mode !== 'mentor' || started || findings?.status !== 'missing' || shown ? null : KEYWORDS_BEFORE_KIND;
+  return input.mode !== 'mentor' || started || findings?.status !== 'missing' || shown || ownBenchmarks(host)
+    ? null : KEYWORDS_BEFORE_KIND;
 }

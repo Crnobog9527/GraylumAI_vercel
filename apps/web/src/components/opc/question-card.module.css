@@ -25,7 +25,6 @@
 .input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #e6e6e6;border-radius:10px;background:#fff;color:#262626;
   font:inherit;font-size:13px;line-height:20px;resize:vertical}
 .input:focus-visible{border-color:#a1a1aa;outline:0}
-.warn{margin:0;color:#b42318;font-size:12px;line-height:18px}
 .card .send{justify-self:end;min-height:34px;padding:6px 16px;border:0;border-radius:10px;background:#262626;color:#fff;font:inherit;
   font-size:13px;line-height:20px;cursor:pointer}
 .card .send:disabled{background:#e4e4e7;color:#6b6b6b;cursor:not-allowed}
@@ -38,6 +37,12 @@
 .card.docked .option{width:auto;max-width:100%;min-height:34px;padding:6px 12px;border:1px solid #e6e6e6;border-radius:10px;line-height:20px}
 .card.docked .option:hover:not(:disabled),.card.docked .option:focus-visible{border-color:#d4d4d8}
 .docked .reason{flex-basis:100%;margin:0 0 2px;padding:0 4px}
+/* Options with a line of explanation read as rows, not chips: the name, then its line, the whole row clickable. */
+.described .option{flex-wrap:wrap;column-gap:8px;row-gap:0}
+.detail{flex-basis:100%;color:#6b6b6b;font-size:12px;line-height:18px}
+.docked .options.described{display:grid}
+.docked .options.described .optionItem{display:grid}
+.card.docked .described .option{width:100%}
 /* The 32px fold button reaches below the 18px title into the question line: keep both clear of it. */
 .docked .head,.docked .question{padding-right:36px}
 /* At least 32px to tap; inside the box so the scrolling dock never overflows. */

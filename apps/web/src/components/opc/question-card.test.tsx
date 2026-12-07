@@ -172,6 +172,22 @@ describe("QuestionCardView: a card with its own box for links (Owner 2026-12-07)
       .toBe("我的对标账号：\n1. https://a.example/x\n抖音: https://b.example/y");
   });
 
+  // Owner 2026-12-07 (i1_1): three addresses without "https://" could not be sent.
+  it("adds https:// to bare addresses instead of turning them away", () => {
+    expect(linkAnswer("我的对标账号：", "www.youtube.com/@DAOJIE\nyoutube.com/@mediastorm6801\n1.www.tiktok.com/@a\n@www.youtube.com/@qiuzhi2046"))
+      .toBe("我的对标账号：\nhttps://www.youtube.com/@DAOJIE\nhttps://youtube.com/@mediastorm6801\n1. https://www.tiktok.com/@a\nhttps://www.youtube.com/@qiuzhi2046");
+    // Already complete addresses and ordinary words stay as typed.
+    expect(linkAnswer("我的对标账号：", "https://www.youtube.com/@a 我喜欢 youtube.com 上的 @b"))
+      .toBe("我的对标账号：\nhttps://www.youtube.com/@a 我喜欢 youtube.com 上的 @b");
+  });
+
+  it("shows one line of explanation under each option", () => {
+    const html = render({ card: { question: "参考哪一类？", options: ["本地同行", "相邻品类"], recommended: null,
+      descriptions: ["同城同行业", "同一批观众"] } });
+    expect(html).toContain("同城同行业");
+    expect(html).toContain("同一批观众");
+  });
+
   it("the box says how to separate links and cannot send while empty", () => {
     const html = renderToStaticMarkup(createElement(LinkBox, { hint: links.input.hint, onSend: () => {} }));
     expect(html).toContain(links.input.hint);

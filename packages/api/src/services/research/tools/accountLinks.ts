@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Profile links → (platform, canonical account) for benchmark authorization (plan §2.1 `user_message`).
 // The host parses links itself and only trusts whole profile links, never substrings of the message.
+import { withScheme } from '../../../shared/profileLinks';
 import { accountPatternFor } from '../vendors/tikhub';
 import type { SocialPlatform } from '../vendors/types';
 
@@ -112,11 +113,11 @@ export function linksIn(text: string): string[] {
   });
 }
 
-/** Every distinct profile account linked in a message, in order of appearance. */
+/** Every distinct profile account the user linked in a message, with or without "https://", in order of appearance. */
 export function profileLinksIn(message: string): CanonicalAccount[] {
   const seen = new Set<string>();
   const found: CanonicalAccount[] = [];
-  for (const link of linksIn(message)) {
+  for (const link of linksIn(withScheme(message))) {
     const parsed = parseProfileLink(link);
     if (!parsed) continue;
     const key = `${parsed.platform}:${parsed.account}`;

@@ -96,11 +96,14 @@ export const questionToolCardSchema = questionCardSchema.safeExtend({
   message: questionMessageSchema,
   recommendationReason: cardText(AGENT_TURN_MESSAGE_LIMIT).nullable(),
   input: cardInputSchema.optional(),
-}).refine(card => !card.input || card.input.option < card.options.length, "input option out of range").refine(card => card.recommended === null
+  /** Host-only: one short line under each option saying what choosing it means (Owner 2026-12-07). */
+  descriptions: z.array(cardText(OPTION_MAX_CHARS)).max(MAX_OPTIONS).optional(),
+}).refine(card => !card.descriptions || card.descriptions.length === card.options.length, "one description per option")
+  .refine(card => !card.input || card.input.option < card.options.length, "input option out of range").refine(card => card.recommended === null
   ? card.recommendationReason === null : card.recommendationReason !== null,
 "recommendation reason must match recommended");
 export type QuestionCard = z.infer<typeof questionCardSchema> & {
-  message?: string; recommendationReason?: string | null; input?: z.infer<typeof cardInputSchema>;
+  message?: string; recommendationReason?: string | null; input?: z.infer<typeof cardInputSchema>; descriptions?: string[];
 };
 
 /**
