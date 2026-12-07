@@ -8,7 +8,7 @@ import { FIXED_QUESTIONS, fixedQuestionCard } from './fixedQuestions';
 
 const fixed = FIXED_QUESTIONS.find(q => q.id === 'benchmarks')!;
 const card = fixedQuestionCard({ fixed, question: fixed.question['zh-Hans'], options: fixed.options['zh-Hans'],
-  input: { option: fixed.input!.option, hint: fixed.input!.hint['zh-Hans'] } }, '说明');
+  input: { option: fixed.input!.option, hint: fixed.input!.hint['zh-Hans'], prefix: fixed.input!.prefix['zh-Hans'] } }, '说明');
 const answered = (optionIndex?: number) => ({ executionId: '7', card, ...(optionIndex === undefined ? {} : { optionIndex }) });
 const fields = { 'step-1': { schema: [{ id: 'benchmarks' }, { id: 'resources' }] } };
 const patches = (output: unknown) => readCaptureOutput(JSON.stringify(output), fields)!.patches;
@@ -17,7 +17,7 @@ const A = 'https://www.tiktok.com/@alpha', B = 'https://www.xiaohongshu.com/user
 
 describe('Owner 2026-12-07: the benchmark card', () => {
   it('carries the box for the links through the stored body', () => {
-    expect(readAgentTurnBody(agentTurnBody('说明', card)).card?.input).toEqual({ option: 0, hint: fixed.input!.hint['zh-Hans'] });
+    expect(readAgentTurnBody(agentTurnBody('说明', card)).card?.input).toEqual({ option: 0, hint: fixed.input!.hint['zh-Hans'], prefix: '我的对标账号：' });
   });
   it('accepts several links one per line or separated by commas', () => {
     for (const separator of ['\n', ',', ', ', '，', '、'])
@@ -51,7 +51,22 @@ describe('Owner 2026-12-07: the benchmark card', () => {
     const many = Array.from({ length: 20 }, (_, i) => A + i);
     const value = patches(withBenchmarkAnswer(empty, { answered: answered(), words: many.join('\n'), stepId: 'step-1' }))[0]!.value;
     expect(value.length).toBeLessThanOrEqual(400);
-    for (const line of value.split('\n')) expect(many).toContain(line);
+    for (const line of value.split('\n').filter(line => line.startsWith('http'))) expect(many).toContain(line);
+  });
+  it('leaves a typed sentence with a link to the organizer, but writes a boxed answer with a name', () => {
+    expect(withBenchmarkAnswer(empty, { answered: answered(), words: '我没有对标账号，这是我自己的主页 ' + A, stepId: 'step-1' })).toBe(empty);
+    const words = '我的对标账号：\n做饭的阿明 ' + A;
+    expect(patches(withBenchmarkAnswer(empty, { answered: answered(), words, stepId: 'step-1' }))[0]!.value).toBe(words);
+  });
+  it('repairs a half-formed organizer output so the patch is not refused with it', () => {
+    for (const output of [{ patches: [] }, { inputKind: 'nope', patches: [], notes: [] }, 'text'])
+      expect(patches(withBenchmarkAnswer(output, { answered: answered(), words: A, stepId: 'step-1' }))[0]!.value).toBe(A);
+  });
+  it('drops tracking queries from profile links and says how many links did not fit', () => {
+    const long = B + '?xsec_token=' + 'x'.repeat(200);
+    const value = (words: string) => patches(withBenchmarkAnswer(empty, { answered: answered(), words, stepId: 'step-1' }))[0]!.value;
+    expect(value(long + '\n' + A + '?_t=' + 'y'.repeat(200))).toBe(B + '\n' + A);
+    expect(value(Array.from({ length: 20 }, (_, i) => A + i).join('\n'))).toMatch(/另有 \d+ 个链接见对话/);
   });
   it('leaves every other turn alone', () => {
     expect(withBenchmarkAnswer(empty, { answered: undefined, words: A, stepId: 'step-1' })).toBe(empty);

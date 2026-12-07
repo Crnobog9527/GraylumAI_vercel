@@ -23,7 +23,7 @@ import type { HistoryItem } from './db';
 type Localized = Record<ReplyLocale, string>;
 export type FixedQuestion = { id: string; fieldId: string; question: Localized; options: Record<ReplyLocale, readonly string[]>;
   /** The option that opens a box for typing on the card, and the line saying how to fill it. */
-  input?: { option: number; hint: Localized };
+  input?: { option: number; hint: Localized; prefix: Localized };
   /** Asked only while the step's benchmark search has not started (no keyword or candidate card, no qualified account). */
   beforeResearch?: true };
 
@@ -45,7 +45,8 @@ export const FIXED_QUESTIONS: readonly FixedQuestion[] = [
       en: ['I have some', 'I have none, find them for me'] },
     input: { option: 0, hint: { 'zh-Hans': '粘贴主页链接，多个链接一行一个。要完整的主页地址，分享短链认不出来。',
       'zh-Hant': '貼上主頁連結，多個連結一行一個。要完整的主頁網址，分享短連結認不出來。',
-      en: 'Paste profile links, one per line. Use the full profile address; short share links are not recognised.' } } },
+      en: 'Paste profile links, one per line. Use the full profile address; short share links are not recognised.' },
+      prefix: { 'zh-Hans': '我的对标账号：', 'zh-Hant': '我的對標帳號：', en: 'My benchmark accounts:' } } },
   { id: 'weekly_time', fieldId: 'resources',
     question: { 'zh-Hans': '你每周大概能拿出多少时间做账号？', 'zh-Hant': '你每週大概能拿出多少時間做帳號？',
       en: 'How much time can you give the account each week?' },
@@ -78,7 +79,7 @@ const NO_QUESTIONS = new RegExp(['(不要|别|別|不用|先别|先別|暂时不
   '\\bno (more )?(questions|options)\\b', "\\bdon'?t ask\\b", '\\bwithout (any )?(questions|options)\\b', '\\bjust answer\\b'].join('|'), 'i');
 
 export type ChosenQuestion = { fixed: FixedQuestion; question: string; options: readonly string[];
-  input?: { option: number; hint: string } };
+  input?: { option: number; hint: string; prefix: string } };
 
 /** The question texts of the cards saved in this round (any step), from the saved replies (mentorReplyBody). */
 function askedInRound(history: readonly HistoryItem[], roundId: string): Set<string> {
@@ -129,7 +130,8 @@ function plan(input: Pick): { next: string | null; questions: Map<string, Chosen
     const fixed = FIXED_QUESTIONS.find(q => q.fieldId === field.id && !(q.beforeResearch && researchStarted)
       && !Object.values(q.question).some(text => asked.has(text)));
     if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale],
-      ...(fixed.input ? { input: { option: fixed.input.option, hint: fixed.input.hint[input.locale] } } : {}) });
+      ...(fixed.input ? { input: { option: fixed.input.option, hint: fixed.input.hint[input.locale],
+        prefix: fixed.input.prefix[input.locale] } } : {}) });
   }
   return { next: next?.id ?? null, questions };
 }

@@ -81,7 +81,8 @@ export function QuestionCardView({
           {OTHER_LABEL}
         </button>
       </div>
-      {card.input && boxOpen && <LinkBox hint={card.input.hint} disabled={disabled} onSend={text => onAnswer?.(text)}/>}
+      {card.input && boxOpen && <LinkBox hint={card.input.hint} disabled={disabled}
+        onSend={text => onAnswer?.(linkAnswer(card.input!.prefix, text))}/>}
       {/* Last in reading order so the options come first; drawn top-right. */}
       {docked && onDismiss && (
         <button type="button" className={styles.dismiss} aria-label="收起提问" onClick={onDismiss}><X size={15}/></button>
@@ -90,12 +91,15 @@ export function QuestionCardView({
   );
 }
 
+/** What the box sends: the card's prefix, then the typed text with a space before a link stuck to a number or label ("1.https://"). */
+export const linkAnswer = (prefix: string, text: string) => prefix + "\n" + text.trim().replace(/([.):：,;])(?=https?:\/\/)/gi, "$1 ");
+
 /** The card's own box for profile links. It sends only text that carries a link, so a stray word is not sent as the answer. */
 export function LinkBox({ hint, disabled, onSend }: { hint: string; disabled?: boolean; onSend: (text: string) => void }) {
   const hintId = useId(), [text, setText] = useState(""), [missing, setMissing] = useState(false);
   const send = () => {
     if (!/https?:\/\//i.test(text)) return setMissing(true);
-    onSend(text.trim());
+    onSend(text);
   };
   return (
     <div className={styles.box}>

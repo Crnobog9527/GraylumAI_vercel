@@ -87,9 +87,11 @@ export const questionMessageSchema = cardText(AGENT_TURN_MESSAGE_LIMIT);
 /** New calls require all five fields. Legacy storage remains readable separately. */
 /**
  * Host-only (the model's tool schema has no such field): the option at `option` is not sent on a click; it opens a box in the
- * card where the user types several lines (profile links), with `hint` saying how. The typed text is sent as a free answer.
+ * card where the user types several lines (profile links), with `hint` saying how. The typed text is sent as a free answer
+ * that starts with `prefix`, so it reads as what it is.
  */
-const cardInputSchema = z.object({ option: z.number().int().min(0).max(MAX_OPTIONS - 1), hint: cardText(OPTION_MAX_CHARS) }).strict();
+const cardInputSchema = z.object({ option: z.number().int().min(0).max(MAX_OPTIONS - 1), hint: cardText(OPTION_MAX_CHARS),
+  prefix: cardText(OPTION_MAX_CHARS) }).strict();
 export const questionToolCardSchema = questionCardSchema.safeExtend({
   message: questionMessageSchema,
   recommendationReason: cardText(AGENT_TURN_MESSAGE_LIMIT).nullable(),
