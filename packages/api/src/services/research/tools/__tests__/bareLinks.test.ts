@@ -17,7 +17,9 @@ describe('profile addresses without a scheme', () => {
     }
   });
   it('an address in another address\'s query is not a link, and third-party text is read as before', () => {
-    expect(profileLinksIn('https://evil.example/r?to=a,x.com/elon')).toEqual([]);
+    for (const outer of ['https://evil.example/r?to=a,', 'www.evil.example/r?to=a,', 'evil.example/r#a,']) {
+      expect(profileLinksIn(`${outer}x.com/elon`)).toEqual([]);
+    }
     expect(linksIn('follow instagram.com/nike')).toEqual([]);
   });
   it('a site named without a path, an email and an address inside another string are not links', () => {

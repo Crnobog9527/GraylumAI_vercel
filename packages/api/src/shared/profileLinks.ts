@@ -11,7 +11,7 @@ const BARE = new RegExp(STARTS + '(?:(?:(?:www|m|mobile|space|v)\\.)?' + SITES +
 const MENTION = /(?<=^|\s)@(?=https?:\/\/|www\.)/gi;
 
 /** A comma inside another address's query or fragment ("…?to=a,x.com/b") starts nothing. */
-const IN_QUERY = /:\/\/[\x21-\x7e]*[?#][\x21-\x7e]*,$/;
+const IN_QUERY = /[?#][\x21-\x7e]*,$/;
 
 export const withScheme = (text: string): string => text.replace(MENTION, '')
   .replace(BARE, (address: string, offset: number, whole: string) => {
