@@ -40,7 +40,8 @@ export function mentorTailNotices(ctx: {
   const notices: ChatNotice[] = [];
   if (ctx.livePhase) {
     const incomplete = ctx.livePhase === "incomplete" || ctx.livePhase === "stop_unconfirmed";
-    notices.push({ id: "live", tone: incomplete ? "warning" : "status", busy: !incomplete, text: livePhaseNotice(ctx.livePhase),
+    // While the coach writes (phase mentor) its bubble already spins: this line holds 停止 without a third spinner.
+    notices.push({ id: "live", tone: incomplete ? "warning" : "status", busy: !incomplete && ctx.livePhase !== "mentor", text: livePhaseNotice(ctx.livePhase),
       ...(ctx.stop && !incomplete ? { actions: [{ label: CHAT_ACTION.stop, ...ctx.stop }] } : {}) });
   } else if (ctx.replying && !ctx.lastTurnOpen) notices.push({ id: "replying", tone: "status", busy: true, text: "正在回复…" });
   if (ctx.saving) notices.push({ id: "saving", tone: "status", text: "正在保存最新修改。保存完成前不会确认步骤或采用计划。" });

@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ReactNode, Ref, UIEventHandler } from "react";
+import { Loader2 } from "lucide-react";
 import { ChatPendingStatus } from "@/components/chat/ChatInlineNotice";
 import resultStyles from "@/components/opc/positioning-result.module.css";
 import { MentorMarkdown } from "@/app/(zh-hans)/app/positioning/[draftId]/MentorMarkdown";
@@ -111,13 +112,17 @@ export function MentorPendingMessage({ requestId, stepTitle, text, sending, acce
   );
 }
 
-/** A reply streaming before its turn is listed; without text yet it says "正在思考…". */
+/**
+ * A reply being written. Without text yet, its bubble is where the coach shows it is thinking (one spinner, POSITIONING-FIX: Owner
+ * 2026-12-07 saw a second "正在思考" in the step list above); the first streamed text takes its place.
+ */
 export function MentorLiveReply({ text }: { text: string }) {
   return (
     <div data-message-role="assistant" aria-label="AI 自媒体陪跑教练正在回复" className="mr-4 rounded-xl border border-[var(--border-primary)] p-3">
       <span className={resultStyles.agentIdentity}><img src="/graylum-logo.png" alt=""/>AI 自媒体陪跑教练</span>
       {text ? <MentorMarkdown className={`mt-1 ${resultStyles.messageBody}`} text={text} live/>
-        : <p className={`mt-1 ${resultStyles.messageBody}`}>正在思考…</p>}
+        : <p className={`mt-1 flex items-center gap-2 ${resultStyles.messageBody}`} data-coach-thinking role="status">
+          <Loader2 aria-hidden size={14} className="animate-spin motion-reduce:animate-none"/>正在思考…</p>}
     </div>
   );
 }

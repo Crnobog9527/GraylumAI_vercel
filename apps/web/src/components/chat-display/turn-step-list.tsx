@@ -15,11 +15,14 @@ import { ImageStepCards } from './image-step-cards';
  *  - `live`: this reply is being written now (false for a reply read back from history).
  *  - `hasText`: some of its text has arrived.
  *  - `thinkLabel`: what the line before the first step or text says instead of "正在思考…" (a reply that has no tools, such as the report).
+ *  - `thinking`: false where the reply's own bubble shows that it is thinking (the positioning coach, POSITIONING-FIX: Owner 2026-12-07
+ *    saw two "正在思考" at once); the list then shows only real steps.
  */
-export function TurnStepList({ steps, live = false, hasText = false, thinkLabel }:
-  { steps: readonly ReplyStep[]; live?: boolean; hasText?: boolean; thinkLabel?: string }) {
+export function TurnStepList({ steps, live = false, hasText = false, thinkLabel, thinking = true }:
+  { steps: readonly ReplyStep[]; live?: boolean; hasText?: boolean; thinkLabel?: string; thinking?: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const shown = visibleSteps(steps, live, hasText).map(step => step.tool === 'think' && thinkLabel ? { ...step, label: thinkLabel } : step);
+  const shown = (thinking ? visibleSteps(steps, live, hasText) : [...steps])
+    .map(step => step.tool === 'think' && thinkLabel ? { ...step, label: thinkLabel } : step);
   if (!shown.length) return null;
   const open = stepsOpen(steps, live, hasText, chosen);
   // INTEGRATION-SHOTVIVA: an image stays visible under the steps whether the list is folded or open.

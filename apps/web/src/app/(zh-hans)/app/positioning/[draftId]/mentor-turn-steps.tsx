@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ResearchCallList } from "@/components/research/research-call-list";
 import type { ResearchCall } from "@/components/research/research-model";
 import { TurnStepList } from "@/components/chat-display/turn-step-list";
+import { MentorLiveReply } from "@/components/chat-display/mentor-messages";
 import { REOPENED_HINT, slowHint } from "@/components/chat-display/turn-steps-model";
 import hintStyles from "@/components/chat-display/turn-steps.module.css";
 import type { ReplyStep } from "@/components/chat-display/turn-step-list-model";
@@ -48,7 +49,7 @@ function TurnHint({ reopened, quiet }: { reopened: boolean; quiet: boolean }) {
  * The stage notices (reading, organizer, saving, ...) stay in mentor-notices.
  */
 export function MentorTurnSteps({ live, reply, execution, calls, stale = false }: {
-  live: LiveReply | null; reply: { text: string; notice?: ReplyNotice }; calls: readonly ResearchCall[];
+  live: LiveReply | null; reply: { text: string; card?: unknown; notice?: ReplyNotice }; calls: readonly ResearchCall[];
   /** The execution (a reply); its `steps` are what the server kept for it, read back after a reload. */
   execution?: { executionId: string; state: string; steps?: readonly ReplyStep[] | null };
   /** The reopen grace period is over: an open organizer is no longer shown as "still in the background". */
@@ -68,10 +69,13 @@ export function MentorTurnSteps({ live, reply, execution, calls, stale = false }
   // A reply that has ended keeps its steps above it, folded to "已完成 N 个步骤": the ones this page watched, else the ones the server kept.
   const ended = (here && live!.steps?.length ? live!.steps : execution?.steps ?? [])
     .filter(step => userStep(step) && step.state !== "running" && !(step.tool === "research" && calls.length > 0));
+  // The coach's bubble says it is thinking until its first text (or its card) arrives: the step list only lists real steps.
+  const thinking = !reply.text.trim() && !later && !reply.card && !live?.card;
   return <>
     <ResearchCallList calls={calls}/>
     {(streaming || reopened) ? <>
-      <TurnStepList steps={shownSteps} live hasText={Boolean(reply.text.trim()) || later}/>
+      <TurnStepList steps={shownSteps} live hasText={Boolean(reply.text.trim()) || later} thinking={false}/>
+      {thinking && <MentorLiveReply text=""/>}
       <TurnHint reopened={reopened} quiet={noticed}/>
     </> : <TurnStepList steps={ended}/>}
   </>;
