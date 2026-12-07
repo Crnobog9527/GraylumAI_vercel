@@ -9,6 +9,14 @@ describe("mentorTailNotices", () => {
     expect(mentorTailNotices(base)).toEqual([]);
   });
 
+  it("while the coach writes, the live line only says when it is charged, without a spinner of its own (POSITIONING-FIX)", () => {
+    // The coach's bubble spins and the step list shows real steps: no "进度见上方各步" pointing at nothing, no third spinner.
+    const [line] = mentorTailNotices({ ...base, livePhase: "mentor", stop: { onClick: vi.fn() } });
+    expect(line).toMatchObject({ id: "live", text: "这一轮完成后才结算费用。", busy: false });
+    expect(line!.actions?.map(action => action.label)).toEqual(["停止"]);
+    expect(mentorTailNotices({ ...base, livePhase: "saving" })[0]).toMatchObject({ busy: true });
+  });
+
   it("shows 正在回复… once: not with a live stream or an open turn that says so", () => {
     expect(mentorTailNotices({ ...base, replying: true })).toMatchObject([{ id: "replying", text: "正在回复…" }]);
     expect(mentorTailNotices({ ...base, replying: true, lastTurnOpen: true })).toEqual([]);
