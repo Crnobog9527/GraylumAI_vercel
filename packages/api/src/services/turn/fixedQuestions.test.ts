@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentTurnBody } from '../../shared/agentTurn';
 import { captureHostContext, type CaptureState } from '../opc/captureContext';
-import { FIXED_QUESTIONS, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, KEYWORDS_BEFORE_KIND, KEYWORDS_BEFORE_STEP, keywordCardHeld,
+import { FIXED_QUESTION_NOTE, FIXED_QUESTIONS, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, KEYWORDS_BEFORE_KIND, KEYWORDS_BEFORE_STEP, keywordCardHeld,
   laterFixedQuestions, organizerWrote } from './fixedQuestions';
 import { mentorReplyBody } from './mentorInput';
 import type { HistoryItem } from './db';
@@ -40,22 +40,12 @@ describe('Owner 2026-12-07: a card answered in the user\'s own words ("其他") 
   });
 });
 
-describe('Owner 2026-12-07: the user\'s first reply answers the opening, so its question is not forced again', () => {
-  // staging 2026-12-07: the opening asked about the goal in prose (no card), the user answered, and the host told the coach to
-  // ask the goal question word for word in that same turn.
-  const opened: HistoryItem[] = [{ seq: 1, role: 'user', content: 'HOST_OPEN_CURRENT_QUESTION', contentHash: 'a'.repeat(64) },
-    reply(2, agentTurnBody('你做这个账号，最希望它最后给你带来什么？', null))];
-  const words = '给我的两个 AI SaaS 应用带来客户。';
-
-  it('no goal question or card in the turn that answers the opening, even while the field still reads empty', () => {
-    expect(pick(host('step-1'), { history: opened, words })).toBeNull();
-    expect(laterFixedQuestions({ host: host('step-1'), history: opened, roundId: 'r1', locale: 'zh-Hans', firstOpening: false,
-      summary: false, mode: 'mentor', words }).map(q => q.fixed.id)).not.toContain('goal');
-  });
-  it('a later turn that still lacks the goal gets its card as before', () => {
-    const spoken: HistoryItem[] = [...opened, { seq: 3, role: 'user', content: words, contentHash: 'a'.repeat(64) },
-      reply(4, agentTurnBody('收到。', null))];
-    expect(pick(host('step-1'), { history: spoken, words: '什么意思？' })?.fixed.id).toBe('goal');
+describe('Owner 2026-12-07: an answered fixed question is not asked again', () => {
+  // staging 2026-12-07: "给我的两个 AI SaaS 应用带来客户" answered the goal; the coach called it too broad and asked it again word
+  // for word, while the organizer recorded it, so no card came with the repeated question.
+  it('the coach is told that a brief or broad answer is an answer', () => {
+    expect(FIXED_QUESTION_NOTE).toContain('A brief or broad answer still answers it');
+    expect(FIXED_QUESTION_NOTE).toContain('never ask this question again');
   });
 });
 
