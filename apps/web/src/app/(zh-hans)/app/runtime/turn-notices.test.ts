@@ -60,6 +60,14 @@ describe('turn notices', () => {
     expect(notice.text).toContain('按实际用量扣积分');
     expect(notice.text).not.toContain('不扣积分');
   });
+  // POSITIONING-FIX 2026-12-07: a module switched to a model without admission was shown "上一条回复还没确认完成" with a retry
+  // that could never work. The message was never sent: it goes back into the box, and the page says the model is unavailable, free.
+  it('says a model without admission is unavailable and the message was not sent nor charged', () => {
+    const notice = turnCodeNotice('TURN_MODEL_NOT_ADMITTED');
+    expect(notice).toMatchObject({ kept: true, text: expect.stringContaining('当前模型暂时不可用') });
+    expect(notice.text).toContain('没有扣费');
+    expect(notice.text).not.toContain('确认完成');
+  });
   it('names every trimmed tool, grouped by why (never a silent drop)', () => {
     expect(trimmedToolNotices({ available: ['read_source'], trimmed: [{ name: 'web_search', reason: 'capacity' },
       { name: 'web_fetch', reason: 'capacity' }, { name: 'social_search', reason: 'disabled' }] }))
