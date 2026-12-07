@@ -21,6 +21,7 @@ beforeAll(async () => {
     plugins: [{name: 'turn-step-list-fixture', resolveId(id: string) { if (id === entry) return entry; }, load(id: string) {
       if (id === entry) return `import React from 'react';import {createRoot} from 'react-dom/client';
         import {TurnStepList} from '@/components/chat-display/turn-step-list';
+        import {mergeStep} from '@/components/chat-display/turn-step-list-model';
         const done=(id,tool,extra={})=>({id,tool,state:'done',...extra});
         const cases=[
           ['刚发送：还没有任何步骤，正在思考',{steps:[],live:true,hasText:false}],
@@ -30,6 +31,14 @@ beforeAll(async () => {
           ['开始出字：折叠成一行（点开看明细）',{steps:[done('1','load_skill',{label:'分镜脚本'}),done('2','research',{detail:'早起口播的开头怎么写',count:6})],live:false,hasText:true}],
           ['有步骤没成功或没用到：中性的话',{steps:[done('1','load_skill',{label:'分镜脚本'}),{id:'2',tool:'research',state:'failed'},{id:'3',tool:'read_source',state:'skipped'}],live:false,hasText:true,open:true}],
         ];
+        const retry={id:'retry',tool:'other',reason:'provider_retrying'};
+        function Retry(){
+          // The stream's step events, as the page merges them (#2096 retryStep): retrying, then the retried call answered.
+          const [steps,setSteps]=React.useState(()=>mergeStep([],{...retry,state:'running'}));
+          return <section data-case="retry" style={{margin:'0 0 22px'}}><p style={{margin:'0 0 6px',font:'12px sans-serif',color:'#999'}}>模型服务忙，自动重试</p>
+            <TurnStepList steps={steps} live={true} hasText={false}/>
+            <button type="button" onClick={()=>setSteps(old=>mergeStep(old,{...retry,state:'done'}))}>模拟：重试成功</button></section>;
+        }
         function Case({title,props}){
           const ref=React.useRef(null);
           React.useEffect(()=>{ if(props.open){ ref.current.querySelector('button').click(); } },[]);
@@ -37,7 +46,7 @@ beforeAll(async () => {
             <TurnStepList steps={props.steps} live={props.live} hasText={props.hasText}/>
             {props.hasText||props.live&&props.hasText?<p style={{margin:0,font:'15px/1.7 sans-serif',color:'#262626'}}>回复正文从这里开始（示例文字）。</p>:null}</section>;
         }
-        function App(){return <div style={{maxWidth:640,margin:'0 auto',padding:16,background:'#fff',fontFamily:'sans-serif'}}>{cases.map(([t,p])=><Case key={t} title={t} props={p}/>)}</div>;}
+        function App(){return <div style={{maxWidth:640,margin:'0 auto',padding:16,background:'#fff',fontFamily:'sans-serif'}}>{cases.map(([t,p])=><Case key={t} title={t} props={p}/>)}<Retry/></div>;}
         createRoot(document.getElementById('root')).render(<App/>);`;
     }}],
     build: {write: false, minify: false, lib: {entry, name: 'TurnStepListTest', formats: ['iife']}},
@@ -80,6 +89,18 @@ it('thinking, a running step and the folded line each show; the fold opens and c
     await ui(page.getByText('这次没有查阅资料库')).toBeVisible();
     // No horizontal scroll at phone width.
     await ui.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {await page.close();}
+}, 60000);
+
+it('a model call sent again after a busy provider says so, not "正在处理", and then that it was retried', async () => {
+  const page = await open(390);
+  try {
+    const retry = page.locator('[data-case="retry"]');
+    await ui(retry.getByText('模型服务有点忙，正在自动重试…')).toBeVisible();
+    await ui(retry.getByText('正在处理…')).toHaveCount(0);
+    await retry.getByRole('button', {name: '模拟：重试成功'}).click();
+    await ui(retry.getByText('模型服务有点忙，正在自动重试…')).toHaveCount(0);
+    await ui(retry.getByText('已自动重试')).toBeVisible();
   } finally {await page.close();}
 }, 60000);
 
