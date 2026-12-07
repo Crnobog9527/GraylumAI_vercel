@@ -87,7 +87,7 @@
 .accountRename{flex:1;min-width:0;height:27px;padding:3px 7px;border:1px solid #bbb;border-radius:5px;background:#fff;color:#333;font-size:12px}
 .thread,.strategy{display:block;max-width:100%;padding:9px 10px;border-radius:8px;text-decoration:none;color:#333;font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thread:hover,.strategy:hover{background:#efefef}
-.thread[aria-current=page]{background:#fff9e9}
+.thread[aria-current=page],.strategy[aria-current=page]{background:#fff9e9}
 .strategy{border:1px solid #f3eee1;border-radius:6px;background:#faf8f2;padding:8px;margin:2px 0;color:#555}.strategy svg{display:inline-block;vertical-align:middle;margin-right:4px;color:#a18348}
 .strategy:hover{background:#f7f1e2}
 .strategy small{display:block;color:#6b6b6b;font-size:10px}
