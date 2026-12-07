@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ChatInlineNotice } from "@/components/chat/ChatInlineNotice";
@@ -26,6 +26,10 @@ export type StepReviewProps = {
   onDefer: (fieldId: string, deferred: boolean) => void;
   onConfirm: () => void;
   onClose: () => void;
+  /** Confirming keeps the user on this step (an account revision, or the last step): the button must not promise the next one. */
+  stays?: boolean;
+  /** The page's error line; shown here once the user has pressed confirm, since the page behind the dialog is out of sight. */
+  error?: string;
 };
 
 const problemText: Record<ReviewProblem["reason"], string> = {
@@ -42,7 +46,14 @@ const problemText: Record<ReviewProblem["reason"], string> = {
 export function StepReviewDialog(props: StepReviewProps) {
   const dialog = useRef<HTMLElement>(null);
   const blocked = props.busy || props.loading || props.loadError;
+  const [tried, setTried] = useState(false);
   useEffect(() => { dialog.current?.focus(); }, []);
+  // A confirmation that did not go through says why where the user looks: the first item to fix, or the notice that the
+  // content changed, comes into view (POSITIONING-FIX: the dialog seemed to ignore the click and stay open).
+  const stopped = props.problems.length > 0 || props.changed || Boolean(tried && props.error);
+  useEffect(() => {
+    if (stopped) dialog.current?.querySelector<HTMLElement>('[role="alert"]')?.scrollIntoView({ block: "center" });
+  }, [stopped, props.problems, props.changed, props.error]);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
       onMouseDown={event => { if (event.target === event.currentTarget && !props.busy) props.onClose(); }}>
@@ -50,6 +61,8 @@ export function StepReviewDialog(props: StepReviewProps) {
         className={styles.dialog} onKeyDown={event => { if (event.key === "Escape" && !props.busy) props.onClose(); }}>
         <header><h2>核对并确认：{props.title}</h2>
           <button type="button" aria-label="关闭核对" disabled={props.busy} onClick={props.onClose}>×</button></header>
+        <p>这一步的信息越丰富、越准确，最后的评估结果就越好。请逐项再看一遍，想一想每一项是否准确、有没有要补充或修改的，
+          确认无误后再{props.stays ? "确认这一步" : "进入下一步"}。</p>
         <p>确认的是下面你看到的这一版内容。还没处理的“根据对话整理的更新”不会被确认，确认后仍可采用。</p>
         {props.loading && <PageSkeleton compact rows={2} label="已保存的内容读取中"/>}
         {props.loadError && <ChatInlineNotice tone="warning" alert>
@@ -79,9 +92,12 @@ export function StepReviewDialog(props: StepReviewProps) {
             </div>
           );
         })}
+        {props.problems.length > 0 && <p className={styles.problem}>还有 {props.problems.length} 项需要处理，已在对应输入框下方标出。</p>}
+        {tried && props.error && <ChatInlineNotice tone="warning" alert>{props.error}</ChatInlineNotice>}
         <footer>
           <Button variant="outline" disabled={props.busy} onClick={props.onClose}>返回继续补充</Button>
-          <Button disabled={Boolean(blocked)} onClick={props.onConfirm}>确认这一步</Button>
+          <Button disabled={Boolean(blocked)} onClick={() => { setTried(true); props.onConfirm(); }}>
+            {props.stays ? "确认这一步" : "确认无误，进入下一步"}</Button>
         </footer>
       </section>
     </div>

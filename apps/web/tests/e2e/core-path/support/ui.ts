@@ -111,18 +111,21 @@ const confirmedSteps = async (page: Page) =>
   (await stepNav(page).getByRole('button').allInnerTexts()).filter(text => text.trim().startsWith('✓')).length;
 
 /**
- * Waits for the confirm card to say the step is ready, then confirms it. The card ignores clicks for 2 s after it changes.
- * Done means one more step shows "✓" in the step strip: the page moves on to the next step by itself, so the heading of
- * the confirmed step is gone by then.
+ * Waits for the step's card to say the information is complete, then confirms the step the way a user does since POSITIONING-FIX
+ * (2026-12-07): the card points to the right checklist, its "确认这一步" opens the one review dialog, and that dialog confirms.
+ * Done means one more step shows "✓" in the step strip: the page moves on to the next step by itself.
  */
 export async function confirmStepWhenReady(page: Page, timeoutMs = 120_000) {
-  const card = page.getByRole('region', { name: '本步确认' });
-  const confirm = card.getByRole('button', { name: /^没问题，(进入下一步|确认这一步)$/ });
-  await expect(confirm).toBeVisible({ timeout: timeoutMs });
+  const guide = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '去定位清单核对' });
+  await expect(guide).toBeVisible({ timeout: timeoutMs });
   const before = await confirmedSteps(page);
-  await page.waitForTimeout(2500);
+  await guide.click();
+  await page.getByRole('button', { name: '确认这一步', exact: true }).click();
+  const confirm = page.getByRole('dialog').getByRole('button', { name: /^确认(无误，进入下一步|这一步)$/ });
+  await expect(confirm).toBeEnabled({ timeout: 60_000 });
   await confirm.click();
   await expect.poll(() => confirmedSteps(page), { timeout: 60_000, intervals: [1000, 2000] }).toBe(before + 1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
 export const currentStepHeading = (page: Page) => page.getByRole('heading', { name: /^\d+\. .* · (待确认|已确认)$/ });

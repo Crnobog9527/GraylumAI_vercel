@@ -20,8 +20,13 @@ test.beforeEach(resetSim);
 const journey = test.fixme;
 
 const coachBox = (page: Page) => page.getByRole('textbox', { name: '给 AI 教练的回复' });
-const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' })
-  .getByRole('button', { name: /^没问题，(进入下一步|确认这一步)$/ });
+// POSITIONING-FIX (2026-12-07): a ready step's card points to the right checklist; the step is confirmed there, through one dialog.
+const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '去定位清单核对' });
+async function confirmThroughChecklist(page: Page) {
+  await confirmButton(page).click();
+  await page.getByRole('button', { name: '确认这一步', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^确认(无误，进入下一步|这一步)$/ }).click();
+}
 const busy = (page: Page) =>
   page.getByText(/^(正在查阅方法资料|正文已返回，正在整理|正在保存结果并核对费用|正在回复|正在思考|正在写回复|正在想怎么回复)/);
 
@@ -71,8 +76,7 @@ journey('mentor: a new draft opens one turn, reopening opens none, a reply is on
   await reply(page, '我想做上班族快手晚餐的小红书账号。');
   await settledTurns(alice.id, mark, 2);
   await expect(confirmButton(page)).toBeVisible({ timeout: 60_000 });
-  await page.waitForTimeout(2_500); // the card ignores clicks for 2 s after it changes
-  await confirmButton(page).click();
+  await confirmThroughChecklist(page);
   // The confirm starts the next step's opening, and only that.
   const all = await settledTurns(alice.id, mark, 3);
   await page.waitForTimeout(5_000);
