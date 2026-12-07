@@ -154,7 +154,8 @@ export async function runGroup(ctx: GroupContext, members: GroupMember[]): Promi
     // The pause and the call limits before the call is begun or sent (the old path's call gate): a refusal writes nothing.
     const gate = await ctx.calls(ctx.actorId, 1, 'bill2.v2');
     if (!gate.ok) throw new TurnStop(GATE_CODES[gate.reason]);
-    const deps = { db: calls as never, adapter, slots: ctx.slots, actorId: ctx.actorId, turnId: ctx.turnId, sleep: ctx.sleep,
+    // A column is never sent again on a transient failure: its own output row is what keeps a broken column's late cost off the user.
+    const deps = { db: calls as never, adapter, slots: ctx.slots, actorId: ctx.actorId, turnId: ctx.turnId, sleep: ctx.sleep, retryTransient: false,
       nextSeq: () => { const seq = ctx.nextSeq(); bySeq.set(seq, member); lastSeq.set(member, seq); return seq; } };
     return modelCall(deps, member.call, member.body, member.onChunk);
   }));
