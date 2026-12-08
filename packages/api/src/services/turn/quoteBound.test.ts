@@ -20,6 +20,7 @@ import { openRouterBound, PROMPT_FRAME_TOKENS, requestPromptTokensUpper } from '
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
 import { CHAT_MAX_IMAGES, imageTokensUpper } from './provider/imageInput';
 import { REQUEST_FRAME_TOKENS } from './admission/routeAdmission';
+import { admitModel } from './admission/moduleModelAdmission';
 
 /*
  * POSITIONING-FIX 2026-12-08: Opus 5.5 was admitted for positioning (borrowed Sonnet evidence, #2108), but one call's bound priced
@@ -87,6 +88,8 @@ describe('one model call\'s bound is the most prompt one request may carry', () 
     rows.model = narrowRow(16384);
     const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, use: mentorUse });
     expect(quote.outputLimit).toBe(16384 - REQUEST_FRAME_TOKENS);
+    // Admission (the model page, enabling, a module's model) reaches the same verdict on the same row: usable, and it opens.
+    await expect(admitModel({} as SupabaseClient, configuration(settings()), rows.model as never)).resolves.toEqual({ ok: true });
     // With a prompt bound (the review's own request), a longer prompt leaves less output, as each call does; none left is too large.
     const bounded = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1,
       use: mentorUse, bound: { promptBytes: 100 } });
@@ -97,6 +100,8 @@ describe('one model call\'s bound is the most prompt one request may carry', () 
     rows.model = narrowRow(8192);
     await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, use: mentorUse }))
       .rejects.toMatchObject({ code: 'TURN_MODEL_NOT_ADMITTED' });
+    await expect(admitModel({} as SupabaseClient, configuration(settings()), rows.model as never)).resolves.toEqual({ ok: false,
+      reason: 'no_room', text: '这个模型这条线路的上下文太短，放不下一次请求再加上回答，选了以后对话会失败。' });
   });
 
   it('a chat with an image is refused on a model the administrator gave no image allowance', async () => {
