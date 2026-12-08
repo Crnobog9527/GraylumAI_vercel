@@ -39,8 +39,11 @@ beforeAll(async () => {
           import { ChatNoticeList } from '@/components/chat/ChatInlineNotice';
           const frame = event => new TextEncoder().encode('event: ' + event.type + '\\ndata: ' + JSON.stringify(event) + '\\n\\n');
           const json = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
-          let view = { activeTurn: null, lastTurn: null, messages: [], calls: [] };
-          window.posts = []; window.credits = 40;
+          // The server's records live in sessionStorage, so they are still there when the page is left and loaded again.
+          const kept = (key, none) => JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? none;
+          const keep = () => { sessionStorage.setItem('view', JSON.stringify(view)); sessionStorage.setItem('posts', JSON.stringify(window.posts)); };
+          let view = kept('view', { activeTurn: null, lastTurn: null, messages: [], calls: [] });
+          window.posts = kept('posts', []); window.credits = 40;
           const closed = (turnId, failureCode) => ({ turnId, kind: 'chat', closeKind: 'completed', failureCode, settlement: 'done',
             chargedCredits: 1, closedAt: '' });
           const stream = events => new Response(new ReadableStream({ start(controller) {
@@ -48,11 +51,15 @@ beforeAll(async () => {
           } }), { headers: { 'content-type': 'text/event-stream' } });
           const server = (url, init) => {
             if (init?.method !== 'POST') return Promise.resolve(json(view));
+            return answer(url, init).finally(keep);
+          };
+          const answer = (url, init) => {
             const body = JSON.parse(init.body); window.posts.push(body);
             const turnId = 6 + window.posts.length;
             if (!body.continueOf) {
               view = { ...view, lastTurn: closed(turnId, 'turn_balance_cut'), messages: [
-                { seq: 1, role: 'user', turnId, content: body.text }, { seq: 2, role: 'assistant', turnId, content: '前半段' }] };
+                { seq: 1, role: 'user', turnId, content: body.text, balanceCut: null },
+                { seq: 2, role: 'assistant', turnId, content: '前半段', balanceCut: true }] };
               window.credits = window.afterCut;
               return Promise.resolve(stream([{ type: 'opened', turnId, reservedCredits: 0, replay: false },
                 { type: 'text', delta: '前半段' }, { type: 'error', code: 'TURN_BALANCE_CUT', turnId }]));
@@ -63,7 +70,7 @@ beforeAll(async () => {
                 { type: 'error', code: 'TURN_INSUFFICIENT_CREDITS', turnId }]));
             }
             view = { ...view, lastTurn: closed(turnId, null),
-              messages: [...view.messages, { seq: 3, role: 'assistant', turnId, content: '后半段' }] };
+              messages: [...view.messages, { seq: 3, role: 'assistant', turnId, content: '后半段', balanceCut: false }] };
             return Promise.resolve(stream([{ type: 'opened', turnId, reservedCredits: 0, replay: false },
               { type: 'text', delta: '后半段' },
               { type: 'result', turnId, body: '后半段', chargedCredits: 1, settlement: 'done' }]));
@@ -96,7 +103,7 @@ async function open(afterCut: number) {
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', route => (route.request().url() === 'https://chat.test/'
+  await page.route('**/*', route => (route.request().url().startsWith('https://chat.test/')
     ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }) : route.abort()));
   await page.goto('https://chat.test/');
   await page.evaluate(value => { (window as unknown as { afterCut: number }).afterCut = value; }, afterCut);
@@ -135,6 +142,24 @@ it('continues with continueOf, and a balance the server finds too small turns th
     const sent = (await posts(page))[1]!;
     expect(sent).toMatchObject({ kind: 'chat', text: '继续', continueOf: 7 });
     expect(Object.keys(sent).sort()).toEqual(['continueOf', 'kind', 'requestId', 'sessionId', 'text']);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('keeps the way on after a refused continuation: leave for the top-up page, come back, and go on', async () => {
+  const { page, errors } = await open(40);
+  try {
+    await page.getByRole('button', { name: '充值后继续' }).click();
+    await page.getByRole('link', { name: '充值后继续' }).click();
+    await page.waitForURL('**/app/profile?tab=subscription');
+    // a fresh page load: nothing of the earlier one is remembered
+    await page.goto('https://chat.test/');
+    await page.addScriptTag({ content: code });
+    await browserExpect(page.getByText('余额已用完，回答在这里中断')).toBeVisible();
+    await page.evaluate('window.credits = 500; dispatchEvent(new Event("balance"))');
+    await page.getByRole('button', { name: '充值后继续' }).click();
+    await browserExpect(page.getByTestId('reply')).toHaveText(['前半段', '后半段']);
+    expect((await posts(page))[2]).toMatchObject({ continueOf: 7 });
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);

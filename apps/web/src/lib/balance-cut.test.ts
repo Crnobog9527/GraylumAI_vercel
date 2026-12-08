@@ -5,31 +5,26 @@ import {
   balanceCutNotice, BALANCE_CUT_NOTICE, continueMode, CONTINUE_AFTER_TOPUP, cutReplyTurn, TOP_UP_HREF, unsavedBalanceText,
 } from './balance-cut';
 
-const reply = (turnId: number | null, balanceCut?: boolean) => ({ role: 'assistant' as const, turnId, ...(balanceCut ? { balanceCut } : {}) });
-const asked = (turnId: number) => ({ role: 'user' as const, turnId });
-const closed = (turnId: number, failureCode: string | null) => ({ turnId, failureCode });
+const reply = (turnId: number, balanceCut = false) => ({ role: 'assistant' as const, turnId, balanceCut });
+const asked = (turnId: number) => ({ role: 'user' as const, turnId, balanceCut: null });
 
 describe('which reply was cut by the balance', () => {
-  const cutView = { activeTurn: null, lastTurn: closed(7, 'turn_balance_cut'), messages: [asked(7), reply(7)] };
-  it('is the last reply, read from the last closed turn or the message itself', () => {
+  const cutView = { activeTurn: null, messages: [asked(7), reply(7, true)] };
+  it('is the last saved reply, as the server marks it on the message', () => {
     expect(cutReplyTurn(cutView)).toBe(7);
-    expect(cutReplyTurn({ ...cutView, lastTurn: closed(9, 'turn_insufficient_credits'), messages: [asked(7), reply(7, true)] })).toBe(7);
   });
-  it('is none for an ordinary reply, another failure, or no reply at all', () => {
+  it('is none for an ordinary reply, an unmarked one, or no reply at all', () => {
     expect(cutReplyTurn(null)).toBeNull();
-    expect(cutReplyTurn({ ...cutView, lastTurn: closed(7, null) })).toBeNull();
-    expect(cutReplyTurn({ ...cutView, lastTurn: closed(7, 'turn_reply_cut') })).toBeNull();
-    // a cut that saved nothing leaves the earlier, whole reply as the last one
-    expect(cutReplyTurn({ ...cutView, lastTurn: closed(8, 'turn_balance_cut') })).toBeNull();
     expect(cutReplyTurn({ ...cutView, messages: [] })).toBeNull();
+    expect(cutReplyTurn({ ...cutView, messages: [asked(7), reply(7)] })).toBeNull();
+    expect(cutReplyTurn({ ...cutView, messages: [{ role: 'assistant', turnId: 7 }] })).toBeNull();
   });
-  it('stays after a refused continuation, for as long as no later reply is saved', () => {
-    const refused = { ...cutView, lastTurn: closed(8, 'turn_insufficient_credits') };
-    expect(cutReplyTurn(refused, 7)).toBe(7);
-    expect(cutReplyTurn({ ...refused, messages: [...cutView.messages, reply(9)] }, 7)).toBeNull();
+  it('stays after later turns that saved no reply, such as a refused continuation or an unanswered message', () => {
+    expect(cutReplyTurn({ ...cutView, messages: [...cutView.messages, asked(9)] })).toBe(7);
   });
-  it('moves to the continuation when that is cut too', () => {
-    expect(cutReplyTurn({ activeTurn: null, lastTurn: closed(8, 'turn_balance_cut'), messages: [asked(7), reply(7), reply(8)] }, 7)).toBe(8);
+  it('is gone once a later reply is saved, and moves to a continuation that is cut too', () => {
+    expect(cutReplyTurn({ ...cutView, messages: [...cutView.messages, reply(8)] })).toBeNull();
+    expect(cutReplyTurn({ ...cutView, messages: [...cutView.messages, reply(8, true)] })).toBe(8);
   });
   it('offers nothing while a turn runs, except the minutes, which write no reply', () => {
     expect(cutReplyTurn({ ...cutView, activeTurn: { kind: 'chat' } })).toBeNull();

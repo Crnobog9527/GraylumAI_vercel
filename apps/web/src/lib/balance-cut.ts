@@ -13,26 +13,20 @@ export const CONTINUE_AFTER_TOPUP = '充值后继续';
 export const CONTINUE_TEXT = '继续';
 export const TOP_UP_HREF = '/app/profile?tab=subscription';
 
-const FAILURE = 'turn_balance_cut';
-
 type CutView = {
   activeTurn: { kind: string } | null;
-  lastTurn: { turnId: number; failureCode: string | null } | null;
   messages: ReadonlyArray<{ role: 'user' | 'assistant'; turnId: number | null; balanceCut?: boolean | null }>;
 };
 
 /**
- * The turn whose reply is the conversation's last one and stopped where the balance ran out, or null. Once a later reply is saved
- * the offer is gone (the server refuses it). `remembered`: a cut this page already saw, for when a refused continuation has since
- * become the conversation's last turn. Nothing is offered while a turn other than the minutes runs.
+ * The turn whose reply stopped where the balance ran out and has no saved reply after it, or null. Read only from the mark the server
+ * keeps on the message (`balanceCut`), so a refused continuation, a reload or another device leaves the offer where it was; once a
+ * later reply is saved it is gone (the server refuses it). Nothing is offered while a turn other than the minutes runs.
  */
-export function cutReplyTurn(view: CutView | null, remembered: number | null = null): number | null {
+export function cutReplyTurn(view: CutView | null): number | null {
   if (!view || (view.activeTurn && view.activeTurn.kind !== 'minutes')) return null;
   const last = view.messages.findLast(message => message.role === 'assistant');
-  if (!last || last.turnId === null) return null;
-  const cut = last.balanceCut === true || last.turnId === remembered
-    || (view.lastTurn?.turnId === last.turnId && view.lastTurn.failureCode === FAILURE);
-  return cut ? last.turnId : null;
+  return last?.balanceCut === true ? last.turnId : null;
 }
 
 /**
