@@ -24,10 +24,11 @@
 --   - turn_session_view marks an assistant message whose turn was cut where the balance ran out (balanceCut), so a reload still
 --     offers to continue it.
 --   - turn_call_record, when a receipt costs more than the turn has frozen, freezes the rest from the balance (never below zero)
---     under the account lock, also for a late receipt of a delivered reply whose settlement waits for it (recovery), so
+--     under the account lock, also for a late receipt of a delivered reply whose user settlement waits for it (recovery), so
 --     turn_close and turn_recover, unchanged, pay D = min(N, H) of freezes that hold the usage; what the balance could not
 --     cover stays absorbed_credits (Graylum's, honestly recorded). It reports creditsLow against the balance as for a turn that
---     tops up. turn_resume_carry carries min(N, H) from such a paused turn as from any other: the rest was the overdraft, and
+--     tops up. A receipt the user does not pay for (a replaced attempt, a decision, a tool after the close) never tops up, and a
+--     closed turn whose user was already charged is never topped up. turn_resume_carry carries min(N, H) from such a paused turn as from any other: the rest was the overdraft, and
 --     turn_resume_close records it as absorbed.
 --   - turn_call_supersede answers no_hold for an old-shape turn without holdUsd (its billing is absent, never NULL in the test).
 --
@@ -589,12 +590,14 @@ DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb 
 BEGIN
   IF p_status NOT IN ('ok','not_sent','rejected','no_charge_402','unusable') THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
   -- BILL-ACTUAL: a receipt of a turn billed on its actual usage that the user may still be charged for may take the balance
-  -- (below): the turn runs or waits for credits, or it closed with its answer delivered and its settlement waiting for this receipt
-  -- (a reply cut off mid-stream, recorded later by recovery). The account is locked first, in turn_close's order (profile,
-  -- session, turn). Every other receipt never touches the profile.
+  -- (below): the turn runs or waits for credits, or it closed with its answer delivered and the user's settlement still waiting
+  -- for this receipt (charged_credits NULL: a reply cut off mid-stream, recorded later by recovery). A closed turn whose user was
+  -- already charged keeps settlement 'pending' only for the platform's costs (a replaced attempt's receipt): its receipts never
+  -- touch the balance, since turn_close would never settle a freeze taken now. The account is locked first, in turn_close's order
+  -- (profile, session, turn). Every other receipt never touches the profile.
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
   actual := t.policy->>'billing' IS NOT DISTINCT FROM 'actual' AND p_status = 'ok'
-    AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered));
+    AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered AND t.charged_credits IS NULL));
   IF actual THEN
     PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
     IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
@@ -649,11 +652,15 @@ BEGIN
   -- once, when the receipt is first recorded, so the close pays D = min(N, H) of freezes that hold it. What the balance cannot
   -- cover stays Graylum's (absorbed_credits at the close). Under the account lock taken above; a balance under accounting review
   -- is never spent (credit_available refuses), and nothing is taken.
-  IF actual AND fresh AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered)) THEN
+  -- Only a receipt the user pays for tops up: a replaced attempt's (0553) and a decision's are the platform's, and so is a tool's
+  -- that comes after the close (turn_close keeps it 0 to the user). owed counts what the close will charge, nothing else.
+  IF actual AND fresh AND c.call_kind <> 'decision' AND c.superseded_at IS NULL AND NOT (c.call_kind = 'tool' AND t.state = 'closed')
+    AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered AND t.charged_credits IS NULL)) THEN
     SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                              WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                              ELSE 0 END), 0) INTO owed
-    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision' AND superseded_at IS NULL;
+    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision' AND superseded_at IS NULL
+      AND NOT (t.state = 'closed' AND call_kind = 'tool' AND settled_at > t.closed_at);
     IF owed > t.reserved_credits THEN
       BEGIN extra := greatest(public.credit_available(p_actor_id), 0); EXCEPTION WHEN raise_exception THEN extra := 0; END;
       extra := least(owed - t.reserved_credits, extra);

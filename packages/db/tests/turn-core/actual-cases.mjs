@@ -158,6 +158,26 @@ export async function actualCases(t){
   await record(a,lost.turnId,1,{n:0.02,actual:0.02});
   assert.equal((await turnOf(a,lost.turnId)).reserved_credits,9);
  }
+ // An overdrawn answer whose user is already charged, with a replaced attempt's receipt still to come: after a top-up that late
+ // receipt (the platform's) freezes nothing, so no freeze is left that the settlement would never return.
+ {
+  const a=await account(6),o=await open(a,{pol:actual()});
+  await begin(a,o.turnId,1,{limit:10000});assert.equal(await balance(a),0);
+  assert.equal((await one('select turn_call_supersede($1,$2,$3) v',[a.actor,o.turnId,1])).superseded,true);
+  await begin(a,o.turnId,2,{limit:10000});
+  await record(a,o.turnId,2,{n:0.04333,actual:0.04333});
+  const closed=await close(a,o.turnId);
+  assert.deepEqual([closed.chargedCredits,closed.absorbedCredits,closed.settlement],[6,20,'pending'],
+   'the user paid what the balance had; the replaced attempt\'s cost is still unknown');
+  await c.query('update profiles set credits=credits+100 where id=$1',[a.actor]);
+  const before=await holds(a);
+  await record(a,o.turnId,1,{n:0.02,actual:0.02});
+  assert.equal((await turnOf(a,o.turnId)).reserved_credits,6,'the replaced attempt\'s receipt takes nothing from the balance');
+  assert.equal(await holds(a),before);assert.equal(await balance(a),100);
+  const settled=await one('select turn_recover($1,$2,$3) v',[a.actor,o.turnId,'settle']);
+  assert.deepEqual([settled.chargedCredits,settled.absorbedCredits,settled.settlement],[6,20,'done']);
+  assert.equal(await balance(a),100);assert.equal(await spent(a),6);
+ }
  // An old-shape turn without holdUsd (plan, report, ...) never replaces an attempt (0553): its retry would go unreserved.
  {
   const a=await account(1000),o=await open(a,{pol:policy(),session:await secondSession(a)});
@@ -278,7 +298,7 @@ export async function actualCases(t){
  report.checks.push('BILL-ACTUAL 0554: shape refused without billing actual, on a fixed-price kind, or with uTurnUsd above U_fast',
   'BILL-ACTUAL 0554: one freeze per call sized by its request, replay returns the same T, charge = usage, overrun taken from the balance',
   'BILL-ACTUAL 0554: balance short mid-reply gives a smaller T (balanceLimited), charge = what the balance had, the overdraft absorbed, never negative',
-  'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries min(N, H), the overdraft absorbed; a late receipt of a delivered reply tops up; an old turn never replaces; non-cuttable needs its whole output',
+  'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries min(N, H), the overdraft absorbed; a late receipt of a delivered reply tops up, a replaced attempt\'s late receipt after the user was charged never does; an old turn never replaces; non-cuttable needs its whole output',
   'BILL-ACTUAL 0554: TURN_CALL_TOO_LARGE, T capped by U_fast, stop-loss reserves and releases each call, budget_conflict blocks the model',
   'BILL-ACTUAL 0554: decision and paid tool on the old begin (a paid tool above U_fast refused), two sessions share one balance, continueOf accepted only after a balance cut',
   'BILL-ACTUAL 0554: the old begin refuses a model call on the new shape and the new begin refuses the old shape');
