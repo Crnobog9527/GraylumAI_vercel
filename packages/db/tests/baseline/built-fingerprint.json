@@ -3411,7 +3411,7 @@
   "fn:content_erasure_references(jsonb,uuid[])": "147a47911722",
   "fn:content_erasure_references_walk(jsonb,uuid[])": "159fa029348d",
   "fn:content_erasure_saved_readable(uuid,uuid)": "218507364914",
-  "fn:content_erasure_scope(uuid,text,uuid)": "9c25b62539e7",
+  "fn:content_erasure_scope(uuid,text,uuid)": "d4a11fd32c32",
   "fn:content_erasure_sweep_sessions(integer,timestamp with time zone,uuid)": "d46426cc59e0",
   "fn:content_erasure_turn_check(uuid,bigint)": "6483632fe9a2",
   "fn:content_erasure_uuid(text)": "4203807989ba",

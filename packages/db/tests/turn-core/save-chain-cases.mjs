@@ -52,6 +52,25 @@ export async function saveChainCases(t){
   const plain=await reply(w,{text:'PLAIN',user:'再写一版'});
   assert.equal((await save(w,{kind:'script',id:plain,expected:await latest(w,'script')})).body,'PLAIN');
  }
+ // Deleting a version saved from the chain's last part takes every part's reply (its text was copied in), not only the last part's
+ // and later ones; a reply before the chain stays, and no part saves the text again.
+ {
+  const w=await workspace(),keep=await reply(w,{text:'KEEP_ME',user:'先聊聊'});
+  const head=await reply(w,{text:'口播上半，',user:'写口播稿',cut:true});
+  const tail=await reply(w,{text:'口播下半。',extra:{continueOf:Number(head)}});
+  const e=await latest(w,'script'),script=await save(w,{kind:'script',id:tail,expected:e});
+  assert.equal(script.body,'口播上半，口播下半。');
+  const scope=(await one("select content_erasure_scope($1,'content',$2) v",[w.actor,script.id])).turns.map(Number);
+  assert.ok(scope.includes(Number(head))&&scope.includes(Number(tail)),'the chain\'s first part is in the scope');
+  assert.ok(!scope.includes(Number(keep)));
+  const preview=(await one("select content_erasure_preview($1,'content',$2) v",[w.actor,script.id])).previewHash;
+  await one("select content_erasure_confirm($1,'content',$2,$3) v",[w.actor,script.id,preview]);
+  const texts=(await c.query("select turn_id,content,visible from session_messages where session_id=$1 and role='assistant' order by seq",[w.session])).rows;
+  {const m=texts.find(x=>Number(x.turn_id)===Number(keep));assert.deepEqual([m.content,m.visible],['KEEP_ME',true]);}
+  for(const id of [head,tail]){const m=texts.find(x=>Number(x.turn_id)===Number(id));assert.deepEqual([m.content,m.visible],['',false]);}
+  assert.equal(Number(await one('select count(*) v from turn_call_raw where turn_id=any($1)',[[head,tail]])),0);
+  assert.match(await refusal(save(w,{kind:'script',id:head,expected:e+1})),/OPC_CONTENT_DENIED|OPC_CONTENT_INVALID|CONTENT_ERASED/);
+ }
  // Another conversation's cut reply is never part of a chain: its continuation cannot name it (turn_open), and a chain stops at
  // this conversation.
  {
@@ -60,5 +79,5 @@ export async function saveChainCases(t){
   assert.match(await refusal(open(w.a,{session:w.session,pol:actual({continueOf:Number(cut)})})),/TURN_CONTINUE_DENIED|TURN_POLICY_INVALID/);
   assert.match(await refusal(save(w,{kind:'script',id:cut,expected:0})),/OPC_CONTENT_DENIED/);
  }
- report.checks.push('BILL-ACTUAL PR-2b: a content reply cut where the balance ran out and continued (cut, continue, cut, continue) saves as one storyboard from any part, in order, from the first part\'s sources; a refused attempt and a later reply are not joined; an ordinary reply saves alone');
+ report.checks.push('BILL-ACTUAL PR-2b: a content reply cut where the balance ran out and continued (cut, continue, cut, continue) saves as one storyboard from any part, in order, from the first part\'s sources; a refused attempt and a later reply are not joined; an ordinary reply saves alone; deleting a version saved from the last part takes every part');
 }
