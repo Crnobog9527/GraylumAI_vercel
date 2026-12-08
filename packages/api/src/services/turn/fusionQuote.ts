@@ -47,6 +47,9 @@ export function fusionCall(quote: FusionQuote, body: string): ModelCall {
     throw new TurnStop('TURN_INPUT_TOO_LARGE');
   const payg = paygCallQuote.parse({ ...identity, bytes, promptTokensUpper: bytes + identity.templateTokens + identity.marginTokens,
     messages, tools: 0, schemaBytes });
+  // A compare column or jury call is sent with its whole output (never shortened, buildCompareColumns' rule): a body that leaves the
+  // route's context too little room for it is too large an input for this model (compare lists it as such), not a provider error.
+  if (payg.promptTokensUpper + quote.outputLimit > quote.policy.providerLimits!.contextTokens) throw new TurnStop('TURN_INPUT_TOO_LARGE');
   const upperUsd = openRouterCallBound(quote.policy.providerLimits!, quote.outputLimit, payg.promptTokensUpper).upperUsd;
   return { ...quote, upperUsd, identity: { ...quote.identity, upperUsd, payg } as ModelCall['identity'] };
 }

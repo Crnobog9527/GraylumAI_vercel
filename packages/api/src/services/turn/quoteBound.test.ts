@@ -10,11 +10,12 @@ vi.mock('./admission/admissionConfiguration', async original => ({ ...await orig
 vi.mock('./admission/pricingAdmission', async original => ({ ...await original<object>(),
   readPricingStates: async (_admin: unknown, quotes: Array<{ modelId: string }>) =>
     new Map([[quotes[0]!.modelId, { row: rows.model, snapshot: readPricingSnapshot(rows.model!.config) }]]) }));
-vi.mock('../billingUnit', () => ({ readMultiplierSnapshot: async (_admin: unknown, ids: string[]) =>
+vi.mock('../billingUnit', async original => ({ ...await original<object>(), readMultiplierSnapshot: async (_admin: unknown, ids: string[]) =>
   ({ creditsPerUsd: '100', defaultMultiplier: '1', models: Object.fromEntries(ids.map(id => [id, { multiplier: '1' }])) }) }));
 vi.mock('../models/openRouterKey', async original => ({ ...await original<object>(), readOpenRouterKeyOrUnset: async () => 'sk-or-test' }));
 
 import { chatQuote, profilePromptLimits } from './quote';
+import { fusionCall, fusionQuote } from './fusionQuote';
 import { turnPolicy } from './policy';
 import { openRouterBound, PROMPT_FRAME_TOKENS, requestPromptTokensUpper } from './provider/openRouterPolicy';
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
@@ -102,6 +103,20 @@ describe('one model call\'s bound is the most prompt one request may carry', () 
       .rejects.toMatchObject({ code: 'TURN_MODEL_NOT_ADMITTED' });
     await expect(admitModel({} as SupabaseClient, configuration(settings()), rows.model as never)).resolves.toEqual({ ok: false,
       reason: 'no_room', text: '这个模型这条线路的上下文太短，放不下一次请求再加上回答，选了以后对话会失败。' });
+  });
+
+  // Codex P2 on #2122 (second round): a compare column keeps its whole output, so on such a route a request that leaves too little
+  // room is that column's "cannot take the request" (TURN_INPUT_TOO_LARGE, priceCompareColumns' tooLarge), not a provider error.
+  it('a compare call on a narrow route is refused as too large an input when its whole output does not fit', async () => {
+    rows.model = narrowRow(16384);
+    const fusion = (outputTokens: number) => fusionQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O',
+      phase: 'fusion_compare', outputTokens, key: 'sk-or-test' });
+    const body = JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(2000) }], max_tokens: 8192 });
+    const full = await fusion(8192);
+    expect(full.outputLimit).toBe(16384 - REQUEST_FRAME_TOKENS);
+    expect(() => fusionCall(full, body)).toThrow(expect.objectContaining({ code: 'TURN_INPUT_TOO_LARGE' }));
+    // With room for the body, the same route prices the call.
+    expect(Number(fusionCall(await fusion(4096), body.replace('8192', '4096')).upperUsd)).toBeGreaterThan(0);
   });
 
   it('a chat with an image is refused on a model the administrator gave no image allowance', async () => {
