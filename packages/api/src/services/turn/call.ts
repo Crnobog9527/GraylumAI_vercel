@@ -254,8 +254,9 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         modelId: call.modelId, providerError });
       else logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
         ...(limited ? { upstreamRateLimited: true } : {}), ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
+      // The receipt is the refusal's own bytes (the proof's sourceHash, as below for a 429 and an ok receipt).
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
-        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: rejection.sourceHash,
         raw: providerError ? JSON.stringify({ providerError }) : null });
       // The upstream's rate limit (a BYOK key's per-minute window): not the account, so no 402 alert; waited out, then sent again.
       if (wait !== undefined) { await pause(wait); continue; }

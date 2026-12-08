@@ -335,6 +335,19 @@ it('RUNTIME: POSITIONING-FIX: a 402 that is the BYOK upstream\'s 429 is waited o
   const t = (await db.query('select close_kind,delivered,settlement,charged_credits from turns where actor_id=$1', [f.actor])).rows[0];
   expect(t).toMatchObject({ close_kind: 'completed', delivered: true, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
+  // BILL-ACTUAL: the same 402 proof written again, twice at once (a retried write, a recovery): the receipt is the refusal's bytes,
+  // so both are the first outcome, not a conflict, and nothing moves. (It was sha256 of a streamed request's empty rawBody.)
+  const free = (await db.query("select c.turn_id,c.seq from turn_calls c join turns t on t.id=c.turn_id where t.actor_id=$1 and c.status='no_charge_402'",
+    [f.actor])).rows[0];
+  const rows = await ledgerRows(f.actor);
+  const proof = () => callRecord(f.actor, Number(free.turn_id), free.seq, { p_status: 'no_charge_402', p_provider_id: 'gen-limited',
+    p_payload_hash: createHash('sha256').update(limited).digest('hex') });
+  const again = await Promise.all([proof(), proof()]);
+  expect(again.map(r => r.error)).toEqual([null, null]);
+  expect(again.map(r => (r.data as { status?: string }).status)).toEqual(['no_charge_402', 'no_charge_402']);
+  expect((await modelCalls(f.actor)).map(c => [c.status, c.provider_id])).toEqual([['no_charge_402', 'gen-limited'], ['ok', 'gen-after']]);
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
+  expect(await ledgerRows(f.actor)).toBe(rows);
 });
 
 // BILL-ACTUAL, Owner 2026-12-08 ("现在就修"): staging turn 7087 got three complete 429s (the Owner's own Anthropic key rate limited);
