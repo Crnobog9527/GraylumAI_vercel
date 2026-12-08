@@ -248,7 +248,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         shortfall: flowRaw.shortfall ?? null, discoveryOf: async card => known[card] ?? null }));
     }
     const system = mentorSystem({ skillText: skill.text, skillEntryChars: skill.entryChars, brandIdentity: catalog.brandIdentity,
-      mode: ctx.mode, host, skillFile: true, summary,
+      mode: ctx.mode, host, skillFile: !extending, summary,
       replyRule: replySettingInstructions(effectiveReplyLocale(opened.replyLanguage)) });
     // The coach alone learns that this step's confirmation card was already asked for (the organizer reads the plain host).
     const asked = !summary && host.confirmation?.stepReady === true && confirmationAsked(opened.history, input.stepId, ctx.roundId);
@@ -267,7 +267,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 4. History: newest that fits what the budget leaves after the system message, the tools, the current message and the
     // continuation reserve. The three cache breakpoints (mentorPrompt.ts): SKILL.md end, system end, last plain history.
     // The continuation reserve: the largest prepared file as the tool result is embedded in the request (twice JSON-escaped).
-    const toolBytes = (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
+    // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
+    // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
+    // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
+    const toolBytes = extending ? skillFileToolBytes()
+      : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
     const required = Buffer.byteLength(system.instructions) + Buffer.byteLength(userMessage) + toolBytes + MARKER_RESERVE_BYTES + 8192;
     // The tools come with room for one result; without it a benchmark or link turn is refused, any other goes on without them.
     const researchBytes = research ? benchmarkToolBytes(research) : 0;
@@ -280,6 +284,9 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const projected = projectHistory(projectMentorHistory(opened.history));
     const history = extending ? continuationHistory(projected, Math.max(left, 0), trimKeepingUserWords)
       : trimKeepingUserWords(projected, Math.max(left, 0));
+    // A continuation that cannot carry any of the cut reply would only ask the coach to go on from text it never sees: refused
+    // before anything is sent, the turn refunded.
+    if (extending && history[history.length - 1]?.role !== 'assistant') throw new TurnStop('TURN_INPUT_TOO_LARGE');
     const promptCache = system.prefixChars > 0 ? freezeSharedPromptCache({ real: true, model: mentor.model,
       cacheWriteUsdPerMillion: mentor.providerLimits.cacheWriteUsdPerMillion, instructions: system.instructions,
       prefixChars: system.prefixChars, historyMarker: !opening }) : undefined;
@@ -304,7 +311,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const tools = withStepEvents([...cardTools, mentorSkillFileTool(prepared, binding), ...benchmark?.tools ?? []],
       emitStep, new Map(), undefined, methodName, METHOD_STEP_ID);
     const context: RequestContext = { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: tools.map(t => t.name), network: 'deny',
-      reasoning: mentor.reasoning, hostTurnContext: { opening }, ...(promptCache ? { promptCache } : {}),
+      reasoning: mentor.reasoning, hostTurnContext: { opening, ...(extending ? { continuation: true } : {}) }, ...(promptCache ? { promptCache } : {}),
       ...(organizer ? { attachedOrganizer: { reasoning: organizer.reasoning } } : {}) };
 
     // 5. The mentor's reply (and its continuation after one Skill file). A choice card ends the turn.
@@ -330,7 +337,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     };
     const output = await runRuntime({
       model: mentor.model, instructions: system.instructions, input: userMessage, session: turnSession(history),
-      maxOutputTokens: mentor.outputLimit, maxTurns: opening ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
+      maxOutputTokens: mentor.outputLimit, maxTurns: opening || extending ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
       allowEmptyResult: true, firstToolCallOnly: true, stopAtToolNames: [ASK_QUESTION_TOOL],
       selectHistory: async (items, incoming) => { sources = cardSources(words, items); return [...items, ...incoming]; },
       onText: delta => { text += delta; const show = reminder.push(delta); shownText += show; if (show) emit({ type: 'text', delta: show }); },

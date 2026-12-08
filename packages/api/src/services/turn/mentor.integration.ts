@@ -697,6 +697,43 @@ it('RUNTIME: BILL-ACTUAL: a coach reply stops where the balance ends, keeps what
   expect(view.messages.map((m: { balanceCut: unknown }) => m.balanceCut)).toEqual([null, true, false]);
 });
 
+it('RUNTIME: BILL-ACTUAL: under a tight input bound a coach continuation still sends the reply it goes on from', async () => {
+  // #2116 round 8 step 16: under Opus's 90000-byte bound and a real Skill, the room kept for a question card and a Skill file read
+  // left no history, and the coach was asked to go on from a reply it never saw. A continuation may call no tool and keeps no room
+  // for one's result: about 3 kB of room is left here, far less than those reserves, and the cut reply still goes out.
+  const f = await setup();
+  await realScalePrices(f.mentorId);
+  await db.query('update profiles set credits=40 where id=$1', [f.actor]);
+  const t = transport(async (_body, n) => n === 1 ? cutProse('gen-cut', 'Coffee for students: THE FIRST HALF')
+    : prose('gen-rest-' + n, ' and the rest.'));
+  const first = await turn(f, { text: 'I want to sell coffee to students', transport: t.fn });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  expect(first.events.at(-1), JSON.stringify(first.events)).toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  const opened = t.bodies[0]!.messages as unknown[];
+  const fixed = Buffer.byteLength(JSON.stringify(opened[0])) + Buffer.byteLength(JSON.stringify(opened.at(-1)));
+  const prior = (await db.query("select value from system_settings where key='runtime_purpose_budgets'")).rows[0]?.value;
+  try {
+    await db.query(`insert into system_settings(key,value) values('runtime_purpose_budgets',$1)
+      on conflict(key) do update set value=excluded.value`, [JSON.stringify({ version: 2,
+      interactive: { inputBytes: fixed + 8192 + 256 + 3000, historyItems: 100 }, organize: { inputBytes: 112000, historyItems: 100 },
+      report: { inputBytes: 196608, historyItems: 100 } })]);
+    clearCatalogCache();
+    await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+    const rest = await turn(f, { text: '继续', continueOf: cutTurn, organizeAfter: false, transport: t.fn });
+    expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
+    const sent = t.bodies[1]!.messages as Array<{ role: string }>;
+    expect(sent.at(-2)?.role).toBe('assistant');
+    expect(JSON.stringify(sent.at(-2))).toContain('THE FIRST HALF');
+    expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
+    // It may call no tool, so it kept no room for a card or a Skill file's result.
+    expect(t.bodies[1]!.tool_choice).toBe('none');
+  } finally {
+    if (prior === undefined) await db.query("delete from system_settings where key='runtime_purpose_budgets'");
+    else await db.query("update system_settings set value=$1 where key='runtime_purpose_budgets'", [prior]);
+    clearCatalogCache();
+  }
+});
+
 it('RUNTIME: BILL-ACTUAL: a cut reply on the benchmark step goes on after a top-up without its research tools', async () => {
   // A continuation only finishes the cut text: it runs no tool, so the benchmark step's tool check does not refuse it.
   const f = await setup({ benchmarkStep: true });
@@ -712,8 +749,9 @@ it('RUNTIME: BILL-ACTUAL: a cut reply on the benchmark step goes on after a top-
   const rest = await turn(f, { text: '继续', continueOf: cutTurn, organizeAfter: false, transport: t.fn, research: tiktokVendors() });
   expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
   expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR]);
-  // Only the Skill's own read-only file tool: no research or benchmark tool was offered.
+  // Only the Skill's own read-only file tool, which it may not call: no research or benchmark tool was offered.
   expect((t.bodies[1]!.tools ?? []).map(tool => (tool as { function: { name: string } }).function.name)).toEqual(['read_skill_file']);
+  expect(t.bodies[1]!.tool_choice).toBe('none');
   expect((t.bodies[0]!.tools ?? []).length).toBeGreaterThan(1);
 });
 

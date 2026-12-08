@@ -44,7 +44,7 @@ export const AGENT_TURN_REQUEST_FORMAT='agent-turn-v5-stream';
 type FrozenCallPolicy=z.infer<typeof frozenCallPolicy>;
 /** Only the frozen context fields that decide the provider bytes. */
 export type RequestContext={providerRequestFormat?:ProviderRequestFormat;textStream?:string;tools:readonly string[];workspaceContext?:boolean;
- hostTurnContext?:{opening:boolean};
+ hostTurnContext?:{opening:boolean;continuation?:boolean};
  libraryReferences?:readonly unknown[];libraryRetrieval?:boolean;research?:{freeChat?:string};skillCatalog?:readonly unknown[];
  imageGeneration?:boolean;
  /** CONTENT-CONVERSATION-2 PR3b: the free chat may carry request_minutes. */
@@ -107,7 +107,9 @@ export function openRouterRequestBody(request:string,options:{context:RequestCon
  // the turns after it, so its cached tools+system prefix is theirs, but may not call any (tool_choice only invalidates
  // the messages part of Anthropic's cache). An opening frozen without tools (every earlier execution) keeps its bytes.
  // Owner 2026-11-27 option C: an opening's fixed-question card is the host's, so no opening needs a tool.
- if(format===AGENT_TURN_REQUEST_FORMAT&&context.hostTurnContext?.opening&&requested.length)original.tool_choice='none';
+ // BILL-ACTUAL: a mentor continuation (充值后继续) only finishes the cut reply: it offers its tools as any turn and calls none.
+ if(format===AGENT_TURN_REQUEST_FORMAT&&(context.hostTurnContext?.opening||context.hostTurnContext?.continuation)&&requested.length)
+  original.tool_choice='none';
  if(format==='serial-tools-v2'||format==='serial-tools-v6-reasoning'||streaming)normalizeOpenRouterHistory(original,historyToolNames(format));
  if(context.promptCache&&options.primaryDialogue&&phase!=='attached_organizer')
   applyPromptCache(original,context.promptCache,policy.model,policy.providerLimits.cacheWriteUsdPerMillion);
