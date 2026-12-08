@@ -105,6 +105,22 @@ export async function actualCases(t){
   assert.equal(await balance(a),3);
   assert.equal((await close(a,o.turnId,'failed',{messages:[],delivered:false,refundAll:true})).chargedCredits,0);
  }
+ // 0556: a reply that may end short needs its input and a sentence or two (1024 tokens) in the balance; the thinking its reasoning
+ // may spend first (minOutput 2048, as Sonnet low or Opus medium) is the overdraft's. Unit 600 credits a dollar: the whole
+ // minOutput is ceil(600 x (0.005 + 0.02048)) = 16 credits, the input and 1024 tokens ceil(600 x 0.01524) = 10.
+ for(const [od,low,enough,granted] of [[20,9,10,4500],[5,10,11,2166],[0,15,16,2166]]){
+  const a=await account(low),o=await open(a,{pol:actual({overdraftCredits:od,minCredits:3})});
+  assert.match(await refusal(begin(a,o.turnId,1,{min:2048,limit:10000})),/TURN_INSUFFICIENT_CREDITS/,`overdraft ${od}: ${low} is short`);
+  assert.equal(await balance(a),low,'nothing frozen');
+  await close(a,o.turnId,'failed',{messages:[],delivered:false,refundAll:true});
+  await c.query('update profiles set credits=$2 where id=$1',[a.actor,enough]);
+  const o2=await open(a,{pol:actual({overdraftCredits:od,minCredits:3})});
+  const b=await begin(a,o2.turnId,1,{min:2048,limit:10000});
+  assert.deepEqual([b.grantedOutput,b.balanceLimited],[granted,true],`overdraft ${od}: ${enough} opens, T = floor(((${enough} + ${od}) / 600 - 0.005) / 0.00001)`);
+  assert.ok(b.grantedOutput>=2048,'T always leaves room for the thinking floor');
+  assert.equal(await balance(a),0,'the freeze took what there was');
+  await record(a,o2.turnId,1,{n:0.006,actual:0.006});await close(a,o2.turnId);
+ }
  // Between two steps: paused for credits (V2-8), and a resume carries min(N, H) and freezes it from the balance.
  {
   const a=await account(12),o=await open(a,{pol:actual()});
@@ -299,6 +315,7 @@ export async function actualCases(t){
   'BILL-ACTUAL 0554: one freeze per call sized by its request, replay returns the same T, charge = usage, overrun taken from the balance',
   'BILL-ACTUAL 0554: balance short mid-reply gives a smaller T (balanceLimited), charge = what the balance had, the overdraft absorbed, never negative',
   'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries min(N, H), the overdraft absorbed; a late receipt of a delivered reply tops up, a replaced attempt\'s late receipt after the user was charged never does; an old turn never replaces; non-cuttable needs its whole output',
+  'BILL-ACTUAL 0556: a reply that may end short opens on its input and 1024 tokens; the thinking beyond is the overdraft\'s, T still leaves room for it',
   'BILL-ACTUAL 0554: TURN_CALL_TOO_LARGE, T capped by U_fast, stop-loss reserves and releases each call, budget_conflict blocks the model',
   'BILL-ACTUAL 0554: decision and paid tool on the old begin (a paid tool above U_fast refused), two sessions share one balance, continueOf accepted only after a balance cut',
   'BILL-ACTUAL 0554: the old begin refuses a model call on the new shape and the new begin refuses the old shape');

@@ -37,11 +37,13 @@ describe('BILL-ACTUAL actualCallBound', () => {
     }
   });
 
-  it('estimates at 2.5 bytes per token at the highest input price, never above the bound', () => {
+  // #2116 round 4: the estimate is compared with the charge, which puts every prompt token (cache writes too) at the prompt price
+  // (nominalCost); priced at the cache-write price it ran a quarter high and refused turns the balance could pay for.
+  it('estimates at 2.5 bytes per token at the prompt price the charge uses, never above the bound', () => {
     const request = body('x'.repeat(10_000));
     const measured = actualCallBound(opus, request, 32000);
     const tokens = Math.ceil(Buffer.byteLength(request) / 2.5);
-    expect(Number(measured.inEstUsd)).toBeCloseTo(tokens * 6.25 / 1e6, 12);
+    expect(Number(measured.inEstUsd)).toBeCloseTo(tokens * 5 / 1e6, 12);
     expect(Number(measured.inEstUsd)).toBeLessThanOrEqual(Number(measured.inBoundUsd));
     expect(Number(measured.outUsd)).toBeCloseTo(25 / 1e6, 15);
   });
@@ -75,8 +77,8 @@ describe('BILL-ACTUAL actualCallBound', () => {
   });
 
   it('prices the least first call from what is known before the open', () => {
-    // 2500 bytes = 1000 tokens at $6.25/M, plus 1024 output tokens at $25/M.
-    expect(leastCallUsd(opus, 2500)).toBe('0.03185');
+    // 2500 bytes = 1000 tokens at the $5/M prompt price (not the $6.25/M cache write), plus 1024 output tokens at $25/M.
+    expect(leastCallUsd(opus, 2500)).toBe('0.0306');
     expect(leastCallUsd(opus, 0)).toBe('0.0256');
   });
 });
