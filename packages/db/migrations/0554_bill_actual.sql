@@ -17,14 +17,20 @@
 --     a receipt is held to (budget_conflict blocks the model on any overrun). T is stored (turn_calls.granted_output) so a repeated
 --     begin returns the same T. Too little for the first call: TURN_INSUFFICIENT_CREDITS, nothing written; later in the turn:
 --     paused for credits (V2-8, unchanged). The old 10-argument begin passes such a turn's tool calls and positioning check on.
+--   - turn_settle_holds settles such a turn's first call freeze under the turn's first spend row (turn:<id>:spend, where the
+--     credit records list its searches), as the open's freeze of the old shape.
+--   - turn_call_supersede lets such a turn send a dropped attempt again (POSITIONING-FIX, 0553), as a turn that tops up: its
+--     begin reserves each call's true bound and checks the stop-loss before the retry is sent.
+--   - turn_session_view marks an assistant message whose turn was cut where the balance ran out (balanceCut), so a reload still
+--     offers to continue it.
 --   - turn_call_record, when a receipt costs more than the turn has frozen, freezes the rest from the balance (never below zero)
 --     under the account lock, so turn_close, unchanged, pays D = min(N, H) of freezes that hold the usage; what the balance could
 --     not cover stays absorbed_credits (Graylum's, honestly recorded). It reports creditsLow against the balance as for a turn
 --     that tops up. turn_resume_carry carries N (not min(N, H)) from such a paused turn.
 --
 -- Compatibility: every turn of the old shape (no policy.billing) takes exactly the old code path: turn_open's new checks apply only
--- with billing or continueOf, the old begin delegates only for billing 'actual', turn_resume_carry and turn_call_record change
--- only for billing 'actual'; turn_close and turn_settle_holds are not changed. The deployed application
+-- with billing or continueOf, the old begin delegates only for billing 'actual', turn_resume_carry, turn_call_record,
+-- turn_call_supersede and turn_settle_holds change only for billing 'actual'; turn_close is not changed. The deployed application
 -- (old shape only) runs unchanged before and after this migration; the application that sends the new shape is merged after it.
 -- A turn opened under one shape closes under its own rules, also across a deploy or a rollback.
 -- Repeatable: ADD COLUMN IF NOT EXISTS; every function is a whole CREATE OR REPLACE (copied from packages/db/functions and edited
@@ -669,6 +675,72 @@ BEGIN
   RETURN jsonb_build_object('status', p_status, 'creditsLow', t.reserved_credits + more - used < next_need) || tomb;
 END $function$;
 
+-- turn_call_supersede(uuid,bigint,integer)
+CREATE OR REPLACE FUNCTION public.turn_call_supersede(p_actor_id uuid, p_turn_id bigint, p_seq integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE t turns; c turn_calls; n integer;
+BEGIN
+  -- Serialized with turn_call_begin, turn_close and the other call writes of this turn on the turn row.
+  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id FOR UPDATE;
+  IF t.id IS NULL THEN RAISE EXCEPTION 'TURN_DENIED' USING ERRCODE='42501'; END IF;
+  SELECT * INTO c FROM turn_calls WHERE actor_id = p_actor_id AND turn_id = p_turn_id AND seq = p_seq;
+  IF c.turn_id IS NULL THEN RAISE EXCEPTION 'TURN_CALL_DENIED' USING ERRCODE='42501'; END IF;
+  -- Repeated for the same attempt: the first answer.
+  IF c.superseded_at IS NOT NULL THEN RETURN jsonb_build_object('superseded', true, 'replay', true); END IF;
+  -- Only a model call of a running turn whose outcome is still open, and never a Fusion column (each column keeps its own
+  -- output row, which already keeps a broken column off the user). At most TURN_SUPERSEDE_LIMIT replaced attempts per turn:
+  -- a failure that keeps coming back ends the turn as before instead of spending the platform's money without end.
+  IF t.state <> 'running' OR t.kind IN ('compare','jury','jury_adopt') OR c.call_kind <> 'model'
+    OR c.status NOT IN ('dispatched','identified') THEN
+    RETURN jsonb_build_object('superseded', false, 'reason', 'not_open');
+  END IF;
+  -- Only a turn that reserves more as it goes (policy.holdUsd: chat and mentor turns; BILL-ACTUAL: a turn billed on its actual
+  -- usage, whose every call reserves its own true bound): turn_call_begin then tops up the reserve and checks the daily stop-loss
+  -- before the retry is sent. A turn that reserved only its planned calls at the open (plan, report, ...) would send the retry's
+  -- cost unreserved and unchecked, so its attempt ends unknown as before.
+  IF NOT (t.policy ? 'holdUsd' OR t.policy->>'billing' = 'actual') THEN
+    RETURN jsonb_build_object('superseded', false, 'reason', 'no_hold');
+  END IF;
+  SELECT count(*) INTO n FROM turn_calls WHERE turn_id = p_turn_id AND superseded_at IS NOT NULL;
+  IF n >= 2 THEN RETURN jsonb_build_object('superseded', false, 'reason', 'limit'); END IF;
+  -- The attempt is over: its cost is unknown until recovery looks it up (never presumed zero), and it is the platform's.
+  UPDATE turn_calls SET status = 'unknown', cost_pending = true, superseded_at = clock_timestamp()
+   WHERE turn_id = p_turn_id AND seq = p_seq;
+  UPDATE turns SET updated_at = now() WHERE actor_id = p_actor_id AND id = p_turn_id;
+  RETURN jsonb_build_object('superseded', true, 'replay', false);
+END $function$;
+
+-- turn_settle_holds(uuid,turns,integer)
+CREATE OR REPLACE FUNCTION public.turn_settle_holds(p_actor_id uuid, t turns, p_charge integer)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE left_charge integer := p_charge; part integer; idx integer := 0; hold jsonb;
+BEGIN
+ -- The charge fills the first freeze, then each top-up in order: the same split every time, so a repeat settles the same parts.
+ IF t.policy->>'holdId' IS NOT NULL THEN
+  part := least(left_charge, (t.policy->>'heldCredits')::int);
+  PERFORM public.turn_settle_credits(p_actor_id, (t.policy->>'holdId')::uuid, part, t.id, 0);
+  left_charge := left_charge - part;
+ END IF;
+ FOR hold IN SELECT value FROM jsonb_array_elements(coalesce(t.policy->'topUps', '[]'::jsonb)) LOOP
+  idx := idx + 1;
+  part := least(left_charge, (hold->>'credits')::int);
+  -- BILL-ACTUAL: a turn billed on its actual usage freezes nothing at the open, so its first call's freeze is its first freeze and
+  -- settles under the turn's first spend row (turn:<id>:spend), where the credit records list the turn's searches.
+  PERFORM public.turn_settle_credits(p_actor_id, (hold->>'holdId')::uuid, part, t.id,
+    CASE WHEN idx = 1 AND t.policy->>'holdId' IS NULL AND t.policy->>'billing' = 'actual' THEN 0 ELSE idx END);
+  left_charge := left_charge - part;
+ END LOOP;
+ IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
+END $function$;
+
 -- turn_resume_carry(uuid,uuid,bigint,bigint,text,jsonb)
 CREATE OR REPLACE FUNCTION public.turn_resume_carry(p_actor_id uuid, p_session_id uuid, p_active_turn_id bigint, p_resume_of bigint, p_kind text, p_policy jsonb)
  RETURNS integer
@@ -722,6 +794,77 @@ BEGIN
     INTO carried
   FROM turn_calls WHERE turn_id = p_resume_of;
   RETURN carried;
+END $function$;
+
+-- turn_session_view(uuid,uuid,integer)
+CREATE OR REPLACE FUNCTION public.turn_session_view(p_actor_id uuid, p_session_id uuid, p_after_seq integer DEFAULT 0)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE s runtime_sessions; a turns; l turns;
+BEGIN
+  -- A disabled or deleted account reads nothing, as every other read (bill2_actor) and turn_open refuse it.
+  IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = p_actor_id AND status = 'active' AND is_deleted::text = 'false') THEN
+    RAISE EXCEPTION 'TURN_ACCOUNT_DENIED' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id;
+  IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+  IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_SESSION_ERASED' USING ERRCODE='42501'; END IF;
+  -- The conversation's whole scope is session_view_allowed, called first by Node (view.ts); a draft revoked since then is refused
+  -- here, in the same snapshot as the messages.
+  IF s.scope->>'kind' = 'positioning_draft' AND NOT (turn_mentor_draft_allowed(p_actor_id, (s.scope->>'draftId')::uuid)
+      AND turn_mentor_source_live((s.scope->>'draftId')::uuid)) THEN
+    RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF s.active_turn_id IS NOT NULL THEN SELECT * INTO a FROM turns WHERE actor_id = p_actor_id AND id = s.active_turn_id; END IF;
+  SELECT * INTO l FROM turns WHERE session_id = p_session_id AND actor_id = p_actor_id AND state = 'closed'
+    ORDER BY opened_at DESC LIMIT 1;
+  RETURN jsonb_build_object(
+    'activeTurn', CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', a.id, 'kind', a.kind, 'state', a.state,
+      'pauseReason', a.pause_reason, 'openedAt', a.opened_at, 'updatedAt', a.updated_at) END,
+    'lastTurn', CASE WHEN l.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', l.id, 'kind', l.kind, 'closeKind', l.close_kind,
+      'failureCode', l.failure_code, 'settlement', l.settlement, 'chargedCredits', l.charged_credits, 'closedAt', l.closed_at) END,
+    'messages', (SELECT coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'role', m.role, 'turnId', m.turn_id, 'content', m.content,
+          -- The page's handle of a topic reply (V2-10b): its turn's request id, what the topic draft and the adoption name.
+          'requestId', (SELECT r.request_id FROM turns r WHERE r.actor_id = p_actor_id AND r.id = m.turn_id),
+          -- A Skill reply of a work item (V2-10b C2): what the page offers to adopt.
+          'workSkill', (SELECT r.policy ? 'workSkill' FROM turns r WHERE r.actor_id = p_actor_id AND r.id = m.turn_id),
+          -- The request a resumed turn continues: what a video package is named by.
+          'rootRequestId', opc_turn_root_request(p_actor_id, m.turn_id),
+          -- The steps the reply showed while it was written (turn_chat_steps_apply, called by turn_close): only a tool kind, an end state, a Skill's public name
+          -- and a count. Of the assistant's message only; NULL for a reply written before steps were kept.
+          'steps', CASE WHEN m.role = 'assistant' THEN (SELECT r.steps FROM turns r WHERE r.actor_id = p_actor_id AND r.id = m.turn_id) END,
+          -- BILL-ACTUAL: a reply cut where the balance ran out (turn_balance_cut), which the page offers to continue after a top-up
+          -- (continueOf); of the assistant's message only.
+          'balanceCut', CASE WHEN m.role = 'assistant' THEN coalesce((SELECT r.failure_code = 'turn_balance_cut' FROM turns r
+            WHERE r.actor_id = p_actor_id AND r.id = m.turn_id), false) END)
+        ORDER BY m.seq), '[]'::jsonb)
+      FROM (SELECT seq, role, turn_id, content FROM session_messages
+            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
+            ORDER BY seq LIMIT 50) m),
+    -- The paid tool calls behind those replies, for the work rows a reload shows again (Owner 10-02): a reply's own turn and the
+    -- paused turns it continued. What was asked is the tool call in the model receipt just before; a receipt that holds none
+    -- gives null. Owner's key only; nothing is written.
+    'calls', (WITH RECURSIVE shown AS (
+        SELECT DISTINCT m.turn_id AS reply, m.turn_id AS id FROM (SELECT seq, turn_id FROM session_messages
+            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
+            ORDER BY seq LIMIT 50) m
+        UNION ALL
+        SELECT x.reply, t.resume_of FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id WHERE t.resume_of IS NOT NULL)
+      SELECT coalesce(jsonb_agg(jsonb_build_object('turnId', x.reply, 'seq', c.seq, 'toolName', c.tool_name, 'status', c.status,
+          'usage', c.usage, 'q', t.policy->'q', 'multiplier', c.multiplier,
+          -- The model call that asked: a benchmark lookup settles in several rows, so not always the row just before.
+          -- Along the resume chain: a resumed turn's first real call may follow the model receipt of the turn it continued.
+          'arguments', (WITH RECURSIVE up AS (SELECT t.id AS id, 0 AS depth, t.resume_of AS previous
+              UNION ALL SELECT p.id, u.depth + 1, p.resume_of FROM up u JOIN turns p ON p.actor_id = p_actor_id AND p.id = u.previous)
+            SELECT r.body::jsonb #>> '{choices,0,message,tool_calls,0,function,arguments}' FROM up u
+              JOIN turn_calls m ON m.turn_id = u.id AND m.call_kind = 'model' AND (u.depth > 0 OR m.seq < c.seq)
+              JOIN turn_call_raw r ON r.turn_id = m.turn_id AND r.seq = m.seq
+              ORDER BY u.depth, m.seq DESC LIMIT 1)) ORDER BY t.id, c.seq), '[]'::jsonb)
+      FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id AND t.session_id = p_session_id
+      JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool' AND c.upper_usd > 0 AND c.status IN ('ok', 'unusable')));
 END $function$;
 
 DO $$

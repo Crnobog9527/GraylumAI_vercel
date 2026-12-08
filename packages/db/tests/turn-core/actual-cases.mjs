@@ -53,6 +53,8 @@ export async function actualCases(t){
   const closed=await close(a,o.turnId);
   assert.deepEqual([closed.chargedCredits,closed.absorbedCredits],[5,0],'N = ceil(100 x 0.008 x 6)');
   assert.equal(await balance(a),995);assert.equal(await spent(a),5);assert.equal(await records(a),995);
+  assert.equal(await one("select count(*)::int v from credit_transactions where user_id=$1 and idempotency_key=$2",
+   [a.actor,'turn:'+o.turnId+':spend']),1,'the first call freeze settles under the turn\'s first spend row (its searches are listed there)');
   assert.equal((await close(a,o.turnId)).replay,true);assert.equal(await balance(a),995,'settled once');
  }
  // A cost above the estimate: the part above the freeze comes from the balance, frozen when the receipt is recorded (once, under
@@ -79,6 +81,19 @@ export async function actualCases(t){
   const closed=await closeCut(a,o.turnId);
   assert.deepEqual([closed.chargedCredits,closed.absorbedCredits],[6,20]);
   assert.equal(await balance(a),0,'never below zero');assert.equal(await records(a),0);
+ }
+ // A dropped attempt is sent again (0553): the retry reuses the freeze of the attempt it replaces, which stays the platform's.
+ {
+  const a=await account(1000),o=await open(a,{pol:actual()});
+  await begin(a,o.turnId,1);assert.equal(await balance(a),991);
+  const sup=await one('select turn_call_supersede($1,$2,$3) v',[a.actor,o.turnId,1]);
+  assert.equal(sup.superseded,true,'an actual turn reserves each call as it goes');
+  const b=await begin(a,o.turnId,2);
+  assert.deepEqual([b.status,b.grantedOutput],['dispatched',1000]);
+  assert.equal(await balance(a),991,'the replaced attempt\'s freeze is reused, nothing more is frozen');
+  await record(a,o.turnId,2,{n:0.008,actual:0.008});
+  assert.equal((await close(a,o.turnId)).chargedCredits,5,'only the answered attempt is the user\'s');
+  report.checks.push('BILL-ACTUAL 0554: a dropped attempt of an actual turn is replaced, reusing its freeze; the user pays the answered one');
  }
  // Too little for the first call: refused, nothing written; the open itself is refused below minCredits.
  {
@@ -199,7 +214,12 @@ export async function actualCases(t){
   await close(a,failed.turnId,'failed',{messages:[],delivered:false,refundAll:true});
   const cont=await open(a,{pol:actual({continueOf:o.turnId})});
   await begin(a,cont.turnId,1);await record(a,cont.turnId,1,{n:0.008,actual:0.008});
-  assert.equal((await close(a,cont.turnId)).chargedCredits,5,'the cut part is not charged again');
+  assert.equal((await close(a,cont.turnId,'completed',{messages:[{role:'assistant',content:'rest'}]})).chargedCredits,5,
+   'the cut part is not charged again');
+  // A reload marks the cut reply (balanceCut), not the continuation that followed it, nor the user's message.
+  await c.query(`update runtime_sessions set scope='{"kind":"free_chat"}' where id=$1`,[a.session]);
+  const view=await one('select turn_session_view($1,$2,0) v',[a.actor,a.session]);
+  assert.deepEqual(view.messages.map(m=>[m.content,m.balanceCut]),[['hi',null],['half',true],['rest',false]]);
   assert.match(await refusal(open(a,{pol:actual({continueOf:o.turnId})})),/TURN_CONTINUE_DENIED/,'a later reply was delivered');
   const plain=await open(a,{pol:actual()});await close(a,plain.turnId,'failed',{messages:[],delivered:false,refundAll:true});
   assert.match(await refusal(open(a,{pol:actual({continueOf:plain.turnId})})),/TURN_CONTINUE_DENIED/,'not a cut reply');
