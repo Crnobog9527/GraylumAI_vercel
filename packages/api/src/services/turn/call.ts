@@ -174,6 +174,8 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (begun.paused) throw new TurnStop('TURN_PAUSED_FOR_CREDITS');
     // Deleted after the turn opened: begin already wrote the row; it is closed as certainly unsent, never left for recovery.
     if (tombstoned(begun)) { await notSent(); throw new TurnStop('TURN_TOMBSTONED'); }
+    /** BILL-ACTUAL: the provider stopped at the output limit the balance set (not the use limit). */
+    const balanceCut = (completion: unknown) => Boolean(begun.balanceLimited) && finishReason(completion) === 'length';
     // BILL-ACTUAL: sent with the output limit the database granted (T) and priced on this request's prompt ceiling, so the adapter's
     // bound is exactly the one the database reserved (inBoundUsd + T x outUsd, actualBound.ts).
     let sent = body, callIdentity = call.identity;
@@ -275,6 +277,9 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (!evidence.final || typeof evidence.cost !== 'string' || !usage || nominalUsd === null) {
       if (!seenId && evidence.providerId) onIdentity(evidence.providerId);
       await identity();
+      // A reply the balance cut is cut whether or not its cost is final: the shown part is saved and continued after a top-up, and
+      // its cost is settled by recovery from the receipt, as any answer delivered before its cost was known.
+      if (completion && balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
       if (completion) return answered(completion);
       // A rate limit (429) waits for the provider's window, within the budget; another transient failure retries at once.
       const asked = openRouterRetryAfterMs(observation);
@@ -298,7 +303,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
     // BILL-ACTUAL (Owner 12-08: "只有一半的钱，那这个结果也只显示一半"): the provider stopped at the output the balance paid for. The
     // call is recorded and charged as any answered call; the turn ends here and the reply keeps what was shown (TURN_BALANCE_CUT).
-    if (begun.balanceLimited && finishReason(completion) === 'length') throw new TurnStop('TURN_BALANCE_CUT');
+    if (balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
     return answered(completion);
   }
 }

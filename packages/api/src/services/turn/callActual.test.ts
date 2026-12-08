@@ -55,6 +55,15 @@ describe('BILL-ACTUAL model call', () => {
     expect(h.writes.map(([k, a]) => k + (a.status ? ':' + a.status : ''))).toEqual(['begin', 'record:ok']);
   });
 
+  it('ends as TURN_BALANCE_CUT at that limit also when the cost is not final yet, leaving the call open for recovery', async () => {
+    const h = harness({ grantedOutput: 40, balanceLimited: true });
+    const noCost = JSON.stringify({ ...JSON.parse(completion('length')), usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50 } });
+    const transport = vi.fn(async () => new Response(noCost, { headers: { 'x-generation-id': 'gen-a' } }));
+    await expect(modelCall({ ...h.deps, adapter: openRouterAdapter({ credential: async () => 'KEY', transport }) }, call, body,
+      undefined, { cuttable: true })).rejects.toThrow('TURN_BALANCE_CUT');
+    expect(h.writes.map(([k]) => k)).toEqual(['begin']);
+  });
+
   it('answers normally when the reply ended before the granted limit, or the use limit (not the balance) set it', async () => {
     for (const [begun, finish] of [[{ grantedOutput: 40, balanceLimited: true }, 'stop'], [{ grantedOutput: 100, balanceLimited: false }, 'length']] as const) {
       const h = harness(begun);

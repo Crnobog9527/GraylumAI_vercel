@@ -229,8 +229,9 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     /** The user's message a delivered close saves before the reply; a continuation saves its reply alone. */
     const said = extending ? [] : [{ role: 'user' as const, content: words }];
     let host = mentorHost(state, input.stepId, { opening, summary, updatedFieldIds: kind.updatedFieldIds });
-    // The benchmark step cannot go on without its tools; nothing was sent, the whole turn is refunded.
-    const benchmarkStep = !opening && !summary && requiresBenchmarkResearch(host);
+    // The benchmark step cannot go on without its tools; nothing was sent, the whole turn is refunded. A continuation only finishes
+    // the cut reply and runs no tool (BILL-ACTUAL), so it needs none.
+    const benchmarkStep = !opening && !summary && !extending && requiresBenchmarkResearch(host);
     if (benchmarkStep && !benchmarkReady(research)) throw new TurnStop('RESEARCH_TOOLS_UNAVAILABLE');
     if (flow?.refresh && input.researchRefreshId) {
       const account = canonicalAccount(flow.refresh.platform as SocialPlatform, flow.refresh.account);
