@@ -28,6 +28,13 @@ describe('GET /api/turn: the refresh-recovery read (V2-5b, #595)', () => {
     expect((await res.json()).messages).toEqual([message]);
   });
 
+  it('BILL-ACTUAL: keeps which reply was cut where the balance ran out, so a reload still offers to continue it', async () => {
+    const cut = { seq: 2, role: 'assistant', turnId: 8, content: 'half', balanceCut: true };
+    const asked = { seq: 1, role: 'user', turnId: 8, content: 'hi', balanceCut: null };
+    const res = await handleTurnView(get('?sessionId=' + SESSION), deps(async () => ({ data: { ...view, messages: [asked, cut] }, error: null })));
+    expect((await res.json()).messages.map((m: { balanceCut: unknown }) => m.balanceCut)).toEqual([null, true]);
+  });
+
   it('carries the steps a reply showed (TURN-STEPS); a reply without them, or steps of another shape, show none', async () => {
     const steps = [{ id: '1', tool: 'load_skill', state: 'done', label: '分镜' }, { id: '2', tool: 'research', state: 'done', count: 6 },
       { id: '3', tool: 'coach_review', state: 'skipped', reason: 'no_brand' }];

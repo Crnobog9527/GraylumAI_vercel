@@ -7,6 +7,7 @@ import { pricingConfig } from '../__tests__/fixtures/runtimePricing';
 import { clearTestOpenRouterKey, seedTestOpenRouterKey } from '../models/openRouterKey.testing';
 import { ensurePositioningProfilePlans } from '../__tests__/fixtures/positioningProfilePlans';
 import { clearCatalogCache, withCatalogRequest } from './settings/catalogCache';
+import { CONTINUED_REPLY_MARK } from './history';
 import type { PositioningClassifier } from './admission/positioningGate';
 import { POSITIONING_MARKER } from './admission/positioningFallback';
 import { runChatTurn, CORE_PATH_SETTING, type ChatDeps } from './chat';
@@ -123,8 +124,9 @@ const frame = (id: string, extra: Record<string, unknown>) =>
   'data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: MODEL, ...extra }) + '\n\n';
 const textFrame = (id: string, content: string) => frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] });
 const endFrames = (id: string) => frame(id, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
-  // A cost inside the call's frozen bound (this fixture's bound is small): above it the model would be blocked (budget_conflict).
-  + frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000003 } }) + 'data: [DONE]\n\n';
+  // A cost inside the call's true bound (tiny prices; since BILL-ACTUAL a call is bounded by its own request, about $0.00000016
+  // for a short message here): above it the model would be blocked (budget_conflict).
+  + frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000001 } }) + 'data: [DONE]\n\n';
 const sse = (id: string, parts: string[]) => new Response(parts.map(part => textFrame(id, part)).join('') + endFrames(id),
   { headers: { 'content-type': 'text/event-stream', 'x-generation-id': id } });
 
@@ -138,7 +140,8 @@ type RpcAnswer = PromiseLike<{ data: unknown; error: unknown }>;
 type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnswer;
 const LOST: Awaited<RpcAnswer> = { data: null, error: { message: 'TypeError: fetch failed' } };
 async function turn(input: { actor: string; session: string; text: string; transport: typeof fetch; gate?: PositioningClassifier;
-  onEvent?: (event: TurnEvent) => void; newWork?: NewWork; images?: string[]; requestId?: string; slots?: CounterStore; onClose?: OnClose }) {
+  onEvent?: (event: TurnEvent) => void; newWork?: NewWork; images?: string[]; requestId?: string; slots?: CounterStore; onClose?: OnClose;
+  continueOf?: number; workItem?: boolean }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -146,7 +149,8 @@ async function turn(input: { actor: string; session: string; text: string; trans
   await withCatalogRequest(() => runChatTurn({ admin, clients, slots: input.slots ?? slots, transport: input.transport,
     gate: { classify: input.gate ?? allowGate }, newWork: input.newWork ?? { message: admit, calls: admit } },
   { actorId: input.actor, sessionId: input.session, requestId: input.requestId ?? randomUUID(), text: input.text,
-    ...(input.images ? { images: input.images } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
+    ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}),
+    ...(input.workItem ? { workItem: true } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
   return { events, calls };
 }
 
@@ -160,7 +164,7 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a free-chat turn opens, streams, calls once in 
   expect(first.events.map(e => e.type), JSON.stringify(first.events)).toEqual(['opened', 'text', 'text', 'result']);
   expect(JSON.parse(bodies[0]!).stream).toBe(true);
   const result = first.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
-  // n = 0.0000003 USD; N = ceil(100 x 0.0000003 x 6) = 1 credit.
+  // n = 0.0000001 USD; N = ceil(100 x 0.0000001 x 6) = 1 credit.
   expect(result).toMatchObject({ body: 'Synthetic answer', settlement: 'done' });
   expect(result.chargedCredits).toBeGreaterThan(0);
   // Frozen at open for the recovery job (V2-8): the model and its nominal price table, so a late receipt is priced as a live one.
@@ -233,8 +237,8 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken after text was shown keeps th
     .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'Half an answer' }]);
   // The receipt recovery finds: charged what it says, once; settling again changes nothing.
   const admin = countingAdmin().admin, turnId = Number(t.id);
-  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.0000003',
-    p_actual_usd: '0.0000003', p_usage: {}, p_provider_id: 'gen-broken', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.0000001',
+    p_actual_usd: '0.0000001', p_usage: {}, p_provider_id: 'gen-broken', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
   const settle = { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' };
   const both = await Promise.all([admin.rpc('turn_recover', settle), countingAdmin().admin.rpc('turn_recover', settle)]);
   expect(both.map(r => r.error)).toEqual([null, null]);
@@ -271,13 +275,13 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown, ev
   // receipt is still counted in the platform's spend (the stop-loss).
   const admin = countingAdmin().admin, turnId = Number(t.id), spentBefore = await spent();
   for (const [i, call] of calls.entries()) {
-    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.0000003',
-      p_actual_usd: '0.0000003', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.0000001',
+      p_actual_usd: '0.0000001', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
   }
   expect((await admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' })).data)
     .toMatchObject({ closeKind: 'interrupted', chargedCredits: 0, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000);
-  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.0000009, 12);
+  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.0000003, 12);
 });
 
 // POSITIONING-FIX 2026-12-07 (Owner: 连接不稳定时应该自动续上，不用用户按重试; migration 0553). A connection that dropped before any text
@@ -342,21 +346,25 @@ it('RUNTIME: POSITIONING-FIX: a 402 that is the BYOK upstream\'s 429 is waited o
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
 });
 
-// 0553 review (P1): only a turn that tops up its reserve per call (policy.holdUsd: chat, mentor) may replace an attempt; a turn
-// that reserved only its planned calls at the open (plan, report) would send the retry's cost unreserved, past the stop-loss.
+// 0553 review (P1): only a turn that reserves per call (policy.holdUsd, or billing 'actual' since 0554: chat, mentor) may replace an
+// attempt; a turn that reserved only its planned calls at the open (plan, report) would send the retry's cost unreserved, past the
+// stop-loss.
 it('RUNTIME: POSITIONING-FIX: a turn without a per-call reserve top-up never replaces an attempt, so nothing unreserved is sent again', async () => {
   const f = await setup();
   const admin = countingAdmin().admin;
   let posts = 0, answer: unknown;
   const transport: typeof fetch = async (...args) => {
     posts++;
-    // The turn as a plan or report turn is: no holdUsd in its frozen policy.
-    const c = (await db.query(`update turns set policy = policy - 'holdUsd' where actor_id=$1 returning id`, [f.actor])).rows[0];
+    // The turn as a plan or report turn is when it is asked: no holdUsd and no per-call billing in its frozen policy (put back at
+    // the close, so the turn closes under its own shape).
+    const c = (await db.query(`update turns set policy = policy - 'holdUsd' - 'billing' where actor_id=$1 returning id`, [f.actor])).rows[0];
     const call = (await db.query('select seq from turn_calls where turn_id=$1 order by seq desc limit 1', [c.id])).rows[0];
     answer = (await admin.rpc('turn_call_supersede', { p_actor_id: f.actor, p_turn_id: Number(c.id), p_seq: call.seq })).data;
     return brokenAfter('gen-nohold', [frame('gen-nohold', { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })])(...args);
   };
-  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport, onClose: async (_args, send) => {
+    await db.query(`update turns set policy = policy || '{"billing":"actual"}' where actor_id=$1`, [f.actor]);
+    return send(); } });
   expect(answer).toEqual({ superseded: false, reason: 'no_hold' });
   expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
   expect(posts).toBe(1);
@@ -539,30 +547,135 @@ it('RUNTIME: CORE-PATH-V2 3.3.2 item 10: the model call takes its in-flight limi
   expect(await takesWith(151, 0)).toBe(2);
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-4a: the balance is held against the start threshold L and the freeze is min(G, balance)', async () => {
-  // Owner 10-28 (10-01): "余额够一轮正常费用就能开始，冻结取上限和余额的较小值". Here a whole turn's bound G is below L (24):
-  // a balance of 50 covers L, so the turn opens and freezes G; what the answer costs above G is the platform's.
+it('RUNTIME: BILL-ACTUAL: a turn starts when the balance covers its first call, freezes nothing at the open and is charged its usage', async () => {
+  // Owner 12-08: "不设固定开始门槛，每次按'读入这段对话的成本＋最少一两句输出'实时判断". The open checks only the least the first call
+  // needs (its input estimate and a sentence or two of output); the call freezes what its own request needs.
   const f = await setup(50);
   const transport: typeof fetch = async () => sse('gen-low', ['Short answer']);
   const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
-  expect(out.events.map(e => e.type)).toEqual(['opened', 'text', 'result']);
+  expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'text', 'result']);
+  expect(out.events[0]).toMatchObject({ reservedCredits: 0 });
   const policy = (await db.query('select policy from turns where actor_id=$1', [f.actor])).rows[0].policy;
-  expect(policy.minCredits).toBe(24);
-  expect(policy.gCredits).toBeLessThan(24);
-  expect(out.events[0]).toMatchObject({ reservedCredits: policy.holdCredits });
+  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 20 });
+  expect(policy).not.toHaveProperty('gCredits');
+  expect(policy).not.toHaveProperty('holdCredits');
+  expect(policy.minCredits).toBeGreaterThanOrEqual(1);
+  expect(policy.minCredits).toBeLessThan(50);
   const result = out.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
   expect(result.settlement).toBe('done');
-  expect(result.chargedCredits).toBeLessThanOrEqual(policy.gCredits);
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(50 - result.chargedCredits!);
-  // Below L nothing opens; without a configured threshold the turn is refused, never guessed.
-  const poor = await setup(20);
-  expect((await turn({ actor: poor.actor, session: poor.session, text: 'Hello', transport })).events)
+  // The model call was sent with the output limit the database granted for its request (here the use's whole limit).
+  expect((await db.query("select c.granted_output from turn_calls c join turns t on t.id=c.turn_id and t.actor_id=c.actor_id where t.actor_id=$1 and c.call_kind='model'", [f.actor])).rows)
+    .toEqual([{ granted_output: expect.any(Number) }]);
+  // Below the least first call nothing opens and nothing is charged; no start-threshold setting is read any more.
+  const poor = await setup();
+  await db.query('update profiles set credits=$2 where id=$1', [poor.actor, policy.minCredits - 1]);
+  const sent = vi.fn(transport);
+  expect((await turn({ actor: poor.actor, session: poor.session, text: 'Hello', transport: sent })).events)
     .toEqual([{ type: 'error', code: 'TURN_INSUFFICIENT_CREDITS' }]);
+  expect(sent).not.toHaveBeenCalled();
+  expect((await db.query('select credits from profiles where id=$1', [poor.actor])).rows[0].credits).toBe(policy.minCredits - 1);
   const unset = await setup();
-  await db.query("update system_settings set value=jsonb_set(value,'{thresholds,0,purpose}','\"skill\"') where key='billing_payg_start_thresholds'");
+  await db.query("delete from system_settings where key='billing_payg_start_thresholds'");
   clearCatalogCache();
-  expect((await turn({ actor: unset.actor, session: unset.session, text: 'Hello', transport })).events)
-    .toEqual([{ type: 'error', code: 'TURN_START_THRESHOLD_UNCONFIGURED' }]);
+  expect((await turn({ actor: unset.actor, session: unset.session, text: 'Hello', transport })).events.at(-1)).toMatchObject({ type: 'result' });
+});
+
+/** BILL-ACTUAL: list prices at a real model's scale ($3 in, $15 out per million tokens; the fixtures' are far below), so that the
+ * 20 credits of overdraft buy fewer output tokens than the model's limit and the balance, not the limit, ends a reply. */
+async function realScalePrices(modelId: string) {
+  await db.query(`update ai_models set config = jsonb_set(jsonb_set(jsonb_set(config, '{pricing,endpoints,0,base,prompt}', '"3"'),
+    '{pricing,endpoints,0,base,completion}', '"15"'), '{pricing,endpoints,0,base,input_cache_write}', '"3.75"') where id = $1`, [modelId]);
+  clearCatalogCache();
+}
+
+it('RUNTIME: BILL-ACTUAL: a reply stops where the balance ends, keeps and charges what was shown, and goes on after a top-up', async () => {
+  // Owner 12-08: "如果对话进行到一半，用户的余额用完了，已经生成的内容就直接展示出来……等用户充值完成后，支持该对话重新继续".
+  // 30 credits and the 20 of overdraft pay for about 5000 output tokens at $15 per million: the request is sent with that limit,
+  // below the model's 8192, and the provider stops there (finish_reason 'length').
+  const f = await setup(30), bodies: string[] = [];
+  await realScalePrices(f.modelId);
+  const cut: typeof fetch = async (_url, init) => { bodies.push(String(init?.body)); return new Response(textFrame('gen-cut', 'The first half')
+    + frame('gen-cut', { choices: [{ index: 0, delta: {}, finish_reason: 'length' }] })
+    + frame('gen-cut', { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000001 } })
+    + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream', 'x-generation-id': 'gen-cut' } }); };
+  const first = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport: cut });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  const granted = (await db.query("select granted_output from turn_calls where turn_id=$1 and call_kind='model'", [cutTurn])).rows[0].granted_output;
+  expect(first.events.at(-1), JSON.stringify({ granted, sent: JSON.parse(bodies[0]!).max_tokens, events: first.events }))
+    .toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  expect(granted).toBeLessThan(8192);
+  expect(JSON.parse(bodies[0]!).max_tokens ?? JSON.parse(bodies[0]!).max_completion_tokens).toBe(granted);
+  expect((await db.query('select close_kind,failure_code,charged_credits from turns where id=$1', [cutTurn])).rows)
+    .toEqual([{ close_kind: 'completed', failure_code: 'turn_balance_cut', charged_credits: 1 }]);
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(29);
+  expect((await db.query('select role,content from session_messages where session_id=$1 order by seq', [f.session])).rows)
+    .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'The first half' }]);
+  // A continuation is only itself: with a work item (or a Skill, documents, images) it is refused before anything opens.
+  const unsent = vi.fn<typeof fetch>();
+  expect((await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, workItem: true, transport: unsent })).events)
+    .toEqual([{ type: 'error', code: 'TURN_CONTINUE_DENIED' }]);
+  // After a top-up: the model goes on from the cut reply under a fixed instruction; only its reply is saved; the cut part is not
+  // charged again.
+  await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+  const rest = await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: async (_url, init) => {
+    bodies.push(String(init?.body)); return sse('gen-rest', [' and the rest.']); } });
+  const result = rest.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
+  expect(result, JSON.stringify(rest.events)).toMatchObject({ type: 'result', body: ' and the rest.' });
+  const sent = JSON.parse(bodies[1]!).messages as Array<{ role: string; content: unknown }>;
+  expect(JSON.stringify(sent)).toContain('The first half');
+  expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
+  expect(JSON.stringify(sent.at(-1))).not.toContain('继续');
+  expect((await db.query('select role,content from session_messages where session_id=$1 order by seq', [f.session])).rows)
+    .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'The first half' }, { role: 'assistant', content: ' and the rest.' }]);
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(129 - result.chargedCredits!);
+  // A reload marks the cut reply; once a later reply was delivered it cannot be continued again.
+  await db.query("update runtime_sessions set scope='{\"kind\":\"free_chat\"}' where id=$1", [f.session]);
+  const view = (await db.query('select turn_session_view($1,$2,0) v', [f.actor, f.session])).rows[0].v;
+  expect(view.messages.map((m: { balanceCut: unknown }) => m.balanceCut)).toEqual([null, true, false]);
+  expect((await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: unsent })).events.at(-1))
+    .toMatchObject({ type: 'error', code: 'TURN_CONTINUE_DENIED' });
+  expect(unsent).not.toHaveBeenCalled();
+});
+
+it('RUNTIME: BILL-ACTUAL: a cut reply longer than the history room is continued from its ending, not without it', async () => {
+  // The model must see where the reply stopped: a cut reply over the room is sent cut to its verbatim ending, after the question.
+  const f = await setup(30), bodies: string[] = [];
+  await realScalePrices(f.modelId);
+  const long = 'start of the long reply ' + 'x'.repeat(20000) + ' WHERE IT STOPPED';
+  const cut: typeof fetch = async (_url, init) => { bodies.push(String(init?.body)); return new Response(textFrame('gen-cut', long)
+    + frame('gen-cut', { choices: [{ index: 0, delta: {}, finish_reason: 'length' }] })
+    + frame('gen-cut', { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000001 } })
+    + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream', 'x-generation-id': 'gen-cut' } }); };
+  const first = await turn({ actor: f.actor, session: f.session, text: 'Write the long plan', transport: cut });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  expect(first.events.at(-1), JSON.stringify(first.events)).toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  // The input ceiling leaves about 6 kB of history: less than the cut reply.
+  const instructions = Buffer.byteLength(JSON.stringify(JSON.parse(bodies[0]!).messages[0]));
+  const prior = (await db.query("select value from system_settings where key='runtime_purpose_budgets'")).rows[0]?.value;
+  try {
+    await db.query(`insert into system_settings(key,value) values('runtime_purpose_budgets',$1)
+      on conflict(key) do update set value=excluded.value`, [JSON.stringify({ version: 2,
+      interactive: { inputBytes: instructions + 8192 + 6000, historyItems: 100 }, organize: { inputBytes: 112000, historyItems: 100 },
+      report: { inputBytes: 196608, historyItems: 100 } })]);
+    clearCatalogCache();
+    await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+    const rest = await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: async (_url, init) => {
+      bodies.push(String(init?.body)); return sse('gen-rest', [' and the rest.']); } });
+    expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result', body: ' and the rest.' });
+    const sent = JSON.parse(bodies[1]!).messages as Array<{ role: string; content: unknown }>;
+    const reply = JSON.stringify(sent.at(-2));
+    expect(sent.at(-2)?.role).toBe('assistant');
+    expect(reply).toContain('WHERE IT STOPPED');
+    expect(reply).toContain(CONTINUED_REPLY_MARK);
+    expect(reply).not.toContain('start of the long reply');
+    expect(JSON.stringify(sent)).toContain('Write the long plan');
+    expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
+  } finally {
+    if (prior === undefined) await db.query("delete from system_settings where key='runtime_purpose_budgets'");
+    else await db.query("update system_settings set value=$1 where key='runtime_purpose_budgets'", [prior]);
+    clearCatalogCache();
+  }
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-4a: the one-switch pause and the call limits refuse before anything is frozen or sent', async () => {
@@ -908,7 +1021,7 @@ it('RUNTIME: CORE-PATH-V2 close: a closing write that fails after the whole answ
     expect(await savedMessages(f.session)).toEqual([]);
     expect(t.absorbed_credits).toBeGreaterThan(0);
     expect((await db.query("select status,actual_usd::float8 a from turn_calls where turn_id=$1 and call_kind='model'", [t.id])).rows)
-      .toEqual([{ status: 'ok', a: 0.0000003 }]);
+      .toEqual([{ status: 'ok', a: 0.0000001 }]);
     expect(logged).toHaveBeenCalledWith('ai', 'turn_answer_unsaved', { kind: 'chat', turnId: Number(t.id), code: 'TURN_DATABASE_UNAVAILABLE' });
     // Repeated: a later close finds the turn settled and changes nothing (no second refund, no new ledger row).
     const before = await ledgerRows(f.actor);

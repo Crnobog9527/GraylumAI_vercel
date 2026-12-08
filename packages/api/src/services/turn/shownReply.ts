@@ -23,3 +23,14 @@ export function shownSoFar(text: string): string {
   const whole = last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
   return whole.trimEnd();
 }
+
+/** BILL-ACTUAL (Owner 2026-12-08): the reply stopped where the balance ran out (the provider ended at the output the balance paid for).
+ * The shown part is saved and charged like a cut reply; the page offers "充值后继续", a new turn that goes on from it (continueOf). */
+export const BALANCE_CUT = 'TURN_BALANCE_CUT';
+/** turns.failure_code of such a turn: the only one turn_open lets a continuation follow (0554). */
+export const BALANCE_CUT_FAILURE = 'turn_balance_cut';
+/** The user message of a continuation, sent to the model and never saved (the page shows the continuation under the cut reply). */
+export const CONTINUE_INSTRUCTION = 'Your previous reply was cut off because the account balance ran out. Continue it exactly from where '
+  + 'it stopped: do not repeat anything already written, add no preamble, and keep the same language and format.';
+/** What a continuation may be sent with: nothing but itself. */
+export const CONTINUE_DENIED = 'TURN_CONTINUE_DENIED';

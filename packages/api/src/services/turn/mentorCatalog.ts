@@ -7,11 +7,11 @@ import { readAdmissionConfiguration, readAdmissionModule } from './admission/adm
 import { readAdmissionSettings, type SettingsRead } from './admission/newWorkGate';
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
 import { readPurposeBudgets } from './settings/purposeBudgets';
-import { RESEARCH_THRESHOLDS_KEY } from './research/researchAdmission';
 import { rowFor } from './settings/settingsRows';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { CORE_PATH_SETTING, coreSetting, HISTORY_ITEMS } from './chat';
-import { startThresholdCredits, turnPolicy } from './policy';
+import { actualPolicy, callCredits } from './policy';
+import { leastCallUsd } from './provider/actualBound';
 import { chatQuote, QuoteError, type ChatQuote } from './quote';
 import { BENCHMARK_ROWS, mentorResearchBounds, planMentorResearch, type MentorResearch } from './tools/benchmark';
 import { RESEARCH_INPUT_BYTES } from './tools/plan';
@@ -26,12 +26,11 @@ import { RESEARCH_INPUT_BYTES } from './tools/plan';
  */
 export const MENTOR_INPUT_BYTES = 90000, ORGANIZER_INPUT_BYTES = 112000;
 export type MentorCatalog = {
-  config: { enabled: boolean; stopLoss: Parameters<typeof turnPolicy>[0]['stopLoss'] };
+  config: { enabled: boolean; stopLoss: Parameters<typeof actualPolicy>[0]['stopLoss'] };
   mentor: ChatQuote; organizer: ChatQuote | null; brandIdentity: boolean;
   /** The admission settings read once, for the new-work gate (the one-switch pause and the message limit). */
   settings: SettingsRead;
-  /** The start threshold L of this turn: one normal turn's cost, the mentor's L (purpose skill) plus the organizer's
-   * (attached_organizer), each from billing_payg_start_thresholds as the old path claimed each call (Owner 10-01, 10-28). */
+  /** What the open asks the balance to cover (BILL-ACTUAL minCredits): a sentence or two of the reply; no start threshold. */
   startCredits: number;
   /** V2-5c: the benchmark tools this turn may use; null when it offers none. */
   research: MentorResearch | null;
@@ -72,12 +71,11 @@ export async function mentorCatalog(admin: SupabaseClient,
           outputCap: summary.maxTokens } });
       assertSeparateSummaryModel(mentor.model, organizer.model);
     }
-    const thresholds = rowFor(rows, RESEARCH_THRESHOLDS_KEY), setting = thresholds.error ? null : thresholds.data?.value;
-    const mentorL = startThresholdCredits(setting, mentor.model, 'skill', mentor.q, mentor.multiplier);
-    const organizerL = organizer ? startThresholdCredits(setting, organizer.model, 'attached_organizer', organizer.q, organizer.multiplier) : 0;
-    if (mentorL === undefined || organizerL === undefined) throw new MentorCatalogError('TURN_START_THRESHOLD_UNCONFIGURED');
+    // BILL-ACTUAL (Owner 12-08, 0554): no start threshold; the open asks for a sentence or two of the reply, and each call's begin
+    // decides on its whole request.
+    const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0), mentor.multiplier));
     return { config: config.data, mentor, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
-      startCredits: mentorL + organizerL, research };
+      startCredits, research };
   } catch (error) {
     if (error instanceof QuoteError) throw new MentorCatalogError(error.code);
     const message = error instanceof Error ? error.message : '';
@@ -89,7 +87,8 @@ export async function mentorCatalog(admin: SupabaseClient,
 export function mentorPolicy(catalog: MentorCatalog,
   input: { opening: boolean; stepId: string; moduleId: string; sourceChecked: boolean; sourceDrafts: readonly string[];
     preparedAt?: string; /** A resume: what the paused turn has left, and whether its first model call is replayed (resume.ts). */
-    left?: ResumeRead['limits']; replayedModels?: number }) {
+    left?: ResumeRead['limits']; replayedModels?: number;
+    /** BILL-ACTUAL: the turn whose reply stopped where the balance ran out, continued by this one. */ continueOf?: number }) {
   const { organizer, research } = catalog;
   const mentor = catalog.mentor;
   const freeTools = input.opening ? 0 : 1, paid = research ? mentorResearchBounds(research, mentor.multiplier) : [];
@@ -102,12 +101,12 @@ export function mentorPolicy(catalog: MentorCatalog,
   const resumedRows = left?.paidTools && research ? Math.min(BENCHMARK_ROWS, input.left!.paidTools) : 0;
   // turn_mentor_context reads its input from policy.mentor (the per-kind hook of turn_open).
   const priced = onlyOrganizer ? organizer! : mentor;
-  return { ...turnPolicy({ topUp: true, q: mentor.q, multiplier: priced.multiplier, modelUpperUsd: priced.upperUsd,
-    startThresholdCredits: catalog.startCredits, pricing: mentor.pricing,
+  return { ...actualPolicy({ q: mentor.q, multiplier: priced.multiplier, modelUpperUsd: priced.upperUsd,
+    minCredits: catalog.startCredits, pricing: mentor.pricing, ...(input.continueOf ? { continueOf: input.continueOf } : {}),
     limits: onlyOrganizer ? { model: 1, paidTools: 0, freeTools: 0, decisions: 0 }
       : left ? { ...left, ...(resumedRows ? { toolRows: resumedRows } : {}) } : full,
     paidToolUpperUsd: onlyOrganizer ? [] : left ? paid.slice(0, resumedRows) : paid,
-    otherModelCalls: !onlyOrganizer && organizer ? [{ upperUsd: organizer.upperUsd, multiplier: organizer.multiplier }] : [],
+    otherCalls: !onlyOrganizer && organizer ? 1 : 0,
     stopLoss: catalog.config.stopLoss, historyItems: HISTORY_ITEMS, inputBytes: mentor.inputLimit,
     frozen: { modelId: mentor.modelId, model: mentor.model, ...(organizer ? { organizerModelId: organizer.modelId } : {}) } }),
   // V2-8: recovery prices a call whose cost is unknown with the model and price table frozen here, per model id (two models).

@@ -13,7 +13,16 @@ type Item = { type: 'message'; role: 'user'; content: string }
   | { type: 'message'; role: 'assistant'; status: 'completed'; content: Array<{ type: 'output_text'; text: string }> };
 
 export function projectHistory(history: readonly HistoryItem[]): Item[] {
-  return history.map(m => m.role === 'user'
+  // BILL-ACTUAL (Owner 12-08): a reply cut where the balance ran out and its continuation are two assistant messages in a row (the
+  // continuation's instruction is never saved). They are one reply: joined as written, since some providers refuse two assistant
+  // messages in a row. The same messages always join to the same bytes.
+  const joined: HistoryItem[] = [];
+  for (const m of history) {
+    const last = joined[joined.length - 1];
+    if (last && last.role === 'assistant' && m.role === 'assistant') joined[joined.length - 1] = { ...last, content: last.content + m.content };
+    else joined.push(m);
+  }
+  return joined.map(m => m.role === 'user'
     ? { type: 'message', role: 'user', content: m.content }
     : { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: m.content }] });
 }
@@ -83,6 +92,33 @@ export function trimKeepingUserWords(items: readonly Item[], budget: number): It
     if (kept[index]!.role === 'assistant' && kept[index] !== newest) kept.splice(index, 1); else index++;
   }
   return trimHistory(kept, budget);
+}
+
+/** What marks a cut reply shortened for its continuation: only its ending is sent, verbatim. */
+export const CONTINUED_REPLY_MARK = '[The start of this reply is left out here: only its ending is kept] …';
+/**
+ * BILL-ACTUAL: the history of a continuation (its last item is the reply cut where the balance ran out, joined with any earlier
+ * continuation of it). The model must see where the reply stopped: when `trim` would drop that reply for being longer than the
+ * room, it is cut to its verbatim ending instead, as long as fits, after the user's message it answers (when that takes at most
+ * half the room). Otherwise the history is what `trim` keeps.
+ */
+export function continuationHistory(items: readonly Item[], budget: number,
+  trim: (items: readonly Item[], budget: number) => Item[] = trimHistory): Item[] {
+  const kept = trim(items, budget), last = items[items.length - 1];
+  if (!last || last.role !== 'assistant' || kept[kept.length - 1] === last) return kept;
+  let asked = items.length - 2;
+  while (asked >= 0 && items[asked]!.role !== 'user') asked--;
+  const head = asked >= 0 && bytes([items[asked]]) * 2 <= budget ? [items[asked]!] : [];
+  const chars = Array.from(assistantText(last));
+  const ending = (count: number): Item => ({ ...last, content: [{ type: 'output_text',
+    text: CONTINUED_REPLY_MARK + chars.slice(chars.length - count).join('') }] });
+  // The longest verbatim ending that fits, found by halving (JSON escapes make bytes per character uneven).
+  let low = 0, high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (bytes([...head, ending(mid)]) <= budget) low = mid; else high = mid - 1;
+  }
+  return low > 0 ? [...head, ending(low)] : kept;
 }
 
 /** The SDK reads the turn's history from here and writes nothing back: the turn's own messages are saved once by turn_close. */
