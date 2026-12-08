@@ -42,13 +42,15 @@ BEGIN
     OR coalesce((p_policy->'limits'->>'decisions')::int, 0) > coalesce((prior.policy->'limits'->>'decisions')::int, 0) - n_decision THEN
     RAISE EXCEPTION 'TURN_POLICY_INVALID' USING ERRCODE='22023';
   END IF;
-  -- What the paused turn would charge now (D = min(N, H), N over its known receipts plus what it carried itself). It is not
+  -- What the paused turn would charge now (D = min(N, H), N over its known receipts plus what it carried itself; BILL-ACTUAL: N for a
+  -- turn billed on its actual usage, whose continuation freezes it from the balance at its open and settles it). It is not
   -- charged there: it is carried into the turn that continues it and settled with it, once, by that turn's rule (a fixed
   -- price stays the fixed price; an expiry refunds the whole chain).
   SELECT least(ceil((prior.policy->>'q')::numeric * coalesce(sum(nominal_usd * multiplier)
            FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL AND seq < broke), 0))::integer
            + coalesce((prior.policy->>'carriedCredits')::int, 0),
-         prior.reserved_credits + coalesce((prior.policy->>'carriedCredits')::int, 0))
+         CASE WHEN prior.policy->>'billing' = 'actual' THEN NULL
+           ELSE prior.reserved_credits + coalesce((prior.policy->>'carriedCredits')::int, 0) END)
     INTO carried
   FROM turn_calls WHERE turn_id = p_resume_of;
   RETURN carried;

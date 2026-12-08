@@ -9,16 +9,19 @@ CREATE OR REPLACE FUNCTION public.turn_settle_holds(p_actor_id uuid, t turns, p_
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE left_charge integer := p_charge; part integer; idx integer := 0; hold jsonb;
+  n integer := jsonb_array_length(coalesce(t.policy->'topUps', '[]'::jsonb)); actual boolean := t.policy->>'billing' = 'actual';
 BEGIN
  -- The charge fills the first freeze, then each top-up in order: the same split every time, so a repeat settles the same parts.
+ -- BILL-ACTUAL: a turn billed on its actual usage may charge more than it froze (D = min(N, H + available), turn_close): the last
+ -- freeze settles the rest, which turn_settle_credits takes from the balance (its overrun branch; never below zero).
  IF t.policy->>'holdId' IS NOT NULL THEN
-  part := least(left_charge, (t.policy->>'heldCredits')::int);
+  part := CASE WHEN actual AND n = 0 THEN left_charge ELSE least(left_charge, (t.policy->>'heldCredits')::int) END;
   PERFORM public.turn_settle_credits(p_actor_id, (t.policy->>'holdId')::uuid, part, t.id, 0);
   left_charge := left_charge - part;
  END IF;
  FOR hold IN SELECT value FROM jsonb_array_elements(coalesce(t.policy->'topUps', '[]'::jsonb)) LOOP
   idx := idx + 1;
-  part := least(left_charge, (hold->>'credits')::int);
+  part := CASE WHEN actual AND idx = n THEN left_charge ELSE least(left_charge, (hold->>'credits')::int) END;
   PERFORM public.turn_settle_credits(p_actor_id, (hold->>'holdId')::uuid, part, t.id, idx);
   left_charge := left_charge - part;
  END LOOP;

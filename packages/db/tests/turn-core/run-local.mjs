@@ -17,6 +17,7 @@ import {reportFinalCases} from './report-final-cases.mjs';
 import {workContentCases} from './work-content-cases.mjs';
 import {minutesCases} from './minutes-cases.mjs';
 import {holdCases} from './hold-cases.mjs';
+import {actualCases} from './actual-cases.mjs';
 import {stopLossCases} from './stop-loss-cases.mjs';
 import {workResultCases} from './work-result-cases.mjs';
 import {bRewriteCases} from './b-rewrite-cases.mjs';
@@ -825,6 +826,7 @@ try{
  await workResultCases({c,db,one,open,begin,record,close,account,policy,refusal,report});
  await bRewriteCases({c,db,one,account,open,refusal,peer,report});
  await holdCases({c,one,open,begin,record,close,balance,account,policy,refusal,peer,report});
+ await actualCases({c,one,open,record,close,balance,account,policy,refusal,peer,hash,dayTotals,report});
  await stopLossCases({c,one,open,begin,identity,record,close,balance,account,policy,refusal,peer,report});
  await workContentCases({c,one,open,begin,record,close,account,policy,refusal,report});
  await minutesCases({c,one,open,begin,record,close,balance,account,policy,refusal,report});

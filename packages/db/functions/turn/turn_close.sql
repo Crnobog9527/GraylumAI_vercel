@@ -11,7 +11,7 @@ AS $function$
 DECLARE
   t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
   v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  marker timestamptz; kind_result jsonb; voice_only boolean;
+  marker timestamptz; kind_result jsonb; voice_only boolean; payable integer;
 BEGIN
   IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
     RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
@@ -46,11 +46,11 @@ BEGIN
       FROM turn_calls WHERE turn_id = p_turn_id;
       credits := credits + coalesce((t.policy->>'carriedCredits')::int, 0);
       IF t.charged_credits IS NULL AND NOT user_pending THEN
+        payable := t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0) + public.turn_actual_balance(p_actor_id, t);
         charge := CASE WHEN t.kind = 'report' THEN (public.turn_report_settlement(t, t.close_kind, t.delivered, credits,
             t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0), t.closed_at)).charge
           ELSE public.turn_user_charge(p_actor_id, p_turn_id, t.close_kind, t.delivered,
-          coalesce((t.policy->>'closeRefundAll')::boolean, false), credits,
-          t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0), (t.policy->>'fixedCredits')::int, t.closed_at) END;
+          coalesce((t.policy->>'closeRefundAll')::boolean, false), credits, payable, (t.policy->>'fixedCredits')::int, t.closed_at) END;
         PERFORM public.turn_settle_holds(p_actor_id, t, charge);
         t.charged_credits := charge; t.absorbed_credits := greatest(credits - charge, 0);
       END IF;
@@ -168,6 +168,10 @@ BEGIN
   credits := credits + coalesce((t.policy->>'carriedCredits')::int, 0);
   -- H: the whole hold, the carried credits included (reserved_credits leaves them out for the calls' own checks).
   h := t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0);
+  -- BILL-ACTUAL (Owner 12-08): a turn billed on its actual usage pays its usage from its freezes and then from the balance, never
+  -- below zero: D = min(N, H + available), read under the account lock taken above. What is left (an estimate below the cost, the
+  -- overdraft) is Graylum's, kept as absorbed_credits. The old shape keeps D = min(N, H).
+  h := h + public.turn_actual_balance(p_actor_id, t);
 
   -- Stop-loss: what is known is spent; the reservation of calls with an unknown cost stays until recovery settles them.
   UPDATE daily_spend SET spent_usd = spent_usd + n_total,

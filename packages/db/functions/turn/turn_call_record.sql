@@ -63,7 +63,8 @@ BEGIN
   -- credits_low: the same rule that pauses the next call (turn_call_begin): the remaining freeze below the start threshold L.
   next_need := coalesce((t.policy->>'minCredits')::int, (t.policy->>'uModelCredits')::int, 0);
   -- A turn that tops up can still freeze the balance: what is low is the two together. Never in the way of a receipt.
-  IF t.policy ? 'holdCredits' THEN
+  -- BILL-ACTUAL: a turn billed on its actual usage freezes each call from the balance too; minCredits is its first call's least need.
+  IF t.policy ? 'holdCredits' OR t.policy->>'billing' = 'actual' THEN
     BEGIN more := greatest(public.credit_available(p_actor_id), 0); EXCEPTION WHEN raise_exception THEN more := 0; END;
   END IF;
   RETURN jsonb_build_object('status', p_status, 'creditsLow', t.reserved_credits + more - used < next_need) || tomb;
