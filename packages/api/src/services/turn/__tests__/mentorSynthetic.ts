@@ -9,8 +9,9 @@ export const MENTOR = 'anthropic/claude-sonnet-5.5', ORGANIZER = 'anthropic/clau
 const frame = (id: string, model: string, extra: Record<string, unknown>) =>
   'data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model, ...extra }) + '\n\n';
 const usage = (id: string, model: string, finish: string) => frame(id, model, { choices: [{ index: 0, delta: {}, finish_reason: finish }] })
-  // A cost inside the call's frozen bound (this fixture's bound is small): above it the model would be blocked (budget_conflict).
-  + frame(id, model, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.000003 } }) + 'data: [DONE]\n\n';
+  // A cost inside the call's frozen bound (this fixture's bound is small, about $0.0000008 since a call is bounded by its profile's
+  // prompt ceiling, POSITIONING-FIX): above it the model would be blocked (budget_conflict).
+  + frame(id, model, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000003 } }) + 'data: [DONE]\n\n';
 const streamed = (id: string, body: string) => new Response(body, { headers: { 'content-type': 'text/event-stream', 'x-generation-id': id } });
 export const prose = (id: string, text: string, model = MENTOR) => streamed(id, frame(id, model, { choices: [{ index: 0,
   delta: { role: 'assistant', content: text }, finish_reason: null }] }) + usage(id, model, 'stop'));
@@ -19,7 +20,7 @@ export const toolCall = (id: string, name: string, args: unknown) => streamed(id
   + usage(id, MENTOR, 'tool_calls'));
 export const organized = (id: string, content: string) => new Response(JSON.stringify({ id, object: 'chat.completion', created: 1, model: ORGANIZER,
   choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-  usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.000003 } }),
+  usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000003 } }),
 { headers: { 'content-type': 'application/json', 'x-generation-id': id } });
 
 type TikhubCall = { platform: string; kind: string; account?: string };

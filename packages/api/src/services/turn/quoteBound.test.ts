@@ -61,7 +61,7 @@ describe('one model call\'s bound is the most prompt its billing profile lets th
     expect(quote.providerLimits.promptTokensUpper).toBe(196608 + PROMPT_FRAME_TOKENS);
     expect(Number(quote.upperUsd)).toBeCloseTo(204800 * 5 / 1e6 + 32768 * 20 / 1e6, 9);
     // The whole context window would have been $5.66, above U_fast: the refusal the Owner saw.
-    const { promptTokensUpper: _, ...windowLimits } = quote.providerLimits;
+    const windowLimits = { ...quote.providerLimits, promptTokensUpper: undefined };
     expect(Number(openRouterBound(windowLimits, quote.outputLimit).upperUsd)).toBeGreaterThan(stopLoss.uFastUsd);
     // The mentor turn's hold (one call, topped up later) passes turn_open's check: holdUsd <= stopLoss.uFastUsd.
     const policy = turnPolicy({ topUp: true, q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd, stopLoss,
