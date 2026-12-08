@@ -10,7 +10,7 @@ import { readAdmissionModel } from './admission/admissionConfiguration';
 import { rowFor, type ConfigurationRows } from './settings/settingsRows';
 import { RUNTIME_PAYG_SETTING } from './settingKeys';
 import { admittedOutputLimit } from './admission/admissionLimits';
-import { isAdmittedRoute, matchedProfile, PAYG_PROFILE_MAX_BYTES, paygProductionSettings } from './admission/paygHostPolicy';
+import { profileForModel, matchedProfile, PAYG_PROFILE_MAX_BYTES, paygProductionSettings } from './admission/paygHostPolicy';
 import { FREE_CHAT_REQUEST_FORMAT } from './provider/providerRequest';
 import { pricingEndpoint, readPricingStates, type PricingDeps } from './admission/pricingAdmission';
 import { admitReasoning } from './admission/reasoningAdmission';
@@ -114,7 +114,7 @@ export async function chatQuote(admin: SupabaseClient, input: { configuration: C
   const row = await readAdmissionModel(admin, input.modelId);
   if (row.error || !row.data || row.data.is_active !== 'true') throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const model = row.data.model_id as string;
-  const candidate = parsed.data.profiles.find(p => p.model === model && isAdmittedRoute(p.model, p.endpointTag));
+  const candidate = profileForModel(parsed.data.profiles, model);
   if (!candidate) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   // Two reads that need nothing from the pricing below start now, so their waits overlap it: the billing unit (from the same
   // settings rows and model row) and the platform key, still read fresh once per request. Each is awaited, and its refusal raised,

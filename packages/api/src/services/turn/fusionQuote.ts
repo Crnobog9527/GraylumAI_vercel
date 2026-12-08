@@ -10,7 +10,7 @@ import { isPlainOpenRouterModel } from '../openRouterSearch';
 import { readAdmissionModel, type ConfigurationRows } from './admission/admissionConfiguration';
 import { rowFor } from './settings/settingsRows';
 import { admittedOutputLimit } from './admission/admissionLimits';
-import { isAdmittedRoute, matchedProfile, paygProductionSettings } from './admission/paygHostPolicy';
+import { profileForModel, matchedProfile, paygProductionSettings } from './admission/paygHostPolicy';
 import { readPricingStates, type PricingDeps } from './admission/pricingAdmission';
 import { admitReasoning } from './admission/reasoningAdmission';
 import type { ReasoningPolicy } from './admission/reasoningPolicy';
@@ -61,7 +61,7 @@ export async function fusionQuote(admin: SupabaseClient, input: { configuration:
   if (row.error || !row.data || row.data.is_active !== 'true') throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const model = row.data.model_id as string;
   if (!isPlainOpenRouterModel(model)) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
-  const candidate = parsed.data.profiles.find(p => p.model === model && isAdmittedRoute(p.model, p.endpointTag));
+  const candidate = profileForModel(parsed.data.profiles, model);
   if (!candidate) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
 
   let states;

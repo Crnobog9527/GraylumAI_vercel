@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { readPaygHostPolicies, paygHostProfile, type PaygHostProfile } from './paygHostPolicy';
+import { readPaygHostPolicies, paygHostProfile, profileForModel, type PaygHostProfile } from './paygHostPolicy';
 import type { StagingPolicy } from '../settings/stagingPolicy';
 const id = '10000000-0000-4000-8000-000000000001';
 const env = { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com',
@@ -54,7 +54,7 @@ it.each([
   f=>{f.profile.endpointTag='synthetic/other';},
   f=>{f.profile.purposes=['organizer'];},
   f=>{f.profile.reasoningVariants[0].reasoning={effort:'low'};},
-  f=>{f.profile.model='unapproved/model';f.policy.model='unapproved/model';},
+  f=>{f.profile.model='unapproved/model';},
   f=>{f.profile.requestFormats=['agent-turn-v5-stream'];},
   f=>{f.profile.expiresAt='2000-01-01T00:00:00Z';},
   f=>{f.profile.evidence.maxPromptToUpper=0.71;},
@@ -95,21 +95,24 @@ it('staging-shaped profile (no v2) rejects old free chat and admits v6 + low; un
  await expect(read('serial-tools-v6-reasoning',{effort:'low'},{...f.policy,model:'openai/gpt-6.1-sol',
   providerLimits:{...f.policy.providerLimits!,providerSlug:'openai'}})).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
 });
-it('admits the Fusion panel routes only on their evidenced route; other models stay denied',async()=>{
- const read=async(model:string,endpointTag:string)=>{
+// MODEL-ADMIT (Owner 2026-12-08): no code list of models; any model is admitted on the route of its evidenced profile, and only there.
+it('admits any model only on the route of its evidenced profile',async()=>{
+ const read=async(model:string,endpointTag:string,policyTag?:string)=>{
   const f=fixture();
   f.profile.model=model;f.profile.endpointTag=endpointTag;
   f.profile.purposes=['fusion_review','fusion_summary'];f.profile.requestFormats=['fusion-json-v1-stream'];
   f.profile.reasoningVariants=[{...f.profile.reasoningVariants[0]!,reasoning:{effort:'low'}}];
-  const policy={...f.policy,model,providerLimits:{...f.policy.providerLimits!,providerSlug:endpointTag}};
+  const policy={...f.policy,model,providerLimits:{...f.policy.providerLimits!,providerSlug:policyTag??endpointTag}};
   return readPaygHostPolicies(f.db as unknown as SupabaseClient,f.window,[policy],
    [{modelId:id,phase:'fusion_review',outputLimit:4096,requestFormat:'fusion-json-v1-stream',reasoning:{effort:'low'}}],env);
  };
  expect(await read('openai/gpt-6.1-sol','openai')).toHaveLength(1);
  expect(await read('anthropic/claude-opus-5.5','anthropic')).toHaveLength(1);
- await expect(read('openai/gpt-6.1-sol','azure')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
- await expect(read('anthropic/claude-opus-5.5','amazon-bedrock')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
- await expect(read('qwen/qwen3.8-max-0902','alibaba')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
+ expect(await read('openai/gpt-6.1-sol','azure')).toHaveLength(1);
+ expect(await read('qwen/qwen3.8-max-0902','alibaba')).toHaveLength(1);
+ await expect(read('openai/gpt-6.1-sol','openai','azure')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
+ await expect(read('anthropic/claude-opus-5.5','anthropic','amazon-bedrock')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
+ await expect(read('qwen/qwen3.8-max-0902','alibaba','novita')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
 });
 it('requires profile validity through the frozen execution deadline',async()=>{
  const f=fixture();f.profile.expiresAt='2098-01-01T00:00:00Z';
@@ -149,9 +152,10 @@ it('each requested reasoning setting independently needs two semantic probes',as
 
 it.each([
  ['google-ai-studio','google-ai-studio',true],
- ['google-vertex/global','google-vertex/global',false],
- ['google-ai-studio/flex','google-ai-studio/flex',false],
- ['google-ai-studio/priority','google-ai-studio/priority',false],
+ // MODEL-ADMIT: the evidenced route is the one admitted (no code list); a quote on any other route is refused.
+ ['google-vertex/global','google-vertex/global',true],
+ ['google-ai-studio/flex','google-ai-studio/flex',true],
+ ['google-ai-studio','google-ai-studio/priority',false],
  ['google-ai-studio','google-vertex/global',false],
  ['google-vertex/global','google-ai-studio',false],
 ] as const)('Gemini exact route binding: profile %s / policy %s',async(profileTag,policyTag,accepted)=>{
@@ -298,14 +302,15 @@ it('a full-matrix profile may list all nine purposes',()=>{
  expect(paygHostProfile.safeParse(f.profile).success).toBe(true);
 });
 
-it('Argon admits evidenced review low only on google-ai-studio; alternatives and other purposes stay denied', async () => {
+it('Argon admits evidenced review low only on its evidenced route; other routes and purposes stay denied', async () => {
  const f=fusionOnly('google/gemini-4-argon','google-ai-studio');
  f.profile.purposes=['fusion_review'];
  expect(await f.read('fusion_review')).toHaveLength(1);
  for(const purpose of ['ordinary','fusion_summary','fusion_compare'] as const)
   await expect(f.read(purpose)).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
  for(const route of ['google-vertex/global','google-ai-studio/flex','google-ai-studio/priority']){
-  const other=fusionOnly('google/gemini-4-argon',route);other.profile.purposes=['fusion_review'];
+  const other=fusionOnly('google/gemini-4-argon','google-ai-studio');other.profile.purposes=['fusion_review'];
+  other.policy.providerLimits!.providerSlug=route;
   await expect(other.read('fusion_review')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
  }
  f.profile.reasoningVariants[0]!.outputStressSamples=1;
@@ -322,4 +327,17 @@ it('Argon purpose approval cannot be widened by changing the trusted profile, ev
  const full=fixture();full.profile.model=full.policy.model='google/gemini-4-argon';
  full.profile.endpointTag=full.policy.providerLimits!.providerSlug='google-ai-studio';
  await expect(full.run('ordinary')).rejects.toThrow('RUNTIME_PAYG_PROFILE_REQUIRED');
+});
+
+it('MODEL-ADMIT: an Argon profile from the admission run admits the purposes it lists', async () => {
+ const full=fixture();full.profile.model=full.policy.model='google/gemini-4-argon';
+ full.profile.endpointTag=full.policy.providerLimits!.providerSlug='google-ai-studio';
+ full.profile.evidence.reference='model-admit-10000000-0000-4000-8000-000000000009';
+ expect(await full.run('ordinary')).toHaveLength(1);
+});
+it('MODEL-ADMIT: one profile per model; two routes of one model admit neither', () => {
+ const a={model:'x/y',endpointTag:'one'},b={model:'x/y',endpointTag:'two'},c={model:'x/z',endpointTag:'one'};
+ expect(profileForModel([a,c],'x/y')).toBe(a);
+ expect(profileForModel([a,b,c],'x/y')).toBeUndefined();
+ expect(profileForModel([c],'x/y')).toBeUndefined();
 });

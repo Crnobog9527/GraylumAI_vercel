@@ -16,17 +16,6 @@ export const PAYG_HOST_SETTING = 'runtime_payg_staging';
 /** Per-request byte cap of every per-call billing profile (a request above it cannot be claimed). */
 export const PAYG_PROFILE_MAX_BYTES = 196608;
 const reference = z.string().trim().min(1).max(128);
-const admittedRoutes: Readonly<Record<string,string>> = {
-  'anthropic/claude-sonnet-5.5':'anthropic',
-  'google/gemini-3.8-flash':'google-ai-studio',
-  // FUSION-REVIEW (Owner 2026-10-21): execution reviewer, with its own evidenced profile and window quote.
-  'google/gemini-4-argon':'google-ai-studio',
-  'openai/gpt-6-luna':'openai',
-  // FUSION-REVIEW panel (Owner 2026-10-17): Sol as a reviewer, Opus as the summary. A route here only allows
-  // a profile; admission still needs a profile entry with evidence for the purpose, format and reasoning.
-  'openai/gpt-6.1-sol':'openai',
-  'anthropic/claude-opus-5.5':'anthropic',
-};
 /*
  * POSITIONING-FIX (Owner 2026-12-07: "不用再去测试 opus5.5 模型了。我们现在本质上只是切换了一个模型来正常利用现在的功能，
  * 所以现有的机制能防的都防得住。"): a model listed here may carry, unchanged, the full-matrix evidence of the listed model of the
@@ -36,8 +25,19 @@ const admittedRoutes: Readonly<Record<string,string>> = {
 const evidenceFamilies: Readonly<Record<string,{model:string;endpointTag:string}>> = {
   'anthropic/claude-opus-5.5': { model: 'anthropic/claude-sonnet-5.5', endpointTag: 'anthropic' },
 };
-/** The model/route pairs whose request shape and output semantics were approved (staging and production alike). */
-export const isAdmittedRoute = (model: string, endpointTag: string) => admittedRoutes[model] === endpointTag;
+/*
+ * MODEL-ADMIT (Owner 2026-12-08: "现在就做准入按钮。……切个模型就要改代码，实在是太不方便了"): there is no code list of
+ * admitted models or routes any more. A model is admitted on the route of its one evidenced profile in the settings, and only
+ * there; the profile must pass every evidence check below, exactly as before. Profiles written by the administrator's
+ * admission run (modelAdmission/) carry an evidence reference with this prefix.
+ */
+export const ADMISSION_RUN_REFERENCE_PREFIX = 'model-admit-';
+/** The one profile of this model (any route), or undefined when there is none or more than one: two routes of one model in
+ * the same settings are ambiguous, so neither is admitted. The route a turn uses is this profile's endpointTag. */
+export function profileForModel<P extends { model: string }>(profiles: readonly P[], model: string): P | undefined {
+  const matches = profiles.filter(p => p.model === model);
+  return matches.length === 1 ? matches[0] : undefined;
+}
 // fusion_review / fusion_summary: FUSION-REVIEW per-model calls, claimed only as a billing group (0234).
 // fusion_compare: FUSION-COMPARE columns (0290), one plain-text streamed answer per model (fusion-text-v1-stream).
 const phase = z.enum(['ordinary', 'skill', 'organizer', 'skill_matching', 'attached_organizer', 'report',
@@ -205,7 +205,7 @@ export async function readPaygHostPolicies(admin: SupabaseClient, window: Stagin
   if (!config.enabled) return undefined;
   return policies.map(policy => {
     const profile = matchedProfile(config.profiles, policy, requirements, deadline);
-    if (!profile || admittedRoutes[profile.model] !== profile.endpointTag) throw new StagingAccessError('RUNTIME_PAYG_PROFILE_REQUIRED');
+    if (!profile) throw new StagingAccessError('RUNTIME_PAYG_PROFILE_REQUIRED');
     // Retain the window's exact quote (SQL compares entry-minus-payg). Actual request O
     // is already capped by admission and is remeasured before every claim.
     return { ...policy, payg: paygTemplate(profile, 'staging-host-v1', window.id, profile.expiresAt) };
@@ -220,9 +220,10 @@ export function matchedProfile<P extends AnyProfile>(profiles: readonly P[], pol
   const matches = profiles.filter(p => p.model === policy.model && p.endpointTag === policy.providerLimits?.providerSlug);
   const profile = matches.length === 1 ? matches[0] : undefined;
   const uses = requirements.filter(r => r.modelId === policy.modelId);
-  // The 2026-10-21 Argon approval covers only the execution reviewer. A broader mutable profile must not
+  // The 2026-10-21 Argon approval covers only the execution reviewer. A broader hand-written profile must not
   // turn this route into permission for summary, compare, chat or Skill calls, even with full-matrix evidence.
-  if (profile?.model === 'google/gemini-4-argon'
+  // MODEL-ADMIT: a profile from the administrator's own admission run is the Owner's admission of its listed purposes.
+  if (profile?.model === 'google/gemini-4-argon' && !profile.evidence.reference.startsWith(ADMISSION_RUN_REFERENCE_PREFIX)
     && (profile.purposes.length !== 1 || profile.purposes[0] !== 'fusion_review')) return undefined;
   if (!profile || policy.protocol !== profile.protocol || !policy.providerLimits || !uses.length
     || (profile.expiresAt !== undefined && (Date.parse(profile.expiresAt) <= Date.now()

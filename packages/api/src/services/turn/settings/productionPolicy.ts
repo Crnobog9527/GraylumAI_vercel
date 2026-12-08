@@ -11,7 +11,7 @@ import { openRouterBound, type OpenRouterLimits } from '../provider/openRouterPo
 import type { FrozenRun } from '../provider/frozenRun';
 import { BillingUnitConfigError, readBillingUnitSettings, readMultiplierSnapshot } from '../../billingUnit';
 import { isOpenRouterEndpoint, resolveOpenAICompatibleEndpoint } from '../../providerUtils';
-import { isAdmittedRoute, matchedProfile, paygProductionSettings, paygTemplate, PAYG_PRODUCTION_SETTING, PAYG_PROFILE_MAX_BYTES,
+import { profileForModel, matchedProfile, paygProductionSettings, paygTemplate, PAYG_PRODUCTION_SETTING, PAYG_PROFILE_MAX_BYTES,
   type Requirement } from '../admission/paygHostPolicy';
 export { PAYG_PRODUCTION_SETTING } from '../admission/paygHostPolicy';
 import { pricingEndpoint, PRICE_SNAPSHOT_MAX_AGE_MS, readPricingStates, type PricingDeps } from '../admission/pricingAdmission';
@@ -103,8 +103,8 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   for (const profile of config.profiles) {
     const matches = ((rows.data ?? []) as ModelRow[]).filter(row => row.model_id === profile.model);
     if (matches.length > 1) throw new StagingAccessError('RUNTIME_PRODUCTION_CONFIG_INVALID');
-    // Only approved request shapes (#1073 review): schema-valid evidence for another route is not enough.
-    if (matches.length === 1 && isAdmittedRoute(profile.model, profile.endpointTag)) candidates.push({ row: matches[0]!, profile });
+    // MODEL-ADMIT: the route is the model's one evidenced profile; two profiles of one model admit neither.
+    if (matches.length === 1 && profileForModel(config.profiles, profile.model) === profile) candidates.push({ row: matches[0]!, profile });
   }
   const built = await Promise.all(candidates.map(async ({ row, profile }): Promise<Omit<CallPolicy, 'multiplier'> | undefined> => {
     try {
@@ -150,7 +150,7 @@ export async function readPaygProductionPolicies(admin: SupabaseClient, policy: 
   if (config.policyVersion !== policy.id) throw new StagingAccessError('RUNTIME_PAYG_PROFILE_REQUIRED');
   return policies.map(entry => {
     const profile = matchedProfile(config.profiles, entry, requirements);
-    if (!profile || !isAdmittedRoute(profile.model, profile.endpointTag)) throw new StagingAccessError('RUNTIME_PAYG_PROFILE_REQUIRED');
+    if (!profile) throw new StagingAccessError('RUNTIME_PAYG_PROFILE_REQUIRED');
     return { ...entry, payg: paygTemplate(profile, 'production-host-v1', policy.id, deadline) };
   });
 }

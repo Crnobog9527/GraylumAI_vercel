@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { RUNTIME_PAYG_SETTING } from '../settingKeys';
 import { AGENT_TURN_REQUEST_FORMAT } from '../provider/providerRequest';
 import { admittedOutputLimit } from './admissionLimits';
-import { isAdmittedRoute, matchedProfile, paygProductionSettings } from './paygHostPolicy';
+import { profileForModel, matchedProfile, paygProductionSettings } from './paygHostPolicy';
 import { admitReasoning } from './reasoningAdmission';
 import { readAdmissionConfiguration } from './admissionConfiguration';
 import { rowFor } from '../settings/settingsRows';
@@ -32,7 +32,7 @@ export async function moduleModelAdmission(admin: SupabaseClient, modelId: strin
   const parsed = paygProductionSettings.safeParse(setting.data?.value);
   if (!parsed.success || !parsed.data.enabled) return { ok: false, reason: 'payg_disabled' };
   const model = String(row.data.model_id);
-  const candidate = parsed.data.profiles.find(p => p.model === model && isAdmittedRoute(p.model, p.endpointTag));
+  const candidate = profileForModel(parsed.data.profiles, model);
   if (!candidate) return { ok: false, reason: 'no_profile' };
   const outputLimit = admittedOutputLimit(candidate.outputLimit, row.data.max_tokens);
   let reasoning;
