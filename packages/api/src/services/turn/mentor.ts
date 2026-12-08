@@ -267,9 +267,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 4. History: newest that fits what the budget leaves after the system message, the tools, the current message and the
     // continuation reserve. The three cache breakpoints (mentorPrompt.ts): SKILL.md end, system end, last plain history.
     // The continuation reserve: the largest prepared file as the tool result is embedded in the request (twice JSON-escaped).
-    // A continuation is offered no tool (it only finishes the cut text), so it reserves no room for one: under a large Skill and a
-    // 90000-byte model bound that reserve left no room for the cut reply, and the coach went on blind (#2116 round 8, step 16).
-    const toolBytes = extending ? 0
+    // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
+    // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
+    // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
+    const toolBytes = extending ? skillFileToolBytes()
       : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
     const required = Buffer.byteLength(system.instructions) + Buffer.byteLength(userMessage) + toolBytes + MARKER_RESERVE_BYTES + 8192;
     // The tools come with room for one result; without it a benchmark or link turn is refused, any other goes on without them.
@@ -307,10 +308,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         if (!gate.ok) throw new TurnStop(GATE_CODES[gate.reason]); }, onStop: stop => { stopped = stop; } }) : undefined;
     // Each tool but the question card tells the page when it starts and ends (a `step` event); the benchmark tools keep their own stop handling.
     const cardTools = summary || extending ? [] : [groundedCardTool(() => sources, { opening, firstOpening })];
-    const tools = withStepEvents([...cardTools, ...extending ? [] : [mentorSkillFileTool(prepared, binding)], ...benchmark?.tools ?? []],
+    const tools = withStepEvents([...cardTools, mentorSkillFileTool(prepared, binding), ...benchmark?.tools ?? []],
       emitStep, new Map(), undefined, methodName, METHOD_STEP_ID);
     const context: RequestContext = { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: tools.map(t => t.name), network: 'deny',
-      reasoning: mentor.reasoning, hostTurnContext: { opening }, ...(promptCache ? { promptCache } : {}),
+      reasoning: mentor.reasoning, hostTurnContext: { opening, ...(extending ? { continuation: true } : {}) }, ...(promptCache ? { promptCache } : {}),
       ...(organizer ? { attachedOrganizer: { reasoning: organizer.reasoning } } : {}) };
 
     // 5. The mentor's reply (and its continuation after one Skill file). A choice card ends the turn.
@@ -336,7 +337,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     };
     const output = await runRuntime({
       model: mentor.model, instructions: system.instructions, input: userMessage, session: turnSession(history),
-      maxOutputTokens: mentor.outputLimit, maxTurns: opening ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
+      maxOutputTokens: mentor.outputLimit, maxTurns: opening || extending ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
       allowEmptyResult: true, firstToolCallOnly: true, stopAtToolNames: [ASK_QUESTION_TOOL],
       selectHistory: async (items, incoming) => { sources = cardSources(words, items); return [...items, ...incoming]; },
       onText: delta => { text += delta; const show = reminder.push(delta); shownText += show; if (show) emit({ type: 'text', delta: show }); },

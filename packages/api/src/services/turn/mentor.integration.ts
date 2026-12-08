@@ -699,8 +699,8 @@ it('RUNTIME: BILL-ACTUAL: a coach reply stops where the balance ends, keeps what
 
 it('RUNTIME: BILL-ACTUAL: under a tight input bound a coach continuation still sends the reply it goes on from', async () => {
   // #2116 round 8 step 16: under Opus's 90000-byte bound and a real Skill, the room kept for a question card and a Skill file read
-  // left no history, and the coach was asked to go on from a reply it never saw. A continuation offers no tool and keeps no room
-  // for one: about 3 kB of room is left here, far less than those reserves, and the cut reply still goes out.
+  // left no history, and the coach was asked to go on from a reply it never saw. A continuation may call no tool and keeps no room
+  // for one's result: about 3 kB of room is left here, far less than those reserves, and the cut reply still goes out.
   const f = await setup();
   await realScalePrices(f.mentorId);
   await db.query('update profiles set credits=40 where id=$1', [f.actor]);
@@ -725,7 +725,8 @@ it('RUNTIME: BILL-ACTUAL: under a tight input bound a coach continuation still s
     expect(sent.at(-2)?.role).toBe('assistant');
     expect(JSON.stringify(sent.at(-2))).toContain('THE FIRST HALF');
     expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
-    expect(t.bodies[1]!.tools ?? []).toEqual([]);
+    // It may call no tool, so it kept no room for a card or a Skill file's result.
+    expect(t.bodies[1]!.tool_choice).toBe('none');
   } finally {
     if (prior === undefined) await db.query("delete from system_settings where key='runtime_purpose_budgets'");
     else await db.query("update system_settings set value=$1 where key='runtime_purpose_budgets'", [prior]);
@@ -748,8 +749,9 @@ it('RUNTIME: BILL-ACTUAL: a cut reply on the benchmark step goes on after a top-
   const rest = await turn(f, { text: '继续', continueOf: cutTurn, organizeAfter: false, transport: t.fn, research: tiktokVendors() });
   expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
   expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR]);
-  // No tool at all: no research or benchmark tool, and no Skill file read (a continuation only finishes the cut text).
-  expect((t.bodies[1]!.tools ?? []).map(tool => (tool as { function: { name: string } }).function.name)).toEqual([]);
+  // Only the Skill's own read-only file tool, which it may not call: no research or benchmark tool was offered.
+  expect((t.bodies[1]!.tools ?? []).map(tool => (tool as { function: { name: string } }).function.name)).toEqual(['read_skill_file']);
+  expect(t.bodies[1]!.tool_choice).toBe('none');
   expect((t.bodies[0]!.tools ?? []).length).toBeGreaterThan(1);
 });
 
