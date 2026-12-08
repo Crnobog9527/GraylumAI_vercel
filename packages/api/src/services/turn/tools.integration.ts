@@ -37,7 +37,7 @@ const MODEL = 'anthropic/claude-sonnet-5.5', ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
 const RESEARCH_KEYS = Object.keys(researchSettings());
 const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
-  'runtime_rw_v2', LIBRARY_AGENT_READ_KEY, LIBRARY_RETRIEVAL_KEY, ...RESEARCH_KEYS];
+  'runtime_rw_v2', 'runtime_payg_providers', LIBRARY_AGENT_READ_KEY, LIBRARY_RETRIEVAL_KEY, ...RESEARCH_KEYS];
 let saved: Array<{ key: string; value: unknown }> = [];
 beforeAll(async () => {
   await db.connect();
@@ -52,18 +52,7 @@ afterAll(async () => {
   await db.end();
 });
 
-// Synthetic evidence for validation only (as chat.integration.ts); never a real admission profile.
-const profile = (maxTools: number) => ({ model: MODEL, endpointTag: ROUTE, protocol: 'openrouter-chat-v1', profileVersion: 'test-only',
-  evidenceVersion: 'test-only', admissionPath: 'empirical', templateTokens: 4096, marginTokens: 4096, maxBytes: 196608, maxMessages: 128,
-  maxTools, maxSchemaBytes: 16384, purposes: ['ordinary', 'organizer'], requestFormats: ['serial-tools-v6-reasoning'],
-  reasoningVariants: [{ reasoning: { effort: 'none' }, outputLimit: 8192, testedOutputLimit: 512, evidenceReference: 'test-only',
-    manifestHash: 'b'.repeat(64), outputStressSamples: 2, includesReasoning: true }], outputLimit: 8192,
-  evidence: { reference: 'test-only', manifestHash: 'a'.repeat(64), distinctSamples: 60, messageStressSamples: 12,
-    maxVerifiedMessages: 128, completeCells: 15, variantsPerCell: 4, maxPromptToBytes: 0.5, maxPromptToUpper: 0.4,
-    outputLimit: 8192, testedOutputLimit: 512, outputSemantics: 'max-tokens-includes-reasoning', includesReasoning: true,
-    cacheCovered: true, costBoundPassed: true } });
-
-async function setup(maxTools = 9, account: { credits?: number; typicalUsd?: string } = {}) {
+async function setup(account: { credits?: number; typicalUsd?: string } = {}) {
   const credits = account.credits ?? 1000;
   const actor = randomUUID(), session = randomUUID(), modelId = randomUUID();
   await db.query('insert into profiles(id,credits) values($1,$2)', [actor, credits]);
@@ -85,7 +74,9 @@ async function setup(maxTools = 9, account: { credits?: number; typicalUsd?: str
     'insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value', [key, JSON.stringify(value)]);
   await set(CORE_PATH_SETTING, { enabled: true, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 },
     decisionUpperUsd: '0.001' });
-  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test', profiles: [profile(maxTools)] });
+  // BILL-ACTUAL PR-4: no billing profile; the workspace's allowed providers (staging's three) admit the route.
+  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test' });
+  await set('runtime_payg_providers', { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] });
   await set('primary_model_id', modelId);
   await set(LIBRARY_AGENT_READ_KEY, true);
   await set(LIBRARY_RETRIEVAL_KEY, true);
@@ -292,17 +283,6 @@ it('RUNTIME: CORE-PATH-V2 V2-6: an unknown supplier result costs the user nothin
   expect(t).toEqual({ charged_credits: await modelCredits(f.actor), settlement: 'pending' });
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-6: a route profile allowing two tools never carries the research group (payg-three-tools)', async () => {
-  const f = await setup(2), bodies: string[] = [];
-  const transport: typeof fetch = async (_url, init) => { bodies.push(String(init?.body)); const id = 'gen-plain';
-    return respond(id, frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content: 'Plain.' }, finish_reason: null }] })
-      + frame(id, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + usage(id)); };
-  const out = await turn(f, transport, suppliers(vi.fn()));
-  expect(out.events.at(-1)).toMatchObject({ type: 'result', body: 'Plain.' });
-  expect((out.events[0] as Extract<TurnEvent, { type: 'opened' }>).tools).toEqual({ available: [], trimmed: [] });
-  expect(JSON.parse(bodies[0]!).tools).toBeUndefined();
-});
-
 it('RUNTIME: CORE-PATH-V2 V2-6: read_source reads the user\'s own library once, read-only, with no tool row', async () => {
   const f = await setup(), bodies: string[] = [], doc = randomUUID();
   await db.query(`insert into library_documents(id,actor_id,request_id,kind,format,purpose,filename,status,original_bytes,text_bytes)
@@ -432,7 +412,7 @@ it('RUNTIME: CORE-PATH-V2 V2-6: the call limits refuse a research call before an
 it('RUNTIME: CORE-PATH-V2 V2-6: a balance that opens the turn but not the continuation after a search pauses it there', async () => {
   // BILL-ACTUAL: the balance 7 opens the turn; the first model call freezes 1 credit (this fixture's prices are tiny) and the
   // search is bought whole (0.01 x 100 x 6 = 6). Nothing is left for the model call that would read the result: it pauses.
-  const f = await setup(9, { credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
+  const f = await setup({ credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
   const parallel = vi.fn(async () => searchResult());
   const out = await turn(f, searchingModel(bodies), suppliers(parallel));
   expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_PAUSED_FOR_CREDITS' });
@@ -446,7 +426,7 @@ it('RUNTIME: CORE-PATH-V2 V2-6: a balance that opens the turn but not the contin
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-10: a resume continues from the receipts: no model call or search again, the work charged once', async () => {
-  const f = await setup(9, { credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
+  const f = await setup({ credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
   const parallel = vi.fn(async () => searchResult());
   await turn(f, searchingModel(bodies), suppliers(parallel));
   const { id } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];

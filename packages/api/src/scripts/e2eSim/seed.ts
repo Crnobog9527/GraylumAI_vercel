@@ -87,7 +87,9 @@ async function main() {
       const id = randomUUID();
       const { pricing } = pricingConfig(model.modelId, model.route, '0.000003', '0.000015');
       (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
-      const config = { pricing, reasoning: { route: model.route, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
+      // BILL-ACTUAL PR-4: a conversation reads the image allowance from the model row (the chat model reads one screenshot).
+      const image = model.modelId === SIM_MODELS[0].modelId ? { imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : {};
+      const config = { pricing, ...image, reasoning: { route: model.route, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
         catalog: { fetchedAt: pricing.fetchedAt, model: model.modelId, reasoning: { mandatory: false, defaultEnabled: false,
           supportedEfforts: ['low', 'high'], defaultEffort: 'high', supportsMaxTokens: true },
         endpoints: [{ tag: model.route, providerName: 'Simulated', supportedParameters: ['tools', 'reasoning', 'reasoning_effort'],
@@ -101,6 +103,9 @@ async function main() {
     // Checked with the product's own schema first: a profile the app would refuse fails here, not as a vague turn refusal.
     await set(RUNTIME_PAYG_SETTING, paygProductionSettings.parse({ version: 1, enabled: true, policyVersion: 'sim',
       profiles: SIM_MODELS.map(m => profile(m.modelId, m.route)) }));
+    // BILL-ACTUAL PR-4: chat, mentor and compare turns admit a model by its route among the workspace's providers (no profile); the
+    // profiles above stay for the paths not moved yet (the model lists, reports, the jury).
+    await set('runtime_payg_providers', { version: 1, allowedProviders: SIM_MODELS.map(m => m.route) });
     const both = SIM_MODELS.map(m => models[m.modelId]!);
     await set(FUSION_SETTINGS_KEY, { ...DEFAULT_FUSION_SETTINGS, compare: { ...DEFAULT_FUSION_SETTINGS.compare, enabled: true,
       allowedModelIds: both, defaultModelIds: both, minModels: 2, answerOutputTokens: 4096, maxBudgetUsd: '5' } });

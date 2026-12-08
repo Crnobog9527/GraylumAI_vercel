@@ -32,22 +32,13 @@ const admin = createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERV
 const PAIRS = [['anthropic/claude-sonnet-5.5', 'anthropic'], ['openai/gpt-6-luna', 'openai']] as const;
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
 const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, FUSION_SETTINGS_KEY, 'billing_credits_per_usd', 'billing_token_price_multiplier',
-  'runtime_rw_v2'];
+  'runtime_rw_v2', 'runtime_payg_providers'];
 let saved: Array<{ key: string; value: unknown }> = [];
 const models = PAIRS.map(() => randomUUID());
 beforeAll(async () => {
   await db.connect();
   await ensurePositioningProfilePlans(db);
   saved = (await db.query('select key,value from system_settings where key = any($1)', [SETTINGS])).rows;
-  const profiles = PAIRS.map(([model, endpointTag]) => ({ model, endpointTag, protocol: 'openrouter-chat-v1', profileVersion: 'test-only',
-    evidenceVersion: 'test-only', admissionPath: 'empirical', templateTokens: 4096, marginTokens: 4096, maxBytes: 196608,
-    maxMessages: 128, maxTools: 2, maxSchemaBytes: 16384, purposes: ['fusion_compare'], requestFormats: ['fusion-text-v1-stream'],
-    reasoningVariants: [{ reasoning: { effort: 'none' }, outputLimit: 8192, testedOutputLimit: 512, evidenceReference: 'test-only',
-      manifestHash: 'b'.repeat(64), outputStressSamples: 2, includesReasoning: true }], outputLimit: 8192,
-    evidence: { reference: 'test-only', manifestHash: 'a'.repeat(64), distinctSamples: 60, messageStressSamples: 12,
-      maxVerifiedMessages: 128, completeCells: 15, variantsPerCell: 4, maxPromptToBytes: 0.5, maxPromptToUpper: 0.4,
-      outputLimit: 8192, testedOutputLimit: 512, outputSemantics: 'max-tokens-includes-reasoning', includesReasoning: true,
-      cacheCovered: true, costBoundPassed: true } }));
   for (const [i, [model, tag]] of PAIRS.entries()) {
     // USD per million tokens: 1 prompt, 2 completion (each column's bound is about 0.02 USD on its exact request).
     const { pricing } = pricingConfig(model, tag, '1', '2');
@@ -65,7 +56,9 @@ beforeAll(async () => {
     'insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value', [key, JSON.stringify(value)]);
   await set(CORE_PATH_SETTING, { enabled: true, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 },
     decisionUpperUsd: '0.001' });
-  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test', profiles });
+  // BILL-ACTUAL PR-4: no billing profile; the workspace's allowed providers admit each column's route.
+  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test' });
+  await set('runtime_payg_providers', { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] });
   await set(FUSION_SETTINGS_KEY, { ...DEFAULT_FUSION_SETTINGS, compare: { ...DEFAULT_FUSION_SETTINGS.compare, enabled: true,
     allowedModelIds: models, defaultModelIds: models, minModels: 2, answerOutputTokens: 4096, maxBudgetUsd: '5' } });
   await set('billing_credits_per_usd', 100);

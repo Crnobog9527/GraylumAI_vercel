@@ -31,7 +31,7 @@ const db = new pg.Client({ connectionString });
 const MODEL = 'anthropic/claude-sonnet-5.5', ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
 const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
-  'runtime_rw_v2', 'billing_payg_start_thresholds'];
+  'runtime_rw_v2', 'billing_payg_start_thresholds', 'runtime_payg_providers'];
 let saved: Array<{ key: string; value: unknown }> = [];
 beforeAll(async () => {
   await db.connect();
@@ -46,17 +46,8 @@ afterAll(async () => {
   await db.end();
 });
 
-// Synthetic evidence for validation only (the shape productionPolicy.test.ts uses); never a real admission profile.
-const profile = { model: MODEL, endpointTag: ROUTE, protocol: 'openrouter-chat-v1', profileVersion: 'test-only', evidenceVersion: 'test-only',
-  admissionPath: 'empirical', templateTokens: 4096, marginTokens: 4096, maxBytes: 196608, maxMessages: 128, maxTools: 2,
-  maxSchemaBytes: 16384, purposes: ['ordinary', 'organizer'], requestFormats: ['serial-tools-v6-reasoning'],
-  // The variant free chat sends for interactive reasoning 'off' on this route (reasoning_effort none).
-  reasoningVariants: [{ reasoning: { effort: 'none' }, outputLimit: 8192, testedOutputLimit: 512, evidenceReference: 'test-only',
-    manifestHash: 'b'.repeat(64), outputStressSamples: 2, includesReasoning: true }], outputLimit: 8192,
-  evidence: { reference: 'test-only', manifestHash: 'a'.repeat(64), distinctSamples: 60, messageStressSamples: 12,
-    maxVerifiedMessages: 128, completeCells: 15, variantsPerCell: 4, maxPromptToBytes: 0.5, maxPromptToUpper: 0.4,
-    outputLimit: 8192, testedOutputLimit: 512, outputSemantics: 'max-tokens-includes-reasoning', includesReasoning: true,
-    cacheCovered: true, costBoundPassed: true } };
+// BILL-ACTUAL PR-4: no billing profile. The workspace's providers are their own setting (staging's three bring-your-own-key ones).
+const PROVIDERS = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
 
 async function setup(credits = 1000, options: { image?: boolean } = {}) {
   const actor = randomUUID(), session = randomUUID(), modelId = randomUUID();
@@ -68,7 +59,8 @@ async function setup(credits = 1000, options: { image?: boolean } = {}) {
   const { pricing } = pricingConfig(MODEL, ROUTE, '0.000003', '0.000015');
   // A cache-write price: the free chat freezes its prompt cache and marks one history message (PROMPT-CACHE-ALL).
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
-  const config = { pricing, reasoning: { route: ROUTE, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
+  // PUBLISH-MONITOR B2: the administrator admits images on a model by giving it LIB-2d's allowance (config.imageInput).
+  const config = { pricing, ...(options.image ? { imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : {}), reasoning: { route: ROUTE, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
     catalog: { fetchedAt: pricing.fetchedAt, model: MODEL, reasoning: { mandatory: false, defaultEnabled: false, supportedEfforts: ['low', 'high'],
       defaultEffort: 'high', supportsMaxTokens: true },
     endpoints: [{ tag: ROUTE, providerName: 'Anthropic', supportedParameters: ['tools', 'reasoning', 'reasoning_effort'], contextLength: 1050000,
@@ -80,9 +72,8 @@ async function setup(credits = 1000, options: { image?: boolean } = {}) {
     'insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value', [key, JSON.stringify(value)]);
   await set(CORE_PATH_SETTING, { enabled: true, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 },
     decisionUpperUsd: '0.001' });
-  // PUBLISH-MONITOR B2: the administrator admits images on a route by giving its profile LIB-2d's allowance.
-  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test',
-    profiles: [options.image ? { ...profile, imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : profile] });
+  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test' });
+  await set('runtime_payg_providers', PROVIDERS);
   await set('primary_model_id', modelId);
   await set('billing_credits_per_usd', 100);
   await set('billing_token_price_multiplier', 6);
@@ -511,9 +502,11 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a conversation deleted after the turn opened cl
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000);
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-4a: a payg profile approved for another use does not admit a free chat', async () => {
+it('RUNTIME: BILL-ACTUAL PR-4: a model whose route the workspace may not use is refused before anything is sent', async () => {
   const f = await setup();
-  await db.query("update system_settings set value=jsonb_set(value,'{profiles,0,purposes}','[\"fusion_review\"]') where key=$1", [RUNTIME_PAYG_SETTING]);
+  // The workspace's providers changed after the model was enabled (e.g. only OpenAI): the quote refuses it, no call, no charge.
+  await db.query("update system_settings set value=$2 where key=$1", ['runtime_payg_providers',
+    JSON.stringify({ version: 1, allowedProviders: ['openai'] })]);
   clearCatalogCache();
   const transport = vi.fn<typeof fetch>();
   const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });

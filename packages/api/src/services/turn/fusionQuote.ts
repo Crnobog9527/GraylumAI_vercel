@@ -4,13 +4,14 @@ import { openRouterBound, openRouterCallBound } from './provider/openRouterPolic
 import { paygCallQuote, type PaygCallQuote } from './admission/paygPolicy';
 import { PURPOSE_OUTPUT_CAP } from './provider/responseCapacity';
 import { readMultiplierSnapshot } from '../billingUnit';
-import { fusionRequestFormat, reasoningPurpose, type FusionPhase } from '../fusion/models';
+import { reasoningPurpose, type FusionPhase } from '../fusion/models';
 import { openRouterAccount } from '../models/openRouterKey';
 import { isPlainOpenRouterModel } from '../openRouterSearch';
 import { readAdmissionModel, type ConfigurationRows } from './admission/admissionConfiguration';
 import { rowFor } from './settings/settingsRows';
 import { admittedOutputLimit } from './admission/admissionLimits';
-import { isAdmittedRoute, matchedProfile, paygProductionSettings } from './admission/paygHostPolicy';
+import { allowedProviders, chooseRoute, REQUEST_RULES, ROUTE_ADMISSION_VERSION, routeOutputLimit, runtimePaygSettings }
+  from './admission/routeAdmission';
 import { readPricingStates, type PricingDeps } from './admission/pricingAdmission';
 import { admitReasoning } from './admission/reasoningAdmission';
 import type { ReasoningPolicy } from './admission/reasoningPolicy';
@@ -18,17 +19,17 @@ import { TurnStop, type ModelCall } from './call';
 import { modelConcurrency, QuoteError, routeLimits, RUNTIME_PAYG_SETTING, type Row } from './quote';
 
 /*
- * CORE-PATH-V2 V2-7b: the quote of one compare column, review seat or summary on the turn path, as chatQuote (2.8): the
- * runtime_payg profiles (no test window), the model's stored OpenRouter price snapshot, q and m from the billing unit. The
- * profile must cover this Fusion purpose, its request format, reasoning and output limit (matchedProfile; e.g. Argon only for
- * the execution reviewer). Built-in search models are refused (FUSION-REVIEW §4.1). The platform key is read once per turn
+ * CORE-PATH-V2 V2-7b: the quote of one compare column, review seat or summary on the turn path, as chatQuote (2.8): runtime_payg
+ * on, the model's stored OpenRouter price snapshot, q and m from the billing unit. BILL-ACTUAL PR-4: the model is admitted as every
+ * other (admission/routeAdmission.ts: active, an allowed priced route, valid reasoning for this Fusion purpose), without a billing
+ * profile. Built-in search models are refused (FUSION-REVIEW §4.1). The platform key is read once per turn
  * (fresh, OR-1) by the caller and passed in.
  */
 export type FusionQuote = ModelCall & {
   model: string; q: string; phase: FusionPhase; outputLimit: number; reasoning: ReasoningPolicy;
   /** What fusionRequestBody needs of the frozen call policy. */
   policy: { model: string; providerLimits: ModelCall['identity']['providerLimits']; outputLimit: number };
-  /** The matched profile's per-request rules: one call's bound is measured on its exact body (fusionCall). */
+  /** The per-request rules (REQUEST_RULES): one call's bound is measured on its exact body (fusionCall). */
   profile: Omit<PaygCallQuote, 'bytes' | 'promptTokensUpper' | 'messages' | 'tools' | 'schemaBytes' | 'image'>
     & { maxBytes: number; maxMessages: number; maxSchemaBytes: number };
 };
@@ -54,28 +55,28 @@ export async function fusionQuote(admin: SupabaseClient, input: { configuration:
   outputTokens: number; key: string; deps?: PricingDeps }): Promise<FusionQuote> {
   // From the admission configuration rows (one cached query for every setting), as chatQuote.
   const setting = rowFor(input.configuration, RUNTIME_PAYG_SETTING);
-  const parsed = paygProductionSettings.safeParse(setting.error ? null : setting.data?.value);
+  const parsed = runtimePaygSettings.safeParse(setting.error ? null : setting.data?.value);
   if (!parsed.success || !parsed.data.enabled) throw new QuoteError('TURN_PAYG_DISABLED');
+  const allowed = allowedProviders(input.configuration);
+  if (!allowed) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
 
   const row = await readAdmissionModel(admin, input.modelId);
   if (row.error || !row.data || row.data.is_active !== 'true') throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const model = row.data.model_id as string;
   if (!isPlainOpenRouterModel(model)) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
-  const candidate = parsed.data.profiles.find(p => p.model === model && isAdmittedRoute(p.model, p.endpointTag));
-  if (!candidate) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
 
   let states;
   try { states = await readPricingStates(admin, [{ modelId: input.modelId, model }], input.deps, false, [row.data]); }
   catch { throw new QuoteError('TURN_PRICE_UNAVAILABLE'); }
   const state = states.get(input.modelId);
   if (!state) throw new QuoteError('TURN_PRICE_UNAVAILABLE');
-  const { limits, nominal } = routeLimits(state.row as Row, state.snapshot, candidate.endpointTag);
-  const outputLimit = Math.min(input.outputTokens, admittedOutputLimit(candidate.outputLimit, row.data.max_tokens), PURPOSE_OUTPUT_CAP);
+  const choice = chooseRoute(row.data.config, state.snapshot.endpoints.map(endpoint => endpoint.tag), allowed);
+  if (!choice.ok) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
+  const { limits, nominal } = routeLimits(state.row as Row, state.snapshot, choice.tag);
+  const outputLimit = Math.min(input.outputTokens,
+    admittedOutputLimit(routeOutputLimit(row.data.config, choice.tag) ?? Infinity, row.data.max_tokens), PURPOSE_OUTPUT_CAP);
+  if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const reasoning = admitReasoning(row.data, reasoningPurpose(input.phase), limits.providerSlug, outputLimit);
-  const profile = matchedProfile(parsed.data.profiles,
-    { modelId: input.modelId, model, protocol: 'openrouter-chat-v1', providerLimits: limits } as Parameters<typeof matchedProfile>[1],
-    [{ modelId: input.modelId, phase: input.phase, outputLimit, requestFormat: fusionRequestFormat(input.phase), reasoning }]);
-  if (!profile || profile.endpointTag !== candidate.endpointTag) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const upperUsd = openRouterBound(limits, outputLimit).upperUsd;
 
   let unit;
@@ -88,9 +89,8 @@ export async function fusionQuote(admin: SupabaseClient, input: { configuration:
     identity: { provider: 'openrouter', account: openRouterAccount(input.key), model, protocol: 'openrouter-chat-v1',
       providerLimits: limits, outputLimit, upperUsd },
     policy: { model, providerLimits: limits, outputLimit }, outputLimit, reasoning, concurrency: modelConcurrency(parsed.data, model),
-    profile: { policyId: RUNTIME_PAYG_SETTING, policyVersion: parsed.data.policyVersion, profileVersion: profile.profileVersion,
-      evidenceVersion: profile.evidenceVersion, pricingHash: state.snapshot.pricingHash, endpointTag: profile.endpointTag,
-      nominalPricing: nominal, templateTokens: profile.templateTokens, marginTokens: profile.marginTokens,
-      maxBytes: profile.maxBytes, maxMessages: profile.maxMessages, maxSchemaBytes: profile.maxSchemaBytes },
+    profile: { policyId: RUNTIME_PAYG_SETTING, policyVersion: parsed.data.policyVersion, profileVersion: ROUTE_ADMISSION_VERSION,
+      evidenceVersion: ROUTE_ADMISSION_VERSION, pricingHash: state.snapshot.pricingHash, endpointTag: choice.tag,
+      nominalPricing: nominal, ...REQUEST_RULES },
   };
 }

@@ -11,8 +11,10 @@ const keyState = vi.hoisted(() => ({ configured: true }));
 vi.mock('../models/openRouterKey', () => ({ openRouterKeyConfigured: async () => keyState.configured }));
 // POSITIONING-FIX: the module's model is admitted here (moduleModelAdmission.test.ts covers the check itself).
 const admission = vi.hoisted(() => ({ ok: true, current: null as string | null, checked: [] as string[] }));
-vi.mock('../turn/admission/moduleModelAdmission', () => ({ moduleModelAdmission: async (_db: unknown, id: string) => {
-  admission.checked.push(id); return admission.ok ? { ok: true } : { ok: false, reason: 'no_profile' }; } }));
+vi.mock('../turn/admission/moduleModelAdmission', () => ({
+  ModuleModelRefused: class extends Error { constructor(readonly text: string) { super('MODULE_MODEL_NOT_ADMITTED'); } },
+  moduleModelAdmission: async (_db: unknown, id: string) => {
+    admission.checked.push(id); return admission.ok ? { ok: true } : { ok: false, reason: 'no_route', text: '没有可用线路' }; } }));
 export function moduleInput(): ModuleSkillInput {
   const pack = makePackage();
   return { moduleId: randomUUID(), skillId: pack.id, revisionId: pack.revisionId, requestId: pack.requestId,

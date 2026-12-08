@@ -23,25 +23,19 @@ import { CHAT_MAX_IMAGES, imageTokensUpper } from './provider/imageInput';
 /*
  * POSITIONING-FIX 2026-12-08: Opus 5.5 was admitted for positioning (borrowed Sonnet evidence, #2108), but one call's bound priced
  * its whole 1M-token context window: about $5.7, above the stop-loss U_fast of $3, so turn_open refused every mentor turn
- * (TURN_STOP_LOSS_CONFIG). The bound is now the most prompt the profile lets through. Prices and shapes as on staging, hashes synthetic.
+ * (TURN_STOP_LOSS_CONFIG). The bound is now the most prompt one request may carry (REQUEST_RULES.maxBytes). Prices and shapes as on
+ * staging, hashes synthetic.
  */
-const SONNET = 'anthropic/claude-sonnet-5.5', OPUS = 'anthropic/claude-opus-5.5';
+const OPUS = 'anthropic/claude-opus-5.5';
 const hash = (c: string) => c.repeat(64);
-const variant = (reasoning: unknown) => ({ evidenceReference: 'r', includesReasoning: true, manifestHash: hash('a'), outputLimit: 32768,
-  outputStressSamples: 2, reasoning, testedOutputLimit: 2048 });
-const evidence = { cacheCovered: true, completeCells: 15, costBoundPassed: true, distinctSamples: 60, includesReasoning: true,
-  manifestHash: hash('b'), maxPromptToBytes: 0.56, maxPromptToUpper: 0.52, maxVerifiedMessages: 128, messageStressSamples: 12,
-  outputLimit: 32768, outputSemantics: 'max-tokens-includes-reasoning', reference: 'r9', testedOutputLimit: 2048, variantsPerCell: 4 };
-const profile = (model: string, extra: Record<string, unknown> = {}) => ({ admissionPath: 'empirical', endpointTag: 'anthropic',
-  evidenceVersion: 'e', marginTokens: 4096, maxBytes: 196608, maxMessages: 128, maxSchemaBytes: 16384, outputLimit: 32768,
-  profileVersion: 'p', protocol: 'openrouter-chat-v1', templateTokens: 4096, model, maxTools: 9, evidence,
-  purposes: ['skill', 'report', 'ordinary', 'skill_matching'], reasoningVariants: [variant({ effort: 'low' }), variant({ effort: 'medium' })],
-  requestFormats: ['agent-turn-v5-stream', 'serial-tools-v4-stream', 'serial-tools-v6-reasoning'], ...extra });
-const settings = (opus: Record<string, unknown> = {}) => ({ version: 1, enabled: true, policyVersion: 'v', profiles: [profile(SONNET),
-  profile(OPUS, { evidenceSource: { model: SONNET, endpointTag: 'anthropic', basis: 'same-family-tokenizer' }, ...opus })] });
-const configuration = (value: unknown) => ({ data: [{ key: 'runtime_payg', value, raw: '' }], error: null }) as never;
+// BILL-ACTUAL PR-4: no billing profile; runtime_payg is the switch and the workspace's providers are their own setting.
+const settings = () => ({ version: 1, enabled: true, policyVersion: 'v' });
+const STAGING = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
+const configuration = (value: unknown, providers: unknown = STAGING) => ({ data: [{ key: 'runtime_payg', value, raw: '' },
+  { key: 'runtime_payg_providers', value: providers, raw: '' }], error: null }) as never;
 // OpenRouter's Opus 5.5 listing: 1M context, $4/M input, $5/M cache write, $20/M output (USD per token in the catalog).
-const opusRow = () => ({ id: 'O', model_id: OPUS, is_active: 'true', max_tokens: 128000, updated_at: '2026-12-07T00:00:00Z', config: {
+const opusRow = (extra: Record<string, unknown> = {}) => ({ id: 'O', model_id: OPUS, is_active: 'true', max_tokens: 128000,
+  updated_at: '2026-12-07T00:00:00Z', config: { ...extra,
   pricing: { model: OPUS, fetchedAt: '2026-12-07T12:00:00.000Z', source: 'fixture', pricingHash: hash('f'),
     endpoints: [normalizeEndpointPricing('anthropic', 1000000, { prompt: '0.000004', completion: '0.00002',
       input_cache_read: '0.0000004', input_cache_write: '0.000005' })] },
@@ -53,7 +47,7 @@ const opusRow = () => ({ id: 'O', model_id: OPUS, is_active: 'true', max_tokens:
 const mentorUse = { phase: 'skill', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive' } as const;
 const stopLoss = { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 3, uBigUsd: 5 };
 
-describe('one model call\'s bound is the most prompt its billing profile lets through', () => {
+describe('one model call\'s bound is the most prompt one request may carry', () => {
   it('an Opus-priced 1M-context model opens a mentor turn under U_fast = $3 (was refused at open, 2026-12-08)', async () => {
     rows.model = opusRow();
     const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 196608, use: mentorUse });
@@ -72,11 +66,31 @@ describe('one model call\'s bound is the most prompt its billing profile lets th
   });
 
   it('a chat that may carry images counts every one the allowance admits at its largest', async () => {
-    rows.model = opusRow();
-    const allowance = { maxDataUrlBytes: 819223, maxEdge: 2048 };
-    const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings({ imageInput: allowance })),
-      modelId: 'O', inputBytes: 196608, image: true });
+    // The allowance is the model row's (config.imageInput, moved there from the retired billing profiles).
+    rows.model = opusRow({ imageInput: { maxDataUrlBytes: 819223, maxEdge: 2048 } });
+    const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 196608, image: true });
     expect(quote.providerLimits.promptTokensUpper).toBe(196608 + CHAT_MAX_IMAGES * imageTokensUpper(2048, 2048) + PROMPT_FRAME_TOKENS);
+  });
+
+  it('a chat with an image is refused on a model the administrator gave no image allowance', async () => {
+    rows.model = opusRow();
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, image: true }))
+      .rejects.toMatchObject({ code: 'TURN_IMAGE_UNSUPPORTED' });
+  });
+
+  // BILL-ACTUAL PR-4: the third place a route is checked: every quote, so a setting changed after enabling still refuses the model.
+  it('refuses a model whose route the workspace may not use, and every model while no providers are set', async () => {
+    rows.model = opusRow();
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings(), { version: 1, allowedProviders: ['openai'] }),
+      modelId: 'O', inputBytes: 1 })).rejects.toMatchObject({ code: 'TURN_MODEL_NOT_ADMITTED' });
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings(), null), modelId: 'O', inputBytes: 1 }))
+      .rejects.toMatchObject({ code: 'TURN_MODEL_NOT_ADMITTED' });
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration({ ...settings(), enabled: false }), modelId: 'O', inputBytes: 1 }))
+      .rejects.toMatchObject({ code: 'TURN_PAYG_DISABLED' });
+    // Admitted as configured, its locked route is the one quoted.
+    const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1 });
+    expect(quote.providerLimits.providerSlug).toBe('anthropic');
+    expect(quote.profile.endpointTag).toBe('anthropic');
   });
 
   it('never above the context window, and a request within the cap is always within the ceiling', () => {

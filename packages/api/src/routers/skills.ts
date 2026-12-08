@@ -4,7 +4,7 @@
  * This code is proprietary and confidential.
  */
 
-import { MODULE_MODEL_NOT_ADMITTED, MODULE_MODEL_OVER_STOP_LOSS } from '../services/turn/admission/moduleModelAdmission';
+import { ModuleModelRefused } from '../services/turn/admission/moduleModelAdmission';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { adminProcedure, router } from '../trpc';
@@ -46,10 +46,7 @@ export const skillsRouter = router({
     catch (cause) {
       if (cause instanceof Error && cause.message === 'SOCIAL_MEDIA_FLAG_POSITIONING_SKILL')
         throw new TRPCError({ code: 'BAD_REQUEST', message: '这个模块勾选了“与社交媒体相关”，不能发布成定位 Skill。请先在下方取消勾选并保存，再发布。' });
-      if (cause instanceof Error && cause.message === 'MODULE_MODEL_NOT_ADMITTED')
-        throw new TRPCError({ code: 'BAD_REQUEST', message: MODULE_MODEL_NOT_ADMITTED });
-      if (cause instanceof Error && cause.message === 'MODULE_MODEL_OVER_STOP_LOSS')
-        throw new TRPCError({ code: 'BAD_REQUEST', message: MODULE_MODEL_OVER_STOP_LOSS });
+      if (cause instanceof ModuleModelRefused) throw new TRPCError({ code: 'BAD_REQUEST', message: cause.text });
       if (cause instanceof Error && cause.message === 'SOCIAL_MEDIA_FLAG_REQUIRED')
         throw new TRPCError({ code: 'BAD_REQUEST', message: '新建 Skill 时请先选择它是否“与社交媒体相关”。' });
       if (cause instanceof Error && cause.message === 'SOCIAL_MEDIA_FLAG_NEW_MODULE_INCOMPLETE')

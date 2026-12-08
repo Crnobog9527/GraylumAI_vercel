@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { moduleModelAdmission } from '../turn/admission/moduleModelAdmission';
+import { moduleModelAdmission, ModuleModelRefused } from '../turn/admission/moduleModelAdmission';
 import { validateOrganizerTemplate } from './organizerTemplate';
 import { reportManifest } from '../report/contract';
 import { z } from 'zod';
@@ -110,8 +110,7 @@ export async function saveModuleSkill(db: SupabaseClient, actorId: string, value
   const current = await db.from('modules').select('model_id').eq('id', value.moduleId).maybeSingle();
   if (current.error) throw new Error('MODULE_READ_FAILED');
   const admission = current.data?.model_id === value.module.model_id ? null : await moduleModelAdmission(db, value.module.model_id);
-  if (admission && !admission.ok)
-    throw new Error(admission.reason === 'over_stop_loss' ? 'MODULE_MODEL_OVER_STOP_LOSS' : 'MODULE_MODEL_NOT_ADMITTED');
+  if (admission && !admission.ok) throw new ModuleModelRefused(admission.text);
   const { descriptor, files, workflow } = prepared;
   const { data, error } = await db.rpc('admin_publish_skill_module', {
     p_actor_id: actorId, p_module_id: value.moduleId, p_expected_updated_at: cleared ?? value.expectedUpdatedAt,

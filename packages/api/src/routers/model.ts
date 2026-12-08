@@ -11,6 +11,7 @@ import {
   normalizeOpenAICompatibleEndpoint,
 } from '../services/providerUtils';
 import { mergeConnectionState, withStoredManagedKeys } from '../services/models/modelConfig';
+import { assertModelCanBeEnabled, modelAdmissionStatuses } from '../services/models/modelAdmissionStatus';
 import { openRouterKeyConfigured, readOpenRouterKey } from '../services/models/openRouterKey';
 
 type PersistedModel = {
@@ -200,8 +201,10 @@ export const modelRouter = router({
     }
 
     const models = (data ?? []) as AdminModelRow[];
+    // BILL-ACTUAL PR-4: whether a conversation can use each enabled model, and why not.
+    const admission = await modelAdmissionStatuses(ctx.supabase, models);
     const result = {
-      models: models.map((model) => stripInternalModelFields(withTokenCountingMetadata(model))),
+      models: models.map((model) => ({ ...stripInternalModelFields(withTokenCountingMetadata(model)), admission: admission[model.id] ?? null })),
       connectionStatus: buildConnectionStatusFromModels(models, await platformKeyConfigured(ctx.supabase)),
     };
 
@@ -272,6 +275,9 @@ export const modelRouter = router({
       config: z.record(z.string(), z.unknown()).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      // BILL-ACTUAL PR-4: a disabled model is enabled only when a conversation can use it. Checked before the row is read below:
+      // the check may renew a stale price snapshot, and the save is conditional on the row's version.
+      if (input.isActive === true) await assertModelCanBeEnabled(ctx.supabase, input.id, { modelId: input.modelId });
       const currentModel = await ctx.supabase
         .from('ai_models')
         .select('provider, model_id, api_endpoint, config, updated_at')

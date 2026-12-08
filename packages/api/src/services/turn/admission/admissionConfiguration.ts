@@ -21,7 +21,7 @@ import {PROVIDER_PRICES_KEY} from '../../billingProviderPrices';
 import {RESEARCH_THRESHOLDS_KEY} from '../research/researchAdmission';
 import type {ConfigurationRows} from '../settings/settingsRows';
 import {catalogRead} from '../settings/catalogCache';
-import {CORE_PATH_SETTING, RUNTIME_PAYG_SETTING} from '../settingKeys';
+import {CORE_PATH_SETTING, RUNTIME_PAYG_PROVIDERS_SETTING, RUNTIME_PAYG_SETTING} from '../settingKeys';
 import {REPORT_PRICE_KEY} from '../../report/fees';
 export type {ConfigurationRows} from '../settings/settingsRows';
 /** DB-PERF PR-3: admission's model row also carries what pricing (updated_at) and the billing unit (price_multiplier) read. */
@@ -40,7 +40,7 @@ export async function readAdmissionConfiguration(admin: SupabaseClient): Promise
       LIBRARY_AGENT_READ_KEY, LIBRARY_RETRIEVAL_KEY, OWN_POSTS_SWITCH, 'publish_monitor_enabled', REVIEW_SWITCH, COACH_SWITCH,
       PAYG_HOST_SETTING, PAYG_PRODUCTION_SETTING, BILLING_UNIT_SETTING_KEYS.creditsPerUsd, BILLING_UNIT_SETTING_KEYS.multiplier,
       CHAT_RESEARCH_KEY, RESEARCH_THRESHOLDS_KEY, PROVIDER_PRICES_KEY, RW_V2_KEY, CORE_PATH_SETTING, RUNTIME_PAYG_SETTING,
-      REPORT_PRICE_KEY, VOICE_EXAMPLES_SETTING,
+      REPORT_PRICE_KEY, VOICE_EXAMPLES_SETTING, RUNTIME_PAYG_PROVIDERS_SETTING,
     ]));
   } catch (error) { return {data: null, error}; }
 }
