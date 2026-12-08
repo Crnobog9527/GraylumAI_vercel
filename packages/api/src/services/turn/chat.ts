@@ -246,7 +246,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   const decisionUpperUsd = config.decisionUpperUsd;
   // BILL-ACTUAL (Owner 12-08, 0554): no start threshold. The open asks only that the balance covers the least the first call needs
   // (what is already known of its input and a sentence or two of output); each call's begin then decides on its whole request.
-  const minCredits = Math.max(1, callCredits(quote.q, leastCallUsd(quote.providerLimits, requiredBytes), quote.multiplier));
+  const minCredits = Math.max(1, callCredits(quote.q, leastCallUsd(quote.providerLimits, requiredBytes, quote.pricing), quote.multiplier));
   // A resume keeps to what the paused turn has left and replays its receipts.
   const resume = input.resume?.read;
   const limits = { model: 1 + toolLimits.paidTools + toolLimits.freeTools + (tools?.voiceRewrite ? 1 : 0), ...toolLimits,

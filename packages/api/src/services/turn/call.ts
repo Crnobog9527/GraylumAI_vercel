@@ -146,7 +146,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     // At the lower of the request's own output limit and the quote's, measured on the body as it is sent at that limit: the granted
     // T is never above it, so the body sent is never longer than the one measured (the adapter's byte bound holds).
     const own = requestOutputLimit(body, call.identity.outputLimit!);
-    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput); }
+    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput, call.pricing); }
     catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
   }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));

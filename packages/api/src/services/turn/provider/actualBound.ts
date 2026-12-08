@@ -2,6 +2,7 @@
 import { decimal } from './decimal';
 import { openRouterLimits, requestPromptTokensUpper, type OpenRouterLimits } from './openRouterPolicy';
 import { CHAT_MAX_IMAGES, measureImages, type ImageInputPolicy, type ImageQuote } from './imageInput';
+import { selectNominalPrices, type NominalPricing } from '../../../shared/nominalPricing';
 
 /*
  * BILL-ACTUAL (Owner 2026-12-08, docs/ENGINEERING.md 5): one model call of a turn billed on its actual usage is priced on its own
@@ -12,9 +13,11 @@ import { CHAT_MAX_IMAGES, measureImages, type ImageInputPolicy, type ImageQuote 
  *     per-request fee. With the output limit T the database grants, inBoundUsd + T x outUsd is exactly the bound the adapter
  *     recomputes (openRouterBound on these limits with promptTokensUpper), so the receipt check and budget_conflict hold as before.
  *   - inEstUsd: the estimate the database sizes T and the freeze on, compared with what the turn will be charged: the request's
- *     text bytes / BYTES_PER_TOKEN, plus the image ceilings, at the prompt price, the price the charge puts on every prompt token
- *     (nominalCost: cache writes and reads are charged as plain prompt tokens), not the cache-write price the bound uses (#2116
- *     round 4: a quarter too high on Anthropic routes). A low estimate only lets T run a little past the balance, which the turn's
+ *     text bytes / BYTES_PER_TOKEN, plus the image ceilings, at the prompt price the charge puts on that many prompt tokens (the
+ *     quote's nominal table, selectNominalPrices: cache writes and reads are charged as plain prompt tokens), not the bound's price.
+ *     The route limits' promptUsdPerMillion is the bound's (deriveFrozenPrices keeps the higher of the prompt and cache-write
+ *     prices), so it cannot stand for the charge: #2123 read it and still estimated a quarter too high on Anthropic routes
+ *     (#2123 validation, 2026-12-08: free chat needed 10, not 9). A low estimate only lets T run a little past the balance, which the turn's
  *     overdraft (at most 20 credits, Graylum's) and the settlement cap D = min(N, frozen + available) absorb; the balance never
  *     goes negative.
  *   - outUsd: the output price per token (reasoning tokens are output tokens).
@@ -69,7 +72,10 @@ export type ActualCallBound = {
 };
 
 /** Measures one request body (as it will be sent, with its max_tokens at the use's limit). */
-export function actualCallBound(value: OpenRouterLimits, body: string, outputLimit: number, imageInput?: ImageInputPolicy): ActualCallBound {
+/** `pricing`: the quote's nominal table, which prices inEstUsd as the charge will. Without it (the admission's smallest-call bound,
+ * which reads only inBoundUsd and minOutput) the estimate stays at the bound's price, never below it. */
+export function actualCallBound(value: OpenRouterLimits, body: string, outputLimit: number, imageInput?: ImageInputPolicy,
+  pricing?: NominalPricing): ActualCallBound {
   const limits = openRouterLimits.parse(value);
   let parsed: Record<string, unknown>;
   try { parsed = JSON.parse(body) as Record<string, unknown>; } catch { throw new ActualBoundError('TURN_CALL_DENIED'); }
@@ -89,9 +95,10 @@ export function actualCallBound(value: OpenRouterLimits, body: string, outputLim
   const write = limits.cacheWriteUsdPerMillion === undefined ? 0n : decimal(limits.cacheWriteUsdPerMillion);
   // Prices are 1e-12 USD per million tokens: price x tokens is in 1e-18 USD; the request fee (1e-12 USD) x 1e6 likewise.
   const prompt = write > listed ? write : listed, request = decimal(limits.requestUsd) * 1_000_000n;
+  const estimated = Math.min(estimateTokens, promptTokensUpper);
   return {
     inBoundUsd: usd18(prompt * BigInt(promptTokensUpper) + request),
-    inEstUsd: usd18(listed * BigInt(Math.min(estimateTokens, promptTokensUpper)) + request),
+    inEstUsd: usd18(chargedPrompt(prompt, pricing, estimated) * BigInt(estimated) + request),
     outUsd: usd18(decimal(limits.completionUsdPerMillion)),
     outputLimit: limit, minOutput: Math.min(minOutputTokens(parsed), limit), promptTokensUpper,
   };
@@ -116,14 +123,22 @@ export function withOutputLimit(body: string, granted: number): string {
   return JSON.stringify(parsed);
 }
 
+/** The prompt price the charge puts on `tokens` prompt tokens (1e-12 USD per million), never above the bound's `ceiling`. */
+function chargedPrompt(ceiling: bigint, pricing: NominalPricing | undefined, tokens: number): bigint {
+  if (!pricing) return ceiling;
+  const charged = decimal(selectNominalPrices(pricing, tokens).prompt);
+  return charged < ceiling ? charged : ceiling;
+}
+
 /** The least the first call of a turn needs, in USD rounded up to 12 places (turn_open's minCredits, BILL-ACTUAL): the input estimate
- * of `bytes` (the part of the request known before the open, so never more than the real one) at the prompt price, as inEstUsd,
- * and a sentence or two of output. The open refuses below it without spending anything; the call's own begin then decides on the
- * full request. */
-export function leastCallUsd(value: OpenRouterLimits, bytes: number): string {
+ * of `bytes` (the part of the request known before the open, so never more than the real one) at the charged prompt price of the
+ * quote's nominal table, as inEstUsd, and a sentence or two of output. The open refuses below it without spending anything; the
+ * call's own begin then decides on the full request. */
+export function leastCallUsd(value: OpenRouterLimits, bytes: number, pricing: NominalPricing): string {
   const limits = openRouterLimits.parse(value);
-  const tokens = BigInt(Math.ceil(Math.max(bytes, 0) * 10 / BYTES_PER_TOKEN_TENTHS));
-  const total = decimal(limits.promptUsdPerMillion) * tokens + decimal(limits.completionUsdPerMillion) * BigInt(MIN_VISIBLE_TOKENS);
+  const count = Math.ceil(Math.max(bytes, 0) * 10 / BYTES_PER_TOKEN_TENTHS), tokens = BigInt(count);
+  const total = chargedPrompt(decimal(limits.promptUsdPerMillion), pricing, count) * tokens
+    + decimal(limits.completionUsdPerMillion) * BigInt(MIN_VISIBLE_TOKENS);
   const usd12 = (total + 999_999n) / 1_000_000n + decimal(limits.requestUsd);
   const fraction = (usd12 % 1_000_000_000_000n).toString().padStart(12, '0').replace(/0+$/, '');
   return (usd12 / 1_000_000_000_000n).toString() + (fraction ? '.' + fraction : '');
