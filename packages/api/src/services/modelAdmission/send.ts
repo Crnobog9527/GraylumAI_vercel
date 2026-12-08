@@ -21,7 +21,8 @@ export type SendOutcome =
   /** Not sent: no cost (the adapter refused the request before any network call). */
   | { kind: 'not_sent' }
   /** Sent, but no usable receipt. costUsd is what a final observation reported, or null when unknown. */
-  | { kind: 'failed'; reason: 'ambiguous_send' | 'region_blocked' | 'content_refused' | 'receipt_conflict' | 'no_receipt';
+  | { kind: 'failed'; reason: 'ambiguous_send' | 'region_blocked' | 'route_unavailable' | 'content_refused' | 'receipt_conflict'
+    | 'no_receipt';
     costUsd: string | null };
 
 const integer = (value: unknown): number | null =>
@@ -38,13 +39,13 @@ export function sampleIdentity(sample: PlannedSample, route: SendRoute, key: str
 
 type Observed = { providerId: string | null; final: boolean; costUsd: string | null; prompt: number | null; completion: number | null;
   reasoning: number | null; cached: number | null; cacheWrite: number | null; providerName: unknown; finishReason: unknown;
-  regionBlocked: boolean; contentRefused: boolean; conflict: boolean; source: 'response' | 'lookup' };
+  regionBlocked: boolean; noEndpoints: boolean; contentRefused: boolean; conflict: boolean; source: 'response' | 'lookup' };
 
 function observe(adapter: ReturnType<typeof openRouterAdapter>, observation: TransportObservation,
   identity: CallIdentity & OpenRouterIdentity, source: 'response' | 'lookup', expectedId?: string): Observed {
   const evidence = adapter.evidence(observation, identity, source, expectedId);
   const usage = evidence.usage;
-  let providerName: unknown = null, finishReason: unknown = null, regionBlocked = false, contentRefused = false;
+  let providerName: unknown = null, finishReason: unknown = null, regionBlocked = false, noEndpoints = false, contentRefused = false;
   try {
     const raw = observation.rawBodyEncoding ? decodeOpenRouterStreamObservation(observation).toString('utf8') : observation.rawBody;
     const value = JSON.parse(raw);
@@ -54,11 +55,13 @@ function observe(adapter: ReturnType<typeof openRouterAdapter>, observation: Tra
     contentRefused = finishReason === 'content_filter' || nativeFinish === 'refusal';
     regionBlocked = observation.httpStatus === 403 && value.error?.code === 403
       && value.error?.metadata?.failed_routing_step === 'Gate Endpoints with Geo Restrictions';
+    // OpenRouter found no endpoint it may serve the route on (e.g. a workspace limited to its own provider keys).
+    noEndpoints = source === 'response' && observation.httpStatus === 404 && value.error?.code === 404 && !value.id;
   } catch { /* Unknown metadata is not a verified route. */ }
   return { providerId: evidence.providerId, final: evidence.final, costUsd: evidence.cost, source,
     prompt: integer(usage?.inputTokens), completion: integer(usage?.outputTokens), reasoning: integer(usage?.reasoningTokens),
     cached: integer(usage?.cachedTokens), cacheWrite: integer(usage?.cacheCreationTokens), providerName, finishReason,
-    regionBlocked, contentRefused,
+    regionBlocked, noEndpoints, contentRefused,
     conflict: 'rejectedReason' in evidence && evidence.rejectedReason === 'identity_or_response_mismatch' };
 }
 
@@ -76,6 +79,7 @@ export async function sendSample(input: { sample: PlannedSample; body: string; r
   catch { return { kind: 'failed', reason: 'ambiguous_send', costUsd: null }; }
   const first = observations[0]!;
   if (first.regionBlocked) return { kind: 'failed', reason: 'region_blocked', costUsd: null };
+  if (first.noEndpoints && !first.providerId) return { kind: 'failed', reason: 'route_unavailable', costUsd: null };
   if (first.contentRefused) return { kind: 'failed', reason: 'content_refused', costUsd: first.costUsd };
   const id = first.providerId;
   const complete = (o: Observed) => o.final && o.prompt !== null && o.completion !== null && o.providerName === route.providerName;

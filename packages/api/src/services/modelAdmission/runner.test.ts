@@ -69,7 +69,7 @@ function payg() {
 }
 
 type Reply = { prompt?: (bytes: number) => number; provider?: string; finish?: string; completion?: number; throws?: boolean;
-  cached?: number };
+  cached?: number; noEndpoints?: boolean };
 let calls = 0;
 const seenBodies = new Set<string>();
 function transport(reply: (n: number, body: Record<string, unknown>, bytes: number) => Reply = () => ({})) {
@@ -77,6 +77,8 @@ function transport(reply: (n: number, body: Record<string, unknown>, bytes: numb
     const text = String(init?.body), body = JSON.parse(text), n = calls++;
     const r = reply(n, body, Buffer.byteLength(text));
     if (r.throws) throw new Error('connection lost');
+    if (r.noEndpoints) return new Response(JSON.stringify({ error: { code: 404, message: 'No endpoints found',
+      metadata: { failed_routing_step: 'Add BYOK Endpoints' } } }), { status: 404, headers: { 'content-type': 'application/json' } });
     const stress = String(JSON.stringify(body.messages)).includes('000001 through 010000');
     const completion = r.completion ?? (stress ? body.max_tokens : 12);
     const prompt = (r.prompt ?? (b => Math.floor(b * 0.3)))(Buffer.byteLength(text));
@@ -186,6 +188,7 @@ it.each([
   ['wrong_route', 1, { provider: 'Novita' }],
   ['output_limit_not_reached', 2, { finish: 'stop' }],
   ['ambiguous_send', 3, { throws: true }],
+  ['route_unavailable', 0, { noEndpoints: true }],
 ] as const)('a probe that fails (%s) stops the run at once and writes no profile', async (reason, at, reply) => {
   const { db, store } = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config() });
   const plan = (routeState.current as AdmissionRoute).plan;
@@ -195,7 +198,9 @@ it.each([
   expect(send.mock.calls.filter(call => String(call[0]).endsWith('chat/completions'))).toHaveLength(at + 1);
   const state = runsState.parse(store.get(ADMISSION_RUNS_KEY));
   expect(state.last[MODEL_ID]).toMatchObject({ status: 'failed', reason, passed: at });
-  expect(state.last[MODEL_ID]!.unknownCostSamples).toBe(reason === 'ambiguous_send' ? 1 : 0);
+  expect(state.last[MODEL_ID]!.unknownCostSamples).toBe(reason === 'ambiguous_send' || reason === 'route_unavailable' ? 1 : 0);
+  // A refused route has no generation to look up.
+  if (reason === 'route_unavailable') expect(send.mock.calls.some(call => String(call[0]).includes('/generation'))).toBe(false);
   expect(store.get('runtime_payg')).toEqual(payg());
 });
 
