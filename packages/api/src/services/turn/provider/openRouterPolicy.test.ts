@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import {it,expect} from 'vitest';
+import {describe,it,expect} from 'vitest';
 import {openRouterBound} from './openRouterPolicy';
 const limits={providerSlug:'synthetic',contextTokens:128000,promptUsdPerMillion:'0.15',completionUsdPerMillion:'0.6',requestUsd:'0'};
 it('freezes full provider capacity and matching exact wire price caps',()=>{
@@ -50,4 +50,16 @@ it.each([
   const quote = { providerSlug, contextTokens, promptUsdPerMillion: prompt, completionUsdPerMillion: completion, requestUsd: '0' };
   expect(openRouterBound(quote, output).upperUsd).toBe(upperUsd);
   expect(openRouterBound({ ...quote, cacheWriteUsdPerMillion: prompt }, output)).toEqual(openRouterBound(quote, output));
+});
+
+describe('POSITIONING-FIX: a quote\'s prompt ceiling', () => {
+  const window = { providerSlug: 'anthropic', contextTokens: 1000000, promptUsdPerMillion: '4', completionUsdPerMillion: '20', requestUsd: '0',
+    cacheWriteUsdPerMillion: '5' };
+  it('prices the ceiling instead of the whole context window, and the window when absent', () => {
+    expect(openRouterBound(window, 32768).upperUsd).toBe('5.655360000000');
+    expect(openRouterBound({ ...window, promptTokensUpper: 204800 }, 32768).upperUsd).toBe('1.679360000000');
+  });
+  it('refuses a ceiling above the context window', () => {
+    expect(() => openRouterBound({ ...window, promptTokensUpper: 1000001 }, 32768)).toThrow();
+  });
 });

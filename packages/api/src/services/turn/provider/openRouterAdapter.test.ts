@@ -314,3 +314,19 @@ it('LIB-2d: sends one measured inline JPEG only for the image purpose and its ex
  }
  expect(credential).not.toHaveBeenCalled();expect(transport).not.toHaveBeenCalled();
 });
+it('POSITIONING-FIX: a quote priced on a prompt ceiling below the context window sends only a request within it',async()=>{
+ // contextTokens 100000, ceiling 9000: text bytes + PROMPT_FRAME_TOKENS (8192) may be at most 9000, so about 800 bytes of body.
+ const limits={...identity.providerLimits,contextTokens:100000,promptTokensUpper:9000};
+ const capped={...identity,providerLimits:limits,upperUsd:openRouterBound(limits,identity.outputLimit).upperUsd};
+ // Priced on the ceiling, not on the window: 9000 tokens x $2/M, not 100000 x $2/M.
+ expect(capped.upperUsd).toBe('0.018000000000');
+ const transport=vi.fn<typeof fetch>(async()=>new Response('{}'));
+ const adapter=openRouterAdapter({credential:async()=> 'LOCAL_SYNTHETIC_KEY',transport});
+ const sized=(text:string)=>JSON.stringify({model:capped.model,stream:false,store:false,messages:[{role:'user',content:text}],max_tokens:100,
+  provider:openRouterBound(limits,capped.outputLimit).routing});
+ const fits=sized('x'.repeat(9000-8192-Buffer.byteLength(sized(''))));
+ expect(Buffer.byteLength(fits)+8192).toBe(9000);
+ await adapter.dispatch({input:fits},capped);
+ await expect(adapter.dispatch({input:sized('x'.repeat(9001-8192-Buffer.byteLength(sized(''))))},capped)).rejects.toThrow('BILL2_PROVIDER_REQUEST_DENIED');
+ expect(transport).toHaveBeenCalledTimes(1);
+});
