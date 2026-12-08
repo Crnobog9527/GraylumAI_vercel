@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { openRouterAdapter } from './provider/openRouterAdapter';
 import { openRouterBound } from './provider/openRouterPolicy';
@@ -61,6 +62,8 @@ describe('a complete 429 refusal is settled free at once (Owner 2026-12-08)', ()
     expect(kinds(h.writes)).toEqual(['begin', 'record:no_charge_402', 'begin', 'record:ok']);
     const free = h.writes.find(([k, a]) => k === 'record' && a.status === 'no_charge_402')![1];
     expect(free).toMatchObject({ seq: 1, nominalUsd: null, actualUsd: null, providerId: expect.stringMatching(/^gen-429-/) });
+    // The receipt is the refusal's own bytes, as an ok receipt's is.
+    expect(free.payloadHash).toBe(createHash('sha256').update(refusal).digest('hex'));
     expect(JSON.parse(String(free.raw)).providerError).toMatchObject({ httpStatus: 429,
       metadata: { limit_source: 'upstream_provider_account' } });
     expect(h.waits).toEqual([5000]);

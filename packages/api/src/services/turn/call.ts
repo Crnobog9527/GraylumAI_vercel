@@ -275,8 +275,10 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       const wait = retryTransient ? rateLimitWait(attempt, openRouterRetryAfterMs(observation)) : undefined;
       logger.warn('ai', 'turn_call_provider_429', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
         ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
+      // The receipt is the refusal's own bytes (the proof's sourceHash, as an ok receipt's): a streamed request keeps no rawBody,
+      // so hashing that would give every refusal the same receipt and a retried write could not tell its own from another's.
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
-        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: rejection.sourceHash,
         raw: providerError ? JSON.stringify({ providerError }) : null });
       if (wait !== undefined) { await pause(wait); continue; }
       throw new TurnStop('TURN_PROVIDER_BUSY');
