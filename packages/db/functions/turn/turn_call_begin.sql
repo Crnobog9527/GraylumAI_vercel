@@ -240,7 +240,10 @@ BEGIN
       -- The balance is read only under the account lock taken above (two sessions of one account never size T on the same balance).
       IF NOT held THEN RAISE EXCEPTION 'TURN_HOLD_RETRY' USING ERRCODE='40001'; END IF;
       avail := greatest(public.credit_available(p_actor_id), 0);
-      need := CASE WHEN p_cuttable THEN ceil(unit * (p_in_est_usd + p_min_output * p_out_usd)) ELSE full_need END;
+      -- A reply that may end short needs its input estimate and a sentence or two of visible answer in the balance; the thinking
+      -- its reasoning may spend first is left to the overdraft (0556), which T below is sized on.
+      need := CASE WHEN p_cuttable THEN greatest(ceil(unit * (p_in_est_usd + least(p_min_output, 1024) * p_out_usd)),
+          ceil(unit * (p_in_est_usd + p_min_output * p_out_usd)) - (t.policy->>'overdraftCredits')::int) ELSE full_need END;
       short := rem + avail < need;
       IF NOT short THEN
         granted := CASE WHEN p_cuttable THEN least(p_output_limit::numeric,

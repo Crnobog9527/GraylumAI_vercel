@@ -11,13 +11,17 @@ import { CHAT_MAX_IMAGES, measureImages, type ImageInputPolicy, type ImageQuote 
  *     (PROMPT_FRAME_TOKENS), at the highest input price (a cache write may cost more than a plain prompt token), plus the
  *     per-request fee. With the output limit T the database grants, inBoundUsd + T x outUsd is exactly the bound the adapter
  *     recomputes (openRouterBound on these limits with promptTokensUpper), so the receipt check and budget_conflict hold as before.
- *   - inEstUsd: the estimate the database sizes T and the freeze on: the request's text bytes / BYTES_PER_TOKEN, plus the image
- *     ceilings, at the same price. A low estimate only lets T run a little past the balance, which the turn's overdraft (at most
- *     20 credits, Graylum's) and the settlement cap D = min(N, frozen + available) absorb; the balance never goes negative.
+ *   - inEstUsd: the estimate the database sizes T and the freeze on, compared with what the turn will be charged: the request's
+ *     text bytes / BYTES_PER_TOKEN, plus the image ceilings, at the prompt price, the price the charge puts on every prompt token
+ *     (nominalCost: cache writes and reads are charged as plain prompt tokens), not the cache-write price the bound uses (#2116
+ *     round 4: a quarter too high on Anthropic routes). A low estimate only lets T run a little past the balance, which the turn's
+ *     overdraft (at most 20 credits, Graylum's) and the settlement cap D = min(N, frozen + available) absorb; the balance never
+ *     goes negative.
  *   - outUsd: the output price per token (reasoning tokens are output tokens).
  *   - outputLimit: the use's limit, never more than the context window leaves after the prompt bound.
  *   - minOutput: the least output worth sending, "最少一两句输出" (Owner 12-08): MIN_VISIBLE_TOKENS of answer plus what the
- *     request's reasoning setting may spend first (minOutputTokens).
+ *     request's reasoning setting may spend first (minOutputTokens). A reply that may end short is let through when the balance
+ *     pays for the input estimate and MIN_VISIBLE_TOKENS; the thinking beyond it is left to the overdraft (0556).
  */
 
 /** Request bytes per prompt token used for the estimate. Staging receipts (read-only, 2026-12-08): body-measured requests (review,
@@ -87,7 +91,7 @@ export function actualCallBound(value: OpenRouterLimits, body: string, outputLim
   const prompt = write > listed ? write : listed, request = decimal(limits.requestUsd) * 1_000_000n;
   return {
     inBoundUsd: usd18(prompt * BigInt(promptTokensUpper) + request),
-    inEstUsd: usd18(prompt * BigInt(Math.min(estimateTokens, promptTokensUpper)) + request),
+    inEstUsd: usd18(listed * BigInt(Math.min(estimateTokens, promptTokensUpper)) + request),
     outUsd: usd18(decimal(limits.completionUsdPerMillion)),
     outputLimit: limit, minOutput: Math.min(minOutputTokens(parsed), limit), promptTokensUpper,
   };
@@ -113,14 +117,13 @@ export function withOutputLimit(body: string, granted: number): string {
 }
 
 /** The least the first call of a turn needs, in USD rounded up to 12 places (turn_open's minCredits, BILL-ACTUAL): the input estimate
- * of `bytes` (the part of the request known before the open, so never more than the real one) and a sentence or two of output. The
- * open refuses below it without spending anything; the call's own begin then decides on the full request. */
+ * of `bytes` (the part of the request known before the open, so never more than the real one) at the prompt price, as inEstUsd,
+ * and a sentence or two of output. The open refuses below it without spending anything; the call's own begin then decides on the
+ * full request. */
 export function leastCallUsd(value: OpenRouterLimits, bytes: number): string {
   const limits = openRouterLimits.parse(value);
-  const listed = decimal(limits.promptUsdPerMillion);
-  const write = limits.cacheWriteUsdPerMillion === undefined ? 0n : decimal(limits.cacheWriteUsdPerMillion);
   const tokens = BigInt(Math.ceil(Math.max(bytes, 0) * 10 / BYTES_PER_TOKEN_TENTHS));
-  const total = (write > listed ? write : listed) * tokens + decimal(limits.completionUsdPerMillion) * BigInt(MIN_VISIBLE_TOKENS);
+  const total = decimal(limits.promptUsdPerMillion) * tokens + decimal(limits.completionUsdPerMillion) * BigInt(MIN_VISIBLE_TOKENS);
   const usd12 = (total + 999_999n) / 1_000_000n + decimal(limits.requestUsd);
   const fraction = (usd12 % 1_000_000_000_000n).toString().padStart(12, '0').replace(/0+$/, '');
   return (usd12 / 1_000_000_000_000n).toString() + (fraction ? '.' + fraction : '');
