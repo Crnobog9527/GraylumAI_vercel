@@ -53,7 +53,7 @@ const db = new pg.Client({ connectionString });
 const ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
 const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'billing_credits_per_usd', 'billing_token_price_multiplier', 'runtime_rw_v2',
-  'v3_summary_model_id', 'v3_summary_max_tokens', ...Object.keys(researchSettings())];
+  'runtime_payg_providers', 'v3_summary_model_id', 'v3_summary_max_tokens', ...Object.keys(researchSettings())];
 let saved: Array<{ key: string; value: unknown }> = [];
 const rest = () => createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false } });
 beforeAll(async () => {
@@ -69,16 +69,8 @@ afterAll(async () => {
   await db.end();
 });
 
-// Synthetic evidence for validation only (the shape productionPolicy.test.ts uses); never a real admission profile.
-const profile = (model: string) => ({ model, endpointTag: ROUTE, protocol: 'openrouter-chat-v1', profileVersion: 'test-only',
-  evidenceVersion: 'test-only', admissionPath: 'empirical', templateTokens: 4096, marginTokens: 4096, maxBytes: 196608, maxMessages: 128,
-  maxTools: 9, maxSchemaBytes: 16384, purposes: ['skill', 'attached_organizer'], requestFormats: ['agent-turn-v5-stream'],
-  reasoningVariants: [{ reasoning: { effort: 'none' }, outputLimit: 8192, testedOutputLimit: 512, evidenceReference: 'test-only',
-    manifestHash: 'b'.repeat(64), outputStressSamples: 2, includesReasoning: true }], outputLimit: 8192,
-  evidence: { reference: 'test-only', manifestHash: 'a'.repeat(64), distinctSamples: 60, messageStressSamples: 12,
-    maxVerifiedMessages: 128, completeCells: 15, variantsPerCell: 4, maxPromptToBytes: 0.5, maxPromptToUpper: 0.4,
-    outputLimit: 8192, testedOutputLimit: 512, outputSemantics: 'max-tokens-includes-reasoning', includesReasoning: true,
-    cacheCovered: true, costBoundPassed: true } });
+// BILL-ACTUAL PR-4: no billing profile. The workspace's allowed providers (staging's three) admit each model's route.
+const PROVIDERS = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
 
 async function model(id: string, name: string) {
   const { pricing } = pricingConfig(name, ROUTE, '0.000003', '0.000015');
@@ -124,7 +116,8 @@ async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: stri
   const set = (key: string, value: unknown) => db.query(
     'insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value', [key, JSON.stringify(value)]);
   await set(CORE_PATH_SETTING, { enabled: true, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 }, decisionUpperUsd: '0.001' });
-  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test', profiles: [profile(MENTOR), profile(ORGANIZER)] });
+  await set(RUNTIME_PAYG_SETTING, { version: 1, enabled: true, policyVersion: 'core-path-test' });
+  await set('runtime_payg_providers', PROVIDERS);
   await set('billing_credits_per_usd', 100);
   await set('billing_token_price_multiplier', 6);
   await set('runtime_rw_v2', { catalogCache: true });
@@ -1480,13 +1473,11 @@ it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with th
   expect(first.events.at(-1)?.type, JSON.stringify(first.events)).toBe('result');
   expect(before.bodies.map(b => b.model)).toEqual([MENTOR]);
 
-  // The administrator puts the other model on the module; its billing profile does not cover positioning turns yet.
+  // The administrator puts the other model on the module; its route is not one the workspace may use (yet).
   const other = (await db.query("select value from system_settings where key='v3_summary_model_id'")).rows[0].value as string;
   await db.query('update modules set model_id=$1 where id=$2', [other, f.moduleId]);
-  const payg = (await db.query('select value from system_settings where key=$1', [RUNTIME_PAYG_SETTING])).rows[0].value;
-  const narrowed = { ...payg, profiles: payg.profiles.map((p: { model: string; purposes: string[] }) => p.model === ORGANIZER
-    ? { ...p, purposes: ['attached_organizer'] } : p) };
-  await db.query('update system_settings set value=$1 where key=$2', [JSON.stringify(narrowed), RUNTIME_PAYG_SETTING]);
+  await db.query('update system_settings set value=$1 where key=$2',
+    [JSON.stringify({ version: 1, allowedProviders: ['openai'] }), 'runtime_payg_providers']);
   clearCatalogCache();
   const turns = async () => Number((await db.query('select count(*) from turns where actor_id=$1', [f.actor])).rows[0].count);
   const opened = await turns();
@@ -1497,7 +1488,7 @@ it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with th
   expect(await turns()).toBe(opened);
 
   // Admitted: the next turn is the new model's, and it receives the earlier exchange in full.
-  await db.query('update system_settings set value=$1 where key=$2', [JSON.stringify(payg), RUNTIME_PAYG_SETTING]);
+  await db.query('update system_settings set value=$1 where key=$2', [JSON.stringify(PROVIDERS), 'runtime_payg_providers']);
   await db.query(`update system_settings set value=jsonb_set(value,'{thresholds}',value->'thresholds' || $1::jsonb)
     where key='billing_payg_start_thresholds'`, [JSON.stringify([{ model: ORGANIZER, purpose: 'skill', typicalUsd: '0.04' }])]);
   clearCatalogCache();

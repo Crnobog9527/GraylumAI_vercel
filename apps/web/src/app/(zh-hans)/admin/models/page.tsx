@@ -8,7 +8,8 @@ import { ModelMultiplierPanel } from '@/components/admin/ModelMultiplierPanel';
 import { ProviderPricesEditor } from '@/components/admin/ProviderPricesEditor';
 import { ModelEditPriceSection } from '@/components/admin/ModelEditPriceSection';
 import { showMultiplierPanel } from '@/components/admin/multiplierPanelLink';
-import { Bot, Plus, Pencil, Trash2, Sparkles, Brain, Zap, Check, X, Loader2, Globe, RefreshCw, AlertTriangle, HelpCircle } from 'lucide-react';
+import { Bot, Plus, Pencil, Trash2, Check, X, Loader2, Globe, RefreshCw, AlertTriangle, HelpCircle } from 'lucide-react';
+import { ModelAdmissionCell, providerColors, providerIcons, type ModelAdmission } from '@/components/admin/modelTableParts';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -63,23 +64,8 @@ interface AIModel {
   is_active: string;
   config?: Record<string, unknown>;
   created_at: string;
+  admission?: ModelAdmission | null;
 }
-
-const providerIcons = {
-  anthropic: Sparkles,
-  google: Brain,
-  openai: Zap,
-  custom: Bot,
-  builtin: Globe,
-};
-
-const providerColors: Record<string, string> = {
-  anthropic: 'bg-amber-500/20 text-amber-400',
-  openai: 'bg-emerald-500/20 text-emerald-400',
-  google: 'bg-blue-500/20 text-blue-400',
-  custom: 'bg-violet-500/20 text-violet-400',
-  builtin: 'bg-cyan-500/20 text-cyan-400',
-};
 
 type ProviderType = 'anthropic' | 'openai' | 'google' | 'custom' | 'builtin';
 
@@ -406,6 +392,7 @@ export default function AdminModelsPage() {
                   <TableHead>Token 计数</TableHead>
                   <TableHead>联网搜索</TableHead>
                   <TableHead>API 状态</TableHead>
+                  <TableHead>对话可用</TableHead>
                   <TableHead>启用状态</TableHead>
                   <TableHead className="w-[150px]">操作</TableHead>
                 </TableRow>
@@ -494,6 +481,7 @@ export default function AdminModelsPage() {
                           );
                         })()}
                       </TableCell>
+                      <ModelAdmissionCell id={model.id} active={model.is_active === 'true'} admission={model.admission} />
                       <TableCell>
                         <Badge
                           data-testid={`admin-model-active-toggle-${model.id}`}
@@ -551,7 +539,7 @@ export default function AdminModelsPage() {
                 })}
                 {modelList.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-12" style={{ color: 'var(--text-disabled)' }}>
+                    <TableCell colSpan={10} className="text-center py-12" style={{ color: 'var(--text-disabled)' }}>
                       暂无 AI 模型，点击上方按钮添加
                     </TableCell>
                   </TableRow>

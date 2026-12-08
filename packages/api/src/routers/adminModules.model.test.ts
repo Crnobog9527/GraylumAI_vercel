@@ -34,7 +34,8 @@ function caller(current: string | null) {
     supabaseAdmin: scoped, hasSupabaseAdminPrivileges: true };
   return { api: adminRouter.createCaller(context as unknown as Parameters<typeof adminRouter.createCaller>[0]), writes };
 }
-const refused = { ok: false, reason: 'no_profile' }, admitted = { ok: true };
+const QWEN_REASON = '这个模型在 OpenRouter 上只有 阿里云 线路，当前账号只能走 Google AI Studio、Anthropic、OpenAI 的线路。';
+const refused = { ok: false, reason: 'no_route', text: QWEN_REASON }, admitted = { ok: true };
 
 describe('choosing a module\'s model in the back office (POSITIONING-FIX 2026-12-07)', () => {
   it('refuses a model without conversation admission, says why, and writes nothing', async () => {
@@ -47,7 +48,7 @@ describe('choosing a module\'s model in the back office (POSITIONING-FIX 2026-12
       const f = caller(SONNET);
       const error = await call(f).catch((cause: unknown) => cause) as { code: string; message: string };
       expect(error.code).toBe('BAD_REQUEST');
-      expect(error.message).toContain('这个模型还没有通过对话准入，选了以后对话会失败');
+      expect(error.message).toBe(QWEN_REASON);
       expect(f.writes).not.toHaveBeenCalled();
     }
     expect(admission).toHaveBeenCalledTimes(3);
