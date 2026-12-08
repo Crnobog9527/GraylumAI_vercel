@@ -20,8 +20,20 @@ BEGIN
   IF jsonb_typeof(p_policy) <> 'object'
     OR jsonb_typeof(p_policy->'q') <> 'number' OR (p_policy->>'q')::numeric <= 0
     OR jsonb_typeof(p_policy->'uTurnUsd') <> 'number' OR (p_policy->>'uTurnUsd')::numeric < 0
-    OR jsonb_typeof(p_policy->'gCredits') <> 'number' OR (p_policy->>'gCredits')::numeric <> floor((p_policy->>'gCredits')::numeric)
-    OR (p_policy->>'gCredits')::numeric < 0
+    -- BILL-ACTUAL (Owner 12-08): a turn billed on its actual usage (policy.billing 'actual') has no G: it freezes nothing at the open
+    -- and each model call freezes what its own request needs (turn_call_begin). Every other turn keeps G (the old shape).
+    OR (p_policy->>'billing' IS NULL AND (jsonb_typeof(p_policy->'gCredits') IS DISTINCT FROM 'number'
+      OR (p_policy->>'gCredits')::numeric <> floor((p_policy->>'gCredits')::numeric) OR (p_policy->>'gCredits')::numeric < 0))
+    OR (p_policy ? 'billing' AND (p_policy->>'billing' IS DISTINCT FROM 'actual'
+      OR p_kind NOT IN ('chat','mentor','plan','review','voice','minutes')
+      OR p_policy ?| ARRAY['gCredits','holdCredits','holdUsd','fixedCredits']
+      -- The overdraft a call's output may use beyond the balance, borne by Graylum (Owner 12-08: at most 20 credits).
+      OR jsonb_typeof(p_policy->'overdraftCredits') IS DISTINCT FROM 'number'
+      OR (p_policy->>'overdraftCredits')::numeric <> floor((p_policy->>'overdraftCredits')::numeric)
+      OR (p_policy->>'overdraftCredits')::numeric NOT BETWEEN 0 AND 20))
+    -- continueOf: a reply cut where the balance ran out (failure_code turn_balance_cut) is continued by a new turn (checked below).
+    OR (p_policy ? 'continueOf' AND (p_policy->>'billing' IS DISTINCT FROM 'actual' OR p_kind NOT IN ('chat','mentor')
+      OR p_resume_of IS NOT NULL OR jsonb_typeof(p_policy->'continueOf') IS DISTINCT FROM 'number'))
     OR jsonb_typeof(p_policy->'minCredits') <> 'number' OR (p_policy->>'minCredits')::numeric < 0
     OR jsonb_typeof(p_policy->'historyItems') <> 'number' OR (p_policy->>'historyItems')::numeric NOT BETWEEN 0 AND 200
     OR jsonb_typeof(p_policy->'limits') <> 'object'
@@ -91,6 +103,15 @@ BEGIN
           WHERE x.actor_id = p_actor_id AND x.session_id = p_session_id AND x.closed_at > (p_policy->'mentor'->>'preparedAt')::timestamptz) THEN
         RAISE EXCEPTION 'TURN_PREPARE_STALE' USING ERRCODE='55P03';
       END IF;
+      -- BILL-ACTUAL: a continuation continues this conversation's reply that was cut where the balance ran out, with no time limit
+      -- (Owner 12-08), as long as no later reply was delivered after it. Under this session's lock.
+      IF p_policy ? 'continueOf' AND (NOT EXISTS (SELECT 1 FROM turns x WHERE x.actor_id = p_actor_id
+            AND x.id = (p_policy->>'continueOf')::bigint AND x.session_id = p_session_id AND x.kind = p_kind
+            AND x.state = 'closed' AND x.failure_code = 'turn_balance_cut')
+          OR EXISTS (SELECT 1 FROM turns x WHERE x.actor_id = p_actor_id AND x.session_id = p_session_id
+            AND x.id > (p_policy->>'continueOf')::bigint AND x.kind IN ('chat','mentor') AND x.delivered)) THEN
+        RAISE EXCEPTION 'TURN_CONTINUE_DENIED' USING ERRCODE='55000';
+      END IF;
     ELSE
       -- Resume (V2-8): the paused turn is checked, locked and priced by turn_resume_carry.
       carried := public.turn_resume_carry(p_actor_id, p_session_id, s.active_turn_id, p_resume_of, p_kind, p_policy);
@@ -105,8 +126,11 @@ BEGIN
     -- On a resume the paused turn's reservation is still counted here (it is released by its close below): refusing earlier,
     -- never later.
     -- The band's proof needs U_fast to bound what one transaction adds, so a holdUsd above it is a configuration fault.
+    -- A turn billed on its actual usage reserves only what its open needs (the positioning check's bound, uTurnUsd); each call
+    -- reserves its own true bound in turn_call_begin.
     IF (p_policy->'stopLoss'->>'p')::int < (p_policy->'stopLoss'->>'poolSize')::int
-      OR coalesce((p_policy->>'holdUsd')::numeric, 0) > (p_policy->'stopLoss'->>'uFastUsd')::numeric THEN
+      OR coalesce((p_policy->>'holdUsd')::numeric, 0) > (p_policy->'stopLoss'->>'uFastUsd')::numeric
+      OR (p_policy->>'billing' = 'actual' AND (p_policy->>'uTurnUsd')::numeric > (p_policy->'stopLoss'->>'uFastUsd')::numeric) THEN
       RAISE EXCEPTION 'TURN_STOP_LOSS_CONFIG' USING ERRCODE='22023';
     END IF;
     u_turn := coalesce((p_policy->>'holdUsd')::numeric, (p_policy->>'uTurnUsd')::numeric);
@@ -138,8 +162,12 @@ BEGIN
     END IF;
     -- The freeze covers the carried credits too (the continuation settles them).
     IF p_kind = 'report' THEN PERFORM public.turn_report_admit(p_actor_id, p_session_id, p_policy); END IF;
-    g := coalesce((p_policy->>'holdCredits')::int, (p_policy->>'gCredits')::int) + carried;
+    -- A turn billed on its actual usage freezes only the credits it carried from the paused turn it continues.
+    g := CASE WHEN p_policy->>'billing' = 'actual' THEN 0
+      ELSE coalesce((p_policy->>'holdCredits')::int, (p_policy->>'gCredits')::int) END + carried;
     available := greatest(public.credit_available(p_actor_id), 0);
+    -- BILL-ACTUAL: minCredits is what the first call needs at least (its input and a sentence or two of output, Owner 12-08), not a
+    -- fixed threshold; the first turn_call_begin checks it again on the exact request.
     -- The balance, not the freeze, is held against the start threshold L (as bill2_payg_claim): a balance that covers one
     -- normal turn starts it, and the freeze H may be below L when one call's bound G is (Owner 10-28, restating 10-01).
     -- On a resume the carried credits are owed already: the balance left after them must still cover one normal turn.

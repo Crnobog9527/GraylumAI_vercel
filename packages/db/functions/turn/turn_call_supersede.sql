@@ -24,10 +24,14 @@ BEGIN
     OR c.status NOT IN ('dispatched','identified') THEN
     RETURN jsonb_build_object('superseded', false, 'reason', 'not_open');
   END IF;
-  -- Only a turn that reserves more as it goes (policy.holdUsd: chat and mentor turns): turn_call_begin then tops up the
-  -- reserve and checks the daily stop-loss before the retry is sent. A turn that reserved only its planned calls at the open
-  -- (plan, report, ...) would send the retry's cost unreserved and unchecked, so its attempt ends unknown as before.
-  IF NOT (t.policy ? 'holdUsd') THEN RETURN jsonb_build_object('superseded', false, 'reason', 'no_hold'); END IF;
+  -- Only a turn that reserves more as it goes (policy.holdUsd: chat and mentor turns; BILL-ACTUAL: a turn billed on its actual
+  -- usage, whose every call reserves its own true bound): turn_call_begin then tops up the reserve and checks the daily stop-loss
+  -- before the retry is sent. A turn that reserved only its planned calls at the open (plan, report, ...) would send the retry's
+  -- cost unreserved and unchecked, so its attempt ends unknown as before.
+  -- (IS NOT DISTINCT FROM: an old-shape turn has no billing, and a NULL here would let its retry through.)
+  IF NOT (t.policy ? 'holdUsd' OR t.policy->>'billing' IS NOT DISTINCT FROM 'actual') THEN
+    RETURN jsonb_build_object('superseded', false, 'reason', 'no_hold');
+  END IF;
   SELECT count(*) INTO n FROM turn_calls WHERE turn_id = p_turn_id AND superseded_at IS NOT NULL;
   IF n >= 2 THEN RETURN jsonb_build_object('superseded', false, 'reason', 'limit'); END IF;
   -- The attempt is over: its cost is unknown until recovery looks it up (never presumed zero), and it is the platform's.

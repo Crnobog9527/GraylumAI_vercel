@@ -38,7 +38,10 @@ const opened = z.object({ turnId: z.number().int().positive(), state: z.enum(['r
   kindContext: z.unknown().optional() });
 export type Opened = z.infer<typeof opened>;
 const begun = tombstones.extend({ state: z.enum(['running', 'paused']), status: z.string().optional(),
-  replay: z.boolean().optional(), paused: z.boolean().optional() });
+  replay: z.boolean().optional(), paused: z.boolean().optional(),
+  // BILL-ACTUAL (0554): a model call of a turn billed on its actual usage is told the output it may write (T) and whether the
+  // balance, not the use's limit, set it.
+  grantedOutput: z.number().int().positive().optional(), balanceLimited: z.boolean().optional() });
 export type Begun = z.infer<typeof begun>;
 const recorded = tombstones.extend({ status: z.string(), creditsLow: z.boolean() });
 export type Recorded = z.infer<typeof recorded>;
@@ -125,6 +128,8 @@ async function call<T>(client: Pick<SupabaseClient, 'rpc'>, name: string, args: 
   return schema.parse(data);
 }
 
+export type ActualBegin = { inBoundUsd: string; inEstUsd: string; outUsd: string; outputLimit: number; minOutput: number;
+  cuttable: boolean };
 export function turnDatabase(clients: TurnClients) {
   const w = clients.write;
   return {
@@ -132,11 +137,15 @@ export function turnDatabase(clients: TurnClients) {
     open: (a: { actorId: string; sessionId: string | null; requestId: string; kind: string; policy: Record<string, unknown>; resumeOf?: number }) =>
       call(w, 'turn_open', { p_actor_id: a.actorId, p_session_id: a.sessionId, p_request_id: a.requestId, p_kind: a.kind,
         p_policy: a.policy, p_resume_of: a.resumeOf ?? null }, opened),
+    /** actual: a model call of a turn billed on its actual usage (BILL-ACTUAL, 0554): the request's own measures (actualBound.ts),
+     *  sent to the 16-argument begin, which grants its output limit. Every other call keeps the 10-argument begin. */
     begin: async (a: { actorId: string; turnId: number; seq: number; callKind: CallKind; modelId: string | null; toolName: string | null;
-      paid: boolean | null; requestHash: string; upperUsd: string; multiplier: string }) => {
+      paid: boolean | null; requestHash: string; upperUsd: string; multiplier: string; actual?: ActualBegin }) => {
       const once = () => call(w, 'turn_call_begin', { p_actor_id: a.actorId, p_turn_id: a.turnId, p_seq: a.seq, p_call_kind: a.callKind,
         p_model_id: a.modelId, p_tool_name: a.toolName, p_paid: a.paid, p_request_hash: a.requestHash, p_upper_usd: a.upperUsd,
-        p_multiplier: a.multiplier }, begun);
+        p_multiplier: a.multiplier, ...(a.actual ? { p_in_bound_usd: a.actual.inBoundUsd, p_in_est_usd: a.actual.inEstUsd,
+          p_out_usd: a.actual.outUsd, p_output_limit: a.actual.outputLimit, p_min_output: a.actual.minOutput,
+          p_cuttable: a.actual.cuttable } : {}) }, begun);
       // A call raced this one after its look at the freeze: nothing was written; the next attempt takes the account first.
       for (let attempt = 1; ; attempt++) {
         try { return await once(); }

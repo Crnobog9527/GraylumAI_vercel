@@ -116,3 +116,34 @@ export function startThresholdCredits(setting: unknown, model: string, purpose: 
   return typeof credits === 'number' && Number.isSafeInteger(credits) && credits >= 1 && credits <= 999999999 ? credits
     : typeof credits === 'string' && /^[1-9][0-9]{0,8}$/.test(credits) ? Number(credits) : undefined;
 }
+
+/** Owner 2026-12-08: what a call's output may run past the balance, borne by Graylum and never owed by the user (at most 20). */
+export const OVERDRAFT_CREDITS = 20;
+
+/**
+ * BILL-ACTUAL (Owner 2026-12-08, docs/ENGINEERING.md 5, migration 0554): the policy of a turn billed on its actual usage. No G, no
+ * freeze at the open and no start threshold: each model call freezes what its own request needs (turn_call_begin), and the open only
+ * checks that the balance covers the least the first call needs (minCredits: its input estimate and a sentence or two of output,
+ * firstCallCredits). U_turn is what the open reserves against the stop-loss: only the positioning check's bound, when the turn may
+ * make one; each call reserves its own true bound when it begins. continueOf: the reply this turn continues (cut where the balance
+ * ran out; turn_open checks it).
+ */
+export function actualPolicy(input: Omit<PolicyInput, 'startThresholdCredits' | 'topUp' | 'otherModelCalls' | 'modelUpperUsd'>
+  & { modelUpperUsd: string; minCredits: number; continueOf?: number; otherCalls?: number }) {
+  const limits = turnLimits.parse(input.limits), stopLoss = stopLossSettings.parse(input.stopLoss);
+  const paid = input.paidToolUpperUsd ?? [];
+  if (paid.length !== (limits.toolRows ?? limits.paidTools)
+    || limits.model + (limits.replayedModels ?? 0) !== 1 + limits.paidTools + limits.freeTools + (input.otherCalls ?? 0)
+    || (limits.decisions > 0) !== (input.decisionUpperUsd !== undefined)) throw new Error('TURN_POLICY_INVALID');
+  const decisions = input.decisionUpperUsd === undefined ? 0n : units(input.decisionUpperUsd) * BigInt(limits.decisions);
+  return {
+    ...input.frozen,
+    billing: 'actual' as const, overdraftCredits: OVERDRAFT_CREDITS,
+    q: Number(input.q), multiplier: input.multiplier, modelUpperUsd: input.modelUpperUsd,
+    ...(input.decisionUpperUsd === undefined ? {} : { decisionUpperUsd: input.decisionUpperUsd }),
+    ...(input.pricing ? { pricing: input.pricing } : {}),
+    uTurnUsd: Number(format(decisions)), minCredits: validThreshold(input.minCredits),
+    ...(input.continueOf === undefined ? {} : { continueOf: input.continueOf }),
+    limits, stopLoss, historyItems: input.historyItems, inputBytes: input.inputBytes,
+  };
+}
