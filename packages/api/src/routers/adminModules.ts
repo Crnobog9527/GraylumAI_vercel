@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { isMissingFunction, moduleDeleteBlockMessage, moduleInUseMessage } from '../services/moduleDeleteBlock';
 import { createAdminOperationError, logAdminEndpointMetric } from './adminShared';
-import { MODULE_MODEL_NOT_ADMITTED, moduleModelAdmission } from '../services/turn/admission/moduleModelAdmission';
+import { moduleModelAdmission, moduleModelRefusal } from '../services/turn/admission/moduleModelAdmission';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /** POSITIONING-FIX 2026-12-07: a model newly put on a module must be admitted for its conversations (moduleModelAdmission.ts).
@@ -14,7 +14,7 @@ async function assertModuleModel(admin: SupabaseClient, modelId: string | null |
   let admission;
   try { admission = await moduleModelAdmission(admin, modelId); }
   catch (error) { throw createAdminOperationError('检查模型准入', error); }
-  if (!admission.ok) throw new TRPCError({ code: 'BAD_REQUEST', message: MODULE_MODEL_NOT_ADMITTED });
+  if (!admission.ok) throw new TRPCError({ code: 'BAD_REQUEST', message: moduleModelRefusal(admission) });
 }
 
 // What admin_delete_unused_modules answers: the modules it deleted, or the ones that were used and why (then none is deleted).

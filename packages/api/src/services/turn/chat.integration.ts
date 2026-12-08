@@ -124,7 +124,7 @@ const frame = (id: string, extra: Record<string, unknown>) =>
 const textFrame = (id: string, content: string) => frame(id, { choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] });
 const endFrames = (id: string) => frame(id, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
   // A cost inside the call's frozen bound (this fixture's bound is small): above it the model would be blocked (budget_conflict).
-  + frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.000003 } }) + 'data: [DONE]\n\n';
+  + frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000003 } }) + 'data: [DONE]\n\n';
 const sse = (id: string, parts: string[]) => new Response(parts.map(part => textFrame(id, part)).join('') + endFrames(id),
   { headers: { 'content-type': 'text/event-stream', 'x-generation-id': id } });
 
@@ -160,7 +160,7 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a free-chat turn opens, streams, calls once in 
   expect(first.events.map(e => e.type), JSON.stringify(first.events)).toEqual(['opened', 'text', 'text', 'result']);
   expect(JSON.parse(bodies[0]!).stream).toBe(true);
   const result = first.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
-  // n = 1 x 0.000003 = 0.000003 USD; N = ceil(100 x 0.000003 x 6) = 1 credit.
+  // n = 0.0000003 USD; N = ceil(100 x 0.0000003 x 6) = 1 credit.
   expect(result).toMatchObject({ body: 'Synthetic answer', settlement: 'done' });
   expect(result.chargedCredits).toBeGreaterThan(0);
   // Frozen at open for the recovery job (V2-8): the model and its nominal price table, so a late receipt is priced as a live one.
@@ -233,8 +233,8 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken after text was shown keeps th
     .toEqual([{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'Half an answer' }]);
   // The receipt recovery finds: charged what it says, once; settling again changes nothing.
   const admin = countingAdmin().admin, turnId = Number(t.id);
-  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.000003',
-    p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-broken', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+  expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: calls[0]!.seq, p_status: 'ok', p_nominal_usd: '0.0000003',
+    p_actual_usd: '0.0000003', p_usage: {}, p_provider_id: 'gen-broken', p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
   const settle = { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' };
   const both = await Promise.all([admin.rpc('turn_recover', settle), countingAdmin().admin.rpc('turn_recover', settle)]);
   expect(both.map(r => r.error)).toEqual([null, null]);
@@ -271,13 +271,13 @@ it('RUNTIME: CORE-PATH-V2 V2-4a: a response broken before any text was shown, ev
   // receipt is still counted in the platform's spend (the stop-loss).
   const admin = countingAdmin().admin, turnId = Number(t.id), spentBefore = await spent();
   for (const [i, call] of calls.entries()) {
-    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.000003',
-      p_actual_usd: '0.000003', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
+    expect((await admin.rpc('turn_call_record', { p_actor_id: f.actor, p_turn_id: turnId, p_seq: call.seq, p_status: 'ok', p_nominal_usd: '0.0000003',
+      p_actual_usd: '0.0000003', p_usage: {}, p_provider_id: 'gen-empty-' + (i + 1), p_payload_hash: 'c'.repeat(64), p_raw: null })).error).toBeNull();
   }
   expect((await admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' })).data)
     .toMatchObject({ closeKind: 'interrupted', chargedCredits: 0, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000);
-  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.000009, 12);
+  expect(Number(await spent()) - Number(spentBefore)).toBeCloseTo(0.0000009, 12);
 });
 
 // POSITIONING-FIX 2026-12-07 (Owner: 连接不稳定时应该自动续上，不用用户按重试; migration 0553). A connection that dropped before any text
@@ -908,7 +908,7 @@ it('RUNTIME: CORE-PATH-V2 close: a closing write that fails after the whole answ
     expect(await savedMessages(f.session)).toEqual([]);
     expect(t.absorbed_credits).toBeGreaterThan(0);
     expect((await db.query("select status,actual_usd::float8 a from turn_calls where turn_id=$1 and call_kind='model'", [t.id])).rows)
-      .toEqual([{ status: 'ok', a: 0.000003 }]);
+      .toEqual([{ status: 'ok', a: 0.0000003 }]);
     expect(logged).toHaveBeenCalledWith('ai', 'turn_answer_unsaved', { kind: 'chat', turnId: Number(t.id), code: 'TURN_DATABASE_UNAVAILABLE' });
     // Repeated: a later close finds the turn settled and changes nothing (no second refund, no new ledger row).
     const before = await ledgerRows(f.actor);

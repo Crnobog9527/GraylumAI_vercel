@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../lib/logger';
 import { deriveFrozenPrices, deriveListPrices } from '../../shared/modelPriceBound';
 import { validateNominalBound, type NominalPricing } from '../../shared/nominalPricing';
-import { openRouterBound, openRouterCallBound, type OpenRouterLimits } from './provider/openRouterPolicy';
+import { openRouterBound, openRouterCallBound, PROMPT_FRAME_TOKENS, type OpenRouterLimits } from './provider/openRouterPolicy';
 import { readMultiplierSnapshot } from '../billingUnit';
 import { openRouterAccount, readOpenRouterKeyOrUnset } from '../models/openRouterKey';
 import { readAdmissionModel } from './admission/admissionConfiguration';
@@ -17,7 +17,7 @@ import { admitReasoning } from './admission/reasoningAdmission';
 import type { ReasoningPolicy } from './admission/reasoningPolicy';
 import type { ModelCall } from './call';
 import type { PaygCallQuote } from './admission/paygPolicy';
-import { imageTokensUpper, type ImageInputPolicy } from './provider/imageInput';
+import { CHAT_MAX_IMAGES, imageTokensUpper, type ImageInputPolicy } from './provider/imageInput';
 
 /*
  * CORE-PATH-V2 2.8 (Fable 10-28): one quote path for staging and production, no test window, no environment branch. The route
@@ -92,6 +92,12 @@ export function routeLimits(row: Row, snapshot: Parameters<typeof pricingEndpoin
   return { limits, nominal: nominal as NominalPricing, imageFree };
 }
 
+/** POSITIONING-FIX (2026-12-08): the route's limits with the most prompt one request of a profile can carry (see chatQuote): its
+ * byte cap, the images it admits at their largest, and the frame (template + margin tokens), never above the context window. */
+export function profilePromptLimits(limits: OpenRouterLimits, maxBytes: number, imageTokens = 0): OpenRouterLimits {
+  return { ...limits, promptTokensUpper: Math.min(limits.contextTokens, maxBytes + imageTokens + PROMPT_FRAME_TOKENS) };
+}
+
 /** What a quoted call is for: the profile must cover exactly this use (free chat by default; the mentor's Skill call and its
  * organizer use the agent-turn format, V2-5; a report its own report phase, V2-7a). outputCap: a lower output limit of that
  * use (the organizer's summary limit). */
@@ -140,8 +146,8 @@ export async function chatQuote(admin: SupabaseClient, input: { configuration: C
     [{ modelId: input.modelId, phase: use.phase, outputLimit, requestFormat: use.requestFormat, reasoning }]);
   if (!profile || profile.endpointTag !== candidate.endpointTag) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   // An image needs the route's image allowance (set by the administrator only for a model that reads images) and a route that does not
-  // price the image itself. Its cost is then prompt tokens: the context-window bound below already covers them (a request cannot hold
-  // more prompt tokens than the context), a body bound adds the largest image the allowance lets through, and max_price.image = 0
+  // price the image itself. Its cost is then prompt tokens: the profile bound below counts up to CHAT_MAX_IMAGES of the largest the
+  // allowance lets through, a body bound adds one, and max_price.image = 0
   // (imageUsd) keeps OpenRouter from routing to a provider that would charge for it.
   if (input.image && (!profile.imageInput || !route.imageFree)) throw new QuoteError('TURN_IMAGE_UNSUPPORTED');
   const imageInput = input.image ? profile.imageInput : undefined;
@@ -153,7 +159,15 @@ export async function chatQuote(admin: SupabaseClient, input: { configuration: C
     try { upperUsd = openRouterCallBound(limits, Math.min(outputLimit, input.bound.outputTokens ?? outputLimit), promptTokensUpper,
       imageTokens).upperUsd; }
     catch { throw new QuoteError('TURN_INPUT_TOO_LARGE'); }
-  } else upperUsd = openRouterBound(limits, outputLimit).upperUsd;
+  } else {
+    // POSITIONING-FIX (2026-12-08): one call's bound is the price of the most prompt this profile lets through, not of the whole
+    // context window (a 1M-token window priced Opus at about $5.7 a call, above the stop-loss U_fast of $3, so every turn was
+    // refused at open). The body is capped at profile.maxBytes by every caller (assertRuntimeRequestCapacity) and the adapter refuses
+    // any request whose prompt could exceed the ceiling (requestPromptTokensUpper), so the bound stays a worst case: text bytes,
+    // every image the allowance admits at its largest, and the frame (template + margin). Never above the context window.
+    limits = profilePromptLimits(limits, profile.maxBytes, imageInput ? CHAT_MAX_IMAGES * imageTokens : 0);
+    upperUsd = openRouterBound(limits, outputLimit).upperUsd;
+  }
 
   const unit = (await unitRead).value;
   if (!unit) throw new QuoteError('TURN_BILLING_UNIT_UNAVAILABLE');

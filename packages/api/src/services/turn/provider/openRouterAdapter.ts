@@ -6,10 +6,10 @@ import {OPENROUTER_RESPONSE_BYTE_LIMIT,OPENROUTER_FRAME_BYTE_LIMIT} from './resp
 import {gzipSync} from 'node:zlib';
 import {openRouterStream,OPENROUTER_STREAM_BYTE_LIMIT,offeredStreamTools} from './openRouterStream';
 import {withRuntimeBudget,type RuntimeBudget} from '../settings/budget';
-import {openRouterBound,openRouterCallBound,OPENROUTER_RESPONSE_TIMEOUT_MS,OPENROUTER_LOOKUP_TIMEOUT_MS} from './openRouterPolicy';
+import {openRouterBound,openRouterCallBound,OPENROUTER_RESPONSE_TIMEOUT_MS,OPENROUTER_LOOKUP_TIMEOUT_MS,requestPromptTokensUpper} from './openRouterPolicy';
 import {decimal} from './decimal';
 import {paygCallQuote} from '../admission/paygPolicy';
-import {CHAT_MAX_IMAGES,IMAGE_MAX_DATA_URL_BYTES,IMAGE_MAX_EDGE,IMAGE_PURPOSES,measureImage,measureImages} from './imageInput';
+import {CHAT_MAX_IMAGES,IMAGE_MAX_DATA_URL_BYTES,IMAGE_MAX_EDGE,IMAGE_PURPOSES,measureImage,measureImages,type ImageQuote} from './imageInput';
 import {isDeepStrictEqual} from 'node:util';
 import {validateNominalBound} from '../../../shared/nominalPricing';
 import {createHash} from 'node:crypto';
@@ -171,9 +171,13 @@ export function openRouterAdapter(options:{credential:(identity:OpenRouterIdenti
    // PUBLISH-MONITOR B2: a turn-core chat call (no payg quote) may carry the images its quote admitted (at most CHAT_MAX_IMAGES, each
    // within that allowance), on the context-window bound (image tokens are prompt tokens) with max_price.image = 0 (imageUsd '0').
    const allowance=!payg&&identity.providerLimits.imageUsd==='0'?identity.imageInput:undefined;
-   let image:ReturnType<typeof measureImage>=null;
-   if(allowance){try{image=measureImages(parsed??{},allowance,CHAT_MAX_IMAGES)[0]??null;}catch{throw new Error('BILL2_PROVIDER_REQUEST_DENIED');}}
+   let image:ReturnType<typeof measureImage>=null,images:ImageQuote[]=[];
+   if(allowance){try{images=measureImages(parsed??{},allowance,CHAT_MAX_IMAGES);image=images[0]??null;}catch{throw new Error('BILL2_PROVIDER_REQUEST_DENIED');}}
    else image=measureImage(parsed??{},{maxDataUrlBytes:IMAGE_MAX_DATA_URL_BYTES,maxEdge:IMAGE_MAX_EDGE});
+   // POSITIONING-FIX: a quote priced on a prompt ceiling below the context window (chatQuote) holds only for a request within it.
+   const ceiling=identity.providerLimits.promptTokensUpper;
+   if(!payg&&ceiling!==undefined&&ceiling<identity.providerLimits.contextTokens
+     &&requestPromptTokensUpper(Buffer.byteLength(body),images)>ceiling)throw new Error('BILL2_PROVIDER_REQUEST_DENIED');
    if(!allowance&&(image||payg?.image)&&(!payg?.image||!isDeepStrictEqual(image,payg.image)
      ||!IMAGE_PURPOSES.has(String(identity.phase))))throw new Error('BILL2_PROVIDER_REQUEST_DENIED');
    const quote=payg?openRouterCallBound(identity.providerLimits,identity.outputLimit,payg.promptTokensUpper,payg.image?.tokensUpper??0)
