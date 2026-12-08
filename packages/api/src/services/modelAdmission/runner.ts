@@ -7,7 +7,7 @@ import { createRuntimeBudget, type RuntimeBudget } from '../turn/settings/budget
 import { readOpenRouterKeyOrUnset } from '../models/openRouterKey';
 import type { PricingDeps } from '../turn/admission/pricingAdmission';
 import { money, requestBody, type PlannedSample } from './plan';
-import { judgeSample } from './evaluate';
+import { cacheObserved, judgeSample } from './evaluate';
 import { sendSample } from './send';
 import { loadAdmissionRoute, type AdmissionRoute } from './route';
 import { readAdmissionConfig, readRuns, readSetting, updateRuns, type ActiveRun, type RunSummary, type RunsState } from './state';
@@ -85,6 +85,13 @@ export async function cancelAdmission(admin: SupabaseClient, runId: string) {
   return Boolean(stored);
 }
 
+/** The ratio probe's recorded result, which the cache probe repeats. */
+function cacheSource(run: ActiveRun, plan: readonly PlannedSample[]) {
+  const ratio = plan.find(sample => sample.kind === 'ratio');
+  const result = ratio ? run.results[ratio.id] : undefined;
+  return result?.state === 'passed' ? result : undefined;
+}
+
 function spend(run: ActiveRun, plan: readonly PlannedSample[]) {
   let known = 0n, unknownUpper = 0n, unknown = 0;
   for (const sample of plan) {
@@ -156,11 +163,15 @@ async function advance(admin: SupabaseClient, initial: ActiveRun, leaseId: strin
     const outcome = await sendSample({ sample, body, route, key, budget, transport: deps.transport });
     let result: ActiveRun['results'][string];
     if (outcome.kind === 'receipt') {
-      const verdict = seen.has(outcome.providerId) ? { ok: false as const, reason: 'receipt_conflict' }
-        : judgeSample(sample, outcome.receipt, route.providerName);
+      const { receipt } = outcome, cache = { cacheRead: receipt.cachedTokens, cacheWrite: receipt.cacheWriteTokens };
+      let verdict: { ok: true; rB: number; rT: number } | { ok: false; reason: string } = seen.has(outcome.providerId)
+        ? { ok: false, reason: 'receipt_conflict' } : judgeSample(sample, receipt, route.providerName);
+      // The cache probe repeats the ratio probe; one of the two must show the provider's prompt cache at work.
+      if (verdict.ok && sample.kind === 'cache' && !cacheObserved(cacheSource(run, plan), cache))
+        verdict = { ok: false, reason: 'cache_not_observed' };
       seen.add(outcome.providerId);
-      result = verdict.ok ? { state: 'passed', costUsd: outcome.receipt.costUsd, providerId: outcome.providerId, rB: verdict.rB,
-        rT: verdict.rT } : { state: 'failed', costUsd: outcome.receipt.costUsd, reason: verdict.reason, providerId: outcome.providerId };
+      result = verdict.ok ? { state: 'passed', costUsd: receipt.costUsd, providerId: outcome.providerId, rB: verdict.rB,
+        rT: verdict.rT, ...cache } : { state: 'failed', costUsd: receipt.costUsd, reason: verdict.reason, providerId: outcome.providerId };
     } else result = outcome.kind === 'not_sent' ? { state: 'failed', costUsd: '0', reason: 'not_sent' }
       : { state: 'failed', costUsd: outcome.costUsd, reason: outcome.reason };
     // The receipt is recorded even when the run was cancelled meanwhile; only this lease's holder writes results.

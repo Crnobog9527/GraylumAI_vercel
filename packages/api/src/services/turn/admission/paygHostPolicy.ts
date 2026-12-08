@@ -72,6 +72,17 @@ const fusionShapeEvidence = z.object({
   ...sharedEvidence,
   compareShape: compareShapeEvidence.optional(),
 }).strict();
+/** MODEL-ADMIT light probe (Owner 2026-12-08 "同意新模型准入改成每个模型 4–5 次轻量实测"): written only by the admin
+ * admission run (modelAdmission/), from a few real calls on the profile's own route: a long mixed-text call whose measured
+ * byte/token ratios, times 1.3, are the profile's ratios (still at most 0.7); the same call again, which must show a cache read or
+ * write; one call per reasoning setting that must stop at its output limit; and one tool-call request. Every call's cost must stay
+ * within its precomputed bound. Existing full-matrix and Fusion-shape evidence stays valid. */
+export const LIGHT_PROBE_SCOPE = 'light-probe';
+const lightProbeEvidence = z.object({
+  scope: z.literal(LIGHT_PROBE_SCOPE), reference, manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+  probes: z.number().int().min(4).max(16), ratioMargin: z.literal(1.3), toolFormatChecked: z.literal(true),
+  ...sharedEvidence,
+}).strict();
 /** Trusted admin configuration, never a browser admission field. Evidence references
  * must identify independently checked real samples; fixture results are not evidence. */
 // Small-cap probes establish truncation semantics; outputLimit is the separately authorized profile cap.
@@ -108,13 +119,13 @@ const profileFields = {
     distinctSamples: z.literal(60), messageStressSamples: z.literal(12), maxVerifiedMessages: z.literal(128),
     completeCells: z.literal(15), variantsPerCell: z.literal(4),
     ...sharedEvidence,
-  }).strict(), fusionShapeEvidence]),
+  }).strict(), fusionShapeEvidence, lightProbeEvidence]),
 };
 export type ProfileCore = z.infer<z.ZodObject<typeof profileFields>>;
 /** Shape evidence covers Fusion purposes only, and only the request formats it was taken on: the review JSON shape always,
  * the compare text shape when compareShape is present (with its tested output limit matching the variants'). */
 const fusionScope = (p: ProfileCore) => {
-  if (!('scope' in p.evidence)) return true;
+  if (!('scope' in p.evidence) || p.evidence.scope !== 'fusion-request-shape') return true;
   const compare = p.evidence.compareShape;
   const covered = new Set(['fusion-json-v1-stream', ...(compare ? ['fusion-text-v1-stream'] : [])]);
   return p.purposes.every(purpose => FUSION_PURPOSES.has(purpose)) && p.requestFormats.every(format => covered.has(format))
@@ -123,8 +134,10 @@ const fusionScope = (p: ProfileCore) => {
 const outputEvidence = (p: ProfileCore) => p.outputLimit <= p.evidence.outputLimit
   && p.reasoningVariants.every(v => v.outputLimit <= p.evidence.outputLimit
     && v.testedOutputLimit === p.evidence.testedOutputLimit);
+const isLightProbe = (p: ProfileCore) => 'scope' in p.evidence && p.evidence.scope === LIGHT_PROBE_SCOPE;
 const sameRouteEvidence = (p: ProfileCore) => p.reasoningVariants.every(v => {
-  if (!v.outputSemanticsEvidence) return v.outputStressSamples >= 2;
+  // A light probe stops once at the limit per reasoning setting; the full matrix took two.
+  if (!v.outputSemanticsEvidence) return v.outputStressSamples >= (isLightProbe(p) ? 1 : 2);
   if (v.outputSemanticsEvidence === 'same-model-direct') return !!p.evidenceSource && v.outputStressSamples === 0
     && p.reasoningVariants.some(source => !source.outputSemanticsEvidence && source.outputStressSamples >= 2
       && source.testedOutputLimit === v.testedOutputLimit && source.outputLimit >= v.outputLimit

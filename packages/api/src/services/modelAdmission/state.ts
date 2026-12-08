@@ -23,7 +23,9 @@ const limits = z.object({ providerSlug: z.string(), contextTokens: z.number().in
 const result = z.discriminatedUnion('state', [
   /** Written before the request leaves; a run that finds one on its next tick cannot know the outcome and stops. */
   z.object({ state: z.literal('sent'), at: z.string() }).strict(),
-  z.object({ state: z.literal('passed'), costUsd: usd, providerId: z.string(), rB: z.number(), rT: z.number() }).strict(),
+  z.object({ state: z.literal('passed'), costUsd: usd, providerId: z.string(), rB: z.number(), rT: z.number(),
+    cacheRead: z.number().int().nonnegative().nullable().optional(), cacheWrite: z.number().int().nonnegative().nullable().optional(),
+  }).strict(),
   z.object({ state: z.literal('failed'), costUsd: usd.nullable(), reason: z.string(), providerId: z.string().optional() }).strict(),
 ]);
 export type SampleResult = z.infer<typeof result>;

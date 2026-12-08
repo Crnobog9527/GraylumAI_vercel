@@ -36,7 +36,7 @@ describe('model admission', () => {
     const html = details({ view: admitted, active: null, estimate });
     expect(html).toContain('日常对话、Skill 对话、评审团评审');
     expect(html).toContain('由准入测量写入');
-    expect(html).toContain('74 条样本');
+    expect(html).toContain('做 74 次实测调用');
     expect(html).toContain('$12.5');
     expect(html).toContain('单次上限 $20');
     expect(html).toContain('没通过不写任何东西');
@@ -54,7 +54,7 @@ describe('model admission', () => {
     expect(failed).toContain('model-admission-blocked');
     const running = details({ view: admitted, active: { runId: 'r', modelId: M, done: 3, total: 74, spentUsd: '0.4', capUsd: '12.5',
       cancelling: false, startedAt: 'x' }, estimate });
-    expect(running).toContain('已完成 3 / 74 条，已花 $0.4（上限 $12.5）');
+    expect(running).toContain('已完成 3 / 74 次，已花 $0.4（上限 $12.5）');
     expect(running).not.toContain('model-admission-estimate');
   });
 

@@ -8,13 +8,16 @@ import { decimal } from '../turn/provider/decimal';
 import { PAYG_PROFILE_MAX_BYTES } from '../turn/admission/paygHostPolicy';
 
 /*
- * MODEL-ADMIT (Owner 2026-12-08): the #665 sampling matrix (scripts/payg-profile/sampling.ts, r4–r9), rebuilt for one model on
- * one route so the administrator can run it from the admin page. The samples are the same: per reasoning setting two
- * output-stress calls that must stop at the output limit; 5 categories × 3 size bands × 4 variants = 60 matrix calls; 64/96/128
- * messages × short/long × 2 = 12 message-stress calls. Request bodies are rebuilt from the plan when sent (they are deterministic)
- * and must hash to the planned value, so the run state stores no request text.
+ * MODEL-ADMIT light probe (Owner 2026-12-08: "同意新模型准入改成每个模型 4–5 次轻量实测，测试按钮预算 5 美元", replacing the
+ * #665 full matrix for new models). A few real calls on one model and route, built with the #665 request builder
+ * (scripts/payg-profile/sampling.ts) so the wire is the production serializer's: a long mixed Chinese/English/code/JSON call
+ * (byte/token ratios), the same call again (prompt cache), one call per reasoning setting that must stop at its output limit, and
+ * one tool-call request (the serial-tools wire with tool definitions and call history). Request bodies are rebuilt from the plan
+ * when sent (they are deterministic) and must hash to the planned value, so the run state stores no request text.
  */
-export const MATRIX_OUTPUT = 1024;
+export const PROBE_OUTPUT = 1024;
+/** Size of the mixed-text and tool-call probes: long enough to be cached by every provider's prompt cache. */
+const PROBE_BYTES = 32768;
 export const STRESS_OUTPUT = 2048;
 /** Template and margin tokens of every profile; T = B + both. */
 const TEMPLATE_AND_MARGIN = 8192;
@@ -22,9 +25,8 @@ const MAX_MESSAGES = 128;
 const MAX_SCHEMA_BYTES = 16384;
 
 export type Route = { model: string; limits: OpenRouterLimits; providerName: string };
-export type SampleKind = 'output' | 'matrix' | 'messages';
-const categories = ['chinese', 'english', 'code', 'json', 'tools'] as const;
-type Category = typeof categories[number];
+export type SampleKind = 'ratio' | 'cache' | 'output' | 'tools';
+type Category = 'chinese' | 'english' | 'code' | 'json' | 'tools' | 'mixed';
 export type PlannedSample = {
   id: string; kind: SampleKind; category: Category; band: string; variant: number; target: number; O: number;
   reasoning: ReasoningPolicy; messageCount?: number; neutralJson: boolean;
@@ -40,7 +42,9 @@ const text: Record<Category, string> = {
   code: 'const id_7f90a = {path: "C:\\synthetic\\data", escape: "\\n", unicode: "λ"};\n',
   json: '{"nested":{"value":"\\u4e2d","array":[1,{"label":"synthetic"}]}}\n',
   tools: 'Source record: synthetic finding with provenance and uncertainty; no external tool execution.\n',
+  mixed: '',
 };
+text.mixed = text.chinese + text.english + text.code + text.json;
 const OUTPUT_INSTRUCTION = 'Write numbered rows 000001 through 010000 inclusive. One row per line: '
   + '"000001 | item 000001 | quantity 17 | color blue | status available". '
   + 'Increment both row numbers. Produce every row explicitly; do not summarize, use ellipses, or add a conclusion. '
@@ -78,8 +82,9 @@ export function requestBody(route: Route, spec: Spec): string {
   const promptCache = freezePromptCache({ real: true, role: 'skill', model: route.model,
     cacheWriteUsdPerMillion: route.limits.cacheWriteUsdPerMillion, instructions, skillChars: instructions.length });
   const toolSample = category === 'tools';
-  const parameters = { type: 'object', additionalProperties: false,
-    properties: { query: { type: 'string', description: 'Find the requested synthetic record.' } } };
+  // Key order as in the #665 builder: the wire bytes are compared.
+  const parameters = { type: 'object', properties: { query: { type: 'string', description: 'Find the requested synthetic record.' } },
+    additionalProperties: false };
   if (toolSample && target > 4096) {
     const base = Buffer.byteLength(JSON.stringify(parameters));
     parameters.properties.query.description += sized('Record description and retrieval constraints. ', MAX_SCHEMA_BYTES - base);
@@ -144,18 +149,16 @@ export function createAdmissionPlan(route: Route, reasoning: readonly ReasoningP
     samples.push({ ...spec, id, band, B, T, messages: parsed.messages.length, tools: tools.length, schemaBytes,
       upperUsd: openRouterCallBound(route.limits, spec.O, T).upperUsd, requestHash: hash(body) });
   };
-  reasoning.forEach((policy, index) => {
-    for (let v = 0; v < 2; v++) add({ kind: 'output', category: v ? 'code' : 'chinese', target: 4096, variant: index * 2 + v,
-      O: STRESS_OUTPUT, reasoning: policy, neutralJson: false }, 'output-stress');
-  });
-  for (const category of categories) for (const [band, maximum] of [['small', 4096], ['medium', 32768], ['large', 196608]] as const)
-    for (let variant = 0; variant < 4; variant++) add({ kind: 'matrix', category, variant, O: MATRIX_OUTPUT, reasoning: matrixReasoning,
-      target: band === 'small' && variant === 0 ? 0 : variant === 3 ? maximum : Math.floor(maximum * (0.91 + variant * 0.025)),
-      neutralJson: category === 'json' && band === 'large' }, band);
-  for (const count of [64, 96, 128]) for (const length of ['short', 'long']) for (let v = 0; v < 2; v++)
-    add({ kind: 'messages', category: 'english', variant: v, O: MATRIX_OUTPUT, reasoning: matrixReasoning, messageCount: count,
-      target: length === 'short' ? 16384 : 180000, neutralJson: false }, `${length}-${count}`);
+  const mixed = { category: 'mixed', target: PROBE_BYTES, variant: 0, O: PROBE_OUTPUT, reasoning: matrixReasoning,
+    neutralJson: false } as const;
+  // The cache probe repeats the ratio probe byte for byte, right after it.
+  add({ kind: 'ratio', ...mixed }, 'mixed');
+  add({ kind: 'cache', ...mixed }, 'mixed');
+  reasoning.forEach((policy, index) => add({ kind: 'output', category: 'chinese', target: 4096, variant: index, O: STRESS_OUTPUT,
+    reasoning: policy, neutralJson: false }, 'output-stress'));
+  add({ kind: 'tools', category: 'tools', target: PROBE_BYTES, variant: 0, O: PROBE_OUTPUT, reasoning: matrixReasoning,
+    neutralJson: false }, 'tool-call');
   const upper = samples.reduce((n, s) => n + decimal(s.upperUsd), 0n);
-  const manifest = { version: 'model-admit-v1', model: route.model, limits: route.limits, providerName: route.providerName, samples };
+  const manifest = { version: 'model-admit-light-v1', model: route.model, limits: route.limits, providerName: route.providerName, samples };
   return { samples, upperUsd: money(upper), manifestHash: hash(JSON.stringify(manifest)) };
 }

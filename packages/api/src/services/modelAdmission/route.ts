@@ -57,7 +57,7 @@ export async function loadAdmissionRoute(admin: SupabaseClient, modelId: string,
     }
     if (!reasoning.some(item => key(item) === key(policy))) reasoning.push(policy);
   }
-  // The matrix measures prompt tokens; it runs without thinking unless the model cannot turn it off.
+  // The ratio, cache and tool probes measure prompt tokens; they run without thinking unless the model cannot turn it off.
   const matrixReasoning: ReasoningPolicy = config.catalog?.reasoning?.mandatory ? reasoning[0]! : { parameter: 'none' };
   const base = { model: row.model_id, limits: priced.limits, providerName: endpoint.providerName };
   let plan: AdmissionPlan;

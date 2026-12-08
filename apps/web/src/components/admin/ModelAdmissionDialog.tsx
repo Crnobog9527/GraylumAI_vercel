@@ -55,13 +55,14 @@ export function AdmissionDetails({ view, active, estimate }: {
           {view.last.unknownCostSamples ? `（另有 ${view.last.unknownCostSamples} 条费用不明）` : ''}。{view.last.reason ?? ''}</p>
       ) : null}
       {mine ? (
-        <p data-testid="model-admission-progress">正在测量：已完成 {mine.done} / {mine.total} 条，已花 ${mine.spentUsd}（上限 ${mine.capUsd}）
+        <p data-testid="model-admission-progress">正在测量：已完成 {mine.done} / {mine.total} 次，已花 ${mine.spentUsd}（上限 ${mine.capUsd}）
           {mine.cancelling ? '，正在取消' : ''}。</p>
       ) : null}
       {!mine && estimate && (estimate.ok ? (
         <div className="space-y-1" data-testid="model-admission-estimate">
-          <p>将测量 <code>{estimate.model}</code> 在线路 <code>{estimate.endpointTag}</code> 上的 {estimate.samples} 条样本。</p>
-          <p>最高可能花费 <strong>${estimate.upperUsd}</strong>（按每条样本的最高价相加，实际通常低得多）。
+          <p>将在线路 <code>{estimate.endpointTag}</code> 上对 <code>{estimate.model}</code> 做 {estimate.samples} 次实测调用
+            （长文本比例、缓存、输出上限、工具调用）。</p>
+          <p>最高可能花费 <strong>${estimate.upperUsd}</strong>（按每次调用的最高价相加，实际通常低得多）。
             {estimate.maxRunUsd ? `单次上限 $${estimate.maxRunUsd}，到上限即停止。` : ''}</p>
           <p>通过后写入计费档案，模型立刻可选；没通过不写任何东西。测量在后台进行，可以关掉这个窗口。</p>
           {estimate.blocked ? <p className="text-amber-400" data-testid="model-admission-blocked">{estimate.blocked}</p> : null}

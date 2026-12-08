@@ -66,8 +66,10 @@ function payg() {
       outputSemantics: 'max-tokens-includes-reasoning', includesReasoning: true, cacheCovered: true, costBoundPassed: true } }] };
 }
 
-type Reply = { prompt?: (bytes: number) => number; provider?: string; finish?: string; completion?: number; throws?: boolean };
+type Reply = { prompt?: (bytes: number) => number; provider?: string; finish?: string; completion?: number; throws?: boolean;
+  cached?: number };
 let calls = 0;
+const seenBodies = new Set<string>();
 function transport(reply: (n: number, body: Record<string, unknown>, bytes: number) => Reply = () => ({})) {
   return vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
     const text = String(init?.body), body = JSON.parse(text), n = calls++;
@@ -76,16 +78,19 @@ function transport(reply: (n: number, body: Record<string, unknown>, bytes: numb
     const stress = String(JSON.stringify(body.messages)).includes('000001 through 010000');
     const completion = r.completion ?? (stress ? body.max_tokens : 12);
     const prompt = (r.prompt ?? (b => Math.floor(b * 0.3)))(Buffer.byteLength(text));
+    // A repeated request is served from the prompt cache unless the reply says otherwise.
+    const cached = r.cached ?? (seenBodies.has(text) ? Math.floor(prompt * 0.8) : 0);
+    seenBodies.add(text);
     return new Response(JSON.stringify({ id: `gen-${n}`, model: MODEL, provider: r.provider ?? PROVIDER, object: 'chat.completion',
       choices: [{ index: 0, finish_reason: r.finish ?? (stress ? 'length' : 'stop'), message: { role: 'assistant', content: 'ok' } }],
-      usage: { prompt_tokens: prompt, completion_tokens: completion, cost: 0.0001, prompt_tokens_details: { cached_tokens: 0 } } }),
+      usage: { prompt_tokens: prompt, completion_tokens: completion, cost: 0.0001, prompt_tokens_details: { cached_tokens: cached } } }),
     { headers: { 'content-type': 'application/json' } });
   });
 }
 const longBudget = () => createRuntimeBudget(() => 0);
 const config = (maxRunUsd = '50') => ({ enabled: true, maxRunUsd });
 
-beforeEach(() => { routeState.current = admissionRoute(); routeState.refusal = undefined; calls = 0; });
+beforeEach(() => { routeState.current = admissionRoute(); routeState.refusal = undefined; calls = 0; seenBodies.clear(); });
 
 it('estimates the highest possible cost and refuses to start when off, over the cap or not confirmed exactly', async () => {
   const plan = (routeState.current as AdmissionRoute).plan;
@@ -113,7 +118,7 @@ it('a model whose evidence another profile borrows is not re-measured', async ()
   expect(await estimateAdmission(db, MODEL_ID)).toEqual({ ok: false, reason: 'borrowed_source' });
 });
 
-it('runs every sample, writes one evidenced profile next to the others, and the model is then admitted', async () => {
+it('runs the light probe, writes one evidenced profile next to the others, and the model is then admitted', async () => {
   const { db, store } = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config() });
   const plan = (routeState.current as AdmissionRoute).plan;
   const started = await startAdmission(db, { modelId: MODEL_ID, confirmUsd: plan.upperUsd, actorId: 'admin' });
@@ -135,10 +140,15 @@ it('runs every sample, writes one evidenced profile next to the others, and the 
   const settings = paygProductionSettings.parse(store.get('runtime_payg'));
   expect(settings.profiles.map(p => p.model)).toEqual([existing.model, MODEL]);
   const profile = settings.profiles[1]!;
-  expect(profile).toMatchObject({ endpointTag: TAG, outputLimit: 32768, evidence: { distinctSamples: 60, messageStressSamples: 12,
-    maxVerifiedMessages: 128, completeCells: 15, manifestHash: plan.manifestHash } });
+  // Four calls: mixed text, the same again (cache), one output-limit call for the one reasoning setting, a tool call.
+  expect(plan.samples).toHaveLength(4);
+  expect(profile).toMatchObject({ endpointTag: TAG, outputLimit: 32768, evidence: { scope: 'light-probe', probes: 4,
+    ratioMargin: 1.3, toolFormatChecked: true, cacheCovered: true, manifestHash: plan.manifestHash } });
+  expect(profile.reasoningVariants).toMatchObject([{ reasoning: { effort: 'low' }, outputStressSamples: 1 }]);
   expect(profile.evidence.reference.startsWith('model-admit-')).toBe(true);
-  expect(profile.evidence.maxPromptToBytes).toBeLessThanOrEqual(0.3);
+  // The measured ratio (about 0.3 here) with the 1.3 margin.
+  expect(profile.evidence.maxPromptToBytes).toBeGreaterThan(0.3);
+  expect(profile.evidence.maxPromptToBytes).toBeLessThanOrEqual(0.3 * 1.3 + 1e-6);
   const admitted = matchedProfile(settings.profiles, { modelId: MODEL_ID, model: MODEL, protocol: 'openrouter-chat-v1',
     providerLimits: { ...base.limits, contextTokens: 262144 } } as never,
   [{ modelId: MODEL_ID, phase: 'skill', outputLimit: 32768, requestFormat: 'agent-turn-v5-stream', reasoning: { effort: 'low' } }]);
@@ -151,19 +161,20 @@ it('runs every sample, writes one evidenced profile next to the others, and the 
 });
 
 it.each([
-  ['prompt_ratio', { prompt: (b: number) => Math.ceil(b * 0.71) }],
-  ['wrong_route', { provider: 'Novita' }],
-  ['output_limit_not_reached', { finish: 'stop' }],
-  ['ambiguous_send', { throws: true }],
-] as const)('a sample that fails (%s) stops the run at once and writes no profile', async (reason, reply) => {
+  ['prompt_ratio', 0, { prompt: (b: number) => Math.ceil(b * 0.55) }],
+  ['cache_not_observed', 1, { cached: 0 }],
+  ['wrong_route', 1, { provider: 'Novita' }],
+  ['output_limit_not_reached', 2, { finish: 'stop' }],
+  ['ambiguous_send', 3, { throws: true }],
+] as const)('a probe that fails (%s) stops the run at once and writes no profile', async (reason, at, reply) => {
   const { db, store } = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config() });
   const plan = (routeState.current as AdmissionRoute).plan;
   await startAdmission(db, { modelId: MODEL_ID, confirmUsd: plan.upperUsd, actorId: 'admin' });
-  const send = transport(n => n === 1 ? reply : {});
+  const send = transport(n => n === at ? reply : {});
   expect(await tickAdmission(db, { transport: send, budget: longBudget() })).toBe('failed');
-  expect(send.mock.calls.filter(call => String(call[0]).endsWith('chat/completions'))).toHaveLength(2);
+  expect(send.mock.calls.filter(call => String(call[0]).endsWith('chat/completions'))).toHaveLength(at + 1);
   const state = runsState.parse(store.get(ADMISSION_RUNS_KEY));
-  expect(state.last[MODEL_ID]).toMatchObject({ status: 'failed', reason, passed: 1 });
+  expect(state.last[MODEL_ID]).toMatchObject({ status: 'failed', reason, passed: at });
   expect(state.last[MODEL_ID]!.unknownCostSamples).toBe(reason === 'ambiguous_send' ? 1 : 0);
   expect(store.get('runtime_payg')).toEqual(payg());
 });
@@ -174,7 +185,7 @@ it('continues across invocations when time runs short, and never resends a sampl
   await startAdmission(db, { modelId: MODEL_ID, confirmUsd: plan.upperUsd, actorId: 'admin' });
   let clock = 0;
   const budget = createRuntimeBudget(() => clock);
-  const send = transport(() => { clock += 40_000; return {}; });
+  const send = transport(() => { clock += 100_000; return {}; });
   expect(await tickAdmission(db, { transport: send, budget })).toBe('continued');
   const sent = send.mock.calls.length;
   expect(sent).toBeGreaterThan(0);
