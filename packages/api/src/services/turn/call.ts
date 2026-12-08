@@ -265,6 +265,22 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       await notifyOwner('provider_402', { provider: 'openrouter' }, { budgetMs: OWNER_ALERT_TURN_BUDGET_MS });
       throw new TurnStop('TURN_PROVIDER_402');
     }
+    if (rejection && observation.httpStatus === 429 && !output) {
+      // Owner 2026-12-08 ("现在就修"): a complete 429 refusal (OpenRouter's exact error envelope under its generation id, nothing
+      // generated; openRouterRejection.ts) was never billed. It settles as free at once, like a 402, so the turn's freeze is no
+      // longer held for the day-long lookup; staging turn 7087 waited 24 hours on three such refusals. A rate limit that broke off,
+      // or whose body is anything else, stays unknown below. It is waited out and sent again as before; when the wait does not fit,
+      // the turn ends as the provider being busy (nothing was charged, everything is refunded).
+      const providerError = providerErrorSummary(observation);
+      const wait = retryTransient ? rateLimitWait(attempt, openRouterRetryAfterMs(observation)) : undefined;
+      logger.warn('ai', 'turn_call_provider_429', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
+        ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
+      await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        raw: providerError ? JSON.stringify({ providerError }) : null });
+      if (wait !== undefined) { await pause(wait); continue; }
+      throw new TurnStop('TURN_PROVIDER_BUSY');
+    }
     const evidence = openRouterEvidence(observation, callIdentity, 'response');
     const usage = (evidence.usage ?? null) as Record<string, unknown> | null;
     const completion = usage?.sdkResponse;
