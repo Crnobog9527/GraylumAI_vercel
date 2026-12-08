@@ -93,6 +93,17 @@ export function actualCallBound(value: OpenRouterLimits, body: string, outputLim
   };
 }
 
+/**
+ * The output limit of one request: its own max_completion_tokens or max_tokens (a voice rewrite asks for 4096) when that is below
+ * the quote's (the model's whole limit, say 32000), else the quote's. The call is measured, frozen and sent at no more than this.
+ */
+export function requestOutputLimit(body: string, quoted: number): number {
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(body) as Record<string, unknown>; } catch { return quoted; }
+  const own = parsed.max_completion_tokens ?? parsed.max_tokens;
+  return typeof own === 'number' && Number.isSafeInteger(own) && own > 0 ? Math.min(own, quoted) : quoted;
+}
+
 /** The request as sent: its output limit replaced by what the database granted (T); every other byte as built. */
 export function withOutputLimit(body: string, granted: number): string {
   const parsed = JSON.parse(body) as Record<string, unknown>;

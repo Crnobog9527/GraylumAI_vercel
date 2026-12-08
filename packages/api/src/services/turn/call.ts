@@ -12,7 +12,7 @@ import { tombstoned, TurnDatabaseError, type TurnDatabase } from './db';
 import { errorCode, logSwallowed } from '../../lib/swallow';
 import { logger } from '../../lib/logger';
 import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
-import { actualCallBound, ActualBoundError, withOutputLimit } from './provider/actualBound';
+import { actualCallBound, ActualBoundError, requestOutputLimit, withOutputLimit } from './provider/actualBound';
 import { openRouterBound } from './provider/openRouterPolicy';
 
 /*
@@ -143,7 +143,10 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
   const quoted = call.identity.providerLimits;
   let measured;
   if (deps.actual) {
-    try { measured = actualCallBound(quoted!, body, call.identity.outputLimit!, call.identity.imageInput); }
+    // At the lower of the request's own output limit and the quote's, measured on the body as it is sent at that limit: the granted
+    // T is never above it, so the body sent is never longer than the one measured (the adapter's byte bound holds).
+    const own = requestOutputLimit(body, call.identity.outputLimit!);
+    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput); }
     catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
   }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
