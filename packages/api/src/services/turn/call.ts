@@ -12,6 +12,8 @@ import { tombstoned, TurnDatabaseError, type TurnDatabase } from './db';
 import { errorCode, logSwallowed } from '../../lib/swallow';
 import { logger } from '../../lib/logger';
 import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
+import { actualCallBound, ActualBoundError, withOutputLimit } from './provider/actualBound';
+import { openRouterBound } from './provider/openRouterPolicy';
 
 /*
  * CORE-PATH-V2 2.5.2: one paid model call is three writes. turn_call_begin before anything is sent (no row, no request);
@@ -36,7 +38,7 @@ export class TurnStop extends Error {
     | 'TURN_CALL_DENIED' | 'TURN_PROVIDER_BUSY' | 'TURN_PROVIDER_LIMIT_UNAVAILABLE' | 'TURN_INPUT_TOO_LARGE'
     | 'TURN_NEW_CALLS_PAUSED' | 'TURN_RATE_LIMITED' | 'TURN_LIMIT_UNAVAILABLE' | 'TURN_USAGE_CONFIGURATION_REQUIRED' | 'TURN_WORK_SOURCE_ERASED'
     | 'RESEARCH_TOOLS_UNAVAILABLE' | 'RESEARCH_TOOLS_CONTEXT_CAPACITY' | 'RESEARCH_TOOLS_LINK_CONTEXT_CAPACITY'
-    | 'STOP_LOSS_REACHED') { super(code); }
+    | 'STOP_LOSS_REACHED' | 'TURN_BALANCE_CUT' | 'TURN_INSUFFICIENT_CREDITS') { super(code); }
 }
 /**
  * Why a call ended without a final receipt. An unknown call keeps no response body, so without this line nobody can tell a provider
@@ -45,9 +47,13 @@ export class TurnStop extends Error {
  */
 const logUnknown = (deps: CallDeps, call: ModelCall, seq: number, detail: Record<string, unknown>) =>
   logger.warn('ai', 'turn_call_unknown', { turnId: deps.turnId, seq, modelId: call.modelId, ...detail });
-/** The stop-loss refusing a call mid-turn (turn_call_begin): a stop, so the SDK's wrapping keeps the code; nothing was written. */
+/** The stop-loss refusing a call mid-turn (turn_call_begin): a stop, so the SDK's wrapping keeps the code; nothing was written.
+ * BILL-ACTUAL (0554): so are the first call of a turn billed on its actual usage that the balance cannot start
+ * (TURN_INSUFFICIENT_CREDITS) and one whose input alone passes the stop-loss share (TURN_CALL_TOO_LARGE). */
 export const stopLossStop = (error: unknown) =>
-  error instanceof TurnDatabaseError && error.code === 'STOP_LOSS_REACHED' ? new TurnStop('STOP_LOSS_REACHED') : error;
+  !(error instanceof TurnDatabaseError) ? error
+  : error.code === 'STOP_LOSS_REACHED' || error.code === 'TURN_INSUFFICIENT_CREDITS' ? new TurnStop(error.code)
+  : error.code === 'TURN_CALL_TOO_LARGE' ? new TurnStop('TURN_INPUT_TOO_LARGE') : error;
 
 type Adapter = { prepareDispatch(input: unknown, identity: CallIdentity, onChunk?: (chunk: string) => void,
   onIdentity?: (id: string) => void): Promise<() => Promise<TransportObservation>> };
@@ -66,7 +72,14 @@ export type CallDeps = {
   retryTransient?: boolean;
   /** Display only: the call is waiting to be sent again ('retrying'), or a retried call has now answered ('recovered'). */
   onRetry?: (state: 'retrying' | 'recovered') => void;
+  /** BILL-ACTUAL (0554): the turn is billed on its actual usage (policy.billing 'actual'): every model call is priced on its own
+   * request and sent with the output limit the database grants (sendActual below). */
+  actual?: boolean;
 };
+/** How a model call of a turn billed on its actual usage may end short (BILL-ACTUAL): cuttable, a chat or mentor reply that is
+ * shown as it streams and may stop where the balance ends (TURN_BALANCE_CUT); otherwise the call starts only when its whole
+ * output is paid for (a rewrite, the organizer). */
+export type CallOptions = { cuttable?: boolean };
 const MAX_ATTEMPTS = 3, RETRY_DELAY_MS = 500, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
 /** A rate limit's waits before the 2nd and 3rd attempt, and the most one call waits for rate limits in all (a longer Retry-After
  *  is not worth holding the user's turn for). */
@@ -122,9 +135,17 @@ export function ceil12(value: string): string {
 }
 
 /** One logical model call. Returns the SDK completion to hand to the runner; throws TurnStop when the turn must stop. */
-export async function modelCall(deps: CallDeps, call: ModelCall, body: string, onChunk?: (chunk: string) => void): Promise<string> {
+export async function modelCall(deps: CallDeps, call: ModelCall, body: string, onChunk?: (chunk: string) => void,
+  options: CallOptions = {}): Promise<string> {
+  // The begin is keyed by the request as built (its max_tokens at the use's limit), so a repeated begin of the same seq matches.
   const requestHash = sha256(body);
-  const input = { input: body, maxOutputTokens: call.identity.outputLimit, automaticRetry: false, hiddenTools: false };
+  // BILL-ACTUAL: the request's own measures; refused locally (nothing written, nothing sent) when it cannot be measured or fit.
+  const quoted = call.identity.providerLimits;
+  let measured;
+  if (deps.actual) {
+    try { measured = actualCallBound(quoted!, body, call.identity.outputLimit!, call.identity.imageInput); }
+    catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
+  }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   let waited = 0, retried = false;
   /** The wait before the next attempt, or undefined when the turn should not wait that long. */
@@ -144,13 +165,27 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
   for (let attempt = 1; ; attempt++) {
     const seq = deps.nextSeq();
     const begun = await deps.db.begin({ actorId: deps.actorId, turnId: deps.turnId, seq, callKind: 'model', modelId: call.modelId,
-      toolName: null, paid: null, requestHash, upperUsd: call.upperUsd, multiplier: call.multiplier })
+      toolName: null, paid: null, requestHash, upperUsd: call.upperUsd, multiplier: call.multiplier,
+      ...(measured ? { actual: { inBoundUsd: measured.inBoundUsd, inEstUsd: measured.inEstUsd, outUsd: measured.outUsd,
+        outputLimit: measured.outputLimit, minOutput: measured.minOutput, cuttable: options.cuttable === true } } : {}) })
       .catch((error: unknown) => { throw stopLossStop(error); });
     const notSent = () => deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'not_sent', nominalUsd: null,
       actualUsd: null, usage: {}, providerId: null, payloadHash: requestHash, raw: null });
     if (begun.paused) throw new TurnStop('TURN_PAUSED_FOR_CREDITS');
     // Deleted after the turn opened: begin already wrote the row; it is closed as certainly unsent, never left for recovery.
     if (tombstoned(begun)) { await notSent(); throw new TurnStop('TURN_TOMBSTONED'); }
+    // BILL-ACTUAL: sent with the output limit the database granted (T) and priced on this request's prompt ceiling, so the adapter's
+    // bound is exactly the one the database reserved (inBoundUsd + T x outUsd, actualBound.ts).
+    let sent = body, callIdentity = call.identity;
+    if (measured && quoted) {
+      const granted = begun.grantedOutput;
+      if (!granted) { await notSent(); throw new TurnStop('TURN_CALL_DENIED'); }
+      const providerLimits = { ...quoted, promptTokensUpper: measured.promptTokensUpper };
+      sent = withOutputLimit(body, granted);
+      callIdentity = { ...call.identity, providerLimits, outputLimit: granted, upperUsd: openRouterBound(providerLimits, granted).upperUsd };
+    }
+    const sentHash = measured ? sha256(sent) : requestHash;
+    const input = { input: sent, maxOutputTokens: callIdentity.outputLimit, automaticRetry: false, hiddenTools: false };
     let release: () => Promise<void>;
     try { release = await acquireSlot(deps.slots, `model:${call.modelId}`, { limit: call.concurrency, sleep: deps.sleep, now: deps.now }); }
     catch (error) {
@@ -178,7 +213,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     const retryable = attempt < MAX_ATTEMPTS, retryTransient = retryable && deps.retryTransient !== false;
     try {
       let send: () => Promise<TransportObservation>;
-      try { send = await deps.adapter.prepareDispatch(input, call.identity, observe, onIdentity); }
+      try { send = await deps.adapter.prepareDispatch(input, callIdentity, observe, onIdentity); }
       catch {
         // Refused locally before any byte left (shape whitelist, quote): certainly free, not worth a retry (the request is wrong).
         await notSent();
@@ -187,21 +222,21 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       try { observation = await send(); }
       catch (error) {
         // Proven unstarted (the time budget refused it before the transport): certainly free, retried once.
-        if (consumeOpenRouterNotStarted(error, requestHash, send)) {
+        if (consumeOpenRouterNotStarted(error, sentHash, send)) {
           await notSent();
           if (retryable) { await pause(RETRY_DELAY_MS); continue; }
           throw new TurnStop('TURN_CALL_UNKNOWN');
         }
         // Started and broke (disconnect, timeout): the outcome is unknown. Kept for recovery; sent again only when transient.
         await identity();
-        const again = retryTransient && transientFailure({ error, stream: streaming(body) }, output) && await supersede(deps, seq);
+        const again = retryTransient && transientFailure({ error, stream: streaming(sent) }, output) && await supersede(deps, seq);
         logUnknown(deps, call, seq, { stage: 'send', code: errorCode(error), providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
         if (again) { await pause(RETRY_DELAY_MS * attempt); continue; }
         throw new TurnStop('TURN_CALL_UNKNOWN');
       }
     } finally { await release(); }
     await identity();
-    const rejection = openRouterRejection(observation, call.identity, requestHash);
+    const rejection = openRouterRejection(observation, callIdentity, sentHash);
     if (rejection && observation.httpStatus === 402) {
       // 402: the platform account could not pay; never charged (Owner item 53). Its cause (OpenRouter credits, the key's limit,
       // the in-flight budget, a BYOK provider) is kept, redacted, in the log and as the call's raw body, so it can be read later.
@@ -225,7 +260,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       await notifyOwner('provider_402', { provider: 'openrouter' }, { budgetMs: OWNER_ALERT_TURN_BUDGET_MS });
       throw new TurnStop('TURN_PROVIDER_402');
     }
-    const evidence = openRouterEvidence(observation, call.identity, 'response');
+    const evidence = openRouterEvidence(observation, callIdentity, 'response');
     const usage = (evidence.usage ?? null) as Record<string, unknown> | null;
     const completion = usage?.sdkResponse;
     // The receipt keeps token counts as exact decimal strings.
@@ -261,6 +296,11 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       actualUsd: evidence.cost, usage: receiptUsage, providerId: evidence.providerId ?? null,
       payloadHash: evidence.sourceHash, raw: evidence.rawBody || null });
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
+    // BILL-ACTUAL (Owner 12-08: "只有一半的钱，那这个结果也只显示一半"): the provider stopped at the output the balance paid for. The
+    // call is recorded and charged as any answered call; the turn ends here and the reply keeps what was shown (TURN_BALANCE_CUT).
+    if (begun.balanceLimited && finishReason(completion) === 'length') throw new TurnStop('TURN_BALANCE_CUT');
     return answered(completion);
   }
 }
+const finishReason = (completion: unknown) =>
+  (completion as { choices?: Array<{ finish_reason?: unknown }> } | undefined)?.choices?.[0]?.finish_reason;

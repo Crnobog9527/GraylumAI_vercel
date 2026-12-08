@@ -148,3 +148,16 @@ describe('the positioning mentor keeps the user\'s own words longest (Owner\'s n
     expect(trimKeepingUserWords(chat(3), 0)).toEqual([]);
   });
 });
+
+describe('a reply cut where the balance ran out and its continuation (BILL-ACTUAL, Owner 2026-12-08)', () => {
+  it('are sent as one assistant message, joined as written, and always to the same bytes', () => {
+    const saved = [message(1, 'user', '写一篇长文'), message(2, 'assistant', '第一段……写到一半'), message(3, 'assistant', '接着写完。'),
+      message(4, 'user', '谢谢')];
+    const projected = projectHistory(saved);
+    expect(projected.map(item => item.role)).toEqual(['user', 'assistant', 'user']);
+    expect(projected[1]).toEqual({ type: 'message', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: '第一段……写到一半接着写完。' }] });
+    expect(JSON.stringify(projectHistory(saved))).toBe(JSON.stringify(projected));
+    expect(saved).toHaveLength(4);
+  });
+});

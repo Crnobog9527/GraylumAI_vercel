@@ -13,7 +13,16 @@ type Item = { type: 'message'; role: 'user'; content: string }
   | { type: 'message'; role: 'assistant'; status: 'completed'; content: Array<{ type: 'output_text'; text: string }> };
 
 export function projectHistory(history: readonly HistoryItem[]): Item[] {
-  return history.map(m => m.role === 'user'
+  // BILL-ACTUAL (Owner 12-08): a reply cut where the balance ran out and its continuation are two assistant messages in a row (the
+  // continuation's instruction is never saved). They are one reply: joined as written, since some providers refuse two assistant
+  // messages in a row. The same messages always join to the same bytes.
+  const joined: HistoryItem[] = [];
+  for (const m of history) {
+    const last = joined[joined.length - 1];
+    if (last && last.role === 'assistant' && m.role === 'assistant') joined[joined.length - 1] = { ...last, content: last.content + m.content };
+    else joined.push(m);
+  }
+  return joined.map(m => m.role === 'user'
     ? { type: 'message', role: 'user', content: m.content }
     : { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: m.content }] });
 }

@@ -24,7 +24,9 @@ const turnView = z.object({
     steps: z.array(z.object({ id: z.string().max(8), tool: z.enum(['load_skill', 'research', 'read_source', 'coach_review', 'image', 'other']),
       state: z.enum(['done', 'failed', 'skipped']), label: z.string().max(80).optional(), count: z.number().int().min(0).optional(),
       reason: z.enum(['no_brand', ...IMAGE_STEP_REASONS]).optional(), job: z.string().uuid().optional() }))
-      .nullable().optional().catch(null) })),
+      .nullable().optional().catch(null),
+    /** BILL-ACTUAL (0554): an assistant reply cut where the balance ran out, which the page offers to continue (continueOf). */
+    balanceCut: z.boolean().nullable().optional() })),
   // The paid tool calls behind these replies, for the work rows after a reload. Absent until migration 0441.
   calls: z.array(z.object({ turnId: z.number().int(), seq: z.number().int(), toolName: z.string().nullable(), status: z.string(),
     usage: z.unknown(), q: z.unknown(), multiplier: z.unknown(), arguments: z.string().nullable() })).default([]),

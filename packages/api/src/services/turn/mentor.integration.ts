@@ -28,7 +28,8 @@ import { tikhubRouteId } from '../research/vendors/tikhub';
 import { researchSettings } from './tools/__tests__/fixtures';
 import { preparedResearch } from './tools/benchmarkStore';
 import { RUNTIME_PAYG_SETTING } from './quote';
-import { MENTOR, ORGANIZER, organized, prose, tiktokVendors, toolCall } from './__tests__/mentorSynthetic';
+import { cutProse, MENTOR, ORGANIZER, organized, prose, tiktokVendors, toolCall } from './__tests__/mentorSynthetic';
+import { ASK_QUESTION_TOOL } from '../../shared/agentTurn';
 import { runTurnRecovery } from './recovery';
 import type { TurnEvent } from './sse';
 import { logger } from '../../lib/logger';
@@ -135,7 +136,7 @@ async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: stri
   await seedTestOpenRouterKey(db, 'LOCAL_SYNTHETIC_OPENROUTER_KEY');
   const steps = async () => (await db.query('select r.steps from artifact_rounds r join opc_drafts d on d.round_id=r.id where d.draft_id=$1',
     [draft.draftId])).rows[0].steps;
-  return { actor, session, moduleId, draftId: draft.draftId, steps, user, admin };
+  return { actor, session, moduleId, draftId: draft.draftId, steps, user, admin, mentorId };
 }
 
 /** A Supabase client that counts its Postgres round trips by REST path. */
@@ -171,7 +172,7 @@ type RpcAnswer = PromiseLike<{ data: unknown; error: unknown }>;
 type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnswer;
 async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string; transport: typeof fetch; moduleId?: string;
   organizeAfter?: boolean; newWork?: NewWork; answer?: { sourceSeq: number; optionIndex?: number }; research?: MentorDeps['research'];
-  researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose }) {
+  researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -188,7 +189,8 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
     resumeOf: input.resumeOf }, e => events.push(e)) : runMentorTurn(deps,
     { actorId: f.actor, sessionId: f.session, requestId: randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
       text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
-      ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}) },
+      ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
+      ...(input.continueOf ? { continueOf: input.continueOf } : {}) },
     e => events.push(e)));
   return { events, calls };
 }
@@ -635,20 +637,71 @@ it('RUNTIME: CORE-PATH-V2 V2-5: a business archived while the turn runs gets no 
     .toEqual([{ close_kind: 'completed', settlement: 'done' }]);
 });
 
-it('RUNTIME: CORE-PATH-V2 V2-5: the start threshold is one normal turn (mentor + organizer); a balance below it opens nothing', async () => {
+it('RUNTIME: BILL-ACTUAL: a mentor turn has no start threshold; a balance below its first call opens nothing and sends nothing', async () => {
+  // Owner 12-08: no fixed start threshold; the open asks only for what the first call needs at least (a sentence or two of the reply).
   const f = await setup();
   const t = transport(() => { throw new Error('nothing may be sent'); });
-  // L = ceil(2 x 100 x 6) + ceil(0.01 x 100 x 6) = 1206 > the 1000 credits of the account.
-  await db.query("update system_settings set value=jsonb_set(value,'{thresholds,0,typicalUsd}','\"2\"') where key='billing_payg_start_thresholds'");
-  clearCatalogCache();
+  await db.query('update profiles set credits=0 where id=$1', [f.actor]);
   const out = await turn(f, { text: 'Hello', transport: t.fn });
   expect(out.events).toEqual([{ type: 'error', code: 'TURN_INSUFFICIENT_CREDITS' }]);
   expect(t.bodies).toEqual([]);
-  expect(await credits(f.actor)).toBe(1000);
-  // Not configured for the organizer's purpose: refused, never a guessed threshold.
-  await db.query("update system_settings set value=jsonb_set(value,'{thresholds,1,purpose}','\"ordinary\"') where key='billing_payg_start_thresholds'");
+  expect((await db.query('select count(*)::int n from turns where actor_id=$1', [f.actor])).rows[0].n).toBe(0);
+  // The start-threshold setting is not read any more: without it a turn with credits still opens.
+  await db.query('update profiles set credits=1000 where id=$1', [f.actor]);
+  await db.query("delete from system_settings where key='billing_payg_start_thresholds'");
   clearCatalogCache();
-  expect((await turn(f, { text: 'Hello', transport: t.fn })).events).toEqual([{ type: 'error', code: 'TURN_START_THRESHOLD_UNCONFIGURED' }]);
+  const ok = transport(async (body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, patch('Sell coffee to students'))
+    : prose('gen-reply-' + n, 'Good. Who buys it?'));
+  const opened = await turn(f, { text: 'I want to sell coffee to students', transport: ok.fn });
+  expect(opened.events.at(-1), JSON.stringify(opened.events)).toMatchObject({ type: 'result' });
+  const policy = (await db.query('select policy from turns where actor_id=$1', [f.actor])).rows[0].policy;
+  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 20 });
+  expect(policy).not.toHaveProperty('gCredits');
+});
+
+/** BILL-ACTUAL: list prices at a real model's scale ($3 in, $15 out per million tokens; the fixtures' are far below), so that the
+ * 20 credits of overdraft buy fewer output tokens than the model's limit and the balance, not the limit, ends a reply. */
+async function realScalePrices(modelId: string) {
+  await db.query(`update ai_models set config = jsonb_set(jsonb_set(jsonb_set(config, '{pricing,endpoints,0,base,prompt}', '"3"'),
+    '{pricing,endpoints,0,base,completion}', '"15"'), '{pricing,endpoints,0,base,input_cache_write}', '"3.75"') where id = $1`, [modelId]);
+  clearCatalogCache();
+}
+
+it('RUNTIME: BILL-ACTUAL: a coach reply stops where the balance ends, keeps what was shown, and goes on in the same step after a top-up', async () => {
+  // 40 credits and the 20 of overdraft pay for fewer output tokens than the model's 8192 at $15 per million: the reply is cut
+  // there, its shown part saved (no organizer ran) and charged by its receipt.
+  const f = await setup();
+  await realScalePrices(f.mentorId);
+  await db.query('update profiles set credits=40 where id=$1', [f.actor]);
+  const t = transport(async (body, n) => n === 1 ? cutProse('gen-cut', 'Coffee for students: the first half')
+    : body.model === ORGANIZER ? organized('gen-org-' + n, patch('never')) : prose('gen-rest-' + n, ' and the rest.'));
+  const first = await turn(f, { text: 'I want to sell coffee to students', transport: t.fn });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  expect(first.events.at(-1), JSON.stringify(first.events)).toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  expect((await db.query("select granted_output from turn_calls where turn_id=$1 and call_kind='model'", [cutTurn])).rows[0].granted_output)
+    .toBeLessThan(8192);
+  expect((await db.query('select close_kind,failure_code,charged_credits from turns where id=$1', [cutTurn])).rows)
+    .toEqual([{ close_kind: 'completed', failure_code: 'turn_balance_cut', charged_credits: 1 }]);
+  expect(t.bodies.map(b => b.model)).toEqual([MENTOR]);
+  // A continuation is only itself: an organizer, an answer or a refresh with it is refused before anything opens.
+  expect((await turn(f, { text: '继续', continueOf: cutTurn, transport: t.fn })).events).toEqual([{ type: 'error', code: 'TURN_CONTINUE_DENIED' }]);
+  await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+  const rest = await turn(f, { text: '继续', continueOf: cutTurn, organizeAfter: false, transport: t.fn });
+  expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
+  // One model call: the coach under the fixed instruction (never the button's word), no organizer, no question card.
+  expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR]);
+  const sent = JSON.stringify(t.bodies[1]!.messages);
+  expect(sent).toContain('the first half');
+  expect(JSON.stringify(t.bodies[1]!.messages.at(-1))).toContain('Continue it exactly from where it stopped');
+  expect(JSON.stringify(t.bodies[1]!.messages.at(-1))).not.toContain('继续');
+  expect(JSON.stringify(t.bodies[1]!.tools ?? [])).not.toContain(ASK_QUESTION_TOOL);
+  // Only the coach's continuation is saved, in the same step; the cut part is not charged again.
+  const saved = (await db.query('select role,content from session_messages where session_id=$1 order by seq', [f.session])).rows;
+  expect(saved.map(r => r.role)).toEqual(['user', 'assistant', 'assistant']);
+  expect(saved[2].content).toContain('and the rest.');
+  expect(saved[2].content).toContain('step-0');
+  const view = (await db.query('select turn_session_view($1,$2,0) v', [f.actor, f.session])).rows[0].v;
+  expect(view.messages.map((m: { balanceCut: unknown }) => m.balanceCut)).toEqual([null, true, false]);
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-5: the one-switch pause refuses before anything opens; a call limit at the reply sends nothing and refunds', async () => {

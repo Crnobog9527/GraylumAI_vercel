@@ -8,7 +8,6 @@ import { effectiveReplyLocale } from '../../shared/replyLanguage';
 import { openRouterAdapter } from './provider/openRouterAdapter';
 import { withBrandIdentity } from '../modelIdentity/brandIdentity';
 import { readAdmissionConfiguration, type ConfigurationRows } from './admission/admissionConfiguration';
-import { RESEARCH_THRESHOLDS_KEY } from './research/researchAdmission';
 import { rowFor } from './settings/settingsRows';
 import { CORE_PATH_SETTING } from './settingKeys';
 import { readAdmissionSettings, type NewWorkGateResult, type RuntimeCallGate, type SettingsRead } from './admission/newWorkGate';
@@ -29,17 +28,18 @@ import { ceil12, modelCall, TurnStop } from './call';
 import { erasedCode, turnDatabase, TurnDatabaseError, voiceRevokedOnly, type CloseKind, type TurnClients, type WorkItemTurn } from './db';
 import { historyRoom, projectHistory, trimHistory, turnSession } from './history';
 import type { CounterStore } from './limiter';
-import { startThresholdCredits, stopLossSettings, turnPolicy } from './policy';
+import { actualPolicy, callCredits, stopLossSettings } from './policy';
+import { leastCallUsd } from './provider/actualBound';
 import { chatQuote, QuoteError } from './quote';
 import { retryStep, type StepEvent, type TurnEvent } from './sse';
 import { swallow } from '../../lib/swallow';
-import { logger } from '../../lib/logger';
 import { markStage, noteStageTurn } from './stageTiming';
 import { resumeLimits, TurnReplay, type ResumeRead } from './resume';
 import { prepareChatTools, type ChatSelection, type ChatToolDeps, type ChatToolsSetup } from './tools/chatTools';
 import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
-import { REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply'; import { reviseVoiceDraft, voiceRewriteCalls } from './voiceRevise';
+import { BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply';
+import { reviseVoiceDraft } from './voiceRevise';
 import { RESEARCH_INPUT_BYTES } from './tools/plan';
 import { fitToolTurn } from './tools/capacity';
 import { chatImages, imageMark, withImages } from './chatImage';
@@ -90,36 +90,13 @@ export type ChatInput = { actorId: string; sessionId: string; requestId: string;
   /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead };
   /** PUBLISH-MONITOR B2: JPEG data URLs sent with this message. Kept with the message as chat photos (Owner 2026-11-13); never
    *  logged or written anywhere else (chatImage.ts). */
-  images?: string[] };
+  images?: string[];
+  /** BILL-ACTUAL (Owner 12-08): the turn whose reply stopped where the balance ran out, continued by this one ("充值后继续"). */
+  continueOf?: number };
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-export const CLOSES: Record<string, { kind: CloseKind; refundAll: boolean }> = {
-  TURN_TOMBSTONED: { kind: 'erased', refundAll: false },
-  TURN_CALL_UNKNOWN: { kind: 'interrupted', refundAll: false },
-  TURN_PROVIDER_402: { kind: 'failed', refundAll: true },
-  TURN_CALL_DENIED: { kind: 'failed', refundAll: true },
-  TURN_PROVIDER_BUSY: { kind: 'failed', refundAll: true },
-  TURN_PROVIDER_LIMIT_UNAVAILABLE: { kind: 'failed', refundAll: true },
-  TURN_INPUT_TOO_LARGE: { kind: 'failed', refundAll: true },
-  TURN_NEW_CALLS_PAUSED: { kind: 'failed', refundAll: true },
-  TURN_RATE_LIMITED: { kind: 'failed', refundAll: true },
-  TURN_LIMIT_UNAVAILABLE: { kind: 'failed', refundAll: true },
-  TURN_USAGE_CONFIGURATION_REQUIRED: { kind: 'failed', refundAll: true },
-};
-/**
- * The whole answer of a turn was streamed and its closing write then failed, so the turn saved nothing. It is closed like any
- * other failure that saved nothing: failed, refunded in full (Owner 2026-11-11: a turn whose answer was not saved does not
- * charge the user, Graylum bears the cost; this replaces, for this case, the 2026-10-12 "not refunded on the spot").
- * It must stay rare: a request that could make its own closing write fail would be free every time (deep review 2026-11-11,
- * finding 2, closed by storableText.ts at both ends of a turn). So every one is an error in the log, by fixed codes only, and a
- * burst of them reaches the Owner through the error-spike alert.
- */
-export function noteUnsavedAnswer(kind: string, turnId: number, code: string): void {
-  logger.error('ai', 'turn_answer_unsaved', { kind, turnId, code });
-}
-/** A refusal of the new-work gate as a turn code: the administrator's pause, a minute or day limit, or limits unavailable. */
-export const GATE_CODES = { paused: 'TURN_NEW_CALLS_PAUSED', call_limited: 'TURN_RATE_LIMITED', limit_unavailable: 'TURN_LIMIT_UNAVAILABLE',
-  usage_configuration_required: 'TURN_USAGE_CONFIGURATION_REQUIRED' } as const;
+import { CLOSES, GATE_CODES, noteUnsavedAnswer } from './turnCloses';
+export { CLOSES, GATE_CODES, noteUnsavedAnswer };
 
 /** The purpose budgets and the quote of one call (see runChatTurn). A budget that cannot be read is `failed` (thrown there, as it
  * always was); a refusal of the quote is the code to send. It never rejects, so a request that stopped earlier leaves nothing behind. */
@@ -151,9 +128,17 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   // The images are checked before anything is read or frozen: JPEGs within LIB-2d's limits (the route's own allowance is checked again
   // after the quote). The model sees, and the conversation keeps, the text marked with imageMark(n); the images are in no row (they
   // are kept with the message as chat photos once the turn is open, below).
+  // BILL-ACTUAL: a continuation is only itself: the model goes on from the cut reply (the history's last message), under a fixed
+  // instruction that is never saved; no Skill, documents, images, work item, tools or positioning check (it was asked already).
+  const continuing = input.continueOf !== undefined;
+  if (continuing && (input.chosen || input.images || input.workItem || input.resume))
+    return emit({ type: 'error', code: CONTINUE_DENIED });
   const images = input.images === undefined ? null : chatImages(input.images);
   if (input.images !== undefined && !images) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
-  const text = images ? imageMark(images.length) + input.text : input.text;
+  const text = continuing ? CONTINUE_INSTRUCTION : images ? imageMark(images.length) + input.text : input.text;
+  /** What a delivered close saves: the user's message and the reply, or a continuation's reply alone. */
+  const saved = (reply: string) => continuing ? [{ role: 'assistant' as const, content: reply }]
+    : [{ role: 'user' as const, content: text }, { role: 'assistant' as const, content: reply }];
   // 1. The catalog (cached): switch and stop-loss, model, input budget, identity guard, the quote of one call.
   const configuration = readAdmissionConfiguration(admin);
   const config = readCoreConfig(await configuration);
@@ -208,7 +193,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     return emit({ type: 'error', code: 'TURN_INPUT_TOO_LARGE' });
   // V2-6: what this turn's tools may do, from the catalog cache, before anything opens (limits and bounds go into the freeze).
   let tools: ChatToolsSetup | null = null;
-  if (deps.tools) {
+  if (deps.tools && !continuing) {
     try {
       tools = await prepareChatTools({ admin, read: deps.clients.read, configuration, tools: deps.tools, actorId: input.actorId,
         sessionId: input.sessionId, ...(input.chosen ? { chosen: input.chosen } : {}),
@@ -259,21 +244,20 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   // 2. Open: one model call per tool return plus one (2.5.3), the paid tools' bounds, and the possible positioning check,
   // outside M and the freeze.
   const decisionUpperUsd = config.decisionUpperUsd;
-  // The start threshold L of this model for a free chat (purpose ordinary), from the admission configuration rows.
-  const thresholds = rowFor(await configuration, RESEARCH_THRESHOLDS_KEY);
-  const startCredits = startThresholdCredits(thresholds.error ? null : thresholds.data?.value, quote.model, 'ordinary', quote.q,
-    quote.multiplier);
-  if (startCredits === undefined) return emit({ type: 'error', code: 'TURN_START_THRESHOLD_UNCONFIGURED' });
+  // BILL-ACTUAL (Owner 12-08, 0554): no start threshold. The open asks only that the balance covers the least the first call needs
+  // (what is already known of its input and a sentence or two of output); each call's begin then decides on its whole request.
+  const minCredits = Math.max(1, callCredits(quote.q, leastCallUsd(quote.providerLimits, requiredBytes), quote.multiplier));
   // A resume keeps to what the paused turn has left and replays its receipts.
   const resume = input.resume?.read;
-  const limits = { model: 1 + toolLimits.paidTools + toolLimits.freeTools + (tools?.voiceRewrite ? 1 : 0), ...toolLimits, decisions: 1 };
+  const limits = { model: 1 + toolLimits.paidTools + toolLimits.freeTools + (tools?.voiceRewrite ? 1 : 0), ...toolLimits,
+    decisions: continuing ? 0 : 1 };
   const replay = resume ? new TurnReplay(resume.calls) : undefined;
   const frozenLimits = resume ? resumeLimits(limits, resume.limits, tools?.voiceRewrite ? 1 : 0, replay?.replayedModels) : limits;
-  const policy = turnPolicy({ topUp: true, q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd,
-    ...(frozenLimits.decisions ? { decisionUpperUsd } : {}),
-    startThresholdCredits: startCredits,
+  const policy = actualPolicy({ q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd,
+    ...(frozenLimits.decisions ? { decisionUpperUsd } : {}), minCredits,
+    ...(input.continueOf !== undefined ? { continueOf: input.continueOf } : {}),
     limits: frozenLimits, paidToolUpperUsd: (tools?.plan.paidToolUpperUsd ?? []).slice(0, frozenLimits.paidTools), stopLoss: config.stopLoss,
-    historyItems: HISTORY_ITEMS, inputBytes: inputLimit, pricing: quote.pricing, otherModelCalls: voiceRewriteCalls(Boolean(tools?.voiceRewrite), quote),
+    historyItems: HISTORY_ITEMS, inputBytes: inputLimit, pricing: quote.pricing, otherCalls: tools?.voiceRewrite ? 1 : 0,
     frozen: { modelId: quote.modelId, model: quote.model, ...(tools?.voiceVersionId ? { voiceVersionId: tools.voiceVersionId } : {}) } });
   // A Skill result of a work item names the revision that wrote it (opc_work_result_turn).
   const workSkill = work && 'skill' in chosen ? chosen.skill : undefined;
@@ -302,6 +286,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
 
   let seq = 0;
   const callDeps = { db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq, onRetry: retryStep(emit),
+    actual: true,
     // allowWorkspaceRead: the free-chat request shape, which may carry a history cache marker (PROMPT-CACHE-ALL).
     adapter: openRouterAdapter({ allowWorkspaceRead: true, credential: quote.credential, transport: deps.transport, budget }) };
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
@@ -313,14 +298,14 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   // The whole answer has been streamed; what can still fail is the closing write (noteUnsavedAnswer).
   let answered = false;
   // Saves what the user was shown of a reply that was cut off (shownReply.ts); null when nothing was shown.
-  let saveShown: (() => Promise<Awaited<ReturnType<typeof close>> | null>) | undefined;
+  let saveShown: ((failureCode?: string) => Promise<Awaited<ReturnType<typeof close>> | null>) | undefined;
   try {
     // What was read before the open still stands: a delete before it shows here, one after it finds this turn and waits.
     if (work && !(await db.workVerify({ actorId: input.actorId, turnId: opened.turnId }))) throw new TurnStop('TURN_WORK_SOURCE_ERASED');
     // 3. Positioning gate (2.7): only when the account has no confirmed positioning. A call row the user is never charged for
     // (charge_user=false); the platform's cost is its real one, or the upper bound when the response reported none.
     let fallback = false;
-    const gate = opened.positioning;
+    const gate = continuing ? null : opened.positioning;
     // A Skill the user chose for this message is never dropped silently: an account without a confirmed positioning is not offered a social-media
     // Skill (allowedSkills), so the chosen one could not be loaded and the reply would come without the method the user paid for. Refused here,
     // before the positioning decision and any model call (as compare.ts does), so nothing is spent.
@@ -384,11 +369,10 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     let reply = '', sentChars = 0, holding = fallback;
     // The steps the reply showed (one per tool call, the latest state of each), kept after the close so a reload shows them again.
     const stepLog = new Map<string, StepEvent>();
-    saveShown = async () => {
+    saveShown = async (failureCode = REPLY_CUT_FAILURE) => {
       // Only what went out: nothing held back as a possible refusal marker, nothing of a hidden block.
       const shown = shownSoFar(reply.slice(0, sentChars));
-      return shown ? close('completed', { delivered: true, failureCode: REPLY_CUT_FAILURE,
-        messages: [{ role: 'user', content: text }, { role: 'assistant', content: shown }],
+      return shown ? close('completed', { delivered: true, failureCode, messages: saved(shown),
         ...(stepLog.size ? { kindResult: { steps: savedSteps(stepLog.values()) } } : {}) }) : null;
     };
     const built = tools ? await tools.build({ db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq },
@@ -426,7 +410,8 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
         if (stored) return stored;
         // The pause and the call limits again before each paid call (the old path's call gate): nothing is written or sent.
         await callGate(1);
-        return modelCall(callDeps, quote, request, onChunk)
+        // The reply itself may stop where the balance ends (BILL-ACTUAL); it is shown as it streams.
+        return modelCall(callDeps, quote, request, onChunk, { cuttable: true })
           .catch(error => { if (error instanceof TurnStop) stopped = error; throw error; });
       },
     });
@@ -444,7 +429,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     // 6. Close (VOICE-2 PR-3 rewrote copied sentences just above): settle once, save both messages. A tombstone here saves nothing.
     answered = true;
     const closed = await close('completed', { delivered: true,
-      messages: [{ role: 'user', content: text }, { role: 'assistant', content: answer }],
+      messages: saved(answer),
       ...(captured?.items.length || stepLog.size ? { kindResult: { ...(captured?.items.length ? { coachScreenshots: captured.items } : {}),
         // The steps the reply showed: written in the close's own transaction, in a savepoint of their own (turn_close, 0507).
         ...(stepLog.size ? { steps: savedSteps(stepLog.values()) } : {}) } } : {}) });
@@ -477,6 +462,17 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
         const kept = await swallow('turn_reply_cut_save_failed', saveShown(), null, { category: 'ai' });
         if (kept) messageKept = kept.closeKind !== 'erased' || voiceRevokedOnly(kept);
         if (kept) return emit({ type: 'error', code: kept.closeKind === 'erased' ? erasedCode(kept) : REPLY_CUT, turnId: opened.turnId });
+      }
+      // BILL-ACTUAL: the reply stopped where the balance ran out. What was shown is saved and charged by its receipt; the page offers
+      // to go on after a top-up (continueOf). Nothing shown (the output went to thinking): nothing saved, nothing charged.
+      if (code === BALANCE_CUT) {
+        const kept = saveShown ? await swallow('turn_balance_cut_save_failed', saveShown(BALANCE_CUT_FAILURE), null, { category: 'ai' }) : null;
+        if (kept) {
+          messageKept = kept.closeKind !== 'erased' || voiceRevokedOnly(kept);
+          return emit({ type: 'error', code: kept.closeKind === 'erased' ? erasedCode(kept) : BALANCE_CUT, turnId: opened.turnId });
+        }
+        await swallow('turn_close_failed', close('failed', { refundAll: true, failureCode: 'turn_balance_empty' }), undefined, { category: 'ai' });
+        return emit({ type: 'error', code: 'TURN_INSUFFICIENT_CREDITS', turnId: opened.turnId });
       }
       // Any other failure delivered nothing (no answer shown as final, nothing saved): the user pays nothing; the receipts and
       // the platform's cost stay recorded (e.g. a response truncated before any text, RUNTIME_OUTPUT_TRUNCATED).

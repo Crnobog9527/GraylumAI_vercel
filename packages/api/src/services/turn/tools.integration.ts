@@ -115,7 +115,7 @@ function countingAdmin() {
 const frame = (id: string, extra: Record<string, unknown>) =>
   'data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: MODEL, ...extra }) + '\n\n';
 // A cost inside the call's frozen bound (this fixture's bound is small; above it the receipt is refused), as chat.integration.ts.
-const usage = (id: string) => frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000003 } })
+const usage = (id: string) => frame(id, { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000001 } })
   + 'data: [DONE]\n\n';
 const respond = (id: string, body: string) => new Response(body, { headers: { 'content-type': 'text/event-stream', 'x-generation-id': id } });
 /** The first response calls `tool` (web_search by default); the next one answers. The request bodies are kept for inspection. */
@@ -250,13 +250,18 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: the daily summary counts old charges and turn t
     : new Response(JSON.stringify({ error: { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } } }), { status: 402, headers: { 'content-type': 'application/json' } }));
   await turn(h, failing, suppliers(vi.fn(async () => searchResult()))).catch(() => undefined);
   expect((await rows(h.actor)).find(r => r.call_kind === 'tool')).toMatchObject({ status: 'ok' });
-  expect((await db.query(`select amount from billing_history where user_id=$1 and operation_type='settle'`, [h.actor])).rows).toEqual([{ amount: 0 }]);
+  // BILL-ACTUAL: one freeze per call, each settled at 0.
+  const refunded = (await db.query(`select amount from billing_history where user_id=$1 and operation_type='settle'`, [h.actor])).rows;
+  expect(refunded.length).toBeGreaterThan(0);
+  expect(refunded.every(r => Number(r.amount) === 0), JSON.stringify(refunded)).toBe(true);
   expect(await summary()).toEqual(before);
   // Account erasure scrubs the ledger row after the settlement: the day's numbers do not move.
   await db.query(`update profiles set status='deleted',is_deleted='true',deleted_at=now() where id=$1`, [f.actor]);
   await db.query(`insert into account_erasure_requests(profile_id,request_id,confirmed_at) values($1,$2,now())`, [f.actor, randomUUID()]);
   expect((await db.query(`select account_erasure_scrub_ledger($1,'billing_history') v`, [f.actor])).rows[0].v).toMatchObject({ manualReview: 0, remaining: 0 });
-  expect((await db.query(`select metadata ? 'turnId' kept from billing_history where user_id=$1 and operation_type='settle'`, [f.actor])).rows).toEqual([{ kept: false }]);
+  const scrubbed = (await db.query(`select metadata ? 'turnId' kept from billing_history where user_id=$1 and operation_type='settle'`, [f.actor])).rows;
+  expect(scrubbed.length).toBeGreaterThan(0);
+  expect(scrubbed.every(r => r.kept === false)).toBe(true);
   expect(await summary()).toEqual(before);
 });
 
@@ -425,23 +430,23 @@ it('RUNTIME: CORE-PATH-V2 V2-6: the call limits refuse a research call before an
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-6: a balance that opens the turn but not the continuation after a search pauses it there', async () => {
-  // L = max(1, ceil(0.001 x 100 x 6)) = 1 credit; the balance 3 opens the turn and freezes H = min(G, 3) = 3. The first model
-  // call and the search (its bound held) use it up, so the model call that would read the result pauses for credits.
-  const f = await setup(9, { credits: 3, typicalUsd: '0.001' }), bodies: string[] = [];
+  // BILL-ACTUAL: the balance 7 opens the turn; the first model call freezes 1 credit (this fixture's prices are tiny) and the
+  // search is bought whole (0.01 x 100 x 6 = 6). Nothing is left for the model call that would read the result: it pauses.
+  const f = await setup(9, { credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
   const parallel = vi.fn(async () => searchResult());
   const out = await turn(f, searchingModel(bodies), suppliers(parallel));
   expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_PAUSED_FOR_CREDITS' });
   expect(parallel).toHaveBeenCalledTimes(1);
   expect(bodies).toHaveLength(1);
   const t = (await db.query('select state,pause_reason,reserved_credits from turns where actor_id=$1', [f.actor])).rows[0];
-  expect(t).toEqual({ state: 'paused', pause_reason: 'waiting_credits', reserved_credits: 3 });
+  expect(t).toEqual({ state: 'paused', pause_reason: 'waiting_credits', reserved_credits: 7 });
   // The search is recorded with its cost; nothing was sent for the continuation.
   expect((await rows(f.actor)).map(r => [r.call_kind, r.status])).toEqual([['decision', 'ok'], ['model', 'ok'], ['tool', 'ok']]);
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(0);
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-10: a resume continues from the receipts: no model call or search again, the work charged once', async () => {
-  const f = await setup(9, { credits: 3, typicalUsd: '0.001' }), bodies: string[] = [];
+  const f = await setup(9, { credits: 7, typicalUsd: '0.001' }), bodies: string[] = [];
   const parallel = vi.fn(async () => searchResult());
   await turn(f, searchingModel(bodies), suppliers(parallel));
   const { id } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
