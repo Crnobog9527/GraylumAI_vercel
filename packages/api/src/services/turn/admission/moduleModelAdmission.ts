@@ -10,7 +10,7 @@ import { rowFor } from '../settings/settingsRows';
 import { readPricingStates, type PricingDeps } from './pricingAdmission';
 import { routeLimits, type Row } from '../quote';
 import { stopLossSettings } from '../policy';
-import { allowedProviders, chooseRoute, routeOutputLimit, routeRefusalText, routeTakesTools, runtimePaygSettings, smallestCallUsd,
+import { allowedProviders, chooseRoute, routeOutputCeiling, routeRefusalText, routeTakesTools, runtimePaygSettings, smallestCallUsd,
   type RouteChoice } from './routeAdmission';
 
 /*
@@ -25,7 +25,7 @@ export const MODULE_MODEL_NOT_ADMITTED = '这个模型还没有通过对话准�
 export const MODULE_MODEL_OVER_STOP_LOSS = '这个模型最小一次调用的费用也超过了每次调用允许的上限，选了以后对话会失败。请换一个更便宜的模型。';
 
 export type ModuleModelRefusal = 'model_inactive' | 'payg_disabled' | 'reasoning' | 'price_unavailable' | 'no_tools'
-  | 'over_stop_loss' | Extract<RouteChoice, { ok: false }>['reason'];
+  | 'no_room' | 'over_stop_loss' | Extract<RouteChoice, { ok: false }>['reason'];
 export type ModuleModelAdmission = { ok: true } | { ok: false; reason: ModuleModelRefusal; text: string };
 
 const TEXT: Partial<Record<ModuleModelRefusal, string>> = {
@@ -33,6 +33,7 @@ const TEXT: Partial<Record<ModuleModelRefusal, string>> = {
   reasoning: '这个模型的思考设置缺失或不合法，请先在模型的思考设置里配好。',
   price_unavailable: '读不到这个模型在这条线路上的价格，请先刷新一次价格再试。',
   no_tools: '这个模型的线路不支持工具调用，定位导师的每次调用都要带工具，选了以后对话会失败。',
+  no_room: '这个模型这条线路的上下文太短，放不下一次请求再加上回答，选了以后对话会失败。',
   over_stop_loss: MODULE_MODEL_OVER_STOP_LOSS,
 };
 const refuse = (reason: ModuleModelRefusal, text = TEXT[reason] ?? MODULE_MODEL_NOT_ADMITTED): ModuleModelAdmission =>
@@ -69,8 +70,8 @@ export async function admitModel(admin: SupabaseClient, rows: ConfigurationRows,
   let limits;
   try { limits = routeLimits(state.row as Row, state.snapshot, choice.tag).limits; }
   catch { return refuse('price_unavailable'); }
-  const outputLimit = admittedOutputLimit(routeOutputLimit(row.config, choice.tag) ?? Infinity, row.max_tokens);
-  if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) return refuse('price_unavailable');
+  const outputLimit = admittedOutputLimit(routeOutputCeiling(row.config, choice.tag, limits.contextTokens), row.max_tokens);
+  if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) return refuse('no_room');
   let reasoning: ReasoningPolicy;
   try { reasoning = admitReasoning(row, 'interactive', choice.tag, outputLimit); }
   catch {

@@ -58,6 +58,18 @@ function admin(setting: unknown, coreValue: unknown = core, providers: unknown =
 // runtime_payg as on staging: an earlier release's profiles stay in the value and are never read.
 const settings = { version: 1, enabled: true, policyVersion: 'v', profiles: [{ model: 'anthropic/claude-sonnet-5.5', purposes: ['fusion_review'] }] };
 
+// A route whose output ceiling is its whole context (Codex P2 on #2122): admitted with the request frame left for the prompt; a
+// context too short for any request is refused with its own reason (the quote refuses it the same way).
+const narrow = (id: string, context: number) => {
+  const base = models.S!, config = base.config as { pricing: { endpoints: unknown[] }; reasoning: { catalog: { endpoints: object[] } } };
+  return { ...base, id, config: { ...config,
+    pricing: { ...config.pricing, endpoints: [normalizeEndpointPricing('anthropic', context, { prompt: '0.000003', completion: '0.000015' })] },
+    reasoning: { ...config.reasoning, catalog: { ...config.reasoning.catalog,
+      endpoints: [{ ...config.reasoning.catalog.endpoints[0], contextLength: context, maxCompletionTokens: context }] } } } };
+};
+models.N16 = narrow('N16', 16384);
+models.N8 = narrow('N8', 8192);
+
 describe('the model an administrator puts on a module', () => {
   it('is admitted without a billing profile: Sonnet, and Opus 5.5 that had only the jury\'s profile (2026-12-07)', async () => {
     await expect(moduleModelAdmission(admin(settings), 'S', now)).resolves.toEqual({ ok: true });
@@ -86,6 +98,10 @@ describe('the model an administrator puts on a module', () => {
     await expect(moduleModelAdmission(admin(settings, tight), 'O', now))
       .resolves.toEqual({ ok: false, reason: 'over_stop_loss', text: MODULE_MODEL_OVER_STOP_LOSS });
     await expect(moduleModelAdmission(admin(settings, tight), 'S', now)).resolves.toEqual({ ok: true });
+  });
+  it('admits a route whose output ceiling is its whole context, and refuses one too short to hold a request', async () => {
+    await expect(moduleModelAdmission(admin(settings), 'N16', now)).resolves.toEqual({ ok: true });
+    await expect(moduleModelAdmission(admin(settings), 'N8', now)).resolves.toMatchObject({ ok: false, reason: 'no_room' });
   });
   it('is refused when the model has no usable price snapshot (every turn would be refused TURN_PRICE_UNAVAILABLE)', async () => {
     const unpriced = { ...models.O, id: 'U', config: { ...(models.O!.config as object), pricing: undefined } };

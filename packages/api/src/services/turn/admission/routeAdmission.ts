@@ -94,10 +94,23 @@ export function modelImageInput(config: unknown): ImageInputPolicy | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** The output limit of a route: the model row, the route's own ceiling in the catalog, the use's cap. */
+/** The route's own output ceiling in the catalog (undefined when the catalog states none). */
 export function routeOutputLimit(config: unknown, tag: string): number | undefined {
   const endpoint = readReasoningConfig(config).catalog?.endpoints.find(item => item.tag === tag);
   return endpoint?.maxCompletionTokens ?? undefined;
+}
+
+/** Prompt every request carries by the quote's own count (the template and the margin), so never room for output. */
+export const REQUEST_FRAME_TOKENS = REQUEST_RULES.templateTokens + REQUEST_RULES.marginTokens;
+
+/**
+ * The most output a call on this route may ask for: the catalog's ceiling, and never more than the route's context leaves after
+ * the request frame. A route whose output ceiling equals its context (for example 16,384 and 16,384) otherwise quoted its whole
+ * window as output and could never open a turn (BILL2_PROVIDER_CAPACITY; Codex P2 on #2122). Admission, chatQuote and fusionQuote
+ * all read it here, so a model the page shows as usable can open its smallest call. Below 1 when the context cannot hold a request.
+ */
+export function routeOutputCeiling(config: unknown, tag: string, contextTokens: number): number {
+  return Math.min(routeOutputLimit(config, tag) ?? Infinity, contextTokens - REQUEST_FRAME_TOKENS);
 }
 
 /** Whether the route accepts tool definitions (a mentor turn offers its Skill and research tools on every call). */

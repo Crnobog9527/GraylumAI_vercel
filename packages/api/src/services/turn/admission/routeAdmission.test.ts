@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { allowedProviders, chooseRoute, modelImageInput, routeOutputLimit, routeRefusalText, routeTakesTools, runtimePaygSettings,
+import { allowedProviders, chooseRoute, modelImageInput, REQUEST_FRAME_TOKENS, routeOutputCeiling, routeOutputLimit, routeRefusalText, routeTakesTools, runtimePaygSettings,
   smallestCallUsd } from './routeAdmission';
 import { openRouterBound } from '../provider/openRouterPolicy';
 
@@ -55,6 +55,10 @@ describe('BILL-ACTUAL PR-4 route admission', () => {
     expect(modelImageInput(row)).toEqual({ maxDataUrlBytes: 819_223, maxEdge: 2048 });
     expect(modelImageInput(config(['anthropic']))).toBeUndefined();
     expect(routeOutputLimit(row, 'anthropic')).toBe(64_000);
+    // The ceiling a call may ask for also leaves the request frame inside the route's context.
+    expect(routeOutputCeiling(row, 'anthropic', 1_000_000)).toBe(64_000);
+    expect(routeOutputCeiling(row, 'anthropic', 64_000)).toBe(64_000 - REQUEST_FRAME_TOKENS);
+    expect(routeOutputCeiling(row, 'anthropic', REQUEST_FRAME_TOKENS)).toBeLessThan(1);
     expect(routeTakesTools(row, 'anthropic')).toBe(true);
     expect(routeTakesTools(row, 'openai')).toBe(false);
   });

@@ -10,7 +10,7 @@ import { readAdmissionModel } from './admission/admissionConfiguration';
 import { rowFor, type ConfigurationRows } from './settings/settingsRows';
 import { RUNTIME_PAYG_SETTING } from './settingKeys';
 import { admittedOutputLimit } from './admission/admissionLimits';
-import { allowedProviders, chooseRoute, modelImageInput, REQUEST_RULES, ROUTE_ADMISSION_VERSION, routeOutputLimit,
+import { allowedProviders, chooseRoute, modelImageInput, REQUEST_RULES, ROUTE_ADMISSION_VERSION, routeOutputCeiling,
   runtimePaygSettings } from './admission/routeAdmission';
 import { PAYG_MAX_TOOLS } from './admission/paygPolicy';
 import { FREE_CHAT_REQUEST_FORMAT } from './provider/providerRequest';
@@ -143,7 +143,8 @@ export async function chatQuote(admin: SupabaseClient, input: { configuration: C
   if (!choice.ok) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const route = routeLimits(state.row as Row, state.snapshot, choice.tag), nominal = route.nominal;
   let limits = route.limits;
-  const outputLimit = admittedOutputLimit(routeOutputLimit(row.data.config, choice.tag) ?? Infinity, row.data.max_tokens, use.outputCap);
+  const outputLimit = admittedOutputLimit(routeOutputCeiling(row.data.config, choice.tag, limits.contextTokens), row.data.max_tokens,
+    use.outputCap);
   if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const reasoning = admitReasoning(row.data, use.purpose, limits.providerSlug, outputLimit);
   // An image needs the model's image allowance (config.imageInput, set by the administrator only for a model that reads images) and
@@ -159,8 +160,9 @@ export async function chatQuote(admin: SupabaseClient, input: { configuration: C
   if (input.bound) {
     const promptTokensUpper = Math.min(input.bound.promptBytes, REQUEST_RULES.maxBytes) + imageTokens + REQUEST_RULES.templateTokens
       + REQUEST_RULES.marginTokens;
-    try { upperUsd = openRouterCallBound(limits, Math.min(outputLimit, input.bound.outputTokens ?? outputLimit), promptTokensUpper,
-      imageTokens).upperUsd; }
+    // As each call (actualCallBound): a longer prompt leaves less room for output; no room at all is too large an input.
+    const output = Math.min(outputLimit, input.bound.outputTokens ?? outputLimit, limits.contextTokens - promptTokensUpper);
+    try { upperUsd = openRouterCallBound(limits, output, promptTokensUpper, imageTokens).upperUsd; }
     catch { throw new QuoteError('TURN_INPUT_TOO_LARGE'); }
   } else {
     // POSITIONING-FIX (2026-12-08): the quote's bound is the price of the most prompt one request may carry, not of the whole

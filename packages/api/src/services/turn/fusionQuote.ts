@@ -10,7 +10,7 @@ import { isPlainOpenRouterModel } from '../openRouterSearch';
 import { readAdmissionModel, type ConfigurationRows } from './admission/admissionConfiguration';
 import { rowFor } from './settings/settingsRows';
 import { admittedOutputLimit } from './admission/admissionLimits';
-import { allowedProviders, chooseRoute, REQUEST_RULES, ROUTE_ADMISSION_VERSION, routeOutputLimit, runtimePaygSettings }
+import { allowedProviders, chooseRoute, REQUEST_RULES, ROUTE_ADMISSION_VERSION, routeOutputCeiling, runtimePaygSettings }
   from './admission/routeAdmission';
 import { readPricingStates, type PricingDeps } from './admission/pricingAdmission';
 import { admitReasoning } from './admission/reasoningAdmission';
@@ -74,7 +74,7 @@ export async function fusionQuote(admin: SupabaseClient, input: { configuration:
   if (!choice.ok) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const { limits, nominal } = routeLimits(state.row as Row, state.snapshot, choice.tag);
   const outputLimit = Math.min(input.outputTokens,
-    admittedOutputLimit(routeOutputLimit(row.data.config, choice.tag) ?? Infinity, row.data.max_tokens), PURPOSE_OUTPUT_CAP);
+    admittedOutputLimit(routeOutputCeiling(row.data.config, choice.tag, limits.contextTokens), row.data.max_tokens), PURPOSE_OUTPUT_CAP);
   if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) throw new QuoteError('TURN_MODEL_NOT_ADMITTED');
   const reasoning = admitReasoning(row.data, reasoningPurpose(input.phase), limits.providerSlug, outputLimit);
   const upperUsd = openRouterBound(limits, outputLimit).upperUsd;

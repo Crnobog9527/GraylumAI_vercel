@@ -19,6 +19,7 @@ import { turnPolicy } from './policy';
 import { openRouterBound, PROMPT_FRAME_TOKENS, requestPromptTokensUpper } from './provider/openRouterPolicy';
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
 import { CHAT_MAX_IMAGES, imageTokensUpper } from './provider/imageInput';
+import { REQUEST_FRAME_TOKENS } from './admission/routeAdmission';
 
 /*
  * POSITIONING-FIX 2026-12-08: Opus 5.5 was admitted for positioning (borrowed Sonnet evidence, #2108), but one call's bound priced
@@ -70,6 +71,32 @@ describe('one model call\'s bound is the most prompt one request may carry', () 
     rows.model = opusRow({ imageInput: { maxDataUrlBytes: 819223, maxEdge: 2048 } });
     const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 196608, image: true });
     expect(quote.providerLimits.promptTokensUpper).toBe(196608 + CHAT_MAX_IMAGES * imageTokensUpper(2048, 2048) + PROMPT_FRAME_TOKENS);
+  });
+
+  // Codex P2 on #2122: a route whose output ceiling equals its context (16,384 and 16,384) quoted its whole window as output and
+  // could never open (BILL2_PROVIDER_CAPACITY). The output ceiling leaves the request frame for the prompt, here and in admission.
+  const narrowRow = (context: number) => {
+    const row = opusRow();
+    row.config.pricing.endpoints = [normalizeEndpointPricing('anthropic', context, { prompt: '0.000004', completion: '0.00002',
+      input_cache_write: '0.000005' })];
+    row.config.reasoning.catalog.endpoints = [{ ...row.config.reasoning.catalog.endpoints[0]!, contextLength: context,
+      maxCompletionTokens: context }];
+    return row;
+  };
+  it('a route whose output ceiling is its whole context still opens, with the request frame left for the prompt', async () => {
+    rows.model = narrowRow(16384);
+    const quote = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, use: mentorUse });
+    expect(quote.outputLimit).toBe(16384 - REQUEST_FRAME_TOKENS);
+    // With a prompt bound (the review's own request), a longer prompt leaves less output, as each call does; none left is too large.
+    const bounded = await chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1,
+      use: mentorUse, bound: { promptBytes: 100 } });
+    expect(Number(bounded.upperUsd)).toBeGreaterThan(0);
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, use: mentorUse,
+      bound: { promptBytes: 8192 } })).rejects.toMatchObject({ code: 'TURN_INPUT_TOO_LARGE' });
+    // A context that cannot hold the frame at all is not admitted.
+    rows.model = narrowRow(8192);
+    await expect(chatQuote({} as SupabaseClient, { configuration: configuration(settings()), modelId: 'O', inputBytes: 1, use: mentorUse }))
+      .rejects.toMatchObject({ code: 'TURN_MODEL_NOT_ADMITTED' });
   });
 
   it('a chat with an image is refused on a model the administrator gave no image allowance', async () => {
