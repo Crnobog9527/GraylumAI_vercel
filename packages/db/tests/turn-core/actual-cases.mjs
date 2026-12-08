@@ -55,10 +55,14 @@ export async function actualCases(t){
   assert.equal(await balance(a),995);assert.equal(await spent(a),5);assert.equal(await records(a),995);
   assert.equal((await close(a,o.turnId)).replay,true);assert.equal(await balance(a),995,'settled once');
  }
- // A cost above the estimate: the part above the freeze comes from the balance at the close, never from the platform when it can.
+ // A cost above the estimate: the part above the freeze comes from the balance, frozen when the receipt is recorded (once, under
+ // the account lock), never from the platform when the balance has it; the close then pays D = min(N, H) as before.
  {
   const a=await account(1000),o=await open(a,{pol:actual()});
   await begin(a,o.turnId,1);await record(a,o.turnId,1,{n:0.02,actual:0.02});
+  assert.equal((await turnOf(a,o.turnId)).reserved_credits,12,'9 frozen at the begin, 3 more at the receipt');
+  assert.equal(await balance(a),988);assert.equal(await holds(a),2);
+  await record(a,o.turnId,1,{n:0.02,actual:0.02});assert.equal(await holds(a),2,'a repeated receipt freezes nothing more');
   const closed=await close(a,o.turnId);
   assert.deepEqual([closed.chargedCredits,closed.absorbedCredits],[12,0]);
   assert.equal(await balance(a),988);assert.equal(await spent(a),12);assert.equal(await records(a),988);

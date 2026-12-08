@@ -8,9 +8,18 @@ CREATE OR REPLACE FUNCTION public.turn_call_record(p_actor_id uuid, p_turn_id bi
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb jsonb; more integer := 0;
+DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb jsonb; more integer := 0; fresh boolean := false;
+  actual boolean; owed integer; extra integer; hold uuid;
 BEGIN
   IF p_status NOT IN ('ok','not_sent','rejected','no_charge_402','unusable') THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
+  -- BILL-ACTUAL: a receipt of a running turn billed on its actual usage may take the balance (below), so the account is locked
+  -- first, in turn_close's order (profile, session, turn). Every other receipt never touches the profile.
+  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
+  actual := t.policy->>'billing' = 'actual' AND t.state = 'running' AND p_status = 'ok';
+  IF actual THEN
+    PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
+    IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
+  END IF;
   -- Lock the turn row before reading the call: turn_close may be marking it unknown, or the same receipt may arrive twice.
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id FOR UPDATE;
   SELECT * INTO c FROM turn_calls WHERE actor_id = p_actor_id AND turn_id = p_turn_id AND seq = p_seq;
@@ -24,6 +33,7 @@ BEGIN
   END IF;
   IF c.status IN ('dispatched','identified') THEN
     IF p_status = 'ok' AND (p_nominal_usd IS NULL OR p_nominal_usd < 0) THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
+    fresh := true;
     -- not_sent and rejected are only for requests the provider certainly never billed: no provider id, no cost.
     IF p_status IN ('not_sent','rejected') AND (c.provider_id IS NOT NULL OR p_provider_id IS NOT NULL) THEN
       RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023';
@@ -54,8 +64,30 @@ BEGIN
   ELSIF c.status <> p_status OR c.payload_hash IS DISTINCT FROM p_payload_hash THEN
     RAISE EXCEPTION 'TURN_CALL_CONFLICT' USING ERRCODE='22023';
   END IF;
-  -- credits_low: the remaining freeze cannot cover one more model call of this turn.
   q := (t.policy->>'q')::numeric;
+  -- BILL-ACTUAL (Owner 12-08): the usage is paid from the turn's freezes and then from the balance, never below zero. A cost above
+  -- what the turn froze (the input estimate was low, or the output ran into the overdraft) is frozen now from what the balance has,
+  -- once, when the receipt is first recorded, so the close pays D = min(N, H) of freezes that hold it. What the balance cannot
+  -- cover stays Graylum's (absorbed_credits at the close). Under the account lock taken above; a balance under accounting review
+  -- is never spent (credit_available refuses), and nothing is taken.
+  IF actual AND fresh AND (t.state = 'running') THEN
+    SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
+                             WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
+                             ELSE 0 END), 0) INTO owed
+    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision' AND superseded_at IS NULL;
+    IF owed > t.reserved_credits THEN
+      BEGIN extra := greatest(public.credit_available(p_actor_id), 0); EXCEPTION WHEN raise_exception THEN extra := 0; END;
+      extra := least(owed - t.reserved_credits, extra);
+      IF extra > 0 THEN
+        SELECT pre_deduct_id INTO hold FROM public.atomic_pre_deduct(p_actor_id, extra, 'AI turn freeze top-up',
+          md5('turn-receipt-top-up:'||p_actor_id||':'||p_turn_id||':'||p_seq)::uuid);
+        UPDATE turns SET reserved_credits = reserved_credits + extra,
+            policy = jsonb_set(policy, '{topUps}', coalesce(policy->'topUps', '[]'::jsonb) || jsonb_build_object('holdId', hold, 'credits', extra))
+          WHERE actor_id = p_actor_id AND id = p_turn_id RETURNING * INTO t;
+      END IF;
+    END IF;
+  END IF;
+  -- credits_low: the remaining freeze cannot cover one more model call of this turn.
   SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                            WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                            ELSE 0 END), 0) INTO used

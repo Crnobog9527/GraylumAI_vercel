@@ -17,14 +17,14 @@
 --     a receipt is held to (budget_conflict blocks the model on any overrun). T is stored (turn_calls.granted_output) so a repeated
 --     begin returns the same T. Too little for the first call: TURN_INSUFFICIENT_CREDITS, nothing written; later in the turn:
 --     paused for credits (V2-8, unchanged). The old 10-argument begin passes such a turn's tool calls and positioning check on.
---   - turn_close pays D = min(N, H + available) under the account lock (turn_actual_balance); the last freeze settles any part
---     above the freezes from the balance (turn_settle_holds, turn_settle_credits' overrun branch), never below zero; N - D stays
---     absorbed_credits (Graylum's, honestly recorded). turn_resume_carry carries N (not min(N, H)) from such a paused turn.
---   - turn_call_record reports creditsLow against the balance as for a turn that tops up.
+--   - turn_call_record, when a receipt costs more than the turn has frozen, freezes the rest from the balance (never below zero)
+--     under the account lock, so turn_close, unchanged, pays D = min(N, H) of freezes that hold the usage; what the balance could
+--     not cover stays absorbed_credits (Graylum's, honestly recorded). It reports creditsLow against the balance as for a turn
+--     that tops up. turn_resume_carry carries N (not min(N, H)) from such a paused turn.
 --
 -- Compatibility: every turn of the old shape (no policy.billing) takes exactly the old code path: turn_open's new checks apply only
--- with billing or continueOf, the old begin delegates only for billing 'actual', turn_actual_balance is 0 and turn_settle_holds
--- splits as before for it, turn_resume_carry and turn_call_record change only for billing 'actual'. The deployed application
+-- with billing or continueOf, the old begin delegates only for billing 'actual', turn_resume_carry and turn_call_record change
+-- only for billing 'actual'; turn_close and turn_settle_holds are not changed. The deployed application
 -- (old shape only) runs unchanged before and after this migration; the application that sends the new shape is merged after it.
 -- A turn opened under one shape closes under its own rules, also across a deploy or a rollback.
 -- Repeatable: ADD COLUMN IF NOT EXISTS; every function is a whole CREATE OR REPLACE (copied from packages/db/functions and edited
@@ -43,22 +43,6 @@ DO $$ BEGIN
     ALTER TABLE public.turn_calls ADD CONSTRAINT turn_calls_granted_output_check CHECK (granted_output IS NULL OR granted_output >= 1);
   END IF;
 END $$;
-
--- turn_actual_balance(uuid,turns)
-CREATE OR REPLACE FUNCTION public.turn_actual_balance(p_actor_id uuid, t turns)
- RETURNS integer
- LANGUAGE plpgsql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-BEGIN
-  -- BILL-ACTUAL: what a turn billed on its actual usage may still take from the balance at its close (D = min(N, H + this));
-  -- 0 for the old shape (D = min(N, H)). Read under the account lock of turn_close. A balance under accounting review is never
-  -- spent (credit_available refuses): 0, so the close still goes through and the rest is the platform's.
-  IF t.policy->>'billing' IS DISTINCT FROM 'actual' THEN RETURN 0; END IF;
-  RETURN greatest(public.credit_available(p_actor_id), 0);
-EXCEPTION WHEN raise_exception THEN RETURN 0;
-END $function$;
 
 -- turn_open(uuid,uuid,uuid,text,jsonb,bigint)
 CREATE OR REPLACE FUNCTION public.turn_open(p_actor_id uuid, p_session_id uuid, p_request_id uuid, p_kind text, p_policy jsonb, p_resume_of bigint DEFAULT NULL::bigint)
@@ -589,9 +573,18 @@ CREATE OR REPLACE FUNCTION public.turn_call_record(p_actor_id uuid, p_turn_id bi
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb jsonb; more integer := 0;
+DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb jsonb; more integer := 0; fresh boolean := false;
+  actual boolean; owed integer; extra integer; hold uuid;
 BEGIN
   IF p_status NOT IN ('ok','not_sent','rejected','no_charge_402','unusable') THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
+  -- BILL-ACTUAL: a receipt of a running turn billed on its actual usage may take the balance (below), so the account is locked
+  -- first, in turn_close's order (profile, session, turn). Every other receipt never touches the profile.
+  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
+  actual := t.policy->>'billing' = 'actual' AND t.state = 'running' AND p_status = 'ok';
+  IF actual THEN
+    PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
+    IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
+  END IF;
   -- Lock the turn row before reading the call: turn_close may be marking it unknown, or the same receipt may arrive twice.
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id FOR UPDATE;
   SELECT * INTO c FROM turn_calls WHERE actor_id = p_actor_id AND turn_id = p_turn_id AND seq = p_seq;
@@ -605,6 +598,7 @@ BEGIN
   END IF;
   IF c.status IN ('dispatched','identified') THEN
     IF p_status = 'ok' AND (p_nominal_usd IS NULL OR p_nominal_usd < 0) THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
+    fresh := true;
     -- not_sent and rejected are only for requests the provider certainly never billed: no provider id, no cost.
     IF p_status IN ('not_sent','rejected') AND (c.provider_id IS NOT NULL OR p_provider_id IS NOT NULL) THEN
       RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023';
@@ -635,8 +629,30 @@ BEGIN
   ELSIF c.status <> p_status OR c.payload_hash IS DISTINCT FROM p_payload_hash THEN
     RAISE EXCEPTION 'TURN_CALL_CONFLICT' USING ERRCODE='22023';
   END IF;
-  -- credits_low: the remaining freeze cannot cover one more model call of this turn.
   q := (t.policy->>'q')::numeric;
+  -- BILL-ACTUAL (Owner 12-08): the usage is paid from the turn's freezes and then from the balance, never below zero. A cost above
+  -- what the turn froze (the input estimate was low, or the output ran into the overdraft) is frozen now from what the balance has,
+  -- once, when the receipt is first recorded, so the close pays D = min(N, H) of freezes that hold it. What the balance cannot
+  -- cover stays Graylum's (absorbed_credits at the close). Under the account lock taken above; a balance under accounting review
+  -- is never spent (credit_available refuses), and nothing is taken.
+  IF actual AND fresh AND (t.state = 'running') THEN
+    SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
+                             WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
+                             ELSE 0 END), 0) INTO owed
+    FROM turn_calls WHERE turn_id = p_turn_id AND call_kind <> 'decision' AND superseded_at IS NULL;
+    IF owed > t.reserved_credits THEN
+      BEGIN extra := greatest(public.credit_available(p_actor_id), 0); EXCEPTION WHEN raise_exception THEN extra := 0; END;
+      extra := least(owed - t.reserved_credits, extra);
+      IF extra > 0 THEN
+        SELECT pre_deduct_id INTO hold FROM public.atomic_pre_deduct(p_actor_id, extra, 'AI turn freeze top-up',
+          md5('turn-receipt-top-up:'||p_actor_id||':'||p_turn_id||':'||p_seq)::uuid);
+        UPDATE turns SET reserved_credits = reserved_credits + extra,
+            policy = jsonb_set(policy, '{topUps}', coalesce(policy->'topUps', '[]'::jsonb) || jsonb_build_object('holdId', hold, 'credits', extra))
+          WHERE actor_id = p_actor_id AND id = p_turn_id RETURNING * INTO t;
+      END IF;
+    END IF;
+  END IF;
+  -- credits_low: the remaining freeze cannot cover one more model call of this turn.
   SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                            WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                            ELSE 0 END), 0) INTO used
@@ -649,33 +665,6 @@ BEGIN
     BEGIN more := greatest(public.credit_available(p_actor_id), 0); EXCEPTION WHEN raise_exception THEN more := 0; END;
   END IF;
   RETURN jsonb_build_object('status', p_status, 'creditsLow', t.reserved_credits + more - used < next_need) || tomb;
-END $function$;
-
--- turn_settle_holds(uuid,turns,integer)
-CREATE OR REPLACE FUNCTION public.turn_settle_holds(p_actor_id uuid, t turns, p_charge integer)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE left_charge integer := p_charge; part integer; idx integer := 0; hold jsonb;
-  n integer := jsonb_array_length(coalesce(t.policy->'topUps', '[]'::jsonb)); actual boolean := t.policy->>'billing' = 'actual';
-BEGIN
- -- The charge fills the first freeze, then each top-up in order: the same split every time, so a repeat settles the same parts.
- -- BILL-ACTUAL: a turn billed on its actual usage may charge more than it froze (D = min(N, H + available), turn_close): the last
- -- freeze settles the rest, which turn_settle_credits takes from the balance (its overrun branch; never below zero).
- IF t.policy->>'holdId' IS NOT NULL THEN
-  part := CASE WHEN actual AND n = 0 THEN left_charge ELSE least(left_charge, (t.policy->>'heldCredits')::int) END;
-  PERFORM public.turn_settle_credits(p_actor_id, (t.policy->>'holdId')::uuid, part, t.id, 0);
-  left_charge := left_charge - part;
- END IF;
- FOR hold IN SELECT value FROM jsonb_array_elements(coalesce(t.policy->'topUps', '[]'::jsonb)) LOOP
-  idx := idx + 1;
-  part := CASE WHEN actual AND idx = n THEN left_charge ELSE least(left_charge, (hold->>'credits')::int) END;
-  PERFORM public.turn_settle_credits(p_actor_id, (hold->>'holdId')::uuid, part, t.id, idx);
-  left_charge := left_charge - part;
- END LOOP;
- IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
 END $function$;
 
 -- turn_resume_carry(uuid,uuid,bigint,bigint,text,jsonb)
@@ -733,235 +722,14 @@ BEGIN
   RETURN carried;
 END $function$;
 
--- turn_close(uuid,bigint,text,jsonb,boolean,boolean,text,jsonb)
-CREATE OR REPLACE FUNCTION public.turn_close(p_actor_id uuid, p_turn_id bigint, p_close_kind text, p_messages jsonb DEFAULT '[]'::jsonb, p_delivered boolean DEFAULT false, p_refund_all boolean DEFAULT false, p_failure_code text DEFAULT NULL::text, p_kind_result jsonb DEFAULT NULL::jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE
-  t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
-  v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  marker timestamptz; kind_result jsonb; voice_only boolean; payable integer;
-BEGIN
-  IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
-    RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
-  END IF;
-  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
-  IF t.id IS NULL THEN RAISE EXCEPTION 'TURN_DENIED' USING ERRCODE='42501'; END IF;
-  -- Lock order: the profile, the session, the turn, then the stop-loss bucket (as turn_open and the erasure functions). The
-  -- profile also serializes the actor's closes (the free-stop count) before the settlement locks it again.
-  PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
-  IF t.session_id IS NOT NULL THEN SELECT * INTO s FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
-  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id FOR UPDATE;
-  IF t.state = 'closed' THEN
-    -- Closed with a provider cost still unknown: calling turn_close again settles what has become known since (recovery, a late
-    -- receipt). The close itself (kind, messages) is kept; each receipt is counted once, by settled_at after the last pass
-    -- (both stamped with clock_timestamp under this turn's row lock, so a receipt and a pass never miss each other).
-    IF t.settlement = 'pending' THEN
-      marker := clock_timestamp();
-      SELECT coalesce(sum(turn_call_spent_usd(call_kind, nominal_usd, actual_usd)) FILTER (WHERE status = 'ok'), 0) + coalesce(sum(actual_usd) FILTER (WHERE status = 'unusable'), 0),
-             coalesce(sum(upper_usd), 0)
-        INTO n_total, pending_upper
-      FROM turn_calls WHERE turn_id = p_turn_id AND NOT cost_pending AND settled_at > t.updated_at;
-      UPDATE daily_spend SET spent_usd = spent_usd + n_total, reserved_usd = greatest(reserved_usd - pending_upper, 0)
-        WHERE day = (t.policy->>'day')::date AND bucket = (t.policy->>'bucket')::smallint;
-      q := (t.policy->>'q')::numeric;
-      -- The user's base is what it was at the close plus the late model receipts: a tool whose result was unknown at the close
-      -- stays 0 to the user (2.5.2) however late its receipt comes; only its cost goes to the stop-loss above.
-      -- A replaced attempt's late receipt (0553) is the platform's: never in the user's base, never holding their settlement.
-      SELECT ceil(q * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision'
-               AND superseded_at IS NULL AND NOT (call_kind = 'tool' AND settled_at > t.closed_at)), 0))::integer,
-             coalesce(bool_or(cost_pending), false), coalesce(bool_or(cost_pending AND call_kind = 'model' AND superseded_at IS NULL), false)
-        INTO credits, pending, user_pending
-      FROM turn_calls WHERE turn_id = p_turn_id;
-      credits := credits + coalesce((t.policy->>'carriedCredits')::int, 0);
-      IF t.charged_credits IS NULL AND NOT user_pending THEN
-        payable := t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0) + public.turn_actual_balance(p_actor_id, t);
-        charge := CASE WHEN t.kind = 'report' THEN (public.turn_report_settlement(t, t.close_kind, t.delivered, credits,
-            t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0), t.closed_at)).charge
-          ELSE public.turn_user_charge(p_actor_id, p_turn_id, t.close_kind, t.delivered,
-          coalesce((t.policy->>'closeRefundAll')::boolean, false), credits, payable, (t.policy->>'fixedCredits')::int, t.closed_at) END;
-        PERFORM public.turn_settle_holds(p_actor_id, t, charge);
-        t.charged_credits := charge; t.absorbed_credits := greatest(credits - charge, 0);
-      END IF;
-      UPDATE turns SET charged_credits = t.charged_credits, absorbed_credits = t.absorbed_credits,
-          settlement = CASE WHEN pending THEN 'pending' ELSE 'done' END, updated_at = marker
-        WHERE actor_id = p_actor_id AND id = p_turn_id RETURNING * INTO t;
-    END IF;
-    RETURN jsonb_build_object('turnId', t.id, 'closeKind', t.close_kind, 'chargedCredits', t.charged_credits,
-      'absorbedCredits', t.absorbed_credits, 'settlement', t.settlement, 'replay', true);
-  END IF;
-  -- Only a report can be stopped by its user (Owner 10-28).
-  IF v_kind = 'stopped' AND t.kind <> 'report' THEN RAISE EXCEPTION 'TURN_STOP_NOT_ALLOWED' USING ERRCODE='42501'; END IF;
-  IF p_refund_all AND v_kind NOT IN ('failed','expired','erased') THEN RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023'; END IF;
-  -- A tombstone wins: nothing is saved and the turn closes as erased.
-  IF t.kind = 'report' THEN v_kind := public.turn_report_close_kind(t, v_kind); END IF;
-  tomb := turn_tombstones(p_actor_id, t.session_id, t.policy);
-  IF v_kind IN ('completed','stopped') AND ((tomb->>'sessionTombstoned')::boolean OR (tomb->>'accountErasing')::boolean
-    OR (tomb->>'voiceSourceRevoked')::boolean) THEN v_kind := 'erased'; END IF;
-  -- VOICE-ABORT-FIX (0535): erased only because the writing voice it used was deleted (the conversation and the account are
-  -- still there). Only this round's reply is void: the user's own message is kept below, so the conversation is not emptied.
-  voice_only := v_kind = 'erased' AND t.session_id IS NOT NULL AND (tomb->>'voiceSourceRevoked')::boolean
-    AND NOT (tomb->>'sessionTombstoned')::boolean AND NOT (tomb->>'accountErasing')::boolean;
-  -- The per-kind hook: what a kind keeps from its result (a draft, a report, a verdict) is written in the same transaction as the
-  -- close, by that kind's own function (e.g. turn_mentor_apply(t, v_kind, p_kind_result)), one branch per kind:
-  --   IF t.kind = '<kind>' THEN PERFORM public.turn_<kind>_apply(...); ELSE ... END IF;
-  -- A kind without a branch has its result refused rather than dropped.
-  IF p_kind_result IS NOT NULL THEN
-    IF t.kind = 'mentor' THEN
-      -- V2-5c: what this turn's research made, on any close that saves anything (paid lookups stay paid when the reply failed).
-      IF v_kind <> 'erased' AND p_kind_result ? 'research' THEN PERFORM public.research_turn_apply(p_actor_id, t, p_kind_result->'research'); END IF;
-      -- V2-5: the organizer's checklist patches; only a delivered completed turn applies them (an erased one saves nothing).
-      IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'organizerInput' THEN kind_result := public.turn_mentor_apply(p_actor_id, p_turn_id, p_kind_result); END IF;
-      -- TURN-STEPS: the steps the reply showed (the step's method read, a source read, a search), kept for a delivered completed turn so a
-      -- reload shows them again. Best effort, as for a chat turn: its own savepoint, so a failure there never touches the close or the settlement.
-      IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'steps' THEN
-        BEGIN
-          IF NOT public.turn_chat_steps_apply(p_actor_id, p_turn_id, p_kind_result->'steps') THEN
-            RAISE WARNING 'turn_chat_steps_apply refused the steps of turn %', p_turn_id;
-          END IF;
-        EXCEPTION WHEN OTHERS THEN
-          RAISE WARNING 'turn_chat_steps_apply failed: %', SQLERRM;
-        END;
-      END IF;
-    ELSIF t.kind = 'report' THEN
-      PERFORM public.turn_report_apply(t, v_kind, p_kind_result);
-    ELSIF t.kind = 'plan' THEN
-      PERFORM public.turn_plan_apply(t, v_kind, p_kind_result);
-    ELSIF t.kind = 'voice' THEN
-      PERFORM public.turn_voice_apply(t, v_kind, p_kind_result);
-    ELSIF t.kind = 'minutes' THEN
-      -- CONTENT-CONVERSATION-2 (0542): the minutes are one message of the conversation that is never visible, so no later turn's
-      -- history (turn_open step 5) and no page read (turn_session_view) ever holds them; turn_session_minutes lists them. Deleting the
-      -- conversation, its content or the account clears them with every other message.
-      IF jsonb_typeof(p_kind_result) IS DISTINCT FROM 'object' OR jsonb_typeof(p_kind_result->'minutes') IS DISTINCT FROM 'string'
-        OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_kind_result) AS k(key) WHERE k.key <> 'minutes')
-        OR char_length(p_kind_result->>'minutes') NOT BETWEEN 1 AND 40000 THEN
-        RAISE EXCEPTION 'TURN_KIND_RESULT_UNSUPPORTED' USING ERRCODE='22023';
-      END IF;
-      IF v_kind = 'completed' AND p_delivered THEN
-        SELECT coalesce(max(seq), 0) + 1 INTO next_seq FROM session_messages WHERE session_id = t.session_id;
-        INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash, visible)
-          VALUES (t.session_id, next_seq, 'assistant', p_turn_id, p_kind_result->>'minutes',
-            encode(sha256(convert_to(p_kind_result->>'minutes', 'UTF8')), 'hex'), false);
-      END IF;
-    ELSIF t.kind = 'chat' THEN
-      -- PUBLISH-MONITOR: the numbers the coach read from the user's screenshots in this reply, and TURN-STEPS: the steps the reply
-      -- showed (a tool kind, an end state, a Skill's public name, a count). Both are best effort: a failure in either never touches
-      -- the close or the settlement below (each has its own savepoint that rolls back only itself), and only a delivered completed
-      -- turn saves them (an erased or failed one saves nothing). A chat result holds at most these two keys; any other is still
-      -- refused, as before.
-      IF jsonb_typeof(p_kind_result) IS DISTINCT FROM 'object' OR p_kind_result = '{}'::jsonb
-        OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_kind_result) AS k(key) WHERE k.key NOT IN ('coachScreenshots', 'steps')) THEN
-        RAISE EXCEPTION 'TURN_KIND_RESULT_UNSUPPORTED' USING ERRCODE='22023';
-      END IF;
-      IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'coachScreenshots' THEN
-        BEGIN
-          PERFORM public.turn_chat_screenshots_apply(p_actor_id, p_kind_result->'coachScreenshots');
-        EXCEPTION WHEN OTHERS THEN
-          RAISE WARNING 'turn_chat_screenshots_apply failed: %', SQLERRM;
-        END;
-      END IF;
-      IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'steps' THEN
-        BEGIN
-          IF NOT public.turn_chat_steps_apply(p_actor_id, p_turn_id, p_kind_result->'steps') THEN
-            RAISE WARNING 'turn_chat_steps_apply refused the steps of turn %', p_turn_id;
-          END IF;
-        EXCEPTION WHEN OTHERS THEN
-          RAISE WARNING 'turn_chat_steps_apply failed: %', SQLERRM;
-        END;
-      END IF;
-    ELSE
-      RAISE EXCEPTION 'TURN_KIND_RESULT_UNSUPPORTED' USING ERRCODE='22023';
-    END IF;
-  END IF;
-
-  -- Calls without a final receipt: their cost is unknown; it is never presumed zero and never retried (2.5.2).
-  UPDATE turn_calls SET status = 'unknown', cost_pending = true
-   WHERE turn_id = p_turn_id AND status IN ('dispatched','identified');
-  q := (t.policy->>'q')::numeric;
-  -- N = ceil(q x sum(n_i x m_i)) over the known receipts the user pays for (never the positioning check); n_total is the provider
-  -- cost of every receipt, the positioning check and the platform-paid unusable results included, which the stop-loss counts; a
-  -- tool receipt counts its whole known supplier cost (turn_call_spent_usd), the subcalls the user does not pay for included.
-  -- An attempt replaced by its automatic retry (turn_call_supersede, 0553) is the platform's: its cost is in n_total and the
-  -- stop-loss as any other, never in the user's base N, and its unknown cost does not hold the user's settlement.
-  SELECT ceil(q * coalesce(sum(nominal_usd * multiplier) FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL), 0))::integer,
-         coalesce(sum(turn_call_spent_usd(call_kind, nominal_usd, actual_usd)) FILTER (WHERE status = 'ok'), 0) + coalesce(sum(actual_usd) FILTER (WHERE status = 'unusable'), 0),
-         coalesce(sum(upper_usd) FILTER (WHERE cost_pending), 0),
-         coalesce(bool_or(cost_pending), false),
-         -- Only an unknown model call holds the user's settlement: a third-party tool whose result is unknown is 0 to the user
-         -- (Owner 10-13, plan 2.5.2) and the positioning check is never theirs; both keep only the provider cost pending.
-         coalesce(bool_or(cost_pending AND call_kind = 'model' AND superseded_at IS NULL), false)
-    INTO credits, n_total, pending_upper, pending, user_pending
-  FROM turn_calls WHERE turn_id = p_turn_id;
-  -- Credits a resumed turn carried from the turn it continues (V2-8): settled here, once, under this turn's rule.
-  credits := credits + coalesce((t.policy->>'carriedCredits')::int, 0);
-  -- H: the whole hold, the carried credits included (reserved_credits leaves them out for the calls' own checks).
-  h := t.reserved_credits + coalesce((t.policy->>'carriedCredits')::int, 0);
-  -- BILL-ACTUAL (Owner 12-08): a turn billed on its actual usage pays its usage from its freezes and then from the balance, never
-  -- below zero: D = min(N, H + available), read under the account lock taken above. What is left (an estimate below the cost, the
-  -- overdraft) is Graylum's, kept as absorbed_credits. The old shape keeps D = min(N, H).
-  h := h + public.turn_actual_balance(p_actor_id, t);
-
-  -- Stop-loss: what is known is spent; the reservation of calls with an unknown cost stays until recovery settles them.
-  UPDATE daily_spend SET spent_usd = spent_usd + n_total,
-      reserved_usd = greatest(reserved_usd - (t.reserved_usd - pending_upper), 0)
-    WHERE day = (t.policy->>'day')::date AND bucket = (t.policy->>'bucket')::smallint;
-
-  -- What the user pays (turn_user_charge: D = min(N, H), the stop and fixed-price rules).
-  -- One instant for this close, taken under the account lock: the stop count, closed_at and the settlement pass all use it, so a
-  -- concurrent close of the same actor that committed first is always before it, and a later settlement counts the same.
-  marker := clock_timestamp();
-  IF t.kind = 'report' THEN
-    SELECT r.charge, user_pending AND NOT r.settle_now INTO charge, user_pending FROM public.turn_report_settlement(t, v_kind, p_delivered, credits, h, marker) r;
-  ELSE
-    charge := public.turn_user_charge(p_actor_id, p_turn_id, v_kind, p_delivered, p_refund_all, credits, h,
-      (t.policy->>'fixedCredits')::int, marker);
-  END IF;
-
-  -- Credits: settled once, each freeze of the turn exactly once; with an unknown model cost they all wait for recovery.
-  -- settlement stays 'pending' while any provider cost is unknown, so recovery still settles the stop-loss; a repeated credit
-  -- settlement of the same freeze returns the first one.
-  IF NOT user_pending THEN PERFORM public.turn_settle_holds(p_actor_id, t, charge); END IF;
-
-  -- What a paused turn kept for its resume ends with it (the 24-hour expiry closes here).
-  IF t.state = 'paused' THEN DELETE FROM session_messages WHERE session_id = t.session_id AND turn_id = p_turn_id AND NOT visible; END IF;
-
-  -- The messages of a delivered turn, appended in order.
-  -- A round voided by a deleted voice keeps only the user's message (voice_only above).
-  IF (v_kind IN ('completed','stopped') OR voice_only) AND t.session_id IS NOT NULL AND jsonb_typeof(p_messages) = 'array' THEN
-    SELECT coalesce(max(seq), 0) INTO next_seq FROM session_messages WHERE session_id = t.session_id;
-    FOR msg IN SELECT value FROM jsonb_array_elements(p_messages) WHERE NOT voice_only OR value->>'role' = 'user' LOOP
-      next_seq := next_seq + 1;
-      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash)
-        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'));
-    END LOOP;
-  END IF;
-
-  -- updated_at marks this settlement pass (see the closed branch above); a full refund still owed is kept with the turn.
-  UPDATE turns SET state = 'closed', pause_reason = NULL, close_kind = v_kind, closed_at = marker, updated_at = marker,
-      policy = CASE WHEN user_pending AND p_refund_all THEN policy || '{"closeRefundAll": true}'::jsonb ELSE policy END,
-      charged_credits = CASE WHEN user_pending THEN NULL ELSE charge END,
-      absorbed_credits = CASE WHEN user_pending THEN NULL ELSE greatest(credits - charge, 0) END,
-      settlement = CASE WHEN pending THEN 'pending' ELSE 'done' END,
-      stopped_by_user = (v_kind = 'stopped'), delivered = p_delivered AND v_kind IN ('completed','stopped'),
-      failure_code = p_failure_code
-    WHERE actor_id = p_actor_id AND id = p_turn_id RETURNING * INTO t;
-  IF s.id IS NOT NULL AND s.active_turn_id = p_turn_id THEN UPDATE runtime_sessions SET active_turn_id = NULL WHERE id = s.id; END IF;
-  RETURN jsonb_build_object('turnId', t.id, 'closeKind', t.close_kind, 'chargedCredits', t.charged_credits,
-    'absorbedCredits', t.absorbed_credits, 'settlement', t.settlement, 'replay', false, 'kindResult', kind_result) || tomb;
-END $function$;
-
 DO $$
 DECLARE f text;
 BEGIN
-  FOREACH f IN ARRAY ARRAY['turn_actual_balance(uuid,turns)',
+  FOREACH f IN ARRAY ARRAY[
     'turn_call_begin(uuid,bigint,integer,text,uuid,text,boolean,text,numeric,numeric,numeric,numeric,numeric,integer,integer,boolean)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon, authenticated, service_role', f);
   END LOOP;
-  -- The new begin is a turn step (the service role's); the balance read is an internal helper.
+  -- The new begin is a turn step (the service role's).
   GRANT EXECUTE ON FUNCTION public.turn_call_begin(uuid,bigint,integer,text,uuid,text,boolean,text,numeric,numeric,numeric,numeric,numeric,integer,integer,boolean) TO service_role;
 END $$;
 
