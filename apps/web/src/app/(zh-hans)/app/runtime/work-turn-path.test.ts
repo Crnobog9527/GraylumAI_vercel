@@ -1,6 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { currentFinalScript, guideRequest, latestVersion, SAVE_KINDS, saveRefusal, saveStatus, savable, VIDEO_PACKAGE, type ContentVersion } from './work-turn-path';
+import {
+  currentFinalScript, cutChains, guideRequest, latestVersion, SAVE_KINDS, savedKinds, saveRefusal, saveStatus, savable, VIDEO_PACKAGE,
+  type ContentVersion
+} from './work-turn-path';
 
 const version = (over: Partial<ContentVersion>): ContentVersion => ({ id: 'a', kind: 'script', version: 1, status: 'final', body: 'b', sourceContentId: null,
   turnId: null, requestId: 'r', ...over });
@@ -33,5 +36,35 @@ describe('a work item on the turn path', () => {
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'storyboard')).toContain('先把口播稿存好');
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'editing')).toContain('先把分镜存好');
     expect(saveRefusal('OPC_VERSION_CONFLICT', 'script')).toContain('再点一次');
+  });
+});
+
+// BILL-ACTUAL: a reply the balance cut and what "充值后继续" wrote after it are one piece.
+describe('a cut reply and its continuations', () => {
+  const reply = (turnId: number, balanceCut = false) => ({ turnId, balanceCut });
+  const asked = (questions: Record<number, string>) => (turnId: number | null) => questions[turnId!] ?? null;
+  const ends = (chains: ReturnType<typeof cutChains<{ turnId: number; balanceCut: boolean }>>) =>
+    chains.map(c => [c.head.turnId, c.tail.turnId]);
+
+  it('runs from the first cut reply through every continuation, and no further', () => {
+    const replies = [reply(1), reply(2, true), reply(3, true), reply(4), reply(5)];
+    expect(ends(cutChains(replies, asked({ 1: 'a', 2: 'b', 5: 'c' })))).toEqual([[1, 1], [2, 4], [2, 4], [2, 4], [5, 5]]);
+  });
+  it('leaves a new request after a cut reply, and a reply without a question after a whole one, on their own', () => {
+    expect(ends(cutChains([reply(1, true), reply(2)], asked({ 1: 'a', 2: 'b' })))).toEqual([[1, 1], [2, 2]]);
+    expect(ends(cutChains([reply(1), reply(2)], asked({ 1: 'a' })))).toEqual([[1, 1], [2, 2]]);
+  });
+  it('takes the save rule of its first reply: a continued opening guide still cannot be saved', () => {
+    const questions = asked({ 1: guideRequest('s', '视频') });
+    const [, continued] = cutChains([reply(1, true), reply(2)], questions);
+    expect(savable(questions(continued!.head.turnId))).toBe(false);
+  });
+  it('shows a version saved from the last part on every part, one from an earlier part only on that part', () => {
+    const early = [version({ turnId: 2, version: 1 })], late = [version({ turnId: 3, version: 2 })];
+    expect(savedKinds(early, 2, 3)).toEqual({ script: 1 });
+    expect(savedKinds(early, 3, 3)).toEqual({});
+    expect(savedKinds(late, 2, 3)).toEqual({ script: 2 });
+    expect(savedKinds(late, 3, 3)).toEqual({ script: 2 });
+    expect(savedKinds([version({ turnId: null })], null, null)).toEqual({});
   });
 });
