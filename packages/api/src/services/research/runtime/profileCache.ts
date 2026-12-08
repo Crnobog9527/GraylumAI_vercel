@@ -16,6 +16,8 @@ import { redisEnvironment } from '../../redisEnvironment';
  */
 export const PROFILE_CACHE_MAX_AGE_S = 24 * 60 * 60;
 export const PROFILE_CACHE_DEADLINE_MS = 300;
+/** A channel's id does not change with its numbers: a handle's `channel_id` answer is kept 30 days, so a link sent again is not paid again. */
+const maxAge = (kind: string) => (kind === 'channel_id' ? 30 * 24 * 60 * 60 : PROFILE_CACHE_MAX_AGE_S);
 const KEY = (platform: string, kind: string, account: string) => `bench:profile:${platform}:${kind}:${encodeURIComponent(account)}`;
 
 export interface CachedProfile { profile: { url?: string; fields: Record<string, string | number | boolean>; missing: string[] }; fetchedAt: string }
@@ -49,7 +51,7 @@ export function redisProfileCache(redis: ProfileRedis, now: () => number = Date.
           const parsed = stored.safeParse(values[i]);
           const at = parsed.success ? Date.parse(parsed.data.fetchedAt) : NaN;
           // The key expires on its own; the age is checked again so a late expiry never serves a stale profile.
-          if (parsed.success && Number.isFinite(at) && now() - at < PROFILE_CACHE_MAX_AGE_S * 1000 && at <= now() + 60_000) found.set(account, parsed.data);
+          if (parsed.success && Number.isFinite(at) && now() - at < maxAge(kind) * 1000 && at <= now() + 60_000) found.set(account, parsed.data);
         });
       } catch (error) { logSwallowed('research_profile_cache_read_failed', error, { category: 'api' }); found.clear(); }
       return found;
@@ -57,8 +59,8 @@ export function redisProfileCache(redis: ProfileRedis, now: () => number = Date.
     async write(platform, kind, rows) {
       // One deadline for the whole batch: the sets go out together, so a slow Redis costs the search at most one deadline.
       const sets = rows.flatMap(row => {
-        const left = PROFILE_CACHE_MAX_AGE_S - Math.floor((now() - Date.parse(row.fetchedAt)) / 1000);
-        return Number.isFinite(left) && left >= 1          // a profile already past its 24 hours is not kept
+        const left = maxAge(kind) - Math.floor((now() - Date.parse(row.fetchedAt)) / 1000);
+        return Number.isFinite(left) && left >= 1          // an answer already past its age is not kept
           ? [redis.set(KEY(platform, kind, row.account), { profile: row.profile, fetchedAt: row.fetchedAt }, { ex: left })] : [];
       });
       try { await within(Promise.all(sets)); }

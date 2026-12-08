@@ -18,7 +18,7 @@ export interface ToolChargeRow {
   dataKind?: string | null;
 }
 
-const ACCOUNT_KINDS = ["account_profile", "account_posts", "account_relation", "post_detail"];
+const ACCOUNT_KINDS = ["account_profile", "account_posts", "account_relation", "post_detail", "channel_id"];
 /** One benchmark discovery subcall shown as what it was: a web search, a page read, an account lookup or a keyword search. */
 function byKind(dataKind: string | null | undefined, platform: string, query: string): Pick<SearchCharge, "tool" | "args"> {
   if (dataKind === "web_search") return { tool: "web_search", args: { query } };

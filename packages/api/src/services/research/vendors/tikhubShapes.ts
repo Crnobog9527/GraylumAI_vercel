@@ -235,6 +235,10 @@ function usable(item: ResearchItem, kind: SocialKind): boolean {
 export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: SocialKind, account?: string): ResearchItem[] {
   const data = (json as Raw | null)?.data;
   if (kind === 'account_search') return normalizeAccountSearch(data, platform);
+  if (kind === 'channel_id') {
+    const id = platform === 'youtube' && data && typeof data === 'object' ? (data as Record<string, unknown>).channel_id : undefined;
+    return typeof id === 'string' && /^UC[A-Za-z0-9_-]{22}$/.test(id) ? [{ fields: { id }, missing: [] }] : [];
+  }
   if (kind === 'account_relation') {
     // The documented relation object is just {following, follower}; it need not repeat the user id,
     // so the requested account is the identity.

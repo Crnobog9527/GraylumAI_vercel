@@ -11,7 +11,7 @@ import { toolEnvelope } from '../tools/envelope';
 import type { ResearchToolArgs } from '../tools/schemas';
 import { BENCHMARK_EXTRA_POST_PAGES, BENCHMARK_ROUTE_KINDS, BENCHMARK_RULES } from '../vendors/config';
 import type { ResearchItem, SocialKind } from '../vendors/types';
-import { ResearchPause, type SubcallOutcome } from './subcall';
+import { ResearchPause, type SubcallOutcome, type SupplierRequest } from './subcall';
 import { executeResearchCall, socialRequest, stableResearchId, type ResearchToolContext, type ToolAllowance } from './toolContext';
 
 /** A subcall this attempt already finished before a balance pause: its saved result, never a second claim or request. */
@@ -28,6 +28,30 @@ async function savedSubcall(ctx: ResearchToolContext, operationId: string): Prom
     usage: { unit: 'call', units: null }, items: Array.isArray(saved.items) ? saved.items as ResearchItem[] : [],
     truncated: saved.truncated === true, fetchedAt: String(saved.fetchedAt ?? ''),
     ...(typeof saved.nextCursor === 'string' ? { nextCursor: saved.nextCursor } : {}) } };
+}
+
+type ChannelLookup = { id: string } | { missing: 'channel_not_found' | 'lookup_unavailable' } | { stop: string; budget: boolean };
+
+/**
+ * The @handle's channel id: the shared cache first, else one billed lookup. Without an id: "channel_not_found" only when the
+ * supplier answered and had none; anything else (refused, timed out, never sent) is "lookup_unavailable".
+ */
+async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, request: SupplierRequest, handle: string,
+  args: ResearchToolArgs<'benchmark_fetch'>, canPay: () => boolean): Promise<ChannelLookup> {
+  const cached = (await ctx.profileCache?.read('youtube', 'channel_id', [handle]))?.get(handle)?.profile.fields.id;
+  if (typeof cached === 'string') return { id: cached };
+  const operationId = stableResearchId(ctx.executionId, 'youtube_channel_id', handle);
+  const saved = await savedSubcall(ctx, operationId);
+  // Never pay for the lookup when the fetch behind it cannot run.
+  if (!saved && !canPay()) return { stop: 'ROUND_LIMIT', budget: true };
+  const outcome = saved ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
+  if (!outcome.sent) return { stop: outcome.stop, budget: outcome.budget };
+  const item = ['ok', 'partial'].includes(outcome.result.outcome) ? outcome.result.items[0] : undefined;
+  if (typeof item?.fields.id !== 'string') {
+    return { missing: outcome.result.reason === 'EMPTY_OR_UNRECOGNIZED' ? 'channel_not_found' : 'lookup_unavailable' };
+  }
+  await ctx.profileCache?.write('youtube', 'channel_id', [{ account: handle, profile: item, fetchedAt: outcome.result.fetchedAt }]);
+  return { id: item.fields.id };
 }
 
 /** Newest post titles handed to the coach per account, each cut to this many characters. */
@@ -75,7 +99,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
     : Promise.resolve(null)).then(found => found ?? keywords()));
   let stopReason: string | null = null;
   let stopBudget = false;
-  for (const account of authorization.accounts) {
+  const done = new Set<string>();
+  for (let account of authorization.accounts) {
     const routes = BENCHMARK_ROUTE_KINDS[account.platform];
     if (!routes?.verified || routes.kinds.some(kind => !socialRequest(ctx, account.platform, kind, { account: account.account }))) {
       logger.warn('api', 'research_benchmark_account_skipped', { platform: account.platform,
@@ -83,6 +108,30 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       partial = true;
       continue;
     }
+    // Room for the account's own sub-calls plus any extra post pages its platform may need.
+    const extraPages = BENCHMARK_EXTRA_POST_PAGES[account.platform] ?? 0;
+    if (account.platform === 'youtube' && account.account.startsWith('@')) {
+      const handle = account.account;
+      const request = socialRequest(ctx, 'youtube', 'channel_id', { account: handle });
+      if (!request) {
+        logger.warn('api', 'research_benchmark_account_skipped', { platform: 'youtube', reason: 'HANDLE_ROUTE_UNAVAILABLE' });
+        partial = true;
+        continue;
+      }
+      const channel = await youtubeChannel(ctx, budget, request, handle, args,
+        () => budget.left >= 1 + routes.kinds.length + extraPages && ctx.lookupTime?.() !== false);
+      if ('stop' in channel) { partial = true; stopReason = channel.stop; stopBudget = channel.budget; break; }
+      if ('missing' in channel) {
+        logger.warn('api', 'research_benchmark_account_skipped', { platform: 'youtube', reason: channel.missing.toUpperCase() });
+        rows.push({ fields: { platform: 'youtube', account: handle, status: channel.missing }, missing: [] });
+        partial = true;
+        continue;
+      }
+      account = { platform: 'youtube', account: channel.id };
+    }
+    // Two links of one channel are one account.
+    if (done.has(`${account.platform}:${account.account}`)) continue;
+    done.add(`${account.platform}:${account.account}`);
     const refreshId = args.source.kind === 'refresh' ? args.source.refreshId : undefined;
     // Before a refresh claims the fetch: the claim replaces the evidence that holds the account's basis.
     const basis = await relevanceBasis(ctx.store, args.source, account, roundKeywords);
@@ -99,8 +148,6 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       continue;
     }
     // Cached evidence is free. Only a newly claimed attempt needs a full account allowance.
-    // Room for the account's own sub-calls plus any extra post pages its platform may need.
-    const extraPages = BENCHMARK_EXTRA_POST_PAGES[account.platform] ?? 0;
     if (budget.left < routes.kinds.length + extraPages || ctx.lookupTime?.() === false) {
       partial = true;
       stopReason = 'ROUND_LIMIT';

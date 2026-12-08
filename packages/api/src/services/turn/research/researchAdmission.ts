@@ -156,7 +156,9 @@ export async function admitResearchTurn(input: ResearchAdmissionInput): Promise<
   const used = [...priced.values()].filter(({ entry }) => entry.platform === 'web'
     ? (entry.kind === 'web_fetch' ? offered.has('web_fetch') : offered.has('web_search'))
     : fetchable.includes(entry.platform) && (BENCHMARK_ROUTE_KINDS[entry.platform]!.kinds.includes(entry.kind as never)
-      || (entry.kind === 'keyword_posts' || entry.kind === 'account_search') && discoverable.includes(entry.platform)));
+      || (entry.kind === 'keyword_posts' || entry.kind === 'account_search') && discoverable.includes(entry.platform)
+      // Optional: without it a YouTube @handle link is skipped; a channel link still works.
+      || entry.kind === 'channel_id'));
   const research = frozenResearchTurn.parse({
     version: RESEARCH_TURN_VERSION, configRevision: state.revision, phase: RESEARCH_PHASE, subcalls,
     reserve: RESEARCH_RESULT_RESERVE_BYTES,
