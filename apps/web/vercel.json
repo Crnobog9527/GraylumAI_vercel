@@ -65,6 +65,10 @@
     {
       "path": "/api/cron/runtime-recovery",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/model-admission",
+      "schedule": "* * * * *"
     }
   ]
 }

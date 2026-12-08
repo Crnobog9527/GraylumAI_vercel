@@ -24,6 +24,7 @@ import { settingsRouter } from './routers/settings';
 import { modelRouter } from './routers/model';
 import { modelReasoningRouter } from './routers/modelReasoning';
 import { modelPricingRouter } from './routers/modelPricing';
+import { modelAdmissionRouter } from './routers/modelAdmission';
 import { billingReportRouter } from './routers/billingReport';
 import { adminRouter } from './routers/admin';
 import { adminAccessRouter } from './routers/adminAccess';
@@ -59,6 +60,7 @@ export const appRouter = router({
   model: modelRouter,
   modelReasoning: modelReasoningRouter,
   modelPricing: modelPricingRouter,
+  modelAdmission: modelAdmissionRouter,
   billingReport: billingReportRouter,
   mentorBudget: mentorBudgetRouter,
   reportModel: reportModelRouter,

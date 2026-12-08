@@ -2,7 +2,7 @@
   "apps/web/src/app/(zh-hans)/admin/announcements/page.tsx": {"lines":691},
   "apps/web/src/app/(zh-hans)/admin/diagnostics/page.tsx": {"lines":813},
   "apps/web/src/app/(zh-hans)/admin/finance/page.tsx": {"lines":690},
-  "apps/web/src/app/(zh-hans)/admin/models/page.tsx": {"lines":751,"longLines":1},
+  "apps/web/src/app/(zh-hans)/admin/models/page.tsx": {"lines":746,"longLines":1},
   "apps/web/src/app/(zh-hans)/admin/page.tsx": {"lines":544,"longLines":1},
   "apps/web/src/app/(zh-hans)/admin/prompts/module-skill-editor.tsx": {"longLines":9},
   "apps/web/src/app/(zh-hans)/admin/settings/page.tsx": {"longLines":1},

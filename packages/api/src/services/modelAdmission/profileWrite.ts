@@ -5,7 +5,7 @@ import { paygProductionSettings } from '../turn/admission/paygHostPolicy';
 import { RUNTIME_PAYG_SETTING } from '../turn/settingKeys';
 import { buildProfile, type PassedSample } from './evaluate';
 import type { AdmissionRoute } from './route';
-import type { ActiveRun } from './state';
+import { readSetting, swapSetting, type ActiveRun } from './state';
 
 /*
  * MODEL-ADMIT: writes the measured profile into runtime_payg, the setting every turn quote reads. Every other profile and field
@@ -24,18 +24,16 @@ export async function writeAdmittedProfile(admin: SupabaseClient, run: ActiveRun
     outputLimit: run.outputLimit, reasoning: run.reasoning, samples });
   if (!profile) return { ok: false, reason: 'profile_invalid' };
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const row = await admin.from('system_settings').select('value').eq('key', RUNTIME_PAYG_SETTING).maybeSingle();
-    if (row.error) return { ok: false, reason: 'write_failed' };
-    const current = paygProductionSettings.safeParse(row.data?.value);
+    let row: { value: unknown } | null, saved: boolean;
+    try { row = await readSetting(admin, RUNTIME_PAYG_SETTING); } catch { return { ok: false, reason: 'write_failed' }; }
+    const current = paygProductionSettings.safeParse(row?.value);
     if (!current.success) return { ok: false, reason: 'payg_missing' };
     const profiles = [...current.data.profiles.filter(p => p.model !== run.model), profile];
     if (profiles.length > 16) return { ok: false, reason: 'profiles_full' };
-    const next = paygProductionSettings.safeParse({ ...(row.data!.value as object), profiles });
-    if (!next.success) return { ok: false, reason: 'profile_invalid' };
-    const saved = await admin.from('system_settings').update({ value: { ...(row.data!.value as object), profiles } })
-      .eq('key', RUNTIME_PAYG_SETTING).eq('value', JSON.stringify(row.data!.value)).select('key');
-    if (saved.error) return { ok: false, reason: 'write_failed' };
-    if (saved.data?.length) {
+    const value = { ...(row!.value as object), profiles };
+    if (!paygProductionSettings.safeParse(value).success) return { ok: false, reason: 'profile_invalid' };
+    try { saved = await swapSetting(admin, RUNTIME_PAYG_SETTING, row!.value, value); } catch { return { ok: false, reason: 'write_failed' }; }
+    if (saved) {
       logger.info('api', 'model_admission_profile_written', { runId: run.id, model: run.model, route: run.endpointTag,
         profileVersion: profile.profileVersion });
       return { ok: true, purposes: [...profile.purposes] };

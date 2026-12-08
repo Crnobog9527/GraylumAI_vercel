@@ -10,7 +10,7 @@ import { money, requestBody, type PlannedSample } from './plan';
 import { judgeSample } from './evaluate';
 import { sendSample } from './send';
 import { loadAdmissionRoute, type AdmissionRoute } from './route';
-import { readAdmissionConfig, readRuns, updateRuns, type ActiveRun, type RunSummary, type RunsState } from './state';
+import { readAdmissionConfig, readRuns, readSetting, updateRuns, type ActiveRun, type RunSummary, type RunsState } from './state';
 import { writeAdmittedProfile } from './profileWrite';
 import { RUNTIME_PAYG_SETTING } from '../turn/settingKeys';
 
@@ -47,10 +47,9 @@ export async function estimateAdmission(admin: SupabaseClient, modelId: string, 
 /** A model whose evidence another profile borrows (Opus from Sonnet) is not re-measured: replacing its evidence would leave the
  * borrower without a matching source, and the settings write would be refused after the money was spent. */
 async function lendsEvidence(admin: SupabaseClient, model: string) {
-  const row = await admin.from('system_settings').select('value').eq('key', RUNTIME_PAYG_SETTING).maybeSingle();
-  if (row.error) throw new Error('MODEL_ADMISSION_SETTINGS_UNAVAILABLE');
+  const row = await readSetting(admin, RUNTIME_PAYG_SETTING);
   // Read without the schema: a borrower must be found even in a setting that no longer validates.
-  const profiles = (row.data?.value as { profiles?: unknown } | null)?.profiles;
+  const profiles = (row?.value as { profiles?: unknown } | null)?.profiles;
   return Array.isArray(profiles) && profiles.some(p => (p as { evidenceSource?: { model?: unknown } } | null)?.evidenceSource?.model === model);
 }
 

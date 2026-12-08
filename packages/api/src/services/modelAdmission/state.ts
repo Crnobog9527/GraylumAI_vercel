@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { reasoningPolicy } from '../turn/admission/reasoningPolicy';
+import { systemSettingsTable } from '../../routers/adminShared';
 
 /*
  * MODEL-ADMIT run state. No new table: one server-managed system_settings row (the administrator's settings editor refuses
@@ -51,10 +52,19 @@ const EMPTY: RunsState = { version: 1, active: null, last: {} };
 
 export class AdmissionStateError extends Error {}
 
-async function readRow(db: SupabaseClient, key: string) {
-  const row = await db.from('system_settings').select('value').eq('key', key).maybeSingle();
+/** The one place this service reads system_settings, through the shared admin helper (scripts/pattern-ratchet.json). */
+export async function readSetting(db: SupabaseClient, key: string) {
+  const row = await systemSettingsTable(db).select('value').eq('key', key).maybeSingle();
   if (row.error) throw new AdmissionStateError('MODEL_ADMISSION_STATE_UNAVAILABLE');
   return row.data as { value: unknown } | null;
+}
+const readRow = readSetting;
+
+/** Stores `value` only if the row still holds `stored` (compare-and-swap of the whole value). False when someone wrote first. */
+export async function swapSetting(db: SupabaseClient, key: string, stored: unknown, value: unknown) {
+  const saved = await systemSettingsTable(db).update({ value }).eq('key', key).eq('value', JSON.stringify(stored)).select('key');
+  if (saved.error) throw new AdmissionStateError('MODEL_ADMISSION_STATE_UNAVAILABLE');
+  return Boolean(saved.data?.length);
 }
 
 export async function readAdmissionConfig(db: SupabaseClient): Promise<AdmissionConfig | null> {
@@ -81,15 +91,12 @@ export async function updateRuns(db: SupabaseClient, change: (state: RunsState) 
     if (!next) return null;
     const value = runsState.parse(next);
     if (stored === undefined) {
-      const inserted = await db.from('system_settings').insert({ key: ADMISSION_RUNS_KEY, value }).select('key');
+      const inserted = await systemSettingsTable(db).insert({ key: ADMISSION_RUNS_KEY, value }).select('key');
       if (inserted.error?.code === '23505') continue;
       if (inserted.error) throw new AdmissionStateError('MODEL_ADMISSION_STATE_UNAVAILABLE');
       if (inserted.data?.length) return value;
     } else {
-      const saved = await db.from('system_settings').update({ value })
-        .eq('key', ADMISSION_RUNS_KEY).eq('value', JSON.stringify(stored)).select('key');
-      if (saved.error) throw new AdmissionStateError('MODEL_ADMISSION_STATE_UNAVAILABLE');
-      if (saved.data?.length) return value;
+      if (await swapSetting(db, ADMISSION_RUNS_KEY, stored, value)) return value;
     }
   }
   throw new AdmissionStateError('MODEL_ADMISSION_STATE_BUSY');

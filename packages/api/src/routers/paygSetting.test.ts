@@ -32,3 +32,19 @@ it('RUNTIME-PROD: production PAYG writes are validated and the production databa
   await expect(caller.updateSystemSettings({key:'runtime_environment',value})).rejects.toMatchObject({code:'BAD_REQUEST'});
  expect(upsert).not.toHaveBeenCalled();
 });
+it('MODEL-ADMIT: the run record is never written here and the admission switch must carry a dollar cap',async()=>{
+ const profile={id:'test-admin',role:'admin',status:'active',nickname:'Test'};
+ const upsert=vi.fn();
+ const client={from:()=>({select(){return this;},eq(){return this;},single:async()=>({data:profile,error:null}),upsert})};
+ const caller=settingsRouter.createCaller({headers:new Headers(),user:{id:profile.id,app_metadata:{provider:'email'},
+  user_metadata:{email_verified:true}},isEmailVerified:true,authProvider:'email',hasSupabaseAdminPrivileges:true,
+  supabase:client,supabasePublic:{},supabaseAdmin:{from:()=>({select(){return this;},eq(){return this;},
+   single:async()=>({data:null,error:{code:'42501'}})})}} as unknown as Parameters<typeof settingsRouter.createCaller>[0]);
+ for(const value of [{version:1,active:null,last:{}},'x'])
+  await expect(caller.updateSystemSettings({key:'model_admission_runs',value})).rejects.toMatchObject({code:'BAD_REQUEST'});
+ for(const value of [{enabled:true},{enabled:true,maxRunUsd:'-1'},{enabled:true,maxRunUsd:5},'{"enabled":true,"maxRunUsd":"5"}'])
+  await expect(caller.updateSystemSettings({key:'model_admission',value})).rejects.toMatchObject({code:'BAD_REQUEST'});
+ await expect(caller.updateSystemSettings({key:'model_admission',value:{enabled:true,maxRunUsd:'5'}}))
+  .rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
+ expect(upsert).not.toHaveBeenCalled();
+});

@@ -15,13 +15,14 @@ import { STOP_LOSS_KEY } from './turn/settings/stopLossSettings';
 import { PROVIDER_PRICES_KEY } from './billingProviderPrices';
 import { ABSORB_CONFIG_KEY, ABSORB_ACK_KEY } from './bill2PlatformAlerts';
 import { MODEL_IDENTITY_GUARD_KEY } from './modelIdentity/guardSetting';
+import { ADMISSION_CONFIG_KEY, ADMISSION_RUNS_KEY, admissionConfig } from './modelAdmission/state';
 
 // Dedicated readers own these values and their validation, including serialized JSON.
 const dedicatedSettingKeys = new Set([
   REVIEW_SWITCH,REVIEW_MODEL,REVIEW_CAP,
   PAYMENT_CHANNEL_KEY, PAYG_HOST_SETTING, PAYG_PRODUCTION_SETTING, RUNTIME_ENVIRONMENT_SETTING, REPORT_SETTING, RUNTIME_RATE_LIMIT_KEY, PURPOSE_BUDGET_KEY,
   PROVIDER_PRICES_KEY, ABSORB_CONFIG_KEY, ABSORB_ACK_KEY, PAYG_START_THRESHOLDS_KEY, STOP_LOSS_KEY,
-  MODEL_IDENTITY_GUARD_KEY, PAYMENT_METHOD_ROUTES_KEY, FUSION_SETTINGS_KEY,
+  MODEL_IDENTITY_GUARD_KEY, PAYMENT_METHOD_ROUTES_KEY, FUSION_SETTINGS_KEY, ADMISSION_CONFIG_KEY, ADMISSION_RUNS_KEY,
   // Read by methodPayments checkout; the settings page has no field for it.
   'payment_terms_version',
 ]);
@@ -74,6 +75,12 @@ export function validatePaygAdminSetting(setting: { key: string; value?: unknown
   }
   if (setting.key === RUNTIME_ENVIRONMENT_SETTING) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: '正式库标记只能由上线批准的数据库操作写入' });
+  }
+  if (setting.key === ADMISSION_RUNS_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '准入测量记录只能由准入测量本身写入' });
+  }
+  if (setting.key === ADMISSION_CONFIG_KEY && !admissionConfig.safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '准入测量设置须为 {enabled, maxRunUsd}，上限为美元十进制字符串' });
   }
   if (setting.key === PAYG_START_THRESHOLDS_KEY && !paygStartThresholdsSchema.safeParse(setting.value).success) {
     ctx.addIssue({ code: 'custom', path: ['value'], message: '启动门槛须含版本、唯一模型和用途，以及美元十进制字符串' });

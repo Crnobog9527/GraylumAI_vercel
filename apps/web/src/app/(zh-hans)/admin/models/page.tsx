@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { trpc } from '@/trpc/client';
 import { ModelReasoningButton } from '@/components/admin/ModelReasoningDialog';
+import { ModelAdmissionButton } from '@/components/admin/ModelAdmissionDialog';
 import { ModelMultiplierPanel } from '@/components/admin/ModelMultiplierPanel';
 import { ProviderPricesEditor } from '@/components/admin/ProviderPricesEditor';
 import { ModelEditPriceSection } from '@/components/admin/ModelEditPriceSection';
@@ -16,14 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -526,6 +520,7 @@ export default function AdminModelsPage() {
                             )}
                           </Button>
                           <ModelReasoningButton modelId={model.id} name={model.name} />
+                          <ModelAdmissionButton modelId={model.id} name={model.name} />
                           <Button
                             variant="ghost"
                             size="icon"

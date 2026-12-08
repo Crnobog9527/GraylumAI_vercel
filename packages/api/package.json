@@ -95,6 +95,7 @@
     "./src/services/turn/db": "./src/services/turn/db.ts",
     "./src/services/turn/fusionRecovery": "./src/services/turn/fusionRecovery.ts",
     "./src/services/turn/recovery": "./src/services/turn/recovery.ts",
+    "./src/services/modelAdmission/runner": "./src/services/modelAdmission/runner.ts",
     "./src/services/turn/admission/newWorkGate": "./src/services/turn/admission/newWorkGate.ts",
     "./src/services/redisRateLimiter": "./src/services/redisRateLimiter.ts",
     "./src/services/connectors/shotviva/connect": "./src/services/connectors/shotviva/connect.ts",
