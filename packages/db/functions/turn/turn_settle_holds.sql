@@ -19,7 +19,10 @@ BEGIN
  FOR hold IN SELECT value FROM jsonb_array_elements(coalesce(t.policy->'topUps', '[]'::jsonb)) LOOP
   idx := idx + 1;
   part := least(left_charge, (hold->>'credits')::int);
-  PERFORM public.turn_settle_credits(p_actor_id, (hold->>'holdId')::uuid, part, t.id, idx);
+  -- BILL-ACTUAL: a turn billed on its actual usage freezes nothing at the open, so its first call's freeze is its first freeze and
+  -- settles under the turn's first spend row (turn:<id>:spend), where the credit records list the turn's searches.
+  PERFORM public.turn_settle_credits(p_actor_id, (hold->>'holdId')::uuid, part, t.id,
+    CASE WHEN idx = 1 AND t.policy->>'holdId' IS NULL AND t.policy->>'billing' = 'actual' THEN 0 ELSE idx END);
   left_charge := left_charge - part;
  END LOOP;
  IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
