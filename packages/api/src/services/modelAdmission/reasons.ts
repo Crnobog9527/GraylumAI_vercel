@@ -11,6 +11,8 @@ export const ADMISSION_REASONS: Record<string, string> = {
   reasoning_not_configured: '这个模型还没配好“交互对话”的思考设置，先配好再测量。',
   plan_failed: '无法为这个模型生成测量样本，请联系开发处理。',
   borrowed_source: '另一个模型的计费档案借用了这个模型的测量证据（例如 Opus 借用 Sonnet），重新测量会让那个模型失效，请联系开发处理。',
+  freeze_over_limit: '这个模型单次调用可能冻结的金额超过了止损单笔上限，不能准入（可以调低它的最大输出，或换更便宜的线路）。',
+  stop_loss_unavailable: '读不到止损设置里的单笔上限，无法确认单次冻结是否安全，暂时不能准入。',
   over_cap: '这次测量的最高可能花费超过了单次上限，测量不会开始。',
   estimate_changed: '价格或设置刚刚变了，请重新查看预计花费后再确认。',
   busy: '已经有一个模型在测量，等它结束再开始。',

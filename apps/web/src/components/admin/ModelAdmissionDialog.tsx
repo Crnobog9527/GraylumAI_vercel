@@ -23,7 +23,8 @@ export type AdmissionModelView = {
 export type AdmissionActive = { runId: string; modelId: string; done: number; total: number; spentUsd: string; capUsd: string;
   cancelling: boolean; startedAt: string } | null;
 export type AdmissionEstimate = { ok: true; model: string; endpointTag: string; upperUsd: string; capUsd: string | null;
-  maxRunUsd: string | null; samples: number; blocked: string | null } | { ok: false; reason: string };
+  maxRunUsd: string | null; samples: number; callUpperUsd?: string; uFastUsd?: string | null; blocked: string | null }
+  | { ok: false; reason: string };
 
 const PURPOSE_LABELS: Record<string, string> = {
   ordinary: '日常对话', skill: 'Skill 对话', skill_matching: 'Skill 匹配', report: '报告', fusion_review: '评审团评审',
@@ -64,6 +65,7 @@ export function AdmissionDetails({ view, active, estimate }: {
             （长文本比例、缓存、输出上限、工具调用）。</p>
           <p>最高可能花费 <strong>${estimate.upperUsd}</strong>（按每次调用的最高价相加，实际通常低得多）。
             {estimate.maxRunUsd ? `单次上限 $${estimate.maxRunUsd}，到上限即停止。` : ''}</p>
+          {estimate.callUpperUsd ? <p data-testid="model-admission-freeze">单次调用最多冻结 ${estimate.callUpperUsd}，止损单笔上限 ${estimate.uFastUsd}，未超过。</p> : null}
           <p>通过后写入计费档案，模型立刻可选；没通过不写任何东西。测量在后台进行，可以关掉这个窗口。</p>
           {estimate.blocked ? <p className="text-amber-400" data-testid="model-admission-blocked">{estimate.blocked}</p> : null}
         </div>

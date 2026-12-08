@@ -27,9 +27,14 @@ export const modelAdmissionRouter = router({
   estimate: adminProcedure.input(modelInput).query(async ({ ctx, input }) => {
     let estimate;
     try { estimate = await estimateAdmission(ctx.supabase, input.modelId); } catch (cause) { throw unavailable(cause); }
-    if (!estimate.ok) return { ok: false as const, reason: reasonText(estimate.reason) };
+    if (!estimate.ok) {
+      const freeze = 'callUpperUsd' in estimate && estimate.callUpperUsd
+        ? `（单次冻结上界 $${estimate.callUpperUsd}，止损单笔上限 ${estimate.uFastUsd ? `$${estimate.uFastUsd}` : '未设置'}）` : '';
+      return { ok: false as const, reason: reasonText(estimate.reason) + freeze };
+    }
     return { ok: true as const, model: estimate.route.model, endpointTag: estimate.route.endpointTag, upperUsd: estimate.upperUsd,
-      capUsd: estimate.capUsd, maxRunUsd: estimate.maxRunUsd, samples: estimate.samples,
+      capUsd: estimate.capUsd, maxRunUsd: estimate.maxRunUsd, samples: estimate.samples, callUpperUsd: estimate.callUpperUsd,
+      uFastUsd: estimate.uFastUsd,
       blocked: estimate.reason ? reasonText(estimate.reason) : null };
   }),
 

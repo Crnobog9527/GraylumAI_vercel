@@ -20,7 +20,7 @@ const M = 'model-1';
 const admitted: AdmissionModelView = { modelId: M, usableForChat: true, last: null,
   profile: { endpointTag: 'vendor/fp8', purposes: ['ordinary', 'skill', 'fusion_review'], source: 'run', borrowed: false } };
 const estimate = { ok: true as const, model: 'vendor/m', endpointTag: 'vendor/fp8', upperUsd: '12.5', capUsd: '12.5',
-  maxRunUsd: '20', samples: 74, blocked: null };
+  maxRunUsd: '20', samples: 74, callUpperUsd: '0.44', uFastUsd: '3.000000000000', blocked: null };
 const details = (props: Parameters<typeof AdmissionDetails>[0]) => renderToStaticMarkup(createElement(AdmissionDetails, props));
 
 describe('model admission', () => {
@@ -40,6 +40,7 @@ describe('model admission', () => {
     expect(html).toContain('$12.5');
     expect(html).toContain('单次上限 $20');
     expect(html).toContain('没通过不写任何东西');
+    expect(html).toContain('单次调用最多冻结 $0.44');
     expect(html).not.toContain('model-admission-blocked');
   });
 

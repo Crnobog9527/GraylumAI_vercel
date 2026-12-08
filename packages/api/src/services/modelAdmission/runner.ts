@@ -12,6 +12,7 @@ import { sendSample } from './send';
 import { loadAdmissionRoute, type AdmissionRoute } from './route';
 import { readAdmissionConfig, readRuns, readSetting, updateRuns, type ActiveRun, type RunSummary, type RunsState } from './state';
 import { writeAdmittedProfile } from './profileWrite';
+import { freezeCheck } from './freeze';
 import { RUNTIME_PAYG_SETTING } from '../turn/settingKeys';
 
 /*
@@ -36,11 +37,14 @@ export async function estimateAdmission(admin: SupabaseClient, modelId: string, 
   if (!loaded.ok) return { ok: false as const, reason: loaded.reason };
   if (await lendsEvidence(admin, loaded.route.model)) return { ok: false as const, reason: 'borrowed_source' as const };
   const { route } = loaded;
+  // One call of this model may not freeze more than the stop-loss single-call limit: refused before anything is spent.
+  const freeze = await freezeCheck(admin, route);
+  if (!freeze.ok) return { ok: false as const, reason: freeze.reason!, callUpperUsd: freeze.callUpperUsd, uFastUsd: freeze.uFastUsd };
   const capUsd = config?.enabled ? money(decimal(config.maxRunUsd) < decimal(route.plan.upperUsd)
     ? decimal(config.maxRunUsd) : decimal(route.plan.upperUsd)) : null;
   return { ok: true as const, route, upperUsd: route.plan.upperUsd, capUsd, enabled: Boolean(config?.enabled),
-    maxRunUsd: config?.maxRunUsd ?? null, samples: route.plan.samples.length,
-    reason: !config?.enabled ? 'disabled' as const : decimal(route.plan.upperUsd) > decimal(config.maxRunUsd) ? 'over_cap' as const
+    maxRunUsd: config?.maxRunUsd ?? null, samples: route.plan.samples.length, callUpperUsd: freeze.callUpperUsd,
+    uFastUsd: freeze.uFastUsd, reason: !config?.enabled ? 'disabled' as const : decimal(route.plan.upperUsd) > decimal(config.maxRunUsd) ? 'over_cap' as const
       : undefined };
 }
 
@@ -186,6 +190,9 @@ async function advance(admin: SupabaseClient, initial: ActiveRun, leaseId: strin
     if (run.cancelling) return finish(admin, run, plan, 'cancelled', 'cancelled', undefined, deps);
   }
   if (plan.every(sample => run.results[sample.id]?.state === 'passed')) {
+    // The stop-loss limit may have been lowered while the run went: checked again before anything is written.
+    const freeze = await freezeCheck(admin, route);
+    if (!freeze.ok) return finish(admin, run, plan, 'failed', freeze.reason, undefined, deps);
     const written = await writeAdmittedProfile(admin, run, route);
     return written.ok ? finish(admin, run, plan, 'passed', undefined, written.purposes, deps)
       : finish(admin, run, plan, 'failed', written.reason, undefined, deps);

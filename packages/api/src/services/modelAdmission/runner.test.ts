@@ -30,8 +30,10 @@ function admissionRoute(limits = base.limits): AdmissionRoute {
 }
 
 /** system_settings only, with the compare-and-swap the code relies on. */
+const stopLoss = (uFastUsd: number) => ({ enabled: true, stopLoss: { limitUsd: 100, p: 8, poolSize: 8, uFastUsd, uBigUsd: 10 } });
 function fakeDb(rows: Record<string, unknown>) {
-  const store = new Map(Object.entries(rows).map(([k, v]) => [k, structuredClone(v)]));
+  // Staging's stop-loss single-call limit is 3 dollars; a row given by the test wins.
+  const store = new Map(Object.entries({ core_path_v2: stopLoss(3), ...rows }).map(([k, v]) => [k, structuredClone(v)]));
   const from = (table: string) => {
     if (table !== 'system_settings') throw new Error('unexpected table ' + table);
     return {
@@ -107,6 +109,24 @@ it('estimates the highest possible cost and refuses to start when off, over the 
   expect(on.store.has(ADMISSION_RUNS_KEY)).toBe(false);
   routeState.refusal = 'reasoning_not_configured';
   expect(await estimateAdmission(on.db, MODEL_ID)).toEqual({ ok: false, reason: 'reasoning_not_configured' });
+});
+
+it('a model whose one call could freeze more than the stop-loss single-call limit is refused before any spend', async () => {
+  const plan = (routeState.current as AdmissionRoute).plan;
+  // 196608 bytes + 8192 prompt tokens at 1.2 $/M and 32768 output tokens at 6 $/M: about 0.45 dollars per call.
+  const low = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config(), core_path_v2: stopLoss(0.2) });
+  expect(await estimateAdmission(low.db, MODEL_ID)).toMatchObject({ ok: false, reason: 'freeze_over_limit', uFastUsd: '0.200000000000' });
+  expect(await startAdmission(low.db, { modelId: MODEL_ID, confirmUsd: plan.upperUsd, actorId: 'admin' }))
+    .toEqual({ ok: false, reason: 'freeze_over_limit' });
+  const none = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config(), core_path_v2: { enabled: true } });
+  expect(await estimateAdmission(none.db, MODEL_ID)).toMatchObject({ ok: false, reason: 'stop_loss_unavailable' });
+  // Lowered while the run went: every probe passes, nothing is written.
+  const { db, store } = fakeDb({ runtime_payg: payg(), [ADMISSION_CONFIG_KEY]: config() });
+  await startAdmission(db, { modelId: MODEL_ID, confirmUsd: plan.upperUsd, actorId: 'admin' });
+  store.set('core_path_v2', stopLoss(0.2));
+  expect(await tickAdmission(db, { transport: transport(), budget: longBudget() })).toBe('failed');
+  expect(runsState.parse(store.get(ADMISSION_RUNS_KEY)).last[MODEL_ID]).toMatchObject({ reason: 'freeze_over_limit', passed: 4 });
+  expect(store.get('runtime_payg')).toEqual(payg());
 });
 
 it('a model whose evidence another profile borrows is not re-measured', async () => {
