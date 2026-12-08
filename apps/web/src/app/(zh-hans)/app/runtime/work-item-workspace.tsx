@@ -22,7 +22,7 @@ import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { MinutesButton, SessionMinutesPanel, useSessionMinutes } from '@/components/opc/session-minutes';
 import { asksForMinutes } from '@/lib/session-minutes';
-import { cutReplyTurn, workItemCutNotice } from '@/lib/balance-cut';
+import { useBalanceCut } from '@/hooks/use-balance-cut';
 import { RUNTIME_CHOICES_STALE_MS } from '@/lib/runtime-choices';
 import { trpc } from '@/trpc/client';
 import { clearForSend, forgetPending, markPendingRestored, openingDraftWithReferences, readPending, rememberPending, requestIdFor } from './send-input';
@@ -83,6 +83,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
     setInput(next);
     localStorage.setItem(inputKey, next);
   });
+
+  const cut = useBalanceCut(chat.view);
 
   const workItem = useMemo(() => {
     for (const business of library.data?.businesses ?? [])
@@ -189,8 +191,6 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   const asked = (turnId: number | null) => messages.find(m => m.role === 'user' && m.turnId === turnId)?.content ?? null;
   // VOICE-ABORT-FIX: a question whose round was voided (no saved reply) still shows where it was asked, as in the free chat.
   const unanswered = unansweredByPlace(messages);
-  // BILL-ACTUAL: the newest reply stopped where the balance ran out; the line sits under it.
-  const cutTurn = cutReplyTurn(chat.view);
   const unansweredAt = (place: number) => (unanswered.get(place) ?? []).filter(m => !m.content.startsWith(WORK_CONTINUE)).map(m =>
     <RuntimeTurnView key={'unanswered-' + m.seq} userText={shownRuntimeInput(m.content)}>
       <ChatInlineNotice tone="status">{UNANSWERED_NOTE}</ChatInlineNotice>
@@ -209,6 +209,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   }, [sessionId, signature, chat.live?.text.length]);
   const workRows = useMemo(() => workRowsOf(chat.view?.calls ?? []), [chat.view?.calls]);
   const paused = chat.paused && !chat.sending;
+  // BILL-ACTUAL: the line under a reply the balance cut. Its continuation is a plain one (no `workItem`: the server takes none there).
+  const cutNotice = chat.continuing ? null : cut.notice(busy, turnId => void chat.continueCut(turnId, cut.refused));
   const notices = [
     ...(paused
       ? [
@@ -340,7 +342,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
                   {reply.turnId !== null && <TurnStepList steps={chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? []} />}
                   {reply.turnId !== null && <AgentWorkStatus items={workRows.get(reply.turnId) ?? []} />}
                   <RuntimeReply text={text} />
-                  {reply.turnId !== null && reply.turnId === cutTurn && <ChatNoticeList notices={[workItemCutNotice(cutTurn)]} />}
+                  {cutNotice && reply.turnId === cut.turnId && <ChatNoticeList notices={[cutNotice]} />}
                   {canSave && saveKinds.length > 0 && (
                     <WorkSaveActions
                       kinds={saveKinds}

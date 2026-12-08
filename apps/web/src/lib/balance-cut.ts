@@ -55,17 +55,6 @@ export function balanceCutNotice(input: {
   };
 }
 
-/**
- * A topic window (content conversation): the server takes no `continueOf` there, so the line says to top up and send a message; the
- * model writes on from the cut reply, which is in the conversation's history.
- */
-export function workItemCutNotice(turnId: number): ChatNotice {
-  return {
-    id: 'balance-cut-' + turnId, tone: 'warning', text: BALANCE_CUT_NOTICE + '。充值后直接发一条消息，就能接着写。',
-    actions: [{ label: '去充值', href: TOP_UP_HREF, onClick: () => {} }],
-  };
-}
-
 /** The words for a billing code of a turn that saved no reply (a continuation included), or null for any other code. */
 export function unsavedBalanceText(code: string): string | null {
   if (code === 'TURN_INSUFFICIENT_CREDITS') return '余额不足，请充值后继续。这次没有扣费。';

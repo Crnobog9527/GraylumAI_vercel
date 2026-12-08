@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { getCreditsRechargeAction } from '@/components/credits/balancePresentation';
 import {
-  balanceCutNotice, BALANCE_CUT_NOTICE, continueMode, CONTINUE_AFTER_TOPUP, cutReplyTurn, TOP_UP_HREF, unsavedBalanceText, workItemCutNotice,
+  balanceCutNotice, BALANCE_CUT_NOTICE, continueMode, CONTINUE_AFTER_TOPUP, cutReplyTurn, TOP_UP_HREF, unsavedBalanceText,
 } from './balance-cut';
 
 const reply = (turnId: number | null, balanceCut?: boolean) => ({ role: 'assistant' as const, turnId, ...(balanceCut ? { balanceCut } : {}) });
@@ -58,11 +58,6 @@ describe('充值后继续', () => {
     link.actions![0]!.onClick();
     expect(pressed).toBe(1);
     expect(TOP_UP_HREF).toBe(getCreditsRechargeAction('ready').href);
-  });
-  it('offers no continuation button in a topic window, where the user just sends a message after topping up', () => {
-    const notice = workItemCutNotice(7);
-    expect(notice.text).toContain(BALANCE_CUT_NOTICE);
-    expect(notice.actions).toMatchObject([{ label: '去充值', href: TOP_UP_HREF }]);
   });
   it('has plain words for the billing codes, never an estimate of what a reply costs', () => {
     for (const code of ['TURN_INSUFFICIENT_CREDITS', 'TURN_BALANCE_CUT', 'TURN_CONTINUE_DENIED']) {
