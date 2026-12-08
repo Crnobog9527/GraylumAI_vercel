@@ -15,6 +15,7 @@ import {reportCases} from './report-cases.mjs';
 import {topicAccountCases,topicCases,topicRebindCases} from './topic-cases.mjs';
 import {reportFinalCases} from './report-final-cases.mjs';
 import {workContentCases} from './work-content-cases.mjs';
+import {saveChainCases} from './save-chain-cases.mjs';
 import {minutesCases} from './minutes-cases.mjs';
 import {holdCases} from './hold-cases.mjs';
 import {actualCases} from './actual-cases.mjs';
@@ -829,6 +830,7 @@ try{
  await actualCases({c,one,open,record,close,balance,account,policy,refusal,peer,hash,dayTotals,report});
  await stopLossCases({c,one,open,begin,identity,record,close,balance,account,policy,refusal,peer,report});
  await workContentCases({c,one,open,begin,record,close,account,policy,refusal,report});
+ await saveChainCases({c,one,open,record,account,policy,refusal,hash,report});
  await minutesCases({c,one,open,begin,record,close,balance,account,policy,refusal,report});
  await screenshotCases({c,one,open,begin,identity,record,balance,account,refusal,report});
 }catch(error){report.failed=String(error.stack??error);process.exitCode=1;}
