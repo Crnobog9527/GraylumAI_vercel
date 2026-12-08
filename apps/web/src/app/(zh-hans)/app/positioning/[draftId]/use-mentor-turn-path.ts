@@ -11,7 +11,7 @@ import { turnBusyForCredits } from "@/components/opc/credits-label";
 import type { MentorRequest } from "./mentor-turn";
 import { mentorOnTurnPath, mentorPathReady } from "./mentor-path-gate";
 import {
-  isTurnExecution, releaseResumedRequests, turnExecutionId, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory,
+  isTurnExecution, releaseResumedRequests, turnExecutionId, mentorContinueBody, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory,
   type TurnHistory,
 } from "./mentor-turn-path";
 
@@ -59,7 +59,11 @@ export function useMentorTurnPath(sessionId: string | undefined, draftId: string
   // The sidebar balance while a turn holds its freeze (a draft or reply being made, also after a refresh): see credits-label.ts.
   const creditsBusy = Boolean(sessionId) && turnBusyForCredits({ viewRead: view !== null, viewFailed: failed, busy: Boolean(view?.activeTurn),
     paused: Boolean(paused) });
-  return { on, ready, creditsBusy, turns: projected.turns, owns: isTurnExecution, stepOpened,
+  return { on, ready, creditsBusy, view, turns: projected.turns, owns: isTurnExecution, stepOpened,
+    /** BILL-ACTUAL: the stream of the turn that goes on with the reply `cut` stopped at, on the same step. */
+    continueCut(cut: number, ids: { sessionId: string; moduleId: string; stepId: string }) {
+      return async () => readAfter(mentorTurnEvents(mentorContinueBody(cut, ids, crypto.randomUUID())));
+    },
     /** 继续 after a pause for credits: the server has what was asked, so any device can press it. */
     notices(stream: (open: () => Promise<AsyncIterable<AgentTurnEvent>>) => void): ChatNotice[] {
       if (!paused) return [];

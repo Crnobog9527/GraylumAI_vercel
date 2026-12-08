@@ -22,6 +22,7 @@ import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { MinutesButton, SessionMinutesPanel, useSessionMinutes } from '@/components/opc/session-minutes';
 import { asksForMinutes } from '@/lib/session-minutes';
+import { useBalanceCut } from '@/hooks/use-balance-cut';
 import { RUNTIME_CHOICES_STALE_MS } from '@/lib/runtime-choices';
 import { trpc } from '@/trpc/client';
 import { clearForSend, forgetPending, markPendingRestored, openingDraftWithReferences, readPending, rememberPending, requestIdFor } from './send-input';
@@ -31,7 +32,9 @@ import { workRowsOf } from './turn-work-rows';
 import { useStoredSendCleanup } from './use-stored-send-cleanup';
 import { useTurnChat } from './use-turn-chat';
 import { displayReply, shownRuntimeInput } from './work-input';
-import { currentFinalScript, guideRequest, SAVE_KINDS, savable, WORK_CONTINUE, type ContentVersion, type SaveKind, type SaveOperation } from './work-turn-path';
+import {
+  currentFinalScript, cutChains, guideRequest, SAVE_KINDS, savable, savedKinds, WORK_CONTINUE, type ContentVersion, type SaveOperation
+} from './work-turn-path';
 import { useWorkItemSteps } from './use-work-item-steps';
 import { TYPE_LABEL, WorkSaveActions, WorkTypeChoice } from './work-item-parts';
 import workStyles from './runtime-work.module.css';
@@ -82,6 +85,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
     setInput(next);
     localStorage.setItem(inputKey, next);
   });
+
+  const cut = useBalanceCut(chat.view);
 
   const workItem = useMemo(() => {
     for (const business of library.data?.businesses ?? [])
@@ -186,6 +191,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askedMinutes, chat.busy, minutes.startFromChat]);
   const asked = (turnId: number | null) => messages.find(m => m.role === 'user' && m.turnId === turnId)?.content ?? null;
+  const chains = cutChains(replies, asked);
   // VOICE-ABORT-FIX: a question whose round was voided (no saved reply) still shows where it was asked, as in the free chat.
   const unanswered = unansweredByPlace(messages);
   const unansweredAt = (place: number) => (unanswered.get(place) ?? []).filter(m => !m.content.startsWith(WORK_CONTINUE)).map(m =>
@@ -206,6 +212,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   }, [sessionId, signature, chat.live?.text.length]);
   const workRows = useMemo(() => workRowsOf(chat.view?.calls ?? []), [chat.view?.calls]);
   const paused = chat.paused && !chat.sending;
+  // BILL-ACTUAL: the line under a reply the balance cut. Its continuation is a plain one (no `workItem`: the server takes none there).
+  const cutNotice = chat.continuing ? null : cut.notice(busy, turnId => void chat.continueCut(turnId, cut.refused));
   const notices = [
     ...(paused
       ? [
@@ -323,11 +331,13 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
               <WorkTypeChoice disabled={busy || editPending || typePending} onChoose={value => void setType(value)} />
             )}
             {replies.map((reply, index) => {
+              // `request`: what the whole piece answers (a continuation of a cut reply has no message of its own).
               const question = asked(reply.turnId),
-                canSave = savable(question) && reply.turnId !== null && Boolean(reply.content),
-                text = displayReply(question, reply.content);
-              const saved: Partial<Record<SaveKind, number>> = {};
-              for (const v of versions) if (v.turnId === reply.turnId && reply.turnId !== null) saved[v.kind as SaveKind] = v.version;
+                { head, tail } = chains[index]!,
+                request = asked(head.turnId),
+                canSave = savable(request) && reply.turnId !== null && Boolean(reply.content),
+                text = displayReply(request, reply.content);
+              const saved = savedKinds(versions, reply.turnId, tail.turnId);
               return (<Fragment key={reply.seq}>
                 {unansweredAt(index)}
                 <RuntimeTurnView
@@ -337,6 +347,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
                   {reply.turnId !== null && <TurnStepList steps={chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? []} />}
                   {reply.turnId !== null && <AgentWorkStatus items={workRows.get(reply.turnId) ?? []} />}
                   <RuntimeReply text={text} />
+                  {cutNotice && reply.turnId === cut.turnId && <ChatNoticeList notices={[cutNotice]} />}
                   {canSave && saveKinds.length > 0 && (
                     <WorkSaveActions
                       kinds={saveKinds}

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { STREAM_INTERRUPTED } from "./mentor-turn";
 import { envelopeWithExecution, isRefusedBeforeAdmission, parseStepEnvelope } from "./mentor-turn";
 import { envelopeExecution } from "./step-recovery";
-import { releaseResumedRequests, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory, TurnRefused } from "./mentor-turn-path";
+import { releaseResumedRequests, mentorContinueBody, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory, TurnRefused } from "./mentor-turn-path";
 
 const view = (messages: unknown[], activeTurn: unknown = null) => ({ activeTurn, lastTurn: null, messages, calls: [] }) as never;
 const reply = (seq: number, turnId: number, stepId = "s1") => ({ seq, role: "assistant", turnId, content: JSON.stringify({ format: "agent-turn.v1", message: "好", card: null, stepId }) });
@@ -15,6 +15,13 @@ describe("mentor on the turn path", () => {
     expect(history.turns).toEqual([{ executionId: "turn:4", stepId: "s1", questionId: null, kind: "mentor" }]);
     expect(history.executions.map(e => [e.executionId, e.state, e.input])).toEqual([["turn:4", "completed", "我做健身"], ["turn:5", "running", null]]);
     expect(history.activeExecution).toBe("turn:5");
+  });
+  it("BILL-ACTUAL: continues a cut reply on its step; the continuation is a reply with no message of the user's", () => {
+    const ids = { sessionId: "s", moduleId: "m", stepId: "s1" };
+    expect(mentorContinueBody(4, ids, "r")).toEqual({ kind: "mentor", ...ids, requestId: "r", text: "继续", organizeAfter: false, continueOf: 4 });
+    const history = turnHistory(view([{ seq: 1, role: "user", turnId: 4, content: "我做健身" }, reply(2, 4), reply(3, 6)]));
+    expect(history.executions.map(e => [e.executionId, e.input])).toEqual([["turn:4", "我做健身"], ["turn:6", null]]);
+    expect(history.turns.map(turn => [turn.stepId, turn.kind])).toEqual([["s1", "mentor"], ["s1", "mentor"]]);
   });
   it("names the request each saved exchange answered and the one a resumed turn continued (review of #2095)", () => {
     const own = "6f1c2b3a-1111-4222-8333-444455556666", root = "7a2d3c4b-2222-4333-8444-555566667777";

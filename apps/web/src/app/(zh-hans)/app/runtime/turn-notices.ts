@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ToolAvailability } from '@repo/api/src/services/turn/tools/types';
 import { CONTENT_SOURCE_MESSAGES } from '@repo/api/src/shared/contentSourceMessages';
+import { BALANCE_CUT_NOTICE, unsavedBalanceText } from '@/lib/balance-cut';
 import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 
 /*
@@ -10,7 +11,9 @@ import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 export const TURN_CONTINUE = '继续';
 export const TURN_PAUSED_NOTICE = '积分不足，这一轮已暂停，已完成的部分不会重复扣费。充值后点继续。超过 24 小时未继续会自动退回。';
 const REFUSED: Record<string, string> = {
-  TURN_INSUFFICIENT_CREDITS: '积分不足，这条消息没有发送，也没有扣费。充值后可以再次发送。',
+  TURN_INSUFFICIENT_CREDITS: '余额不足，请充值后继续。这条消息没有发送，也没有扣费。',
+  // BILL-ACTUAL: a "充值后继续" the server refused (the conversation moved on, or that reply is not a cut one).
+  TURN_CONTINUE_DENIED: unsavedBalanceText('TURN_CONTINUE_DENIED')!,
   TURN_RATE_LIMITED: '发送太频繁，这条消息没有发送。请稍后再试。',
   TURN_NEW_CALLS_PAUSED: '服务暂时暂停了新请求，这条消息没有发送，也没有扣费。',
   TURN_LIMIT_UNAVAILABLE: '暂时无法确认用量，这条消息没有发送，也没有扣费。请稍后再试。',
@@ -50,6 +53,9 @@ const FAILED: Record<string, string> = {
   // "pick another model": the system chooses the model (the composer only shows Auto), so that is advice the user cannot follow.
   TURN_MODEL_METERING_BLOCKED: '这个模型暂时停用，这一轮没有完成，积分已退回。请稍后再试。',
   TURN_PAUSED_FOR_CREDITS: TURN_PAUSED_NOTICE,
+  // BILL-ACTUAL (Owner 12-08): the balance ran out mid-reply; the shown part is saved (the page offers to go on under it).
+  TURN_BALANCE_CUT: BALANCE_CUT_NOTICE + '。',
+  TURN_CALL_TOO_LARGE: '这次请求超过了单次处理上限，没有完成，积分已退回。请缩短内容，或开一个新对话。',
   // A turn with a screenshot cannot pause (a resume could not send the image to the model again): it ends refunded instead.
   TURN_IMAGE_CREDITS_LOW: '积分不足，带截图的这一轮没有完成，已全额退回积分。充值后请重新附上截图发送。',
   // Owner 2026-11-11: a turn cut off saved no answer and charges nothing; its freeze returns once the provider cost is known.

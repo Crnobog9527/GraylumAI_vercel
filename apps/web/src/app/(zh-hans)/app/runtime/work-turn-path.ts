@@ -57,6 +57,32 @@ export const currentFinalScript = (versions: readonly ContentVersion[]) =>
 /** A reply the user can save: not the opening guide's, not an old package's (CONTENT-CONVERSATION-2: any Skill or none). */
 export const savable = (asked: string | null) => !asked?.startsWith(WORK_CONTINUE) && !asked?.startsWith(VIDEO_PACKAGE);
 
+/**
+ * BILL-ACTUAL: a reply the balance cut and its continuations are one piece of writing, which the server saves whole from any of them.
+ * Per reply, the first and last of its piece. A continuation has no message of the user's and follows a cut reply.
+ */
+export function cutChains<T extends { turnId: number | null; balanceCut?: boolean | null }>(
+  replies: readonly T[], asked: (turnId: number | null) => string | null
+): Array<{ head: T; tail: T }> {
+  const goesOn = (index: number) => index > 0 && replies[index - 1]!.balanceCut === true && asked(replies[index]!.turnId) === null;
+  const chains: Array<{ head: T; tail: T }> = [];
+  replies.forEach((reply, index) => {
+    const chain = goesOn(index) ? chains[index - 1]! : { head: reply, tail: reply };
+    chain.tail = reply;
+    chains.push(chain);
+  });
+  return chains;
+}
+/**
+ * The versions shown as saved under a reply: those saved from it, or from the last reply of its piece (which holds all of it). One
+ * saved from an earlier part may predate the continuation, so it never takes the later parts' buttons away.
+ */
+export function savedKinds(versions: readonly ContentVersion[], turnId: number | null, tail: number | null): Partial<Record<SaveKind, number>> {
+  const saved: Partial<Record<SaveKind, number>> = {};
+  for (const v of versions) if (turnId !== null && (v.turnId === turnId || v.turnId === tail)) saved[v.kind as SaveKind] = v.version;
+  return saved;
+}
+
 export const guideRequest = (stage: string, label: string) =>
   `${WORK_CONTINUE} 工作阶段 ${stage}。用户选择继续这条${label}选题。` +
   '请遵循当前Skill，结合现有简报、对话与已保存成果，判断当前进度与适合的讨论方式。' +
