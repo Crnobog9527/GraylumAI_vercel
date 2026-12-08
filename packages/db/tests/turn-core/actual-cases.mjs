@@ -158,6 +158,11 @@ export async function actualCases(t){
   assert.equal(await balance(a),1000,'the check is never the user\'s');
   await record(a,o.turnId,1,{n:0.01,actual:0.01});
   await begin(a,o.turnId,2);await record(a,o.turnId,2,{n:0.015,actual:0.015});
+  // A paid tool above U_fast is refused before anything is frozen or reserved (the open reserves nothing for it).
+  const day=await dayTotals();
+  assert.match(await refusal(oldBegin(a,o.turnId,3,{kind:'tool',paid:true,upper:1.5})),/TURN_CALL_TOO_LARGE/);
+  assert.equal(await balance(a),991);assert.deepEqual(await dayTotals(),day);
+  assert.equal(await one('select count(*)::int v from turn_calls where turn_id=$1 and seq=3',[o.turnId]),0);
   assert.equal((await oldBegin(a,o.turnId,3,{kind:'tool',paid:true,upper:0.01})).status,'dispatched');
   assert.equal(await balance(a),985,'9 for the model call, 6 for the tool');
   await record(a,o.turnId,3,{n:0.01,actual:0.01});
@@ -213,6 +218,6 @@ export async function actualCases(t){
   'BILL-ACTUAL 0554: balance short mid-reply gives a smaller T (balanceLimited), charge = what the balance had, the overdraft absorbed, never negative',
   'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries N; non-cuttable needs its whole output',
   'BILL-ACTUAL 0554: TURN_CALL_TOO_LARGE, T capped by U_fast, stop-loss reserves and releases each call, budget_conflict blocks the model',
-  'BILL-ACTUAL 0554: decision and paid tool on the old begin, two sessions share one balance, continueOf accepted only after a balance cut',
+  'BILL-ACTUAL 0554: decision and paid tool on the old begin (a paid tool above U_fast refused), two sessions share one balance, continueOf accepted only after a balance cut',
   'BILL-ACTUAL 0554: the old begin refuses a model call on the new shape and the new begin refuses the old shape');
 }

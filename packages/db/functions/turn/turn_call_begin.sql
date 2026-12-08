@@ -256,7 +256,9 @@ BEGIN
       step := least(ceil(unit * (p_in_est_usd + granted * p_out_usd))::integer - rem, avail);
     END IF;
   ELSIF p_call_kind = 'tool' AND p_paid THEN
-    -- A paid tool is bought whole: its bound comes from the credits left and the balance, never the overdraft.
+    -- A paid tool is bought whole: its bound comes from the credits left and the balance, never the overdraft. The open reserves
+    -- nothing for it (uTurnUsd), so one transaction's stop-loss share is checked here, as for a model call.
+    IF p_upper_usd > u_fast THEN RAISE EXCEPTION 'TURN_CALL_TOO_LARGE' USING ERRCODE='P0001'; END IF;
     v_upper := p_upper_usd;
     need := ceil(q * p_upper_usd * p_multiplier);
     IF rem < need THEN
