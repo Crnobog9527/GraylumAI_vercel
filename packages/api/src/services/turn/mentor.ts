@@ -248,7 +248,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         shortfall: flowRaw.shortfall ?? null, discoveryOf: async card => known[card] ?? null }));
     }
     const system = mentorSystem({ skillText: skill.text, skillEntryChars: skill.entryChars, brandIdentity: catalog.brandIdentity,
-      mode: ctx.mode, host, skillFile: true, summary,
+      mode: ctx.mode, host, skillFile: !extending, summary,
       replyRule: replySettingInstructions(effectiveReplyLocale(opened.replyLanguage)) });
     // The coach alone learns that this step's confirmation card was already asked for (the organizer reads the plain host).
     const asked = !summary && host.confirmation?.stepReady === true && confirmationAsked(opened.history, input.stepId, ctx.roundId);
@@ -267,7 +267,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 4. History: newest that fits what the budget leaves after the system message, the tools, the current message and the
     // continuation reserve. The three cache breakpoints (mentorPrompt.ts): SKILL.md end, system end, last plain history.
     // The continuation reserve: the largest prepared file as the tool result is embedded in the request (twice JSON-escaped).
-    const toolBytes = (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
+    // A continuation is offered no tool (it only finishes the cut text), so it reserves no room for one: under a large Skill and a
+    // 90000-byte model bound that reserve left no room for the cut reply, and the coach went on blind (#2116 round 8, step 16).
+    const toolBytes = extending ? 0
+      : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
     const required = Buffer.byteLength(system.instructions) + Buffer.byteLength(userMessage) + toolBytes + MARKER_RESERVE_BYTES + 8192;
     // The tools come with room for one result; without it a benchmark or link turn is refused, any other goes on without them.
     const researchBytes = research ? benchmarkToolBytes(research) : 0;
@@ -280,6 +283,9 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const projected = projectHistory(projectMentorHistory(opened.history));
     const history = extending ? continuationHistory(projected, Math.max(left, 0), trimKeepingUserWords)
       : trimKeepingUserWords(projected, Math.max(left, 0));
+    // A continuation that cannot carry any of the cut reply would only ask the coach to go on from text it never sees: refused
+    // before anything is sent, the turn refunded.
+    if (extending && history[history.length - 1]?.role !== 'assistant') throw new TurnStop('TURN_INPUT_TOO_LARGE');
     const promptCache = system.prefixChars > 0 ? freezeSharedPromptCache({ real: true, model: mentor.model,
       cacheWriteUsdPerMillion: mentor.providerLimits.cacheWriteUsdPerMillion, instructions: system.instructions,
       prefixChars: system.prefixChars, historyMarker: !opening }) : undefined;
@@ -301,7 +307,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         if (!gate.ok) throw new TurnStop(GATE_CODES[gate.reason]); }, onStop: stop => { stopped = stop; } }) : undefined;
     // Each tool but the question card tells the page when it starts and ends (a `step` event); the benchmark tools keep their own stop handling.
     const cardTools = summary || extending ? [] : [groundedCardTool(() => sources, { opening, firstOpening })];
-    const tools = withStepEvents([...cardTools, mentorSkillFileTool(prepared, binding), ...benchmark?.tools ?? []],
+    const tools = withStepEvents([...cardTools, ...extending ? [] : [mentorSkillFileTool(prepared, binding)], ...benchmark?.tools ?? []],
       emitStep, new Map(), undefined, methodName, METHOD_STEP_ID);
     const context: RequestContext = { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: tools.map(t => t.name), network: 'deny',
       reasoning: mentor.reasoning, hostTurnContext: { opening }, ...(promptCache ? { promptCache } : {}),
