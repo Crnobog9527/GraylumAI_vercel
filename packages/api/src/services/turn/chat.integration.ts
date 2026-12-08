@@ -7,6 +7,7 @@ import { pricingConfig } from '../__tests__/fixtures/runtimePricing';
 import { clearTestOpenRouterKey, seedTestOpenRouterKey } from '../models/openRouterKey.testing';
 import { ensurePositioningProfilePlans } from '../__tests__/fixtures/positioningProfilePlans';
 import { clearCatalogCache, withCatalogRequest } from './settings/catalogCache';
+import { CONTINUED_REPLY_MARK } from './history';
 import type { PositioningClassifier } from './admission/positioningGate';
 import { POSITIONING_MARKER } from './admission/positioningFallback';
 import { runChatTurn, CORE_PATH_SETTING, type ChatDeps } from './chat';
@@ -635,6 +636,46 @@ it('RUNTIME: BILL-ACTUAL: a reply stops where the balance ends, keeps and charge
   expect((await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: unsent })).events.at(-1))
     .toMatchObject({ type: 'error', code: 'TURN_CONTINUE_DENIED' });
   expect(unsent).not.toHaveBeenCalled();
+});
+
+it('RUNTIME: BILL-ACTUAL: a cut reply longer than the history room is continued from its ending, not without it', async () => {
+  // The model must see where the reply stopped: a cut reply over the room is sent cut to its verbatim ending, after the question.
+  const f = await setup(30), bodies: string[] = [];
+  await realScalePrices(f.modelId);
+  const long = 'start of the long reply ' + 'x'.repeat(20000) + ' WHERE IT STOPPED';
+  const cut: typeof fetch = async (_url, init) => { bodies.push(String(init?.body)); return new Response(textFrame('gen-cut', long)
+    + frame('gen-cut', { choices: [{ index: 0, delta: {}, finish_reason: 'length' }] })
+    + frame('gen-cut', { choices: [], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1, cost: 0.0000001 } })
+    + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream', 'x-generation-id': 'gen-cut' } }); };
+  const first = await turn({ actor: f.actor, session: f.session, text: 'Write the long plan', transport: cut });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  expect(first.events.at(-1), JSON.stringify(first.events)).toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  // The input ceiling leaves about 6 kB of history: less than the cut reply.
+  const instructions = Buffer.byteLength(JSON.stringify(JSON.parse(bodies[0]!).messages[0]));
+  const prior = (await db.query("select value from system_settings where key='runtime_purpose_budgets'")).rows[0]?.value;
+  try {
+    await db.query(`insert into system_settings(key,value) values('runtime_purpose_budgets',$1)
+      on conflict(key) do update set value=excluded.value`, [JSON.stringify({ version: 2,
+      interactive: { inputBytes: instructions + 8192 + 6000, historyItems: 100 }, organize: { inputBytes: 112000, historyItems: 100 },
+      report: { inputBytes: 196608, historyItems: 100 } })]);
+    clearCatalogCache();
+    await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+    const rest = await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: async (_url, init) => {
+      bodies.push(String(init?.body)); return sse('gen-rest', [' and the rest.']); } });
+    expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result', body: ' and the rest.' });
+    const sent = JSON.parse(bodies[1]!).messages as Array<{ role: string; content: unknown }>;
+    const reply = JSON.stringify(sent.at(-2));
+    expect(sent.at(-2)?.role).toBe('assistant');
+    expect(reply).toContain('WHERE IT STOPPED');
+    expect(reply).toContain(CONTINUED_REPLY_MARK);
+    expect(reply).not.toContain('start of the long reply');
+    expect(JSON.stringify(sent)).toContain('Write the long plan');
+    expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
+  } finally {
+    if (prior === undefined) await db.query("delete from system_settings where key='runtime_purpose_budgets'");
+    else await db.query("update system_settings set value=$1 where key='runtime_purpose_budgets'", [prior]);
+    clearCatalogCache();
+  }
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-4a: the one-switch pause and the call limits refuse before anything is frozen or sent', async () => {

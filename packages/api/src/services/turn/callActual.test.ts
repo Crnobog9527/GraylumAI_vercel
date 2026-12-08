@@ -55,6 +55,30 @@ describe('BILL-ACTUAL model call', () => {
     expect(h.writes.map(([k, a]) => k + (a.status ? ':' + a.status : ''))).toEqual(['begin', 'record:ok']);
   });
 
+  it('ends as TURN_BALANCE_CUT at that limit also when the cost is not final yet, leaving the call open for recovery', async () => {
+    const h = harness({ grantedOutput: 40, balanceLimited: true });
+    const noCost = JSON.stringify({ ...JSON.parse(completion('length')), usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50 } });
+    const transport = vi.fn(async () => new Response(noCost, { headers: { 'x-generation-id': 'gen-a' } }));
+    await expect(modelCall({ ...h.deps, adapter: openRouterAdapter({ credential: async () => 'KEY', transport }) }, call, body,
+      undefined, { cuttable: true })).rejects.toThrow('TURN_BALANCE_CUT');
+    expect(h.writes.map(([k]) => k)).toEqual(['begin']);
+  });
+
+  it('a request that asks for less than the quote (a voice rewrite: 4096 of 32000) is measured, frozen and sent at its own limit', async () => {
+    const wide = { ...limits, contextTokens: 200000 };
+    const rewrite: ModelCall = { ...call, identity: { ...identity, providerLimits: wide, outputLimit: 32000,
+      upperUsd: openRouterBound(wide, 32000).upperUsd } };
+    const asked = JSON.stringify({ ...JSON.parse(body), max_tokens: 4096 });
+    const h = harness({ grantedOutput: 4096, balanceLimited: false });
+    const transport = vi.fn(async () => new Response(completion('stop'), { headers: { 'x-generation-id': 'gen-a' } }));
+    const out = JSON.parse(await modelCall({ ...h.deps, adapter: openRouterAdapter({ credential: async () => 'KEY', transport }) },
+      rewrite, asked, undefined, { cuttable: true }));
+    expect(out.choices[0].message.content).toBe('half of it');
+    expect((h.writes[0]![1].actual as { outputLimit: number }).outputLimit).toBe(4096);
+    expect(sentBodies(transport)[0].max_tokens).toBe(4096);
+    expect(h.writes.map(([k, a]) => k + (a.status ? ':' + a.status : ''))).toEqual(['begin', 'record:ok']);
+  });
+
   it('answers normally when the reply ended before the granted limit, or the use limit (not the balance) set it', async () => {
     for (const [begun, finish] of [[{ grantedOutput: 40, balanceLimited: true }, 'stop'], [{ grantedOutput: 100, balanceLimited: false }, 'length']] as const) {
       const h = harness(begun);

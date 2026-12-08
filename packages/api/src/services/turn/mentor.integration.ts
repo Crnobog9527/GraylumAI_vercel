@@ -704,6 +704,26 @@ it('RUNTIME: BILL-ACTUAL: a coach reply stops where the balance ends, keeps what
   expect(view.messages.map((m: { balanceCut: unknown }) => m.balanceCut)).toEqual([null, true, false]);
 });
 
+it('RUNTIME: BILL-ACTUAL: a cut reply on the benchmark step goes on after a top-up without its research tools', async () => {
+  // A continuation only finishes the cut text: it runs no tool, so the benchmark step's tool check does not refuse it.
+  const f = await setup({ benchmarkStep: true });
+  await researchOn();
+  await realScalePrices(f.mentorId);
+  await db.query('update profiles set credits=40 where id=$1', [f.actor]);
+  const t = transport(async (body, n) => n === 1 ? cutProse('gen-cut', 'Accounts to learn from: the first half')
+    : body.model === ORGANIZER ? organized('gen-org-' + n, patch('never')) : prose('gen-rest-' + n, ' and the rest.'));
+  const first = await turn(f, { text: 'Find accounts to learn from', transport: t.fn, research: tiktokVendors() });
+  const cutTurn = (first.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+  expect(first.events.at(-1), JSON.stringify(first.events)).toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
+  await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
+  const rest = await turn(f, { text: '继续', continueOf: cutTurn, organizeAfter: false, transport: t.fn, research: tiktokVendors() });
+  expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
+  expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR]);
+  // Only the Skill's own read-only file tool: no research or benchmark tool was offered.
+  expect((t.bodies[1]!.tools ?? []).map(tool => (tool as { function: { name: string } }).function.name)).toEqual(['read_skill_file']);
+  expect((t.bodies[0]!.tools ?? []).length).toBeGreaterThan(1);
+});
+
 it('RUNTIME: CORE-PATH-V2 V2-5: the one-switch pause refuses before anything opens; a call limit at the reply sends nothing and refunds', async () => {
   const f = await setup();
   const t = transport(() => { throw new Error('nothing may be sent'); });

@@ -12,7 +12,7 @@ import { tombstoned, TurnDatabaseError, type TurnDatabase } from './db';
 import { errorCode, logSwallowed } from '../../lib/swallow';
 import { logger } from '../../lib/logger';
 import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
-import { actualCallBound, ActualBoundError, withOutputLimit } from './provider/actualBound';
+import { actualCallBound, ActualBoundError, requestOutputLimit, withOutputLimit } from './provider/actualBound';
 import { openRouterBound } from './provider/openRouterPolicy';
 
 /*
@@ -143,7 +143,10 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
   const quoted = call.identity.providerLimits;
   let measured;
   if (deps.actual) {
-    try { measured = actualCallBound(quoted!, body, call.identity.outputLimit!, call.identity.imageInput); }
+    // At the lower of the request's own output limit and the quote's, measured on the body as it is sent at that limit: the granted
+    // T is never above it, so the body sent is never longer than the one measured (the adapter's byte bound holds).
+    const own = requestOutputLimit(body, call.identity.outputLimit!);
+    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput); }
     catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
   }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
@@ -174,6 +177,8 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (begun.paused) throw new TurnStop('TURN_PAUSED_FOR_CREDITS');
     // Deleted after the turn opened: begin already wrote the row; it is closed as certainly unsent, never left for recovery.
     if (tombstoned(begun)) { await notSent(); throw new TurnStop('TURN_TOMBSTONED'); }
+    /** BILL-ACTUAL: the provider stopped at the output limit the balance set (not the use limit). */
+    const balanceCut = (completion: unknown) => Boolean(begun.balanceLimited) && finishReason(completion) === 'length';
     // BILL-ACTUAL: sent with the output limit the database granted (T) and priced on this request's prompt ceiling, so the adapter's
     // bound is exactly the one the database reserved (inBoundUsd + T x outUsd, actualBound.ts).
     let sent = body, callIdentity = call.identity;
@@ -275,6 +280,9 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (!evidence.final || typeof evidence.cost !== 'string' || !usage || nominalUsd === null) {
       if (!seenId && evidence.providerId) onIdentity(evidence.providerId);
       await identity();
+      // A reply the balance cut is cut whether or not its cost is final: the shown part is saved and continued after a top-up, and
+      // its cost is settled by recovery from the receipt, as any answer delivered before its cost was known.
+      if (completion && balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
       if (completion) return answered(completion);
       // A rate limit (429) waits for the provider's window, within the budget; another transient failure retries at once.
       const asked = openRouterRetryAfterMs(observation);
@@ -298,7 +306,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
     // BILL-ACTUAL (Owner 12-08: "只有一半的钱，那这个结果也只显示一半"): the provider stopped at the output the balance paid for. The
     // call is recorded and charged as any answered call; the turn ends here and the reply keeps what was shown (TURN_BALANCE_CUT).
-    if (begun.balanceLimited && finishReason(completion) === 'length') throw new TurnStop('TURN_BALANCE_CUT');
+    if (balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
     return answered(completion);
   }
 }
