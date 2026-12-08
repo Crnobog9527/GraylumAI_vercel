@@ -26,7 +26,7 @@ import { serverChatModel } from './agent/serverChatModel';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { ceil12, modelCall, TurnStop } from './call';
 import { erasedCode, turnDatabase, TurnDatabaseError, voiceRevokedOnly, type CloseKind, type TurnClients, type WorkItemTurn } from './db';
-import { historyRoom, projectHistory, trimHistory, turnSession } from './history';
+import { continuationHistory, historyRoom, projectHistory, trimHistory, turnSession } from './history';
 import type { CounterStore } from './limiter';
 import { actualPolicy, callCredits, stopLossSettings } from './policy';
 import { leastCallUsd } from './provider/actualBound';
@@ -363,7 +363,8 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     // The tool definitions and the room kept for tool results are part of what the history may not take (V2-6).
     const current = material + text + chosen.note + (tools?.plan.note ?? '');
     const left = historyRoom({ inputLimit, instructionBytes: Buffer.byteLength(instructions), currentBytes: Buffer.byteLength(current), tools });
-    const history = trimHistory(projectHistory(opened.history), left);
+    // A continuation always sends the end of the reply it goes on from (cut to its ending when it is longer than the room).
+    const history = continuing ? continuationHistory(projectHistory(opened.history), left) : trimHistory(projectHistory(opened.history), left);
     // The reply streams. Under the fallback rule nothing is sent while the text so far could still be the refusal marker, which
     // is never shown (#900); once it cannot be, the held text goes out and the rest streams.
     let reply = '', sentChars = 0, holding = fallback;

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { EARLIER_REPLY_MARK, historyRoom, projectHistory, trimHistory, trimKeepingUserWords, turnSession } from './history';
+import { CONTINUED_REPLY_MARK, EARLIER_REPLY_MARK, continuationHistory, historyRoom, projectHistory, trimHistory, trimKeepingUserWords, turnSession } from './history';
 import { fitToolTurn } from './tools/capacity';
 
 const message = (seq: number, role: 'user' | 'assistant', content: string) =>
@@ -159,5 +159,40 @@ describe('a reply cut where the balance ran out and its continuation (BILL-ACTUA
       content: [{ type: 'output_text', text: '第一段……写到一半接着写完。' }] });
     expect(JSON.stringify(projectHistory(saved))).toBe(JSON.stringify(projected));
     expect(saved).toHaveLength(4);
+  });
+});
+
+describe('BILL-ACTUAL: a continuation always sees where the cut reply stopped', () => {
+  // A long reply cut where the balance ran out, then continued once and cut again: the two parts are one reply in the history.
+  const cut = [message(1, 'user', 'old question'), message(2, 'assistant', 'old answer'), message(3, 'user', 'write the plan'),
+    message(4, 'assistant', '甲'.repeat(3000)), message(5, 'assistant', '"quoted" middle ' + 'b'.repeat(3000) + ' THE LAST WORDS')];
+  const items = projectHistory(cut);
+  const text = (item: (typeof items)[number]) => item.role === 'assistant' ? item.content[0]!.text : item.content;
+
+  it.each([['trimHistory', trimHistory], ['trimKeepingUserWords', trimKeepingUserWords]] as const)(
+    'a cut reply over the room is cut to its verbatim ending after the question it answers (%s)', (_, trim) => {
+      const budget = 4000;
+      expect(trim(items, budget).at(-1)?.role ?? null).not.toBe('assistant');
+      const kept = continuationHistory(items, budget, trim);
+      expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(budget);
+      expect(kept.map(item => item.role)).toEqual(['user', 'assistant']);
+      expect(text(kept[0]!)).toBe('write the plan');
+      expect(text(kept[1]!).startsWith(CONTINUED_REPLY_MARK)).toBe(true);
+      expect(text(kept[1]!).endsWith('b THE LAST WORDS')).toBe(true);
+      // As long an ending as fits: one more character would not.
+      expect(Buffer.byteLength(JSON.stringify(kept))).toBeGreaterThan(budget - 20);
+    });
+
+  it('a history that holds the cut reply whole is what the trim keeps, unchanged', () => {
+    const budget = Buffer.byteLength(JSON.stringify(items));
+    expect(continuationHistory(items, budget)).toEqual(trimHistory(items, budget));
+    expect(continuationHistory(items, budget).at(-1)).toBe(items.at(-1));
+  });
+
+  it('a question longer than half the room is left out before any of the reply\'s ending', () => {
+    const long = projectHistory([message(1, 'user', 'q'.repeat(3000)), message(2, 'assistant', 'r'.repeat(5000) + ' END')]);
+    const kept = continuationHistory(long, 4000);
+    expect(kept.map(item => item.role)).toEqual(['assistant']);
+    expect(text(kept[0]!).endsWith('r END')).toBe(true);
   });
 });

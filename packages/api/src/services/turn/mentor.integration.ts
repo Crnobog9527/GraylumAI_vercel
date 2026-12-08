@@ -720,7 +720,7 @@ it('RUNTIME: BILL-ACTUAL: a cut reply on the benchmark step goes on after a top-
   expect(rest.events.at(-1), JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
   expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR]);
   // Only the Skill's own read-only file tool: no research or benchmark tool was offered.
-  expect((t.bodies[1]!.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['read_skill_file']);
+  expect((t.bodies[1]!.tools ?? []).map(tool => (tool as { function: { name: string } }).function.name)).toEqual(['read_skill_file']);
   expect((t.bodies[0]!.tools ?? []).length).toBeGreaterThan(1);
 });
 
