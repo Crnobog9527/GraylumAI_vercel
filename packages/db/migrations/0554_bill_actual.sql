@@ -407,7 +407,7 @@ AS $function$
 DECLARE t turns; c turn_calls; q numeric; unit numeric; used integer; n_model integer; n_paid integer; n_free integer;
   n_decision integer; held boolean := false; short boolean := false; step integer; hold uuid; spent numeric; usd_step numeric;
   total numeric; v_upper numeric; granted integer; avail integer := 0; rem integer; need integer; full_need integer;
-  u_fast numeric; model_call boolean := p_in_bound_usd IS NOT NULL;
+  u_fast numeric; cap integer; model_call boolean := p_in_bound_usd IS NOT NULL;
 BEGIN
   -- BILL-ACTUAL (Owner 12-08, docs/ENGINEERING.md 5): the begin of a turn billed on its actual usage (policy.billing 'actual').
   -- A model call states its request: the true bound of its input (p_in_bound_usd: prompt tokens at most the request's bytes, plus
@@ -455,7 +455,8 @@ BEGIN
     IF c.request_hash <> p_request_hash THEN RAISE EXCEPTION 'TURN_CALL_CONFLICT' USING ERRCODE='22023'; END IF;
     RETURN jsonb_build_object('state', t.state, 'status', c.status, 'replay', true, 'upperUsd', c.upper_usd)
       || CASE WHEN c.granted_output IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('grantedOutput', c.granted_output,
-        'balanceLimited', c.granted_output < p_output_limit) END
+        'balanceLimited', c.granted_output < least(p_output_limit::numeric,
+          floor(((t.policy->'stopLoss'->>'uFastUsd')::numeric - p_in_bound_usd) / p_out_usd))) END
       || turn_tombstones(p_actor_id, t.session_id, t.policy);
   END IF;
   IF t.state <> 'running' THEN RAISE EXCEPTION 'TURN_NOT_RUNNING' USING ERRCODE='55000'; END IF;
@@ -516,7 +517,9 @@ BEGIN
       END IF;
     END IF;
     IF NOT short THEN
-      granted := least(granted::numeric, floor((u_fast - p_in_bound_usd) / p_out_usd))::integer;
+      -- U_fast caps T as the use's limit does: an answer stopped there was not stopped by the balance (balanceLimited).
+      cap := least(p_output_limit::numeric, floor((u_fast - p_in_bound_usd) / p_out_usd))::integer;
+      granted := least(granted, cap);
       v_upper := ceil((p_in_bound_usd + granted * p_out_usd) * 1000000000000) / 1000000000000;
       step := least(ceil(unit * (p_in_est_usd + granted * p_out_usd))::integer - rem, avail);
     END IF;
@@ -575,7 +578,7 @@ BEGIN
   UPDATE turns SET updated_at = now() WHERE actor_id = p_actor_id AND id = p_turn_id;
   RETURN jsonb_build_object('state', 'running', 'status', 'dispatched', 'replay', false, 'upperUsd', v_upper)
     || CASE WHEN granted IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('grantedOutput', granted,
-      'balanceLimited', granted < p_output_limit) END
+      'balanceLimited', granted < cap) END
     || turn_tombstones(p_actor_id, t.session_id, t.policy);
 END $function$;
 

@@ -121,7 +121,11 @@ export async function actualCases(t){
   const a=await account(100000),o=await open(a,{pol:actual()});
   assert.match(await refusal(begin(a,o.turnId,1,{inBound:0.9995,inEst:0.5})),/TURN_CALL_TOO_LARGE/);
   const b=await begin(a,o.turnId,1,{inBound:0.9,inEst:0.5,limit:100000});
-  assert.deepEqual([b.grantedOutput,b.balanceLimited,Number(b.upperUsd)],[10000,true,1],'floor((1 - 0.9) / 0.00001)');
+  // Capped by U_fast as by the use's limit, not by the balance: an answer stopped there is not TURN_BALANCE_CUT.
+  assert.deepEqual([b.grantedOutput,b.balanceLimited,Number(b.upperUsd)],[10000,false,1],'floor((1 - 0.9) / 0.00001)');
+  const again=await begin(a,o.turnId,1,{inBound:0.9,inEst:0.5,limit:100000,request:hash('a'+o.turnId+1)});
+  assert.deepEqual([again.replay,again.grantedOutput,again.balanceLimited],[true,10000,false]);
+  report.checks.push('BILL-ACTUAL 0554: T capped by U_fast is not reported as cut by the balance');
   await record(a,o.turnId,1,{n:0.6,actual:0.6});await close(a,o.turnId);
  }
  // The stop-loss: each call reserves its true bound; the close keeps the known cost as spent and releases the rest.
