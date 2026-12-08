@@ -73,7 +73,7 @@ export async function mentorCatalog(admin: SupabaseClient,
     }
     // BILL-ACTUAL (Owner 12-08, 0554): no start threshold; the open asks for a sentence or two of the reply, and each call's begin
     // decides on its whole request.
-    const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0), mentor.multiplier));
+    const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0, mentor.pricing), mentor.multiplier));
     return { config: config.data, mentor, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
       startCredits, research };
   } catch (error) {
