@@ -68,6 +68,12 @@ describe('turn notices', () => {
     expect(notice.text).toContain('没有扣费');
     expect(notice.text).not.toContain('确认完成');
   });
+  it('BILL-ACTUAL: says the balance is short or ran out, and why a cut reply can no longer be continued', () => {
+    expect(turnCodeNotice('TURN_INSUFFICIENT_CREDITS')).toMatchObject({ kept: true, text: expect.stringContaining('余额不足，请充值后继续') });
+    expect(turnCodeNotice('TURN_CONTINUE_DENIED')).toMatchObject({ kept: true, text: expect.stringContaining('对话里已经有了新的内容') });
+    expect(turnCodeNotice('TURN_BALANCE_CUT')).toEqual({ kept: false, text: '余额已用完，回答在这里中断。' });
+    expect(turnCodeNotice('TURN_CALL_TOO_LARGE')).toMatchObject({ kept: false, text: expect.stringContaining('积分已退回') });
+  });
   it('names every trimmed tool, grouped by why (never a silent drop)', () => {
     expect(trimmedToolNotices({ available: ['read_source'], trimmed: [{ name: 'web_search', reason: 'capacity' },
       { name: 'web_fetch', reason: 'capacity' }, { name: 'social_search', reason: 'disabled' }] }))

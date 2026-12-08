@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import type { ResearchCall } from '@/components/research/research-model';
-import { closedTurnSeen, liveAfter, neverOpened, refusalNotice, withResearchRow } from './use-turn-chat';
+import { closedTurnSeen, liveAfter, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
 import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 
 const call = (state: ResearchCall['state'], credits: string | null = null): ResearchCall => ({ callId: 'c1', toolName: 'social_search', args: {},
@@ -74,5 +74,16 @@ describe('a refusal the page can say at once', () => {
   it('is not a failure whose outcome has to be read back, an unknown code, a replay or no code', () => {
     for (const code of ['TURN_PROVIDER_BUSY', 'TURN_CALL_UNKNOWN', 'TURN_FAILED', 'SOMETHING_NEW', 'TURN_REQUEST_REPLAYED', '', null, undefined])
       expect(refusalNotice(code)).toBeNull();
+  });
+});
+
+describe('BILL-ACTUAL: a reply cut by the balance', () => {
+  const view = { messages: [{ seq: 2, role: 'assistant' as const, turnId: 7, content: '写到一半' }] };
+  it('says nothing here when the shown part was saved (the reply itself says so) or the conversation is not read yet', () => {
+    expect(unsavedCutText(view, 7)).toBeNull();
+    expect(unsavedCutText(null, 7)).toBeNull();
+  });
+  it('says nothing was generated or charged when no reply of the turn was saved', () => {
+    expect(unsavedCutText(view, 8)).toContain('没有生成内容，没有扣费');
   });
 });

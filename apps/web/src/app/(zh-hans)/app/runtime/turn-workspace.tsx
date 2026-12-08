@@ -9,6 +9,7 @@ import {
   RuntimeEmptyState, RuntimeHeader, RuntimePendingMessage, RuntimeReply, RuntimeTurnView,
 } from '@/components/chat-display/runtime-messages';
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
+import { useBalanceCut } from '@/hooks/use-balance-cut';
 import { WorkComposer } from '@/components/opc/work-composer';
 import { useChatImages } from '@/components/opc/composer-image';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
@@ -56,6 +57,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   const compare = useCompareThread(sessionId);
   const choices = trpc.runtime.choices.useQuery({ sessionId }, { staleTime: RUNTIME_CHOICES_STALE_MS });
   const chat = useTurnChat(sessionId, () => { void utils.credits.getBalance.invalidate(); void utils.opc.conversations.invalidate(); });
+  const cut = useBalanceCut(chat.view);
   const [input, setInput] = useState(''), [outgoing, setOutgoing] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true), [reveal, setReveal] = useState(0);
   // CONTENT-CONVERSATION-2: "整理纪要", only when pressed; its panel shows once there are minutes (or one is being written).
@@ -174,7 +176,9 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
     : paused ? [{ id: 'turn-paused', tone: 'warning' as const, text: chat.notice?.text ?? TURN_PAUSED_NOTICE,
       actions: [{ label: TURN_CONTINUE, onClick: () => void chat.resume() }] }] : [];
   // A minutes turn holds the conversation too, but it writes no reply here: no pending reply for it.
-  const pendingText = outgoing ?? (chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes' && !paused ? '' : null);
+  // A continuation sends no message of the user's: its reply is written right after the cut one.
+  const pendingText = outgoing ?? (chat.continuing || (chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes' && !paused) ? '' : null);
+  const cutNotice = chat.continuing ? null : cut.notice(chat.busy, turnId => void chat.continueCut(turnId, cut.refused));
   return <WorkspaceFrame area="chat" revealRight={reveal} rightOpen={panelOpen}
     turnBusy={chat.creditsBusy}
     onToggleRight={() => setPanelOpen(open => !open)}
@@ -203,6 +207,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
             {reply.turnId !== null && <TurnStepList steps={steps}/>}
             {reply.turnId !== null && <AgentWorkStatus items={workRows.get(reply.turnId) ?? []}/>}
             <RuntimeReply text={reply.content}/>
+            {cutNotice && reply.turnId === cut.turnId && <ChatNoticeList notices={[cutNotice]}/>}
             {results.data && reply.turnId !== null && offersSave(reply.content, steps) && <SaveReplyButton sessionId={sessionId}
               turnId={reply.turnId} reply={reply.content}
               savedItems={results.data.filter(item => item.sourceTurnId === reply.turnId)}

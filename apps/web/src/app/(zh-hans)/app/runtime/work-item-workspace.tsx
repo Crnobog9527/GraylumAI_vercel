@@ -22,6 +22,7 @@ import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { MinutesButton, SessionMinutesPanel, useSessionMinutes } from '@/components/opc/session-minutes';
 import { asksForMinutes } from '@/lib/session-minutes';
+import { cutReplyTurn, workItemCutNotice } from '@/lib/balance-cut';
 import { RUNTIME_CHOICES_STALE_MS } from '@/lib/runtime-choices';
 import { trpc } from '@/trpc/client';
 import { clearForSend, forgetPending, markPendingRestored, openingDraftWithReferences, readPending, rememberPending, requestIdFor } from './send-input';
@@ -188,6 +189,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   const asked = (turnId: number | null) => messages.find(m => m.role === 'user' && m.turnId === turnId)?.content ?? null;
   // VOICE-ABORT-FIX: a question whose round was voided (no saved reply) still shows where it was asked, as in the free chat.
   const unanswered = unansweredByPlace(messages);
+  // BILL-ACTUAL: the newest reply stopped where the balance ran out; the line sits under it.
+  const cutTurn = cutReplyTurn(chat.view);
   const unansweredAt = (place: number) => (unanswered.get(place) ?? []).filter(m => !m.content.startsWith(WORK_CONTINUE)).map(m =>
     <RuntimeTurnView key={'unanswered-' + m.seq} userText={shownRuntimeInput(m.content)}>
       <ChatInlineNotice tone="status">{UNANSWERED_NOTE}</ChatInlineNotice>
@@ -337,6 +340,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
                   {reply.turnId !== null && <TurnStepList steps={chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? []} />}
                   {reply.turnId !== null && <AgentWorkStatus items={workRows.get(reply.turnId) ?? []} />}
                   <RuntimeReply text={text} />
+                  {reply.turnId !== null && reply.turnId === cutTurn && <ChatNoticeList notices={[workItemCutNotice(cutTurn)]} />}
                   {canSave && saveKinds.length > 0 && (
                     <WorkSaveActions
                       kinds={saveKinds}

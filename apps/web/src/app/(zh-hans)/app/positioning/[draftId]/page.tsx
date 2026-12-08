@@ -30,7 +30,7 @@ import { useMentorLogScroll } from "./use-mentor-log-scroll";
 import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
 import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
 import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery";
-import { executionSettled } from "./step-recovery";
+import { executionSettled } from "./step-recovery"; import { useMentorBalanceCut } from "./use-mentor-balance-cut";
 import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
 import { PublishFootnote, PublishNext, ReportEntry, reportPublishes } from "./report-panel";
 import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './readonly-draft-view';
@@ -95,7 +95,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const history = turnPath.history;
   const research = useResearchCalls(read.data?.sessionId);
   const live = useLiveReply(draftId, history.data, research.observe), liveReply = live.reply, stopLocal = live.stopLocal, stale = live.reopenGraceOver;
-  const [activeStep, setActiveStep] = useState<string | null>(null);
+  const [activeStep, setActiveStep] = useState<string | null>(null), cut = useMentorBalanceCut({ turnPath, run, streamTurn, history, live, draft: read.data });
   // State, not a ref: on a client-side return cached history exists before the log mounts.
   const [mentorInput, setMentorInput] = useState("");
   const free=useFreeConversation();
@@ -652,7 +652,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       const turnLabel = turnStep ? ` · ${turnStep.title}` : "";
                       const parsed = readWorkflowMentorExecution(execution.body ?? execution.primaryBody, execution.summary, turn?.stepId ?? step.id, d.information);
                       const openingTurn = turn?.kind === "opening" || isOpeningInput(execution.input);
-                      const summaryTurn = isStepSummaryInput(execution.input);
+                      const summaryTurn = isStepSummaryInput(execution.input), asked = !openingTurn && execution.input !== null; // BILL-ACTUAL: or continued
                       const live = liveReply?.executionId === execution.executionId ? liveReply : null;
                       const next = mentorExecutions[executionIndex + 1];
                       const reply = mentorReplyDisplay({ ...execution, body: execution.body ?? execution.primaryBody, earlier: Boolean(next),
@@ -671,7 +671,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
                           {/* The host opens the step itself: no fabricated user message. */}
-                          {!openingTurn && <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}/>}
+                          {asked && <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}/>}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
                           {reply.text && <MentorReply kind={summaryTurn ? "summary" : openingTurn ? "opening" : "reply"} stepLabel={turnLabel}
                             text={reply.text} live={Boolean(live)} result={execution}
@@ -679,7 +679,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                           {/* Answered: gone. Open: docked. Folded: one line. */reply.card && !status.answered && foldedCard === execution.executionId
                             && <OpenQuestionRecord card={reply.card} onShow={() => setFoldedCard("")}/>}
                           {/* Polling follows a running turn; the retry is for one that stopped advancing. */}
-                          <ChatNoticeList notices={[mentorTurnNotice(execution.executionId, reply.notice,
+                          <ChatNoticeList notices={[cut.under(execution, turn, sendLocked), mentorTurnNotice(execution.executionId, reply.notice,
                             !busy && execution.executionId === history.data?.activeExecution && turnNeedsRetry(execution, stale)
                             ? { onClick: () => void run(() => execute.mutateAsync({ executionId: execution.executionId })) } : null)]}/>
                         </MentorTurnGroup>

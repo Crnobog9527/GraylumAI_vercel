@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { turnCodeNotice } from "@/app/(zh-hans)/app/runtime/turn-notices";
+import { BALANCE_CUT, unsavedBalanceText } from "@/lib/balance-cut";
 import { isTurnExecution } from "./mentor-turn-path";
 
 /*
@@ -39,7 +40,9 @@ const NOT_FINISHED = "这一轮没有完成，回复没有保存。";
  */
 export function lostTurnNotice(code: string | null, restored = true): string {
   const known = code ? turnCodeNotice(code) : null;
-  const text = known && !known.kept && !known.text.includes("（代码 ") ? known.text : NOT_FINISHED;
+  // BILL-ACTUAL: a turn the balance could not pay for says so, and that nothing was charged.
+  const text = (code ? unsavedBalanceText(code) : null)
+    ?? (known && !known.kept && !known.text.includes("（代码 ") ? known.text : NOT_FINISHED);
   return restored ? text + RESTORED_NOTE : text;
 }
 
@@ -62,7 +65,8 @@ export function endedTurnNotice(history: ReadBack | undefined, sent: { execution
   const { executionId } = sent, state = sentTurnState(history, executionId, sent.requestId);
   if (state === "open") return null;
   const code = failureCode ?? lastTurnFailure(history?.lastTurn, executionId!);
-  if (state === "saved") return code ? turnCodeNotice(code).text : null;
+  // BILL-ACTUAL: a reply cut by the balance is said under the reply itself, with "充值后继续" (use-mentor-balance-cut.ts).
+  if (state === "saved") return code && code !== BALANCE_CUT ? turnCodeNotice(code).text : null;
   return lostTurnNotice(code, restore());
 }
 

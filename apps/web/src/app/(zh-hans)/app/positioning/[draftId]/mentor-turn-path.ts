@@ -4,6 +4,7 @@ import { isOpeningInput } from "@repo/api/src/shared/opcQuestions";
 import type { TurnEvent } from "@repo/api/src/services/turn/sse";
 import type { TurnView } from "@repo/api/src/services/turn/view";
 import { runTurn } from "@/lib/turn-stream";
+import { CONTINUE_TEXT } from "@/lib/balance-cut";
 import { turnCodeNotice } from "@/app/(zh-hans)/app/runtime/turn-notices";
 import { stepEnvelopeKey } from "./step-recovery";
 import { parseStepEnvelope, STREAM_INTERRUPTED, type MentorExecution, type MentorRequest, type MentorTurn } from "./mentor-turn";
@@ -63,6 +64,11 @@ export function mentorTurnBody(request: MentorRequest, ids: { sessionId: string;
     ...(sourceSeq === undefined ? {} : { answer: { sourceSeq,
       ...(request.answerSource!.optionIndex === undefined ? {} : { optionIndex: request.answerSource!.optionIndex }) } }),
     ...(request.researchRefreshId ? { researchRefreshId: request.researchRefreshId } : {}) };
+}
+
+/** BILL-ACTUAL: the request that goes on with the reply `cut` stopped at, on the same step. It has no organizer call. */
+export function mentorContinueBody(cut: number, ids: { sessionId: string; moduleId: string; stepId: string }, requestId: string) {
+  return { kind: "mentor", ...ids, requestId, text: CONTINUE_TEXT, organizeAfter: false, continueOf: cut };
 }
 
 /**

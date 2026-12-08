@@ -11,7 +11,11 @@ import styles from './chat-inline-notice.module.css';
  * existing handlers unchanged.
  */
 export type ChatNoticeTone = 'status' | 'warning' | 'error' | 'success';
-export type ChatNoticeAction = { label: string; onClick: () => void; disabled?: boolean };
+/**
+ * `href`: the action goes to another page and is drawn as a link. A plain `<a>`: the full load reads the balance again, and
+ * next/link would pull the router into every bundle that shows a notice.
+ */
+export type ChatNoticeAction = { label: string; onClick: () => void; disabled?: boolean; href?: string };
 export type ChatNotice = {
   id: string;
   tone: ChatNoticeTone;
@@ -46,7 +50,9 @@ export function ChatInlineNotice({ tone, children, actions, busy, label, classNa
       <div className={styles.text}>{children}</div>
       {actions?.length ? (
         <span className={styles.actions}>
-          {actions.map(action => (
+          {actions.map(action => action.href ? (
+            <a key={action.label} href={action.href} onClick={action.onClick}>{action.label}</a>
+          ) : (
             <button type="button" key={action.label} disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
           ))}
         </span>

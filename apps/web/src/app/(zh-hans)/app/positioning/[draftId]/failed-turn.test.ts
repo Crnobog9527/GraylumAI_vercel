@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from "vitest";
 import { admissionMessage } from "./admission-message";
+import { TurnRefused } from "./mentor-turn-path";
 import { endedTurnNotice, lastTurnFailure, lostTurnNotice, RESTORED_NOTE, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn";
 
 const read = (executions: string[], activeExecution: string | null = null, lastTurn: { turnId: number; failureCode: string | null } | null = null) =>
@@ -69,6 +70,18 @@ describe("a sent turn, read back (Owner 2026-12-07: a failed turn's message disa
     expect(endedTurnNotice(read(["turn:7"]), sent, null, restore)).toBeNull();
     expect(endedTurnNotice(read([], "turn:7"), sent, "TURN_PROVIDER_402", restore)).toBeNull();
     expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("BILL-ACTUAL: a reply cut by the balance is said under the reply; a turn the balance could not pay for says so here", () => {
+    const restore = vi.fn(() => true);
+    expect(endedTurnNotice(read(["turn:7"], null, { turnId: 7, failureCode: "turn_balance_cut" }), sent, null, restore)).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+    expect(endedTurnNotice(read([]), sent, "TURN_BALANCE_CUT", restore)).toContain("没有生成内容，没有扣费" );
+    expect(endedTurnNotice(read([]), sent, "TURN_INSUFFICIENT_CREDITS", restore)).toBe("余额不足，请充值后继续。这次没有扣费。" + RESTORED_NOTE);
+    // refused before the turn opened: the code's own words, not the unspecific failure
+    const refused = new TurnRefused("TURN_INSUFFICIENT_CREDITS", "余额不足，请充值后继续。", true);
+    expect(admissionMessage(refused)).toBe("余额不足，请充值后继续。");
+    expect(admissionMessage(new TurnRefused("TURN_PROVIDER_BUSY", "模型服务繁忙", false))).toBeNull();
   });
 
   it("is the page's one notice for that send", () => {

@@ -14,6 +14,7 @@ import { turnBusyForCredits } from '@/components/opc/credits-label';
 import { announceTurnClosed, onTurnClosed } from './turn-closed-channel';
 import { VOICE_REVISED, voiceRevisedNotice } from './voice-notices';
 import { turnCodeNotice, trimmedToolNotices } from './turn-notices';
+import { BALANCE_CUT, CONTINUE_TEXT, unsavedBalanceText } from '@/lib/balance-cut';
 
 /*
  * CORE-PATH-V2 V2-10: one conversation on POST /api/turn. The saved messages (GET /api/turn) are what the page shows; streamed text
@@ -70,12 +71,22 @@ export function refusalNotice(code: string | null | undefined): { code: string; 
   return kept ? { code, text } : null;
 }
 
+/**
+ * BILL-ACTUAL: whether a reply cut by the balance was saved. A saved one is said under the reply (use-balance-cut.ts), so the page
+ * shows no second notice; one that saved nothing says so. An unread conversation says nothing: the page reads it again.
+ */
+export function unsavedCutText(view: Pick<TurnView, 'messages'> | null, turnId: number | undefined): string | null {
+  if (!view || view.messages.some(message => message.role === 'assistant' && message.turnId === turnId)) return null;
+  return unsavedBalanceText(BALANCE_CUT);
+}
+
 /** One function for the page's life: `read` depends on it, and a new one per render would read without end. */
 const browserFetch: typeof fetch = (...args) => globalThis.fetch(...args);
 
 export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: typeof fetch = browserFetch) {
   const [view, setView] = useState<TurnView | null>(null), [viewFailed, setViewFailed] = useState(false);
   const [live, setLive] = useState<LiveTurn | null>(null), [sending, setSending] = useState(false);
+  const [continuing, setContinuing] = useState(false);
   // The steps of replies this page watched being written, by turn: they stay above the reply (folded) until a reload, which reads them back
   // from the server once it keeps them.
   const [stepsByTurn, setStepsByTurn] = useState<ReadonlyMap<number, ReplyStep[]>>(() => new Map());
@@ -143,14 +154,19 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     return () => clearInterval(timer);
   }, [active, read, settle]);
 
-  const run = useCallback(async (body: Record<string, unknown>): Promise<SendAnswer> => {
+  /** `say`: words of this request's own for a refusal code (a continuation sends no message of the user's). */
+  const run = useCallback(async (body: Record<string, unknown>, say?: (code: string) => string | null): Promise<SendAnswer> => {
     setSending(true); setNotice(null); setLive({ text: '', trimmed: [], rows: [], steps: [] });
     let tools: ToolAvailability | undefined, made: WorkItem[] = [], seen: ReplyStep[] = [];
     const refusal: { said: ReturnType<typeof refusalNotice> } = { said: null };
+    const refusalOf = (code: string | null) => {
+      const said = refusalNotice(code);
+      return said && { code: said.code, text: say?.(said.code) ?? said.text };
+    };
     const outcome = await runTurn({ sessionId, ...body }, event => {
       if (!alive.current) return;
       // A definite refusal is shown when its event arrives: nothing follows it but the end of the stream.
-      if (event.type === 'error') { refusal.said = refusalNotice(event.code); if (refusal.said) { setNotice(refusal.said); setLive(null); } }
+      if (event.type === 'error') { refusal.said = refusalOf(event.code); if (refusal.said) { setNotice(refusal.said); setLive(null); } }
       if (event.type === 'opened') { tools = event.tools;
         setLive(old => ({ text: old?.text ?? '', trimmed: trimmedToolNotices(tools), rows: old?.rows ?? [], steps: old?.steps ?? [] })); }
       if (event.type === 'research_call') {
@@ -167,9 +183,10 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     const code = outcome.state === 'refused' ? outcome.code
       : outcome.state === 'finished' && outcome.last.type === 'error' ? outcome.last.code : null;
     // Refused before the stream (no event carried it): the same notice, as soon as the answer is in.
-    const said = refusal.said ?? refusalNotice(code);
+    const said = refusal.said ?? refusalOf(code);
     // The conversation is read again either way (the balance and the list follow it), but a definite refusal does not wait for it.
-    if (said) { setNotice(said); void read(); } else await read();
+    let next: TurnView | null = null;
+    if (said) { setNotice(said); void read(); } else next = await read();
     if (!alive.current) return 'unknown';
     setSending(false); setLive(null); settle();
     if (outcome.state === 'lost') return 'unknown';
@@ -180,6 +197,13 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
       return 'done';
     }
     if (said) return 'kept';
+    if (code === BALANCE_CUT) {
+      // The saved part is the answer, so the send is done; a cut that saved nothing gives the words back.
+      if (!next) return 'unknown';
+      const unsaved = unsavedCutText(next, outcome.state === 'finished' && outcome.last.type === 'error' ? outcome.last.turnId : undefined);
+      if (unsaved) setNotice({ code, text: unsaved });
+      return unsaved ? 'kept' : 'done';
+    }
     setNotice({ code, text: turnCodeNotice(code).text });
     // An error event carries its turn only once one is open: without it (or refused before the stream) nothing was stored or charged,
     // whatever the code says, so the words and any claim made for them are given back instead of waiting to be verified.
@@ -191,9 +215,20 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
   const resume = useCallback(() => view?.activeTurn ? run({ kind: 'resume', requestId: crypto.randomUUID(), resumeOf: view.activeTurn.turnId })
     : Promise.resolve<SendAnswer>('done'), [run, view?.activeTurn]);
 
+  /** BILL-ACTUAL 充值后继续: a new turn that goes on with the reply `cut` stopped at. `refused`: the code of a refusal. */
+  const continueCut = useCallback(async (cut: number, refused: (code: string, cut: number) => void) => {
+    setContinuing(true);
+    try {
+      await run({ kind: 'chat', requestId: crypto.randomUUID(), text: CONTINUE_TEXT, continueOf: cut }, code => {
+        refused(code, cut);
+        return unsavedBalanceText(code);
+      });
+    } finally { if (alive.current) setContinuing(false); }
+  }, [run]);
+
   const busy = sending || Boolean(view?.activeTurn), paused = view?.activeTurn?.pauseReason === 'waiting_credits';
   // What the sidebar balance is told: the conversation's own state, so every page on this hook keeps the turn's freeze out of the balance.
   const creditsBusy = turnBusyForCredits({ viewRead: view !== null, viewFailed, busy, paused });
-  return { view, viewFailed, live, stepsByTurn, sending, notice, send, resume, paused, reload: read,
+  return { view, viewFailed, live, stepsByTurn, sending, continuing, notice, send, resume, continueCut, paused, reload: read,
     busy, creditsBusy, clearNotice: () => setNotice(null) };
 }
