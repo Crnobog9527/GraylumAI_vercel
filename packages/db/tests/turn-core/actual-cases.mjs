@@ -105,7 +105,7 @@ export async function actualCases(t){
   assert.equal(await balance(a),3);
   assert.equal((await close(a,o.turnId,'failed',{messages:[],delivered:false,refundAll:true})).chargedCredits,0);
  }
- // Between two steps: paused for credits (V2-8), and a resume carries N (not min(N, H)) and freezes it from the balance.
+ // Between two steps: paused for credits (V2-8), and a resume carries min(N, H) and freezes it from the balance.
  {
   const a=await account(12),o=await open(a,{pol:actual()});
   await begin(a,o.turnId,1);assert.equal(await balance(a),3);
@@ -122,6 +122,48 @@ export async function actualCases(t){
   assert.equal(await balance(a),103,'the prior freeze (9) came back and the carried 9 is frozen again');
   const closed=await close(a,resumed.turnId);
   assert.equal(closed.chargedCredits,9);assert.equal(await balance(a),103);assert.equal(await spent(a),9);
+ }
+ // Paused after the overdraft paid for part of an answer: a resume carries only what the user's freezes held; the overdraft stays
+ // Graylum's (Owner 12-08), recorded as absorbed on the paused turn, never charged after the top-up.
+ {
+  const a=await account(6),o=await open(a,{pol:actual()});
+  await begin(a,o.turnId,1,{limit:10000});assert.equal(await balance(a),0);
+  await record(a,o.turnId,1,{n:0.04333,actual:0.04333,raw:'{"choices":[]}'});
+  assert.equal((await turnOf(a,o.turnId)).reserved_credits,6,'N 26 > H 6: nothing left to take from the balance');
+  assert.equal((await begin(a,o.turnId,2)).paused,true);
+  await c.query('update profiles set credits=credits+100 where id=$1',[a.actor]);
+  const resumed=await one('select turn_open($1,$2,$3,$4,$5,$6) v',[a.actor,a.session,randomUUID(),'chat',
+   JSON.stringify(actual({limits:{model:1,paidTools:0,freeTools:0}})),o.turnId]);
+  assert.equal((await turnOf(a,resumed.turnId)).policy.carriedCredits,6,'min(N 26, H 6)');
+  assert.deepEqual([(await turnOf(a,o.turnId)).charged_credits,(await turnOf(a,o.turnId)).absorbed_credits],[0,20]);
+  assert.equal((await close(a,resumed.turnId)).chargedCredits,6);
+  assert.equal(await balance(a),100,'the 20 of overdraft were never charged');
+ }
+ // A delivered reply cut off mid-stream settles when recovery records its receipt: a cost above the freeze is taken from the
+ // balance then too, as for a running turn (the user cannot drop the stream to pay only the estimate).
+ {
+  const a=await account(1000),o=await open(a,{pol:actual()});
+  await begin(a,o.turnId,1);assert.equal(await balance(a),991);
+  const closed=await close(a,o.turnId);
+  assert.equal(closed.settlement,'pending','the call\'s cost is still unknown');
+  await record(a,o.turnId,1,{n:0.02,actual:0.02});
+  assert.equal((await turnOf(a,o.turnId)).reserved_credits,12,'9 frozen at the begin, 3 more at the receipt');
+  const settled=await one('select turn_recover($1,$2,$3) v',[a.actor,o.turnId,'settle']);
+  assert.deepEqual([settled.chargedCredits,settled.absorbedCredits],[12,0]);
+  assert.equal(await balance(a),988);assert.equal(await records(a),988);
+  // An answer never delivered (nothing was shown) takes nothing more from the balance: the whole freeze returns at recovery.
+  const lost=await open(a,{pol:actual()});
+  await begin(a,lost.turnId,1);
+  await close(a,lost.turnId,'interrupted',{messages:[],delivered:false});
+  await record(a,lost.turnId,1,{n:0.02,actual:0.02});
+  assert.equal((await turnOf(a,lost.turnId)).reserved_credits,9);
+ }
+ // An old-shape turn without holdUsd (plan, report, ...) never replaces an attempt (0553): its retry would go unreserved.
+ {
+  const a=await account(1000),o=await open(a,{pol:policy(),session:await secondSession(a)});
+  await oldBegin(a,o.turnId,1,{kind:'model',upper:0.02});
+  assert.deepEqual(await one('select turn_call_supersede($1,$2,$3) v',[a.actor,o.turnId,1]),{superseded:false,reason:'no_hold'});
+  await close(a,o.turnId,'failed',{messages:[],delivered:false,refundAll:true});
  }
  // An answer that cannot be cut short goes only when its whole output is paid for.
  {
@@ -236,7 +278,7 @@ export async function actualCases(t){
  report.checks.push('BILL-ACTUAL 0554: shape refused without billing actual, on a fixed-price kind, or with uTurnUsd above U_fast',
   'BILL-ACTUAL 0554: one freeze per call sized by its request, replay returns the same T, charge = usage, overrun taken from the balance',
   'BILL-ACTUAL 0554: balance short mid-reply gives a smaller T (balanceLimited), charge = what the balance had, the overdraft absorbed, never negative',
-  'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries N; non-cuttable needs its whole output',
+  'BILL-ACTUAL 0554: first call unaffordable refused with nothing written; later calls pause; resume carries min(N, H), the overdraft absorbed; a late receipt of a delivered reply tops up; an old turn never replaces; non-cuttable needs its whole output',
   'BILL-ACTUAL 0554: TURN_CALL_TOO_LARGE, T capped by U_fast, stop-loss reserves and releases each call, budget_conflict blocks the model',
   'BILL-ACTUAL 0554: decision and paid tool on the old begin (a paid tool above U_fast refused), two sessions share one balance, continueOf accepted only after a balance cut',
   'BILL-ACTUAL 0554: the old begin refuses a model call on the new shape and the new begin refuses the old shape');

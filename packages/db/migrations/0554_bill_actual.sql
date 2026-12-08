@@ -24,13 +24,16 @@
 --   - turn_session_view marks an assistant message whose turn was cut where the balance ran out (balanceCut), so a reload still
 --     offers to continue it.
 --   - turn_call_record, when a receipt costs more than the turn has frozen, freezes the rest from the balance (never below zero)
---     under the account lock, so turn_close, unchanged, pays D = min(N, H) of freezes that hold the usage; what the balance could
---     not cover stays absorbed_credits (Graylum's, honestly recorded). It reports creditsLow against the balance as for a turn
---     that tops up. turn_resume_carry carries N (not min(N, H)) from such a paused turn.
+--     under the account lock, also for a late receipt of a delivered reply whose settlement waits for it (recovery), so
+--     turn_close and turn_recover, unchanged, pay D = min(N, H) of freezes that hold the usage; what the balance could not
+--     cover stays absorbed_credits (Graylum's, honestly recorded). It reports creditsLow against the balance as for a turn that
+--     tops up. turn_resume_carry carries min(N, H) from such a paused turn as from any other: the rest was the overdraft, and
+--     turn_resume_close records it as absorbed.
+--   - turn_call_supersede answers no_hold for an old-shape turn without holdUsd (its billing is absent, never NULL in the test).
 --
 -- Compatibility: every turn of the old shape (no policy.billing) takes exactly the old code path: turn_open's new checks apply only
--- with billing or continueOf, the old begin delegates only for billing 'actual', turn_resume_carry, turn_call_record,
--- turn_call_supersede and turn_settle_holds change only for billing 'actual'; turn_close is not changed. The deployed application
+-- with billing or continueOf, the old begin delegates only for billing 'actual', turn_call_record, turn_call_supersede and
+-- turn_settle_holds change only for billing 'actual', turn_resume_carry is as before; turn_close is not changed. The deployed application
 -- (old shape only) runs unchanged before and after this migration; the application that sends the new shape is merged after it.
 -- A turn opened under one shape closes under its own rules, also across a deploy or a rollback.
 -- Repeatable: ADD COLUMN IF NOT EXISTS; every function is a whole CREATE OR REPLACE (copied from packages/db/functions and edited
@@ -585,10 +588,13 @@ DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb 
   actual boolean; owed integer; extra integer; hold uuid;
 BEGIN
   IF p_status NOT IN ('ok','not_sent','rejected','no_charge_402','unusable') THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
-  -- BILL-ACTUAL: a receipt of a running turn billed on its actual usage may take the balance (below), so the account is locked
-  -- first, in turn_close's order (profile, session, turn). Every other receipt never touches the profile.
+  -- BILL-ACTUAL: a receipt of a turn billed on its actual usage that the user may still be charged for may take the balance
+  -- (below): the turn runs or waits for credits, or it closed with its answer delivered and its settlement waiting for this receipt
+  -- (a reply cut off mid-stream, recorded later by recovery). The account is locked first, in turn_close's order (profile,
+  -- session, turn). Every other receipt never touches the profile.
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
-  actual := t.policy->>'billing' = 'actual' AND t.state = 'running' AND p_status = 'ok';
+  actual := t.policy->>'billing' IS NOT DISTINCT FROM 'actual' AND p_status = 'ok'
+    AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered));
   IF actual THEN
     PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
     IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
@@ -643,7 +649,7 @@ BEGIN
   -- once, when the receipt is first recorded, so the close pays D = min(N, H) of freezes that hold it. What the balance cannot
   -- cover stays Graylum's (absorbed_credits at the close). Under the account lock taken above; a balance under accounting review
   -- is never spent (credit_available refuses), and nothing is taken.
-  IF actual AND fresh AND (t.state = 'running') THEN
+  IF actual AND fresh AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered)) THEN
     SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                              WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                              ELSE 0 END), 0) INTO owed
@@ -702,7 +708,8 @@ BEGIN
   -- usage, whose every call reserves its own true bound): turn_call_begin then tops up the reserve and checks the daily stop-loss
   -- before the retry is sent. A turn that reserved only its planned calls at the open (plan, report, ...) would send the retry's
   -- cost unreserved and unchecked, so its attempt ends unknown as before.
-  IF NOT (t.policy ? 'holdUsd' OR t.policy->>'billing' = 'actual') THEN
+  -- (IS NOT DISTINCT FROM: an old-shape turn has no billing, and a NULL here would let its retry through.)
+  IF NOT (t.policy ? 'holdUsd' OR t.policy->>'billing' IS NOT DISTINCT FROM 'actual') THEN
     RETURN jsonb_build_object('superseded', false, 'reason', 'no_hold');
   END IF;
   SELECT count(*) INTO n FROM turn_calls WHERE turn_id = p_turn_id AND superseded_at IS NOT NULL;
@@ -739,61 +746,6 @@ BEGIN
   left_charge := left_charge - part;
  END LOOP;
  IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
-END $function$;
-
--- turn_resume_carry(uuid,uuid,bigint,bigint,text,jsonb)
-CREATE OR REPLACE FUNCTION public.turn_resume_carry(p_actor_id uuid, p_session_id uuid, p_active_turn_id bigint, p_resume_of bigint, p_kind text, p_policy jsonb)
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE prior turns; n_model integer; n_paid integer; n_free integer; n_decision integer; carried integer; broke integer;
-BEGIN
-  -- Resume (2.2): only this session's turn paused for credits, by the same kind. Locked after the session (as turn_close).
-  IF p_active_turn_id IS DISTINCT FROM p_resume_of THEN RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000'; END IF;
-  SELECT * INTO prior FROM turns WHERE actor_id = p_actor_id AND id = p_resume_of FOR UPDATE;
-  IF prior.id IS NULL OR prior.state IS DISTINCT FROM 'paused' OR prior.pause_reason IS DISTINCT FROM 'waiting_credits'
-    OR prior.kind <> p_kind OR prior.session_id IS DISTINCT FROM p_session_id THEN
-    RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000';
-  END IF;
-  -- A model call whose cost is not final yet would be lost to the carry (the paused turn is refunded in full when it closes):
-  -- the resume waits until its receipt arrives. A third-party tool's unknown cost is 0 to the user (2.5.2), so it does not wait.
-  -- A replaced attempt (0553) is the platform's and never carried, so it does not wait either.
-  IF EXISTS (SELECT 1 FROM turn_calls WHERE turn_id = p_resume_of AND call_kind = 'model' AND superseded_at IS NULL
-             AND status IN ('dispatched','identified','unknown')) THEN
-    RAISE EXCEPTION 'TURN_RESUME_COST_PENDING' USING ERRCODE='55000';
-  END IF;
-  -- What is left of the paused turn's frozen limits, counted as turn_call_begin counts them: the new turn may use no more. From the
-  -- first receipt that cannot be replayed the calls are made again: they use no limit and carry no charge.
-  broke := public.turn_resume_break(p_actor_id, p_resume_of);
-  SELECT count(*) FILTER (WHERE call_kind = 'model'),
-         count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd > 0),
-         count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd = 0),
-         count(*) FILTER (WHERE call_kind = 'decision')
-    INTO n_model, n_paid, n_free, n_decision
-  FROM turn_calls WHERE turn_id = p_resume_of AND status NOT IN ('not_sent','rejected','no_charge_402') AND superseded_at IS NULL
-    AND (seq < broke OR call_kind = 'decision');
-  IF (p_policy->'limits'->>'model')::int > (prior.policy->'limits'->>'model')::int - n_model
-    -- Rows, not calls: a benchmark call settles in several (limits.toolRows, as turn_call_begin counts them).
-    OR coalesce((p_policy->'limits'->>'toolRows')::int, (p_policy->'limits'->>'paidTools')::int)
-       > coalesce((prior.policy->'limits'->>'toolRows')::int, (prior.policy->'limits'->>'paidTools')::int) - n_paid
-    OR (p_policy->'limits'->>'freeTools')::int > (prior.policy->'limits'->>'freeTools')::int - n_free
-    OR coalesce((p_policy->'limits'->>'decisions')::int, 0) > coalesce((prior.policy->'limits'->>'decisions')::int, 0) - n_decision THEN
-    RAISE EXCEPTION 'TURN_POLICY_INVALID' USING ERRCODE='22023';
-  END IF;
-  -- What the paused turn would charge now (D = min(N, H), N over its known receipts plus what it carried itself; BILL-ACTUAL: N for a
-  -- turn billed on its actual usage, whose continuation freezes it from the balance at its open and settles it). It is not
-  -- charged there: it is carried into the turn that continues it and settled with it, once, by that turn's rule (a fixed
-  -- price stays the fixed price; an expiry refunds the whole chain).
-  SELECT least(ceil((prior.policy->>'q')::numeric * coalesce(sum(nominal_usd * multiplier)
-           FILTER (WHERE status = 'ok' AND call_kind <> 'decision' AND superseded_at IS NULL AND seq < broke), 0))::integer
-           + coalesce((prior.policy->>'carriedCredits')::int, 0),
-         CASE WHEN prior.policy->>'billing' = 'actual' THEN NULL
-           ELSE prior.reserved_credits + coalesce((prior.policy->>'carriedCredits')::int, 0) END)
-    INTO carried
-  FROM turn_calls WHERE turn_id = p_resume_of;
-  RETURN carried;
 END $function$;
 
 -- turn_session_view(uuid,uuid,integer)

@@ -12,10 +12,13 @@ DECLARE t turns; c turn_calls; q numeric; used integer; next_need integer; tomb 
   actual boolean; owed integer; extra integer; hold uuid;
 BEGIN
   IF p_status NOT IN ('ok','not_sent','rejected','no_charge_402','unusable') THEN RAISE EXCEPTION 'TURN_CALL_INVALID' USING ERRCODE='22023'; END IF;
-  -- BILL-ACTUAL: a receipt of a running turn billed on its actual usage may take the balance (below), so the account is locked
-  -- first, in turn_close's order (profile, session, turn). Every other receipt never touches the profile.
+  -- BILL-ACTUAL: a receipt of a turn billed on its actual usage that the user may still be charged for may take the balance
+  -- (below): the turn runs or waits for credits, or it closed with its answer delivered and its settlement waiting for this receipt
+  -- (a reply cut off mid-stream, recorded later by recovery). The account is locked first, in turn_close's order (profile,
+  -- session, turn). Every other receipt never touches the profile.
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
-  actual := t.policy->>'billing' = 'actual' AND t.state = 'running' AND p_status = 'ok';
+  actual := t.policy->>'billing' IS NOT DISTINCT FROM 'actual' AND p_status = 'ok'
+    AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered));
   IF actual THEN
     PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
     IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
@@ -70,7 +73,7 @@ BEGIN
   -- once, when the receipt is first recorded, so the close pays D = min(N, H) of freezes that hold it. What the balance cannot
   -- cover stays Graylum's (absorbed_credits at the close). Under the account lock taken above; a balance under accounting review
   -- is never spent (credit_available refuses), and nothing is taken.
-  IF actual AND fresh AND (t.state = 'running') THEN
+  IF actual AND fresh AND (t.state IN ('running','paused') OR (t.state = 'closed' AND t.settlement = 'pending' AND t.delivered)) THEN
     SELECT coalesce(sum(CASE WHEN status = 'ok' THEN ceil(q * nominal_usd * multiplier)
                              WHEN status IN ('dispatched','identified','unknown') THEN ceil(q * upper_usd * multiplier)
                              ELSE 0 END), 0) INTO owed
