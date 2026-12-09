@@ -1,5 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { queryCatalogRead } from './catalogCache';
+import { FUSION_SETTINGS_KEY } from '../../fusion/settings';
+import { FUSION_COMPARE_SETTING } from '../../membershipEntitlementConfig';
+import { CORE_PATH_SETTING } from '../settingKeys';
 import { rowFor, type ConfigurationRows } from './settingsRows';
 import { PAYG_HOST_SETTING, readPaygHostPolicies } from '../admission/paygHostPolicy';
 import { admitReasoning } from '../admission/reasoningAdmission';
@@ -15,7 +19,10 @@ import { admissionDeadline, admittedOutputLimit } from '../admission/admissionLi
  */
 /** DB-PERF PR-3: the settings the model list needs (default model, per-call billing), read once for the whole list. */
 export async function readModelChoiceSettings(admin: SupabaseClient): Promise<ConfigurationRows> {
-  try { return await admin.from('system_settings').select('key,value').in('key', ['primary_model_id', PAYG_HOST_SETTING]); }
+  const keys = ['primary_model_id', PAYG_HOST_SETTING, CORE_PATH_SETTING, FUSION_SETTINGS_KEY, FUSION_COMPARE_SETTING];
+  try {
+    return await queryCatalogRead(admin, 'settings', 'picker-settings', () => admin.from('system_settings').select('key,value').in('key', keys));
+  }
   catch (error) { return { data: null, error }; }
 }
 

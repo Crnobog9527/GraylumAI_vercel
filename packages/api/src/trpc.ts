@@ -8,7 +8,7 @@ import { assertUsableUserStatus, normalizeUserStatus } from './lib/accountStatus
 import {createRuntimeBudget,withRuntimeBudget,type RuntimeBudget} from './services/turn/settings/budget';
 import { openingGrantDigests, openingGrantIp } from './services/accountErasure/openingGrantIdentity';
 import { noteOpeningGrant } from './services/signupGuard/giftAlert';
-import { profileIdentityUpdate, profileInsertPhone } from './lib/profileIdentity';
+import { deriveProfileNickname, profileIdentityUpdate, profileInsertPhone } from './lib/profileIdentity';
 import { procedureRateLimit } from './middleware/procedureRateLimit';
 export {createRuntimeBudget,withRuntimeBudget};
 type ApiSupabaseClient = SupabaseClient<any, 'public', any>;
@@ -20,29 +20,6 @@ type ProfileBootstrapFailureReason =
 
 const PROFILE_SELECT = 'id, role, credits, status, nickname, email, phone, membership_level, created_at';
 const PROFILE_BOOTSTRAP_RECOVERY_CUTOFF_MS = Date.parse('2026-06-25T00:00:00.000Z');
-
-function deriveProfileNickname(user: User): string {
-  const metadata = user.user_metadata ?? {};
-  const candidates = [
-    metadata.nickname,
-    metadata.display_name,
-    metadata.full_name,
-    metadata.name,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim().slice(0, 80);
-    }
-  }
-
-  const emailPrefix = user.email?.split('@')[0]?.trim();
-  if (emailPrefix) {
-    return emailPrefix.slice(0, 80);
-  }
-
-  return `user-${user.id.slice(0, 8)}`;
-}
 
 export const createTRPCContext = async (opts: {
   headers: Headers;
@@ -89,9 +66,7 @@ export const createTRPCContext = async (opts: {
         user = authUser;
       }
     }
-  }
-
-  if (!user && supabaseAuth) {
+  } else if (opts.user === undefined && supabaseAuth) {
     const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser();
     if (!error && authUser) {
       user = authUser;
@@ -440,7 +415,18 @@ async function ensureProfile(ctx: ApiContext) {
   };
 }
 
-export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async ({ ctx, next }) => {
+// Batched queries reaching admission together share the profile bootstrap already in progress. Drop
+// the result before releasing the waiters: a later check (including every mutation) reads live.
+const checkingProfiles = new WeakMap<ApiContext, ReturnType<typeof ensureProfile>>();
+function checkQueryProfile(ctx: ApiContext) {
+  const pending = checkingProfiles.get(ctx);
+  if (pending) return pending;
+  const check = ensureProfile(ctx).finally(() => checkingProfiles.delete(ctx));
+  checkingProfiles.set(ctx, check);
+  return check;
+}
+
+export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async ({ ctx, next, type }) => {
   if (!ctx.user) {
     throw new TRPCError({
       code: 'UNAUTHORIZED',
@@ -455,7 +441,7 @@ export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async 
     });
   }
 
-  const { profileId, userRole, userStatus, userScopedSupabase } = await ensureProfile(ctx);
+  const { profileId, userRole, userStatus, userScopedSupabase } = await (type === 'query' ? checkQueryProfile(ctx) : ensureProfile(ctx));
   assertUsableUserStatus(userStatus);
 
   return next({

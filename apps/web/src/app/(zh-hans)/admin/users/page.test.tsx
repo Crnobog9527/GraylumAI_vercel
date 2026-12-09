@@ -42,7 +42,7 @@ beforeAll(async () => {
     export const trpc = {
       useUtils: () => ({ admin: { getAllUsers: { invalidate }, getUserDetails: { invalidate } } }),
       admin: {
-        getAllUsers: { useQuery: input => { window.queries.push(input);
+        getAllUsers: { useQuery: (input, options) => { window.queries.push(input); window.listOptions = options;
           return { data: { users, total: 45 }, isLoading: false, error: null, refetch: async () => ({}) }; } },
         getUserDetails: { useQuery: (input, options) => { if (options.enabled) window.detailQueries.push(input);
           return { data: options.enabled ? details : undefined, isLoading: false, error: null, refetch: async () => ({}) }; } },
@@ -111,13 +111,13 @@ it('the list: what it shows, what each filter and the pager ask for, and that th
     const filters = page.getByTestId('admin-users-filters');
     await browserExpect(page.getByRole('button', { name: '清除筛选' })).toHaveCount(0);
     await page.getByTestId('admin-users-search').fill('甲');
-    expect(await lastQuery(page)).toEqual({ limit: 20, offset: 0, search: '甲' });
+    await browserExpect.poll(() => lastQuery(page)).toEqual({ limit: 20, offset: 0, search: '甲' });
     await choose(page, filters.getByRole('combobox').nth(0), '禁用');
     await choose(page, filters.getByRole('combobox').nth(1), 'Gold 黄金版');
     await choose(page, filters.getByRole('combobox').nth(2), '管理员');
     expect(await lastQuery(page)).toEqual({ limit: 20, offset: 0, search: '甲', status: 'disabled', membershipLevel: 'gold', role: 'admin' });
     await page.getByRole('button', { name: '清除筛选' }).click();
-    expect(await lastQuery(page)).toEqual({ limit: 20, offset: 0 });
+    await browserExpect.poll(() => lastQuery(page)).toEqual({ limit: 20, offset: 0 });
     await browserExpect(page.getByTestId('admin-users-search')).toHaveValue('');
 
     // a row select only opens the confirmation: nothing is sent before a reason is typed and the change confirmed
@@ -232,6 +232,22 @@ it('the credit dialog sends the amount only with a typed reason; the details she
     expect((await calls(page)).at(-1)).toEqual(['updateUserStatus', { userId: 'u1', status: 'disabled', reason: '长期欠费' }]);
     await dialog.getByTestId('admin-user-detail-credit').click();
     await browserExpect(page.getByRole('dialog').filter({ hasText: '调整原因' })).toContainText('当前余额: 120');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('the search asks once typing pauses, not on every letter, and keeps the list on screen while the next one loads', async () => {
+  const { page, errors } = await open();
+  try {
+    await browserExpect(page.getByTestId('admin-user-row-u1')).toBeVisible();
+    // Letters 80 ms apart, under the pause: no list is asked for a part of the word.
+    await page.getByTestId('admin-users-search').pressSequentially('abc@ex', { delay: 80 });
+    await browserExpect.poll(() => lastQuery(page)).toEqual({ limit: 20, offset: 0, search: 'abc@ex' });
+    const searched = await page.evaluate('window.queries.map(q => q.search).filter(Boolean)') as string[];
+    expect(new Set(searched)).toEqual(new Set(['abc@ex']));
+    // The list query keeps the previous answer while the next loads (placeholderData), so the page never falls back to loading.
+    expect(await page.evaluate("window.listOptions.placeholderData('shown')")).toBe('shown');
+    await browserExpect(page.getByTestId('admin-user-row-u1')).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);

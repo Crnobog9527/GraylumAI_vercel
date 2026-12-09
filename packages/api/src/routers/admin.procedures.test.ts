@@ -19,6 +19,8 @@ const PROCEDURES = [
   'getStatistics', 'getFinanceStats', 'getPerformanceStats', 'getSettingsDashboard',
   // adminSignupGuard (BOT-GUARD)
   'getSignupGuard', 'updateSignupGuard',
+  // adminOverdraft (BILL-ACTUAL, Owner 2026-12-09)
+  'getOverdraftCredits', 'updateOverdraftCredits',
   // adminRefunds, adminMembershipPlans
   'approveMonthlyRefund', 'decidePackageRefund', 'executeMonthlyRefund', 'executePackageRefund', 'getMonthlyRefundStatus',
   'getPackageRefundStatus', 'previewPackageRefund', 'previewSubscriptionRefund', 'quoteMonthlyRefund', 'reconcilePackageRefund',

@@ -2,8 +2,8 @@ import '@/lib/analytics/pvuv-scheduler';
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { after, type NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { createServerClient } from '@supabase/ssr';
-import { createClient } from '@supabase/supabase-js';
+import { createServerClient, serializeCookieHeader } from '@supabase/ssr';
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { appRouter } from '@repo/api/src/root';
 import { withPlatformSecretRequest } from '@repo/api/src/services/platformSecrets/request';
 import { withCatalogRequest } from '@repo/api/src/services/turn/settings/catalogCache';
@@ -81,14 +81,28 @@ const handler = async (req: NextRequest) => {
   } catch {
     // Timing is measurement only; the maintenance check parses paths again.
   }
+  const cookieHeaders = new Headers();
+  let response: Response;
   try {
-    return await withPlatformSecretRequest(() => withCatalogRequest(() => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget))));
+    response = await withPlatformSecretRequest(() => withCatalogRequest(
+      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget, cookieHeaders)), req.method === 'GET',
+    ));
+  } catch (error) {
+    // Once Supabase rotates the session, even a failed request must deliver its replacement.
+    if (!cookieHeaders.has('set-cookie')) throw error;
+    logServerError('api', 'trpc_handler_failed_after_session_refresh');
+    response = Response.json({ error: { code: 'INTERNAL_SERVER_ERROR', message: '请求处理失败' } }, { status: 500 });
   } finally {
     runtimeBudget.timing.release();
   }
+  for (const cookie of cookieHeaders.getSetCookie()) response.headers.append('Set-Cookie', cookie);
+  cookieHeaders.forEach((value, key) => {
+    if (key !== 'set-cookie') response.headers.set(key, value);
+  });
+  return response;
 };
 
-async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>) {
+async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>, cookieHeaders: Headers) {
   const budgetFetch=withRuntimeBudget(runtimeBudget,fetch,true);
   const hostname = new URL(req.url).hostname.toLowerCase();
   const authClient = createServerClient(
@@ -101,14 +115,26 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
         getAll() {
           return req.cookies.getAll();
         },
-        setAll() {
-          // Route handlers do not need to mutate cookies for read-only auth checks.
+        setAll(cookies, headers) {
+          for (const { name, value, options } of cookies) {
+            req.cookies.set(name, value);
+            cookieHeaders.append('Set-Cookie', serializeCookieHeader(name, value, options));
+          }
+          for (const [name, value] of Object.entries(headers)) cookieHeaders.set(name, value);
         },
       },
     }
   );
 
-  const { data: { user } } = await authClient.auth.getUser();
+  let identity = await authClient.auth.getUser();
+  if (isAuthRetryableFetchError(identity.error)) {
+    identity = await authClient.auth.getUser();
+    if (isAuthRetryableFetchError(identity.error)) {
+      logServerError('api', 'trpc_service_unavailable', { reasonCode: 'AUTH_UNAVAILABLE' });
+      return Response.json({ error: { code: 'SERVICE_UNAVAILABLE', message: '登录服务暂时不可用，请稍后重试' } }, { status: 503 });
+    }
+  }
+  const { user } = identity.data;
   const maintenanceModeEnabled = await isMaintenanceModeEnabled(budgetFetch);
 
   if (maintenanceModeEnabled) {
