@@ -50,23 +50,28 @@ export function transferWatch() {
   };
 }
 
-function run(phase, args) {
+export function stopTransport(pid, privileged = true) {
+  // pkill checks the parent and executable name again, after the ps snapshot.
+  const args = ['-TERM', '-P', String(pid), '-x', 'http|https'];
+  const result = privileged ? spawnSync('sudo', ['-n', 'pkill', ...args]) : spawnSync('pkill', args);
+  if (result.status === 1) return false; // Download ended between ps and pkill.
+  if (result.error || result.status !== 0) throw result.error ?? new Error('Cannot stop the stalled APT transport');
+  return true;
+}
+
+function run(args, observe) {
   return new Promise((resolve, reject) => {
     const child = spawn('pnpm', ['exec', 'playwright', ...args], { cwd: 'apps/web', stdio: 'inherit' });
     const watch = transferWatch();
     let interrupted = false;
     let monitorError;
-    const timer = phase === 'apt' && setInterval(() => {
+    const timer = observe && setInterval(() => {
       if (interrupted || monitorError) return;
       try {
         const ps = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
         const pid = aptTransfer(ps, child.pid);
         if (!watch(pid, pid ? receivedBytes() : 0, performance.now())) return;
-        // Recheck parent and name in the kernel-facing command. Never signal the
-        // installer, apt-get, dpkg, maintainer scripts or a different job.
-        const signal = spawnSync('sudo', ['-n', 'pkill', '-TERM', '-P', String(pid), '-x', 'http|https'], { stdio: 'inherit' });
-        if (signal.status === 1) return; // Download ended between ps and pkill.
-        if (signal.error || signal.status !== 0) throw signal.error ?? new Error('Cannot stop the stalled APT transport');
+        if (!stopTransport(pid)) return;
         console.error('APT transfer stayed below 128 KiB/s for 90 seconds; stopped its HTTP transport.');
         interrupted = true;
       } catch (error) {
@@ -83,11 +88,13 @@ function run(phase, args) {
 }
 
 export async function install(execute = run) {
+  // A slow but working mirror can still finish. On the retry let APT return its
+  // real result under the existing job timeout, even if the link stays slow.
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const result = await execute('apt', ['install-deps', 'chromium']);
+    const result = await execute(['install-deps', 'chromium'], attempt === 1);
     if (!result.interrupted) {
       if (result.code !== 0) return result.code;
-      return (await execute('browser', ['install', '--only-shell', 'chromium'])).code;
+      return (await execute(['install', '--only-shell', 'chromium'], false)).code;
     }
     if (attempt === 1) console.error('Retrying Playwright system dependencies once.');
   }
