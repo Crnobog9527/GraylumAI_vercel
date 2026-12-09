@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { adminProcedure } from '../trpc';
 import { recordAdminActivity } from '../services/adminUserAccess';
+import { swallow } from '../lib/swallow';
 import { OVERDRAFT_DEFAULT, OVERDRAFT_KEY, OVERDRAFT_MAX, overdraftCreditsSchema, parseOverdraft }
   from '../services/turn/settings/overdraftSetting';
 import { createAdminOperationError, systemSettingsTable } from './adminShared';
@@ -32,7 +33,8 @@ export const adminOverdraftProcedures = {
 
   updateOverdraftCredits: adminProcedure.input(overdraftInput).mutation(async ({ ctx, input }) => {
     await assertSettingsWriter(ctx.supabase, ctx.profileId);
-    const before = await readStored(ctx.supabase).catch(() => null);
+    // The audit's "from": an unreadable value before the save does not stop the save.
+    const before = await swallow('admin_overdraft_before_read_failed', readStored(ctx.supabase), null, { category: 'api' });
     const { error } = await systemSettingsTable(ctx.supabase)
       .upsert({ key: OVERDRAFT_KEY, value: input.overdraftCredits }, { onConflict: 'key' });
     if (error) {
