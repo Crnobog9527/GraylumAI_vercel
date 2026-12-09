@@ -9,7 +9,7 @@ import { sidebarCreditsLabel } from './credits-label';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { signOutToHome } from '@/lib/sign-out';
 import { accountDisplayName, membershipText } from '@/lib/account-presentation';
-import { StrategyOverviewDialog } from './strategy-overview-dialog';
+import dynamic from 'next/dynamic';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
@@ -37,6 +37,8 @@ import { READ_RETRY } from '@/trpc/read-retry';
 // The data review's name table (小红书, 抖音, TikTok …): a platform is stored by its code and shown by its name.
 import { platformName } from '@/components/publish-monitor/labels';
 import { AccountAvatar } from '@/components/profile/AccountAvatar';
+
+const StrategyOverviewDialog = dynamic(() => import('./strategy-overview-dialog').then(m => m.StrategyOverviewDialog));
 
 type Item = {workItemId:string;sessionId:string;title:string;chatName?:string;uiRevision?:number;pinned?:boolean;archived?:boolean;deleted?:boolean;brief:string|null;day:string;revision:number;contentType?:string;lastActivityAt?:string};
 type Account = {projectId:string;platform:string;account:string;displayName?:string;uiRevision?:number;strategyDraftId?:string|null;pendingStrategyDraftId?:string|null;sourceVersionId?:string|null;sourceVersion?:number|null;profile?:Record<string,{label?:string;value?:string;status?:string}>|null;items:Item[]};

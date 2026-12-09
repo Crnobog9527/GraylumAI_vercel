@@ -13,7 +13,9 @@ import { attachmentAccept, attachmentFormatsText, useComposerAttachments } from 
 import { ComposerImages, type ChatImages } from './composer-image';
 import { CHAT_MAX_IMAGES, imageFiles } from '@/lib/chat-image';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
-import { ReportPaywallDialog } from '@/components/paywall/ReportPaywallDialog';
+import dynamic from 'next/dynamic';
+
+const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPaywallDialog').then(m => m.ReportPaywallDialog));
 
 /**
  * One input surface for free conversation, positioning and topic work.

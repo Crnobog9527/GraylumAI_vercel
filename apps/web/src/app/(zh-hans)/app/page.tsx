@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import Link from 'next/link';
+import { HoverPrefetchLink as Link } from '@/components/opc/hover-prefetch-link';
 import { useRef } from 'react';
 import { ArrowRight, LayoutGrid, MessageCircle, PenLine, TrendingUp } from 'lucide-react';
 import { trpc } from '@/trpc/client';

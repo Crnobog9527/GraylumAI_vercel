@@ -62,6 +62,13 @@ export async function chatPhotosCases({ admin, service, connect }) {
   assert.deepEqual(await orphaned(0), []);
   assert.deepEqual(await orphaned(-5), []);
 
+  // PostgreSQL accepts compact and braced UUIDs on input, but those paths never matched uuid::text.
+  const unusual = [live.replaceAll('-', ''), '{' + live + '}', 'malformed', ''].map(id => name(me, id));
+  for (const path of unusual) await put('chat-photos', path, 15);
+  const beforeReplay = await orphaned(20);
+  assert.deepEqual(beforeReplay.slice(0, 4), [ofDeleted, ofErased, ofGone, notMine]);
+  assert.deepEqual(beforeReplay.slice(4).sort(), [...unusual].sort());
+
   // Signed-in users and visitors cannot ask.
   for (const role of ['anon', 'authenticated']) {
     const client = await connect();
@@ -74,9 +81,11 @@ export async function chatPhotosCases({ admin, service, connect }) {
   // Re-running the migration changes nothing.
   await admin.query(readFileSync(resolve(migrations, file), 'utf8'));
   assert.deepEqual(await bucket(), expected);
-  assert.deepEqual(await orphaned(10), [ofDeleted, ofErased, ofGone, notMine]);
+  assert.deepEqual(await orphaned(20), beforeReplay, '0527 returns the same ordered paths');
+  await admin.query(readFileSync(resolve(migrations, '0561_chat_photo_orphan_lookup.sql'), 'utf8'));
+  assert.deepEqual(await orphaned(20), beforeReplay, 'reapplying the lookup preserves the list');
   await admin.query('DELETE FROM storage.objects WHERE name = ANY($1)',
-    [[keep, keepOld, ofDeleted, ofErased, ofGone, fresh, notMine, othersPhoto, avatar]]);
+    [[keep, keepOld, ofDeleted, ofErased, ofGone, fresh, notMine, othersPhoto, avatar, ...unusual]]);
   return ['chat-photos-bucket-private-1mb-jpeg', 'chat-photos-no-storage-policies', 'chat-photos-orphans-of-deleted-conversations',
     'chat-photos-live-kept-without-time-limit', 'chat-photos-orphans-limit', 'chat-photos-orphans-service-only', 'chat-photos-migration-rerun'];
 }

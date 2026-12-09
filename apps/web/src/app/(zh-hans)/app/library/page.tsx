@@ -2,27 +2,33 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { toast } from 'sonner';
 import { Search } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
-import { ContentEditor } from '@/components/opc/content-editor';
-import { VersionCompare } from '@/components/opc/version-compare';
-import { StrategyOverviewDialog } from '@/components/opc/strategy-overview-dialog';
+
 import { useVersionMarks, VersionMark } from '@/components/fusion-review/VersionMark';
 // The data review's name table (小红书, 抖音, TikTok …): a platform is stored by its code and shown by its name.
 import { platformName } from '@/components/publish-monitor/labels';
-import { MyDocuments } from '@/components/library/my-documents';
-import { MyVoice } from '@/components/voice/my-voice';
 import { useScanRecognition } from '@/hooks/use-scan-recognition';
-import { LibraryEvidence } from '@/components/research/library-evidence';
-import { PublishEntry } from '../publish-monitor/publish/publish-entry';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
 import { isNewUser } from '@/lib/confirmed-positioning';
+
+const StrategyOverviewDialog = dynamic(() => import('@/components/opc/strategy-overview-dialog').then(m => m.StrategyOverviewDialog));
+
+const panelLoading = () => <PageSkeleton compact />;
+const MyDocuments = dynamic(() => import('@/components/library/my-documents').then(m => m.MyDocuments), { loading: panelLoading });
+const MyVoice = dynamic(() => import('@/components/voice/my-voice').then(m => m.MyVoice), { loading: panelLoading });
+const LibraryEvidence = dynamic(() => import('@/components/research/library-evidence').then(m => m.LibraryEvidence), { loading: panelLoading });
+const ContentEditor = dynamic(() => import('@/components/opc/content-editor').then(m => m.ContentEditor), { loading: panelLoading });
+const PublishEntry = dynamic(() => import('../publish-monitor/publish/publish-entry').then(m => m.PublishEntry), { loading: panelLoading });
+const VersionCompare = dynamic(() => import('@/components/opc/version-compare').then(m => m.VersionCompare), { loading: panelLoading });
 
 const INTRO:Record<LibraryTab,string>={documents:'上传和管理你自己写的文章和参考资料。',
  voice:'让 AI 教练学会你的说话习惯，写出来的稿子像你本人。',
