@@ -63,7 +63,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const results = [];
     const sharing = suites.filter(suite => usesLocalDb(suite));
     let snapshot = null;
-    if (sharing.length >= 2) {
+    const localReuse = !ci && !process.env.GITHUB_ACTIONS && !nightly && sharing.some(suite =>
+      !/\bbeforeApply\b/.test(readFileSync(resolve(testsDir, suite), 'utf8')));
+    if (localReuse) {
+      try {
+        const { developerSnapshot } = await import('./developer-snapshot.mjs');
+        snapshot = await developerSnapshot();
+      } catch (error) {
+        console.log(`Developer database cache unavailable; using ordinary disposable build (${error.code ?? error.name})`);
+      }
+    }
+    if (!snapshot && sharing.length >= 2) {
       const started = Date.now();
       try {
         const { buildSnapshot } = await import('./runtime-view-perf/local-db.mjs');
@@ -74,9 +84,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     }
     const suiteEnv = snapshot ? { ...process.env, GRAYLUM_DB_SNAPSHOT_IMAGE: snapshot.image, GRAYLUM_DB_SNAPSHOT_BUILD: JSON.stringify(snapshot.build) } : process.env;
-    const removeSnapshot = () => { snapshot?.remove(); snapshot = null; };
-    process.on('SIGINT', () => { removeSnapshot(); process.exit(130); });
-    process.on('SIGTERM', () => { removeSnapshot(); process.exit(143); });
+    const removeSnapshot = failed => { snapshot?.remove(failed); snapshot = null; };
+    process.on('SIGINT', () => { removeSnapshot(true); process.exit(130); });
+    process.on('SIGTERM', () => { removeSnapshot(true); process.exit(143); });
     // The suites that build their own database take 4-8 minutes against 2-35 s for the ones starting from the snapshot: start them first,
     // or they begin last and the job waits for them alone (stable sort, so the order inside each group stays alphabetical).
     const queue = [...suites].sort((x, y) => Number(usesLocalDb(x)) - Number(usesLocalDb(y)));
@@ -101,7 +111,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, suites.length)) }, worker));
     } finally {
-      removeSnapshot();
+      removeSnapshot(results.length !== suites.length || results.some(item => !item.passed));
     }
     console.log(`wall clock ${Math.round((Date.now() - wall) / 1000)}s with ${jobs} at a time`);
     console.log(`\n${'suite'.padEnd(50)} result  seconds`);
