@@ -6,6 +6,7 @@ import { BRAND_IDENTITY_INSTRUCTIONS } from '../modelIdentity/brandIdentity';
 import { clearSkillResourceCache, packageHash, sha256 } from '../skills/loader';
 import { GROUNDED_CARD_CONTRACT } from './agent/groundedCard';
 import { HOST_TURN_DATA_NOTICE_V1, type HostTurnContext } from './agent/hostTurn';
+import { FULL_REPLY_INSTRUCTIONS } from './agent/primaryInstructions';
 import { AGENT_TURN_REQUEST_FORMAT, openRouterRequestBody, type RequestContext } from './provider/providerRequest';
 import { freezeSharedPromptCache } from './provider/promptCache';
 import { replySettingInstructions } from './agent/replyLanguage';
@@ -74,6 +75,22 @@ describe('Owner 2026-11-27 option C: neutral cards are the host\'s, so the model
     for (const text of [system(false), system(true), system(false, true)]) expect(text).not.toContain('intent neutral_categories');
     expect(system(true)).toBe(system(false));
     expect(system(false).endsWith(SKILL_FILE_INSTRUCTIONS + '\nREPLY')).toBe(true);
+  });
+});
+
+describe('CHAT-LONG-OUTPUT: mentor turns write a long answer in full', () => {
+  const system = (summary: boolean, brandIdentity: boolean) => mentorSystem({ skillText: 'SKILL', skillEntryChars: 5, brandIdentity,
+    mode: 'mentor', host: host('step-1'), skillFile: true, summary, replyRule: 'REPLY' });
+  it('every ordinary mentor turn carries the long-answer rule after the shared Skill prefix', () => {
+    for (const brandIdentity of [false, true]) {
+      const { instructions, prefixChars } = system(false, brandIdentity);
+      expect(instructions).toContain(FULL_REPLY_INSTRUCTIONS);
+      // Breakpoint 1 (brand + SKILL.md) stays byte-identical: the rule is in the rest of the system message.
+      expect(instructions.indexOf(FULL_REPLY_INSTRUCTIONS)).toBeGreaterThanOrEqual(prefixChars);
+    }
+  });
+  it('a step summary (host-defined output) keeps its own rules without it', () => {
+    expect(system(true, true).instructions).not.toContain(FULL_REPLY_INSTRUCTIONS);
   });
 });
 
