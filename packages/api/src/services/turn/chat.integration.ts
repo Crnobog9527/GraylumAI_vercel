@@ -711,6 +711,8 @@ it('RUNTIME: BILL-ACTUAL: the overdraft is the admin setting a turn opens with: 
   };
   try {
     const unset = await opened(undefined), ten = await opened(10), none = await opened(0), more = await opened(20);
+    // The top of the admin range opens too (turn_open accepted at most 20 before 0560).
+    expect((await opened(100)).overdraft).toBe(100);
     expect(unset.overdraft).toBe(10);
     expect(ten).toEqual(unset);
     expect(none.overdraft).toBe(0);
