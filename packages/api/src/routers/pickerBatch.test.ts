@@ -8,12 +8,20 @@ import { runtimeRouter } from './runtime';
 import { fusionCompareRouter } from './fusionCompare';
 import { DEFAULT_FUSION_SETTINGS } from '../services/fusion/settings';
 import { clearCatalogCache, withCatalogRequest } from '../services/turn/settings/catalogCache';
+import { configuredReasoning } from '../services/__tests__/fixtures/runtimeReasoning';
+import { openRouterAccount } from '../services/models/openRouterKey';
+import { resetPlatformSecretCacheForTests } from '../services/platformSecrets/reader';
 import { actorId, fixture } from '../services/__tests__/entitlementsFixture';
 
-afterEach(() => { vi.unstubAllEnvs(); clearCatalogCache(); });
+afterEach(() => { vi.unstubAllEnvs(); clearCatalogCache(); resetPlatformSecretCacheForTests(); });
 
-it('bounds the three picker queries in a cold HTTP batch and keeps membership status live', async () => {
+it.each([0, 2])('bounds a cold picker batch with %i listed models and keeps membership status live', async modelCount => {
   const ids = [actorId, '00000000-0000-4000-8000-000000000002'];
+  const windowModels = ids.map((id, i) => ({
+    id, name: 'Test ' + i, model_id: 'test/model' + i, is_active: 'true', provider: 'openrouter',
+    max_tokens: 8192, input_limit: 32000, api_endpoint: 'https://openrouter.ai/api/v1', config: configuredReasoning('test/model' + i),
+  }));
+  const listed = windowModels.slice(0, modelCount);
   const fakeUrl = 'https://synthetic.supabase.co';
   const env = {
     NEXT_PUBLIC_SUPABASE_URL: fakeUrl, VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com',
@@ -28,7 +36,7 @@ it('bounds the three picker queries in a cold HTTP batch and keeps membership st
     compare: { ...DEFAULT_FUSION_SETTINGS.compare, enabled: true, allowedModelIds: ids, defaultModelIds: ids, maxBudgetUsd: '1' } } }];
   const calls: string[] = [];
   // Exercise the normal tRPC batch, router, policy checks and Supabase SDK. Only the database transport
-  // is synthetic. No published Skills or runnable models in this fixture; the picker must report that.
+  // is synthetic. No published Skills or chargeable compare profile. Ordinary models can still be listed.
   const databaseFetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     expect(url.origin).toBe(fakeUrl);
@@ -37,12 +45,15 @@ it('bounds the three picker queries in a cold HTTP batch and keeps membership st
     switch (table) {
       case 'rpc/runtime_test_policy':
         return Response.json({ id: actorId, expiresAt: '2099-01-01T00:00:00Z', creditsPerUsd: '1000', multiplier: '1',
-          callPolicies: [{ modelId: actorId, provider: 'openrouter', account: 'synthetic', model: 'test/model', protocol: 'openrouter-chat-v1',
-            upperUsd: '0.02', inputLimit: 8000, outputLimit: 100, automaticRetry: false, hiddenTools: false, lookupSupported: true,
-            providerLimits: { providerSlug: 'synthetic', contextTokens: 10000, promptUsdPerMillion: '2', completionUsdPerMillion: '0', requestUsd: '0' } }] });
+          callPolicies: windowModels.map(row => ({
+            modelId: row.id, provider: 'openrouter', account: openRouterAccount('synthetic-display'), model: row.model_id,
+            protocol: 'openrouter-chat-v1', upperUsd: '0.064', inputLimit: 8000, outputLimit: 8192,
+            automaticRetry: false, hiddenTools: false, lookupSupported: true,
+            providerLimits: { providerSlug: 'synthetic/fp8', contextTokens: 32000, promptUsdPerMillion: '2', completionUsdPerMillion: '0', requestUsd: '0' },
+          })) });
       case 'rpc/catalog_versions_snapshot': return Response.json({ enabled: false, settings: 1, models: 1, skills: 1 });
       case 'rpc/pay_common_membership_facts': return Response.json({ subscriptions: [], latest_order: null });
-      case 'rpc/platform_secret_read': return Response.json(null);
+      case 'rpc/platform_secret_read': return Response.json('synthetic-display');
       case 'profiles': return Response.json(f.rows.profiles![0]);
       case 'membership_plans': return Response.json([f.rows.membership_plans![2]]);
       case 'system_settings': {
@@ -51,7 +62,8 @@ it('bounds the three picker queries in a cold HTTP batch and keeps membership st
         const single = new Headers(init?.headers).get('accept')?.includes('vnd.pgrst.object');
         return Response.json(single ? rows[0] : rows);
       }
-      case 'ai_models': case 'modules': case 'payment_orders': case 'rpc/artifact_query': return Response.json([]);
+      case 'ai_models': return Response.json(listed);
+      case 'modules': case 'payment_orders': case 'rpc/artifact_query': return Response.json([]);
       default: throw new Error('Unexpected database operation: ' + table);
     }
   };
@@ -63,11 +75,17 @@ it('bounds the three picker queries in a cold HTTP batch and keeps membership st
     createContext: () => ({ ...f.context, supabaseAuth: db, supabaseAdmin: db, supabase: db } as Awaited<ReturnType<typeof createTRPCContext>>),
   }), true);
   const results = await response.json();
-  expect(results).toMatchObject([{ result: { data: { enabled: true, usable: false } } }, { result: { data: { models: [], skills: [] } } }, { result: { data: [] } }]);
+  expect(response.status).toBe(200);
+  expect(results).toMatchObject([
+    { result: { data: { enabled: true, usable: false } } },
+    { result: { data: { models: listed.map(({ id }) => ({ id })), skills: [] } } },
+    { result: { data: [] } },
+  ]);
   const count = (table: string) => calls.filter(call => call === table).length;
-  expect(count('system_settings')).toBe(1);
+  // One display catalog read. The shared paid-call eligibility code still checks its setting per active model.
+  expect(count('system_settings')).toBeLessThanOrEqual(1 + modelCount);
   expect(count('membership_plans')).toBe(1);
   expect(count('ai_models')).toBe(1);
   expect(count('profiles')).toBe(2); // admission, then the entitlement's live check for deletion
-  expect(calls.length).toBeLessThanOrEqual(13);
+  expect(calls.length).toBeLessThanOrEqual(13 + modelCount);
 });
