@@ -35,7 +35,7 @@ for (const name of new Set(args.length ? args : Object.keys(projects))) {
     const result = spawnSync('pnpm', ['--filter', name, 'typecheck', '--incremental', '--tsBuildInfoFile', scratch],
       { cwd: root, stdio: 'inherit' });
     if (result.error) throw result.error;
-    if (result.status !== 0) { process.exitCode = result.status ?? 1; break; }
+    if (result.status !== 0) { process.exitCode = result.status ?? 1; continue; }
     writeFileSync(scratch, JSON.stringify({ key, state: readFileSync(scratch, 'utf8') }));
     renameSync(scratch, info);
   } finally {
