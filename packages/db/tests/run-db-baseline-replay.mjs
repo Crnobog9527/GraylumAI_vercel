@@ -166,14 +166,14 @@ try {
     // 0148 recreates the owner ledger policy. Verify its historical predicate first, then replay
     // its single successor so the full final catalog and rollback checks below still match exactly.
     const convergence = 'packages/db/migrations/0148_db_baseline_convergence.sql';
-    const ownerRead = plan.steps.find(path => path.endsWith('_credit_transactions_own_read_identity.sql'));
+    const ownerRead = 'packages/db/migrations/0562_credit_transactions_own_read_identity.sql';
     const reapplyConvergence = () => psql([read(convergence), `
       DO $$ BEGIN
         IF (SELECT qual FROM pg_policies WHERE schemaname='public' AND tablename='credit_transactions'
             AND policyname='credit_transactions_select_own') IS DISTINCT FROM '(auth.uid() = user_id)' THEN
           RAISE EXCEPTION '0148 owner read policy changed';
         END IF;
-      END $$;`, ownerRead ? read(ownerRead) : ''].join('\n'));
+      END $$;`, plan.steps.includes(ownerRead) ? read(ownerRead) : ''].join('\n'));
     const again = reapplyConvergence();
     if (again.status !== 0 || again.error) report.failed = { step: `${convergence} (re-apply)`, error: errorLines(again) };
     else if (JSON.stringify(JSON.parse(ok(psql(fingerprintSql), 'Re-apply fingerprint'))) !== JSON.stringify(local)) {
