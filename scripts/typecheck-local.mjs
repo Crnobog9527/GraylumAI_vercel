@@ -16,14 +16,20 @@ const cache = resolve(root, '.turbo/local-typecheck');
 mkdirSync(cache, { recursive: true });
 for (const name of new Set(args.length ? args : Object.keys(projects))) {
   const project = projects[name];
+  if (name === 'web') {
+    // next typegen + tsc already use the workspace's native incremental cache.
+    const result = spawnSync('pnpm', ['--filter', name, 'typecheck'], { cwd: root, stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) process.exitCode = result.status ?? 1;
+    continue;
+  }
   const hash = createHash('sha256').update(process.version);
   for (const file of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages/tsconfig/base.json', project + '/package.json', project + '/tsconfig.json']) {
     hash.update(readFileSync(resolve(root, file)));
   }
   const key = hash.digest('hex');
-  const prefix = name === 'web' ? 'web' : 'api';
-  const info = resolve(cache, prefix + '.tsbuildinfo');
-  const scratch = resolve(cache, prefix + '-' + randomUUID());
+  const info = resolve(cache, 'api.tsbuildinfo');
+  const scratch = resolve(cache, 'api-' + randomUUID());
   try {
     // Store the content key and compiler state in one atomic envelope so two concurrent runs
     // on different dependency/configuration versions cannot publish each other's state.
