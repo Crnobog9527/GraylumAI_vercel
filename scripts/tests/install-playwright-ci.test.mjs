@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { aptTransfer, install, stopTransport, transferWatch } from '../install-playwright-ci.mjs';
 
 test('only HTTP methods of the current installer qualify, and package installation is left alone', () => {
@@ -60,30 +61,46 @@ test('only interrupted APT retries, and a working slow second download gets to f
 });
 
 
-// Synthetic, unprivileged child processes. No apt, dpkg, package, mirror or system
-// state is involved. The CI Linux host exercises procps selection + delivery.
-test('Linux interrupts the actual owned HTTP child, leaving its apt parent to exit', { skip: process.platform !== 'linux' }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'graylum-apt-proc-'));
+// A real APT transport against an isolated loopback repository. The server holds
+// the first request open. All apt config, state and indexes are test-local.
+test('Linux detects and interrupts a real stalled APT acquisition', { skip: process.platform !== 'linux' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graylum-apt-'));
+  const server = createServer();
   let child;
+  let timer;
   try {
-    await symlink('/bin/sh', join(dir, 'apt-get'));
-    await symlink('/bin/sleep', join(dir, 'https'));
-    child = spawn(join(dir, 'apt-get'), ['-c', '"$1" 15 & wait $!', 'test', join(dir, 'https')], { stdio: 'ignore' });
-    const done = new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('exit', (code, signal) => resolve({ code, signal }));
-    });
-    let pid;
-    for (let i = 0; i < 40 && !pid; i++) {
-      const ps = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
-      pid = aptTransfer(ps, child.pid);
-      if (!pid) await sleep(25);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    for (const dir of ['apt.conf.d', 'sources.list.d', 'lists/partial', 'cache']) {
+      await mkdir(join(root, dir), { recursive: true });
     }
-    assert.equal(pid, child.pid);
-    assert.equal(stopTransport(pid, false), true);
-    assert.deepEqual(await done, { code: 143, signal: null });
+    await writeFile(join(root, 'sources.list'), `deb http://127.0.0.1:${server.address().port}/ test main\n`);
+    const config = join(root, 'apt.conf');
+    await writeFile(config, [
+      `Dir::Etc "${root}";`, `Dir::Etc::main "/dev/null";`, `Dir::State "${root}";`,
+      `Dir::State::lists "${root}/lists";`, `Dir::Cache "${root}/cache";`, `Dir::Log "${root}";`,
+      'Acquire::http::Proxy::127.0.0.1 "DIRECT";', 'Acquire::Retries "0";', 'APT::Update::Error-Mode "any";',
+    ].join('\n'));
+    const request = once(server, 'request');
+    child = spawn('apt-get', ['update'], {
+      env: { PATH: process.env.PATH, LC_ALL: 'C', APT_CONFIG: config }, stdio: 'ignore',
+    });
+    const done = once(child, 'exit');
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('APT loopback test timed out')), 15_000);
+    });
+    await Promise.race([request, done.then(() => { throw new Error('APT exited before the test request'); }), timeout]);
+    const ps = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
+    assert.equal(aptTransfer(ps, child.pid), child.pid);
+    assert.equal(stopTransport(child.pid, false), true);
+    const [code, signal] = await Promise.race([done, timeout]);
+    assert.notEqual(code, 0);
+    assert.equal(signal, null, 'the apt-get parent must return normally');
   } finally {
+    clearTimeout(timer);
     child?.kill();
-    await rm(dir, { recursive: true, force: true });
+    server.closeAllConnections();
+    server.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
