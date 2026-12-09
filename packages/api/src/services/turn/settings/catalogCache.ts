@@ -28,14 +28,14 @@ const MAX_ENTRIES = 512;
 type Client = Pick<SupabaseClient, 'rpc'>;
 // Per client: only the service role may run catalog_versions_snapshot, so a user-scoped (RLS) client always gets null and
 // reads fresh. Rows kept here were read by the service role and are only ever handed back to a service-role read.
-type Request = { snapshots: WeakMap<Client, Promise<CatalogSnapshot | null>>; observed?: CatalogSnapshot };
+type Request = { snapshots: WeakMap<Client, Promise<CatalogSnapshot | null>>; reads?: WeakMap<Client, Map<string, Promise<Read<unknown>>>> };
 const requests = new AsyncLocalStorage<Request>();
 const entries = new Map<string, { group: CatalogGroup; version: number; at: number; value: unknown }>();
 let offUntil = 0;
 
 /** The HTTP owner starts one scope per request; a streamed reply keeps it. Nothing in the scope outlives the request. */
-export function withCatalogRequest<T>(work: () => T): T {
-  return requests.run({ snapshots: new WeakMap() }, work);
+export function withCatalogRequest<T>(work: () => T, readOnly = false): T {
+  return requests.run({ snapshots: new WeakMap(), reads: readOnly ? new WeakMap() : undefined }, work);
 }
 
 /** PR-C: the service-role admission precheck already read the versions; that client then needs no read of its own. */
@@ -72,6 +72,32 @@ async function requestSnapshot(admin: Client, now: number): Promise<CatalogSnaps
   }
   const snapshot = await pending;
   return snapshot?.enabled ? snapshot : null;
+}
+
+/** Only display catalogs explicitly using this wrapper share an in-flight or completed GET read.
+ * Price refreshes and other callers of catalogRead keep their existing semantics. */
+export async function queryCatalogRead<R extends Read<unknown>>(admin: Client, group: CatalogGroup, key: string,
+  load: () => PromiseLike<R>): Promise<R> {
+  const byClient = requests.getStore()?.reads;
+  if (!byClient) return catalogRead(admin, group, key, load);
+  let reads = byClient.get(admin);
+  if (!reads) { reads = new Map(); byClient.set(admin, reads); }
+  const id = group + '\u0000' + key;
+  const existing = reads.get(id);
+  if (existing) {
+    const result = await existing;
+    return (result.error ? result : structuredClone(result)) as R;
+  }
+  const pending = catalogRead(admin, group, key, load);
+  reads.set(id, pending);
+  try {
+    const result = await pending;
+    if (result.error) { reads.delete(id); return result; }
+    return structuredClone(result);
+  } catch (error) {
+    reads.delete(id);
+    throw error;
+  }
 }
 
 /**

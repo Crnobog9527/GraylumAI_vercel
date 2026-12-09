@@ -88,9 +88,11 @@ describe('real proxy IP admission', () => {
     if (fault === 'timeout') await vi.advanceTimersByTimeAsync(1000);
     const response = await pending;
     expect(response.status).toBe(fault === 'healthy' ? 200 : fault === 'over limit' ? 429 : 503);
-    if (fault === 'healthy') expect(state.auth).toHaveBeenCalled();
-    else {
-      expect(state.auth).not.toHaveBeenCalled();
+    expect(state.auth).not.toHaveBeenCalled();
+    if (fault === 'healthy') {
+      expect(state.limit).toHaveBeenCalledTimes(1);
+      expect(response.headers.get('x-middleware-next')).toBe('1');
+    } else {
       expect(response.headers.get('Retry-After')).toBe('60');
       expect(await response.json()).toMatchObject({ retryAfter: 60 });
     }

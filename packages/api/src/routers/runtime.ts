@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { protectedProcedure,router } from '../trpc';
 import {loadStagingPolicy,assertStagingReadAccess} from '../services/turn/settings/stagingPolicy';
 import {StagingAccessError,stagingProcedureError} from '../services/turn/settings/stagingErrors';
-import {readAdmissionConfiguration} from '../services/turn/admission/admissionConfiguration';
+import { pickerModels } from '../services/models/pickerModels';
 import {readCoreConfig} from '../services/turn/chat';
 import {realContract} from '../services/turn/settings/realHost';
 import {realHostMode} from '../services/turn/settings/productionEnvironment';
@@ -75,11 +75,14 @@ export const runtimeRouter=router({
   let work=false;let workModuleId:string|null=null;let workRevisionId:string|null=null;
   // Loopback advertises the curated ordinary model. Free-chat skills must use
   // that same model, excluding fault/organizer fixtures without name matching.
-  const modelQuery=ctx.supabaseAdmin!.from('ai_models').select('id,name,model_id,max_tokens,config').eq('is_active','true');
+  const modelQuery = ctx.real
+   ? pickerModels(ctx.supabaseAdmin!, ctx.real.callPolicies.map(policy => policy.modelId))
+   : ctx.supabaseAdmin!.from('ai_models').select('id,name,model_id,max_tokens,config,is_active')
+     .eq('is_active','true').eq('provider','fixture').eq('name','Runtime local');
   // The work-item lookup, the models and the visible modules do not depend on each other: asked together, checked in the old order.
-  const [listing,models,visible]=await Promise.all([
+  const [listing,modelRows,visible]=await Promise.all([
    input?.sessionId?ctx.supabaseAdmin!.rpc('opc_query',{p_actor_id:ctx.user.id}):null,
-   ctx.real?modelQuery.in('id',ctx.real.callPolicies.map(q=>q.modelId)):modelQuery.eq('provider','fixture').eq('name','Runtime local'),
+   modelQuery,
    userVisibleModules(ctx.userScopedSupabase,{limit:64}),
   ]);
   if(listing&&!listing.error){
@@ -87,7 +90,8 @@ export const runtimeRouter=router({
    const item=(listing.data.accounts??[]).flatMap((a:{items:WorkRow[]})=>a.items).find((i:WorkRow)=>i.sessionId===input!.sessionId);
    work=Boolean(item);if(item){workModuleId=item.moduleId??null;workRevisionId=item.methodRevisionId??null;}
   }
-  if(models.error)throw new Error('RUNTIME_MODELS_UNAVAILABLE');
+  if(modelRows.error || !modelRows.data)throw new Error('RUNTIME_MODELS_UNAVAILABLE');
+  const models = modelRows.data.filter(row => row.is_active === 'true');
   if(visible.error)throw new Error('RUNTIME_SKILLS_UNAVAILABLE');
   // Respect the narrow public column grant; private metadata is fetched only
   // for visible modules and the loader independently rechecks current access.
@@ -103,17 +107,17 @@ export const runtimeRouter=router({
   const real=ctx.real;
   const skills=await listChoiceSkills({userClient:ctx.userScopedSupabase,privateClient:ctx.supabaseAdmin,visible:visible.data,modules:modules.data,
    runnable:m=>!real||real.callPolicies.some(q=>q.modelId===m.model_id),
-   listed:m=>Boolean(real)||work||models.data.some(model=>model.id===m.model_id),
+   listed:m=>Boolean(real)||work||models.some(model=>model.id===m.model_id),
    pin:workModuleId&&workRevisionId?{moduleId:workModuleId,revisionId:workRevisionId}:null,tier});
   // Staging hides models a free-chat turn is certain to be refused with; the administrator's default comes first.
   // DB-PERF PR-3: one settings read for the whole list instead of one per offered model.
   const choiceSettings=readModelChoiceSettings(ctx.supabaseAdmin!);
-  const offered=ctx.real?await freeChatModels(ctx.supabaseAdmin!,ctx.real,models.data,process.env,choiceSettings):models.data.map(({id,name})=>({id,name}));
+  const offered=ctx.real?await freeChatModels(ctx.supabaseAdmin!,ctx.real,models,process.env,choiceSettings):models.map(({id,name})=>({id,name}));
   // MODEL-IDENTITY-GUARD: opaque id plus display label only; never model_id or provider.
   const ordered=await defaultModelFirst(ctx.supabaseAdmin!,offered,choiceSettings);
   const choices=publicModelChoices(ordered,{surface:'user'});
   // CORE-PATH-V2 V2-10: which path this page sends on; an unreadable setting keeps the old one.
-  const corePathV2=Boolean(readCoreConfig(await readAdmissionConfiguration(ctx.supabaseAdmin!)));
+  const corePathV2=Boolean(readCoreConfig(await choiceSettings));
   return {models:choices,skills,defaultSkill:skills.find(skill=>skill.moduleId===workModuleId)??null,mode:realContract(ctx.real).host.mode,corePathV2};
  }),
  start:procedure.input(z.object({requestId:z.string().uuid(),scope:z.unknown()}).strict()).mutation(({ctx,input})=>runtimeStart(ctx.userScopedSupabase,ctx.supabaseAdmin!,input.requestId,input.scope)),

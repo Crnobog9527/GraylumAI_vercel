@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { catalogRead, catalogVersion, clearCatalogCache, observeCatalog, withCatalogRequest } from './catalogCache';
+import { catalogRead, queryCatalogRead, catalogVersion, clearCatalogCache, observeCatalog, withCatalogRequest } from './catalogCache';
 
 type Snapshot = { enabled: boolean; settings: number; models: number; skills: number };
 function client(state: { snapshot: Snapshot | null; error?: { code: string } }) {
@@ -37,6 +37,25 @@ describe('catalogCache (DB-RW PR-B)', () => {
     state.snapshot = { ...state.snapshot, settings: 2 };
     await withCatalogRequest(() => catalogRead(admin, 'settings', 'k', load));
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares concurrent picker reads per client and GET, even with cross-request caching off', async () => {
+    const state = { snapshot: { enabled: false, settings: 1, models: 1, skills: 1 } };
+    const admin = client(state), other = client(state), load = ok({ value: 1 });
+    const picker = (db = admin) => queryCatalogRead(db, 'settings', 'picker', load);
+    await withCatalogRequest(async () => {
+      const results = await Promise.all([picker(), picker(), picker()]);
+      expect(load).toHaveBeenCalledTimes(1);
+      (results[0]!.data as { value: number }).value = 9;
+      expect(((await picker()).data as { value: number }).value).toBe(1);
+      await picker(other);
+      await catalogRead(admin, 'settings', 'pricing-rows', load);
+      await catalogRead(admin, 'settings', 'pricing-rows', load);
+      expect(load).toHaveBeenCalledTimes(4);
+    }, true);
+    await withCatalogRequest(() => picker(), true);
+    await withCatalogRequest(async () => { await picker(); await picker(); });
+    expect(load).toHaveBeenCalledTimes(7);
   });
 
   it('hands out copies, so a caller cannot change what the next request gets', async () => {
