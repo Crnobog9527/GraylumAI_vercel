@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  RuntimeEmptyState, RuntimeHeader, RuntimePendingMessage, RuntimeProposal, RuntimeReply, RuntimeResultsSection, RuntimeTurnView,
+  RuntimeEmptyState, RuntimeHeader, RuntimeLoadingState, RuntimePendingMessage, RuntimeProposal, RuntimeReply, RuntimeResultsSection, RuntimeTurnView,
   RuntimeTypePendingPanel,
 } from './runtime-messages';
 
@@ -33,6 +33,13 @@ it('renders the header action and the empty state without a topic', () => {
     <RuntimeEmptyState text="从左侧“新对话”开始。"/>
   </>);
   for (const text of ['工作对话', '本地模拟体验', '用此功能准备新任务', '开始一段对话', '从左侧“新对话”开始。']) expect(html).toContain(text);
+});
+
+it('says a conversation not read yet is being read, not that it is empty', () => {
+  const html = renderToStaticMarkup(<RuntimeLoadingState/>);
+  expect(html).toContain('正在读取对话…');
+  expect(html).toContain('role="status"');
+  expect(html).not.toContain('开始一段对话');
 });
 
 it('renders the storyboard column and saved Skill results', () => {
