@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../../../lib/logger';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decimal } from '../provider/decimal';
 import { turnPolicy } from '../policy';
@@ -61,6 +62,46 @@ describe('the tools of a turn, planned before turn_open (CORE-PATH-V2 2.5.3, 2.7
     expect(plan.available).toEqual(['read_skill_file']);
     expect(plan.trimmed).toEqual([{ name: 'load_skill', reason: 'disabled' }]);
     expect(plan.limits).toEqual({ paidTools: 0, freeTools: 0 });
+  });
+});
+
+describe('why research is missing is written down (#2116 follow-up)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  type Prices = { version: 1; entries: Array<Record<string, unknown>> };
+  const withPrices = (change: (prices: Prices) => Prices) => {
+    const settings = researchSettings();
+    return { ...settings, billing_provider_prices: change(structuredClone(settings.billing_provider_prices) as Prices) };
+  };
+
+  it('a stored price list that no longer parses trims every research tool and logs the real reason', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    // Staging 12-08: one entry's pricingBasis (102 characters, over the 80 allowed) made the whole list invalid.
+    const settings = withPrices(prices => ({ ...prices, entries: prices.entries.map((entry, index) => index === 0
+      ? { ...entry, pricingBasis: 'provisional: TikHub public OpenAPI entry; official endpoint_cost replaces it at the next daily refresh' } : entry) }));
+    const { plan, research } = await planTurnTools(input({}, settings));
+    expect(research).toBeNull();
+    expect(plan.limits.paidTools).toBe(0);
+    expect(plan.trimmed.map(t => t.reason)).toEqual(['no_route', 'no_route', 'no_route', 'no_route']);
+    expect(warn).toHaveBeenCalledWith('api', 'chat_research_trimmed', expect.objectContaining({ reason: 'PRICE_CONFIG_UNAVAILABLE' }));
+  });
+
+  it('a route left out of an admission that went ahead (an expired price) is logged with its own reason', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const settings = withPrices(prices => ({ ...prices, entries: prices.entries.map(entry => entry.provider === 'firecrawl'
+      ? { ...entry, verifiedAt: '2026-10-18T09:00:00.000Z', validUntil: '2026-11-18T09:00:00.000Z' } : entry) }));
+    const { plan } = await planTurnTools(input({}, settings));
+    expect(plan.trimmed).toEqual([{ name: 'web_fetch', reason: 'no_route' }]);
+    expect(plan.limits.paidTools).toBeGreaterThan(0);
+    expect(warn).toHaveBeenCalledWith('api', 'chat_research_trimmed', expect.objectContaining({
+      tools: [{ name: 'web_fetch', reason: 'no_route' }],
+      routes: [expect.objectContaining({ vendor: 'firecrawl', kind: 'web_fetch', reason: 'PRICE_UNAVAILABLE' })] }));
+  });
+
+  it('nothing is logged when every research tool is usable, or when the switch is off', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    await planTurnTools(input());
+    await planTurnTools(input({}, researchSettings(false)));
+    expect(warn).not.toHaveBeenCalledWith('api', 'chat_research_trimmed', expect.anything());
   });
 });
 

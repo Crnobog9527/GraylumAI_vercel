@@ -22,7 +22,19 @@ export const FREE_CHAT_POSITIONING_REDIRECT=
   '「梳理账号定位」; to adjust the confirmed one, select the account in [资料库](/app/library) and click 「修改定位」; the '+
   'confirmed positioning stays in use until they confirm a new one. Questions about their current positioning, and requests '+
   'that only use it, are answered normally.';
-export const freeChatInstructions=(redirect:boolean)=>FREE_CHAT_BASE_INSTRUCTIONS+(redirect?FREE_CHAT_POSITIONING_REDIRECT:'');
+/** CHAT-LONG-OUTPUT (Owner 2026-12-09): a long request is answered in full in one reply, never split into batches on the
+ * model's own guess (it asked the user to reply "下一批" after 10 of 100 stories). Free chat and work conversations get it
+ * through freeChatInstructions, mentor turns through mentorSystem. Constant text, so the cached prefix stays stable; the
+ * FUSION-COMPARE columns keep FREE_CHAT_BASE_INSTRUCTIONS alone. */
+export const FULL_REPLY_INSTRUCTIONS=
+  '\nLong answers (host rule): when the user asks for long or many-part output (for example 100 short stories), write all '+
+  'of it in this one reply. Do not decide on your own to split it into batches or parts, do not stop partway to ask whether '+
+  'to continue, and do not say the reply is too long or would be cut off: one reply can hold tens of thousands of characters, '+
+  'and if the system does cut it, the user can ask you to continue from where it stopped. When the user asks for it in '+
+  'parts, follow the user. This is only about the length of one answer; it does not change any steps or questions that the '+
+  'host or a Skill defines.';
+export const freeChatInstructions=(redirect:boolean)=>FREE_CHAT_BASE_INSTRUCTIONS+FULL_REPLY_INSTRUCTIONS+
+  (redirect?FREE_CHAT_POSITIONING_REDIRECT:'');
 /** Execution-time additions to the primary instructions; admission sizes the same text. */
 export const WORKSPACE_CONTEXT_INSTRUCTIONS=
   '\nYou may answer ordinary questions directly, without a work direction or business context. Only when the user request '+

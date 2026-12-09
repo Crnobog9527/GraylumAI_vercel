@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {describe, expect, it} from 'vitest';
-import {FREE_CHAT_BASE_INSTRUCTIONS,FREE_CHAT_POSITIONING_REDIRECT,freeChatInstructions,REPLY_LANGUAGE,REPLY_LANGUAGE_INSTRUCTIONS,VOICE_GUIDE,VOICE_GUIDES,WORKSPACE_STRATEGY_GUIDE,voiceAddendum,withPrimaryAddenda, voiceStatsLine } from './primaryInstructions';
+import {FREE_CHAT_BASE_INSTRUCTIONS,FREE_CHAT_POSITIONING_REDIRECT,FULL_REPLY_INSTRUCTIONS,freeChatInstructions,REPLY_LANGUAGE,REPLY_LANGUAGE_INSTRUCTIONS,VOICE_GUIDE,VOICE_GUIDES,WORKSPACE_STRATEGY_GUIDE,voiceAddendum,withPrimaryAddenda, voiceStatsLine } from './primaryInstructions';
 import {sourceToolBytes} from '../research/sourceRuntimeTool';
 import {agentTurnInstructions} from '../../opc/agentTurnPrompt';
 
@@ -145,7 +145,7 @@ describe('VOICE wording versions (acceptance step 8: the draft must not copy the
 // positioning questions itself. Free chat must send the user to the positioning entry instead.
 describe('free chat positioning redirect', () => {
   it('sends a redo or change of positioning to its own page instead of interviewing in chat', () => {
-    expect(freeChatInstructions(true)).toBe(FREE_CHAT_BASE_INSTRUCTIONS+FREE_CHAT_POSITIONING_REDIRECT);
+    expect(freeChatInstructions(true)).toBe(FREE_CHAT_BASE_INSTRUCTIONS+FULL_REPLY_INSTRUCTIONS+FREE_CHAT_POSITIONING_REDIRECT);
     expect(FREE_CHAT_POSITIONING_REDIRECT).toContain('do, redo or restart their account positioning');
     expect(FREE_CHAT_POSITIONING_REDIRECT).toContain('change to a different positioning or direction');
     expect(FREE_CHAT_POSITIONING_REDIRECT).toContain('do not ask them positioning questions here');
@@ -156,6 +156,23 @@ describe('free chat positioning redirect', () => {
     expect(FREE_CHAT_POSITIONING_REDIRECT).toContain('Questions about their current positioning');
   });
   it('is left out where the positioning check or another host applies', () => {
-    expect(freeChatInstructions(false)).toBe(FREE_CHAT_BASE_INSTRUCTIONS);
+    expect(freeChatInstructions(false)).toBe(FREE_CHAT_BASE_INSTRUCTIONS+FULL_REPLY_INSTRUCTIONS);
+  });
+});
+
+// CHAT-LONG-OUTPUT (Owner 2026-12-09): "给我写 100 个励志小故事" was answered with 10 stories and "回复下一批". Every free chat
+// and work conversation turn (chat.ts builds both from freeChatInstructions) tells the model to write the whole answer.
+describe('free chat long answers', () => {
+  it('asks for the whole answer in one reply, with or without the positioning redirect', () => {
+    for (const redirect of [true,false]) expect(freeChatInstructions(redirect)).toContain(FULL_REPLY_INSTRUCTIONS);
+    expect(FULL_REPLY_INSTRUCTIONS).toContain('write all of it in this one reply');
+    expect(FULL_REPLY_INSTRUCTIONS).toContain('Do not decide on your own to split it into batches or parts');
+    expect(FULL_REPLY_INSTRUCTIONS).toContain('do not stop partway to ask whether to continue');
+    expect(FULL_REPLY_INSTRUCTIONS).toContain('do not say the reply is too long or would be cut off');
+    expect(FULL_REPLY_INSTRUCTIONS).toContain('When the user asks for it in parts, follow the user.');
+  });
+  it('is constant text (no per-turn values), so the cached shared prefix stays the same', () => {
+    expect(freeChatInstructions(false)).toBe(freeChatInstructions(false));
+    expect(FULL_REPLY_INSTRUCTIONS).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });
