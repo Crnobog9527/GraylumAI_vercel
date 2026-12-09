@@ -7,7 +7,9 @@ vi.mock('@repo/api/src/trpc',async importOriginal=>({...await importOriginal<Rec
 vi.mock('@/lib/server-log',()=>({logServerError:mocks.log}));
 vi.mock('@repo/api/src/root',()=>({appRouter:{}}));
 vi.mock('@supabase/ssr',async original=>({...await original<typeof import('@supabase/ssr')>(),createServerClient:mocks.auth}));
-vi.mock('@supabase/supabase-js',()=>({createClient:mocks.admin}));
+vi.mock('@supabase/supabase-js', async original => ({
+ ...await original<typeof import('@supabase/supabase-js')>(), createClient: mocks.admin,
+}));
 vi.mock('@/lib/site-config',()=>({resolveSupabaseCookieOptions:()=>({})}));
 import {POST,maxDuration} from './route';
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();vi.clearAllMocks();});
@@ -143,6 +145,50 @@ it('returns refreshed session chunks and private cache headers on allowed and ma
   expect(response.headers.get('cache-control')).toBe('private, no-store');
   now+=3_000;
  }
+});
+
+it('writes rotated cookies even when the adapter throws after authentication', async () => {
+ const { NextRequest } = await import('next/server');
+ mocks.auth.mockImplementation((_url, _key, { cookies }) => ({
+  auth: { getUser: async () => {
+   cookies.setAll([{ name: 'sb-test-auth-token', value: 'rotated', options: { httpOnly: true } }],
+    { 'Cache-Control': 'private, no-store' });
+   return { data: { user: { id: 'synthetic' } } };
+  } },
+ }));
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ vi.spyOn(Date, 'now').mockReturnValue(50_000_000_000_000);
+ mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false}})})})})});
+ mocks.handle.mockRejectedValue(new Error('private adapter detail'));
+ const response = await POST(new NextRequest('http://localhost/api/trpc/runtime.choices'));
+ expect(response.status).toBe(500);
+ expect(response.headers.getSetCookie()).toEqual([expect.stringContaining('sb-test-auth-token=rotated')]);
+ expect(response.headers.get('cache-control')).toBe('private, no-store');
+ expect(await response.text()).not.toContain('private adapter detail');
+});
+
+it.each(['recovers', 'still unavailable', 'signed out'] as const)('handles an auth lookup that %s', async mode => {
+ const { NextRequest } = await import('next/server');
+ const { AuthRetryableFetchError, AuthSessionMissingError } = await import('@supabase/supabase-js');
+ const outage = { data: { user: null }, error: new AuthRetryableFetchError('temporarily unavailable', 503) };
+ const user = { id: 'verified-on-retry' };
+ const getUser = vi.fn().mockResolvedValueOnce(mode === 'signed out'
+  ? { data: { user: null }, error: new AuthSessionMissingError() } : outage)
+  .mockResolvedValue(mode === 'recovers' ? { data: { user }, error: null } : outage);
+ mocks.auth.mockReturnValue({ auth: { getUser } });
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ vi.spyOn(Date, 'now').mockReturnValue(60_000_000_000_000);
+ mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false}})})})})});
+ mocks.context.mockImplementation(async opts => opts);
+ mocks.handle.mockImplementation(async ({ createContext }) => {
+  const context = await createContext();
+  expect(context.user).toEqual(mode === 'recovers' ? user : null);
+  return new Response(null, { status: context.user ? 200 : 401 });
+ });
+ const response = await POST(new NextRequest('http://localhost/api/trpc/user.getEntitlements'));
+ expect(response.status).toBe(mode === 'still unavailable' ? 503 : mode === 'recovers' ? 200 : 401);
+ expect(getUser).toHaveBeenCalledTimes(mode === 'signed out' ? 1 : 2);
+ if (mode === 'still unavailable') expect(mocks.handle).not.toHaveBeenCalled();
 });
 
 it('lets a full batch of ten through to tRPC', async () => {

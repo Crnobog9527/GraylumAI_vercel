@@ -28,6 +28,30 @@ describe('new-action membership entitlements', () => {
     }, true);
   });
 
+  it.each(['banned', 'deleted'])('refuses every concurrent query for a %s profile after a single read', async status => {
+    const f = fixture();
+    f.rows.profiles![0]!.status = status;
+    const caller = router({ read: protectedProcedure.query(() => true) }).createCaller(f.context);
+    const outcomes = await Promise.allSettled([caller.read(), caller.read(), caller.read()]);
+    for (const outcome of outcomes) {
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'FORBIDDEN' } });
+    }
+    expect(f.reads.filter(read => read.table === 'profiles')).toHaveLength(1);
+  });
+
+  it('reads the profile for each concurrent mutation, including after account closure', async () => {
+    const f = fixture();
+    const caller = router({ write: protectedProcedure.mutation(() => true) }).createCaller(f.context);
+    expect(await Promise.all([caller.write(), caller.write()])).toEqual([true, true]);
+    expect(f.reads.filter(read => read.table === 'profiles')).toHaveLength(2);
+    f.rows.profiles![0]!.status = 'deleted';
+    const outcomes = await Promise.allSettled([caller.write(), caller.write()]);
+    for (const outcome of outcomes) {
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'FORBIDDEN' } });
+    }
+    expect(f.reads.filter(read => read.table === 'profiles')).toHaveLength(4);
+  });
+
   it('resolves current positioning profile caps, including an expired paid tier', async () => {
     const paid = fixture('pro');
     paid.rows.user_subscriptions = [subscription()];

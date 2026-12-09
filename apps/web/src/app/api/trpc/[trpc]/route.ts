@@ -3,7 +3,7 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { after, type NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { createServerClient, serializeCookieHeader } from '@supabase/ssr';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { appRouter } from '@repo/api/src/root';
 import { withPlatformSecretRequest } from '@repo/api/src/services/platformSecrets/request';
 import { withCatalogRequest } from '@repo/api/src/services/turn/settings/catalogCache';
@@ -81,26 +81,30 @@ const handler = async (req: NextRequest) => {
   } catch {
     // Timing is measurement only; the maintenance check parses paths again.
   }
+  const cookieHeaders = new Headers();
+  let response: Response;
   try {
-    return await withPlatformSecretRequest(() => withCatalogRequest(
-      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget)), req.method === 'GET',
+    response = await withPlatformSecretRequest(() => withCatalogRequest(
+      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget, cookieHeaders)), req.method === 'GET',
     ));
+  } catch (error) {
+    // Once Supabase rotates the session, even a failed request must deliver its replacement.
+    if (!cookieHeaders.has('set-cookie')) throw error;
+    logServerError('api', 'trpc_handler_failed_after_session_refresh');
+    response = Response.json({ error: { code: 'INTERNAL_SERVER_ERROR', message: '请求处理失败' } }, { status: 500 });
   } finally {
     runtimeBudget.timing.release();
   }
+  for (const cookie of cookieHeaders.getSetCookie()) response.headers.append('Set-Cookie', cookie);
+  cookieHeaders.forEach((value, key) => {
+    if (key !== 'set-cookie') response.headers.set(key, value);
+  });
+  return response;
 };
 
-async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>) {
+async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>, cookieHeaders: Headers) {
   const budgetFetch=withRuntimeBudget(runtimeBudget,fetch,true);
   const hostname = new URL(req.url).hostname.toLowerCase();
-  const cookieHeaders = new Headers();
-  function withSessionCookies(response: Response) {
-    for (const cookie of cookieHeaders.getSetCookie()) response.headers.append('Set-Cookie', cookie);
-    cookieHeaders.forEach((value, key) => {
-      if (key !== 'set-cookie') response.headers.set(key, value);
-    });
-    return response;
-  }
   const authClient = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -122,7 +126,15 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
   );
 
-  const { data: { user } } = await authClient.auth.getUser();
+  let identity = await authClient.auth.getUser();
+  if (isAuthRetryableFetchError(identity.error)) {
+    identity = await authClient.auth.getUser();
+    if (isAuthRetryableFetchError(identity.error)) {
+      logServerError('api', 'trpc_service_unavailable', { reasonCode: 'AUTH_UNAVAILABLE' });
+      return Response.json({ error: { code: 'SERVICE_UNAVAILABLE', message: '登录服务暂时不可用，请稍后重试' } }, { status: 503 });
+    }
+  }
+  const { user } = identity.data;
   const maintenanceModeEnabled = await isMaintenanceModeEnabled(budgetFetch);
 
   if (maintenanceModeEnabled) {
@@ -143,7 +155,7 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
 
       if (!isTrpcRequestAllowedDuringMaintenance(procedurePaths)) {
         logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
-        return withSessionCookies(new Response(
+        return new Response(
           JSON.stringify({
             error: {
               code: 'SERVICE_UNAVAILABLE',
@@ -156,12 +168,12 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
               'Content-Type': 'application/json',
             },
           }
-        ));
+        );
       }
     }
   }
 
-  return withSessionCookies(await fetchRequestHandler({
+  return fetchRequestHandler({
     endpoint: '/api/trpc',
     req,
     router: appRouter,
@@ -183,7 +195,7 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
       refreshPublicSite: () => revalidatePath('/', 'layout'),
       origin: new URL(req.url).origin,
     }),
-  }));
+  });
 }
 
 export { handler as GET, handler as POST };
