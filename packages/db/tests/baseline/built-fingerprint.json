@@ -5591,7 +5591,7 @@
   "pol:credit_packages.credit_packages_select_admin": "1bc6c367d8c3",
   "pol:credit_transactions.account_open_required": "68ef78b3b25e",
   "pol:credit_transactions.credit_transactions_select_admin": "1bc6c367d8c3",
-  "pol:credit_transactions.credit_transactions_select_own": "87f2a3aa5e15",
+  "pol:credit_transactions.credit_transactions_select_own": "19c7ef507aac",
   "pol:diagnostic_results.Admins can insert diagnostic results": "1ec981469eb5",
   "pol:diagnostic_results.Admins can view all diagnostic results": "47529e840c34",
   "pol:invitation_records.account_open_required": "68ef78b3b25e",
