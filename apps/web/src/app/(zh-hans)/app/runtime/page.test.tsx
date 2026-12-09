@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 const h = vi.hoisted(() => ({ session: '', view: { data: undefined as unknown, error: undefined as unknown, refetch: () => Promise.resolve() } }));
 vi.mock('next/navigation', () => ({
@@ -15,16 +15,11 @@ import RuntimePage from './page';
 
 beforeEach(() => { h.session = 's1'; h.view = { data: undefined, error: undefined, refetch: () => Promise.resolve() }; });
 
-it('opens a free conversation and a work item in the turn workspaces once the scope is read', async () => {
-  async function workspaceHtml() {
-    const stream = await renderToReadableStream(<RuntimePage />);
-    await stream.allReady;
-    return (await new Response(stream).text()).replaceAll('<!-- -->', '');
-  }
+it('opens a free conversation and a work item in the turn workspaces once the scope is read', () => {
   h.view.data = { scope: { kind: 'positioning_draft' } };
-  expect(await workspaceHtml()).toContain('turn:s1');
+  expect(renderToStaticMarkup(<RuntimePage />)).toContain('turn:s1');
   h.view.data = { scope: { kind: 'work_item', workItemId: 'w1' } };
-  expect(await workspaceHtml()).toContain('work:w1');
+  expect(renderToStaticMarkup(<RuntimePage />)).toContain('work:w1');
 });
 
 it('renders no workspace before the scope has been read', () => {
