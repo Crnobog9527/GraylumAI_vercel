@@ -89,6 +89,7 @@ const workSource = z.discriminatedUnion('status', [z.object({ status: z.literal(
 export type WorkItemTurn = NonNullable<z.infer<typeof workCheck>['work']>;
 
 export type CallKind = 'model' | 'tool' | 'decision';
+/** no_charge_402: a complete refusal the provider billed nothing for, settled at once: a 402, or a 429 (Owner 2026-12-08). */
 export type CallStatus = 'ok' | 'not_sent' | 'rejected' | 'no_charge_402' | 'unusable';
 export type CloseKind = 'completed' | 'failed' | 'interrupted' | 'expired' | 'erased' | 'stopped';
 

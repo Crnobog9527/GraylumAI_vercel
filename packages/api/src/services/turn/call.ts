@@ -146,7 +146,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     // At the lower of the request's own output limit and the quote's, measured on the body as it is sent at that limit: the granted
     // T is never above it, so the body sent is never longer than the one measured (the adapter's byte bound holds).
     const own = requestOutputLimit(body, call.identity.outputLimit!);
-    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput); }
+    try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput, call.pricing); }
     catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
   }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
@@ -254,8 +254,9 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         modelId: call.modelId, providerError });
       else logger.warn('ai', 'turn_call_provider_402', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
         ...(limited ? { upstreamRateLimited: true } : {}), ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
+      // The receipt is the refusal's own bytes (the proof's sourceHash, as below for a 429 and an ok receipt).
       await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
-        usage: {}, providerId: rejection.providerId ?? null, payloadHash: sha256(observation.rawBody),
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: rejection.sourceHash,
         raw: providerError ? JSON.stringify({ providerError }) : null });
       // The upstream's rate limit (a BYOK key's per-minute window): not the account, so no 402 alert; waited out, then sent again.
       if (wait !== undefined) { await pause(wait); continue; }
@@ -264,6 +265,24 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       // is not frozen before the send, within a 2 s budget (the call has already failed; notifyOwner never throws).
       await notifyOwner('provider_402', { provider: 'openrouter' }, { budgetMs: OWNER_ALERT_TURN_BUDGET_MS });
       throw new TurnStop('TURN_PROVIDER_402');
+    }
+    if (rejection && observation.httpStatus === 429 && !output) {
+      // Owner 2026-12-08 ("现在就修"): a complete 429 refusal (OpenRouter's exact error envelope under its generation id, nothing
+      // generated; openRouterRejection.ts) was never billed. It settles as free at once, like a 402, so the turn's freeze is no
+      // longer held for the day-long lookup; staging turn 7087 waited 24 hours on three such refusals. A rate limit that broke off,
+      // or whose body is anything else, stays unknown below. It is waited out and sent again as before; when the wait does not fit,
+      // the turn ends as the provider being busy (nothing was charged, everything is refunded).
+      const providerError = providerErrorSummary(observation);
+      const wait = retryTransient ? rateLimitWait(attempt, openRouterRetryAfterMs(observation)) : undefined;
+      logger.warn('ai', 'turn_call_provider_429', { turnId: deps.turnId, seq, modelId: call.modelId, providerError,
+        ...(wait !== undefined ? { retry: attempt, waitMs: wait } : {}) });
+      // The receipt is the refusal's own bytes (the proof's sourceHash, as an ok receipt's): a streamed request keeps no rawBody,
+      // so hashing that would give every refusal the same receipt and a retried write could not tell its own from another's.
+      await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'no_charge_402', nominalUsd: null, actualUsd: null,
+        usage: {}, providerId: rejection.providerId ?? null, payloadHash: rejection.sourceHash,
+        raw: providerError ? JSON.stringify({ providerError }) : null });
+      if (wait !== undefined) { await pause(wait); continue; }
+      throw new TurnStop('TURN_PROVIDER_BUSY');
     }
     const evidence = openRouterEvidence(observation, callIdentity, 'response');
     const usage = (evidence.usage ?? null) as Record<string, unknown> | null;
