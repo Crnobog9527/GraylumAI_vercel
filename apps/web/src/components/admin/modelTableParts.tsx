@@ -2,6 +2,7 @@
 import { AlertTriangle, Bot, Brain, Check, Globe, Sparkles, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { TableCell } from '@/components/ui/table';
+import { getErrorMessageText, getSafeErrorMessage } from '@/lib/safe-error-message';
 
 export const providerIcons = { anthropic: Sparkles, google: Brain, openai: Zap, custom: Bot, builtin: Globe };
 
@@ -34,4 +35,18 @@ export function ModelAdmissionCell({ id, active, admission }: { id: string; acti
       ) : <span style={{ color: 'var(--text-disabled)' }}>—</span>}
     </TableCell>
   );
+}
+
+/** How the server words a refused enable (services/models/modelAdmissionStatus.ts assertModelCanBeEnabled). */
+export const ENABLE_REFUSED = '不能启用这个模型：';
+
+/**
+ * What a failed model save shows. Enabling a model a conversation cannot use is refused with the same reason the "对话可用"
+ * column shows; it names route providers (OpenRouter, Anthropic...), which the user-facing identity guard in getSafeErrorMessage
+ * hides, so on this admin-only page it is shown whole, and long enough to read (#2122 round 7: the refusal showed nothing useful).
+ */
+export function modelSaveError(error: unknown, fallback: string): { text: string; duration?: number } {
+  const message = getErrorMessageText(error).trim();
+  if (message.startsWith(ENABLE_REFUSED) && message.length <= 400) return { text: message, duration: 15000 };
+  return { text: getSafeErrorMessage(error, fallback) };
 }

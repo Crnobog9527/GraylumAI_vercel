@@ -9,7 +9,7 @@ import { ProviderPricesEditor } from '@/components/admin/ProviderPricesEditor';
 import { ModelEditPriceSection } from '@/components/admin/ModelEditPriceSection';
 import { showMultiplierPanel } from '@/components/admin/multiplierPanelLink';
 import { Bot, Plus, Pencil, Trash2, Check, X, Loader2, Globe, RefreshCw, AlertTriangle, HelpCircle } from 'lucide-react';
-import { ModelAdmissionCell, providerColors, providerIcons, type ModelAdmission } from '@/components/admin/modelTableParts';
+import { ModelAdmissionCell, modelSaveError, providerColors, providerIcons, type ModelAdmission } from '@/components/admin/modelTableParts';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -133,9 +133,7 @@ export default function AdminModelsPage() {
       refetch();
       closeDialog();
     },
-    onError: (error) => {
-      toast.error(getSafeErrorMessage(error, '更新模型失败，请稍后重试'));
-    },
+    onError: (error) => { const shown = modelSaveError(error, '更新模型失败，请稍后重试'); toast.error(shown.text, { duration: shown.duration }); },
   });
 
   const [deleteError, setDeleteError] = useState('');
