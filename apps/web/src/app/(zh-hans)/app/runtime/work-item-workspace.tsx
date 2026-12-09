@@ -249,6 +249,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   return (
     <WorkspaceFrame
       area="chat"
+      idleMenuReady={!!chat.view}
       activeWorkItemId={workItemId}
       turnBusy={chat.creditsBusy}
       rightOpen={panelOpen}
