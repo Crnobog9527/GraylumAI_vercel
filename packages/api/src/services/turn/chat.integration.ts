@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
 import { pricingConfig } from '../__tests__/fixtures/runtimePricing';
@@ -335,6 +335,114 @@ it('RUNTIME: POSITIONING-FIX: a 402 that is the BYOK upstream\'s 429 is waited o
   const t = (await db.query('select close_kind,delivered,settlement,charged_credits from turns where actor_id=$1', [f.actor])).rows[0];
   expect(t).toMatchObject({ close_kind: 'completed', delivered: true, settlement: 'done' });
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
+  // BILL-ACTUAL: the same 402 proof written again, twice at once (a retried write, a recovery): the receipt is the refusal's bytes,
+  // so both are the first outcome, not a conflict, and nothing moves. (It was sha256 of a streamed request's empty rawBody.)
+  const free = (await db.query("select c.turn_id,c.seq from turn_calls c join turns t on t.id=c.turn_id where t.actor_id=$1 and c.status='no_charge_402'",
+    [f.actor])).rows[0];
+  const rows = await ledgerRows(f.actor);
+  const proof = () => callRecord(f.actor, Number(free.turn_id), free.seq, { p_status: 'no_charge_402', p_provider_id: 'gen-limited',
+    p_payload_hash: createHash('sha256').update(limited).digest('hex') });
+  const again = await Promise.all([proof(), proof()]);
+  expect(again.map(r => r.error)).toEqual([null, null]);
+  expect(again.map(r => (r.data as { status?: string }).status)).toEqual(['no_charge_402', 'no_charge_402']);
+  expect((await modelCalls(f.actor)).map(c => [c.status, c.provider_id])).toEqual([['no_charge_402', 'gen-limited'], ['ok', 'gen-after']]);
+  expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(1000 - t.charged_credits);
+  expect(await ledgerRows(f.actor)).toBe(rows);
+});
+
+// BILL-ACTUAL, Owner 2026-12-08 ("现在就修"): staging turn 7087 got three complete 429s (the Owner's own Anthropic key rate limited);
+// each was left unknown and the turn's freeze waited a day for the cost lookup. A complete 429 refusal is free at once.
+const REFUSAL_429 = JSON.stringify({ error: { code: 429, message: 'Provider returned error', metadata: { provider_name: 'Anthropic',
+  limit_source: 'upstream_provider_account', raw: JSON.stringify({ error: { type: 'rate_limit_error', message: 'Type 2b rate limited.' } }) } },
+  user_id: 'synthetic-user' });
+const callRecord = (actor: string, turnId: number, seq: number, args: Record<string, unknown>) =>
+  countingAdmin().admin.rpc('turn_call_record', { p_actor_id: actor, p_turn_id: turnId, p_seq: seq, p_nominal_usd: null, p_actual_usd: null,
+    p_usage: {}, p_raw: null, ...args });
+
+it('RUNTIME: BILL-ACTUAL: a complete 429 refusal is free at once: the turn ends busy, settled and refunded on the spot, and a repeated receipt changes nothing', async () => {
+  const f = await setup();
+  let posts = 0;
+  // Its Retry-After is past the turn's wait budget: one attempt, then the turn ends.
+  const transport: typeof fetch = async () => new Response(REFUSAL_429,
+    { status: 429, headers: { 'x-generation-id': 'gen-429-' + ++posts, 'retry-after': '45' } });
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_PROVIDER_BUSY' });
+  expect(posts).toBe(1);
+  expect((await modelCalls(f.actor)).map(c => [c.status, c.provider_id, c.cost_pending])).toEqual([['no_charge_402', 'gen-429-1', false]]);
+  const t = (await db.query('select id,close_kind,settlement,charged_credits from turns where actor_id=$1', [f.actor])).rows[0];
+  // Settled now, not pending a lookup: nothing charged and the whole freeze back in the balance at once.
+  expect(t).toMatchObject({ close_kind: 'failed', settlement: 'done', charged_credits: 0 });
+  const balance = async () => (await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits;
+  expect(await balance()).toBe(1000);
+  // The same receipt again (a retried write) is the first outcome; a different one for the same call is refused. Nothing moves.
+  const row = (await db.query("select seq,payload_hash from turn_calls where turn_id=$1 and call_kind='model'", [t.id])).rows[0];
+  const again = await callRecord(f.actor, Number(t.id), row.seq, { p_status: 'no_charge_402', p_provider_id: 'gen-429-1',
+    p_payload_hash: row.payload_hash });
+  expect(again.error).toBeNull();
+  expect(again.data).toMatchObject({ status: 'no_charge_402' });
+  const other = await callRecord(f.actor, Number(t.id), row.seq, { p_status: 'no_charge_402', p_provider_id: 'gen-429-1',
+    p_payload_hash: 'f'.repeat(64) });
+  expect(other.error?.message).toContain('TURN_CALL_CONFLICT');
+  expect(await balance()).toBe(1000);
+  expect((await db.query('select settlement,charged_credits from turns where id=$1', [t.id])).rows[0])
+    .toEqual({ settlement: 'done', charged_credits: 0 });
+});
+
+it('RUNTIME: BILL-ACTUAL: concurrent: the turn\'s own free 429 receipt and a late proof of it land together, then two recoveries race; one outcome holds and the freeze comes back once', async () => {
+  const f = await setup();
+  const balance = async () => (await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits;
+  const ledger = () => ledgerRows(f.actor);
+  const receipt = createHash('sha256').update(REFUSAL_429).digest('hex');
+  let racers: Promise<Array<{ error: unknown; data: unknown }>> | undefined, turnId = 0, seq = 0;
+  // While the refusal is still on its way back, the same proof is written for the call from outside (a recovery, a retried write):
+  // three copies at once, racing the turn's own write of it.
+  const transport: typeof fetch = async () => {
+    const row = (await db.query("select c.turn_id,c.seq from turn_calls c join turns t on t.id=c.turn_id where t.actor_id=$1 and c.call_kind='model' order by c.seq desc limit 1",
+      [f.actor])).rows[0];
+    turnId = Number(row.turn_id); seq = row.seq;
+    const late = () => callRecord(f.actor, turnId, seq, { p_status: 'no_charge_402', p_provider_id: 'gen-429-race', p_payload_hash: receipt });
+    racers = Promise.all([late(), late(), late()]);
+    return new Response(REFUSAL_429, { status: 429, headers: { 'x-generation-id': 'gen-429-race', 'retry-after': '45' } });
+  };
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport });
+  const raced = await racers!;
+  expect(raced.map(r => r.error)).toEqual([null, null, null]);
+  expect(raced.map(r => (r.data as { status?: string }).status)).toEqual(['no_charge_402', 'no_charge_402', 'no_charge_402']);
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_PROVIDER_BUSY' });
+  expect((await modelCalls(f.actor)).map(c => [c.seq, c.status, c.provider_id, c.cost_pending])).toEqual([[seq, 'no_charge_402', 'gen-429-race', false]]);
+  expect((await db.query('select settlement,charged_credits from turns where id=$1', [turnId])).rows[0]).toEqual({ settlement: 'done', charged_credits: 0 });
+  expect(await balance()).toBe(1000);
+  // Two recovery passes and one more copy of the proof at once: nothing moves, no second refund, no new ledger row.
+  const rows = await ledger();
+  const settle = { p_actor_id: f.actor, p_turn_id: turnId, p_action: 'settle' };
+  const again = await Promise.all([countingAdmin().admin.rpc('turn_recover', settle), countingAdmin().admin.rpc('turn_recover', settle),
+    callRecord(f.actor, turnId, seq, { p_status: 'no_charge_402', p_provider_id: 'gen-429-race', p_payload_hash: receipt })]);
+  expect(again.map(r => r.error)).toEqual([null, null, null]);
+  expect(await balance()).toBe(1000);
+  expect(await ledger()).toBe(rows);
+  expect((await db.query('select settlement,charged_credits from turns where id=$1', [turnId])).rows[0]).toEqual({ settlement: 'done', charged_credits: 0 });
+});
+
+it('RUNTIME: BILL-ACTUAL: a 429 proof that arrives after the close made the call unknown (a race) still frees the freeze at the next settlement', async () => {
+  const f = await setup();
+  // The attempt timed out: the close keeps it unknown and its freeze held.
+  const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+  const out = await turn({ actor: f.actor, session: f.session, text: 'Hello', transport: async () => { throw timeout; } });
+  expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'error', code: 'TURN_CALL_UNKNOWN' });
+  const t = (await db.query('select id,settlement from turns where actor_id=$1', [f.actor])).rows[0];
+  expect(t.settlement).toBe('pending');
+  const balance = async () => (await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits;
+  expect(await balance()).toBeLessThan(1000);
+  const [call] = await modelCalls(f.actor);
+  expect(call).toMatchObject({ status: 'unknown', cost_pending: true });
+  // The refusal's proof lands late (the write raced the close): it settles the call as free, and the settlement pass refunds.
+  const late = await callRecord(f.actor, Number(t.id), call.seq, { p_status: 'no_charge_402', p_provider_id: 'gen-429-late',
+    p_payload_hash: 'a'.repeat(64) });
+  expect(late.error).toBeNull();
+  expect((await modelCalls(f.actor))[0]).toMatchObject({ status: 'no_charge_402', cost_pending: false });
+  expect((await countingAdmin().admin.rpc('turn_recover', { p_actor_id: f.actor, p_turn_id: Number(t.id), p_action: 'settle' })).data)
+    .toMatchObject({ settlement: 'done', chargedCredits: 0 });
+  expect(await balance()).toBe(1000);
 });
 
 // 0553 review (P1): only a turn that reserves per call (policy.holdUsd, or billing 'actual' since 0554: chat, mentor) may replace an
