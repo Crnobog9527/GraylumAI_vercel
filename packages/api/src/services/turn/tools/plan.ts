@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { swallow } from '../../../lib/swallow';
+import { logger } from '../../../lib/logger';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decimal, DECIMAL_SCALE } from '../provider/decimal';
 import type { ToolCallPolicy } from '../provider/toolBilling';
@@ -7,7 +8,7 @@ import type { SecretReader } from '../../research/runtime/secrets';
 import { GENERAL_RESEARCH_TOOLS } from '../../research/tools/names';
 import { frozenResearchConfig, FREE_CHAT_RESEARCH_CALLS, RESEARCH_RESULT_RESERVE_BYTES } from '../research/researchTurn';
 import { admitResearchTurn } from '../research/researchAdmission';
-import type { ResearchRejectionReason } from '../research/researchAdmissionDiagnostics';
+import type { ResearchAdmissionRejection, ResearchRejectionReason } from '../research/researchAdmissionDiagnostics';
 import { chatResearchEnabled } from '../research/freeChatResearch';
 import type { ConfigurationRows } from '../settings/settingsRows';
 import type { StagingPolicy } from '../settings/stagingPolicy';
@@ -127,6 +128,9 @@ export async function planTurnTools(input: PlanInput): Promise<{ plan: ToolPlan;
   let setup: ResearchSetup | null = null, paidTools = 0, subcalls = 0;
   if (research.length) {
     let rejected: TrimReason = 'no_route';
+    // #2116 follow-up: every research tool showed "暂不可用" for two days while the real cause (a stored price list that no longer
+    // parsed: PRICE_CONFIG_UNAVAILABLE) was folded into no_route and written nowhere. The reason and each skipped route are logged.
+    let why: { reason?: ResearchAdmissionRejection['reason']; routes?: ResearchAdmissionRejection['routes'] } = {};
     const admitted = await chatResearchEnabled(input.admin, input.configuration)
       ? await admitResearchTurn({ admin: input.admin, real: PRODUCTION, general: true, configuration: input.configuration,
         modelCalls: 1 + freeTools, extraModelCalls: FREE_CHAT_RESEARCH_CALLS, offeredTools: 0, maxTools: MAX_TOOL_DEFINITIONS,
@@ -135,7 +139,8 @@ export async function planTurnTools(input: PlanInput): Promise<{ plan: ToolPlan;
         deadline: new Date((input.now?.() ?? new Date()).getTime() + 3_600_000).toISOString(),
         // The definitions are on the request whatever happens (2.9 rule 2), so only the result reserve must fit.
         fits: () => used + RESEARCH_RESULT_RESERVE_BYTES <= (input.researchInputBytes ?? input.inputBytes), ...(input.now ? { now: input.now } : {}),
-        onRejected: rejection => { rejected = REASONS[rejection.reason] ?? 'no_route'; } })
+        onRejected: rejection => { rejected = REASONS[rejection.reason] ?? 'no_route'; why = { reason: rejection.reason, routes: rejection.routes }; },
+        onRoutesSkipped: routes => { why = { routes }; } })
       : (rejected = 'disabled', null);
     if (admitted) {
       const config = frozenResearchConfig(admitted.research);
@@ -159,6 +164,9 @@ export async function planTurnTools(input: PlanInput): Promise<{ plan: ToolPlan;
         used += RESEARCH_RESULT_RESERVE_BYTES;
       }
     } else for (const name of research) trim(name, rejected);
+    const lost = trimmed.filter(t => (research as readonly string[]).includes(t.name) && t.reason !== 'disabled');
+    if (lost.length) logger.warn('api', 'chat_research_trimmed', { tools: lost, ...(why.reason ? { reason: why.reason } : {}),
+      ...(why.routes?.length ? { routes: why.routes } : {}) });
   }
   // Sized last, against the ceiling this turn really has: a turn with usable research holds a strategy read next to everything else.
   const strategyBytes = input.source?.strategyBytes ?? 0;
