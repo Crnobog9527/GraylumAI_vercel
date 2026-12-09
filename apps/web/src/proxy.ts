@@ -303,6 +303,14 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     return authLandingRedirect;
   }
 
+  if (isPublicPricingEntryPath(pathname)) return createPublicPricingRedirect(request);
+  // The tRPC route owns session refresh and maintenance enforcement after the IP/batch gates.
+  // Other APIs keep their cookie refresh here. /maintenance can redirect a signed-in administrator.
+  if (pathname.startsWith('/api/trpc/') ||
+      (isPublicSitePath(pathname) && !pathname.startsWith('/api') && pathname !== '/maintenance')) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -348,10 +356,6 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
   // ========================================
   // 认证与路由逻辑：所有主机按路径判断（E1 单主机，SEO_GEO_SPEC 第 2、15 节）
   // ========================================
-
-  if (isPublicPricingEntryPath(pathname)) {
-    return createPublicPricingRedirect(request);
-  }
 
   if (maintenanceModeEnabled && isAdminUser && pathname === '/maintenance') {
     return NextResponse.redirect(new URL('/admin', request.url));

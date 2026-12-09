@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { pickerModels } from '../models/pickerModels';
 import { mapBounded } from '../../lib/mapBounded';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isPlainOpenRouterModel } from '../openRouterSearch';
@@ -109,7 +110,7 @@ export async function fusionModelOptions(db: SupabaseClient, actorId: string, en
 ): Promise<{ models: Array<{ id: string; name: string; review: boolean; summary: boolean; compare: boolean }> }> {
   const settings = options.settings ?? await readFusionSettings(db);
   const window = given ?? await adminWindow(db, actorId, env);
-  const rows = await db.from('ai_models').select(FUSION_MODEL_COLUMNS).in('id', window.callPolicies.map(policy => policy.modelId));
+  const rows = await pickerModels(db, window.callPolicies.map(policy => policy.modelId));
   if (rows.error) throw new Error('FUSION_SETTINGS_UNAVAILABLE');
   const deadline = admissionDeadline(window.expiresAt);
   // Read-only listing: one read (the 60 s cache is fine for a display) shared by every per-model check.
