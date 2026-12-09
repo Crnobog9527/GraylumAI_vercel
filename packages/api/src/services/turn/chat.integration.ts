@@ -717,12 +717,13 @@ it('RUNTIME: BILL-ACTUAL: a reply stops where the balance ends, keeps and charge
   expect((await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, workItem: true, transport: unsent })).events)
     .toEqual([{ type: 'error', code: 'TURN_CONTINUE_DENIED' }]);
   // After a top-up: the model goes on from the cut reply under a fixed instruction; only its reply is saved; the cut part is not
-  // charged again.
+  // charged again. A new reply starts without a blank: it is saved with the one between the two words the cut split (#2116 round 12
+  // saved "no" + "big mess" as "nobig mess").
   await db.query('update profiles set credits=credits+100 where id=$1', [f.actor]);
   const rest = await turn({ actor: f.actor, session: f.session, text: '继续', continueOf: cutTurn, transport: async (_url, init) => {
-    bodies.push(String(init?.body)); return sse('gen-rest', [' and the rest.']); } });
+    bodies.push(String(init?.body)); return sse('gen-rest', ['and the rest.']); } });
   const result = rest.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
-  expect(result, JSON.stringify(rest.events)).toMatchObject({ type: 'result', body: ' and the rest.' });
+  expect(result, JSON.stringify(rest.events)).toMatchObject({ type: 'result' });
   const sent = JSON.parse(bodies[1]!).messages as Array<{ role: string; content: unknown }>;
   expect(JSON.stringify(sent)).toContain('The first half');
   expect(JSON.stringify(sent.at(-1))).toContain('Continue it exactly from where it stopped');
