@@ -34,3 +34,18 @@ export const CONTINUE_INSTRUCTION = 'Your previous reply was cut off because the
   + 'it stopped: do not repeat anything already written, add no preamble, and keep the same language and format.';
 /** What a continuation may be sent with: nothing but itself. */
 export const CONTINUE_DENIED = 'TURN_CONTINUE_DENIED';
+
+/*
+ * BILL-ACTUAL (#2116 round 12): a continuation is a new reply, and a model starts a reply without a blank; but it is joined to the cut
+ * reply as written (the history, turn_close's saved chain in 0555). A cut between two words of a spaced language lost the blank between
+ * them: "No rushing, no" + "big mess" was saved as "nobig mess". The continuation is saved with that blank put back when the cut reply
+ * ends in a Latin letter, a digit or a closing mark and the continuation starts with a Latin letter or a digit. Chinese, Japanese and
+ * Korean text never gets one. A cut inside a word would read "freez ing", but the provider stops between tokens, most of which start
+ * a word, so a missing blank is the common case.
+ */
+const ENDS_SPACED = /[\p{Script=Latin}\p{Nd}.,;:!?)\]'"’”]$/u, STARTS_SPACED = /^[\p{Script=Latin}\p{Nd}(]/u;
+
+/** A continuation's reply as it is saved after `cut` (the text it goes on from): with the blank between two words the cut split. */
+export function afterCut(cut: string, reply: string): string {
+  return ENDS_SPACED.test(cut) && STARTS_SPACED.test(reply) ? ' ' + reply : reply;
+}
