@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
@@ -9,8 +9,10 @@ import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { classifyErasureError } from '@/lib/content-erasure';
 import { trpc } from '@/trpc/client';
 import { LEGACY_CONVERSATION_NOTICE, runtimePathChoice } from './runtime-path';
-import { TurnWorkspace } from './turn-workspace';
-import { WorkItemWorkspace } from './work-item-workspace';
+
+// An empty/legacy link needs neither editor. For a real session the server's scope selects just one workspace.
+const TurnWorkspace = lazy(() => import('./turn-workspace').then(m => ({ default: m.TurnWorkspace })));
+const WorkItemWorkspace = lazy(() => import('./work-item-workspace').then(m => ({ default: m.WorkItemWorkspace })));
 
 export default function RuntimePage(){return <Suspense fallback={<WorkspaceSkeleton area="chat" label="内容读取中"/>}><RuntimeRoute/></Suspense>}
 function RuntimeRoute(){

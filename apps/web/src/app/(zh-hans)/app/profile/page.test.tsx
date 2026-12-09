@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -95,20 +95,26 @@ describe('profile page', () => {
     expect(html).not.toContain('role="alert"');
   });
 
-  it('selects the tab from the address so header links switch tabs', () => {
+  async function openedTabHtml() {
+    const stream = await renderToReadableStream(<ProfilePage />);
+    await stream.allReady;
+    return new Response(stream).text();
+  }
+
+  it('selects the tab from the address so header links switch tabs', async () => {
     state.params = new URLSearchParams('tab=security');
-    const html = renderToStaticMarkup(<ProfilePage />);
+    const html = await openedTabHtml();
     expect(html).toContain('data-active-tab="security"');
     expect(html).toContain('security-card');
     expect(html).toContain('account-erasure-card');
   });
 
-  it('hides the data-use consent card by default and shows it again when the switch is on', () => {
+  it('hides the data-use consent card by default and shows it again when the switch is on', async () => {
     state.params = new URLSearchParams('tab=security');
-    expect(renderToStaticMarkup(<ProfilePage />)).not.toContain('data-use-consent-card');
+    expect(await openedTabHtml()).not.toContain('data-use-consent-card');
     consent.visible = true;
     try {
-      expect(renderToStaticMarkup(<ProfilePage />)).toContain('data-use-consent-card');
+      expect(await openedTabHtml()).toContain('data-use-consent-card');
     } finally {
       consent.visible = false;
     }
@@ -142,7 +148,7 @@ describe('the Cookie settings card', () => {
   const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
   it('is gone from the profile center', () => {
-    const page = read('./page.tsx');
+    const page = read('./page.tsx') + read('../../../../components/profile/SecuritySection.tsx');
     expect(page).not.toContain('<CookieSettingsCard');
     expect(page).not.toContain("from '@/components/analytics/CookieSettingsCard'");
     expect(existsSync(fileURLToPath(new URL('../../../../components/analytics/CookieSettingsCard.tsx', import.meta.url)))).toBe(false);
