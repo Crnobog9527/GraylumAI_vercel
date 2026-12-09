@@ -10,12 +10,14 @@ import { COMPARE_NEEDS_QUESTION, registerCompareHost } from './compare-entry';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ReportPaywallDialog } from '@/components/paywall/ReportPaywallDialog';
+import dynamic from 'next/dynamic';
 import { compareErrorText, initialPick, isDefiniteRefusal, isUpgradeRefusal, pickStatus, togglePick, type CompareOptions } from './compare-view';
 import styles from './compare.module.css';
 import sheet from '@/components/design/bottom-sheet.module.css';
 import { READ_RETRY } from '@/trpc/read-retry';
 import { QueryNotice } from '@/components/opc/query-notice';
+
+const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPaywallDialog').then(m => m.ReportPaywallDialog));
 
 export type CompareSkill = { kind: 'skill'; moduleId: string; revisionId: string; task?: string };
 type Estimate = { credits: number; columns: Array<{ modelId: string; credits: number; usd: string }>; tooLarge: string[];

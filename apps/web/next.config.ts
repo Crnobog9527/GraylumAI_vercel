@@ -143,5 +143,7 @@ const sentryWebpackPluginOptions = {
 
 export default withSentryConfig((phase: string) => {
   if (phase === PHASE_PRODUCTION_BUILD) validateRedisEnvForBuild();
+  // All three Sentry initializers use debug: false. Fold out the SDK's internal debug logging in release builds.
+  if (phase === PHASE_PRODUCTION_BUILD) return { ...nextConfig, compiler: { define: { __SENTRY_DEBUG__: false } } };
   return nextConfig;
 }, sentryWebpackPluginOptions);
