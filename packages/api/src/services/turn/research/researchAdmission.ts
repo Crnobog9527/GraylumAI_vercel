@@ -53,6 +53,8 @@ export interface ResearchAdmissionInput {
   fits: (extraBytes: number, inputBytes?: number) => boolean;
   now?: () => Date;
   onRejected?: ResearchRejectionObserver;
+  /** The routes left out of an admission that went ahead (an expired price, say): why each tool on them is missing. */
+  onRoutesSkipped?: (routes: NonNullable<ResearchAdmissionRejection['routes']>) => void;
   /** DB-PERF PR-3: a new admission's settings rows (settingsRows.ts); absent, each setting is read now. */
   configuration?: Promise<ConfigurationRows>;
   requiredTools?: readonly ResearchToolName[];
@@ -132,7 +134,11 @@ export async function admitResearchTurn(input: ResearchAdmissionInput): Promise<
   const fetchable = config.benchmarkPlatforms.filter(platform =>
     BENCHMARK_ROUTE_KINDS[platform]?.verified && BENCHMARK_ROUTE_KINDS[platform]!.kinds.every(kind => has(platform, kind)));
   const discoverable = fetchable.filter(platform => has(platform, 'keyword_posts'));
-  if (input.general) return admitGeneral(input, state.revision, config, priced, subcalls, reject);
+  if (input.general) {
+    const admitted = admitGeneral(input, state.revision, config, priced, subcalls, reject);
+    if (admitted && routes.length) input.onRoutesSkipped?.(routes);
+    return admitted;
+  }
   const offered = new Set<ResearchToolName>([
     ...(discoverable.length ? ['propose_keywords', 'benchmark_discover', 'propose_more_candidates'] as const : []),
     ...(fetchable.length ? ['benchmark_fetch'] as const : []),
