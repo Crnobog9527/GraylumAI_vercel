@@ -82,8 +82,7 @@ export async function chatPhotosCases({ admin, service, connect }) {
   await admin.query(readFileSync(resolve(migrations, file), 'utf8'));
   assert.deepEqual(await bucket(), expected);
   assert.deepEqual(await orphaned(20), beforeReplay, '0527 returns the same ordered paths');
-  const lookup = readdirSync(migrations).find(name => /^\d{4}_chat_photo_orphan_lookup\.sql$/.test(name));
-  await admin.query(readFileSync(resolve(migrations, lookup), 'utf8'));
+  await admin.query(readFileSync(resolve(migrations, '0561_chat_photo_orphan_lookup.sql'), 'utf8'));
   assert.deepEqual(await orphaned(20), beforeReplay, 'reapplying the lookup preserves the list');
   await admin.query('DELETE FROM storage.objects WHERE name = ANY($1)',
     [[keep, keepOld, ofDeleted, ofErased, ofGone, fresh, notMine, othersPhoto, avatar, ...unusual]]);
