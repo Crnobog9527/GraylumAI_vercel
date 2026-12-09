@@ -44,7 +44,8 @@ type Business = {businessId:string;accounts:Account[]};
 type Draft = UnassignedDraft&{createdAt?:string;currentVersion?:number};
 
 /** The accepted U0/U1 shell, with real owned OPC projections instead of demo state. */
-export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,turnBusy=false,idleMenuReady=false}:{
+export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,
+ turnBusy=false,idleMenuReady=false}:{
  children:ReactNode;
  /** A conversation turn is running: the sidebar does not show the balance its freeze leaves (credits-label.ts). */
  idleMenuReady?:boolean;turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
@@ -240,7 +241,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
 
  return <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
-  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)} end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
+  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)}
+    end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
   {noticeOpen&&<AnnouncementBar notice={notice} returnParam={returnParam} onClose={closeNotice}/>}
   <div className={[styles.shell,right&&rightOpen?styles.withRight:'',mobileNav?styles.navOpen:'',mobileRight?styles.mobileRightOpen:'',!noticeOpen?styles.noNotice:''].join(' ')}>
    <RailView area={area} returnParam={returnParam} dataReview={publishMonitor.data?.ownData===true} onCloseMobile={()=>setMobileNav(false)}
