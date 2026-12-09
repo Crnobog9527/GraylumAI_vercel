@@ -206,11 +206,14 @@ try {
   }
   const simTests = silentOnly ? ['02-failures.spec.ts', '--grep', 'provider silent until the deadline']
     : release ? ['00-warmup.spec.ts', '01-free-chat.spec.ts', '02-failures.spec.ts'] : process.argv.slice(2);
+  const journeysShard = simTests[0] === '--grep-invert' && simTests[1] === 'provider timeout after its headers|provider silent until the deadline'
+    && simTests[2] === '00-warmup.spec.ts';
   if (!uiOnly) {
   checkAbort();
   const tests = spawn('pnpm', ['--filter', 'web', 'exec', 'playwright', 'test', '-c', 'playwright.sim.config.ts', ...simTests], {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
-    env: { ...baseEnv, ...(release ? { NODE_OPTIONS: `--require=${preload}`, SIM_STRIPE_ORIGIN: stripeOrigin,
+    env: { ...baseEnv, ...(!release && process.env.GITHUB_ACTIONS === 'true' ? { SIM_CI_WARMUP: journeysShard ? 'journeys' : 'inspect' } : {}),
+      ...(release ? { NODE_OPTIONS: `--require=${preload}`, SIM_STRIPE_ORIGIN: stripeOrigin,
       RELEASE_PREFLIGHT_PROXY: proxyUrl, RELEASE_PREFLIGHT_RUN_DIR: runDir } : {}),
       SIM_BASE_URL: appUrl, SIM_ORIGIN: simOrigin,
       SIM_SEED_FILE: seedFile, SIM_CRON_SECRET: cronSecret, SIM_DB_URL: stack.dbUrl, SIM_API_URL: stack.apiUrl,

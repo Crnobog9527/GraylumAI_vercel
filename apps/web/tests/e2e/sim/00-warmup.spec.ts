@@ -45,16 +45,23 @@ test('warm-up: compile the routes the journeys use', async ({ page }) => {
   // the positioning draft pages (any id compiles them), the marketplace, the publish monitor and the scan check; and, signed out, the
   // forgot-password page. (/api/turn compiled a second time in one journey: a recompile cannot be warmed.) The search page of the workbench
   // was the one route every run still compiled in the middle of a journey (08-no-loading-words; four CI runs of 2026-11-11).
+  // Both chat warm-ups above already visited /app/positioning. The two deadline journeys go on to use
+  // only login, chat and recovery. All other selections keep the extra page warm-ups.
+  const profile = process.env.SIM_CI_WARMUP;
   const draft = randomUUID();
-  for (const path of ['/app/library', '/app/library?tab=voice', '/app/profile', '/app/profile?tab=credits', '/app/positioning', '/app',
+  const extraPages = profile === 'deadline' ? [] : ['/app/library', '/app/library?tab=voice', '/app/profile', '/app/profile?tab=credits',
+    ...(profile === 'journeys' ? [] : ['/app/positioning']), '/app',
     `/app/positioning/${draft}`, `/app/positioning/${draft}/topics`, `/app/positioning/${draft}/review/${randomUUID()}`,
-    '/app/workbench/marketplace', '/app/workbench/search', '/app/publish-monitor', '/app/library/scan-check']) {
+    '/app/workbench/marketplace', '/app/workbench/search', '/app/publish-monitor', '/app/library/scan-check'];
+  for (const path of extraPages) {
     await page.goto(path, { waitUntil: 'networkidle', timeout: 3 * 60_000 }).catch(() => undefined);
     timed(path.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, ':id'));
   }
   await page.context().clearCookies();
-  await page.goto('/forgot-password', { waitUntil: 'networkidle', timeout: 3 * 60_000 }).catch(() => undefined);
-  timed('/forgot-password');
+  if (profile !== 'deadline') {
+    await page.goto('/forgot-password', { waitUntil: 'networkidle', timeout: 3 * 60_000 }).catch(() => undefined);
+    timed('/forgot-password');
+  }
   await runRecovery().catch(() => undefined);
   timed('recovery');
 });

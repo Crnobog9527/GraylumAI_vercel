@@ -24,7 +24,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: !!process.env.CI,
-  reporter: [['list'], ['json', { outputFile: isolatedDir ? path.join(isolatedDir, 'sim-report.json') : 'test-results/sim/report.json' }]],
+  reporter: [['list'], ['json', { outputFile: isolatedDir ? path.join(isolatedDir, 'sim-report.json') : 'test-results/sim/report.json' }],
+    ['../../scripts/e2e-sim/warmup-reporter.mjs']],
   use: {
     ...(process.env.RELEASE_PREFLIGHT_PROXY ? { proxy: { server: process.env.RELEASE_PREFLIGHT_PROXY } } : {}),
     baseURL: process.env.SIM_BASE_URL,
