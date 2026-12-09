@@ -34,7 +34,8 @@ beforeAll(async () => {
             settlement: 'done', chargedCredits: 1, closedAt: '' }, messages: [], calls: [] };
           window.reads = 0; window.dropped = false;
           // The turn the server ran for the send: open while the stream is held, then closed with its reply saved.
-          window.closeTurn = () => {
+          window.closeTurn = failureCode => {
+            if (failureCode) { view = { ...view, activeTurn: null, lastTurn: { ...view.lastTurn, turnId: 7, failureCode } }; return; }
             view = { ...view, activeTurn: null, lastTurn: { ...view.lastTurn, turnId: 7 }, messages: [
               { seq: 1, role: 'user', turnId: 7, content: '写一篇笔记', balanceCut: null },
               { seq: 2, role: 'assistant', turnId: 7, content: '笔记正文', balanceCut: null }] };
@@ -58,6 +59,7 @@ beforeAll(async () => {
               (chat.view?.messages ?? []).filter(m => m.role === 'assistant').map(m =>
                 React.createElement('p', { key: m.seq, 'data-testid': 'reply' }, m.content)),
               React.createElement('p', { 'data-testid': 'state' }, chat.sending ? 'sending' : 'idle'),
+              React.createElement('p', { 'data-testid': 'notice' }, chat.notice?.text ?? ''),
               React.createElement('button', { disabled: !chat.view, onClick: () => {
                 void chat.send('写一篇笔记', 'request-1').then(answer => { window.answer = answer; });
               } }, 'send'));
@@ -107,6 +109,21 @@ it('reads the conversation when the stream stays silent, shows the saved reply a
     expect(await page.evaluate('window.dropped')).toBe(true);
     // A dropped stream answers as a lost one: the read decides, and the words wait for it (useStoredSendCleanup).
     await browserExpect.poll(() => page.evaluate('window.answer')).toBe('unknown');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('says the refusal the read shows for a silent stream and gives the words back, as the stream would have', async () => {
+  const { page, errors } = await open(false);
+  try {
+    await page.clock.runFor(STALL_MS + 1000);
+    // The server refused it once opened (the balance): the turn closed with that code, no message was stored, nothing was charged.
+    await page.evaluate("window.closeTurn('turn_insufficient_credits')");
+    await page.clock.runFor(3000);
+    await browserExpect(page.getByTestId('notice')).toHaveText('余额不足，请充值后继续。这条消息没有发送，也没有扣费。');
+    await browserExpect(page.getByTestId('state')).toHaveText('idle');
+    await browserExpect.poll(() => page.evaluate('window.answer')).toBe('kept');
+    await browserExpect(page.getByTestId('reply')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);

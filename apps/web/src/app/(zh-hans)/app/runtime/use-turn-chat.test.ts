@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import type { ResearchCall } from '@/components/research/research-model';
-import { closedTurnSeen, liveAfter, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
+import { closedTurnSeen, droppedCode, liveAfter, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
 import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 
 const call = (state: ResearchCall['state'], credits: string | null = null): ResearchCall => ({ callId: 'c1', toolName: 'social_search', args: {},
@@ -85,5 +85,20 @@ describe('BILL-ACTUAL: a reply cut by the balance', () => {
   });
   it('says nothing was generated or charged when no reply of the turn was saved', () => {
     expect(unsavedCutText(view, 8)).toContain('没有生成内容，没有扣费');
+  });
+});
+
+describe('droppedCode', () => {
+  const last = (turnId: number, failureCode: string | null) => ({ lastTurn: { turnId, kind: 'chat', closeKind: 'completed', failureCode,
+    settlement: 'done' as const, chargedCredits: 0, closedAt: '' } });
+  it('is the failure code of a turn closed after the send, as the stream carries it', () => {
+    expect(droppedCode(last(8, 'turn_insufficient_credits'), 7)).toBe('TURN_INSUFFICIENT_CREDITS');
+    expect(droppedCode(last(8, 'turn_insufficient_credits'), null)).toBe('TURN_INSUFFICIENT_CREDITS');
+  });
+  it('is null for the turn closed before the send, one closed without a code, and no read', () => {
+    expect(droppedCode(last(7, 'turn_insufficient_credits'), 7)).toBeNull();
+    expect(droppedCode(last(8, null), 7)).toBeNull();
+    expect(droppedCode({ lastTurn: null }, 7)).toBeNull();
+    expect(droppedCode(null, 7)).toBeNull();
   });
 });

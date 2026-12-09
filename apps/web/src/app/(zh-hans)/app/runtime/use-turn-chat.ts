@@ -87,6 +87,15 @@ export function unsavedCutText(view: Pick<TurnView, 'messages'> | null, turnId: 
   return unsavedBalanceText(BALANCE_CUT);
 }
 
+/**
+ * The code a dropped stream would have carried (STALL_MS): the read shows the turn of the send closed (one after `before`), and its failure
+ * code is the stream's error code in lower case. Null when no such turn is shown or it closed without one.
+ */
+export function droppedCode(view: Pick<TurnView, 'lastTurn'> | null, before: number | null): string | null {
+  const last = view?.lastTurn;
+  return last && last.turnId !== before && last.failureCode ? last.failureCode.toUpperCase() : null;
+}
+
 /** One function for the page's life: `read` depends on it, and a new one per render would read without end. */
 const browserFetch: typeof fetch = (...args) => globalThis.fetch(...args);
 
@@ -213,7 +222,12 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     if (said) { setNotice(said); void read(); } else next = await read();
     if (!alive.current) return 'unknown';
     setSending(false); setLive(null); settle();
-    if (outcome.state === 'lost') return 'unknown';
+    if (outcome.state === 'lost') {
+      // Dropped because the read showed the turn closed: a refusal it closed with is said and the words given back, as the stream would.
+      const dropped = watch.drop.signal.aborted ? refusalOf(droppedCode(next, watch.before)) : null;
+      if (dropped) setNotice(dropped);
+      return dropped ? 'kept' : 'unknown';
+    }
     if (!code || code === 'TURN_REQUEST_REPLAYED') {
       // VOICE-2 PR-3: the saved reply (read again above) has its copied sentences rewritten; say how many.
       const revised = outcome.state === 'finished' && outcome.last.type === 'result' ? outcome.last.voiceRevised ?? 0 : 0;
