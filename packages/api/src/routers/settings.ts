@@ -3,6 +3,7 @@ import { PAYMENT_METHOD_ROUTES_KEY, paymentMethodRoutesSchema, readPaymentMethod
 import { FUSION_SETTINGS_KEY, readFusionSwitches } from '../services/fusion/settings';
 import { validateCompareLimit } from '../services/fusion/compareLimit';
 import { PAYMENT_CHANNEL_KEY, paymentChannelSettingSchema, readPaymentChannel } from '../services/payments/channelSettings';
+import { OVERDRAFT_KEY } from '../services/turn/settings/overdraftSetting';
 import { validatePaygAdminSetting } from '../services/adminSettings'; import { validateSettingRules } from '../services/settingRules';
 import {
   entitlementRowShape, FUSION_COMPARE_SETTING, fusionCompareLimitSchema,
@@ -104,6 +105,10 @@ const systemSettingInputSchema = z.object({
   }
   if (setting.key === FUSION_SETTINGS_KEY) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: 'Fusion 设置请通过专用管理接口保存' });
+  }
+  // BILL-ACTUAL (Owner 2026-12-09): only the card «每轮最多透支积分» saves it, with its 0-100 check and audit (adminOverdraft.ts).
+  if (setting.key === OVERDRAFT_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '透支额度请通过专用管理接口保存' });
   }
   validatePaygAdminSetting(setting, ctx);
   if (setting.key === FUSION_COMPARE_SETTING && !fusionCompareLimitSchema.safeParse(setting.value).success) {
