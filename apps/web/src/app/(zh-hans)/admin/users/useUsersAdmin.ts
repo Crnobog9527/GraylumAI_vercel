@@ -3,12 +3,14 @@
 
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
+import { useDebouncedValue } from '../tickets/useDebouncedValue';
 import { toast } from '@/components/ui/sonner';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 import type { AdminUser, UserStatus, MembershipLevel, UserRole } from './usersShared';
 import { creditAdjustmentResult, describeUserChange, isSameAsCurrent, type PendingUserChange } from './userChange';
 
 type User = AdminUser; // the name the moved code uses
+export const SEARCH_DEBOUNCE_MS = 300;
 
 // 用户管理后台页的全部状态、查询、请求和操作。从 page.tsx 原样搬出：页面只负责加载/出错状态和摆放各块界面。
 export function useUsersAdmin() {
@@ -37,14 +39,17 @@ export function useUsersAdmin() {
   const [detailUserId, setDetailUserId] = useState<string | null>(null);
 
   // Queries
+  // The search box asks once typing pauses, not on every letter; the list on screen stays until the new one arrives, so a
+  // search never blanks the page into its loading state (Owner on staging 12-09: the page reloaded on each letter).
+  const search = useDebouncedValue(searchQuery, SEARCH_DEBOUNCE_MS);
   const { data, isLoading, error, refetch } = trpc.admin.getAllUsers.useQuery({
     limit: pageSize,
     offset: (currentPage - 1) * pageSize,
-    search: searchQuery || undefined,
+    search: search || undefined,
     status: statusFilter === 'all' ? undefined : statusFilter,
     membershipLevel: membershipFilter === 'all' ? undefined : membershipFilter,
     role: roleFilter === 'all' ? undefined : roleFilter,
-  });
+  }, { placeholderData: previous => previous });
 
   const { data: userDetails, isLoading: isLoadingDetails, error: detailsError, refetch: refetchDetails } =
     trpc.admin.getUserDetails.useQuery({ userId: detailUserId! }, { enabled: !!detailUserId && detailSheetOpen });
