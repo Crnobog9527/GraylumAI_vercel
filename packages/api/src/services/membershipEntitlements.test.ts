@@ -3,9 +3,31 @@ import { describe, expect, it } from 'vitest';
 import {
   readMembershipEntitlements, readPositioningProfileEntitlement, assertFusionEntitlement,
 } from './membershipEntitlements';
+import { withCatalogRequest } from './turn/settings/catalogCache';
+import { protectedProcedure, router } from '../trpc';
 import { actorId, fixture, subscription } from './__tests__/entitlementsFixture';
 
 describe('new-action membership entitlements', () => {
+  it('bounds a batch to one admission profile read and one plan read, with live deletion checks on later calls', async () => {
+    const f = fixture('pro');
+    const caller = router({
+      read: protectedProcedure.query(() => true),
+      write: protectedProcedure.mutation(() => true),
+    }).createCaller(f.context);
+    await withCatalogRequest(async () => {
+      expect(await Promise.all([caller.read(), caller.read(), caller.read()])).toEqual([true, true, true]);
+      expect(f.reads.filter(r => r.table === 'profiles')).toHaveLength(1);
+      await Promise.all([readMembershipEntitlements(f.client, actorId), readMembershipEntitlements(f.client, actorId)]);
+      expect(f.reads.filter(r => r.table === 'membership_plans')).toHaveLength(1);
+      // The two entitlement checks consume current status and membership, not the admission snapshot.
+      expect(f.reads.filter(r => r.table === 'profiles')).toHaveLength(3);
+      f.rows.profiles![0]!.status = 'deleted';
+      await expect(caller.write()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(caller.read()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.reads.filter(r => r.table === 'profiles')).toHaveLength(5);
+    }, true);
+  });
+
   it('resolves current positioning profile caps, including an expired paid tier', async () => {
     const paid = fixture('pro');
     paid.rows.user_subscriptions = [subscription()];

@@ -2,7 +2,7 @@ import '@/lib/analytics/pvuv-scheduler';
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { after, type NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { createServerClient } from '@supabase/ssr';
+import { createServerClient, serializeCookieHeader } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { appRouter } from '@repo/api/src/root';
 import { withPlatformSecretRequest } from '@repo/api/src/services/platformSecrets/request';
@@ -82,7 +82,9 @@ const handler = async (req: NextRequest) => {
     // Timing is measurement only; the maintenance check parses paths again.
   }
   try {
-    return await withPlatformSecretRequest(() => withCatalogRequest(() => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget))));
+    return await withPlatformSecretRequest(() => withCatalogRequest(
+      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget)), req.method === 'GET',
+    ));
   } finally {
     runtimeBudget.timing.release();
   }
@@ -91,6 +93,14 @@ const handler = async (req: NextRequest) => {
 async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>) {
   const budgetFetch=withRuntimeBudget(runtimeBudget,fetch,true);
   const hostname = new URL(req.url).hostname.toLowerCase();
+  const cookieHeaders = new Headers();
+  function withSessionCookies(response: Response) {
+    for (const cookie of cookieHeaders.getSetCookie()) response.headers.append('Set-Cookie', cookie);
+    cookieHeaders.forEach((value, key) => {
+      if (key !== 'set-cookie') response.headers.set(key, value);
+    });
+    return response;
+  }
   const authClient = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -101,8 +111,12 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
         getAll() {
           return req.cookies.getAll();
         },
-        setAll() {
-          // Route handlers do not need to mutate cookies for read-only auth checks.
+        setAll(cookies, headers) {
+          for (const { name, value, options } of cookies) {
+            req.cookies.set(name, value);
+            cookieHeaders.append('Set-Cookie', serializeCookieHeader(name, value, options));
+          }
+          for (const [name, value] of Object.entries(headers)) cookieHeaders.set(name, value);
         },
       },
     }
@@ -129,7 +143,7 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
 
       if (!isTrpcRequestAllowedDuringMaintenance(procedurePaths)) {
         logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
-        return new Response(
+        return withSessionCookies(new Response(
           JSON.stringify({
             error: {
               code: 'SERVICE_UNAVAILABLE',
@@ -142,12 +156,12 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
               'Content-Type': 'application/json',
             },
           }
-        );
+        ));
       }
     }
   }
 
-  return fetchRequestHandler({
+  return withSessionCookies(await fetchRequestHandler({
     endpoint: '/api/trpc',
     req,
     router: appRouter,
@@ -169,7 +183,7 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
       refreshPublicSite: () => revalidatePath('/', 'layout'),
       origin: new URL(req.url).origin,
     }),
-  });
+  }));
 }
 
 export { handler as GET, handler as POST };

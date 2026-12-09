@@ -6,7 +6,7 @@ vi.mock('@trpc/server/adapters/fetch',()=>({fetchRequestHandler:mocks.handle}));
 vi.mock('@repo/api/src/trpc',async importOriginal=>({...await importOriginal<Record<string,unknown>>(),createTRPCContext:mocks.context}));
 vi.mock('@/lib/server-log',()=>({logServerError:mocks.log}));
 vi.mock('@repo/api/src/root',()=>({appRouter:{}}));
-vi.mock('@supabase/ssr',()=>({createServerClient:mocks.auth}));
+vi.mock('@supabase/ssr',async original=>({...await original<typeof import('@supabase/ssr')>(),createServerClient:mocks.auth}));
 vi.mock('@supabase/supabase-js',()=>({createClient:mocks.admin}));
 vi.mock('@/lib/site-config',()=>({resolveSupabaseCookieOptions:()=>({})}));
 import {POST,maxDuration} from './route';
@@ -117,6 +117,32 @@ it('refuses a batch over the cap before any login or database read, whatever the
  expect(mocks.auth).not.toHaveBeenCalled();
  expect(mocks.admin).not.toHaveBeenCalled();
  expect(mocks.handle).not.toHaveBeenCalled();
+});
+
+it('returns refreshed session chunks and private cache headers on allowed and maintenance-denied replies', async () => {
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ vi.resetModules();
+ const {POST: postWithFreshCache}=await import('./route');
+ let now=40_000_000_000_000;
+ vi.spyOn(Date,'now').mockImplementation(()=>now);
+ for (const maintenance of [false,true]) {
+  mocks.auth.mockImplementation((_url,_key,{cookies})=>({
+   auth:{getUser:async()=>{
+    cookies.setAll(['a','b'].map((value,i)=>({name:`sb-test-auth-token.${i}`,value,options:{path:'/',httpOnly:true}})),
+     {'Cache-Control':'private, no-store'});
+    return {data:{user:{id:'synthetic'}}};
+   }},
+   from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{role:'user'}})})})}),
+  }));
+  mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:maintenance},error:null})})})})});
+  mocks.handle.mockResolvedValue(new Response('ok'));
+  const {NextRequest}=await import('next/server');
+  const response=await postWithFreshCache(new NextRequest('http://localhost/api/trpc/runtime.choices'));
+  expect(response.status).toBe(maintenance?503:200);
+  expect(response.headers.getSetCookie()).toHaveLength(2);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  now+=3_000;
+ }
 });
 
 it('lets a full batch of ten through to tRPC', async () => {
