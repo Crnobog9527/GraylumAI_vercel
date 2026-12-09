@@ -3,7 +3,7 @@
 // unrelated cards replaced. The bug this guards (2026-01-15 to 2026-11-12): the page keyed the panel on the view the
 // panel reported, so opening a ticket remounted the panel and dropped the user back on the list. Neither half shows it
 // alone, which is why the page's static-markup test (TicketsPanel mocked away) never could.
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, expect as browserExpect, type Browser, type Page } from '@playwright/test';
@@ -102,8 +102,7 @@ beforeAll(async () => {
     { process(css: string, options: { from: string }): Promise<{ css: string }> };
   const globals = fileURLToPath(new URL('../../../globals.css', import.meta.url));
   appCss = (await postcss([require(tailwindPath)()]).process(readFileSync(globals, 'utf8'), { from: globals })).css;
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 

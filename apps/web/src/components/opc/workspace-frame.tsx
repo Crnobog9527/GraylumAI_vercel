@@ -9,7 +9,7 @@ import { sidebarCreditsLabel } from './credits-label';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { signOutToHome } from '@/lib/sign-out';
 import { accountDisplayName, membershipText } from '@/lib/account-presentation';
-import { StrategyOverviewDialog } from './strategy-overview-dialog';
+import dynamic from 'next/dynamic';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
@@ -38,16 +38,19 @@ import { READ_RETRY } from '@/trpc/read-retry';
 import { platformName } from '@/components/publish-monitor/labels';
 import { AccountAvatar } from '@/components/profile/AccountAvatar';
 
+const StrategyOverviewDialog = dynamic(() => import('./strategy-overview-dialog').then(m => m.StrategyOverviewDialog));
+
 type Item = {workItemId:string;sessionId:string;title:string;chatName?:string;uiRevision?:number;pinned?:boolean;archived?:boolean;deleted?:boolean;brief:string|null;day:string;revision:number;contentType?:string;lastActivityAt?:string};
 type Account = {projectId:string;platform:string;account:string;displayName?:string;uiRevision?:number;strategyDraftId?:string|null;pendingStrategyDraftId?:string|null;sourceVersionId?:string|null;sourceVersion?:number|null;profile?:Record<string,{label?:string;value?:string;status?:string}>|null;items:Item[]};
 type Business = {businessId:string;accounts:Account[]};
 type Draft = UnassignedDraft&{createdAt?:string;currentVersion?:number};
 
 /** The accepted U0/U1 shell, with real owned OPC projections instead of demo state. */
-export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,turnBusy=false}:{
+export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,
+ turnBusy=false,idleMenuReady=false}:{
  children:ReactNode;
  /** A conversation turn is running: the sidebar does not show the balance its freeze leaves (credits-label.ts). */
- turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
+ idleMenuReady?:boolean;turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
  /** Changes to a new number when the page wants the right panel shown, also on a phone (where it is an overlay). */
  revealRight?:number;
  activeWorkItemId?:string;area?:RailArea;notice?:string;
@@ -240,7 +243,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
 
  return <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
-  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)} end={<LanguageSwitch/>}/>
+  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)}
+    end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
   {noticeOpen&&<AnnouncementBar notice={notice} returnParam={returnParam} onClose={closeNotice}/>}
   <div className={[styles.shell,right&&rightOpen?styles.withRight:'',mobileNav?styles.navOpen:'',mobileRight?styles.mobileRightOpen:'',!noticeOpen?styles.noNotice:''].join(' ')}>
    <RailView area={area} returnParam={returnParam} dataReview={publishMonitor.data?.ownData===true} onCloseMobile={()=>setMobileNav(false)}

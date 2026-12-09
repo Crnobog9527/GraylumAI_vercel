@@ -179,7 +179,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   // A continuation sends no message of the user's: its reply is written right after the cut one.
   const pendingText = outgoing ?? (chat.continuing || (chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes' && !paused) ? '' : null);
   const cutNotice = chat.continuing ? null : cut.notice(chat.busy, turnId => void chat.continueCut(turnId, cut.refused));
-  return <WorkspaceFrame area="chat" revealRight={reveal} rightOpen={panelOpen}
+  return <WorkspaceFrame area="chat" idleMenuReady={!!chat.view} revealRight={reveal} rightOpen={panelOpen}
     turnBusy={chat.creditsBusy}
     onToggleRight={() => setPanelOpen(open => !open)}
     right={results.data?.length || minutesShown ? <>

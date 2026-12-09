@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import Link from 'next/link';
+import { HoverPrefetchLink as Link } from '@/components/opc/hover-prefetch-link';
 import { useRef } from 'react';
 import { ArrowRight, LayoutGrid, MessageCircle, PenLine, TrendingUp } from 'lucide-react';
 import { trpc } from '@/trpc/client';
@@ -52,7 +52,7 @@ export default function HomePage(){
   {/* The page's light: it lies behind everything, the whole width of the screen (home.module.css). */}
   <div className={styles.glow} aria-hidden="true"><i/><i/><i/></div>
   {/* The shared top bar of the workbench (GlobalHeader); the home page has no rail, so its phone menu button is hidden in home.module.css. */}
-  <GlobalHeader area="search" end={<div className={styles.headerEnd}><LanguageSwitch className={styles.language}/><Link href="/app/profile?tab=subscription">{credits.status==='ready'?credits.credits:'—'} 积分</Link><Link href="/app/profile" aria-label="个人中心" className={styles.avatar}><AccountAvatar url={profile.data?.avatar_url} initial={(name??'我').slice(0,1)}
+  <GlobalHeader area="search" end={<div className={styles.headerEnd}><LanguageSwitch className={styles.language} idleAfter={profile.isSuccess && libraryReady ? 'content' : undefined}/><Link href="/app/profile?tab=subscription">{credits.status==='ready'?credits.credits:'—'} 积分</Link><Link href="/app/profile" aria-label="个人中心" className={styles.avatar}><AccountAvatar url={profile.data?.avatar_url} initial={(name??'我').slice(0,1)}
     style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', borderRadius: 'inherit' }}/></Link></div>}/>
   {noticeOpen&&<AnnouncementBar onClose={closeNotice}/>}
   <main className={styles.page}>
