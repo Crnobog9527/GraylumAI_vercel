@@ -50,14 +50,16 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
       try { run(); return { ok: true }; }
       catch (error) { return { ok: false, error: String(error.stderr ?? error.message).split('\n').slice(0, 12) }; }
     };
-    const started = Date.now();
+    const started = performance.now();
     const build = buildFromFiles(root, {
       applyFile: path => outcome(() => psql(readFileSync(resolve(root, path), 'utf8'))),
       applyServerOnly: text => outcome(() => psql('', ['-c', text])),
     });
     checkAbort();
     if (build.failed) throw new Error(`schema from files failed at ${build.failed.step}: ${build.failed.error.join(' | ')}`);
-    log(`schema built from repository files: ${build.passed}/${build.steps} steps in ${Math.round((Date.now() - started) / 1000)} s`);
+    const schemaMs = Math.round(performance.now() - started);
+    log(`schema built from repository files: ${build.passed}/${build.steps} steps in ${Math.round(schemaMs / 1000)} s`);
+    log(`sim timing schema_ms=${schemaMs}`);
     psql('CREATE ROLE sim_auth LOGIN SUPERUSER; ALTER ROLE sim_auth SET search_path=auth,public;'
       + " INSERT INTO system_settings VALUES ('maintenance_mode','false') ON CONFLICT (key) DO NOTHING;");
     // The JWT secret goes in by variable name only, never on a command line.

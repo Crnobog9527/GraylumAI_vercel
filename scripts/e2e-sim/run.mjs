@@ -156,6 +156,7 @@ try {
     checkAbort();
     if (buildCode !== 0) throw new Error('isolated production build failed');
   }
+  const serverStarted = performance.now();
   const command = productionUi ? ['start'] : ['dev', '--webpack'];
   app = spawn('pnpm', ['--filter', 'web', 'exec', 'next', ...command, '--hostname', '127.0.0.1', '--port', String(appPort)],
     { cwd: root, env: appEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -193,6 +194,7 @@ try {
     await new Promise(r => setTimeout(r, 1000));
   }
   console.log(`local app ready on ${appUrl}`);
+  console.log(`sim timing server_ready_ms=${Math.round(performance.now() - serverStarted)}`);
 
   let proxyUrl;
   if (release) {
