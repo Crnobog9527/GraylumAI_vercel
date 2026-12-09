@@ -8,6 +8,7 @@ import { effectiveReplyLocale } from '../../shared/replyLanguage';
 import { openRouterAdapter } from './provider/openRouterAdapter';
 import { withBrandIdentity } from '../modelIdentity/brandIdentity';
 import { readAdmissionConfiguration, type ConfigurationRows } from './admission/admissionConfiguration';
+import { readOverdraftCredits } from './settings/overdraftSetting';
 import { rowFor } from './settings/settingsRows';
 import { CORE_PATH_SETTING } from './settingKeys';
 import { readAdmissionSettings, type NewWorkGateResult, type RuntimeCallGate, type SettingsRead } from './admission/newWorkGate';
@@ -256,7 +257,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   const replay = resume ? new TurnReplay(resume.calls) : undefined;
   const frozenLimits = resume ? resumeLimits(limits, resume.limits, tools?.voiceRewrite ? 1 : 0, replay?.replayedModels) : limits;
   const policy = actualPolicy({ q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd,
-    ...(frozenLimits.decisions ? { decisionUpperUsd } : {}), minCredits,
+    ...(frozenLimits.decisions ? { decisionUpperUsd } : {}), minCredits, overdraftCredits: readOverdraftCredits(await configuration),
     ...(input.continueOf !== undefined ? { continueOf: input.continueOf } : {}),
     limits: frozenLimits, paidToolUpperUsd: (tools?.plan.paidToolUpperUsd ?? []).slice(0, frozenLimits.paidTools), stopLoss: config.stopLoss,
     historyItems: HISTORY_ITEMS, inputBytes: inputLimit, pricing: quote.pricing, otherCalls: tools?.voiceRewrite ? 1 : 0,

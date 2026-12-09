@@ -22,6 +22,13 @@ import { BALANCE_CUT, CONTINUE_TEXT, unsavedBalanceText } from '@/lib/balance-cu
  * back, every READ_MS, for as long as the server says a turn is active, and never sends again.
  */
 const READ_MS = 3000;
+/**
+ * BILL-ACTUAL #2116 round 14: a send whose stream says nothing (not even `opened`) for this long is read from the server instead. The
+ * turn runs there whatever the stream does; something between the server and the browser held its answer for the whole minute, and
+ * the page showed "正在思考…" until a reload. From then on the conversation is read every READ_MS, and once it shows a turn closed
+ * after the send the stream is dropped and the page goes on as after a lost stream (the read is the answer).
+ */
+export const STALL_MS = 10_000;
 /** Another conversation's turn may still hold its freeze when this one closes: the balance is read once more after this, and on return to the window. */
 const REREAD_MS = 8000;
 export type LiveTurn = { text: string; trimmed: string[]; rows: WorkItem[]; steps: ReplyStep[] };
@@ -80,6 +87,39 @@ export function unsavedCutText(view: Pick<TurnView, 'messages'> | null, turnId: 
   return unsavedBalanceText(BALANCE_CUT);
 }
 
+/**
+ * The error code the stream carries for a failure code a turn was closed with. The close stores a code of its own where the stream's
+ * would say less: a reply the balance stopped before any text (`turn_balance_empty`, chat.ts and mentor.ts) streams as a refusal.
+ */
+const STREAM_CODE: Record<string, string> = { turn_balance_empty: 'TURN_INSUFFICIENT_CREDITS' };
+export const streamCodeOf = (failureCode: string) => STREAM_CODE[failureCode] ?? failureCode.toUpperCase();
+
+/**
+ * The code a dropped stream would have carried (STALL_MS): the read shows the turn of the send closed (one after `before`), and its failure
+ * code is said as the stream says it (streamCodeOf). Null when no such turn is shown or it closed without one.
+ */
+export function droppedCode(view: Pick<TurnView, 'lastTurn'> | null, before: number | null): string | null {
+  const last = view?.lastTurn;
+  return last && last.turnId !== before && last.failureCode ? streamCodeOf(last.failureCode) : null;
+}
+
+/** A turn paused for credits, as one mark per pause (a resumed turn that pauses again is a new pause): null when none waits. */
+export function pauseMark(view: Pick<TurnView, 'activeTurn'> | null): string | null {
+  const active = view?.activeTurn;
+  return active?.pauseReason === 'waiting_credits' ? `${active.turnId}@${active.updatedAt}` : null;
+}
+
+/**
+ * Whether a read ends a silent send: it shows a turn closed after the send (`before`: the last closed one when it was made), or a pause
+ * for credits that was not there when it was made (`paused`). A pause waits for the user, who sees it only once the send has ended.
+ */
+export function stallEnded(view: Pick<TurnView, 'activeTurn' | 'lastTurn'> | null, watch: { before: number | null; paused: string | null }) {
+  if (!view) return false;
+  if (!view.activeTurn) return (view.lastTurn?.turnId ?? null) !== watch.before;
+  const mark = pauseMark(view);
+  return mark !== null && mark !== watch.paused;
+}
+
 /** One function for the page's life: `read` depends on it, and a new one per render would read without end. */
 const browserFetch: typeof fetch = (...args) => globalThis.fetch(...args);
 
@@ -87,6 +127,8 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
   const [view, setView] = useState<TurnView | null>(null), [viewFailed, setViewFailed] = useState(false);
   const [live, setLive] = useState<LiveTurn | null>(null), [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  // A send whose stream is silent (STALL_MS): the last turn closed before it, and how to drop the stream once the read shows its turn closed.
+  const [stalled, setStalled] = useState<{ before: number | null; paused: string | null; drop: AbortController } | null>(null);
   // The steps of replies this page watched being written, by turn: they stay above the reply (folded) until a reload, which reads them back
   // from the server once it keeps them.
   const [stepsByTurn, setStepsByTurn] = useState<ReadonlyMap<number, ReplyStep[]>>(() => new Map());
@@ -96,7 +138,8 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     const saved = readCachedChatView(readSessionUserIdSync(), sessionId);
     if (saved) setView(old => old ?? saved);
   }, [sessionId]);
-  const alive = useRef(true), settled = useRef(onSettled);
+  const alive = useRef(true), settled = useRef(onSettled), viewNow = useRef(view);
+  viewNow.current = view;
   useEffect(() => { settled.current = onSettled; }, [onSettled]);
   // Not a poll: one more read a while after a close, one when another tab says its turn closed, and one whenever the user comes back to the window.
   const reread = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,6 +186,13 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     lastClosed.current = now.id;
     settle();
   }, [view, closedNow.id, settle]);
+  // A silent stream: the conversation is read until it shows the send's turn closed or paused for credits (stallEnded), and then the
+  // stream is dropped.
+  useEffect(() => {
+    if (!stalled) return;
+    const timer = setInterval(() => { void read().then(next => { if (stallEnded(next, stalled)) stalled.drop.abort(); }); }, READ_MS);
+    return () => clearInterval(timer);
+  }, [stalled, read]);
   // A pause waits for the user; nothing moves it, so it is not read again.
   const active = Boolean(view?.activeTurn) && view?.activeTurn?.pauseReason !== 'waiting_credits' && !sending;
   useEffect(() => {
@@ -163,8 +213,12 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
       const said = refusalNotice(code);
       return said && { code: said.code, text: say?.(said.code) ?? said.text };
     };
+    const watch = { before: viewNow.current?.lastTurn?.turnId ?? null, paused: pauseMark(viewNow.current), drop: new AbortController() };
+    const silent = setTimeout(() => { if (alive.current) setStalled(watch); }, STALL_MS);
     const outcome = await runTurn({ sessionId, ...body }, event => {
       if (!alive.current) return;
+      // The stream speaks after all: it is the answer again, and nothing is read in its place.
+      if (event.type === 'opened') { clearTimeout(silent); setStalled(null); }
       // A definite refusal is shown when its event arrives: nothing follows it but the end of the stream.
       if (event.type === 'error') { refusal.said = refusalOf(event.code); if (refusal.said) { setNotice(refusal.said); setLive(null); } }
       if (event.type === 'opened') { tools = event.tools;
@@ -175,7 +229,9 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
       }
       if (event.type === 'step') { seen = mergeStep(seen, event); setLive(old => liveAfter(old, event)); }
       if (event.type === 'text') setLive(old => liveAfter(old, event));
-    }, { fetch: fetcher });
+    }, { fetch: fetcher, signal: watch.drop.signal });
+    clearTimeout(silent);
+    if (alive.current) setStalled(null);
     if (outcome.state === 'finished' && outcome.last.type === 'result' && seen.length) {
       const turnId = outcome.last.turnId;
       setStepsByTurn(old => new Map(old).set(turnId, seen));
@@ -189,7 +245,13 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     if (said) { setNotice(said); void read(); } else next = await read();
     if (!alive.current) return 'unknown';
     setSending(false); setLive(null); settle();
-    if (outcome.state === 'lost') return 'unknown';
+    if (outcome.state === 'lost') {
+      // Dropped because the read showed the turn closed: a refusal it closed with is said and the words given back, as the stream would.
+      // Dropped on a pause: the read shows it, and the page says it and offers 继续 now that the send is over.
+      const dropped = watch.drop.signal.aborted ? refusalOf(droppedCode(next, watch.before)) : null;
+      if (dropped) setNotice(dropped);
+      return dropped ? 'kept' : 'unknown';
+    }
     if (!code || code === 'TURN_REQUEST_REPLAYED') {
       // VOICE-2 PR-3: the saved reply (read again above) has its copied sentences rewritten; say how many.
       const revised = outcome.state === 'finished' && outcome.last.type === 'result' ? outcome.last.voiceRevised ?? 0 : 0;

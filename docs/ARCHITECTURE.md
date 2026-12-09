@@ -182,7 +182,7 @@ See [admin operations](runbooks/ADMIN_OPERATIONS.md) for API inputs, failure han
 2. JWT token issued
        │
        ▼
-3. Token verified in tRPC context
+3. The tRPC HTTP handler verifies the session and forwards any refreshed cookies
        │
        ▼
 4. User ID attached to request
@@ -190,6 +190,14 @@ See [admin operations](runbooks/ADMIN_OPERATIONS.md) for API inputs, failure han
        ▼
 5. RLS policies filter data access
 ```
+
+The proxy applies the tRPC IP and batch limits before the HTTP handler checks the session and
+maintenance mode. Public site content bypasses both checks in the proxy. The maintenance page
+retains its administrator redirect. Protected procedures enforce the account status. Concurrent
+queries can share an ongoing profile check. Every mutation starts its own check.
+
+The model pickers share settings, model rows and plan limits within a GET batch. The existing
+catalog version controls reuse across requests. Balance and deletion checks read current data.
 
 ## Environment Variables
 

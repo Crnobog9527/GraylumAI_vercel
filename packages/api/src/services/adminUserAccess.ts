@@ -25,7 +25,8 @@ export type AdminActivityEntry = {
   user_id: string;
   admin_id: string;
   action: string;
-  action_type: 'status_change' | 'role_change' | 'membership_change' | 'credit_adjustment' | 'signup_gift_settings';
+  action_type: 'status_change' | 'role_change' | 'membership_change' | 'credit_adjustment' | 'signup_gift_settings'
+    | 'billing_overdraft_credits';
   details: Record<string, unknown>;
 };
 

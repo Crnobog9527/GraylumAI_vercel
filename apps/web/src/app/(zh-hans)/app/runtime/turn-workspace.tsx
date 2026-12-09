@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatInlineNotice, ChatNoticeList } from '@/components/chat/ChatInlineNotice';
 import { AgentWorkStatus } from '@/components/chat-display/agent-work-status';
 import {
-  RuntimeEmptyState, RuntimeHeader, RuntimePendingMessage, RuntimeReply, RuntimeTurnView,
+  RuntimeEmptyState, RuntimeLoadingState, RuntimeHeader, RuntimePendingMessage, RuntimeReply, RuntimeTurnView,
 } from '@/components/chat-display/runtime-messages';
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
 import { useBalanceCut } from '@/hooks/use-balance-cut';
@@ -194,7 +194,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
         disabled={chat.sending || Boolean(chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes') || !chat.view?.messages.length}
         onStarted={() => { setPanelOpen(true); setReveal(n => n + 1); }}/>}/>
       <div ref={scrollArea} className={workStyles.scrollArea} aria-label="对话记录">
-        {!messages.length && !outgoing && <RuntimeEmptyState text="输入一条消息，发送后可刷新查看记录。"/>}
+        {!messages.length && !outgoing && (chat.view ? <RuntimeEmptyState text="输入一条消息，发送后可刷新查看记录。"/> : <RuntimeLoadingState />)}
         <section className={workStyles.transcript}>
           {turns.map((reply, index) => { const steps = reply.turnId === null ? [] : chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? [];
             const cardsHere = placedCards.get(index);

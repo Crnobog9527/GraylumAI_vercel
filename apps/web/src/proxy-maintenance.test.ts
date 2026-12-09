@@ -47,6 +47,28 @@ describe('maintenance mode on the single host', () => {
     }
   });
 
+  it('does no auth, role or switch read on public content and tRPC after the IP guard', async () => {
+    vi.clearAllMocks();
+    for (const path of ['/', '/pricing', '/zh-tw/about', '/blog', '/plans', '/api/trpc/user.getUserProfile']) {
+      await get(`https://example.test${path}`);
+    }
+    expect(getUser).not.toHaveBeenCalled();
+    expect(role).not.toHaveBeenCalled();
+    expect(maintenanceValue).not.toHaveBeenCalled();
+  });
+
+  it('checks the anonymous session on /app and redirects to maintenance with the return path', async () => {
+    vi.clearAllMocks();
+    getUser.mockResolvedValue({ data: { user: null } });
+    const { status, to } = await get('https://example.test/app');
+    expect(getUser).toHaveBeenCalledTimes(1);
+    expect(maintenanceValue).toHaveBeenCalledTimes(1);
+    expect(role).not.toHaveBeenCalled();
+    expect(status).toBe(307);
+    expect(to?.pathname).toBe('/maintenance');
+    expect(to?.searchParams.get('from')).toBe('/app');
+  });
+
   it('sends a non-admin on a logged-in or login page to the maintenance page with the way back', async () => {
     for (const path of ['/app/positioning', '/app', '/login']) {
       const { status, to } = await get(`https://www.graylum.com${path}?x=1`);

@@ -8,6 +8,7 @@ import { readAdmissionSettings, type SettingsRead } from './admission/newWorkGat
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
 import { readPurposeBudgets } from './settings/purposeBudgets';
 import { rowFor } from './settings/settingsRows';
+import { readOverdraftCredits } from './settings/overdraftSetting';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { CORE_PATH_SETTING, coreSetting, HISTORY_ITEMS } from './chat';
 import { actualPolicy, callCredits } from './policy';
@@ -34,6 +35,8 @@ export type MentorCatalog = {
   startCredits: number;
   /** V2-5c: the benchmark tools this turn may use; null when it offers none. */
   research: MentorResearch | null;
+  /** The overdraft this turn freezes (admin setting «每轮最多透支积分», overdraftSetting.ts). */
+  overdraftCredits: number;
 };
 
 export class MentorCatalogError extends Error {
@@ -75,7 +78,7 @@ export async function mentorCatalog(admin: SupabaseClient,
     // decides on its whole request.
     const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0, mentor.pricing), mentor.multiplier));
     return { config: config.data, mentor, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
-      startCredits, research };
+      startCredits, research, overdraftCredits: readOverdraftCredits(rows) };
   } catch (error) {
     if (error instanceof QuoteError) throw new MentorCatalogError(error.code);
     const message = error instanceof Error ? error.message : '';
@@ -102,7 +105,8 @@ export function mentorPolicy(catalog: MentorCatalog,
   // turn_mentor_context reads its input from policy.mentor (the per-kind hook of turn_open).
   const priced = onlyOrganizer ? organizer! : mentor;
   return { ...actualPolicy({ q: mentor.q, multiplier: priced.multiplier, modelUpperUsd: priced.upperUsd,
-    minCredits: catalog.startCredits, pricing: mentor.pricing, ...(input.continueOf ? { continueOf: input.continueOf } : {}),
+    minCredits: catalog.startCredits, overdraftCredits: catalog.overdraftCredits, pricing: mentor.pricing,
+    ...(input.continueOf ? { continueOf: input.continueOf } : {}),
     limits: onlyOrganizer ? { model: 1, paidTools: 0, freeTools: 0, decisions: 0 }
       : left ? { ...left, ...(resumedRows ? { toolRows: resumedRows } : {}) } : full,
     paidToolUpperUsd: onlyOrganizer ? [] : left ? paid.slice(0, resumedRows) : paid,

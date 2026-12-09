@@ -3,7 +3,7 @@
 
 const ACTION_TYPE_LABELS: Record<string, string> = {
   status_change: '账号状态', role_change: '角色', membership_change: '会员等级', credit_adjustment: '积分',
-  signup_gift_settings: '设置',
+  signup_gift_settings: '设置', billing_overdraft_credits: '设置',
 };
 export const actionTypeLabel = (type: string) => ACTION_TYPE_LABELS[type] ?? type;
 
