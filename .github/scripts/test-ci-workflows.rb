@@ -21,6 +21,14 @@ class CIWorkflowsTest < Minitest::Test
   INTEGRATION_RUNS = ['node packages/db/tests/v3/run-workbench.mjs --runtime-only --with-staging-schema --without-app --schema-from-files',
                       'node packages/db/tests/run-db-baseline-replay.mjs --ci --after packages/db/tests/baseline/credit-guard-paths.sql,packages/db/tests/pay-common/purchase-admission.sql,packages/db/tests/pay-common/checkout-persistence.sql,packages/db/tests/pay-common/catalog-write.sql,packages/db/tests/pay-common/membership-facts.sql,packages/db/tests/pay-common/invoice-grant.sql,packages/db/tests/pay-common/annual-grant.sql,packages/db/tests/pay-common/upgrade.sql,packages/db/tests/pay-common/invoice-lifecycle.sql,packages/db/tests/runtime-view-perf/fixture.sql,packages/db/tests/content-erasure/fixture.sql'].freeze
   INTEGRATION_SHARDS = {1 => [INTEGRATION_RUNS[1]], 2 => [INTEGRATION_RUNS[0]]}.freeze
+  def test_browser_install_uses_the_same_monitored_command_in_both_workers
+    %w[build-and-e2e sim-e2e].each do |worker|
+      steps = @ci.fetch('jobs').fetch(worker).fetch('steps').select { |step| step['name'] == 'Install Playwright browser' }
+      assert_equal ['node scripts/install-playwright-ci.mjs'], steps.map { |step| step.fetch('run') }
+      refute steps.first.key?('if')
+      refute steps.first.key?('continue-on-error')
+    end
+  end
   def test_required_context_names_unique
     names = [@ci, @security].flat_map { |w| w.fetch('jobs').values.map { |j| j.fetch('name') } }
     (GATES.values.map(&:first) + ['Unit Tests','Dependency Audit','Code Security Scan','Workflow Policy Check','Secret Scan']).each do |name|
