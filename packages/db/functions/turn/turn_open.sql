@@ -27,10 +27,11 @@ BEGIN
     OR (p_policy ? 'billing' AND (p_policy->>'billing' IS DISTINCT FROM 'actual'
       OR p_kind NOT IN ('chat','mentor','plan','review','voice','minutes')
       OR p_policy ?| ARRAY['gCredits','holdCredits','holdUsd','fixedCredits']
-      -- The overdraft a call's output may use beyond the balance, borne by Graylum (Owner 12-08: at most 20 credits).
+      -- The overdraft a call's output may use beyond the balance, borne by Graylum: the admin setting billing_overdraft_credits,
+      -- whole credits 0-100 (Owner 12-09), frozen by the application at the open.
       OR jsonb_typeof(p_policy->'overdraftCredits') IS DISTINCT FROM 'number'
       OR (p_policy->>'overdraftCredits')::numeric <> floor((p_policy->>'overdraftCredits')::numeric)
-      OR (p_policy->>'overdraftCredits')::numeric NOT BETWEEN 0 AND 20))
+      OR (p_policy->>'overdraftCredits')::numeric NOT BETWEEN 0 AND 100))
     -- continueOf: a reply cut where the balance ran out (failure_code turn_balance_cut) is continued by a new turn (checked below).
     OR (p_policy ? 'continueOf' AND (p_policy->>'billing' IS DISTINCT FROM 'actual' OR p_kind NOT IN ('chat','mentor')
       OR p_resume_of IS NOT NULL OR jsonb_typeof(p_policy->'continueOf') IS DISTINCT FROM 'number'))

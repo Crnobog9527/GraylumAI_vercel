@@ -78,6 +78,18 @@ describe('billing unit setting validation', () => {
     expect(upsert).not.toHaveBeenCalled();
   });
 
+  // BILL-ACTUAL (Owner 2026-12-09): the overdraft is saved only by its own card, with its range check and audit. A generic write
+  // of -1 over a saved 0 would otherwise make new turns overdraw the default 10.
+  it.each([10, 0, -1, 101, '10'])('refuses billing_overdraft_credits=%j through both generic writers, writing nothing', async value => {
+    const upsert = vi.fn();
+    const caller = callerWithFailingWriterRead(upsert);
+    await expect(caller.updateSystemSettings({ key: 'billing_overdraft_credits', value }))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
+    await expect(caller.updateSystemSettingsBulk([{ key: 'max_input_characters', value: '10000' }, { key: 'billing_overdraft_credits', value }]))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
   it.each([['billing_credits_per_usd', '100'], ['billing_token_price_multiplier', '3'], ['billing_token_price_multiplier', '19.99']])(
     'accepts %s=%s and continues to the writer check', async (key, value) => {
       const upsert = vi.fn();
