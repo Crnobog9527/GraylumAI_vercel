@@ -30,6 +30,7 @@ import { VOICE_EXAMPLES_SETTING_KEY, VoiceExamplesSetting } from '@/components/a
 import { FusionReviewSettings } from '@/components/admin/FusionReviewSettings';
 import { PaymentFailoverSetting } from '@/components/admin/PaymentFailoverSetting';
 import { SignupGuardCard } from '@/components/admin/SignupGuardCard';
+import { OverdraftCard } from '@/components/admin/OverdraftCard';
 import type { MembershipPlanRow } from '@/components/admin/membershipEntitlementDraft';
 
 // 完整的系统设置定义
@@ -298,6 +299,7 @@ export default function AdminSettingsPage() {
         {/* Billing Tab */}
         <TabsContent value="billing">
           <SignupGuardCard />
+          <OverdraftCard />
           <PaymentFailoverSetting />
           <Card data-testid="admin-settings-billing-section" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
             <CardHeader>

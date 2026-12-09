@@ -31,7 +31,7 @@ const db = new pg.Client({ connectionString });
 const MODEL = 'anthropic/claude-sonnet-5.5', ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
 const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
-  'runtime_rw_v2', 'billing_payg_start_thresholds', 'runtime_payg_providers'];
+  'runtime_rw_v2', 'billing_payg_start_thresholds', 'runtime_payg_providers', 'billing_overdraft_credits'];
 let saved: Array<{ key: string; value: unknown }> = [];
 beforeAll(async () => {
   await db.connect();
@@ -657,7 +657,7 @@ it('RUNTIME: BILL-ACTUAL: a turn starts when the balance covers its first call, 
   expect(out.events.map(e => e.type), JSON.stringify(out.events)).toEqual(['opened', 'text', 'result']);
   expect(out.events[0]).toMatchObject({ reservedCredits: 0 });
   const policy = (await db.query('select policy from turns where actor_id=$1', [f.actor])).rows[0].policy;
-  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 20 });
+  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 10 });
   expect(policy).not.toHaveProperty('gCredits');
   expect(policy).not.toHaveProperty('holdCredits');
   expect(policy.minCredits).toBeGreaterThanOrEqual(1);
@@ -683,17 +683,54 @@ it('RUNTIME: BILL-ACTUAL: a turn starts when the balance covers its first call, 
 });
 
 /** BILL-ACTUAL: list prices at a real model's scale ($3 in, $15 out per million tokens; the fixtures' are far below), so that the
- * 20 credits of overdraft buy fewer output tokens than the model's limit and the balance, not the limit, ends a reply. */
+ * credits of overdraft (10 unless the admin saved another value) buy fewer output tokens than the model's limit and the balance, not
+ * the limit, ends a reply. */
 async function realScalePrices(modelId: string) {
   await db.query(`update ai_models set config = jsonb_set(jsonb_set(jsonb_set(config, '{pricing,endpoints,0,base,prompt}', '"3"'),
     '{pricing,endpoints,0,base,completion}', '"15"'), '{pricing,endpoints,0,base,input_cache_write}', '"3.75"') where id = $1`, [modelId]);
   clearCatalogCache();
 }
 
+it('RUNTIME: BILL-ACTUAL: the overdraft is the admin setting a turn opens with: 10 unless saved, 0 stops at the balance', async () => {
+  // Owner 12-09: "最多允许用户透支 10 积分"; "这个机制不要写进硬编码……直接把它加在我的管理后台，让我们随时调整". A turn freezes the
+  // value it opened with (policy.overdraftCredits); the database sizes each call's output limit T on it.
+  const opened = async (saved: number | undefined) => {
+    if (saved === undefined) await db.query("delete from system_settings where key='billing_overdraft_credits'");
+    else await db.query(`insert into system_settings(key,value) values('billing_overdraft_credits',$1)
+      on conflict(key) do update set value=excluded.value`, [JSON.stringify(saved)]);
+    clearCatalogCache();
+    const f = await setup(30);
+    await realScalePrices(f.modelId);
+    const out = await turn({ actor: f.actor, session: f.session, text: 'Hello',
+      transport: async () => sse('gen-overdraft-' + randomUUID(), ['Short answer']) });
+    expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result' });
+    const turnId = (out.events[0] as Extract<TurnEvent, { type: 'opened' }>).turnId;
+    const policy = (await db.query('select policy from turns where id=$1', [turnId])).rows[0].policy;
+    const granted = (await db.query("select granted_output from turn_calls where turn_id=$1 and call_kind='model'", [turnId])).rows[0].granted_output;
+    return { overdraft: policy.overdraftCredits, granted: granted as number };
+  };
+  try {
+    const unset = await opened(undefined), ten = await opened(10), none = await opened(0), more = await opened(20);
+    // The top of the admin range opens too (turn_open accepted at most 20 before 0560).
+    expect((await opened(100)).overdraft).toBe(100);
+    expect(unset.overdraft).toBe(10);
+    expect(ten).toEqual(unset);
+    expect(none.overdraft).toBe(0);
+    expect(more.overdraft).toBe(20);
+    // The same 30 credits: no overdraft grants less output than 10, and 20 more than 10, all below the model's 8192.
+    expect(none.granted).toBeLessThan(ten.granted);
+    expect(ten.granted).toBeLessThan(more.granted);
+    expect(more.granted).toBeLessThan(8192);
+  } finally {
+    await db.query("delete from system_settings where key='billing_overdraft_credits'");
+    clearCatalogCache();
+  }
+});
+
 it('RUNTIME: BILL-ACTUAL: a reply stops where the balance ends, keeps and charges what was shown, and goes on after a top-up', async () => {
   // Owner 12-08: "如果对话进行到一半，用户的余额用完了，已经生成的内容就直接展示出来……等用户充值完成后，支持该对话重新继续".
-  // 30 credits and the 20 of overdraft pay for about 5000 output tokens at $15 per million: the request is sent with that limit,
-  // below the model's 8192, and the provider stops there (finish_reason 'length').
+  // 30 credits and the 10 of overdraft (the default, Owner 12-09) pay for about 4000 output tokens at $15 per million: the request
+  // is sent with that limit, below the model's 8192, and the provider stops there (finish_reason 'length').
   const f = await setup(30), bodies: string[] = [];
   await realScalePrices(f.modelId);
   const cut: typeof fetch = async (_url, init) => { bodies.push(String(init?.body)); return new Response(textFrame('gen-cut', 'The first half')
@@ -706,6 +743,7 @@ it('RUNTIME: BILL-ACTUAL: a reply stops where the balance ends, keeps and charge
   expect(first.events.at(-1), JSON.stringify({ granted, sent: JSON.parse(bodies[0]!).max_tokens, events: first.events }))
     .toEqual({ type: 'error', code: 'TURN_BALANCE_CUT', turnId: cutTurn });
   expect(granted).toBeLessThan(8192);
+  expect((await db.query('select policy from turns where id=$1', [cutTurn])).rows[0].policy.overdraftCredits).toBe(10);
   expect(JSON.parse(bodies[0]!).max_tokens ?? JSON.parse(bodies[0]!).max_completion_tokens).toBe(granted);
   expect((await db.query('select close_kind,failure_code,charged_credits from turns where id=$1', [cutTurn])).rows)
     .toEqual([{ close_kind: 'completed', failure_code: 'turn_balance_cut', charged_credits: 1 }]);
