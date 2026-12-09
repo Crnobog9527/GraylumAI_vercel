@@ -122,6 +122,13 @@ const nextConfig: NextConfig = {
   ],
 };
 
+const bundleSizeOptimizations = {
+  excludeDebugStatements: true,
+  excludeReplayIframe: true,
+  excludeReplayShadowDom: true,
+  excludeReplayWorker: true,
+};
+
 // Sentry configuration options
 const sentryWebpackPluginOptions = {
   org: process.env.SENTRY_ORG,
@@ -130,6 +137,7 @@ const sentryWebpackPluginOptions = {
 
   silent: !process.env.CI,
   telemetry: false,
+  bundleSizeOptimizations,
   widenClientFileUpload: sentryBuildUploadEnabled,
   sourcemaps: {
     disable: !sentryBuildUploadEnabled,
@@ -142,6 +150,20 @@ const sentryWebpackPluginOptions = {
 };
 
 export default withSentryConfig((phase: string) => {
-  if (phase === PHASE_PRODUCTION_BUILD) validateRedisEnvForBuild();
+  if (phase === PHASE_PRODUCTION_BUILD) {
+    validateRedisEnvForBuild();
+    // In Sentry 10.76 the bundler plugin applies these options to webpack. Turbopack needs the same SDK flags.
+    return {
+      ...nextConfig,
+      compiler: {
+        define: {
+          __SENTRY_DEBUG__: !bundleSizeOptimizations.excludeDebugStatements,
+          __RRWEB_EXCLUDE_IFRAME__: bundleSizeOptimizations.excludeReplayIframe,
+          __RRWEB_EXCLUDE_SHADOW_DOM__: bundleSizeOptimizations.excludeReplayShadowDom,
+          __SENTRY_EXCLUDE_REPLAY_WORKER__: bundleSizeOptimizations.excludeReplayWorker,
+        },
+      },
+    };
+  }
   return nextConfig;
 }, sentryWebpackPluginOptions);
