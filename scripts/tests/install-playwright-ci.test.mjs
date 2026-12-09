@@ -19,12 +19,20 @@ test('only HTTP methods of the current installer qualify, and package installati
 });
 
 test('stalled and both historical slow rates trigger only after a continuous window', () => {
-  for (const rate of [0, 35_300, 87_600]) {
+  for (const rate of [35_300, 87_600]) {
     const watch = transferWatch();
     assert.equal(watch(1, 0, 0), false);
     assert.equal(watch(1, 89 * rate, 89_000), false);
     assert.equal(watch(1, 90 * rate, 90_000), true);
   }
+});
+
+test('a silent download stops before the native APT network timeout, including after a fast burst', () => {
+  const watch = transferWatch();
+  watch(1, 0, 0);
+  watch(1, 2_000_000, 5000);
+  assert.equal(watch(1, 2_000_000, 24_000), false);
+  assert.equal(watch(1, 2_000_000, 25_000), true);
 });
 
 test('healthy long downloads, new apt processes and the dpkg interval do not trigger', () => {

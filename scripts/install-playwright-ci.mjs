@@ -3,8 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const windowMs = 90_000;
-const minBytesPerSecond = 128 * 1024;
+const slowWindowMs = 90_000;
 
 // ps returns only process identities, never command arguments or environments.
 export function aptTransfer(ps, installer) {
@@ -36,17 +35,20 @@ function receivedBytes() {
 }
 
 export function transferWatch() {
-  let start;
+  let observedPid;
+  let samples = [];
   return (pid, bytes, now) => {
-    if (!pid || start?.pid !== pid || bytes < start.bytes) {
-      start = pid ? { pid, bytes, now } : undefined;
-      return false;
-    }
-    const elapsed = now - start.now;
-    if (elapsed < windowMs) return false;
-    const slow = (bytes - start.bytes) * 1000 < elapsed * minBytesPerSecond;
-    start = { pid, bytes, now };
-    return slow;
+    if (!pid || pid !== observedPid || bytes < samples.at(-1)?.bytes) samples = [];
+    observedPid = pid;
+    if (!pid) return false;
+    samples.push({ bytes, now });
+    while (samples.length > 1 && now - samples[1].now >= slowWindowMs) samples.shift();
+    const belowRateFor = (duration, bytesPerSecond) => {
+      const first = samples.findLast(sample => now - sample.now >= duration);
+      return first && (bytes - first.bytes) * 1000 < (now - first.now) * bytesPerSecond;
+    };
+    // A silent APT socket may hit its own timeout before the sustained-low-rate window.
+    return Boolean(belowRateFor(20_000, 4 * 1024) || belowRateFor(slowWindowMs, 128 * 1024));
   };
 }
 
@@ -72,7 +74,7 @@ function run(args, observe) {
         const pid = aptTransfer(ps, child.pid);
         if (!watch(pid, pid ? receivedBytes() : 0, performance.now())) return;
         if (!stopTransport(pid)) return;
-        console.error('APT transfer stayed below 128 KiB/s for 90 seconds; stopped its HTTP transport.');
+        console.error('APT download stalled or sustained very low throughput; stopped its HTTP transport.');
         interrupted = true;
       } catch (error) {
         monitorError = error;
