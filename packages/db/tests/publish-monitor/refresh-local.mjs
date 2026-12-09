@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { fixtureSql, REFRESH_MIGRATION } from './fixtures.mjs';
+import { fixtureSql, laterRedefinitions, REFRESH_MIGRATION, replaySql } from './fixtures.mjs';
 
 const rpcs = ['publish_monitor_refresh_claim(integer,integer)', 'publish_monitor_refresh_request(uuid,uuid,integer)',
   'publish_monitor_refresh_page(uuid,uuid,uuid,jsonb,text,boolean)',
@@ -59,6 +59,8 @@ try {
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const before = await v(catalogSql);
   await c.query(read(`packages/db/migrations/${REFRESH_MIGRATION}`));
+  // Later migrations replace functions from 0272, including the snapshot retention query.
+  for (const path of laterRedefinitions(REFRESH_MIGRATION.slice(0, 4))) await c.query(replaySql(path));
   assert.deepEqual(await v(catalogSql), before);
   report.checks.push('reapplication preserves the complete catalog');
 
