@@ -1,8 +1,9 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { SignedInShell } from '@/components/opc/signed-in-shell';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { WorkspaceSkeleton } from '@/components/opc/workspace-skeleton';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
@@ -18,7 +19,9 @@ export default function RuntimePage(){return <Suspense fallback={<WorkspaceSkele
 function RuntimeRoute(){
  const params=useSearchParams();
  const routeSession=params.get('session')??'';
- return routeSession?<RuntimePath key={routeSession} routeSession={routeSession}/>:<NewTask/>;
+ return routeSession
+  ?<Suspense key={routeSession} fallback={<SignedInShell/>}><RuntimePath routeSession={routeSession}/></Suspense>
+  :<NewTask/>;
 }
 /** A new conversation starts on the start page (it keeps the first message and opens the conversation); an old link lands there. */
 function NewTask(){
@@ -44,8 +47,10 @@ function RuntimePath({routeSession}:{routeSession:string}){
  useEffect(()=>{if(erased)router.replace('/app/positioning');},[erased,router]);
  const path=runtimePathChoice({viewSettled:Boolean(view.data)||Boolean(view.error),viewFailed:Boolean(view.error)&&!view.data,
   scopeKind:view.data?.scope?.kind,legacy:legacyOf(view.data)});
- // The sidebar frame is up at once; only the conversation area waits, as grey bars.
- if(path==='loading')return <WorkspaceFrame area="chat"><PageSkeleton composer/></WorkspaceFrame>;
+ // Keep the existing frame while the selected editor downloads. Mounting another live sidebar as a fallback repeats its reads.
+ // Only defer leaving the loading state; a refused or legacy session always takes effect immediately.
+ const editorPath=useDeferredValue(path);
+ if(path==='loading'||((path==='turn'||path==='work')&&editorPath==='loading'))return <WorkspaceFrame area="chat"><PageSkeleton composer/></WorkspaceFrame>;
  if(path==='turn')return <TurnWorkspace sessionId={routeSession}/>;
  if(path==='legacy')return <LegacyConversation/>;
  const scope=view.data?.scope;
