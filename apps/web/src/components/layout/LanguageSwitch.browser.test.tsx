@@ -27,7 +27,10 @@ beforeAll(async () => {
       } };`;
       if (id === entry) return `import {createRoot} from 'react-dom/client';
         import {LanguageSwitch} from '@/components/layout/LanguageSwitch';
-        createRoot(document.body.appendChild(document.createElement('div'))).render(<><LanguageSwitch/><button>下一项</button></>);`;
+        const root = createRoot(document.body.appendChild(document.createElement('div')));
+        window.showSwitch = (ready = false, mounted = true, kind = 'content') => root.render(<div data-area="chat">
+          {mounted && <LanguageSwitch idleAfter={ready ? kind : undefined}/>}<button>下一项</button><main/></div>);
+        window.showSwitch();`;
     } }],
     build: { write: false, lib: { entry, formats: ['es'] }, rollupOptions: {
       output: { entryFileNames: 'app.js', chunkFileNames: '[name].js' },
@@ -53,7 +56,7 @@ async function visit(page: Page) {
   const button = page.getByRole('button', { name: '语言：简体中文' });
   await expect(button).toBeVisible();
   expect(requests).toBe(0);
-  return { button, resume, requested: () => expect.poll(() => requests).toBe(1) };
+  return { button, resume, requests: () => requests, requested: () => expect.poll(() => requests).toBe(1) };
 }
 
 it('loads on Tab without opening, cancels a pending open and returns focus on Escape', async () => {
@@ -88,5 +91,69 @@ it('opens and selects on the first touch, including when the menu chunk arrives 
     await page.getByRole('menuitemradio', { name: 'English' }).tap();
     await expect(page).toHaveTitle('en');
     await expect(page.getByRole('menu')).toHaveCount(0);
+  } finally { resume(); await page.close(); }
+});
+
+async function controlIdle(page: Page) {
+  await page.addInitScript(`
+    const queue = new Map();
+    window.requestIdleCallback = cb => { queue.set(1, cb); return 1; };
+    window.cancelIdleCallback = id => queue.delete(id);
+    window.idleCount = () => queue.size;
+    window.runIdle = () => { const cb=queue.get(1); queue.clear(); cb?.(); };
+  `);
+}
+
+it('waits for content and browser idle, and cancels idle work on unmount', async () => {
+  const page = await browser.newPage();
+  await controlIdle(page);
+  const { button, resume, requested, requests } = await visit(page);
+  try {
+    expect(await page.evaluate('window.idleCount()')).toBe(0);
+    await page.evaluate('window.showSwitch(true)');
+    await expect.poll(() => page.evaluate('window.idleCount()')).toBe(1);
+    expect(requests()).toBe(0);
+    await page.evaluate('window.showSwitch(true, false)');
+    await expect(button).toHaveCount(0);
+    expect(await page.evaluate('window.idleCount()')).toBe(0);
+    await page.evaluate('window.showSwitch(true)');
+    await expect.poll(() => page.evaluate('window.idleCount()')).toBe(1);
+    await page.evaluate('window.runIdle()');
+    await requested();
+    resume();
+    await page.waitForLoadState('networkidle');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await button.click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    expect(requests()).toBe(1);
+  } finally { resume(); await page.close(); }
+});
+
+
+it('resumes only after a background conversation becomes visible and its editor mounts', async () => {
+  const page = await browser.newPage();
+  await controlIdle(page);
+  await page.addInitScript(`
+    window.setVisibility = value => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    window.setVisibility('hidden');
+  `);
+  const { resume, requested, requests } = await visit(page);
+  try {
+    await page.evaluate("window.showSwitch(true, true, 'conversation')");
+    await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await page.evaluate("window.setVisibility('visible')");
+    await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
+    expect(await page.evaluate('window.idleCount()')).toBe(0);
+    await page.evaluate(`document.querySelector('main').innerHTML = '<div role="textbox" contenteditable="true"></div>'`);
+    await expect.poll(() => page.evaluate('window.idleCount()')).toBe(1);
+    await page.evaluate("window.setVisibility('hidden'); window.runIdle()");
+    expect(requests()).toBe(0);
+    await page.evaluate("window.setVisibility('visible')");
+    await expect.poll(() => page.evaluate('window.idleCount()')).toBe(1);
+    await page.evaluate('window.runIdle()');
+    await requested();
   } finally { resume(); await page.close(); }
 });

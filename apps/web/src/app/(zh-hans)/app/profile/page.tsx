@@ -157,7 +157,7 @@ function ProfilePageContent() {
   return (
     // A phone's bottom bar (phone plan A): "我的" is this page's list. A section opened from it is a page of its own with a way back,
     // so the bar shows on the list only. It draws nothing above 639px.
-    <ProfileShell onOpenNav={() => setMenuOpen(true)} foot={onHub ? <PhoneTabs on="me" /> : null}>
+    <ProfileShell idleMenuReady={!!userProfile && activeTab === 'profile'} onOpenNav={() => setMenuOpen(true)} foot={onHub ? <PhoneTabs on="me" /> : null}>
       {/* 全站横幅公告 */}
       <GlobalBanner banners={banners} />
 

@@ -17,13 +17,56 @@ const SHORT = { 'zh-Hans': '简', 'zh-Hant': '繁', en: 'EN' } as const;
  * language is changed ("在顶部导航栏的右边有语言切换就可以了"). The interface itself stays in Simplified Chinese for now,
  * which the menu says in one line, with what the setting does.
  */
-export function LanguageSwitch({ className }: { className?: string }) {
+export function LanguageSwitch({ className, idleAfter }: { className?: string; idleAfter?: 'content' | 'conversation' }) {
   const profile = trpc.user.getUserProfile.useQuery();
   const { shown, choose, saving, failed } = useSetReplyLanguage(profile.data?.reply_language);
   const [Menu, setMenu] = useState<typeof import('./LanguageMenuContent').LanguageMenuContent>();
   const [intent, setIntent] = useState<'keyboard' | 'pointer' | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+
+  // These pages opt in only once their real data is on screen. The second frame follows a paint of that commit.
+  useEffect(() => {
+    const node = button.current;
+    if (!idleAfter || !shown || Menu || intent || !node) return;
+    let frame = 0, idle: number | undefined, timer: number | undefined;
+    let observer: MutationObserver | undefined;
+    const visible = () => document.visibilityState === 'visible' && node.getClientRects().length > 0;
+    // Tiptap mounts its editable DOM after the transcript. A slow editor gets first use of the main thread.
+    const workspace = idleAfter === 'conversation' ? node.closest('[data-area="chat"]') : null;
+    const hasContent = () => idleAfter !== 'conversation' || !!workspace?.querySelector('main [role="textbox"][contenteditable="true"]');
+
+    function cancel() {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+    function warm() {
+      if (!visible()) return;
+      if (!hasContent()) { schedule(); return; }
+      document.removeEventListener('visibilitychange', schedule);
+      warmMenu();
+    }
+    function afterPaint() {
+      if (!visible()) return;
+      if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(warm);
+      else timer = window.setTimeout(warm, 150);
+    }
+    function schedule() {
+      cancel();
+      if (!visible()) return;
+      if (hasContent()) {
+        frame = requestAnimationFrame(() => { frame = requestAnimationFrame(afterPaint); });
+      } else if (workspace) {
+        observer = new MutationObserver(() => { if (hasContent()) schedule(); });
+        observer.observe(workspace, { childList: true, subtree: true });
+      }
+    }
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => { document.removeEventListener('visibilitychange', schedule); cancel(); };
+  }, [idleAfter, shown, Menu, intent]);
 
   // A focus or a touch starts the download. Keep the original button in place until the user actually opens it.
   useEffect(() => {
