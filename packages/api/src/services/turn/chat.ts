@@ -38,7 +38,8 @@ import { resumeLimits, TurnReplay, type ResumeRead } from './resume';
 import { prepareChatTools, type ChatSelection, type ChatToolDeps, type ChatToolsSetup } from './tools/chatTools';
 import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
-import { BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply';
+import { afterCut, BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar }
+  from './shownReply';
 import { reviseVoiceDraft } from './voiceRevise';
 import { RESEARCH_INPUT_BYTES } from './tools/plan';
 import { fitToolTurn } from './tools/capacity';
@@ -136,8 +137,9 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   const images = input.images === undefined ? null : chatImages(input.images);
   if (input.images !== undefined && !images) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   const text = continuing ? CONTINUE_INSTRUCTION : images ? imageMark(images.length) + input.text : input.text;
-  /** What a delivered close saves: the user's message and the reply, or a continuation's reply alone. */
-  const saved = (reply: string) => continuing ? [{ role: 'assistant' as const, content: reply }]
+  /** What a delivered close saves: the user's message and the reply, or a continuation's reply alone (spaced after the cut, afterCut). */
+  let cutEnd = '';
+  const saved = (reply: string) => continuing ? [{ role: 'assistant' as const, content: afterCut(cutEnd, reply) }]
     : [{ role: 'user' as const, content: text }, { role: 'assistant' as const, content: reply }];
   // 1. The catalog (cached): switch and stop-loss, model, input budget, identity guard, the quote of one call.
   const configuration = readAdmissionConfiguration(admin);
@@ -271,6 +273,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   catch (error) { return emit({ type: 'error', code: error instanceof TurnDatabaseError ? error.code : 'TURN_OPEN_FAILED' }); }
   markStage('open');
   noteStageTurn(opened.turnId);
+  if (continuing && opened.history.at(-1)?.role === 'assistant') cutEnd = opened.history.at(-1)!.content;
   emit({ type: 'opened', turnId: opened.turnId, reservedCredits: opened.reservedCredits, replay: opened.replay,
     ...(tools ? { tools: { available: tools.plan.available, trimmed: tools.plan.trimmed } } : {}) });
   // A repeated request never runs the model again; the first request owns the turn.
