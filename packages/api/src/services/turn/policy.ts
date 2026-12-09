@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
 import type { NominalPricing } from '../../shared/nominalPricing';
+import { overdraftCreditsSchema } from './settings/overdraftSetting';
 
 /*
  * CORE-PATH-V2 2.5 / 2.5.3: the numbers a turn freezes at turn_open, computed from the catalog cache (q, the model multiplier m,
@@ -117,9 +118,6 @@ export function startThresholdCredits(setting: unknown, model: string, purpose: 
     : typeof credits === 'string' && /^[1-9][0-9]{0,8}$/.test(credits) ? Number(credits) : undefined;
 }
 
-/** Owner 2026-12-08: what a call's output may run past the balance, borne by Graylum and never owed by the user (at most 20). */
-export const OVERDRAFT_CREDITS = 20;
-
 /**
  * BILL-ACTUAL (Owner 2026-12-08, docs/ENGINEERING.md 5, migration 0554): the policy of a turn billed on its actual usage. No G, no
  * freeze at the open and no start threshold: each model call freezes what its own request needs (turn_call_begin), and the open only
@@ -129,7 +127,9 @@ export const OVERDRAFT_CREDITS = 20;
  * ran out; turn_open checks it).
  */
 export function actualPolicy(input: Omit<PolicyInput, 'startThresholdCredits' | 'topUp' | 'otherModelCalls' | 'modelUpperUsd'>
-  & { modelUpperUsd: string; minCredits: number; continueOf?: number; otherCalls?: number }) {
+  & { modelUpperUsd: string; minCredits: number; continueOf?: number; otherCalls?: number;
+    /** What a call's output may run past the balance, Graylum's (admin setting, overdraftSetting.ts); frozen for the turn. */
+    overdraftCredits: number }) {
   const limits = turnLimits.parse(input.limits), stopLoss = stopLossSettings.parse(input.stopLoss);
   const paid = input.paidToolUpperUsd ?? [];
   if (paid.length !== (limits.toolRows ?? limits.paidTools)
@@ -138,7 +138,7 @@ export function actualPolicy(input: Omit<PolicyInput, 'startThresholdCredits' | 
   const decisions = input.decisionUpperUsd === undefined ? 0n : units(input.decisionUpperUsd) * BigInt(limits.decisions);
   return {
     ...input.frozen,
-    billing: 'actual' as const, overdraftCredits: OVERDRAFT_CREDITS,
+    billing: 'actual' as const, overdraftCredits: overdraftCreditsSchema.parse(input.overdraftCredits),
     q: Number(input.q), multiplier: input.multiplier, modelUpperUsd: input.modelUpperUsd,
     ...(input.decisionUpperUsd === undefined ? {} : { decisionUpperUsd: input.decisionUpperUsd }),
     ...(input.pricing ? { pricing: input.pricing } : {}),

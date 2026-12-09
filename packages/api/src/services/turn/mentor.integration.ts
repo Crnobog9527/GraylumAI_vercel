@@ -648,12 +648,12 @@ it('RUNTIME: BILL-ACTUAL: a mentor turn has no start threshold; a balance below 
   const opened = await turn(f, { text: 'I want to sell coffee to students', transport: ok.fn });
   expect(opened.events.at(-1), JSON.stringify(opened.events)).toMatchObject({ type: 'result' });
   const policy = (await db.query('select policy from turns where actor_id=$1', [f.actor])).rows[0].policy;
-  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 20 });
+  expect(policy).toMatchObject({ billing: 'actual', overdraftCredits: 10 });
   expect(policy).not.toHaveProperty('gCredits');
 });
 
 /** BILL-ACTUAL: list prices at a real model's scale ($3 in, $15 out per million tokens; the fixtures' are far below), so that the
- * 20 credits of overdraft buy fewer output tokens than the model's limit and the balance, not the limit, ends a reply. */
+ * 10 credits of overdraft (the default, Owner 12-09) buy fewer output tokens than the model's limit and the balance, not the limit, ends a reply. */
 async function realScalePrices(modelId: string) {
   await db.query(`update ai_models set config = jsonb_set(jsonb_set(jsonb_set(config, '{pricing,endpoints,0,base,prompt}', '"3"'),
     '{pricing,endpoints,0,base,completion}', '"15"'), '{pricing,endpoints,0,base,input_cache_write}', '"3.75"') where id = $1`, [modelId]);
@@ -661,7 +661,7 @@ async function realScalePrices(modelId: string) {
 }
 
 it('RUNTIME: BILL-ACTUAL: a coach reply stops where the balance ends, keeps what was shown, and goes on in the same step after a top-up', async () => {
-  // 40 credits and the 20 of overdraft pay for fewer output tokens than the model's 8192 at $15 per million: the reply is cut
+  // 40 credits and the 10 of overdraft (the default) pay for fewer output tokens than the model's 8192 at $15 per million: the reply is cut
   // there, its shown part saved (no organizer ran) and charged by its receipt.
   const f = await setup();
   await realScalePrices(f.mentorId);
