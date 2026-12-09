@@ -5117,7 +5117,6 @@
   "idx:application_logs.idx_application_logs_category": "049ed0c9f03c",
   "idx:application_logs.idx_application_logs_context": "8fab8e7b0af8",
   "idx:application_logs.idx_application_logs_created": "14cd4aba2ffa",
-  "idx:application_logs.idx_application_logs_created_at": "76e362f32750",
   "idx:application_logs.idx_application_logs_level": "d41b47c78d29",
   "idx:application_logs.idx_application_logs_level_created": "eccbe0bf6fae",
   "idx:application_logs.idx_application_logs_request_id": "b30f9fa9ffab",
