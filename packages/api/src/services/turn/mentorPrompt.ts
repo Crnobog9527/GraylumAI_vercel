@@ -7,12 +7,13 @@ import { positioningMentorInstructions } from '../opc/existingPositioning';
 import { ORGANIZER_INSTRUCTIONS } from '../opc/organizerPrompt';
 import { STEP_SUMMARY_INSTRUCTIONS } from '../opc/stepSummary';
 import { hostTurnInput, type HostTurnContext } from './agent/hostTurn';
+import { FULL_REPLY_INSTRUCTIONS } from './agent/primaryInstructions';
 import type { HistoryItem } from './db';
 
 /*
  * CORE-PATH-V2 2.9 for kind=mentor: the request is tools, then the system message, then the history, then the current message.
  * The system message is the brand text and the step's Skill text (SKILL.md first, then the step's resources), the fixed mentor
- * rules and the account's reply language. Three cache breakpoints (#1502, rewritten for this path):
+ * rules (with the long-answer rule, CHAT-LONG-OUTPUT) and the account's reply language. Three cache breakpoints (#1502, rewritten for this path):
  *   1. after brand + SKILL.md: shared by every step of the workflow and every user of the same Skill revision;
  *   2. at the end of the system message (the step's resources, the fixed rules, the reply language);
  *   3. on the last plain history message before the current one (not on an opening, which has no user speech yet).
@@ -33,8 +34,9 @@ export function mentorSystem(input: { skillText: string; skillEntryChars: number
   host: HostTurnContext; skillFile: boolean; replyRule: string; /** A step summary turn (V2-5b): its rules, as the old path. */
   summary?: boolean }): MentorSystem {
   const skill = withBrandIdentity(input.skillText, input.brandIdentity);
+  // A step summary is host-defined output, not a long answer the user asked for, so it does not take the long-answer rule.
   const instructions = skill + '\n' + positioningMentorInstructions(input.mode, input.host)
-    + (input.summary ? '\n' + STEP_SUMMARY_INSTRUCTIONS : '')
+    + (input.summary ? '\n' + STEP_SUMMARY_INSTRUCTIONS : FULL_REPLY_INSTRUCTIONS)
     + (input.skillFile ? SKILL_FILE_INSTRUCTIONS : '')
     + '\n' + input.replyRule;
   const brand = input.brandIdentity ? BRAND_IDENTITY_INSTRUCTIONS.length + 1 : 0;
