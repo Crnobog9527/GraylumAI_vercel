@@ -21,3 +21,26 @@ export function profileInsertPhone(user: User): { phone?: string } {
   const phone = verifiedPhoneDigits(user);
   return phone ? { phone } : {};
 }
+
+export function deriveProfileNickname(user: User): string {
+  const metadata = user.user_metadata ?? {};
+  const candidates = [
+    metadata.nickname,
+    metadata.display_name,
+    metadata.full_name,
+    metadata.name,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim().slice(0, 80);
+    }
+  }
+
+  const emailPrefix = user.email?.split('@')[0]?.trim();
+  if (emailPrefix) {
+    return emailPrefix.slice(0, 80);
+  }
+
+  return `user-${user.id.slice(0, 8)}`;
+}

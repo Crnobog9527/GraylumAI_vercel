@@ -94,6 +94,14 @@ describe('createTRPCContext', () => {
     expect(ctx.user?.id).toBe('user-2');
   });
 
+  it('keeps an explicit anonymous verdict from the route without a second auth lookup', async () => {
+    const client = { auth: { getUser: vi.fn() } };
+    const { createTRPCContext } = await import('./trpc');
+    const context = await createTRPCContext({ headers: new Headers(), user: null, supabaseAuth: client as never });
+    expect(context.user).toBeNull();
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
   it('marks admin privileges as unavailable when service role key is missing', async () => {
     const publicClient = { role: 'public-client' };
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
