@@ -52,7 +52,7 @@ const read = path => readFileSync(resolve(root, path), 'utf8');
 const readJson = path => JSON.parse(read(path));
 // NOTICE and LOCATION lines (verbose mode prints a LOCATION line per message) would fill the 12 lines before the ERROR they precede.
 const errorLines = result => (result.stderr || '').split('\n').filter(line => line && !/^(NOTICE|LOCATION|WARNING):/.test(line)).slice(0, 12);
-buildPlan(root); // rules for baseline and bridge files are checked before anything starts
+const plan = buildPlan(root); // rules for baseline and bridge files are checked before anything starts
 // Catalog fingerprint as { object key: definition } (fingerprint.sql up to its grouped output).
 const objectsSql = () => {
   const text = read('packages/db/tests/baseline/fingerprint.sql');
@@ -163,9 +163,18 @@ try {
         report.failed ??= { step: 'function snapshots (run with --write-built and commit packages/db/functions)' };
       }
     }
-    // The convergence migration must be a no-op once its target state is reached (as on staging).
+    // 0148 recreates the owner ledger policy. Verify its historical predicate first, then replay
+    // its single successor so the full final catalog and rollback checks below still match exactly.
     const convergence = 'packages/db/migrations/0148_db_baseline_convergence.sql';
-    const again = psql(read(convergence));
+    const ownerRead = 'packages/db/migrations/0562_credit_transactions_own_read_identity.sql';
+    const reapplyConvergence = () => psql([read(convergence), `
+      DO $$ BEGIN
+        IF (SELECT qual FROM pg_policies WHERE schemaname='public' AND tablename='credit_transactions'
+            AND policyname='credit_transactions_select_own') IS DISTINCT FROM '(auth.uid() = user_id)' THEN
+          RAISE EXCEPTION '0148 owner read policy changed';
+        END IF;
+      END $$;`, plan.steps.includes(ownerRead) ? read(ownerRead) : ''].join('\n'));
+    const again = reapplyConvergence();
     if (again.status !== 0 || again.error) report.failed = { step: `${convergence} (re-apply)`, error: errorLines(again) };
     else if (JSON.stringify(JSON.parse(ok(psql(fingerprintSql), 'Re-apply fingerprint'))) !== JSON.stringify(local)) {
       report.failed = { step: `${convergence} (re-apply changed the structure)` };
@@ -179,7 +188,7 @@ try {
       const rolledBack = JSON.parse(ok(psql(detailSql), 'Rollback detail'));
       const removed = Object.keys(localDetail).filter(key => !(key in rolledBack)).sort();
       const changedByRollback = Object.keys(rolledBack).filter(key => rolledBack[key] !== localDetail[key]);
-      ok(psql(read(convergence)), 'Apply after rollback');
+      ok(reapplyConvergence(), 'Apply after rollback');
       const restored = JSON.stringify(JSON.parse(ok(psql(fingerprintSql), 'Restored fingerprint'))) === JSON.stringify(local);
       report.rollback = { removed, changedByRollback, restored };
       if (JSON.stringify(removed) !== JSON.stringify(guardKeys) || changedByRollback.length > 0 || !restored) {
