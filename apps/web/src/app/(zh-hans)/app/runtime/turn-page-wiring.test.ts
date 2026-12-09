@@ -23,6 +23,12 @@ describe('every page on useTurnChat', () => {
       expect(page.source).toContain('<TurnStepList steps={chat.live?.steps ?? []} live');
       expect(page.source).toContain('chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? []');
     });
+  // BILL-ACTUAL #2116 round 13: before the first read (the server's page, or a read still on its way) the page says it is reading, never
+  // "开始一段对话": a tester took a conversation that was only being read for one that had been lost.
+  for (const page of pages)
+    it(`${page.name}: says it is reading the conversation until the first read answers`, () => {
+      expect(page.source).toMatch(/!messages\.length && !outgoing && \(chat\.view \? <RuntimeEmptyState [^\n]* : <RuntimeLoadingState \/>\)/);
+    });
   // Owner 2026-11-13: a reply that only reports an image not made offers no save (offersSave, lib/session-results).
   for (const page of pages.filter(page => page.source.includes('<SaveReplyButton')))
     it(`${page.name}: offers a save only where offersSave allows it`, () => {
