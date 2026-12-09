@@ -117,14 +117,14 @@ class CIWorkflowsTest < Minitest::Test
     sim = jobs.fetch('sim-e2e')
     assert_equal ['scope'], sim.fetch('needs')
     assert_equal "needs.scope.outputs.docs_only != 'true'", sim.fetch('if')
-    # CI-SPEED (Owner 2026-11-28): the simulated tests run as four parallel parts. Every journey runs exactly once: two parts hold the spec
-    # files (each file in exactly one of them, the warm-up file in both) and skip the two provider-deadline journeys, the other two run one each
-    # of those two (plus the warm-up) by title. No part may be skipped or tolerate failure, and no step may carry a condition.
+    # CI-SPEED (Owner 2026-11-28): the simulated tests run as five parallel parts. Every journey runs exactly once: three parts hold the spec
+    # files (each file in exactly one of them, the warm-up file in all three) and skip the two provider-deadline journeys, the other two run one
+    # each of those two (plus the warm-up) by title. No part may be skipped or tolerate failure, and no step may carry a condition.
     strat = sim.fetch('strategy')
     assert_equal false, strat.fetch('fail-fast')
     assert_equal ['include'], strat.fetch('matrix').keys
     parts = strat.fetch('matrix').fetch('include')
-    assert_equal %w[journeys-a journeys-b provider-deadline-headers provider-deadline-silent], parts.map { |part| part.fetch('part') }
+    assert_equal %w[journeys-a journeys-b journeys-c provider-deadline-headers provider-deadline-silent], parts.map { |part| part.fetch('part') }
     refute sim.key?('continue-on-error')
     slow = 'provider timeout after its headers|provider silent until the deadline'
     runs = sim.fetch('steps').select { |step| step.fetch('run', '').include?('scripts/e2e-sim/run.mjs') }
@@ -136,14 +136,14 @@ class CIWorkflowsTest < Minitest::Test
     dir = "#{ROOT}/../apps/web/tests/e2e/sim"
     specs = Dir.children(dir).select { |name| name.end_with?('.spec.ts') }.sort
     assert_includes specs, '00-warmup.spec.ts'
-    listed = parts.first(2).map { |part| part.fetch('args').scan(/\S+\.spec\.ts/) }
-    parts.first(2).each { |part| assert_includes part.fetch('args'), "--grep-invert '#{slow}' " }
+    listed = parts.first(3).map { |part| part.fetch('args').scan(/\S+\.spec\.ts/) }
+    parts.first(3).each { |part| assert_includes part.fetch('args'), "--grep-invert '#{slow}' " }
     listed.each { |files| assert_equal files.uniq, files; assert_includes files, '00-warmup.spec.ts' }
     others = specs - ['00-warmup.spec.ts']
-    assert_equal others, (listed[0] + listed[1] - ['00-warmup.spec.ts']).sort, 'every spec file must be in exactly one journey part'
+    assert_equal others, (listed.flatten - ['00-warmup.spec.ts']).sort, 'every spec file must be in exactly one journey part'
     assert_equal specs.length > 0, true
-    assert_equal "--grep 'warm-up: compile the routes|provider timeout after its headers'", parts[2].fetch('args')
-    assert_equal "--grep 'warm-up: compile the routes|provider silent until the deadline'", parts[3].fetch('args')
+    assert_equal "--grep 'warm-up: compile the routes|provider timeout after its headers'", parts[3].fetch('args')
+    assert_equal "--grep 'warm-up: compile the routes|provider silent until the deadline'", parts[4].fetch('args')
     assert_equal slow, 'provider timeout after its headers|provider silent until the deadline'
     spec = File.read("#{dir}/02-failures.spec.ts")
     ['provider timeout after its headers', 'provider silent until the deadline'].each { |title| assert_includes spec, "'#{title}" }
