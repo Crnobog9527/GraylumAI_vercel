@@ -34,6 +34,9 @@ beforeAll(async () => {
             settlement: 'done', chargedCredits: 1, closedAt: '' }, messages: [], calls: [] };
           window.reads = 0; window.dropped = false;
           // The turn the server ran for the send: open while the stream is held, then closed with its reply saved.
+          // The server paused it for credits: the turn waits for the user (chat.ts keeps it open, no message stored yet).
+          window.pauseTurn = () => { view = { ...view, activeTurn: { turnId: 7, kind: 'chat', state: 'paused', pauseReason: 'waiting_credits',
+            openedAt: '', updatedAt: 'paused-1' } }; };
           window.closeTurn = failureCode => {
             if (failureCode) { view = { ...view, activeTurn: null, lastTurn: { ...view.lastTurn, turnId: 7, failureCode } }; return; }
             view = { ...view, activeTurn: null, lastTurn: { ...view.lastTurn, turnId: 7 }, messages: [
@@ -60,6 +63,7 @@ beforeAll(async () => {
                 React.createElement('p', { key: m.seq, 'data-testid': 'reply' }, m.content)),
               React.createElement('p', { 'data-testid': 'state' }, chat.sending ? 'sending' : 'idle'),
               React.createElement('p', { 'data-testid': 'notice' }, chat.notice?.text ?? ''),
+              React.createElement('p', { 'data-testid': 'paused' }, chat.paused ? 'paused' : ''),
               React.createElement('button', { disabled: !chat.view, onClick: () => {
                 void chat.send('写一篇笔记', 'request-1').then(answer => { window.answer = answer; });
               } }, 'send'));
@@ -117,13 +121,30 @@ it('says the refusal the read shows for a silent stream and gives the words back
   const { page, errors } = await open(false);
   try {
     await page.clock.runFor(STALL_MS + 1000);
-    // The server refused it once opened (the balance): the turn closed with that code, no message was stored, nothing was charged.
-    await page.evaluate("window.closeTurn('turn_insufficient_credits')");
+    // The balance ran out while the model was still thinking: the turn closed with the code the server stores for it
+    // (turn_balance_empty, streamed as TURN_INSUFFICIENT_CREDITS), no message was stored, nothing was charged.
+    await page.evaluate("window.closeTurn('turn_balance_empty')");
     await page.clock.runFor(3000);
     await browserExpect(page.getByTestId('notice')).toHaveText('余额不足，请充值后继续。这条消息没有发送，也没有扣费。');
     await browserExpect(page.getByTestId('state')).toHaveText('idle');
     await browserExpect.poll(() => page.evaluate('window.answer')).toBe('kept');
     await browserExpect(page.getByTestId('reply')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('ends a silent send when the read shows its turn paused for credits, so the pause and 继续 can show', async () => {
+  const { page, errors } = await open(false);
+  try {
+    await page.clock.runFor(STALL_MS + 1000);
+    await page.evaluate('window.pauseTurn()');
+    await page.clock.runFor(3000);
+    await browserExpect(page.getByTestId('state')).toHaveText('idle');
+    await browserExpect(page.getByTestId('paused')).toHaveText('paused');
+    expect(await page.evaluate('window.dropped')).toBe(true);
+    // As after a stream that carried the pause: the conversation decides, nothing is given back.
+    await browserExpect.poll(() => page.evaluate('window.answer')).toBe('unknown');
+    await browserExpect(page.getByTestId('notice')).toHaveText('');
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);

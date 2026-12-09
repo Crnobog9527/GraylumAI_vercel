@@ -88,12 +88,36 @@ export function unsavedCutText(view: Pick<TurnView, 'messages'> | null, turnId: 
 }
 
 /**
+ * The error code the stream carries for a failure code a turn was closed with. The close stores a code of its own where the stream's
+ * would say less: a reply the balance stopped before any text (`turn_balance_empty`, chat.ts and mentor.ts) streams as a refusal.
+ */
+const STREAM_CODE: Record<string, string> = { turn_balance_empty: 'TURN_INSUFFICIENT_CREDITS' };
+export const streamCodeOf = (failureCode: string) => STREAM_CODE[failureCode] ?? failureCode.toUpperCase();
+
+/**
  * The code a dropped stream would have carried (STALL_MS): the read shows the turn of the send closed (one after `before`), and its failure
- * code is the stream's error code in lower case. Null when no such turn is shown or it closed without one.
+ * code is said as the stream says it (streamCodeOf). Null when no such turn is shown or it closed without one.
  */
 export function droppedCode(view: Pick<TurnView, 'lastTurn'> | null, before: number | null): string | null {
   const last = view?.lastTurn;
-  return last && last.turnId !== before && last.failureCode ? last.failureCode.toUpperCase() : null;
+  return last && last.turnId !== before && last.failureCode ? streamCodeOf(last.failureCode) : null;
+}
+
+/** A turn paused for credits, as one mark per pause (a resumed turn that pauses again is a new pause): null when none waits. */
+export function pauseMark(view: Pick<TurnView, 'activeTurn'> | null): string | null {
+  const active = view?.activeTurn;
+  return active?.pauseReason === 'waiting_credits' ? `${active.turnId}@${active.updatedAt}` : null;
+}
+
+/**
+ * Whether a read ends a silent send: it shows a turn closed after the send (`before`: the last closed one when it was made), or a pause
+ * for credits that was not there when it was made (`paused`). A pause waits for the user, who sees it only once the send has ended.
+ */
+export function stallEnded(view: Pick<TurnView, 'activeTurn' | 'lastTurn'> | null, watch: { before: number | null; paused: string | null }) {
+  if (!view) return false;
+  if (!view.activeTurn) return (view.lastTurn?.turnId ?? null) !== watch.before;
+  const mark = pauseMark(view);
+  return mark !== null && mark !== watch.paused;
 }
 
 /** One function for the page's life: `read` depends on it, and a new one per render would read without end. */
@@ -104,7 +128,7 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
   const [live, setLive] = useState<LiveTurn | null>(null), [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
   // A send whose stream is silent (STALL_MS): the last turn closed before it, and how to drop the stream once the read shows its turn closed.
-  const [stalled, setStalled] = useState<{ before: number | null; drop: AbortController } | null>(null);
+  const [stalled, setStalled] = useState<{ before: number | null; paused: string | null; drop: AbortController } | null>(null);
   // The steps of replies this page watched being written, by turn: they stay above the reply (folded) until a reload, which reads them back
   // from the server once it keeps them.
   const [stepsByTurn, setStepsByTurn] = useState<ReadonlyMap<number, ReplyStep[]>>(() => new Map());
@@ -162,12 +186,11 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     lastClosed.current = now.id;
     settle();
   }, [view, closedNow.id, settle]);
-  // A silent stream: the conversation is read until it shows a turn closed after the send, and then the stream is dropped.
+  // A silent stream: the conversation is read until it shows the send's turn closed or paused for credits (stallEnded), and then the
+  // stream is dropped.
   useEffect(() => {
     if (!stalled) return;
-    const timer = setInterval(() => { void read().then(next => {
-      if (next && !next.activeTurn && (next.lastTurn?.turnId ?? null) !== stalled.before) stalled.drop.abort();
-    }); }, READ_MS);
+    const timer = setInterval(() => { void read().then(next => { if (stallEnded(next, stalled)) stalled.drop.abort(); }); }, READ_MS);
     return () => clearInterval(timer);
   }, [stalled, read]);
   // A pause waits for the user; nothing moves it, so it is not read again.
@@ -190,7 +213,7 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
       const said = refusalNotice(code);
       return said && { code: said.code, text: say?.(said.code) ?? said.text };
     };
-    const watch = { before: viewNow.current?.lastTurn?.turnId ?? null, drop: new AbortController() };
+    const watch = { before: viewNow.current?.lastTurn?.turnId ?? null, paused: pauseMark(viewNow.current), drop: new AbortController() };
     const silent = setTimeout(() => { if (alive.current) setStalled(watch); }, STALL_MS);
     const outcome = await runTurn({ sessionId, ...body }, event => {
       if (!alive.current) return;
@@ -224,6 +247,7 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     setSending(false); setLive(null); settle();
     if (outcome.state === 'lost') {
       // Dropped because the read showed the turn closed: a refusal it closed with is said and the words given back, as the stream would.
+      // Dropped on a pause: the read shows it, and the page says it and offers 继续 now that the send is over.
       const dropped = watch.drop.signal.aborted ? refusalOf(droppedCode(next, watch.before)) : null;
       if (dropped) setNotice(dropped);
       return dropped ? 'kept' : 'unknown';

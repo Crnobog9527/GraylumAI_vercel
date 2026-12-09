@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import type { ResearchCall } from '@/components/research/research-model';
-import { closedTurnSeen, droppedCode, liveAfter, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
+import { closedTurnSeen, droppedCode, liveAfter, stallEnded, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
 import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 
 const call = (state: ResearchCall['state'], credits: string | null = null): ResearchCall => ({ callId: 'c1', toolName: 'social_search', args: {},
@@ -95,10 +95,35 @@ describe('droppedCode', () => {
     expect(droppedCode(last(8, 'turn_insufficient_credits'), 7)).toBe('TURN_INSUFFICIENT_CREDITS');
     expect(droppedCode(last(8, 'turn_insufficient_credits'), null)).toBe('TURN_INSUFFICIENT_CREDITS');
   });
+  it('says a reply the balance stopped before any text as the refusal the stream carries for it', () => {
+    expect(droppedCode(last(8, 'turn_balance_empty'), 7)).toBe('TURN_INSUFFICIENT_CREDITS');
+  });
   it('is null for the turn closed before the send, one closed without a code, and no read', () => {
     expect(droppedCode(last(7, 'turn_insufficient_credits'), 7)).toBeNull();
     expect(droppedCode(last(8, null), 7)).toBeNull();
     expect(droppedCode({ lastTurn: null }, 7)).toBeNull();
     expect(droppedCode(null, 7)).toBeNull();
+  });
+});
+
+describe('stallEnded', () => {
+  const closed = (turnId: number) => ({ turnId, kind: 'chat', closeKind: 'completed', failureCode: null, settlement: 'done' as const,
+    chargedCredits: 0, closedAt: '' });
+  const active = (turnId: number, pauseReason: string | null, updatedAt = 'u1') => ({ turnId, kind: 'chat', state: 'paused' as const,
+    pauseReason, openedAt: '', updatedAt });
+  it('ends on a turn closed after the send', () => {
+    expect(stallEnded({ activeTurn: null, lastTurn: closed(8) }, { before: 7, paused: null })).toBe(true);
+    expect(stallEnded({ activeTurn: null, lastTurn: closed(8) }, { before: null, paused: null })).toBe(true);
+  });
+  it('ends on a pause for credits that was not there when the send was made', () => {
+    expect(stallEnded({ activeTurn: active(8, 'waiting_credits'), lastTurn: closed(7) }, { before: 7, paused: null })).toBe(true);
+    // 继续 on a turn paused before: it ends only when that turn pauses again.
+    expect(stallEnded({ activeTurn: active(8, 'waiting_credits', 'u2'), lastTurn: closed(7) }, { before: 7, paused: '8@u1' })).toBe(true);
+  });
+  it('goes on while the turn runs, while the pause it was sent to lift still shows, and without a read', () => {
+    expect(stallEnded({ activeTurn: active(8, null), lastTurn: closed(7) }, { before: 7, paused: null })).toBe(false);
+    expect(stallEnded({ activeTurn: active(8, 'waiting_credits'), lastTurn: closed(7) }, { before: 7, paused: '8@u1' })).toBe(false);
+    expect(stallEnded({ activeTurn: null, lastTurn: closed(7) }, { before: 7, paused: null })).toBe(false);
+    expect(stallEnded(null, { before: 7, paused: null })).toBe(false);
   });
 });
