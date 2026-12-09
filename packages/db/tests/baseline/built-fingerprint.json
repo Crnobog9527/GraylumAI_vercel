@@ -3396,7 +3396,7 @@
   "fn:billing_reconcile_day(timestamp with time zone,timestamp with time zone)": "4aade295e1b7",
   "fn:catalog_versions_bump()": "5ab5b8adc4e0",
   "fn:catalog_versions_snapshot()": "9e84498a8d99",
-  "fn:chat_photos_orphaned(integer)": "8b1a363ba296",
+  "fn:chat_photos_orphaned(integer)": "6d7f3b48b6eb",
   "fn:coach_pack_turn_read(uuid,uuid,uuid)": "6327b92041c3",
   "fn:content_erasure_artifact_readable(uuid,uuid)": "9ed847cdb086",
   "fn:content_erasure_capture_copy(jsonb,jsonb)": "b8320654d942",
