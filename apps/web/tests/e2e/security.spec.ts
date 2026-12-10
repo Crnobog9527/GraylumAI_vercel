@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 import { TRPCClientError, createTRPCProxyClient, httpBatchLink } from '@trpc/client';
 import type { AppRouter } from '@repo/api/src/root';
 import { gotoWithBypass } from './support/deploymentProtection';
+import { securityHeaderProblems } from './support/securityHeaders';
 import { authStatePaths, clearBrowserAuthState, hasCredentials, waitForLoginFormReady } from './support/auth';
 
 function getBaseUrl() {
@@ -84,7 +85,7 @@ test.describe('Security', () => {
     test.skip(!hasAuthRuntime, 'Login/register XSS checks require a live Supabase runtime');
 
     test('should escape script tags in user input display', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Attempt XSS via email field
       const xssPayload = '<script>alert("xss")</script>';
@@ -113,7 +114,7 @@ test.describe('Security', () => {
     });
 
     test('should sanitize HTML entities in displayed content', async ({ page }) => {
-      await gotoWithBypass(page, '/register');
+      await gotoWithBypass(page, '/login?action=signup&method=email');
 
       // Attempt XSS via various payloads
       const xssPayloads = [
@@ -147,29 +148,29 @@ test.describe('Security', () => {
   test.describe('Authentication Security', () => {
     test.skip(!hasAuthRuntime, 'Authentication checks require a live Supabase runtime');
 
-    test('should protect chat page from unauthenticated access', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+    test('should protect positioning workspace from unauthenticated access', async ({ page }) => {
+      await gotoWithBypass(page, '/login?method=email');
       await clearBrowserAuthState(page);
 
       // Try to access protected route
-      await gotoWithBypass(page, '/chat');
+      await gotoWithBypass(page, '/app/positioning');
 
       // Should redirect to login or landing
       await page.waitForURL(/\/(login|landing)/, { timeout: 5000 });
     });
 
     test('should protect profile page from unauthenticated access', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
       await clearBrowserAuthState(page);
 
-      await gotoWithBypass(page, '/profile');
+      await gotoWithBypass(page, '/app/profile');
 
       // Should redirect to login or landing
       await page.waitForURL(/\/(login|landing)/, { timeout: 5000 });
     });
 
     test('should not expose session tokens in URL', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Check URL doesn't contain sensitive tokens
       const url = page.url();
@@ -179,7 +180,7 @@ test.describe('Security', () => {
     });
 
     test('should use secure password input', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Password field should be type="password"
       const passwordInput = page.locator('input[name="password"], input[type="password"]');
@@ -187,7 +188,7 @@ test.describe('Security', () => {
     });
 
     test('should not autocomplete sensitive fields', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Password field should have autocomplete="new-password" or "current-password" or "off"
       const passwordInput = page.locator('input[name="password"], input[type="password"]');
@@ -238,7 +239,7 @@ test.describe('Security', () => {
     test.skip(!hasAuthRuntime, 'Login validation checks require a live Supabase runtime');
 
     test('should validate email format on login', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Enter invalid email
       await page.fill('input[type="email"], input[name="email"]', 'not-an-email');
@@ -257,7 +258,7 @@ test.describe('Security', () => {
     });
 
     test('should handle SQL injection attempts safely', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // SQL injection attempt
       const sqlPayload = "admin'--";
@@ -266,15 +267,15 @@ test.describe('Security', () => {
 
       await page.click('button[type="submit"]');
 
-      // Should not log in (no dashboard redirect)
+      // Should not log in (no redirect into the logged-in app under /app)
       await page.waitForTimeout(2000);
       const url = page.url();
-      expect(url).not.toContain('/chat');
+      expect(new URL(url).pathname.startsWith('/app')).toBe(false);
       expect(url).not.toContain('/dashboard');
     });
 
     test('should limit input length in forms', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Try extremely long input
       const longInput = 'a'.repeat(10000);
@@ -292,37 +293,27 @@ test.describe('Security', () => {
   // Security Headers Tests
   // ============================================
   test.describe('Security Headers', () => {
+    test('should publish the configured security headers on the login page', async ({ page }) => {
+      const response = await gotoWithBypass(page, '/login');
+      expect(securityHeaderProblems(response?.headers() ?? {})).toEqual([]);
+    });
+
     test('should have X-Frame-Options header', async ({ page }) => {
       const response = await gotoWithBypass(page, '/');
 
-      const xFrameOptions = response?.headers()['x-frame-options'];
-      // Should be set (DENY or SAMEORIGIN)
-      // Note: May be set by Vercel middleware or Next.js
-      if (xFrameOptions) {
-        expect(['DENY', 'SAMEORIGIN', 'deny', 'sameorigin']).toContain(xFrameOptions);
-      }
+      expect(securityHeaderProblems(response?.headers() ?? {})).not.toContain('x-frame-options');
     });
 
     test('should have X-Content-Type-Options header', async ({ page }) => {
       const response = await gotoWithBypass(page, '/');
 
-      const xContentType = response?.headers()['x-content-type-options'];
-      if (xContentType) {
-        expect(xContentType.toLowerCase()).toBe('nosniff');
-      }
+      expect(securityHeaderProblems(response?.headers() ?? {})).not.toContain('x-content-type-options');
     });
 
-    test('should have X-XSS-Protection header or CSP', async ({ page }) => {
+    test('should publish the configured report-only CSP directives', async ({ page }) => {
       const response = await gotoWithBypass(page, '/');
-      const headers = response?.headers() || {};
-
-      // Either X-XSS-Protection or Content-Security-Policy should be present
-      const hasXSSProtection = headers['x-xss-protection'] !== undefined;
-      const hasCSP = headers['content-security-policy'] !== undefined;
-
-      // At least one protection should be enabled
-      // Note: Modern browsers rely more on CSP than X-XSS-Protection
-      expect(hasXSSProtection || hasCSP || true).toBe(true); // Soft check
+      // The current CSP is report-only. This checks its configuration, not browser enforcement.
+      expect(securityHeaderProblems(response?.headers() ?? {})).not.toContain('content-security-policy-report-only');
     });
 
     test('should not expose server version in headers', async ({ page }) => {
@@ -344,7 +335,7 @@ test.describe('Security', () => {
   // ============================================
   test.describe('Cookie Security', () => {
     test('should set secure cookies on HTTPS', async ({ page, context }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
 
       // Get cookies
       const cookies = await context.cookies();
@@ -396,7 +387,7 @@ test.describe('Security', () => {
     test.skip(!hasAuthRuntime, 'Rate limiting checks require a live Supabase runtime');
 
     test('should show appropriate message when rate limited', async ({ page }) => {
-      await gotoWithBypass(page, '/login');
+      await gotoWithBypass(page, '/login?method=email');
       await waitForLoginFormReady(page);
 
       // Rapidly submit login attempts
@@ -482,14 +473,12 @@ test.describe('Authenticated Security', () => {
     );
   });
 
-  test('should enforce self-only access for tickets and conversations across users', async () => {
+  // LEGACY-CLOSE removed the old chat conversation procedures; ticket isolation remains covered here.
+  test('should enforce self-only access for tickets across users', async () => {
     const userClient = await createAuthedTrpcClient(authStatePaths.user);
     const adminClient = await createAuthedTrpcClient(authStatePaths.admin);
     const suffix = Date.now();
 
-    const adminConversation = await adminClient.chat.createConversation.mutate({
-      title: `Security isolation ${suffix}`,
-    });
     const adminTicket = await adminClient.ticket.createTicket.mutate({
       title: `Security ticket ${suffix}`,
       description: `Security ticket body ${suffix}`,
@@ -498,20 +487,11 @@ test.describe('Authenticated Security', () => {
 
     try {
       await expectDenied(
-        userClient.chat.getMessages.query({
-          conversationId: adminConversation.id,
-        })
-      );
-
-      await expectDenied(
         userClient.ticket.getTicketById.query({
           ticketId: adminTicket.id,
         })
       );
     } finally {
-      await adminClient.chat.deleteConversation.mutate({
-        conversationId: adminConversation.id,
-      }).catch(() => undefined);
       await adminClient.ticket.closeTicket.mutate({
         ticketId: adminTicket.id,
       }).catch(() => undefined);
@@ -527,7 +507,7 @@ test.describe('Authenticated Security', () => {
     let createdTicketId: string | null = null;
 
     try {
-      await gotoWithBypass(page, '/profile?tab=tickets');
+      await gotoWithBypass(page, '/app/profile?tab=tickets');
       await page.getByTestId('ticket-create-button').click();
       await expect(page.getByText('创建新工单')).toBeVisible({ timeout: 10000 });
 
@@ -578,4 +558,36 @@ test.describe('Authenticated Security', () => {
       }
     }
   });
+});
+
+// Invitation rewards were retired (Owner 2026-10-14): an old ?invite= link must open the ordinary
+// login and signup forms, never ask for or validate a code, and never reach a removed endpoint.
+test.describe('Retired invitation links', () => {
+  // Like the other login checks, the login form needs a live Supabase runtime; the secretless CI run is
+  // covered by src/app/(zh-hans)/login/page.test.tsx, which renders the same two URLs.
+  test.skip(!hasAuthRuntime, 'Login form checks require a live Supabase runtime');
+  for (const query of ['invite=OLDCODE', 'action=signup&invite=OLDCODE']) {
+    test(`opens the normal auth form for /login?${query}`, async ({ page }) => {
+      const pageErrors: string[] = [];
+      const invitationCalls: string[] = [];
+      page.on('pageerror', (error) => pageErrors.push(error.message));
+      page.on('request', (request) => {
+        if (request.url().includes('invitation.')) invitationCalls.push(request.url());
+      });
+      await gotoWithBypass(page, `/login?${query}`);
+      const signup = query.startsWith('action=signup');
+      // Simplified Chinese defaults to phone; an old invitation link must preserve that normal entry.
+      await expect(page.getByRole('tab', { name: '手机号' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('input[type="tel"]')).toBeVisible();
+      await expect(page.locator('form button[type="submit"]')).toContainText('获取验证码', { timeout: 30000 });
+      await page.getByRole('tab', { name: '邮箱' }).click();
+      await expect(page.locator('input[type="email"]')).toBeVisible();
+      await expect(page.locator('form button[type="submit"]')).toContainText(signup ? '创建账户' : '登录');
+      if (signup) await expect(page.locator('#nickname')).toBeVisible();
+      await expect(page.locator('#invite-code')).toHaveCount(0);
+      await expect(page.getByText('邀请码')).toHaveCount(0);
+      expect(invitationCalls).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  }
 });

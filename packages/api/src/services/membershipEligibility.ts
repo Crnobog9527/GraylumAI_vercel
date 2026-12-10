@@ -4,8 +4,9 @@
  * This code is proprietary and confidential.
  */
 
-import { isStripeManagedSubscriptionActive } from './subscriptionOverrides';
+import { STRIPE_MANAGED_ACTIVE_SUBSCRIPTION_STATUSES } from './subscriptionOverrides';
 import { isRefundPaymentOrderStatus } from './paymentOrderStatus';
+import { internalMembershipState } from './internalMembershipProjection';
 
 export type MembershipLevel = 'free' | 'pro' | 'gold';
 export type EligibilityLevel = MembershipLevel | 'unknown';
@@ -39,6 +40,7 @@ export type MembershipEligibilityReasonCode =
   | 'ACTIVE_SUBSCRIPTION_EXISTS'
   | 'CURRENT_PLAN'
   | 'UPGRADE_REQUIRES_CHANGE_SUBSCRIPTION'
+  | 'RENEWAL_RESTORE_REQUIRED'
   | 'DOWNGRADE_NOT_ALLOWED'
   | 'PAYMENT_ATTENTION_REQUIRED'
   | 'UPGRADE_DOWNGRADE_UNSUPPORTED'
@@ -52,7 +54,7 @@ export type MembershipEligibilityResult = {
   allowed: boolean;
   state: EntitlementState;
   level: EligibilityLevel;
-  source: 'profile' | 'stripe_subscription' | 'payment_order' | 'admin_override' | 'none' | 'conflict';
+  source: 'profile' | 'stripe_subscription' | 'internal_membership' | 'payment_order' | 'admin_override' | 'none' | 'conflict';
   action: MembershipEligibilityNextAction;
   reasonCode: MembershipEligibilityReasonCode;
   safeMessage: string;
@@ -60,7 +62,7 @@ export type MembershipEligibilityResult = {
 };
 
 type SupabaseLikeClient = {
-  from(table: string): any;
+  rpc(name: string, args: Record<string, unknown>): any;
 };
 
 type ProfileSnapshot = {
@@ -73,13 +75,15 @@ type MembershipPlanSnapshot = {
 };
 
 type SubscriptionRow = {
+  payment_method?: string | null; membership_level?: string | null; purchase_mode?: string | null;
   id?: string | null;
   membership_plan_id?: string | null;
-  stripe_subscription_id?: string | null;
+  payment_channel?: string | null;
+  mapping_state?: string | null;
   status?: string | null;
   cancel_at_period_end?: string | boolean | null;
   billing_cycle?: string | null;
-  current_period_end?: string | null;
+  current_period_end?: string | null; renewal_grace_until?: string | null;
   metadata?: unknown;
 };
 
@@ -110,7 +114,6 @@ type EntitlementSnapshot = {
 
 const PAYMENT_ATTENTION_STATUSES = new Set(['past_due', 'incomplete', 'unpaid']);
 const CANCELED_STATUSES = new Set(['canceled', 'cancelled']);
-const SUBSCRIPTION_CANDIDATE_LIMIT = 10;
 const MEMBERSHIP_LEVEL_RANK: Record<MembershipLevel, number> = {
   free: 0,
   pro: 1,
@@ -156,13 +159,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function maskIdentifier(value: string | null | undefined) {
-  if (!value) {
-    return null;
-  }
-
-  if (value.length <= 12) {
-    return `${value.slice(0, 4)}...`;
-  }
+  if (!value) return null;
+  if (value.length <= 12) return `${value.slice(0, 4)}...`;
 
   return `${value.slice(0, 8)}...${value.slice(-6)}`;
 }
@@ -177,14 +175,8 @@ function hasAdminOverride(subscription: SubscriptionRow | null) {
 }
 
 function isManagedCurrentSubscription(subscription: SubscriptionRow | null) {
-  if (!subscription?.stripe_subscription_id) {
-    return false;
-  }
-
-  return isStripeManagedSubscriptionActive({
-    stripeSubscriptionId: subscription.stripe_subscription_id,
-    status: subscription.status,
-  });
+  return subscription?.payment_channel === 'stripe' && subscription.mapping_state === 'mapped'
+    && STRIPE_MANAGED_ACTIVE_SUBSCRIPTION_STATUSES.some(status => status === normalizeStatus(subscription.status));
 }
 
 function normalizeSubscriptionRows(value: unknown): SubscriptionRow[] {
@@ -200,7 +192,11 @@ function normalizeSubscriptionRows(value: unknown): SubscriptionRow[] {
 }
 
 function selectEntitlementSubscription(candidates: SubscriptionRow[]) {
-  return candidates.find(isManagedCurrentSubscription) ?? candidates[0] ?? null;
+  const uncertain = candidates.find(row => !['none', 'mapped'].includes(row.mapping_state ?? ''));
+  if (uncertain) return uncertain;
+  const managed = candidates.filter(isManagedCurrentSubscription);
+  if (managed.length > 1) return { ...managed[0], mapping_state: 'unknown' };
+  return managed[0] ?? candidates[0] ?? null;
 }
 
 function hasFullRefundSignal(order: PaymentOrderRow | null) {
@@ -230,7 +226,7 @@ function hasFullRefundSignal(order: PaymentOrderRow | null) {
 
 function buildDiagnostics(subscription: SubscriptionRow | null, order: PaymentOrderRow | null) {
   return {
-    subscriptionId: maskIdentifier(subscription?.stripe_subscription_id ?? null),
+    subscriptionId: maskIdentifier(subscription?.id ?? null),
     subscriptionStatus: subscription?.status ?? null,
     cancelAtPeriodEnd: subscription?.cancel_at_period_end ?? null,
     billingCycle: subscription?.billing_cycle ?? null,
@@ -298,12 +294,12 @@ function getManagedSubscriptionMessage(action: MembershipEligibilityAction) {
 }
 
 function getUpgradeRequiredMessage() {
-  return '当前会员订阅仍有效，升级套餐需要通过 changeSubscriptionPlan 处理；该能力将在 PR5 实现，本次不会创建新的 Checkout。';
+  return '当前会员订阅仍有效，请通过升级套餐调整现有订阅，不会创建新的 Checkout。';
 }
 
 function getDowngradeBlockedMessage(state: EntitlementState) {
   if (state === 'cancel_at_period_end') {
-    return '当前权益在本周期结束前仍有效，可恢复续订或升级，暂不支持降级。';
+    return '当前权益在本周期结束前仍有效，暂不支持降级。';
   }
 
   return '当前会员有效，暂不支持降级。';
@@ -361,12 +357,14 @@ function classifyPlanTransition(input: {
   return 'current';
 }
 
-function getState(input: {
+export function getState(input: {
   profileLevel: MembershipLevel;
   latestSubscription: SubscriptionRow | null;
   latestMembershipOrder: PaymentOrderRow | null;
 }): EntitlementSnapshot {
   const { profileLevel, latestSubscription, latestMembershipOrder } = input;
+  const internal = internalMembershipState(latestSubscription);
+  if (internal) return internal;
   const diagnostics = buildDiagnostics(latestSubscription, latestMembershipOrder);
 
   if (hasFullRefundSignal(latestMembershipOrder)) {
@@ -380,11 +378,15 @@ function getState(input: {
   }
 
   const subscriptionStatus = normalizeStatus(latestSubscription?.status);
-  const hasStripeSubscription = Boolean(latestSubscription?.stripe_subscription_id);
-  const isManagedActive = isStripeManagedSubscriptionActive({
-    stripeSubscriptionId: latestSubscription?.stripe_subscription_id,
-    status: latestSubscription?.status,
-  });
+  if (latestSubscription && (latestSubscription.mapping_state === 'unknown'
+    || !['none', 'mapped'].includes(latestSubscription.mapping_state ?? '')
+    || latestSubscription.mapping_state === 'mapped' && latestSubscription.payment_channel !== 'stripe'
+    || latestSubscription.mapping_state === 'none' && latestSubscription.payment_channel != null)) {
+    return { state: 'inconsistent', level: profileLevel,
+      billingCycle: normalizeBillingCycle(latestSubscription.billing_cycle), source: 'conflict', diagnostics };
+  }
+  const hasStripeSubscription = latestSubscription?.payment_channel === 'stripe' && latestSubscription.mapping_state === 'mapped';
+  const isManagedActive = isManagedCurrentSubscription(latestSubscription);
 
   if (hasStripeSubscription && isManagedActive) {
     if (profileLevel === 'free') {
@@ -475,57 +477,19 @@ function getState(input: {
   };
 }
 
-async function loadLatestMembershipFacts(supabase: SupabaseLikeClient, userId: string) {
-  const subscriptionQuery = supabase
-    .from('user_subscriptions')
-    .select('id, membership_plan_id, stripe_subscription_id, status, cancel_at_period_end, billing_cycle, current_period_end, metadata')
-    .eq('user_id', userId)
-    .order('updated_at', { ascending: false });
-
-  const [subscriptionResult, orderResult] = await Promise.all([
-    executeSubscriptionCandidatesQuery(subscriptionQuery),
-    supabase
-      .from('payment_orders')
-      .select('id, status, payment_status, metadata')
-      .eq('user_id', userId)
-      .eq('item_type', 'membership_plan')
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-  ]);
-  const subscriptionCandidates = normalizeSubscriptionRows(subscriptionResult.data);
-
+export async function loadLatestMembershipFacts(supabase: SupabaseLikeClient, userId: string) {
+  const result = await supabase.rpc('pay_common_membership_facts', { p_user_id: userId });
+  const facts = asRecord(result.data);
+  const valid = Array.isArray(facts.subscriptions) && Object.hasOwn(facts, 'latest_order');
   return {
-    latestSubscription: selectEntitlementSubscription(subscriptionCandidates),
-    latestMembershipOrder: orderResult.data as PaymentOrderRow | null,
-    error: subscriptionResult.error ?? orderResult.error ?? null,
+    latestSubscription: valid ? (facts.internal_membership as SubscriptionRow | null)
+      ?? selectEntitlementSubscription(normalizeSubscriptionRows(facts.subscriptions)) : null,
+    latestMembershipOrder: valid ? facts.latest_order as PaymentOrderRow | null : null,
+    error: result.error ?? (valid ? null : new Error('PAY_COMMON_MEMBERSHIP_FACTS_UNKNOWN')),
   };
 }
 
-async function executeSubscriptionCandidatesQuery(query: any): Promise<{
-  data: unknown;
-  error: unknown;
-}> {
-  const limitedQuery = typeof query?.limit === 'function'
-    ? query.limit(SUBSCRIPTION_CANDIDATE_LIMIT)
-    : query;
-
-  if (typeof limitedQuery?.then === 'function') {
-    return limitedQuery;
-  }
-
-  if (typeof limitedQuery?.maybeSingle === 'function') {
-    const result = await limitedQuery.maybeSingle();
-    return {
-      data: normalizeSubscriptionRows(result.data),
-      error: result.error,
-    };
-  }
-
-  return limitedQuery;
-}
-
-function evaluateAction(input: {
+export function evaluateAction(input: {
   action: MembershipEligibilityAction;
   state: EntitlementState;
   level: MembershipLevel;
@@ -610,6 +574,10 @@ function evaluateAction(input: {
   });
 
   if (state === 'active' || state === 'cancel_at_period_end') {
+    if (transition === 'upgrade' && state === 'cancel_at_period_end') {
+      return deniedResult({ state, level, source, reasonCode: 'RENEWAL_RESTORE_REQUIRED',
+        safeMessage: '已安排到期取消，请先通过订阅管理恢复续费后再升级套餐。', diagnostics });
+    }
     if (transition === 'upgrade') {
       return deniedResult({
         state,

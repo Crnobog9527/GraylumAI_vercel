@@ -1,6 +1,7 @@
 'use client';
 
 import { memo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -9,11 +10,13 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase';
-import { getSafeErrorMessage } from '@/lib/safe-error-message';
-import { buildAuthHref, resolveAuthAppUrl } from '@/lib/site-config';
+import { buildAuthHref } from '@/lib/site-config';
+import { buildVerifyEmailPath } from '@/lib/authFlow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FORGOT_PASSWORD_PATH } from '@/lib/passwordRecovery';
+import { createPasswordChanger, passwordChangeEntry, SET_PASSWORD_BY_EMAIL_HINT } from '@/lib/passwordChange';
 import {
   Dialog,
   DialogContent,
@@ -27,16 +30,22 @@ interface MockUser {
   email?: string;
   email_verified?: boolean;
   created_date?: string;
-  auth_provider?: 'email' | 'google' | 'unknown';
+  auth_provider?: 'email' | 'google' | 'phone' | 'unknown';
+  phone_masked?: string;
 }
 
 export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }: { user: MockUser }) {
   const router = useRouter();
-  const [resendLoading, setResendLoading] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [statusTone, setStatusTone] = useState<'info' | 'success' | 'error'>('info');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  // One changer per page: after an unanswered update it stops further attempts (see passwordChange.ts).
+  const [passwordChanger] = useState(() => createPasswordChanger({
+    signInWithPassword: credentials => createClient().auth.signInWithPassword(credentials),
+    updatePassword: password => createClient().auth.updateUser({ password }),
+  }));
+  const [changeLocked, setChangeLocked] = useState(false);
   const [passwordForm, setPasswordForm] = useState({
     current_password: '',
     new_password: '',
@@ -44,105 +53,48 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
   });
 
   const authProvider = user?.auth_provider || 'email';
-  const isEmailPasswordAccount = authProvider === 'email';
+  // Not hidden by provider: a Google account may have set a password, which GoTrue does not show.
+  const passwordEntry = passwordChangeEntry({ email: user?.email, auth_provider: authProvider });
   const registerDate = user?.created_date
     ? new Date(user.created_date).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
     : '-';
 
-  const handleResendVerificationEmail = async () => {
-    if (!user?.email) {
-      setStatusTone('error');
-      setStatusMessage('当前没有可用邮箱地址，无法发送验证邮件。');
-      return;
-    }
-
-    setResendLoading(true);
-    setStatusMessage(null);
-
-    try {
-      const supabase = createClient();
-      const emailRedirectTo = new URL('/auth/callback', resolveAuthAppUrl());
-      emailRedirectTo.searchParams.set('next', '/profile?tab=security');
-
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: user.email,
-        options: {
-          emailRedirectTo: emailRedirectTo.toString(),
-        },
-      });
-
-      if (error) {
-        setStatusTone('error');
-        setStatusMessage(getSafeErrorMessage(error, '验证邮件发送失败，请稍后重试。'));
-        return;
-      }
-
-      setStatusTone('success');
-      setStatusMessage('验证邮件已重新发送，请前往收件箱完成验证。');
-    } finally {
-      setResendLoading(false);
-    }
+  const clearPasswordForm = () => setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+  // Closing the dialog by any route (取消, Esc, the corner button) empties the three fields: typed passwords do not wait in a closed dialog.
+  const setPasswordDialogOpen = (open: boolean) => {
+    setShowPasswordDialog(open);
+    if (!open) clearPasswordForm();
   };
 
   const handleChangePassword = async () => {
-    if (!passwordForm.current_password || !passwordForm.new_password || !passwordForm.confirm_password) {
-      setStatusTone('error');
-      setStatusMessage('请完整填写当前密码和新密码。');
-      return;
-    }
-
-    if (passwordForm.new_password !== passwordForm.confirm_password) {
-      setStatusTone('error');
-      setStatusMessage('两次输入的新密码不一致。');
-      return;
-    }
-
-    if (passwordForm.new_password.length < 8) {
-      setStatusTone('error');
-      setStatusMessage('新密码至少需要 8 位字符。');
-      return;
-    }
-
-    if (!user?.email) {
-      setStatusTone('error');
-      setStatusMessage('当前会话缺少邮箱信息，无法修改密码。');
-      return;
-    }
-
     setPasswordLoading(true);
-
     try {
-      const supabase = createClient();
-      const { error: reauthError } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password: passwordForm.current_password,
+      const result = await passwordChanger.change(user?.email, {
+        current: passwordForm.current_password,
+        next: passwordForm.new_password,
+        confirm: passwordForm.confirm_password,
       });
 
-      if (reauthError) {
-        setStatusTone('error');
-        setStatusMessage('当前密码验证失败，请重新输入。');
+      if (!result.ok && result.locked) {
+        // Maybe saved: no retry from this form, the visitor checks by signing in again.
+        setChangeLocked(true);
+        setShowPasswordDialog(false);
+        clearPasswordForm();
+        setStatusTone('info');
+        setStatusMessage(result.message);
         return;
       }
 
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: passwordForm.new_password,
-      });
-
-      if (updateError) {
+      if (!result.ok) {
         setStatusTone('error');
-        setStatusMessage(updateError.message);
+        setStatusMessage(result.message);
         return;
       }
 
       setStatusTone('success');
       setStatusMessage('密码已更新。');
       setShowPasswordDialog(false);
-      setPasswordForm({
-        current_password: '',
-        new_password: '',
-        confirm_password: '',
-      });
+      clearPasswordForm();
     } finally {
       setPasswordLoading(false);
     }
@@ -151,11 +103,11 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
   return (
     <>
       <div
-        className="rounded-2xl p-6"
+        className="rounded-xl p-6"
         style={{
-          background: 'var(--bg-secondary)',
+          background: 'var(--gl-surface, #fff)',
           border: '1px solid var(--border-primary)',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.2)',
+          boxShadow: 'none',
         }}
       >
         <h3 className="mb-6 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -173,13 +125,13 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               </div>
               <span
                 className="rounded-full px-3 py-1 text-sm"
-                style={{ background: 'rgba(255, 215, 0, 0.1)', color: 'var(--color-primary)' }}
+                style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}
               >
-                {authProvider === 'google' ? 'Google 授权登录' : '邮箱密码'}
+                {authProvider === 'google' ? 'Google 授权登录' : authProvider === 'phone' ? '手机号验证码' : '邮箱密码'}
               </span>
             </div>
             <div className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
-              {user?.email}
+              {user?.email || user?.phone_masked}
             </div>
           </div>
 
@@ -190,7 +142,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                  邮箱验证
+                  {authProvider === 'phone' ? '手机号验证' : '邮箱验证'}
                 </div>
                 <div className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
                   {user?.email_verified
@@ -210,29 +162,18 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={handleResendVerificationEmail}
-                    disabled={resendLoading}
+                    onClick={() =>
+                      router.push(
+                        buildAuthHref(buildVerifyEmailPath('/app/profile?tab=security'))
+                      )
+                    }
                     style={{
                       background: 'transparent',
-                      borderColor: 'rgba(255, 215, 0, 0.3)',
+                      borderColor: 'var(--text-primary)',
                       color: 'var(--color-primary)',
                     }}
                   >
-                    {resendLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '重发验证邮件'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      router.push(
-                        buildAuthHref(
-                          `/verify-email?email=${encodeURIComponent(user?.email || '')}&redirect=${encodeURIComponent('/profile?tab=security')}`
-                        )
-                      )
-                    }
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    查看说明
+                    前往验证页重发
                   </Button>
                 </div>
               )}
@@ -249,20 +190,19 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
                   修改密码
                 </div>
                 <div className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-                  {isEmailPasswordAccount
-                    ? '邮箱密码账户可在重新验证当前密码后修改密码'
-                    : 'Google 登录账户不提供站内密码修改'}
+                  {passwordEntry.description}
                 </div>
               </div>
 
-              {isEmailPasswordAccount ? (
+              {passwordEntry.available ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setShowPasswordDialog(true)}
+                  disabled={changeLocked}
+                  onClick={() => { setStatusMessage(null); setShowPasswordDialog(true); }}
                   style={{
                     background: 'transparent',
-                    borderColor: 'rgba(255, 215, 0, 0.3)',
+                    borderColor: 'var(--text-primary)',
                     color: 'var(--color-primary)',
                   }}
                 >
@@ -281,17 +221,17 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               style={{
                 background:
                   statusTone === 'error'
-                    ? 'rgba(239, 68, 68, 0.12)'
+                    ? 'var(--error-bg)'
                     : statusTone === 'success'
-                      ? 'rgba(34, 197, 94, 0.12)'
-                      : 'rgba(255, 215, 0, 0.12)',
+                      ? 'var(--success-bg)'
+                      : 'var(--bg-secondary)',
                 color:
                   statusTone === 'error'
-                    ? '#fca5a5'
+                    ? 'var(--error)'
                     : statusTone === 'success'
-                      ? '#86efac'
+                      ? 'var(--success)'
                       : 'var(--color-primary)',
-                border: '1px solid rgba(255,255,255,0.06)',
+                border: '1px solid var(--border-primary)',
               }}
             >
               {statusMessage}
@@ -314,7 +254,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
         </div>
       </div>
 
-      <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>
+      <Dialog open={showPasswordDialog} onOpenChange={setPasswordDialogOpen}>
         <DialogContent
           className="sm:max-w-md"
           style={{
@@ -387,11 +327,27 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
                 }}
               />
             </div>
+            {statusTone === 'error' && statusMessage && (
+              <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
+                {statusMessage}
+              </p>
+            )}
+            {/* For accounts without a current password (for example signed up with Google only). */}
+            <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+              {SET_PASSWORD_BY_EMAIL_HINT}
+              <Link
+                href={buildAuthHref(FORGOT_PASSWORD_PATH)}
+                className="ml-1 underline-offset-4 hover:underline"
+                style={{ color: 'var(--color-primary)' }}
+              >
+                通过邮件设置密码
+              </Link>
+            </p>
           </div>
           <DialogFooter>
             <Button
               variant="outline"
-              onClick={() => setShowPasswordDialog(false)}
+              onClick={() => setPasswordDialogOpen(false)}
               style={{
                 background: 'transparent',
                 borderColor: 'var(--border-primary)',
@@ -404,8 +360,8 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               onClick={handleChangePassword}
               disabled={passwordLoading}
               style={{
-                background: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%)',
-                color: 'var(--bg-primary)',
+                background: 'var(--gl-action, #262626)',
+                color: 'var(--gl-action-text, #fff)',
               }}
             >
               {passwordLoading ? (

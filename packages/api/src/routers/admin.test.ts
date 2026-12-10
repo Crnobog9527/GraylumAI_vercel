@@ -1,35 +1,44 @@
+import { pricedModel } from '../shared/__tests__/modelPriceFixture';
 import { TRPCError } from '@trpc/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const cleanupState = vi.hoisted(() => ({
-  run: vi.fn(),
-  getCleanupStats: vi.fn(),
-  startScheduledJobRun: vi.fn(),
-  finishScheduledJobRun: vi.fn(),
-  getLatestScheduledJobRun: vi.fn(),
-}));
-
-vi.mock('../services/conversationCleanup', () => {
-  class ConversationCleanupService {
-    run = cleanupState.run;
-    getCleanupStats = cleanupState.getCleanupStats;
-  }
-
-  return {
-    ConversationCleanupService,
-  };
-});
-
-vi.mock('../services/scheduledJobRuns', () => ({
-  SCHEDULED_JOB_KEYS: {
-    conversationCleanup: 'conversation_cleanup',
-  },
-  startScheduledJobRun: cleanupState.startScheduledJobRun,
-  finishScheduledJobRun: cleanupState.finishScheduledJobRun,
-  getLatestScheduledJobRun: cleanupState.getLatestScheduledJobRun,
-}));
+vi.mock('../services/stripe', () => ({ getStripeClient: () => ({
+  accounts: { retrieveCurrent: async () => ({ id: 'acct_fixture' }) },
+  balance: { retrieve: async () => ({ livemode: false }) },
+}) }));
 
 import { adminRouter } from './admin';
+
+/** The per-turn core read through database functions (services/adminActivity.ts): what an idle site answers. */
+const EMPTY_ADMIN_ACTIVITY = {
+  conversations: { total: 0, byModel: [], days: [] }, messages: { user: 0, assistant: 0, days: [] },
+  calls: { finished: 0, failed: 0, avgMs: null, p95Ms: null },
+};
+const EMPTY_ADMIN_DASHBOARD = {
+  users: { total: 0, today: 0, week: 0, month: 0, credits: 0 }, tickets: { total: 0, open: 0, inProgress: 0, closed: 0 },
+  ledger: { byType: {}, spent: 0, days: [] },
+};
+/** An awaitable `.rpc()` answer that also takes the paging calls of a set-returning function. */
+function rpcAnswer(data: unknown, error: unknown = null) {
+  const builder = {
+    order: () => builder,
+    range: () => builder,
+    then: (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
+      Promise.resolve({ data, error }).then(onFulfilled, onRejected),
+  };
+  return builder;
+}
+/** `.rpc()` of an admin client whose core functions answer `answers[name]`, or an idle site when the name is not given. */
+function adminStatsRpc(answers: Record<string, unknown> = {}, calls: Array<{ name: string; args: Record<string, unknown> }> = []) {
+  const idle: Record<string, unknown> = {
+    turn_admin_activity: EMPTY_ADMIN_ACTIVITY, admin_dashboard_stats: EMPTY_ADMIN_DASHBOARD, turn_admin_usage_days: [],
+  };
+  return (name: string, args: Record<string, unknown>) => {
+    calls.push({ name, args });
+    if (!Object.hasOwn(idle, name)) throw new Error(`Unexpected admin function ${name}`);
+    return rpcAnswer(Object.hasOwn(answers, name) ? answers[name] : idle[name]);
+  };
+}
 
 function createAwaitableQueryBuilder(result: Promise<unknown>) {
   return {
@@ -92,6 +101,15 @@ function createAdminCaller(
   adminSupabase: Record<string, unknown>,
   options: { role?: 'user' | 'admin' } = {},
 ) {
+  if (!adminSupabase.rpc) adminSupabase.rpc = async (name: string) => {
+    if (name !== 'pay_common_membership_facts') throw new Error(`Unexpected RPC ${name}`);
+    const client = adminSupabase as { from: (table: string) => { select: () => {
+      maybeSingle: () => Promise<{ data: Record<string, unknown> | null; error: unknown }> } } };
+    const [sub, order] = await Promise.all(['user_subscriptions', 'payment_orders'].map(table =>
+      client.from(table).select().maybeSingle()));
+    return { data: { subscriptions: sub.data ? [{ ...sub.data, payment_channel: 'stripe', mapping_state: 'mapped' }] : [],
+      latest_order: order.data }, error: sub.error ?? order.error };
+  };
   const role = options.role ?? 'admin';
   const userScopedSupabase = {
     from(table: string) {
@@ -135,8 +153,6 @@ function createAdminCaller(
 describe('adminRouter error sanitization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    cleanupState.startScheduledJobRun.mockResolvedValue('run-1');
-    cleanupState.finishScheduledJobRun.mockResolvedValue(undefined);
   });
 
   it('sanitizes getUsers query failures', async () => {
@@ -162,20 +178,6 @@ describe('adminRouter error sanitization', () => {
       code: 'INTERNAL_SERVER_ERROR',
       message: '读取用户列表失败，请稍后重试',
     });
-  });
-
-  it('sanitizes cleanupExpiredConversations failures while preserving job logging', async () => {
-    cleanupState.run.mockRejectedValueOnce(new Error('delete from conversations failed'));
-
-    const caller = createAdminCaller({});
-
-    await expect(caller.cleanupExpiredConversations()).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '对话清理失败，请稍后重试',
-    });
-
-    expect(cleanupState.startScheduledJobRun).toHaveBeenCalledOnce();
-    expect(cleanupState.finishScheduledJobRun).toHaveBeenCalledOnce();
   });
 });
 
@@ -457,7 +459,23 @@ describe('adminRouter membership eligibility guard', () => {
   });
 });
 
-describe('adminRouter performance stats aggregation', () => {
+/** Table reads of an admin client by name; anything else (the retired chat tables included) fails the test. */
+function adminStatsTables(tables: Record<string, unknown[]>, reads: Array<{ table: string; filters: unknown[][] }> = []) {
+  return (table: string) => {
+    if (!Object.hasOwn(tables, table)) throw new Error(`Unexpected admin table ${table}`);
+    const read = { table, filters: [] as unknown[][] };
+    reads.push(read);
+    const builder: Record<string, unknown> = {};
+    for (const method of ['select', 'eq', 'gte', 'order', 'range', 'limit']) {
+      builder[method] = (...args: unknown[]) => { read.filters.push([method, ...args]); return builder; };
+    }
+    builder.then = (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
+      Promise.resolve({ data: tables[table], error: null }).then(onFulfilled, onRejected);
+    return builder;
+  };
+}
+
+describe('adminRouter performance stats on the per-turn core', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-29T12:00:00.000Z'));
@@ -467,209 +485,97 @@ describe('adminRouter performance stats aggregation', () => {
     vi.useRealTimers();
   });
 
-  it('aggregates recent windows locally without re-querying every time bucket', async () => {
-    const adminQueries: string[] = [];
-    const selectOptions: Array<{ table: string; count?: string; head?: boolean }> = [];
+  const activity = {
+    conversations: {
+      total: 100,
+      byModel: [{ model: 'model-a', count: 70 }, { model: 'model-b', count: 30 }],
+      days: [
+        { date: '2026-03-10', model: 'unknown', count: 1 }, { date: '2026-03-20', model: 'model-b', count: 1 },
+        { date: '2026-03-27', model: 'model-a', count: 1 }, { date: '2026-03-29', model: 'model-a', count: 1 },
+      ],
+    },
+    messages: {
+      user: 120, assistant: 180,
+      days: [
+        { date: '2026-03-05', user: 1, assistant: 0 }, { date: '2026-03-18', user: 1, assistant: 0 },
+        { date: '2026-03-26', user: 0, assistant: 1 }, { date: '2026-03-29', user: 1, assistant: 1 },
+      ],
+    },
+    calls: { finished: 3, failed: 1, avgMs: 200, p95Ms: 300 },
+  };
+  const usageDays = [{
+    model_used: 'model-b', day: '2026-03-28', requests: 4, total_credits: 8, total_cost_usd: '0.03',
+    input_tokens: 20, output_tokens: 10, cached_tokens: 5, cache_creation_tokens: 0,
+  }];
+  const tables = {
+    tickets: [{ status: 'open' }, { status: 'open' }, { status: 'in_progress' }, { status: 'closed' }],
+    ai_models: [
+      { id: 'row-a', name: 'Model A', model_id: 'model-a', provider: 'openai', config: null, is_active: 'true' },
+      { id: 'row-b', name: 'Model B', model_id: 'model-b', provider: 'openai', config: null, is_active: 'true' },
+    ],
+    // A row the retired path left behind: this report must not read it.
+    token_stats: [{
+      model_used: 'model-a', total_credits: 3, total_cost_usd: '0.010000', input_tokens: 100, output_tokens: 50,
+      cached_tokens: 10, cache_creation_tokens: 0, created_at: '2026-03-28T08:00:00.000Z',
+    }],
+  };
 
-    const recentConversations = [
-      { model_id: 'model-a', created_at: '2026-03-29T08:00:00.000Z' },
-      { model_id: 'model-a', created_at: '2026-03-27T12:00:00.000Z' },
-      { model_id: 'model-b', created_at: '2026-03-20T12:00:00.000Z' },
-      { model_id: null, created_at: '2026-03-10T12:00:00.000Z' },
-    ];
+  it('counts conversations, messages and calls from the core functions and never reads the retired chat tables', async () => {
+    const reads: Array<{ table: string; filters: unknown[][] }> = [];
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const caller = createAdminCaller({
+      rpc: adminStatsRpc({ turn_admin_activity: activity, turn_admin_usage_days: usageDays }, calls),
+      from: adminStatsTables(tables, reads),
+    });
 
-    const recentMessages = [
-      { role: 'user', created_at: '2026-03-29T08:00:00.000Z' },
-      { role: 'assistant', created_at: '2026-03-29T08:05:00.000Z' },
-      { role: 'assistant', created_at: '2026-03-27T12:00:00.000Z' },
-      { role: 'user', created_at: '2026-03-20T12:00:00.000Z' },
-      { role: 'assistant', created_at: '2026-03-09T12:00:00.000Z' },
-    ];
-
-    const adminSupabase = {
-      from(table: string) {
-        adminQueries.push(table);
-
-        const state: {
-          table: string;
-          eqField?: string;
-          eqValue?: unknown;
-          gteValue?: string;
-          head?: boolean;
-        } = { table };
-
-        const execute = async () => {
-          switch (state.table) {
-            case 'conversations':
-              if (state.head) {
-                return { data: null, error: null, count: 100 };
-              }
-              return { data: recentConversations, error: null, count: recentConversations.length };
-            case 'messages':
-              if (state.head && state.eqField === 'role' && state.eqValue === 'user') {
-                return { data: null, error: null, count: 120 };
-              }
-              if (state.head && state.eqField === 'role' && state.eqValue === 'assistant') {
-                return { data: null, error: null, count: 180 };
-              }
-              if (state.head) {
-                return { data: null, error: null, count: 300 };
-              }
-              return { data: recentMessages, error: null, count: recentMessages.length };
-            case 'tickets':
-              return {
-                data: [{ status: 'open' }, { status: 'in_progress' }, { status: 'closed' }, { status: 'open' }],
-                error: null,
-              };
-            case 'ai_models':
-              return {
-                data: [
-                  {
-                    id: 'row-a',
-                    name: 'Model A',
-                    model_id: 'model-a',
-                    provider: 'openai',
-                    input_token_cost: 1000,
-                    output_token_cost: 2000,
-                    web_search_cost: 0,
-                    is_active: true,
-                  },
-                  {
-                    id: 'row-b',
-                    name: 'Model B',
-                    model_id: 'model-b',
-                    provider: 'anthropic',
-                    input_token_cost: 500,
-                    output_token_cost: 1000,
-                    web_search_cost: 0,
-                    is_active: true,
-                  },
-                ],
-                error: null,
-              };
-            case 'token_stats':
-              return {
-                data: [
-                  {
-                    model_used: 'model-a',
-                    total_credits: 30,
-                    total_cost_usd: '0.030000',
-                    input_tokens: 1000,
-                    output_tokens: 500,
-                    cached_tokens: 100,
-                    cache_creation_tokens: 20,
-                    created_at: '2026-03-29T08:05:00.000Z',
-                  },
-                  {
-                    model_used: 'model-b',
-                    total_credits: 10,
-                    total_cost_usd: '0.010000',
-                    input_tokens: 200,
-                    output_tokens: 100,
-                    cached_tokens: 0,
-                    cache_creation_tokens: 0,
-                    created_at: '2026-03-20T12:00:00.000Z',
-                  },
-                ],
-                error: null,
-              };
-            case 'ai_usage_logs':
-              return {
-                data: [
-                  { status: 'success', latency_ms: 100, created_at: '2026-03-29T08:05:00.000Z' },
-                  { status: 'success', latency_ms: 300, created_at: '2026-03-27T12:00:00.000Z' },
-                  { status: 'failed', latency_ms: null, created_at: '2026-03-20T12:00:00.000Z' },
-                ],
-                error: null,
-              };
-            default:
-              throw new Error(`Unexpected admin table ${state.table}`);
-          }
-        };
-
-        const builder = {
-          select(_columns?: string, options?: { count?: string; head?: boolean }) {
-            selectOptions.push({ table: state.table, count: options?.count, head: options?.head });
-            state.head = options?.head ?? false;
-            return builder;
-          },
-          eq(field: string, value: unknown) {
-            state.eqField = field;
-            state.eqValue = value;
-            return builder;
-          },
-          gte(_field: string, value: string) {
-            state.gteValue = value;
-            return builder;
-          },
-          then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
-            return execute().then(onFulfilled, onRejected);
-          },
-          catch(onRejected: (reason: unknown) => unknown) {
-            return execute().catch(onRejected);
-          },
-          finally(onFinally: () => void) {
-            return execute().finally(onFinally);
-          },
-        };
-
-        return builder;
-      },
-    };
-
-    const caller = createAdminCaller(adminSupabase);
     const result = await caller.getPerformanceStats({ timeRange: '14d' });
 
-    expect(result.conversations).toMatchObject({
-      total: 100,
-      today: 1,
-      thisWeek: 2,
-      thisMonth: 4,
-      inRange: 3,
-    });
-    expect(result.messages).toMatchObject({
-      total: 300,
-      userMessages: 120,
-      assistantMessages: 180,
-      today: 2,
-      thisWeek: 3,
-      thisMonth: 5,
-      inRange: 4,
-    });
-    expect(result.tickets).toMatchObject({
-      total: 4,
-      open: 2,
-      inProgress: 1,
-      closed: 1,
-    });
-    expect(result.aiPerformance).toMatchObject({
-      totalRequests: 180,
-      rangeRequests: 2,
-      avgResponseTime: 200,
-      p95ResponseTime: 300,
-      errorRate: 33.33,
+    // Windows start at a UTC day: today 03-29, the week from 03-22, the month from 02-27, the 14-day range from 03-15.
+    expect(result.conversations).toEqual({ total: 100, today: 1, thisWeek: 2, thisMonth: 4, inRange: 3 });
+    expect(result.messages).toEqual({ total: 300, userMessages: 120, assistantMessages: 180, today: 2, thisWeek: 3, thisMonth: 5, inRange: 4 });
+    // One failed call in three is 33.33%: health follows the error rate, not the duration of a whole model call.
+    expect(result.aiPerformance).toEqual({
+      totalRequests: 180, rangeRequests: 2, avgResponseTime: 200, p95ResponseTime: 300, errorRate: 33.33, cacheHitRate: 20,
       healthStatus: 'critical',
     });
-    expect(result.modelUsage).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: 'row-a', conversationCount: 2, requestCount: 1 }),
-        expect.objectContaining({ id: 'row-b', conversationCount: 1, requestCount: 1 }),
-      ]),
-    );
+    // Cost, tokens and per-model usage belong to the AI cost page; this report no longer repeats them.
+    expect(Object.keys(result).sort()).toEqual(['aiPerformance', 'averages', 'conversations', 'dailyChart', 'messages', 'timeRange']);
     expect(result.dailyChart).toHaveLength(14);
-    expect(adminQueries).toHaveLength(10);
-    expect(selectOptions.filter((option) => option.head)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ table: 'conversations', count: 'planned', head: true }),
-        expect.objectContaining({ table: 'messages', count: 'planned', head: true }),
-        expect.objectContaining({ table: 'messages', count: 'planned', head: true }),
-        expect.objectContaining({ table: 'messages', count: 'planned', head: true }),
-      ]),
-    );
+    expect(result.dailyChart.at(-1)).toEqual({ date: '2026-03-29', conversations: 1, messages: 2, requests: 1 });
+
+    expect(reads).toEqual([]); // no table is read: tickets, the model list and the retired token_stats are not this page's
+    expect(calls).toEqual(expect.arrayContaining([
+      // Charts cover 30 days; finished calls cover the chosen range.
+      { name: 'turn_admin_activity', args: { p_from: '2026-02-27T12:00:00.000Z', p_to: '2026-03-29T12:01:00.000Z', p_calls_from: '2026-03-15T12:00:00.000Z' } },
+      { name: 'turn_admin_usage_days', args: { p_from: '2026-03-15T12:00:00.000Z', p_to: '2026-03-29T12:01:00.000Z', p_daily_from: '2026-03-15T12:00:00.000Z' } },
+    ]));
+    expect(calls).toHaveLength(2);
+  });
+
+  it('is healthy when no call failed, whatever a whole model call takes, and unknown when nothing ran', async () => {
+    const slow = { ...activity, calls: { finished: 200, failed: 0, avgMs: 41_000, p95Ms: 95_000 } };
+    const busy = createAdminCaller({ rpc: adminStatsRpc({ turn_admin_activity: slow }), from: adminStatsTables(tables) });
+    expect((await busy.getPerformanceStats({ timeRange: '7d' })).aiPerformance).toMatchObject({
+      avgResponseTime: 41_000, p95ResponseTime: 95_000, errorRate: 0, healthStatus: 'healthy',
+    });
+    const idle = createAdminCaller({ rpc: adminStatsRpc(), from: adminStatsTables({ ...tables, token_stats: [] }) });
+    const result = await idle.getPerformanceStats({ timeRange: '7d' });
+    expect(result.aiPerformance).toMatchObject({ totalRequests: 0, avgResponseTime: 0, p95ResponseTime: 0, errorRate: 0, healthStatus: 'healthy' });
+    expect(result.conversations).toEqual({ total: 0, today: 0, thisWeek: 0, thisMonth: 0, inRange: 0 });
+  });
+
+  it.each([
+    ['the activity function fails', { turn_admin_activity: null }],
+    ['the usage function answers something that is not a list of days', { turn_admin_usage_days: [{ model_used: 'model-a' }] }],
+  ])('fails instead of showing zeros when %s', async (_name, answers) => {
+    const caller = createAdminCaller({ rpc: adminStatsRpc(answers), from: adminStatsTables(tables) });
+    await expect(caller.getPerformanceStats({ timeRange: '14d' })).rejects.toMatchObject<Partial<TRPCError>>({
+      code: 'INTERNAL_SERVER_ERROR', message: '读取性能统计失败，请稍后重试',
+    });
   });
 });
 
-describe('adminRouter dashboard statistics aggregation', () => {
+describe('adminRouter dashboard statistics from the database summary', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-29T12:00:00.000Z'));
@@ -679,256 +585,75 @@ describe('adminRouter dashboard statistics aggregation', () => {
     vi.useRealTimers();
   });
 
-  it('reuses shared datasets for user and conversation rollups', async () => {
-    const adminQueries: string[] = [];
-    const selectOptions: Array<{ table: string; count?: string; head?: boolean }> = [];
-
-    const adminSupabase = {
-      from(table: string) {
-        adminQueries.push(table);
-
-        const state: {
-          table: string;
-          head?: boolean;
-          gteValue?: string;
-        } = { table };
-
-        const execute = async () => {
-          switch (state.table) {
-            case 'profiles':
-              if (state.head) {
-                return { data: null, error: null, count: 0 };
-              }
-              if (state.gteValue === undefined) {
-                return {
-                  data: [
-                    { id: 'u1', created_at: '2026-03-29T08:00:00.000Z', credits: 10 },
-                    { id: 'u2', created_at: '2026-03-27T08:00:00.000Z', credits: 20 },
-                    { id: 'u3', created_at: '2026-03-10T08:00:00.000Z', credits: 30 },
-                  ],
-                  error: null,
-                };
-              }
-              return { data: [], error: null };
-            case 'tickets':
-              return {
-                data: [{ status: 'open' }, { status: 'closed' }, { status: 'in_progress' }],
-                error: null,
-              };
-            case 'invitations':
-              return {
-                data: [{ status: 'active' }, { status: 'used' }, { status: 'expired' }, { status: 'active' }],
-                error: null,
-              };
-            case 'conversations':
-              if (state.head) {
-                return { data: null, error: null, count: 40 };
-              }
-              return {
-                data: [
-                  { created_at: '2026-03-29T09:00:00.000Z' },
-                  { created_at: '2026-03-28T09:00:00.000Z' },
-                ],
-                error: null,
-              };
-            case 'credit_transactions':
-              return {
-                data: [
-                  { amount: 50, type: 'addition', created_at: '2026-03-29T09:00:00.000Z' },
-                  { amount: -20, type: 'deduction', created_at: '2026-03-28T09:00:00.000Z' },
-                  { amount: 30, type: 'purchase', created_at: '2026-03-27T09:00:00.000Z' },
-                  { amount: 5, type: 'refund', created_at: '2026-03-26T09:00:00.000Z' },
-                ],
-                error: null,
-              };
-            case 'ai_models':
-              return {
-                data: [
-                  { id: 'm1', name: 'Model 1', model_id: 'model-1', is_active: true },
-                  { id: 'm2', name: 'Model 2', model_id: 'model-2', is_active: true },
-                ],
-                error: null,
-              };
-            default:
-              throw new Error(`Unexpected admin table ${state.table}`);
-          }
-        };
-
-        const builder = {
-          select(_columns?: string, options?: { count?: string; head?: boolean }) {
-            selectOptions.push({ table: state.table, count: options?.count, head: options?.head });
-            state.head = options?.head ?? false;
-            return builder;
-          },
-          order() {
-            return builder;
-          },
-          limit() {
-            return builder;
-          },
-          eq() {
-            return builder;
-          },
-          gte(_field: string, value: string) {
-            state.gteValue = value;
-            return builder;
-          },
-          then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
-            return execute().then(onFulfilled, onRejected);
-          },
-          catch(onRejected: (reason: unknown) => unknown) {
-            return execute().catch(onRejected);
-          },
-          finally(onFinally: () => void) {
-            return execute().finally(onFinally);
-          },
-        };
-
-        return builder;
+  const dashboard = {
+    users: { total: 3, today: 1, week: 2, month: 3, credits: 60 },
+    tickets: { total: 3, open: 1, inProgress: 1, closed: 1 },
+    ledger: {
+      byType: {
+        addition: { count: 2, amount: 30 }, purchase: { count: 1, amount: 100 }, refund: { count: 1, amount: 5 },
+        checkin: { count: 1, amount: 2 }, consumption: { count: 3, amount: -45 }, adjustment: { count: 6, amount: 0 },
       },
-    };
+      spent: 45,
+      days: [{ date: '2026-03-27', granted: 0, spent: 3 }, { date: '2026-03-29', granted: 20, spent: 7 }],
+    },
+  };
+  const activity = {
+    ...EMPTY_ADMIN_ACTIVITY,
+    conversations: { total: 40, byModel: [], days: [{ date: '2026-03-25', model: 'model-b', count: 1 }, { date: '2026-03-29', model: 'model-a', count: 2 }] },
+  };
+  const tables = {
+    profiles: [{ id: 'u1', email: 'u1@example.com', nickname: 'U1', avatar_url: null, role: 'user', credits: 30, created_at: '2026-03-29T08:00:00.000Z' }],
+    ai_models: [{ id: 'm1', name: 'Model A', model_id: 'model-a', is_active: 'true' }],
+  };
 
-    const caller = createAdminCaller(adminSupabase);
+  it('takes users, tickets and the ledger from the summary and conversations from the core, with no whole-table read', async () => {
+    const reads: Array<{ table: string; filters: unknown[][] }> = [];
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const caller = createAdminCaller({
+      rpc: adminStatsRpc({ admin_dashboard_stats: dashboard, turn_admin_activity: activity }, calls),
+      from: adminStatsTables(tables, reads),
+    });
+
     const result = await caller.getStatistics();
 
-    expect(result.users).toMatchObject({
-      total: 3,
-      today: 1,
-      thisWeek: 2,
-      thisMonth: 3,
+    expect(result.users).toMatchObject({ total: 3, today: 1, thisWeek: 2, thisMonth: 3 });
+    expect(result.users.recentUsers).toHaveLength(1);
+    expect(result.conversations).toEqual({ total: 40, today: 2, thisWeek: 3 });
+    expect(result.tickets).toEqual({ total: 3, open: 1, inProgress: 1, closed: 1 });
+    // Spend is credits actually charged (the core writes them as 'consumption'); reservations are adjustments and are not spend.
+    expect(result.credits).toEqual({
+      totalInSystem: 60,
+      transactions: { totalDeductions: 45, totalAdditions: 30, totalCheckins: 2, totalPurchases: 100, totalRefunds: 5 },
     });
-    expect(result.conversations).toMatchObject({
-      total: 40,
-      today: 1,
-      thisWeek: 2,
-    });
-    expect(result.credits.totalInSystem).toBe(60);
-    expect(result.invitations).toMatchObject({
-      total: 4,
-      active: 2,
-      used: 1,
-      expired: 1,
-    });
-    expect(result.tickets).toMatchObject({
-      total: 3,
-      open: 1,
-      inProgress: 1,
-      closed: 1,
-    });
-    expect(result.models.activeCount).toBe(2);
+    expect(result.models).toMatchObject({ activeCount: 1 });
     expect(result.trends).toHaveLength(7);
-    expect(result.trends).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ date: '2026-03-26', additions: 5, deductions: 0 }),
-      ]),
-    );
-    expect(adminQueries).toHaveLength(10);
-    expect(selectOptions).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ table: 'conversations', count: 'planned', head: true }),
-      ]),
-    );
+    expect(result.trends.at(-1)).toMatchObject({ date: '2026-03-29', additions: 20, deductions: 7 });
+    expect(result.trends.at(-3)).toMatchObject({ date: '2026-03-27', additions: 0, deductions: 3 });
+    expect(result.trends.at(-2)).toMatchObject({ date: '2026-03-28', additions: 0, deductions: 0 });
+    expect(result.systemHealth).toBe('attention');
+
+    // Only the two short user lists and the active models are read as rows; soft-deleted profiles stay out of the lists.
+    expect(reads.map(read => read.table).sort()).toEqual(['ai_models', 'profiles', 'profiles']);
+    for (const read of reads.filter(item => item.table === 'profiles')) {
+      expect(read.filters).toContainEqual(['eq', 'is_deleted', false]);
+      expect(read.filters.some(filter => filter[0] === 'limit')).toBe(true);
+    }
+    expect(calls).toEqual(expect.arrayContaining([
+      { name: 'admin_dashboard_stats', args: { p_today: '2026-03-29T00:00:00.000Z', p_week: '2026-03-22T12:00:00.000Z', p_month: '2026-03-01T00:00:00.000Z' } },
+      { name: 'turn_admin_activity', args: { p_from: '2026-03-22T12:00:00.000Z', p_to: '2026-03-29T12:01:00.000Z', p_calls_from: '2026-03-22T12:00:00.000Z' } },
+    ]));
+    expect(calls).toHaveLength(2);
   });
 
-  it('filters soft-deleted records out of dashboard statistics queries', async () => {
-    const eqCalls: Array<{ table: string; field: string; value: unknown }> = [];
-
-    const adminSupabase = {
-      from(table: string) {
-        const state: {
-          table: string;
-          head?: boolean;
-        } = { table };
-
-        const execute = async () => {
-          switch (state.table) {
-            case 'profiles':
-              return {
-                data: [{ id: 'u1', created_at: '2026-03-29T08:00:00.000Z', credits: 10 }],
-                error: null,
-              };
-            case 'tickets':
-              return {
-                data: [{ status: 'closed' }],
-                error: null,
-              };
-            case 'invitations':
-              return {
-                data: [],
-                error: null,
-              };
-            case 'conversations':
-              if (state.head) {
-                return { data: null, error: null, count: 2 };
-              }
-              return {
-                data: [{ created_at: '2026-03-29T09:00:00.000Z' }],
-                error: null,
-              };
-            case 'credit_transactions':
-              return {
-                data: [],
-                error: null,
-              };
-            case 'ai_models':
-              return {
-                data: [],
-                error: null,
-              };
-            default:
-              throw new Error(`Unexpected admin table ${state.table}`);
-          }
-        };
-
-        const builder = {
-          select(_columns?: string, options?: { count?: string; head?: boolean }) {
-            state.head = options?.head ?? false;
-            return builder;
-          },
-          order() {
-            return builder;
-          },
-          limit() {
-            return builder;
-          },
-          eq(field: string, value: unknown) {
-            eqCalls.push({ table: state.table, field, value });
-            return builder;
-          },
-          gte() {
-            return builder;
-          },
-          then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
-            return execute().then(onFulfilled, onRejected);
-          },
-          catch(onRejected: (reason: unknown) => unknown) {
-            return execute().catch(onRejected);
-          },
-          finally(onFinally: () => void) {
-            return execute().finally(onFinally);
-          },
-        };
-
-        return builder;
-      },
-    };
-
-    const caller = createAdminCaller(adminSupabase);
-    const result = await caller.getStatistics();
-
-    expect(result.tickets).toMatchObject({
-      total: 1,
-      open: 0,
-      inProgress: 0,
-      closed: 1,
+  it.each([
+    ['the summary cannot be read', { admin_dashboard_stats: null }],
+    ['the summary is malformed', { admin_dashboard_stats: { ...dashboard, users: { total: '3' } } }],
+    ['the conversations cannot be read', { turn_admin_activity: null }],
+  ])('fails instead of showing zeros when %s', async (_name, answers) => {
+    const caller = createAdminCaller({ rpc: adminStatsRpc(answers), from: adminStatsTables(tables) });
+    await expect(caller.getStatistics()).rejects.toMatchObject<Partial<TRPCError>>({
+      code: 'INTERNAL_SERVER_ERROR', message: '读取后台统计失败，请稍后重试',
     });
-    expect(eqCalls).toEqual(
-      expect.arrayContaining([
-        { table: 'profiles', field: 'is_deleted', value: false },
-        { table: 'tickets', field: 'is_deleted', value: false },
-        { table: 'conversations', field: 'is_deleted', value: false },
-      ]),
-    );
   });
 });
 
@@ -938,14 +663,16 @@ describe('adminRouter finance stats runtime billing summary', () => {
     'credit_packages',
     'profiles',
     'ai_models',
-    'conversations',
+    // The per-turn core is read through two database functions (services/adminActivity.ts), not the retired chat tables.
+    'turn_admin_activity',
     'token_stats',
     'payment_orders',
-    'ai_usage_logs',
+    'turn_admin_usage_days',
     'billing_history',
     'system_settings',
   ] as const;
   type FinanceTable = typeof financeTables[number];
+  const financeFunctions: readonly string[] = ['turn_admin_activity', 'turn_admin_usage_days'];
 
   function createValidFinanceData(): Record<FinanceTable, unknown[]> {
     return {
@@ -976,11 +703,11 @@ describe('adminRouter finance stats runtime billing summary', () => {
         web_search_cost: 0,
         max_tokens: 8192,
       }],
-      conversations: [{
-        id: 'conversation-1',
-        model_id: 'model-row-1',
-        created_at: '2026-03-29T08:00:00.000Z',
-      }],
+      turn_admin_activity: {
+        conversations: { total: 1, byModel: [{ model: 'model-a', count: 1 }], days: [{ date: '2026-03-29', model: 'model-a', count: 1 }] },
+        messages: { user: 1, assistant: 1, days: [{ date: '2026-03-29', user: 1, assistant: 1 }] },
+        calls: { finished: 1, failed: 0, avgMs: 1200, p95Ms: 1200 },
+      } as unknown as unknown[],
       token_stats: [{
         model_used: 'model-a',
         total_credits: 5,
@@ -995,10 +722,8 @@ describe('adminRouter finance stats runtime billing summary', () => {
         payment_status: 'paid',
         created_at: '2026-03-29T08:00:00.000Z',
       }],
-      ai_usage_logs: [{
-        status: 'success',
-        created_at: '2026-03-29T08:00:00.000Z',
-      }],
+      // No call of the per-turn core by default: the one request is the retired path's token_stats row above.
+      turn_admin_usage_days: [],
       billing_history: [{
         operation_type: 'refund',
         amount: 3,
@@ -1020,15 +745,24 @@ describe('adminRouter finance stats runtime billing summary', () => {
     const defaultData = createValidFinanceData();
 
     return {
-      from(table: string) {
-        if (!financeTables.includes(table as FinanceTable)) {
+      rpc(name: string) {
+        if (!financeFunctions.includes(name)) throw new Error(`Unexpected finance function ${name}`);
+        return this.from(name, true);
+      },
+      from(table: string, viaFunction = false) {
+        if (!financeTables.includes(table as FinanceTable) || financeFunctions.includes(table) !== viaFunction) {
           throw new Error(`Unexpected finance table ${table}`);
         }
 
         const data = Object.prototype.hasOwnProperty.call(overrides, table)
           ? overrides[table as FinanceTable]
           : defaultData[table as FinanceTable];
-        const result = Promise.resolve({ data, error: null });
+        let from = 0;
+        let to = Number.MAX_SAFE_INTEGER;
+        const result = () => Promise.resolve({
+          data: Array.isArray(data) ? data.slice(from, to + 1) : data,
+          error: null,
+        });
         const builder = {
           select() {
             return builder;
@@ -1039,14 +773,19 @@ describe('adminRouter finance stats runtime billing summary', () => {
           in() {
             return builder;
           },
+          range(start: number, end: number) {
+            from = start;
+            to = end;
+            return builder;
+          },
           then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
-            return result.then(onFulfilled, onRejected);
+            return result().then(onFulfilled, onRejected);
           },
           catch(onRejected: (reason: unknown) => unknown) {
-            return result.catch(onRejected);
+            return result().catch(onRejected);
           },
           finally(onFinally: () => void) {
-            return result.finally(onFinally);
+            return result().finally(onFinally);
           },
         };
 
@@ -1077,7 +816,7 @@ describe('adminRouter finance stats runtime billing summary', () => {
 
   it('fails closed when a finance source returns a non-array payload', async () => {
     const caller = createAdminCaller(createFinanceStatsSupabase({
-      conversations: { id: 'not-an-array' },
+      turn_admin_usage_days: { model_used: 'not-an-array' },
     }));
 
     await expect(caller.getFinanceStats()).rejects.toMatchObject<Partial<TRPCError>>({
@@ -1106,7 +845,7 @@ describe('adminRouter finance stats runtime billing summary', () => {
 
   it('fails closed for an invalid required finance date', async () => {
     const caller = createAdminCaller(createFinanceStatsSupabase({
-      ai_usage_logs: [{ status: 'success', created_at: 'not-a-date' }],
+      token_stats: [{ model_used: 'model-a', total_credits: 5, total_cost_usd: '0.125000', cached_tokens: 0, created_at: 'not-a-date' }],
     }));
 
     await expect(caller.getFinanceStats()).rejects.toMatchObject<Partial<TRPCError>>({
@@ -1129,9 +868,100 @@ describe('adminRouter finance stats runtime billing summary', () => {
     },
   );
 
+  it.each(['consumption', 'adjustment'])('accepts canonical %s rows without counting reservations as spend', async (type) => {
+    const result = await createAdminCaller(createFinanceStatsSupabase({
+      credit_transactions: [{ amount: -20, type, description: 'BILL2 canonical row', created_at: '2026-03-29T08:00:00.000Z' }],
+    })).getFinanceStats();
+    // The legacy overview consumes canonical usage once, never the reserve/release amount.
+    expect(result.financeOverview.creditsConsumed).toBe(5);
+    expect(result.transactions.totalAdditions).toBe(0);
+  });
+
+  it('accepts unknown BILL2 cache usage without losing recorded cost or fabricating usage', async () => {
+    const rows = [{ model_used: 'model-a', total_credits: 3, total_cost_usd: '0.003', cached_tokens: null, created_at: '2026-03-29T08:00:00.000Z' }];
+    const result = await createAdminCaller(createFinanceStatsSupabase({ token_stats: rows })).getFinanceStats();
+    expect(result.modelStats).toEqual(expect.arrayContaining([expect.objectContaining({ costUsd: 0.003 })]));
+    expect(rows[0].cached_tokens).toBeNull();
+  });
+
+  it('accepts the saved empty provider-price setting without treating it as a scalar billing setting', async () => {
+    const result = await createAdminCaller(createFinanceStatsSupabase({
+      system_settings: [
+        { key: 'billing_provider_prices', value: { version: 1, entries: [] } },
+        { key: 'billing_credits_per_usd', value: 100 },
+        { key: 'billing_token_price_multiplier', value: 3 },
+      ],
+    })).getFinanceStats();
+    expect(result.runtimeBilling).toMatchObject({ creditsPerUsd: 100, tokenPriceMultiplier: 3 });
+    expect(result.financeOverview.recordedCostUsd).toBe(0.125);
+  });
+
+  it('accepts a renamed model with a refreshed snapshot and the retained manual costs', async () => {
+    const modelId = 'openai/gpt-6.1-sol';
+    const config = pricedModel().config;
+    config.pricing.model = modelId;
+    config.reasoning.catalog.model = modelId;
+    const result = await createAdminCaller(createFinanceStatsSupabase({
+      ai_models: [{ id: 'renamed-model', name: modelId, model_id: modelId, provider: 'openrouter',
+        is_active: true, max_tokens: 4096, input_token_cost: 200000, output_token_cost: 400000,
+        input_token_cost_above_200k: 300000, output_token_cost_above_200k: 600000, web_search_cost: 50000,
+        config,
+      }],
+    })).getFinanceStats();
+    expect(result.modelStats).toEqual([expect.objectContaining({ modelId, pricing: expect.objectContaining({ status: 'ready' }) })]);
+    expect(result.modelStats[0]).not.toHaveProperty('inputTokenCost');
+    expect(result.financeOverview.recordedCostUsd).toBe(0.125);
+  });
+
+  it('counts checkins and exposes unknown transaction types without failing or double counting spend', async () => {
+    const created_at = '2026-03-29T08:00:00.000Z';
+    const rows = [
+      { type: 'addition', amount: 25, created_at }, { type: 'purchase', amount: 100, created_at },
+      { type: 'checkin', amount: 7, created_at }, { type: 'future_reward', amount: 11, created_at },
+      { type: 'future_reward', amount: -2, created_at }, { type: '__proto__', amount: 3, created_at },
+      ...['deduction', 'consumption', 'adjustment', 'refund'].map(type => ({ type, amount: -20, created_at })),
+    ];
+    const result = await createAdminCaller(createFinanceStatsSupabase({ credit_transactions: rows })).getFinanceStats();
+    expect(result.transactions).toMatchObject({ totalAdditions: 25, totalCheckins: 7, totalPurchases: 100,
+      totalDeductions: 5, totalRefunds: 3, unknownTypeCount: 3,
+      unknownTypes: { future_reward: 2, ['__proto__']: 1 } });
+    expect(result.financeOverview).toMatchObject({ creditsGiven: 32, creditsPurchased: 100, netCreditsFlow: 127 });
+    expect(result.dailyChart.find(day => day.date === '2026-03-29')).toMatchObject({ additions: 25, checkins: 7,
+      purchases: 100, deductions: 5, unknownTypeCount: 3 });
+  });
+
+  it('preserves an unfamiliar model active value without counting it as active', async () => {
+    const result = await createAdminCaller(createFinanceStatsSupabase({ ai_models: [
+      { id: 'future-model', name: 'Future', model_id: 'future/model', provider: 'openrouter', is_active: 'archived',
+        max_tokens: 4096, input_token_cost: 1, output_token_cost: 2, input_token_cost_above_200k: 0,
+        output_token_cost_above_200k: 0, web_search_cost: 0 },
+    ] })).getFinanceStats();
+    expect(result.runtimeBilling).toMatchObject({ activeModelCount: 0, unknownModelActiveCount: 1 });
+    expect(result.modelStats[0].isActive).toBe('archived');
+  });
+
+  it('preserves an unfamiliar unconstrained package active value and counts it separately', async () => {
+    const result = await createAdminCaller(createFinanceStatsSupabase({ credit_packages: [
+      { id: 'future-package', name: 'Future', price: 100, credits_amount: 10, active: 'archived' },
+    ] })).getFinanceStats();
+    expect(result.packages).toMatchObject({ totalPackages: 1, activePackages: 0, unknownActiveCount: 1,
+      packages: [expect.objectContaining({ active: 'archived' })] });
+  });
+
+  it.each(['', '   ', null, 123])('still rejects an invalid transaction type: %#', async type => {
+    const caller = createAdminCaller(createFinanceStatsSupabase({ credit_transactions: [
+      { amount: 7, type, created_at: '2026-03-29T08:00:00.000Z' },
+    ] }));
+    await expect(caller.getFinanceStats()).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' });
+  });
+
   it('accepts genuinely empty datasets and keeps missing-setting fallbacks', async () => {
+    const emptyActivity = {
+      conversations: { total: 0, byModel: [], days: [] }, messages: { user: 0, assistant: 0, days: [] },
+      calls: { finished: 0, failed: 0, avgMs: null, p95Ms: null },
+    };
     const emptyOverrides = Object.fromEntries(
-      financeTables.map((table) => [table, []]),
+      financeTables.map((table) => [table, table === 'turn_admin_activity' ? emptyActivity : []]),
     ) as Partial<Record<FinanceTable, unknown>>;
     const caller = createAdminCaller(createFinanceStatsSupabase(emptyOverrides));
 
@@ -1142,6 +972,9 @@ describe('adminRouter finance stats runtime billing summary', () => {
       totalDeductions: 0,
       totalPurchases: 0,
       totalRefunds: 0,
+      totalCheckins: 0,
+      unknownTypeCount: 0,
+      unknownTypes: {},
       todayTransactions: 0,
       weekTransactions: 0,
       monthTransactions: 0,
@@ -1156,16 +989,41 @@ describe('adminRouter finance stats runtime billing summary', () => {
     expect(result.packages).toEqual({
       totalPackages: 0,
       activePackages: 0,
+      unknownActiveCount: 0,
       packages: [],
     });
     expect(result.modelStats).toEqual([]);
     expect(result.dailyChart).toHaveLength(30);
     expect(result.runtimeBilling).toMatchObject({
-      creditsPerUsd: 1000,
-      tokenPriceMultiplier: 1.5,
-      searchSurchargeCredits: 0,
-      newUserCredits: 100,
+      creditsPerUsd: null,
+      tokenPriceMultiplier: null,
+      billingUnitSource: { creditsPerUsd: 'default', defaultMultiplier: 'default' },
+      searchSurchargeCredits: null,
+      newUserCredits: 500,
     });
+  });
+
+  it('adds the per-turn core to what the retired path left: credits, cost and requests per model, days only for the chart', async () => {
+    const unknownTokens = { input_tokens: null, output_tokens: null, cached_tokens: null, cache_creation_tokens: null };
+    const caller = createAdminCaller(createFinanceStatsSupabase({
+      turn_admin_usage_days: [
+        // Everything older than the 30-day chart comes folded into one row per model (no day).
+        { model_used: 'model-a', day: null, requests: 10, total_credits: 40, total_cost_usd: '0.5', ...unknownTokens },
+        { model_used: 'model-a', day: '2026-03-28', requests: 3, total_credits: 12, total_cost_usd: '0.25', ...unknownTokens },
+      ],
+    }));
+
+    const result = await caller.getFinanceStats();
+
+    // 5 credits of the retired path's row, plus 40 and 12 of the core.
+    expect(result.transactions.totalDeductions).toBe(57);
+    expect(result.dailyChart.find(day => day.date === '2026-03-28')?.deductions).toBe(12);
+    expect(result.dailyChart.find(day => day.date === '2026-03-29')?.deductions).toBe(5);
+    expect(result.dailyChart.reduce((sum, day) => sum + day.deductions, 0)).toBe(17);
+    // A group stands for its requests; the folded row counts in the total only.
+    expect(result.apiStats).toEqual({ totalRequests: 14, totalConversations: 1, messagesThisMonth: 4, messagesThisWeek: 4 });
+    expect(result.modelStats[0]).toMatchObject({ conversationCount: 1, requestCount: 14, creditsConsumed: 57, costUsd: 0.875 });
+    expect(result.financeOverview).toMatchObject({ recordedCostUsd: 0.875, creditsConsumed: 57 });
   });
 
   it('preserves the established successful finance result shape and calculations', async () => {
@@ -1192,7 +1050,8 @@ describe('adminRouter finance stats runtime billing summary', () => {
         totalConversations: 1,
       },
       financeOverview: {
-        estimatedRevenue: 1500,
+        paidRevenueCents: 1500,
+        recordedCostUsd: 0.125,
         creditsConsumed: 5,
         creditsGiven: 25,
       },
@@ -1205,10 +1064,33 @@ describe('adminRouter finance stats runtime billing summary', () => {
     });
   });
 
+  it('includes later pages of recorded cost and paid USD orders without converting another currency', async () => {
+    const created_at = '2026-03-29T08:00:00.000Z';
+    const tokenRows = Array.from({ length: 1001 }, () => ({
+      model_used: 'model-a', total_credits: 1, total_cost_usd: '0.000001',
+      cached_tokens: 0, created_at,
+    }));
+    const usdOrders = Array.from({ length: 1001 }, () => ({
+      amount_total: 1, currency: 'usd', status: 'completed', payment_status: 'paid', created_at,
+    }));
+    const otherCurrencyOrder = {
+      amount_total: 100000, currency: 'cny', status: 'completed', payment_status: 'paid', created_at,
+    };
+    const result = await createAdminCaller(createFinanceStatsSupabase({
+      token_stats: tokenRows,
+      payment_orders: [...usdOrders, otherCurrencyOrder],
+    })).getFinanceStats();
+
+    expect(result.financeOverview.paidRevenueCents).toBe(1001);
+    expect(result.financeOverview.recordedCostUsd).toBeCloseTo(0.001001, 9);
+    expect(result.financeOverview.creditsConsumed).toBe(1001);
+  });
+
   it('derives runtime billing ranges from active model pricing instead of retired system token settings', async () => {
     const selectCalls: Array<{ table: string; columns?: string }> = [];
 
     const adminSupabase = {
+      rpc: adminStatsRpc(),
       from(table: string) {
         const state: { table: string; columns?: string } = { table };
 
@@ -1226,9 +1108,10 @@ describe('adminRouter finance stats runtime billing summary', () => {
                   {
                     id: 'model-a-row',
                     name: 'Claude Sonnet',
-                    model_id: 'model-a',
+                    model_id: 'openai/model-a',
                     provider: 'anthropic',
                     is_active: 'true',
+                    config: (() => { const row = pricedModel(); row.config.pricing.model = row.config.reasoning.catalog.model = 'openai/model-a'; return row.config; })(),
                     input_token_cost: 3000000,
                     output_token_cost: 15000000,
                     input_token_cost_above_200k: 0,
@@ -1239,9 +1122,10 @@ describe('adminRouter finance stats runtime billing summary', () => {
                   {
                     id: 'model-b-row',
                     name: 'Claude Haiku',
-                    model_id: 'model-b',
+                    model_id: 'openai/model-b',
                     provider: 'anthropic',
                     is_active: 'true',
+                    config: (() => { const row = pricedModel(); row.config.pricing.model = row.config.reasoning.catalog.model = 'openai/model-b'; return row.config; })(),
                     input_token_cost: 800000,
                     output_token_cost: 4000000,
                     input_token_cost_above_200k: 0,
@@ -1265,13 +1149,9 @@ describe('adminRouter finance stats runtime billing summary', () => {
                 ],
                 error: null,
               };
-            case 'conversations':
-              return { data: [], error: null };
             case 'token_stats':
               return { data: [], error: null };
             case 'payment_orders':
-              return { data: [], error: null };
-            case 'ai_usage_logs':
               return { data: [], error: null };
             case 'billing_history':
               return { data: [], error: null };
@@ -1281,6 +1161,8 @@ describe('adminRouter finance stats runtime billing summary', () => {
                   { key: 'new_user_credits', value: '120' },
                   { key: 'search_surcharge_credits', value: '7' },
                   { key: 'input_credits_per_1k', value: '999' },
+                  { key: 'billing_credits_per_usd', value: '1000' },
+                  { key: 'billing_token_price_multiplier', value: '1.5' },
                 ],
                 error: null,
               };
@@ -1301,6 +1183,9 @@ describe('adminRouter finance stats runtime billing summary', () => {
           in() {
             return builder;
           },
+          range() {
+            return builder;
+          },
           then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
             return execute().then(onFulfilled, onRejected);
           },
@@ -1319,13 +1204,18 @@ describe('adminRouter finance stats runtime billing summary', () => {
     const caller = createAdminCaller(adminSupabase);
     const result = await caller.getFinanceStats();
 
+    expect(result.modelStats[0]?.pricing).toMatchObject({ status: 'ready', base: { prompt: '2' },
+      frozen: { promptUsdPerMillion: '3' } });
+    expect(result.modelStats[0]).not.toHaveProperty('inputTokenCost');
     expect(result.runtimeBilling).toEqual({
       creditsPerUsd: 1000,
       tokenPriceMultiplier: 1.5,
+      billingUnitSource: { creditsPerUsd: 'configured', defaultMultiplier: 'configured' },
       activeModelCount: 2,
-      inputCreditsPer1KRange: { min: 1.2, max: 4.5 },
-      outputCreditsPer1KRange: { min: 6, max: 22.5 },
-      searchCreditsPer1KRange: { min: 300, max: 300 },
+      unknownModelActiveCount: 0,
+      inputCreditsPer1KRange: { min: 4.5, max: 4.5 },
+      outputCreditsPer1KRange: { min: 7.5, max: 7.5 },
+      searchCreditsPer1KRange: null,
       searchSurchargeCredits: 7,
       newUserCredits: 120,
     });
@@ -1460,6 +1350,7 @@ describe('adminRouter credit adjustments', () => {
       previousCredits: 100,
       newCredits: 125,
       adjustment: 25,
+      auditRecorded: true,
     });
   });
 
@@ -1507,6 +1398,7 @@ describe('adminRouter credit adjustments', () => {
       previousCredits: 100,
       newCredits: 60,
       adjustment: -40,
+      auditRecorded: true,
     });
   });
 
@@ -1547,6 +1439,7 @@ describe('adminRouter credit adjustments', () => {
       previousCredits: 30,
       newCredits: 0,
       adjustment: -30,
+      auditRecorded: true,
     });
   });
 
@@ -1602,6 +1495,7 @@ describe('adminRouter credit adjustments', () => {
       previousCredits: 0,
       newCredits: 0,
       adjustment: 0,
+      auditRecorded: true,
     });
   });
 
@@ -1659,20 +1553,6 @@ describe('adminRouter credit adjustments', () => {
 describe('adminRouter lightweight admin dashboards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    cleanupState.getCleanupStats.mockResolvedValue({
-      stats: [
-        { level: 'free', retentionDays: 7, expiredCount: 2 },
-        { level: 'pro', retentionDays: 30, expiredCount: 1 },
-      ],
-      totalExpired: 3,
-    });
-    cleanupState.getLatestScheduledJobRun.mockResolvedValue({
-      id: 'run-1',
-      status: 'success',
-      started_at: '2026-03-29T10:00:00.000Z',
-      summary: { deletedCount: 3 },
-      error: null,
-    });
   });
 
   it('searches users without loading the paginated admin user list', async () => {
@@ -1745,6 +1625,9 @@ describe('adminRouter lightweight admin dashboards', () => {
 
     const adminSupabase = {
       from(table: string) {
+        if (table === 'payment_provider_refs') return {
+          select() { return this; }, eq() { return this; }, in: async () => ({ data: [], error: null }),
+        };
         adminQueries.push(table);
 
         const execute = async () => {
@@ -1858,6 +1741,9 @@ describe('adminRouter lightweight admin dashboards', () => {
 
     const adminSupabase = {
       from(table: string) {
+        if (table === 'payment_provider_refs') return {
+          select() { return this; }, eq() { return this; }, in: async () => ({ data: [], error: null }),
+        };
         adminQueries.push(table);
 
         const execute = async () => {
@@ -1875,11 +1761,15 @@ describe('adminRouter lightweight admin dashboards', () => {
             return {
               data: [{
                 id: 'plan-1',
+                stripe_monthly_price_id: null, stripe_yearly_price_id: null,
                 name: 'Pro',
                 level: 'pro',
-                history_retention_days: 30,
                 allow_export: 'true',
                 allow_batch_export: 'false',
+        allow_fusion_review: true,
+        allow_fusion_compare: true,
+        library_storage_bytes: 500_000_000,
+        positioning_profile_limit: 3,
               }],
               error: null,
             };
@@ -1920,16 +1810,41 @@ describe('adminRouter lightweight admin dashboards', () => {
       },
       membershipPlans: [{
         id: 'plan-1',
+        stripe_monthly_price_id: null, stripe_yearly_price_id: null,
         name: 'Pro',
         level: 'pro',
-        history_retention_days: 30,
         allow_export: 'true',
         allow_batch_export: 'false',
+        allow_fusion_review: true,
+        allow_fusion_compare: true,
+        library_storage_bytes: 500_000_000,
+        positioning_profile_limit: 3,
       }],
     });
     expect(adminQueries).toEqual(['system_settings', 'membership_plans']);
-    expect(cleanupState.getCleanupStats).not.toHaveBeenCalled();
-    expect(cleanupState.getLatestScheduledJobRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['999', null])('loads the settings dashboard after saving stop-loss alert %s', async (siteAlertUsd) => {
+    const stopLoss = {
+      version: 1, revision: 2, userDailyUsd: null, siteDailyUsd: null,
+      siteAlertUsd, providerBalanceAlertUsd: null, notificationChannel: null,
+    };
+    const adminSupabase = {
+      from(table: string) {
+        return createAwaitableQueryBuilder(Promise.resolve({
+          data: table === 'system_settings' ? [
+            { key: 'site_name', value: 'Graylum AI' },
+            { key: 'runtime_stop_loss', value: stopLoss },
+          ] : [],
+          error: null,
+        }));
+      },
+    };
+
+    await expect(createAdminCaller(adminSupabase).getSettingsDashboard()).resolves.toEqual({
+      systemSettings: { site_name: 'Graylum AI' },
+      membershipPlans: [],
+    });
   });
 
   it('fails the settings dashboard instead of rendering defaults when either query fails', async () => {
@@ -1989,14 +1904,16 @@ describe('adminRouter lightweight admin dashboards', () => {
   });
 
   it.each([
-    ['malformed setting row', 'system_settings', [{ key: 'site_name', value: { nested: true } }]],
+    ['malformed setting row', 'system_settings', [{ key: 'site_name', value: null }]],
     ['malformed settings membership row', 'membership_plans', [{
       id: 'plan-1',
       name: 'Pro',
       level: 'pro',
-      history_retention_days: null,
-      allow_export: 'true',
+      allow_export: 'maybe',
       allow_batch_export: 'false',
+        allow_fusion_review: true,
+        allow_fusion_compare: true,
+        library_storage_bytes: 500_000_000,
     }]],
   ])('fails the settings dashboard for a %s', async (_caseName, invalidTable, invalidData) => {
     const adminSupabase = {
@@ -2007,9 +1924,11 @@ describe('adminRouter lightweight admin dashboards', () => {
               id: 'plan-1',
               name: 'Pro',
               level: 'pro',
-              history_retention_days: 30,
               allow_export: 'true',
               allow_batch_export: 'false',
+        allow_fusion_review: true,
+        allow_fusion_compare: true,
+        library_storage_bytes: 500_000_000,
             }];
         return createAwaitableQueryBuilder(Promise.resolve({
           data: table === invalidTable ? invalidData : validData,
@@ -2445,121 +2364,85 @@ describe('adminRouter remaining performance-sensitive queries', () => {
     );
   });
 
-  it('reduces user detail stats to shared datasets plus one planned message count', async () => {
-    const adminQueries: string[] = [];
-    const selectOptions: Array<{ table: string; count?: string; head?: boolean }> = [];
-
-    const adminSupabase = {
+  /** An admin client for getUserDetails: the profile, the ticket count, the activity log, and the two usage functions. */
+  function userDetailsClient(answers: { usage?: unknown; credits?: unknown; rpcError?: string; ticketCount?: number | null } = {}) {
+    const tables: string[] = [];
+    const selects: Array<{ table: string; columns?: string; count?: string; head?: boolean }> = [];
+    const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const client = {
+      rpc(name: string, args: Record<string, unknown>) {
+        rpcCalls.push({ name, args });
+        if (answers.rpcError === name) return Promise.resolve({ data: null, error: { code: '57014', message: 'private detail' } });
+        if (name === 'usage_stats_for_user') return Promise.resolve({ data: answers.usage ?? { conversations: 2, messages: 12, usageDays: 3 }, error: null });
+        if (name === 'usage_credit_summary_for_user') {
+          return Promise.resolve({ data: answers.credits
+            ?? { totalEarned: 500, totalSpent: 50, transactionCount: 9, byType: {}, byLedgerType: {} }, error: null });
+        }
+        throw new Error(`Unexpected admin function ${name}`);
+      },
       from(table: string) {
-        adminQueries.push(table);
-
-        const state: {
-          table: string;
-          eqValue?: string;
-          inValues?: string[];
-        } = { table };
-
+        tables.push(table);
         const execute = async () => {
-          switch (state.table) {
-            case 'profiles':
-              return {
-                data: {
-                  id: 'user-1',
-                  email: 'user@example.com',
-                  nickname: 'User',
-                },
-                error: null,
-              };
-            case 'conversations':
-              return {
-                data: [{ id: 'c1' }, { id: 'c2' }],
-                error: null,
-              };
-            case 'credit_transactions':
-              return {
-                data: [{ amount: -20 }, { amount: -30 }],
-                error: null,
-              };
-            case 'tickets':
-              return {
-                data: [{ id: 't1' }],
-                error: null,
-              };
-            case 'messages':
-              return {
-                data: null,
-                error: null,
-                count: 12,
-              };
-            case 'user_activity_logs':
-              return {
-                data: [{ id: 'log-1', action: 'role_change' }],
-                error: null,
-              };
-            default:
-              throw new Error(`Unexpected admin table ${state.table}`);
+          switch (table) {
+            case 'profiles': return { data: { id: 'user-1', email: 'user@example.com', nickname: 'User' }, error: null };
+            case 'tickets': return { data: null, error: null, count: answers.ticketCount === undefined ? 1 : answers.ticketCount };
+            case 'user_activity_logs': return { data: [{ id: 'log-1', action: 'role_change' }], error: null };
+            // The overview next to the profile (A3): a fixed handful of the account's newest rows, never a whole table.
+            case 'user_subscriptions': case 'payment_orders': case 'credit_transactions': return { data: [], error: null, count: 0 };
+            // conversations and messages are not read row by row any more.
+            default: throw new Error(`Unexpected admin table ${table}`);
           }
         };
-
         const builder = {
-          select(_columns?: string, options?: { count?: string; head?: boolean }) {
-            selectOptions.push({ table: state.table, count: options?.count, head: options?.head });
+          select(columns?: string, options?: { count?: string; head?: boolean }) {
+            selects.push({ table, columns, count: options?.count, head: options?.head });
             return builder;
           },
-          eq(_field: string, value: string) {
-            state.eqValue = value;
-            return builder;
-          },
-          in(_field: string, values: string[]) {
-            state.inValues = values;
-            return builder;
-          },
-          order() {
-            return builder;
-          },
-          limit() {
-            return builder;
-          },
-          single() {
-            return execute();
-          },
+          eq() { return builder; },
+          order() { return builder; },
+          limit() { return builder; },
+          single() { return execute(); },
           then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
             return execute().then(onFulfilled, onRejected);
           },
-          catch(onRejected: (reason: unknown) => unknown) {
-            return execute().catch(onRejected);
-          },
-          finally(onFinally: () => void) {
-            return execute().finally(onFinally);
-          },
         };
-
         return builder;
       },
     };
+    return { client, tables, selects, rpcCalls };
+  }
+  const USER = '11111111-1111-4111-8111-111111111111';
 
-    const caller = createAdminCaller(adminSupabase);
-    const result = await caller.getUserDetails({ userId: '11111111-1111-4111-8111-111111111111' });
+  it('reads user detail stats from the per-turn core and the ledger functions, counted in the database', async () => {
+    const f = userDetailsClient();
+    const result = await createAdminCaller(f.client).getUserDetails({ userId: USER });
 
-    expect(result.stats).toMatchObject({
-      totalConversations: 2,
-      totalMessages: 12,
-      totalCreditsSpent: 50,
-      totalTickets: 1,
-    });
+    expect(result.stats).toEqual({ totalConversations: 2, totalMessages: 12, totalCreditsSpent: 50, totalTickets: 1 });
     expect(result.recentActivity).toEqual([{ id: 'log-1', action: 'role_change' }]);
-    expect(selectOptions.find((option) => option.table === 'messages')).toMatchObject({
-      count: 'planned',
-      head: true,
-    });
-    expect(adminQueries).toEqual([
-      'profiles',
-      'conversations',
-      'credit_transactions',
-      'tickets',
-      'user_activity_logs',
-      'messages',
-    ]);
+    // The account the page shows, all time; never the administrator's own id.
+    expect(f.rpcCalls).toEqual(expect.arrayContaining([
+      { name: 'usage_stats_for_user', args: { p_user_id: USER } },
+      { name: 'usage_credit_summary_for_user', args: { p_user_id: USER, p_from: null } },
+    ]));
+    expect(f.rpcCalls).toHaveLength(2);
+    // Tickets are counted in the database; the retired chat tables are not read at all. Totals never come from reading rows:
+    // the only row reads are the overview's bounded lists (5 orders, 10 ledger rows, 5 tickets, 1 subscription).
+    expect(f.selects.filter(select => select.table === 'tickets')).toContainEqual(expect.objectContaining({ count: 'exact', head: true }));
+    expect([...new Set(f.tables)].sort()).toEqual(
+      ['credit_transactions', 'payment_orders', 'profiles', 'tickets', 'user_activity_logs', 'user_subscriptions']);
+    expect(result).toMatchObject({ subscription: null, orders: [], ordersTotal: 0, transactions: [] });
+  });
+
+  it.each([
+    ['the usage function fails', { rpcError: 'usage_stats_for_user' }],
+    ['the credit summary fails', { rpcError: 'usage_credit_summary_for_user' }],
+    ['the usage answer is malformed', { usage: { conversations: '2' } }],
+    ['the ticket count is missing', { ticketCount: null }],
+  ])('fails the user details instead of showing zeros when %s', async (_name, answers) => {
+    const f = userDetailsClient(answers);
+    const error = await createAdminCaller(f.client).getUserDetails({ userId: USER }).catch((cause: unknown) => cause);
+    expect(error).toMatchObject<Partial<TRPCError>>({ code: 'INTERNAL_SERVER_ERROR', message: '读取用户详情失败，请稍后重试' });
+    expect(JSON.stringify(error)).not.toContain('private detail');
   });
 
   it('aggregates feature module page bootstrap data in one endpoint', async () => {
@@ -2759,39 +2642,23 @@ describe('adminRouter remaining performance-sensitive queries', () => {
     });
   });
 
-  it('soft-disables modules instead of physically deleting them', async () => {
-    const updates: Array<Record<string, unknown>> = [];
-    const adminSupabase = {
-      from(table: string) {
-        expect(table).toBe('modules');
-        const builder = {
-          update(payload: Record<string, unknown>) {
-            updates.push(payload);
-            return builder;
-          },
-          eq() {
-            return builder;
-          },
-          select() {
-            return builder;
-          },
-          single() {
-            return Promise.resolve({
-              data: { id: '00000000-0000-4000-8000-000000000003' },
-              error: null,
-            });
-          },
-        };
-
-        return builder;
-      },
+  it.each([null, { code: '23503' }, { code: '42501' }])('deletes one atomic batch and reports failures: %j', async error => {
+    const id = '00000000-0000-4000-8000-000000000003';
+    const remove = vi.fn();
+    const filter = vi.fn();
+    const builder: any = {
+      delete: () => { remove(); return builder; },
+      in: (column: string, ids: string[]) => { filter(column, ids); return builder; },
+      select: async () => ({ data: error ? null : [{ id }], error }),
     };
-
-    const caller = createAdminCaller(adminSupabase);
-    const result = await caller.deletePrompt({ id: '00000000-0000-4000-8000-000000000003' });
-
-    expect(result).toMatchObject({ success: true });
-    expect(updates[0]).toMatchObject({ active: false });
+    // A database without admin_delete_unused_modules yet (the code deployed before its migration): the plain delete as before.
+    const caller = createAdminCaller({ from: () => builder, rpc: async () => ({ data: null, error: { code: 'PGRST202' } }) });
+    const action = caller.removePrompts({ ids: [id, id] });
+    if (error?.code === '23503') await expect(action).rejects.toMatchObject({ code: 'CONFLICT' });
+    else if (error) await expect(action).rejects.toThrow();
+    else expect(await action).toEqual({ success: true, deletedIds: [id] });
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(filter).toHaveBeenCalledWith('id', [id]);
   });
 
   it('batch-updates featured flags as boolean module fields', async () => {

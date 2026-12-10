@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { openingGrantDigests } from './services/accountErasure/openingGrantIdentity';
+import type { User } from '@supabase/supabase-js';
 
 const createClientMock = vi.fn();
 
@@ -92,23 +94,28 @@ describe('createTRPCContext', () => {
     expect(ctx.user?.id).toBe('user-2');
   });
 
+  it('keeps an explicit anonymous verdict from the route without a second auth lookup', async () => {
+    const client = { auth: { getUser: vi.fn() } };
+    const { createTRPCContext } = await import('./trpc');
+    const context = await createTRPCContext({ headers: new Headers(), user: null, supabaseAuth: client as never });
+    expect(context.user).toBeNull();
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
   it('marks admin privileges as unavailable when service role key is missing', async () => {
     const publicClient = { role: 'public-client' };
-    const fallbackClient = { role: 'anon-fallback-client' };
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    createClientMock
-      .mockReturnValueOnce(publicClient)
-      .mockReturnValueOnce(fallbackClient);
+    createClientMock.mockReturnValueOnce(publicClient);
 
     const { createTRPCContext } = await import('./trpc');
     const ctx = await createTRPCContext({
       headers: new Headers(),
     });
 
-    expect(createClientMock).toHaveBeenCalledTimes(2);
+    expect(createClientMock).toHaveBeenCalledTimes(1);
     expect(ctx.supabase).toBe(publicClient);
     expect(ctx.supabasePublic).toBe(publicClient);
-    expect(ctx.supabaseAdmin).toBe(fallbackClient);
+    expect(ctx.supabaseAdmin).toBeNull();
     expect(ctx.hasSupabaseAdminPrivileges).toBe(false);
   });
 });
@@ -122,6 +129,10 @@ describe('protectedProcedure profile bootstrap', () => {
     email_confirmed_at: '2026-03-11T00:00:00.000Z',
     user_metadata: { full_name: 'New User' },
   };
+  beforeEach(() => {
+    process.env.OPENING_GRANT_HMAC_KEYS = JSON.stringify({ active: 'test-v1',
+      keys: { 'test-v1': Buffer.from('test-only-opening-grant-key-00001').toString('base64') } });
+  });
   const recentBootstrapCreatedAt = '2026-06-26T00:00:00.000Z';
   const legacyProfileCreatedAt = '2026-06-24T23:59:59.000Z';
 
@@ -145,6 +156,7 @@ describe('protectedProcedure profile bootstrap', () => {
     const userProfileInserts: unknown[] = [];
     const userProfileSelects: Array<{ field: string; value: unknown } | undefined> = [];
     const profileUpdates: unknown[] = [];
+    const adminProfileUpdates: unknown[] = [];
     const adminTableCalls: string[] = [];
     const profileDeletes: Array<{
       filters: Array<{ field: string; value: unknown }>;
@@ -176,11 +188,14 @@ describe('protectedProcedure profile bootstrap', () => {
 
       return transaction;
     };
-    const rpc = vi.fn().mockImplementation(async (_functionName: string, args: {
+    const rpc = vi.fn().mockImplementation(async (_functionName: string, claim: {
+      p_profile_id?: string;
       p_user_id?: string;
       p_amount?: number;
       p_idempotency_key?: string;
     }) => {
+      const args = { ...claim, p_user_id: claim.p_profile_id, p_amount: 100,
+        p_idempotency_key: `opening_grant:${claim.p_profile_id}` };
       const sequencedError = options.rpcErrorSequence?.[rpcCallIndex];
       rpcCallIndex += 1;
       const rpcError = sequencedError === undefined ? options.rpcError : sequencedError;
@@ -193,16 +208,10 @@ describe('protectedProcedure profile bootstrap', () => {
         return { data: null, error: rpcError };
       }
 
-      const transaction = writeOpeningGrantLedger(args);
+      writeOpeningGrantLedger(args);
 
       return {
-        data: [{
-          transaction_id: transaction.id,
-          balance_before: transaction.balance_before,
-          balance_after: transaction.balance_after,
-          amount: transaction.amount,
-          is_idempotent: false,
-        }],
+        data: { granted: true },
         error: null,
       };
     });
@@ -283,6 +292,10 @@ describe('protectedProcedure profile bootstrap', () => {
           },
           delete() {
             state.operation = 'delete';
+            return builder;
+          },
+          update(payload: Record<string, unknown>) {
+            adminProfileUpdates.push(payload);
             return builder;
           },
           eq(field: string, value: unknown) {
@@ -367,6 +380,7 @@ describe('protectedProcedure profile bootstrap', () => {
       userProfileInserts,
       userProfileSelects,
       profileUpdates,
+      adminProfileUpdates,
       adminTableCalls,
       profileDeletes,
       creditTransactions,
@@ -380,6 +394,7 @@ describe('protectedProcedure profile bootstrap', () => {
       hasSupabaseAdminPrivileges?: boolean;
       isEmailVerified?: boolean;
       userOverride?: unknown;
+      headers?: Headers;
     } = {},
   ) {
     const { router, protectedProcedure } = await import('./trpc');
@@ -393,7 +408,7 @@ describe('protectedProcedure profile bootstrap', () => {
     });
 
     const caller = testRouter.createCaller({
-      headers: new Headers(),
+      headers: options.headers ?? new Headers(),
       supabase: supabaseMocks.userSupabase as any,
       supabasePublic: supabaseMocks.userSupabase as any,
       supabaseAdmin: supabaseMocks.adminSupabase as any,
@@ -406,6 +421,15 @@ describe('protectedProcedure profile bootstrap', () => {
 
     return caller.readProfileContext();
   }
+
+  it('BOT-GUARD: passes the visitor IP (first forwarded address) to the opening grant for the same-IP rule, never a non-address', async () => {
+    const withIp = createProfilesSupabase();
+    await callProtectedProcedure(withIp, { headers: new Headers({ 'x-forwarded-for': '203.0.113.9, 10.0.0.1' }) });
+    expect(withIp.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_ip: '203.0.113.9' }));
+    const spoofed = createProfilesSupabase();
+    await callProtectedProcedure(spoofed, { headers: new Headers({ 'x-forwarded-for': 'not-an-ip' }) });
+    expect(spoofed.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_ip: null }));
+  });
 
   it('writes an opening grant ledger entry after creating a new user profile', async () => {
     const supabaseMocks = createProfilesSupabase();
@@ -424,12 +448,8 @@ describe('protectedProcedure profile bootstrap', () => {
       }),
     ]);
     expect(supabaseMocks.userProfileInserts).toEqual([]);
-    expect(supabaseMocks.rpc).toHaveBeenCalledWith('atomic_apply_credit_ledger_entry', {
-      p_user_id: user.id,
-      p_amount: 100,
-      p_type: 'addition',
-      p_description: 'Opening grant for new user profile bootstrap',
-      p_idempotency_key: `opening_grant:${user.id}`,
+    expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', {
+      p_profile_id: user.id, p_digests: openingGrantDigests(user as unknown as User), p_ip: null,
     });
     expect(result).toEqual({
       profileId: user.id,
@@ -458,7 +478,7 @@ describe('protectedProcedure profile bootstrap', () => {
     expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('bootstraps a logged-in dashboard-created auth user before the email verification gate', async () => {
+  it('blocks an unverified auth user before profile bootstrap or opening grant', async () => {
     const supabaseMocks = createProfilesSupabase();
     const dashboardCreatedUser = {
       ...user,
@@ -475,22 +495,57 @@ describe('protectedProcedure profile bootstrap', () => {
       message: 'EMAIL_NOT_VERIFIED',
     });
 
-    expect(supabaseMocks.profileInserts).toEqual([
-      expect.objectContaining({
-        id: user.id,
-        email: user.email,
-        nickname: 'Dashboard User',
-        role: 'user',
-        status: 'active',
-        membership_level: 'free',
-        credits: 0,
-      }),
-    ]);
+    expect(supabaseMocks.profileInserts).toEqual([]);
     expect(supabaseMocks.userProfileInserts).toEqual([]);
-    expect(supabaseMocks.rpc).toHaveBeenCalledWith('atomic_apply_credit_ledger_entry', expect.objectContaining({
-      p_user_id: user.id,
-      p_idempotency_key: `opening_grant:${user.id}`,
-    }));
+    expect(supabaseMocks.userProfileSelects).toEqual([]);
+    expect(supabaseMocks.adminTableCalls).toEqual([]);
+    expect(supabaseMocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('bootstraps a first Google OAuth user and keeps the opening grant exactly once', async () => {
+    const supabaseMocks = createProfilesSupabase();
+    const googleUser = {
+      ...user,
+      app_metadata: { provider: 'google', providers: ['google'] },
+      email_confirmed_at: null,
+      identities: [{ provider: 'google', identity_data: { sub: 'synthetic-google-sub' } }],
+    };
+    const { isEmailVerified } = await import('./lib/auth');
+
+    expect(isEmailVerified(googleUser as any)).toBe(true);
+    await expect(callProtectedProcedure(supabaseMocks, {
+      userOverride: googleUser,
+      isEmailVerified: isEmailVerified(googleUser as any),
+    })).resolves.toMatchObject({ profileId: user.id });
+    await expect(callProtectedProcedure(supabaseMocks, {
+      userOverride: googleUser,
+      isEmailVerified: isEmailVerified(googleUser as any),
+    })).resolves.toMatchObject({ profileId: user.id });
+
+    expect(supabaseMocks.profileInserts).toHaveLength(1);
+    expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
+    expect(supabaseMocks.creditTransactions).toHaveLength(1);
+  });
+
+  it('PHONE-OTP: bootstraps a phone-only account like a verified email one, with its phone and the phone grant identity', async () => {
+    const supabaseMocks = createProfilesSupabase();
+    const phoneUser = {
+      ...user, email: '', email_confirmed_at: null, phone: '8613800005678', phone_confirmed_at: '2026-11-08T00:00:00.000Z',
+      app_metadata: { provider: 'phone', providers: ['phone'] },
+      identities: [{ provider: 'phone', identity_data: { sub: user.id, phone: '8613800005678' } }], user_metadata: {},
+    };
+    const { isEmailVerified } = await import('./lib/auth');
+    expect(isEmailVerified(phoneUser as unknown as User)).toBe(true);
+    await expect(callProtectedProcedure(supabaseMocks, { userOverride: phoneUser, isEmailVerified: true }))
+      .resolves.toMatchObject({ profileId: user.id });
+    await expect(callProtectedProcedure(supabaseMocks, { userOverride: phoneUser, isEmailVerified: true }))
+      .resolves.toMatchObject({ profileId: user.id });
+    expect(supabaseMocks.profileInserts).toEqual([expect.objectContaining({ id: user.id, email: null, phone: '8613800005678' })]);
+    const digests = openingGrantDigests(phoneUser as unknown as User);
+    expect(digests.map(digest => digest.kind)).toEqual(['oauth']);
+    expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
+    expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', { p_profile_id: user.id, p_digests: digests, p_ip: null });
+    expect(supabaseMocks.creditTransactions).toHaveLength(1);
   });
 
   it('does not issue another opening grant when the profile already exists', async () => {
@@ -515,6 +570,42 @@ describe('protectedProcedure profile bootstrap', () => {
       userRole: 'user',
       userStatus: 'active',
     });
+  });
+
+  it('rejects a closed account without re-syncing identity or granting credits', async () => {
+    const supabaseMocks = createProfilesSupabase({
+      existingProfile: {
+        id: user.id, role: 'user', credits: 40, status: 'deleted', nickname: '', email: 'old@example.com',
+        created_at: '2026-09-01T00:00:00.000Z', membership_level: 'free',
+      },
+    });
+
+    await expect(callProtectedProcedure(supabaseMocks)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'ACCOUNT_CLOSED: 账号已注销',
+    });
+    expect(supabaseMocks.profileInserts).toEqual([]);
+    expect(supabaseMocks.profileUpdates).toEqual([]);
+    expect(supabaseMocks.adminProfileUpdates).toEqual([]);
+    expect(supabaseMocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('backfills nickname with the user client and syncs email only through the server client', async () => {
+    const existingProfile = {
+      id: user.id, role: 'user', credits: 100, status: 'active', nickname: '', email: 'old@example.com',
+      created_at: legacyProfileCreatedAt,
+    };
+    const supabaseMocks = createProfilesSupabase({ existingProfile });
+
+    await callProtectedProcedure(supabaseMocks);
+
+    expect(supabaseMocks.profileUpdates).toEqual([{ nickname: 'New User' }]);
+    expect(supabaseMocks.adminProfileUpdates).toEqual([{ email: user.email }]);
+
+    const withoutServerClient = createProfilesSupabase({ existingProfile });
+    await callProtectedProcedure(withoutServerClient, { hasSupabaseAdminPrivileges: false });
+    expect(withoutServerClient.profileUpdates).toEqual([{ nickname: 'New User' }]);
+    expect(withoutServerClient.adminProfileUpdates).toEqual([]);
   });
 
   it('does not issue an opening grant when server-side profile creation fails', async () => {
@@ -590,10 +681,7 @@ describe('protectedProcedure profile bootstrap', () => {
       }),
     ]);
     expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
-    expect(supabaseMocks.rpc).toHaveBeenCalledWith('atomic_apply_credit_ledger_entry', expect.objectContaining({
-      p_user_id: user.id,
-      p_idempotency_key: `opening_grant:${user.id}`,
-    }));
+    expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_profile_id: user.id }));
     expect(supabaseMocks.creditTransactions).toEqual([
       expect.objectContaining({
         user_id: user.id,
@@ -713,10 +801,7 @@ describe('protectedProcedure profile bootstrap', () => {
       code: 'INTERNAL_SERVER_ERROR',
       message: expect.stringContaining('profile_bootstrap_failed'),
     });
-    expect(supabaseMocks.rpc).toHaveBeenCalledWith('atomic_apply_credit_ledger_entry', expect.objectContaining({
-      p_type: 'addition',
-      p_idempotency_key: `opening_grant:${user.id}`,
-    }));
+    expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_profile_id: user.id }));
     expect(supabaseMocks.profileDeletes).toEqual([
       {
         deleted: true,

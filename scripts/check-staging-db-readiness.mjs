@@ -11,14 +11,13 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
 import { Client as PgClient } from 'pg';
+import { hostHasProductionSignal, isSupabaseLikeHost } from './staging-db-host.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const requiredEnvKeys = ['DATABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_APP_URL'];
 const optionalEnvKeys = ['EXPECTED_SUPABASE_PROJECT_REF', 'EXPECTED_APP_HOST'];
-const defaultExpectedAppHost = 'graylumai-staging.vercel.app';
-const knownProductionHostFragments = ['app.graylum.com'];
-const productionWordPattern = /(^|[-_.])prod(uction)?($|[-_.])/i;
+const defaultExpectedAppHost = 'auth-staging.graylum.com';
 
 const requiredFunctionTargets = [
   'atomic_pre_deduct',
@@ -28,16 +27,13 @@ const requiredFunctionTargets = [
   'atomic_finalize_ai_success',
   'atomic_finalize_ai_failure',
   'atomic_finalize_ai_abort',
-  'atomic_apply_invitation_rebate',
   'atomic_apply_credit_ledger_entry',
-  'atomic_claim_invitation_code',
   'atomic_fulfill_credit_package',
   'atomic_fulfill_membership_invoice',
-  'validate_invitation_code',
 ];
-
-const optionalFunctionTargets = ['is_admin'];
-const functionTargets = [...requiredFunctionTargets, ...optionalFunctionTargets];
+// is_admin is optional; the invitation reward RPCs were retired by 0266 and must be absent.
+const retiredFunctionTargets = ['atomic_apply_invitation_rebate', 'atomic_claim_invitation_code', 'validate_invitation_code'];
+const functionTargets = [...requiredFunctionTargets, 'is_admin', ...retiredFunctionTargets];
 
 const tableTargets = [
   'conversations',
@@ -167,12 +163,6 @@ function parseUrl(value, label) {
   }
 }
 
-function hostHasProductionSignal(hostname) {
-  const normalized = hostname.toLowerCase();
-  return knownProductionHostFragments.some((fragment) => normalized.includes(fragment))
-    || productionWordPattern.test(normalized);
-}
-
 function getSupabaseProjectRef(supabaseUrl) {
   const hostname = supabaseUrl.hostname.toLowerCase();
   const [firstSegment] = hostname.split('.');
@@ -202,8 +192,8 @@ function getSafeEnvironmentMetadata() {
     }
   }
 
-  if (!appHost.includes(expectedAppHost.toLowerCase())) {
-    productionSignals.push(`app host does not include expected staging host ${expectedAppHost}`);
+  if (appHost !== expectedAppHost.toLowerCase()) {
+    productionSignals.push(`app host does not match expected staging host ${expectedAppHost}`);
   }
 
   if (!isSupabaseLikeHost(supabaseHost)) {
@@ -232,12 +222,6 @@ function getSafeEnvironmentMetadata() {
   };
 }
 
-function isSupabaseLikeHost(hostname) {
-  return hostname.endsWith('.supabase.co')
-    || hostname.endsWith('.supabase.com')
-    || hostname.includes('.pooler.supabase.com')
-    || hostname.includes('supabase');
-}
 
 class SafetyError extends Error {
   constructor(message) {
@@ -417,9 +401,9 @@ const readinessCountsQuery = `
         or key ilike '%price%'
         or key ilike '%token%'
     ) as billing_related_system_settings,
-    (select count(*)::int from public.ai_models where api_key is not null) as ai_models_with_api_key
+    (select count(*)::int from jsonb_array_elements(coalesce(public.platform_secret_status(), '[]'::jsonb)) as status(value)
+      where status.value->>'configured' = 'true') as platform_secrets_configured
 `;
-
 function summarizeFunctions(rows) {
   return rows.map((row) => ({
     name: row.target,
@@ -529,8 +513,8 @@ function buildDriftSummary(readiness, environment) {
 }
 
 function findUnsafeFunctionPosture(functions) {
-  const findings = [];
-  const isAdminFunction = functions.find((fn) => fn.name === 'is_admin');
+  const findings = functions.filter((fn) => retiredFunctionTargets.includes(fn.name) && fn.exists)
+    .map((fn) => `retired function still present: ${fn.name}`), isAdminFunction = functions.find((fn) => fn.name === 'is_admin');
 
   if (!isAdminFunction?.exists) {
     return findings;
@@ -659,7 +643,7 @@ function printHumanReport(report) {
     writeStdout(`- is_admin EXECUTE authenticated: ${yesNo(isAdminFunction.grants.authenticatedExecute)}`);
     writeStdout(`- is_admin EXECUTE service_role: ${yesNo(isAdminFunction.grants.serviceRoleExecute)}`);
   }
-  writeStdout(`- is_admin posture warnings: ${listOrNone(report.drift.unsafeFunctionPosture)}`);
+  writeStdout(`- function posture warnings (is_admin, retired RPCs): ${listOrNone(report.drift.unsafeFunctionPosture)}`);
   writeStdout('');
   writeStdout('Grant review');
   writeStdout(`- client-role grants to review: ${report.drift.unsafeGrants.length}`);
@@ -676,7 +660,7 @@ function printHumanReport(report) {
   writeStdout(`- active credit_packages: ${report.database.counts.active_credit_packages}`);
   writeStdout(`- system_settings: ${report.database.counts.system_settings}`);
   writeStdout(`- billing-related system_settings: ${report.database.counts.billing_related_system_settings}`);
-  writeStdout(`- ai_models rows with api_key non-null: ${report.database.counts.ai_models_with_api_key}`);
+  writeStdout(`- configured platform secrets: ${report.database.counts.platform_secrets_configured}`);
   writeStdout('');
   writeStdout('Readiness result');
   writeStdout(`- ${report.ready ? 'PASS' : 'GAPS_FOUND'}`);
