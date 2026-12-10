@@ -68,6 +68,17 @@ describe('data review page access follows the server', () => {
     expect(html).toContain('/app/profile?tab=subscription');
     expect(text(html)).not.toContain('作品数据（近');
   });
+  it('a saved copy never outlives a refusal: once the re-read is refused, the upgrade note replaces the shown data', () => {
+    // The page's reads are kept in this browser (lib/persisted-cache.ts) and shown at once; when the membership has ended,
+    // the re-read behind them fails while the saved data is still in the query. The refusal wins.
+    const saved = { windowDays: 90, connections: [{ id: 'c1', platform: 'x' }], posts: [post()] };
+    state.data = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: saved };
+    state.connections = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: [] };
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(text(html)).toContain('这项功能需要会员');
+    expect(text(html)).not.toContain('合成作品');
+    expect(text(html)).not.toContain('近 90 天数据');
+  });
   it('a member opens on the trend dashboard; the posts tab is still there', () => {
     state.data = ok({ windowDays: 30, connections: [{ id: 'c1', platform: 'x' }], posts: [post()] });
     const html = renderToStaticMarkup(<DataReviewView />);

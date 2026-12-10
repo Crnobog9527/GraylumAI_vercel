@@ -40,6 +40,23 @@ describe('persisted query cache', () => {
     expect(fresh.getQueryData(key(['credits', 'createCheckout']))).toBeUndefined();
   });
 
+  it('keeps the data review page\'s reads, and none of its writes or other reads', () => {
+    const s = storage();
+    const qc = client([
+      [key(['publishMonitor', 'connections']), [{ id: 'c1' }]], [key(['publishMonitor', 'data']), { windowDays: 30, posts: [] }],
+      [key(['publishMonitor', 'trend']), { weeks: [] }], [key(['publishMonitor', 'postHistory'], { postId: 'p1' }), ['h']],
+      [key(['publishMonitor', 'settings']), { autoReviewEnabled: true }],
+    ]);
+    persistQueryCache(qc, USER, { storage: s, now: NOW, build: 'b1' });
+    const fresh = new QueryClient();
+    expect(restoreQueryCache(fresh, USER, { storage: s, now: NOW + 1000, build: 'b1' })).toBe(true);
+    expect(fresh.getQueryData(key(['publishMonitor', 'connections']))).toEqual([{ id: 'c1' }]);
+    expect(fresh.getQueryData(key(['publishMonitor', 'data']))).toEqual({ windowDays: 30, posts: [] });
+    expect(fresh.getQueryData(key(['publishMonitor', 'trend']))).toEqual({ weeks: [] });
+    expect(fresh.getQueryData(key(['publishMonitor', 'postHistory'], { postId: 'p1' }))).toBeUndefined();
+    expect(fresh.getQueryData(key(['publishMonitor', 'settings']))).toBeUndefined();
+  });
+
   it('shows nothing of another user, another build, or an older day, and drops what it refused', () => {
     for (const [user, build, now] of [[OTHER, 'b1', NOW], [USER, 'b2', NOW], [USER, 'b1', NOW + CACHE_MAX_AGE_MS + 1], [null, 'b1', NOW]] as const) {
       const s = storage();

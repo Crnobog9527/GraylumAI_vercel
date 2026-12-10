@@ -19,6 +19,9 @@ export const CACHE_MAX_AGE_MS = 24 * 3600_000;
 export const PERSISTED_PATHS: ReadonlySet<string> = new Set([
   'opc.conversations', 'opc.list', 'opc.library', 'opc.catalog', 'opc.businesses', 'opc.sessionResults',
   'runtime.view', 'runtime.choices', 'user.getUserProfile', 'user.getEntitlements', 'credits.getBalance', 'publishMonitor.features',
+  // The data review page (Owner 2026-12-10: show the last read at once, then refresh). Only the user's own connections, post data
+  // and weekly trend; no token or secret is in them. A refused re-read (membership ended, switch off) still wins over the copy.
+  'publishMonitor.connections', 'publishMonitor.data', 'publishMonitor.trend',
 ]);
 /** The reads that are per conversation: only the most recent ones are kept. */
 const PER_CONVERSATION = new Set(['runtime.view', 'opc.sessionResults']);
