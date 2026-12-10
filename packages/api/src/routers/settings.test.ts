@@ -198,14 +198,19 @@ const validMembershipPlan = {
 describe('getPublicReadClient', () => {
   it('intentionally exposes only the D3 comparison limit through the public settings allowlist', async () => {
     const rows = [{ key: 'fusion_compare_max_models', value: 4 }, { key: 'runtime_purpose_budgets', value: 'private' }];
+    let reads = 0;
     const caller = settingsRouter.createCaller({
       supabasePublic: { from: () => ({ select: () => ({ in: (_column: string, keys: string[]) => {
+        reads++;
         expect(keys).toContain('fusion_compare_max_models');
         expect(keys).not.toContain('runtime_purpose_budgets');
         return Promise.resolve({ data: rows.filter(row => keys.includes(row.key)), error: null });
       } }) }) },
     } as unknown as Parameters<typeof settingsRouter.createCaller>[0]);
-    expect(await caller.getSystemSettings()).toEqual({ fusion_compare_max_models: 4 });
+    const { withCatalogRequest } = await import('../services/turn/settings/catalogCache');
+    const settings = await withCatalogRequest(() => Promise.all([caller.getSystemSettings(), caller.getSystemSettings()]), true);
+    expect(settings).toEqual([{ fusion_compare_max_models: 4 }, { fusion_compare_max_models: 4 }]);
+    expect(reads).toBe(1);
   });
 
   it('uses the public client even when admin credentials are configured', () => {

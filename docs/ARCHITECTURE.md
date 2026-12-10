@@ -198,7 +198,8 @@ queries can share an ongoing profile check. A GET displaying the profile or bala
 signed-in user's profile row returned by that check. Every mutation starts its own check.
 
 The tRPC handler calls the login service once and returns 503 if that service is unavailable.
-It reads maintenance mode on each request. In a page GET the same service-role query fetches the
+It reads maintenance mode for each batch subject to maintenance. A wholly allowlisted batch reads
+public settings through anonymous RLS. In a protected page GET the same service-role query fetches the
 settings used by the listed page procedures. The rows are scoped to that request and client.
 The model pickers share model rows and plan limits within a GET batch. Deletion checks remain live.
 

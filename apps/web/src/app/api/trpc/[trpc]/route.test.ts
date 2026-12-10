@@ -181,13 +181,15 @@ it.each(['unavailable', 'signed out'] as const)('uses one auth lookup when %s an
  if (mode === 'unavailable') expect(mocks.handle).not.toHaveBeenCalled();
 });
 
-it('lets a full batch of ten through to tRPC', async () => {
+it('lets a full maintenance-allowlisted batch through without a service-role settings lookup', async () => {
  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
  mocks.auth.mockReturnValue({auth:{getUser:async()=>({data:{user:null}})}});
- mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false},error:null})})})})});
  mocks.handle.mockResolvedValue(new Response('ok'));
  const calls=Array.from({length:10},()=>'settings.getSystemSettings').join(',');
+ const readSettings = vi.fn(() => { throw new Error('redundant privileged read'); });
+ mocks.admin.mockReturnValue({from: readSettings});
  const res=await POST({url:`http://localhost/api/trpc/${calls}?batch=1`,headers:new Headers(),cookies:{getAll:()=>[]}} as unknown as NextRequest);
+ expect(readSettings).not.toHaveBeenCalled();
  expect(await res.text()).toBe('ok');
  expect(mocks.handle).toHaveBeenCalledTimes(1);
 });

@@ -106,7 +106,9 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
   const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY, { global: { fetch: budgetFetch } })
     : null;
-  const maintenanceModeEnabled = await isMaintenanceModeEnabled(admin, user ? paths : paths.filter(p => p === 'publishMonitor.features'));
+  // A wholly allowlisted batch is admitted in both switch states; its public reader still uses anonymous RLS.
+  const maintenanceModeEnabled = !isTrpcRequestAllowedDuringMaintenance(paths)
+    && await isMaintenanceModeEnabled(admin, user ? paths : paths.filter(p => p === 'publishMonitor.features'));
 
   if (maintenanceModeEnabled) {
     let isAdminUser = false;
@@ -122,23 +124,21 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
 
     if (!isAdminUser) {
-      if (!isTrpcRequestAllowedDuringMaintenance(paths)) {
-        logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
-        return new Response(
-          JSON.stringify({
-            error: {
-              code: 'SERVICE_UNAVAILABLE',
-              message: '系统维护中，暂时无法使用该接口',
-            },
-          }),
-          {
-            status: 503,
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          }
-        );
-      }
+      logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'SERVICE_UNAVAILABLE',
+            message: '系统维护中，暂时无法使用该接口',
+          },
+        }),
+        {
+          status: 503,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }
+      );
     }
   }
 

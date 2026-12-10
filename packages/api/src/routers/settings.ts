@@ -29,6 +29,7 @@ import { createSafeInternalError, createSafeServiceUnavailableError } from '../l
 import { logger } from '../lib/logger';
 import { MODEL_IDENTITY_GUARD_KEY } from '../services/modelIdentity/guardSetting';
 import { getPublicOffers } from './publicOffers';
+import { requestQueryRead } from '../services/turn/settings/catalogCache';
 import { swallow } from '../lib/swallow';
 
 const USER_FACING_SYSTEM_SETTING_KEYS = [
@@ -288,10 +289,10 @@ export const settingsRouter = router({
   // Public: Get system settings (for display purposes)
   getSystemSettings: publicProcedure.query(async ({ ctx }) => {
     const readClient = getPublicReadClient(ctx);
-    const { data, error } = await readClient
+    const { data, error } = await requestQueryRead(readClient, 'public-system-settings', () => readClient
       .from('system_settings')
       .select('key, value')
-      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]);
+      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]));
 
     if (error) {
       throw createSafeInternalError(error, '获取系统设置失败，请稍后重试');
