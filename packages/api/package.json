@@ -136,8 +136,8 @@
   "dependencies": {
     "@modelcontextprotocol/client": "2.2.0",
     "@openai/agents": "0.18.0",
-    "@supabase/supabase-js": "^2.118.0",
-    "@trpc/server": "^11.22.1",
+    "@supabase/supabase-js": "^2.119.2",
+    "@trpc/server": "^11.31.6",
     "@upstash/ratelimit": "^2.2.0",
     "@upstash/redis": "^1.41.0",
     "ajv": "8.20.0",
