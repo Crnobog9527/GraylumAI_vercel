@@ -393,7 +393,7 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(vitest@4.1.12)
       eslint:
-        specifier: ^10.15.0
+        specifier: 10.15.0
         version: 10.15.0(jiti@2.7.0)
       tsx:
         specifier: 4.22.0
