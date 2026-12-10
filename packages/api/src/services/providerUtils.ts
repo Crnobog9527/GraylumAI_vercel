@@ -26,24 +26,6 @@ export function looksLikeOpenRouterKey(apiKey?: string | null) {
   return Boolean(apiKey?.startsWith('sk-or-'));
 }
 
-export function getFallbackProviderApiKey() {
-  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (openRouterKey) return openRouterKey;
-
-  return null;
-}
-
-export function getConfiguredProviderApiKey(apiKey?: string | null) {
-  const explicitKey = apiKey?.trim();
-  return explicitKey || getFallbackProviderApiKey();
-}
-
-export function getConfiguredProviderApiKeySource(apiKey?: string | null) {
-  if (apiKey?.trim()) return 'database';
-  if (process.env.OPENROUTER_API_KEY?.trim()) return 'env:OPENROUTER_API_KEY';
-  return null;
-}
-
 export function usesOpenAICompatibleApi(params: {
   endpoint?: string | null;
   apiKey?: string | null;
@@ -82,4 +64,12 @@ export async function getProviderErrorMessage(response: Response) {
   } catch {
     return errorText || `HTTP ${response.status}`;
   }
+}
+
+// The same default is used for capability detection, connection tests and chat.
+export function resolveOpenAICompatibleEndpoint(provider?: string | null, endpoint?: string | null) {
+ return normalizeOpenAICompatibleEndpoint(endpoint) || (provider === 'openai' ? 'https://openrouter.ai/api/v1/chat/completions' : null);
+}
+export function isOpenRouterEndpoint(endpoint: string) {
+ try { const url = new URL(endpoint); return url.origin === 'https://openrouter.ai' && !url.username && !url.password && url.pathname === '/api/v1/chat/completions' && !url.search && !url.hash; } catch { return false; }
 }

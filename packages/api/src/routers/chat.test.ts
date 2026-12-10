@@ -1,5 +1,6 @@
 import { TRPCError } from '@trpc/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../services/artifacts/chat',()=>({skillChatService:()=>({stats:async()=>[]})}));
 import { buildConversationStats, getConversationsWithStats } from './chat';
 
 describe('buildConversationStats', () => {

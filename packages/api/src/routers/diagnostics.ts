@@ -6,16 +6,15 @@
  */
 
 import { router, adminProcedure } from '../trpc';
-import { getConfiguredProviderApiKeySource } from '../services/providerUtils';
+import { openRouterKeyConfigured } from '../services/models/openRouterKey';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { DiagnosticsService, type DiagnosticCategory } from '../services/diagnostics';
+import { deleteOldDiagnosticResults } from '../services/diagnosticsResults';
 import { createSafeInternalError } from '../lib/publicError';
 import { logger } from '../lib/logger';
 
 const DIAGNOSTICS_RUN_FAILURE_MESSAGE = '诊断执行失败，请稍后重试';
-const DIAGNOSTICS_RUNTIME_PROOF_FAILURE_MESSAGE = '加载运行时凭证失败，请稍后重试';
-const DIAGNOSTICS_BATCH_RESULTS_FAILURE_MESSAGE = '读取诊断批次结果失败，请稍后重试';
 const DIAGNOSTICS_CLEANUP_FAILURE_MESSAGE = '清理诊断记录失败，请稍后重试';
 
 function logDiagnosticsFallback(message: string, context: Record<string, unknown> = {}) {
@@ -31,16 +30,6 @@ function createSummaryStatsFallback() {
     pass_rate: 0,
     avg_latency_ms: 0,
     last_run: null,
-  };
-}
-
-function createRuntimeProofFallback(hours: number) {
-  return {
-    found: false,
-    status: 'error' as const,
-    message: DIAGNOSTICS_RUNTIME_PROOF_FAILURE_MESSAGE,
-    checkedAt: new Date().toISOString(),
-    hours,
   };
 }
 
@@ -80,7 +69,7 @@ async function getRecentRunsData(
   return Array.from(batches.values()).slice(0, limit);
 }
 
-async function getDiagnosticsHealthCheck(supabase: any) {
+async function getDiagnosticsHealthCheck(supabase: any, supabaseAdmin: any) {
   const checks: Record<string, { ok: boolean; message: string }> = {};
 
   try {
@@ -109,28 +98,18 @@ async function getDiagnosticsHealthCheck(supabase: any) {
     checks.aiModels = { ok: false, message: '模型配置读取异常，请检查服务端日志' };
   }
 
-  const configuredKeySource = getConfiguredProviderApiKeySource();
-  const hasEnvApiKey = Boolean(configuredKeySource?.startsWith('env:'));
-  let hasDbApiKey = false;
+  // The platform OpenRouter key (admin third-party keys page, OR-1); no environment fallback.
   try {
-    const { data: modelsWithKey } = await supabase
-      .from('ai_models')
-      .select('api_key')
-      .eq('is_active', 'true')
-      .not('api_key', 'is', null);
-    hasDbApiKey = (modelsWithKey?.length ?? 0) > 0 &&
-      modelsWithKey!.some((model: { api_key?: string | null }) => Boolean(model.api_key && model.api_key.length > 0));
+    const hasApiKey = await openRouterKeyConfigured(supabaseAdmin);
+    checks.apiKey = {
+      ok: hasApiKey,
+      message: hasApiKey
+        ? 'OK (已配置)'
+        : 'OpenRouter 密钥未填写，请到后台“第三方密钥”页填写',
+    };
   } catch {
-    // ignore database lookup failures and rely on env result
+    checks.apiKey = { ok: false, message: '暂时无法读取第三方密钥状态，请检查服务端日志' };
   }
-
-  const hasApiKey = hasEnvApiKey || hasDbApiKey;
-  checks.apiKey = {
-    ok: hasApiKey,
-    message: hasApiKey
-      ? 'OK (已配置)'
-      : 'API 密钥未配置，请检查服务配置',
-  };
 
   const allOk = Object.values(checks).every((check) => check.ok);
   const failedCount = Object.values(checks).filter((check) => !check.ok).length;
@@ -147,20 +126,19 @@ export const diagnosticsRouter = router({
   getDashboard: adminProcedure
     .input(z.object({
       summaryHours: z.number().min(1).max(168).default(24),
-      runtimeHours: z.number().min(1).max(168).default(72),
       recentRunsLimit: z.number().min(1).max(20).default(5),
     }).optional())
     .query(async ({ ctx, input }) => {
       const summaryHours = input?.summaryHours ?? 24;
-      const runtimeHours = input?.runtimeHours ?? 72;
       const recentRunsLimit = input?.recentRunsLimit ?? 5;
 
       const service = new DiagnosticsService({
-        supabase: ctx.supabase,
+        supabase: ctx.userScopedSupabase,
+        supabaseAdmin: ctx.supabaseAdmin,
         userId: ctx.profileId,
       });
 
-      const [latestResults, summaryStats, healthCheck, runtimeProof, recentRuns] = await Promise.all([
+      const [latestResults, summaryStats, healthCheck, recentRuns] = await Promise.all([
         service.getLatestResults().catch(() => {
           logDiagnosticsFallback('diagnostics_latest_results_failed');
           return [];
@@ -169,19 +147,14 @@ export const diagnosticsRouter = router({
           logDiagnosticsFallback('diagnostics_summary_stats_failed', { hours: summaryHours });
           return createSummaryStatsFallback();
         }),
-        getDiagnosticsHealthCheck(ctx.supabase),
-        service.getLatestRuntimeProof(runtimeHours).catch(() => {
-          logDiagnosticsFallback('diagnostics_runtime_proof_failed', { hours: runtimeHours });
-          return createRuntimeProofFallback(runtimeHours);
-        }),
-        getRecentRunsData(ctx.supabase, recentRunsLimit),
+        getDiagnosticsHealthCheck(ctx.userScopedSupabase, ctx.supabaseAdmin),
+        getRecentRunsData(ctx.supabaseAdmin, recentRunsLimit),
       ]);
 
       return {
         latestResults,
         summaryStats,
         healthCheck,
-        runtimeProof,
         recentRuns,
       };
     }),
@@ -195,7 +168,8 @@ export const diagnosticsRouter = router({
     }).optional())
     .mutation(async ({ ctx, input }) => {
       const service = new DiagnosticsService({
-        supabase: ctx.supabase,
+        supabase: ctx.userScopedSupabase,
+        supabaseAdmin: ctx.supabaseAdmin,
         userId: ctx.profileId,
         runType: input?.runType ?? 'manual',
       });
@@ -213,12 +187,13 @@ export const diagnosticsRouter = router({
    */
   runCategoryTests: adminProcedure
     .input(z.object({
-      category: z.enum(['ai', 'billing', 'security', 'performance', 'data']),
+      category: z.enum(['ai', 'billing']),
       runType: z.enum(['manual', 'cron', 'ci']).default('manual'),
     }))
     .mutation(async ({ ctx, input }) => {
       const service = new DiagnosticsService({
-        supabase: ctx.supabase,
+        supabase: ctx.userScopedSupabase,
+        supabaseAdmin: ctx.supabaseAdmin,
         userId: ctx.profileId,
         runType: input.runType,
       });
@@ -240,7 +215,8 @@ export const diagnosticsRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       const service = new DiagnosticsService({
-        supabase: ctx.supabase,
+        supabase: ctx.userScopedSupabase,
+        supabaseAdmin: ctx.supabaseAdmin,
         userId: ctx.profileId,
         runType: 'manual',
       });
@@ -258,140 +234,6 @@ export const diagnosticsRouter = router({
     }),
 
   /**
-   * 获取测试定义列表
-   */
-  getTestDefinitions: adminProcedure
-    .query(async ({ ctx }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.supabase,
-        userId: ctx.profileId,
-      });
-
-      return service.getTestDefinitions();
-    }),
-
-  /**
-   * 获取最新测试结果
-   */
-  getLatestResults: adminProcedure
-    .query(async ({ ctx }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.supabase,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const results = await service.getLatestResults();
-        return results;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_latest_results_failed');
-        return [];
-      }
-    }),
-
-  /**
-   * 获取测试历史
-   */
-  getTestHistory: adminProcedure
-    .input(z.object({
-      testId: z.string(),
-      limit: z.number().min(1).max(100).default(10),
-    }))
-    .query(async ({ ctx, input }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.supabase,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const history = await service.getTestHistory(input.testId, input.limit);
-        return history;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_test_history_failed', { limit: input.limit });
-        return [];
-      }
-    }),
-
-  /**
-   * 获取诊断摘要统计
-   */
-  getSummaryStats: adminProcedure
-    .input(z.object({
-      hours: z.number().min(1).max(168).default(24), // 最多 7 天
-    }).optional())
-    .query(async ({ ctx, input }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.supabase,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const stats = await service.getSummaryStats(input?.hours ?? 24);
-        return stats;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_summary_stats_failed', { hours: input?.hours ?? 24 });
-        return createSummaryStatsFallback();
-      }
-    }),
-
-  getLatestRuntimeProof: adminProcedure
-    .input(z.object({
-      hours: z.number().min(1).max(168).default(72),
-    }).optional())
-    .query(async ({ ctx, input }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.supabase,
-        userId: ctx.profileId,
-      });
-
-      try {
-        return await service.getLatestRuntimeProof(input?.hours ?? 72);
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_runtime_proof_failed', { hours: input?.hours ?? 72 });
-        return createRuntimeProofFallback(input?.hours ?? 72);
-      }
-    }),
-
-  /**
-   * 获取最近的诊断运行记录
-   */
-  getRecentRuns: adminProcedure
-    .input(z.object({
-      limit: z.number().min(1).max(20).default(5),
-    }).optional())
-    .query(async ({ ctx, input }) => getRecentRunsData(ctx.supabase, input?.limit ?? 5)),
-
-  /**
-   * 获取指定批次的结果
-   */
-  getBatchResults: adminProcedure
-    .input(z.object({
-      batchId: z.string(),
-    }))
-    .query(async ({ ctx, input }) => {
-      const { data, error } = await ctx.supabase
-        .from('diagnostic_results')
-        .select('*')
-        .eq('batch_id', input.batchId)
-        .order('created_at', { ascending: true });
-
-      if (error) {
-        throw createSafeInternalError(error, DIAGNOSTICS_BATCH_RESULTS_FAILURE_MESSAGE);
-      }
-
-      return (data ?? []).map((row) => ({
-        testId: row.test_id,
-        testName: row.test_name,
-        category: row.category,
-        status: row.status,
-        message: row.message ?? '',
-        details: row.details,
-        latencyMs: row.latency_ms ?? 0,
-        createdAt: row.created_at,
-      }));
-    }),
-
-  /**
    * 清理旧的诊断记录
    */
   cleanupOldResults: adminProcedure
@@ -401,27 +243,19 @@ export const diagnosticsRouter = router({
     .mutation(async ({ ctx, input }) => {
       const daysToKeep = input?.daysToKeep ?? 30;
 
-      const { data, error } = await ctx.supabase.rpc('cleanup_old_diagnostic_results', {
-        p_days_to_keep: daysToKeep,
-      });
-
-      if (error) {
+      let deletedCount: number;
+      try {
+        deletedCount = await deleteOldDiagnosticResults(ctx.supabaseAdmin, daysToKeep);
+      } catch (error) {
         throw createSafeInternalError(error, DIAGNOSTICS_CLEANUP_FAILURE_MESSAGE);
       }
 
       return {
         success: true,
-        deletedCount: data ?? 0,
+        deletedCount,
         message: `已清理 ${daysToKeep} 天前的诊断记录`,
       };
     }),
-
-  /**
-   * 系统健康检查 (快速)
-   * 不运行完整测试，只检查关键状态
-   */
-  healthCheck: adminProcedure
-    .query(async ({ ctx }) => getDiagnosticsHealthCheck(ctx.supabase)),
 });
 
 export default diagnosticsRouter;

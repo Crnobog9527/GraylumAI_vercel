@@ -1,9 +1,16 @@
 import { initTRPC, TRPCError } from '@trpc/server';
+import { rateLimitErrorFormatter } from './lib/rateLimitError';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { getAuthProvider, isEmailVerified } from './lib/auth';
 import { ensureWorkspaceServerEnv } from './lib/serverEnv';
 import { logger } from './lib/logger';
-
+import { assertUsableUserStatus, normalizeUserStatus } from './lib/accountStatus';
+import {createRuntimeBudget,withRuntimeBudget,type RuntimeBudget} from './services/turn/settings/budget';
+import { openingGrantDigests, openingGrantIp } from './services/accountErasure/openingGrantIdentity';
+import { noteOpeningGrant } from './services/signupGuard/giftAlert';
+import { deriveProfileNickname, profileIdentityUpdate, profileInsertPhone } from './lib/profileIdentity';
+import { procedureRateLimit } from './middleware/procedureRateLimit';
+export {createRuntimeBudget,withRuntimeBudget};
 type ApiSupabaseClient = SupabaseClient<any, 'public', any>;
 type ApiContext = Awaited<ReturnType<typeof createTRPCContext>>;
 type ProfileBootstrapFailureReason =
@@ -11,44 +18,30 @@ type ProfileBootstrapFailureReason =
   | 'opening_grant_failed'
   | 'service_role_unavailable';
 
-const PROFILE_SELECT = 'id, role, credits, status, nickname, email, membership_level, created_at';
+const PROFILE_SELECT = 'id, role, credits, status, nickname, email, phone, membership_level, created_at';
 const PROFILE_BOOTSTRAP_RECOVERY_CUTOFF_MS = Date.parse('2026-06-25T00:00:00.000Z');
-
-function deriveProfileNickname(user: User): string {
-  const metadata = user.user_metadata ?? {};
-  const candidates = [
-    metadata.nickname,
-    metadata.display_name,
-    metadata.full_name,
-    metadata.name,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim().slice(0, 80);
-    }
-  }
-
-  const emailPrefix = user.email?.split('@')[0]?.trim();
-  if (emailPrefix) {
-    return emailPrefix.slice(0, 80);
-  }
-
-  return `user-${user.id.slice(0, 8)}`;
-}
 
 export const createTRPCContext = async (opts: {
   headers: Headers;
+  runtimeBudget?: RuntimeBudget;
   user?: User | null;
   supabaseAuth?: ApiSupabaseClient | null;
+  /** Runs work after the response (Next after(), Vercel waitUntil); absent outside a route handler. */
+  scheduleAfter?: (task: () => Promise<unknown>) => void;
+  refreshPublicSite?: () => void;
+  /** This deployment's origin, for internal relays (FUSION-BACKGROUND). */
+  origin?: string;
 }) => {
+  const runtimeBudget=opts.runtimeBudget??createRuntimeBudget();
+  const budgetFetch=withRuntimeBudget(runtimeBudget,fetch,true);
   ensureWorkspaceServerEnv();
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const hasSupabaseAdminPrivileges = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const supabasePublic = createClient(supabaseUrl, supabaseAnonKey);
-  const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || supabaseAnonKey;
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+  const supabasePublic = createClient(supabaseUrl, supabaseAnonKey, {global:{fetch:budgetFetch}});
+  const supabaseAdmin = hasSupabaseAdminPrivileges
+    ? createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY!, {global:{fetch:budgetFetch}})
+    : null;
 
   let user = opts.user ?? null;
   let supabaseAuth = opts.supabaseAuth ?? null;
@@ -61,6 +54,7 @@ export const createTRPCContext = async (opts: {
     if (token) {
       supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, {
         global: {
+          fetch:budgetFetch,
           headers: {
             Authorization: `Bearer ${token}`,
           },
@@ -72,9 +66,7 @@ export const createTRPCContext = async (opts: {
         user = authUser;
       }
     }
-  }
-
-  if (!user && supabaseAuth) {
+  } else if (opts.user === undefined && supabaseAuth) {
     const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser();
     if (!error && authUser) {
       user = authUser;
@@ -83,9 +75,12 @@ export const createTRPCContext = async (opts: {
 
   return {
     ...opts,
+    runtimeBudget,
     supabase: supabaseAuth ?? supabasePublic,
     supabasePublic,
-    supabaseAdmin,
+    // Keep the admin writer absent when the service-role credential is absent.
+    // Privileged procedures are guarded by hasSupabaseAdminPrivileges.
+    supabaseAdmin: supabaseAdmin as ApiSupabaseClient,
     supabaseAuth,
     hasSupabaseAdminPrivileges,
     user,
@@ -94,12 +89,10 @@ export const createTRPCContext = async (opts: {
   };
 };
 
-const t = initTRPC.context<typeof createTRPCContext>().create();
+const t = initTRPC.context<typeof createTRPCContext>().create({ errorFormatter: rateLimitErrorFormatter });
 
-export const router = t.router;
+export const { router, mergeRouters } = t;
 export const publicProcedure = t.procedure;
-
-const OPENING_GRANT_CREDITS = 100;
 
 function getOpeningGrantIdempotencyKey(userId: string) {
   return `opening_grant:${userId}`;
@@ -119,14 +112,6 @@ function getErrorMessage(error: unknown): string {
 
 function normalizeUserRole(role: unknown): 'user' | 'admin' {
   return role === 'admin' ? 'admin' : 'user';
-}
-
-function normalizeUserStatus(status: unknown): 'active' | 'disabled' | 'banned' {
-  if (status === 'disabled' || status === 'banned') {
-    return status;
-  }
-
-  return 'active';
 }
 
 function createProfileBootstrapError(reason: ProfileBootstrapFailureReason) {
@@ -157,23 +142,17 @@ function isRecoverableBootstrapProfile(profile: Record<string, unknown>, normali
 }
 
 async function applyOpeningGrant(ctx: ApiContext, userId: string) {
-  const idempotencyKey = getOpeningGrantIdempotencyKey(userId);
-  const { data, error } = await ctx.supabaseAdmin.rpc('atomic_apply_credit_ledger_entry', {
-    p_user_id: userId,
-    p_amount: OPENING_GRANT_CREDITS,
-    p_type: 'addition',
-    p_description: 'Opening grant for new user profile bootstrap',
-    p_idempotency_key: idempotencyKey,
+  if (!ctx.user || ctx.user.id !== userId) throw new Error('OPENING_GRANT_IDENTITY_INVALID');
+  const { data, error } = await ctx.supabaseAdmin.rpc('opening_grant_claim', {
+    p_profile_id: userId,
+    p_digests: openingGrantDigests(ctx.user), p_ip: openingGrantIp(ctx.headers), // BOT-GUARD same-IP rule
   });
+  if (error) throw error;
 
-  if (error) {
-    throw error;
-  }
-
-  const ledgerEntry = data?.[0];
-  if (!ledgerEntry) {
+  if (!data || typeof data.granted !== 'boolean') {
     throw new Error('atomic opening grant ledger RPC returned no rows');
   }
+  await noteOpeningGrant(data); // BOT-GUARD: the day's grants passed half / 90% of the cap -> the Owner's alert
 }
 
 async function findOpeningGrantLedgerEntry(ctx: ApiContext, userId: string) {
@@ -280,7 +259,7 @@ async function ensureProfile(ctx: ApiContext) {
   const userScopedSupabase = ctx.supabaseAuth ?? ctx.supabase;
   const userId = ctx.user.id;
   const derivedNickname = deriveProfileNickname(ctx.user);
-  const normalizedEmail = ctx.user.email ?? null;
+  const normalizedEmail = ctx.user.email || null; // Phone accounts carry an empty string.
 
   let { data: profile, error: profileError } = await fetchProfileById(userScopedSupabase, userId);
 
@@ -295,19 +274,23 @@ async function ensureProfile(ctx: ApiContext) {
   }
 
   if (profile && !profileError) {
+    // A closed account is rejected by the caller; never re-sync identity or grant credits to it.
+    if (normalizeUserStatus(profile.status) === 'deleted') {
+      return { profileId: profile.id, userRole: normalizeUserRole(profile.role), userStatus: 'deleted' as const,
+        userScopedSupabase };
+    }
+
     await recoverOpeningGrantIfRecoverableBootstrapProfile(ctx, userId, profile, normalizedEmail);
 
     const shouldBackfillNickname = !profile.nickname?.trim();
-    const shouldSyncEmail = normalizedEmail && profile.email !== normalizedEmail;
 
-    if (shouldBackfillNickname || shouldSyncEmail) {
-      await userScopedSupabase
-        .from('profiles')
-        .update({
-          ...(shouldBackfillNickname ? { nickname: derivedNickname } : {}),
-          ...(shouldSyncEmail ? { email: normalizedEmail } : {}),
-        })
-        .eq('id', userId);
+    const identityUpdate = profileIdentityUpdate(profile, ctx.user); // Users write only nickname (0144); email/phone sync via service_role.
+    const nicknameSync = shouldBackfillNickname
+      ? await userScopedSupabase.from('profiles').update({ nickname: derivedNickname }).eq('id', userId) : null;
+    const emailSync = identityUpdate && ctx.hasSupabaseAdminPrivileges
+      ? await ctx.supabaseAdmin.from('profiles').update(identityUpdate).eq('id', userId) : null;
+    if (nicknameSync?.error || emailSync?.error) {
+      logger.warn('auth', 'profile_sync_failed', { nickname: !!nicknameSync?.error, email: !!emailSync?.error });
     }
 
     return {
@@ -339,7 +322,7 @@ async function ensureProfile(ctx: ApiContext) {
     .from('profiles')
     .insert({
       id: userId,
-      email: normalizedEmail,
+      email: normalizedEmail, ...profileInsertPhone(ctx.user),
       nickname: derivedNickname,
       role: 'user',
       status: 'active',
@@ -432,15 +415,24 @@ async function ensureProfile(ctx: ApiContext) {
   };
 }
 
-export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
+// Batched queries reaching admission together share the profile bootstrap already in progress. Drop
+// the result before releasing the waiters: a later check (including every mutation) reads live.
+const checkingProfiles = new WeakMap<ApiContext, ReturnType<typeof ensureProfile>>();
+function checkQueryProfile(ctx: ApiContext) {
+  const pending = checkingProfiles.get(ctx);
+  if (pending) return pending;
+  const check = ensureProfile(ctx).finally(() => checkingProfiles.delete(ctx));
+  checkingProfiles.set(ctx, check);
+  return check;
+}
+
+export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async ({ ctx, next, type }) => {
   if (!ctx.user) {
     throw new TRPCError({
       code: 'UNAUTHORIZED',
       message: 'You must be logged in to access this resource',
     });
   }
-
-  const { profileId, userRole, userStatus, userScopedSupabase } = await ensureProfile(ctx);
 
   if (!ctx.isEmailVerified) {
     throw new TRPCError({
@@ -449,24 +441,14 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
     });
   }
 
-  if (userStatus === 'disabled') {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: '账号已被禁用，请联系管理员',
-    });
-  }
-
-  if (userStatus === 'banned') {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: '账号已被封禁',
-    });
-  }
+  const { profileId, userRole, userStatus, userScopedSupabase } = await (type === 'query' ? checkQueryProfile(ctx) : ensureProfile(ctx));
+  assertUsableUserStatus(userStatus);
 
   return next({
     ctx: {
       ...ctx,
       supabase: userScopedSupabase,
+      userScopedSupabase,
       user: ctx.user,
       profileId,
       userRole,
@@ -498,6 +480,7 @@ export const adminProcedure = protectedProcedure.use(async ({ ctx, next }) => {
     ctx: {
       ...ctx,
       supabase: ctx.supabaseAdmin,
+      userScopedSupabase: ctx.userScopedSupabase,
     },
   });
 });

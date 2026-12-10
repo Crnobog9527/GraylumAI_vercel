@@ -22,7 +22,7 @@ async function saveEmptyState(page: Page, authFile: string) {
 }
 
 function getProtectedPath(role: E2ERole) {
-  return role === 'admin' ? '/admin' : '/profile';
+  return role === 'admin' ? '/admin' : '/app/profile';
 }
 
 async function hasSupabaseAuthCookie(page: Page) {
@@ -50,7 +50,7 @@ async function canReachProtectedPath(page: Page, role: E2ERole) {
     return hasAuthCookie && currentPath.startsWith('/admin');
   }
 
-  return hasAuthCookie && currentPath.startsWith('/profile');
+  return hasAuthCookie && currentPath.startsWith('/app/profile');
 }
 
 async function waitForAuthenticatedNavigation(page: Page, role: E2ERole) {
@@ -81,7 +81,7 @@ async function authenticateRole(page: Page, role: E2ERole) {
     return;
   }
 
-  await gotoWithBypass(page, '/login');
+  await gotoWithBypass(page, '/login?method=email');
   await waitForLoginFormReady(page);
 
   const emailInput = page.locator('#email, input[type="email"], input[name="email"]');
@@ -95,7 +95,7 @@ async function authenticateRole(page: Page, role: E2ERole) {
 
   let authenticated = await waitForAuthenticatedNavigation(page, role);
   if (!authenticated) {
-    await gotoWithBypass(page, '/login');
+    await gotoWithBypass(page, '/login?method=email');
     await waitForLoginFormReady(page);
     await emailInput.fill(credentials.email);
     await passwordInput.fill(credentials.password);
@@ -124,7 +124,7 @@ async function authenticateRole(page: Page, role: E2ERole) {
     await expect(page).toHaveURL(/\/admin/);
   } else {
     await gotoWithBypass(page, protectedPath);
-    await expect(page).toHaveURL(/\/profile/);
+    await expect(page).toHaveURL(/\/app\/profile/);
   }
 
   await page.context().storageState({ path: authStatePaths[role] });

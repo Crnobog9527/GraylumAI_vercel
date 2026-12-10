@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
-import { describe, expect, it } from 'vitest';
-import { checkIdempotency, creditsRouter } from './credits';
+import { describe, expect, it, vi } from 'vitest';
+import { logger } from '../lib/logger';
+import { ACTUAL_LEDGER_FILTERS, creditsRouter, isHiddenFromCreditRecords, isReservationLedgerRow } from './credits';
 
 function createProfileSupabase(role: 'user' | 'admin', credits = 123) {
   return {
@@ -98,11 +99,15 @@ function createBalanceSupabase(options: {
   };
 }
 
-function createCreditTransactionsSupabase(rows: Array<Record<string, unknown>> = []) {
+function createCreditTransactionsSupabase(
+  rows: Array<Record<string, unknown>> = [],
+  error: Record<string, unknown> | null = null,
+  filters: string[] = [],
+) {
   const result = Promise.resolve({
-    data: rows,
-    error: null,
-    count: rows.length,
+    data: error ? null : rows,
+    error,
+    count: error ? null : rows.length,
   });
 
   return {
@@ -133,76 +138,14 @@ function createCreditTransactionsSupabase(rows: Array<Record<string, unknown>> =
         lte() {
           return this;
         },
+        or(filter: string) {
+          filters.push(filter);
+          return this;
+        },
         then: result.then.bind(result),
         catch: result.catch.bind(result),
         finally: result.finally.bind(result),
       };
-    },
-  };
-}
-
-function createAdminMutationSupabase(options: { startingCredits?: number } = {}) {
-  const startingCredits = options.startingCredits ?? 100;
-  const creditTransactionInserts: Array<Record<string, unknown>> = [];
-
-  return {
-    creditTransactionInserts,
-    from(table: string) {
-      if (table === 'profiles') {
-        return {
-          select() {
-            return this;
-          },
-          eq() {
-            return this;
-          },
-          single() {
-            return Promise.resolve({
-              data: { credits: startingCredits, updated_at: '2026-05-09T00:00:00.000Z' },
-              error: null,
-            });
-          },
-          update() {
-            return this;
-          },
-        };
-      }
-
-      if (table === 'credit_transactions') {
-        return {
-          select() {
-            return this;
-          },
-          eq() {
-            return this;
-          },
-          maybeSingle() {
-            return Promise.resolve({
-              data: null,
-              error: null,
-            });
-          },
-          insert(payload: { amount: number } & Record<string, unknown>) {
-            creditTransactionInserts.push(payload);
-            return {
-              select() {
-                return this;
-              },
-              single() {
-                return Promise.resolve({
-                  data: {
-                    id: 'txn-1',
-                    amount: payload.amount,
-                  },
-                  error: null,
-                });
-              },
-            };
-          },
-        };
-      }
-
-      throw new Error(`Unexpected admin table ${table}`);
     },
   };
 }
@@ -234,80 +177,11 @@ function createCreditsCaller(args: {
 }
 
 describe('creditsRouter permissions', () => {
-  it('rejects ordinary users calling addCredits', async () => {
-    const caller = createCreditsCaller({ role: 'user' });
-
-    await expect(caller.addCredits({ amount: 10 })).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'FORBIDDEN',
-    });
-  });
-
-  it('rejects ordinary users calling deductCredits', async () => {
-    const caller = createCreditsCaller({ role: 'user' });
-
-    await expect(caller.deductCredits({ amount: 10 })).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'FORBIDDEN',
-    });
-  });
-
-  it('allows admins to call addCredits and enter the existing mutation logic', async () => {
-    const adminSupabase = createAdminMutationSupabase({ startingCredits: 100 });
-    const caller = createCreditsCaller({
-      role: 'admin',
-      supabaseAdmin: adminSupabase,
-    });
-
-    await expect(caller.addCredits({ amount: 25, reason: 'Admin top-up' })).resolves.toMatchObject({
-      success: true,
-      previousCredits: 100,
-      newCredits: 125,
-      amountAdded: 25,
-    });
-  });
-
-  it('allows admins to call deductCredits and enter the existing mutation logic', async () => {
-    const adminSupabase = createAdminMutationSupabase({ startingCredits: 100 });
-    const caller = createCreditsCaller({
-      role: 'admin',
-      supabaseAdmin: adminSupabase,
-    });
-
-    await expect(caller.deductCredits({ amount: 25, reason: 'Admin deduction' })).resolves.toMatchObject({
-      success: true,
-      previousCredits: 100,
-      newCredits: 75,
-      amountDeducted: 25,
-    });
-    expect(adminSupabase.creditTransactionInserts).toEqual([
-      expect.objectContaining({
-        type: 'deduction',
-        amount: -25,
-        description: 'Admin deduction',
-      }),
-    ]);
-  });
-
-  it('writes a stable admin adjustment signal for default deductCredits reasons', async () => {
-    const adminSupabase = createAdminMutationSupabase({ startingCredits: 100 });
-    const caller = createCreditsCaller({
-      role: 'admin',
-      supabaseAdmin: adminSupabase,
-    });
-
-    await expect(caller.deductCredits({ amount: 25, idempotencyKey: 'manual-1' })).resolves.toMatchObject({
-      success: true,
-      previousCredits: 100,
-      newCredits: 75,
-      amountDeducted: 25,
-    });
-    expect(adminSupabase.creditTransactionInserts).toEqual([
-      expect.objectContaining({
-        type: 'deduction',
-        amount: -25,
-        description: '[Admin] 积分消费',
-        idempotency_key: 'admin_credit_deduction:admin-1:manual-1',
-      }),
-    ]);
+  it('does not expose balance writes that bypass the credit ledger function', () => {
+    const procedures = Object.keys(creditsRouter._def.procedures);
+    for (const name of ['addCredits', 'deductCredits', 'checkSufficientCredits']) {
+      expect(procedures).not.toContain(name);
+    }
   });
 
   it('allows ordinary users to read their balance', async () => {
@@ -346,17 +220,6 @@ describe('creditsRouter permissions', () => {
       message: '余额暂时无法验证，请稍后重试',
     });
     expect(error.message).not.toMatch(/private database detail|private network detail/);
-  });
-
-  it('does not fabricate a zero shortfall when the sufficiency balance read fails', async () => {
-    const caller = createCreditsCaller({
-      supabase: createBalanceSupabase({ error: { code: '57014', message: 'statement timeout' } }),
-    });
-
-    await expect(caller.checkSufficientCredits({ amount: 1 })).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'SERVICE_UNAVAILABLE',
-      message: '余额暂时无法验证，请稍后重试',
-    });
   });
 
   it('allows ordinary users to read their credit transactions', async () => {
@@ -407,135 +270,116 @@ describe('creditsRouter permissions', () => {
     });
   });
 
-  it('summarizes monthly spend with credit ledger v2 semantics', async () => {
-    const supabase = {
-      from(table: string) {
-        if (table === 'profiles') {
-          return createProfileSupabase('user').from(table);
-        }
-        return createCreditTransactionsSupabase([
-          { id: 'txn-grant', amount: 100, type: 'purchase', ledger_type: 'grant', counts_as_spend: false },
-          { id: 'txn-spend', amount: -40, type: 'deduction', ledger_type: 'spend', counts_as_spend: true },
-          { id: 'txn-refund-clawback', amount: -25, type: 'deduction', ledger_type: 'refund_clawback', counts_as_spend: false },
-          { id: 'txn-adjustment', amount: -5, type: 'deduction', ledger_type: 'adjustment', counts_as_spend: false },
-          {
-            id: 'txn-positive-admin-adjustment',
-            amount: 25,
-            type: 'addition',
-            description: '[Admin] manual top-up',
-            idempotency_key: 'admin_adjustment:admin-1:user-1:request-1',
-          },
-          { id: 'txn-legacy-spend', amount: -10, type: 'deduction', description: 'AI 对话消费' },
-          {
-            id: 'txn-legacy-refund-clawback',
-            amount: -50,
-            type: 'deduction',
-            description: 'Stripe refund credit clawback [refund:re_legacy]',
-            idempotency_key: 'stripe_refund:re_legacy',
-          },
-        ]).from(table);
-      },
+  const summaryRow = {
+    totalEarned: 100,
+    totalSpent: 50,
+    transactionCount: 7,
+    byType: { purchase: { count: 1, amount: 100 }, consumption: { count: 2, amount: -50 } },
+    byLedgerType: { grant: { count: 1, amount: 100 }, spend: { count: 2, amount: -50 } },
+  };
+  function summaryAdmin(result: { data: unknown; error: unknown }, calls: Array<{ name: string; args: Record<string, unknown> }> = []) {
+    return {
+      from(table: string) { throw new Error(`the summary must not read ${table} row by row`); },
+      rpc(name: string, args: Record<string, unknown>) { calls.push({ name, args }); return Promise.resolve(result); },
     };
-    const caller = createCreditsCaller({ role: 'user', supabase });
+  }
 
-    await expect(caller.getCreditsSummary({ period: 'month' })).resolves.toMatchObject({
-      totalEarned: 100,
-      totalSpent: 50,
-      transactionCount: 7,
-      byLedgerType: {
-        grant: { count: 1, amount: 100 },
-        spend: { count: 2, amount: -50 },
-        refund_clawback: { count: 2, amount: -75 },
-        adjustment: { count: 2, amount: 20 },
-      },
+  it('returns the totals summed in the database, for the calendar month in UTC', async () => {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const caller = createCreditsCaller({ role: 'user', supabaseAdmin: summaryAdmin({ data: summaryRow, error: null }, calls) });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-18T09:30:00.000Z'));
+    try {
+      await expect(caller.getCreditsSummary({ period: 'month' })).resolves.toEqual(summaryRow);
+      await expect(caller.getCreditsSummary({ period: 'all' })).resolves.toEqual(summaryRow);
+      await caller.getCreditsSummary({ period: 'week' });
+      await caller.getCreditsSummary({ period: 'year' });
+    } finally {
+      vi.useRealTimers();
+    }
+    // The signed-in account's own id, never an id from the request; "month" is not the last 30 days.
+    expect(calls).toEqual([
+      { name: 'usage_credit_summary_for_user', args: { p_user_id: 'user-1', p_from: '2026-11-01T00:00:00.000Z' } },
+      { name: 'usage_credit_summary_for_user', args: { p_user_id: 'user-1', p_from: null } },
+      { name: 'usage_credit_summary_for_user', args: { p_user_id: 'user-1', p_from: '2026-11-11T09:30:00.000Z' } },
+      { name: 'usage_credit_summary_for_user', args: { p_user_id: 'user-1', p_from: '2025-11-18T09:30:00.000Z' } },
+    ]);
+  });
+
+  it.each([
+    ['the database read fails', { data: null, error: { code: '57014', message: 'private timeout detail for user@example.com' } }, '57014'],
+    ['the result is not a summary', { data: { totalSpent: 'many' }, error: null }, null],
+  ])('reports the summary as unavailable instead of fabricated zeros when %s', async (_name, result, code) => {
+    const logSpy = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const caller = createCreditsCaller({ role: 'user', supabaseAdmin: summaryAdmin(result) });
+
+    await expect(caller.getCreditsSummary({ period: 'month' })).rejects.toMatchObject<Partial<TRPCError>>({
+      code: 'SERVICE_UNAVAILABLE',
+      message: '积分汇总暂时无法读取，请稍后重试',
     });
+    expect(logSpy).toHaveBeenCalledWith('billing', 'credits_summary_query_failed', { code });
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain('user@example.com');
+    logSpy.mockRestore();
   });
 });
 
-describe('checkIdempotency', () => {
-  it('returns an existing transaction when the idempotency key is already recorded', async () => {
-    const supabase = {
-      from(table: string) {
-        expect(table).toBe('credit_transactions');
-        return {
-          select(selection: string) {
-            expect(selection).toBe('id');
-            return this;
-          },
-          eq(column: string, value: string) {
-            expect(['user_id', 'idempotency_key']).toContain(column);
-            if (column === 'user_id') {
-              expect(value).toBe('user-1');
-            }
-            if (column === 'idempotency_key') {
-              expect(value).toBe('idem-1');
-            }
-            return this;
-          },
-          maybeSingle() {
-            return Promise.resolve({
-              data: { id: 'txn-1' },
-              error: null,
-            });
-          },
-        };
-      },
-    };
-
-    await expect(checkIdempotency(supabase, 'user-1', 'idem-1')).resolves.toEqual({
-      exists: true,
-      transactionId: 'txn-1',
-    });
+describe('积分记录只列实际变动（Owner 2026-10-25）', () => {
+  const rows: Array<[Record<string, string | null>, boolean]> = [
+    [{ ledger_type: 'adjustment', reason_code: 'bill2_reserve' }, true],
+    [{ ledger_type: 'adjustment', reason_code: 'bill2_release' }, true],
+    [{ ledger_type: 'adjustment', reason_code: 'bill2_compensation' }, false],
+    [{ ledger_type: 'adjustment', reason_code: 'dispute_freeze' }, false],
+    [{ ledger_type: 'adjustment', reason_code: 'dispute_withdraw' }, false],
+    [{ ledger_type: 'adjustment', reason_code: 'admin_adjustment' }, false],
+    [{ ledger_type: 'adjustment', reason_code: null }, false],
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend' }, false],
+    [{ ledger_type: 'spend', reason_code: 'bill2_reserve' }, false],
+    [{ ledger_type: 'grant', reason_code: 'topup_purchase' }, false],
+    [{ ledger_type: 'refund_clawback', reason_code: 'refund_clawback' }, false],
+    [{ ledger_type: null, reason_code: 'bill2_release' }, false],
+  ];
+  it.each(rows)('hides only the paired pre-call reservation rows: %o → hidden %s', (row, hidden) => {
+    expect(isReservationLedgerRow(row)).toBe(hidden);
   });
 
-  it('returns exists false when no transaction is recorded for the idempotency key', async () => {
-    const supabase = {
-      from() {
-        return {
-          select() {
-            return this;
-          },
-          eq() {
-            return this;
-          },
-          maybeSingle() {
-            return Promise.resolve({
-              data: null,
-              error: null,
-            });
-          },
-        };
-      },
-    };
-
-    await expect(checkIdempotency(supabase, 'user-1', 'idem-miss')).resolves.toEqual({
-      exists: false,
-    });
+  const amountRows: Array<[Record<string, string | number | null>, boolean]> = [
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend', amount: 0 }, true],
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend', amount: '0' }, true],
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend', amount: -1 }, false],
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend', amount: -0.5 }, false],
+    [{ ledger_type: 'adjustment', reason_code: 'opening_grant_ineligible', amount: 0 }, false],
+    [{ ledger_type: 'grant', reason_code: 'bonus_grant', amount: 0 }, false],
+    [{ ledger_type: 'spend', reason_code: 'bill2_spend', amount: null }, false],
+    [{ ledger_type: 'adjustment', reason_code: 'bill2_reserve', amount: -12 }, true],
+  ];
+  it.each(amountRows)('hides zero-credit spend rows only: %o → hidden %s', (row, hidden) => {
+    expect(isHiddenFromCreditRecords(row)).toBe(hidden);
   });
 
-  it('sanitizes storage errors during idempotency checks', async () => {
-    const supabase = {
-      from() {
-        return {
-          select() {
-            return this;
-          },
-          eq() {
-            return this;
-          },
-          maybeSingle() {
-            return Promise.resolve({
-              data: null,
-              error: { message: 'column idempotency_key does not exist' },
-            });
-          },
-        };
-      },
-    };
+  it('actualOnly lists carry no running balance, because the ledger balance includes reservations the list hides', async () => {
+    const row = { id: 't1', user_id: 'user-1', type: 'deduction', ledger_type: 'spend', amount: -2, balance_after: 6393, created_at: '2026-10-25T04:00:00Z' };
+    const supabase = { from(table: string) {
+      return table === 'profiles' ? createProfileSupabase('user').from(table) : createCreditTransactionsSupabase([row], null, []).from(table);
+    } };
+    const caller = createCreditsCaller({ role: 'user', supabase });
+    expect((await caller.getCreditTransactions({ limit: 50, actualOnly: true })).items[0].balance_after).toBeNull();
+    expect((await caller.getCreditTransactions({ limit: 50 })).items[0].balance_after).toBe(6393);
+  });
 
-    await expect(checkIdempotency(supabase, 'user-1', 'idem-fail')).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '积分操作校验失败，请稍后重试',
-    });
+  it('filters in the database only when asked, so the page and its count are after filtering', async () => {
+    const filters: string[] = [];
+    const supabase = { from(table: string) {
+      return table === 'profiles' ? createProfileSupabase('user').from(table) : createCreditTransactionsSupabase([], null, filters).from(table);
+    } };
+    const caller = createCreditsCaller({ role: 'user', supabase });
+    await caller.getCreditTransactions({ limit: 50 });
+    expect(filters).toEqual([]);
+    await caller.getCreditTransactions({ limit: 50, actualOnly: true });
+    expect(filters).toEqual([...ACTUAL_LEDGER_FILTERS]);
+    // The database conditions are the exact opposite of the two predicates, keeping rows whose fields are empty.
+    expect(ACTUAL_LEDGER_FILTERS).toEqual([
+      'ledger_type.is.null,ledger_type.neq.adjustment,reason_code.is.null,reason_code.not.in.(bill2_reserve,bill2_release)',
+      'ledger_type.is.null,ledger_type.neq.spend,amount.neq.0',
+    ]);
   });
 });

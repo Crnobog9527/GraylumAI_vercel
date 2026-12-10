@@ -1,0 +1,4 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/* Region 3's own title above 第一步/第二步/第三步, and the button after step one; the modules are flow-l.module.css's. */
+.after { padding-top: 28px; }
+.intro { padding-top: clamp(72px, 9vw, 112px); }

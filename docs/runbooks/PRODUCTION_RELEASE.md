@@ -1,5 +1,13 @@
 # 正式生产发布 Runbook
 
+> **2026-11-04 起以 [REL-1 建库日顺序清单](../launch/tasks/REL-1-BUILD-PREP.md) 和 [REL-1](../launch/tasks/REL-1.md) 为准。**
+> 本文是早期（Stripe 最后接入阶段）的参考，下面几处已经和现行决定冲突，不要照着做：
+> 套餐和积分包的 Stripe 价格编号不在后台手填，而是 `payment_provider_refs` 的绑定（REL-1-BUILD-PREP 第 18 步）；
+> 正式站**不做真钱付款冒烟**（Owner 2026-11-03：staging 付款链路全部测通即可），所以第四节 C 里的"第一笔真实支付"不做；
+> 正式环境变量的完整名单见 REL-1-BUILD-PREP 第 24–26 步，可用 `node scripts/check-prod-env-names.mjs` 对着变量名清单核对。
+
+本手册是操作参考，不授予生产权限。执行前遵循 [AGENTS.md](../../AGENTS.md) 核对当前候选、验收及 Owner 对具体生产操作的明确授权。旧签核报告不能替代当前候选证据。
+
 ## 目标
 
 把当前已在 preview 和本地 `test mode` 验证通过的状态，安全推进到正式生产发布。
@@ -36,6 +44,7 @@
 
 额外核对：
 
+- 部署启动日志里看到 `env_validation_passed`（没有 `env_validation_failed`；校验失败只记日志和 Sentry，不会让站点起不来）
 - `NEXT_PUBLIC_APP_URL` 不能是 `localhost`
 - Stripe key 模式必须与本次发布意图一致
 - 若要正式收款，应使用 `pk_live_...` / `sk_live_...`
@@ -107,7 +116,7 @@
 
 ## 五、回滚触发条件
 
-出现以下任一情况，应立即回滚到上一版稳定 deployment：
+出现以下任一情况，应立即评估回滚；执行前确认对应生产回滚授权及数据库兼容性：
 
 - 登录不可用
 - 聊天主链路不可用

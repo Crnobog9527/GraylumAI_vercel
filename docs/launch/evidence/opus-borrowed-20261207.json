@@ -1,0 +1,221 @@
+{
+ "decision": "Owner 2026-12-07 (via controller-15): 不用再去测试 opus5.5 模型了。我们现在本质上只是切换了一个模型来正常利用现在的功能，所以现有的机制能防的都防得住。",
+ "note": "source = the staging Sonnet 5.5 profile as read on 2026-12-07 (runtime_payg); profile = the proposed Opus 5.5 profile replacing its fusion-only profile.",
+ "source": {
+  "admissionPath": "empirical",
+  "endpointTag": "anthropic",
+  "evidence": {
+   "cacheCovered": true,
+   "completeCells": 15,
+   "costBoundPassed": true,
+   "distinctSamples": 60,
+   "includesReasoning": true,
+   "manifestHash": "31ecd1e3397ce1fe8b92613e0230e5b4917a3c9f550e31f92f873fec2ff2158d",
+   "maxPromptToBytes": 0.5619174434087882,
+   "maxPromptToUpper": 0.52474609375,
+   "maxVerifiedMessages": 128,
+   "messageStressSamples": 12,
+   "outputLimit": 32768,
+   "outputSemantics": "max-tokens-includes-reasoning",
+   "reference": "pr665-r9-results-a1d98dde80b4",
+   "testedOutputLimit": 2048,
+   "variantsPerCell": 4
+  },
+  "evidenceVersion": "pr665-r9-results-a1d98dde80b4",
+  "imageInput": {
+   "maxDataUrlBytes": 819223,
+   "maxEdge": 2048
+  },
+  "marginTokens": 4096,
+  "maxBytes": 196608,
+  "maxMessages": 128,
+  "maxSchemaBytes": 16384,
+  "maxTools": 9,
+  "model": "anthropic/claude-sonnet-5.5",
+  "outputLimit": 32768,
+  "profileVersion": "pr665-r9+fusion-20261017-a+compare-20261023",
+  "protocol": "openrouter-chat-v1",
+  "purposes": [
+   "skill",
+   "report",
+   "ordinary",
+   "skill_matching",
+   "fusion_review",
+   "fusion_compare"
+  ],
+  "reasoningVariants": [
+   {
+    "evidenceReference": "pr665-r7-results-a24d1839b5e5",
+    "includesReasoning": true,
+    "manifestHash": "72e0b6a4a347d816b06de0752f823a4a3cf9318ef1b5e3732c0bc49fd9b012b2",
+    "outputLimit": 32768,
+    "outputStressSamples": 2,
+    "reasoning": {
+     "parameter": "none"
+    },
+    "testedOutputLimit": 2048
+   },
+   {
+    "evidenceReference": "pr665-r7-results-a24d1839b5e5",
+    "includesReasoning": true,
+    "manifestHash": "72e0b6a4a347d816b06de0752f823a4a3cf9318ef1b5e3732c0bc49fd9b012b2",
+    "outputLimit": 32768,
+    "outputSemanticsEvidence": "same-route-none",
+    "outputStressSamples": 0,
+    "reasoning": {
+     "effort": "low"
+    },
+    "testedOutputLimit": 2048
+   }
+  ],
+  "requestFormats": [
+   "agent-turn-v5-stream",
+   "serial-tools-v4-stream",
+   "serial-tools-v6-reasoning",
+   "fusion-json-v1-stream",
+   "fusion-text-v1-stream"
+  ],
+  "templateTokens": 4096
+ },
+ "replaces": {
+  "admissionPath": "empirical",
+  "endpointTag": "anthropic",
+  "evidence": {
+   "cacheCovered": true,
+   "compareShape": {
+    "cacheCovered": true,
+    "costBoundPassed": true,
+    "distinctSamples": 4,
+    "manifestHash": "07aeefd7890e9b7a81bc618087649a15512b42fe326ad462655201c0a50ba74f",
+    "maxPromptToBytes": 0.3676,
+    "maxPromptToUpper": 0.3521,
+    "maxVerifiedBytes": 185937,
+    "reference": "fusion-compare-20261023",
+    "sizeBands": 2,
+    "testedOutputLimit": 2048
+   },
+   "costBoundPassed": true,
+   "distinctSamples": 4,
+   "includesReasoning": true,
+   "manifestHash": "d80cee10d3b8f6d12a75ecf46d9a8948971291350f5e0d2855fd07638e248864",
+   "maxPromptToBytes": 0.3975,
+   "maxPromptToUpper": 0.3807,
+   "maxVerifiedBytes": 185970,
+   "outputLimit": 32768,
+   "outputSemantics": "max-tokens-includes-reasoning",
+   "reference": "fusion-profile-20261017",
+   "scope": "fusion-request-shape",
+   "sizeBands": 2,
+   "testedOutputLimit": 2048
+  },
+  "evidenceVersion": "fusion-profile-20261017+compare-20261023",
+  "marginTokens": 4096,
+  "maxBytes": 196608,
+  "maxMessages": 128,
+  "maxSchemaBytes": 16384,
+  "maxTools": 2,
+  "model": "anthropic/claude-opus-5.5",
+  "outputLimit": 32768,
+  "profileVersion": "fusion-profile-20261017+compare-20261023",
+  "protocol": "openrouter-chat-v1",
+  "purposes": [
+   "fusion_summary",
+   "fusion_compare"
+  ],
+  "reasoningVariants": [
+   {
+    "evidenceReference": "fusion-profile-20261017",
+    "includesReasoning": true,
+    "manifestHash": "d80cee10d3b8f6d12a75ecf46d9a8948971291350f5e0d2855fd07638e248864",
+    "outputLimit": 32768,
+    "outputStressSamples": 2,
+    "reasoning": {
+     "effort": "low"
+    },
+    "testedOutputLimit": 2048
+   }
+  ],
+  "requestFormats": [
+   "fusion-json-v1-stream",
+   "fusion-text-v1-stream"
+  ],
+  "templateTokens": 4096
+ },
+ "profile": {
+  "admissionPath": "empirical",
+  "endpointTag": "anthropic",
+  "evidence": {
+   "cacheCovered": true,
+   "completeCells": 15,
+   "costBoundPassed": true,
+   "distinctSamples": 60,
+   "includesReasoning": true,
+   "manifestHash": "31ecd1e3397ce1fe8b92613e0230e5b4917a3c9f550e31f92f873fec2ff2158d",
+   "maxPromptToBytes": 0.5619174434087882,
+   "maxPromptToUpper": 0.52474609375,
+   "maxVerifiedMessages": 128,
+   "messageStressSamples": 12,
+   "outputLimit": 32768,
+   "outputSemantics": "max-tokens-includes-reasoning",
+   "reference": "pr665-r9-results-a1d98dde80b4",
+   "testedOutputLimit": 2048,
+   "variantsPerCell": 4
+  },
+  "evidenceSource": {
+   "model": "anthropic/claude-sonnet-5.5",
+   "endpointTag": "anthropic",
+   "basis": "same-family-tokenizer"
+  },
+  "evidenceVersion": "pr665-r9-results-a1d98dde80b4",
+  "marginTokens": 4096,
+  "maxBytes": 196608,
+  "maxMessages": 128,
+  "maxSchemaBytes": 16384,
+  "maxTools": 9,
+  "model": "anthropic/claude-opus-5.5",
+  "outputLimit": 32768,
+  "profileVersion": "sonnet-pr665-r9-borrowed-20261207+fusion-20261017",
+  "protocol": "openrouter-chat-v1",
+  "purposes": [
+   "skill",
+   "report",
+   "ordinary",
+   "skill_matching",
+   "fusion_summary",
+   "fusion_compare"
+  ],
+  "reasoningVariants": [
+   {
+    "evidenceReference": "fusion-profile-20261017",
+    "includesReasoning": true,
+    "manifestHash": "d80cee10d3b8f6d12a75ecf46d9a8948971291350f5e0d2855fd07638e248864",
+    "outputLimit": 32768,
+    "outputStressSamples": 2,
+    "reasoning": {
+     "effort": "low"
+    },
+    "testedOutputLimit": 2048
+   },
+   {
+    "evidenceReference": "fusion-profile-20261017",
+    "includesReasoning": true,
+    "manifestHash": "d80cee10d3b8f6d12a75ecf46d9a8948971291350f5e0d2855fd07638e248864",
+    "outputLimit": 32768,
+    "testedOutputLimit": 2048,
+    "outputSemanticsEvidence": "same-model-direct",
+    "outputStressSamples": 0,
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  ],
+  "requestFormats": [
+   "agent-turn-v5-stream",
+   "serial-tools-v4-stream",
+   "serial-tools-v6-reasoning",
+   "fusion-json-v1-stream",
+   "fusion-text-v1-stream"
+  ],
+  "templateTokens": 4096
+ }
+}

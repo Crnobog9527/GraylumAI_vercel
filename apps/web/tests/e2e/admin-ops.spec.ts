@@ -180,22 +180,6 @@ test.describe('Admin Operations Flows', () => {
         await expect(financeModelRows.first()).toBeVisible({ timeout: 10000 });
       }
 
-      steps.push('Open /admin/invitations and verify search, filter, and refresh controls');
-      await gotoWithBypass(page, '/admin/invitations');
-      await expect(page.getByTestId('admin-invitations-stat-total')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByTestId('admin-invitations-records-section')).toBeVisible({ timeout: 15000 });
-      await page.getByPlaceholder('搜索邮箱或邀请码...').fill('test');
-      await page.getByTestId('admin-invitations-status-filter').click();
-      await page.getByRole('option', { name: '已发放' }).click();
-      await page.getByTestId('admin-invitations-refresh').click();
-      const invitationRows = page.locator('[data-testid^="admin-invitation-row-"]');
-      const invitationRowCount = await invitationRows.count();
-      if (invitationRowCount > 0) {
-        await expect(invitationRows.first()).toBeVisible({ timeout: 10000 });
-      } else {
-        await expect(page.getByTestId('admin-invitations-empty-state')).toBeVisible({ timeout: 10000 });
-      }
-
       steps.push('Open /admin/settings billing tab and verify only active billing fields remain in the active section');
       await gotoWithBypass(page, '/admin/settings');
       await page.getByRole('tab', { name: '积分计费' }).click();
@@ -205,63 +189,20 @@ test.describe('Admin Operations Flows', () => {
       await expect(page.getByTestId('admin-settings-billing-active-section').getByTestId('admin-setting-first_purchase_bonus_percent')).toHaveCount(0);
       await expect(page.getByTestId('admin-settings-billing-reference-section').getByTestId('admin-setting-first_purchase_bonus_percent')).toBeVisible({ timeout: 10000 });
 
-      steps.push('Open /admin/costs and switch the report tab');
+      steps.push('Open /admin/costs and verify the cost overview');
       await gotoWithBypass(page, '/admin/costs');
       await expect(page.getByTestId('admin-costs-distribution-card')).toBeVisible({ timeout: 30000 });
       await expect(page.getByTestId('admin-costs-overview-status')).toBeVisible({ timeout: 30000 });
-      await page.getByRole('tab', { name: 'AI 调用日志' }).click();
-      await expect(page.getByTestId('admin-costs-usage-logs-section')).toBeVisible({ timeout: 30000 });
-      await expect(page.getByTestId('admin-costs-usage-status')).toBeVisible({ timeout: 10000 });
-      const usageRows = page.locator('[data-testid^="admin-usage-log-row-"]');
-      await expect
-        .poll(async () => {
-          const usageRowCount = await usageRows.count();
-          const usageEmptyVisible = await page.getByTestId('admin-costs-usage-logs-empty').isVisible().catch(() => false);
-          return usageRowCount > 0 || usageEmptyVisible;
-        }, { timeout: 10000 })
-        .toBe(true);
-      const usageRowCount = await usageRows.count();
-      if (usageRowCount > 0) {
-        await expect(usageRows.first()).toBeVisible({ timeout: 10000 });
-      } else {
-        await expect(page.getByTestId('admin-costs-usage-logs-empty')).toBeVisible({ timeout: 10000 });
-      }
-      await page.getByRole('tab', { name: 'Token 统计' }).click();
-      await expect(page.getByTestId('admin-costs-token-stats-section')).toBeVisible({ timeout: 10000 });
-      await expect(page.getByTestId('admin-costs-token-status')).toBeVisible({ timeout: 10000 });
-      const tokenRows = page.locator('[data-testid^="admin-token-stat-row-"]');
-      await expect
-        .poll(async () => {
-          const tokenRowCount = await tokenRows.count();
-          const tokenEmptyVisible = await page.getByTestId('admin-costs-token-stats-empty').isVisible().catch(() => false);
-          return tokenRowCount > 0 || tokenEmptyVisible;
-        }, { timeout: 10000 })
-        .toBe(true);
-      const tokenRowCount = await tokenRows.count();
-      if (tokenRowCount > 0) {
-        await expect(tokenRows.first()).toBeVisible({ timeout: 10000 });
-      } else {
-        await expect(page.getByTestId('admin-costs-token-stats-empty')).toBeVisible({ timeout: 10000 });
-      }
+      // The usage-log and token tabs read retired tables and were removed; the page is the cost overview.
+      await expect(page.getByRole('tab')).toHaveCount(0);
 
-      steps.push('Open /admin/performance and switch through overview, token, and model statistics');
+      steps.push('Open /admin/performance and verify the overview');
       await gotoWithBypass(page, '/admin/performance');
-      await expect(page.getByTestId('admin-performance-tabs')).toBeVisible({ timeout: 15000 });
+      await expect(page.getByTestId('admin-performance-overview')).toBeVisible({ timeout: 15000 });
       await expect(page.getByTestId('admin-performance-overview-requests')).toBeVisible({ timeout: 15000 });
       await expect(page.getByTestId('admin-performance-activity-trend')).toBeVisible({ timeout: 15000 });
-      await page.getByRole('tab', { name: 'Token 统计' }).click();
-      await expect(page.getByTestId('admin-performance-token-summary')).toBeVisible({ timeout: 15000 });
-      const modelsTab = page.getByRole('tab', { name: '模型使用' });
-      await modelsTab.click();
-      await expect(modelsTab).toHaveAttribute('data-state', 'active');
-      await expect(page.getByText('AI 模型使用情况', { exact: true })).toBeVisible({ timeout: 15000 });
-      const performanceModelRows = page.locator('[data-testid^="admin-performance-model-row-"]');
-      const performanceModelRowCount = await performanceModelRows.count();
-      if (performanceModelRowCount > 0) {
-        await expect(performanceModelRows.first()).toBeVisible({ timeout: 15000 });
-      } else {
-        await expect(page.getByTestId('admin-performance-models-empty')).toBeVisible({ timeout: 15000 });
-      }
+      // Token, cost and per-model tabs duplicated the AI cost page and were removed.
+      await expect(page.getByRole('tab')).toHaveCount(0);
 
       steps.push('Open /admin/tickets and verify the detail sheet shell is available');
       await gotoWithBypass(page, '/admin/tickets');
@@ -281,7 +222,7 @@ test.describe('Admin Operations Flows', () => {
         {
           title: 'admin-operations-read-pages',
           role: 'admin',
-          route: '/admin/transactions,/admin/finance,/admin/invitations,/admin/costs,/admin/performance,/admin/tickets',
+          route: '/admin/transactions,/admin/finance,/admin/costs,/admin/performance,/admin/tickets',
           expected: 'Admin users can open the major operational read pages and interact with their primary tabs or filters without blocking issues.',
         },
         actual,
@@ -306,7 +247,7 @@ test.describe('Admin Operations Flows', () => {
 
     try {
       steps.push('Open the user tickets tab and create a fresh ticket');
-      await gotoWithBypass(userPage, '/profile?tab=tickets', {
+      await gotoWithBypass(userPage, '/app/profile?tab=tickets', {
         waitUntil: 'networkidle',
       });
       await expect(userPage.getByText('我的工单')).toBeVisible({ timeout: 15000 });
