@@ -78,7 +78,8 @@ export function loadSkillResult(entry: Omit<SkillCatalogEntry, 'resultBytes'>, i
 // clears it.
 /** What one request has already asked of the database for the Skill catalog, so the reads that follow do not ask again: the user's
  * visible modules (the read of a listing, started once) and the one identity check (databaseSource.ts requestAuthentication). */
-export type RequestReads = { visible: ReturnType<typeof userVisibleModules>; authentication: Authentication };
+export type RequestReads = { visible: ReturnType<typeof userVisibleModules>; authentication: Authentication;
+  sources?: Map<string, SkillSource> };
 
 const CATALOG_TTL_MS = 5 * 60 * 1000, CATALOG_CACHE_ENTRIES = 256;
 const catalogCache = new Map<string, { at: number; entries: SkillCatalogEntry[]; versions: Record<string, number | null>;
@@ -116,7 +117,10 @@ export async function discoverSkillCatalog(user: SupabaseClient, admin: Supabase
   // unchanged Skill catalog version (any publication, revocation or module change raises it) confirms the same without it.
   // The version is taken before any read, so a change during the read only makes the next turn check again.
   const catalogVersionBefore = key ? await catalogVersion(admin, 'skills') : undefined;
-  if (cached && now - cached.at < CATALOG_TTL_MS) {
+  // During turn preparation, a list of previously seen Skill ids cannot detect a newly published Skill.
+  // Rebuild from this request's visible modules whenever there is no authoritative catalog version.
+  const cacheable = key && (!limits.request?.sources || catalogVersionBefore !== undefined);
+  if (cacheable && cached && now - cached.at < CATALOG_TTL_MS) {
     if (catalogVersionBefore !== undefined && cached.catalogVersion === catalogVersionBefore) return structuredClone(cached.entries);
     // MEMBER-ONLY-MODULES: a changed catalog version includes a module edit (a plan requirement, the voice or social flag) that the
     // published versions below cannot see, so only a catalog version that could not be read falls back to comparing them.
@@ -126,7 +130,7 @@ export async function discoverSkillCatalog(user: SupabaseClient, admin: Supabase
     }
   }
   const entries = await discoverUncached(user, admin, limits);
-  if (key) {
+  if (key && cacheable) {
     const versions = await publishedVersions(admin, entries.map(e => e.skillId));
     catalogCache.delete(key);
     catalogCache.set(key, { at: now, entries: structuredClone(entries), versions, catalogVersion: catalogVersionBefore });
@@ -182,11 +186,12 @@ async function discoverUncached(user: SupabaseClient, admin: SupabaseClient,
     if (!row.skill_id || (limits.excludeSocial && row.social_media_related !== false)) continue;
     const userVisibleModule = visible.data.find(m => m.id === row.id);
     const source = databaseSkillSource({ userClient: user, privateClient: admin, moduleId: row.id, skillId: row.skill_id,
-      userVisibleModule, ...(limits.request ? { authentication: limits.request.authentication } : {}) });
+      bundle: 'chat', userVisibleModule, ...(limits.request ? { authentication: limits.request.authentication } : {}) });
     let descriptors, found;
     try { descriptors = await source.list(); found = await discoverSkills(source); } catch { continue; }
     for (const item of found) {
       const descriptor = descriptors.find(d => d.revisionId === item.selection.revisionId);
+      if (descriptor) limits.request?.sources?.set(JSON.stringify([row.id, row.skill_id, descriptor.revisionId]), source);
       if (!descriptor) throw new Error('RUNTIME_CATALOG_CHANGED');
       if (await freeChatExcluded(source, descriptor)) continue;
       const entry = { name: item.public.name.slice(0, 80), description: item.public.description.slice(0, DESCRIPTION_CHARS),

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { requestQueryRead } from '../turn/settings/catalogCache';
 import { isEmailVerified } from '../../lib/auth';
 import { batchBytes, batchFiles, fail, sameIdentity, validateDescriptor, type PackageDescriptor, type PackageIdentity, type SkillSource } from './loader';
 
@@ -45,13 +46,14 @@ export function databaseSkillSource(options: {
   userVisibleModule?: UserVisibleModule;
   /** The request's one identity check (requestAuthentication); without it every read asks for itself. */
   authentication?: Authentication;
+  /** Request the menu files with the checked descriptor; older databases return only the descriptor. */
+  bundle?: 'menu' | 'chat';
 }): SkillSource {
   options = { ...options };
   if (typeof window !== 'undefined') fail('UNAVAILABLE');
   let selected: PackageDescriptor | undefined;
-  // DB-PERF PR-4: this source lives for one request; once its full service check has passed (the first listing or a
-  // checked read), a check-only readMany([]) in the same request reuses it. File reads always go to the service.
-  let checked = false;
+  let listing: Promise<PackageDescriptor> | undefined;
+  let menuFiles = new Map<string, Uint8Array>();
   let admitted: Promise<void> | undefined;
   if (options.userVisibleModule) {
     // Fail closed on a row that does not prove this exact module is visible and active.
@@ -75,22 +77,40 @@ export function databaseSkillSource(options: {
     const user = auth.data.user;
     if (auth.error || !user || !isEmailVerified(user)) fail('UNAVAILABLE');
     await moduleAdmission();
-    const { data, error } = await options.privateClient.rpc('read_skill_package', {
+    const client = options.privateClient;
+    const args = {
       p_actor_id: user.id, p_module_id: options.moduleId, p_skill_id: options.skillId,
       p_revision_id: identity?.revisionId ?? options.revisionId ?? null,
       p_package_hash: identity?.packageHash ?? null, p_path: path, p_max_bytes: maxBytes,
       ...(paths ? { p_paths: paths } : {}),
-    });
+    };
+    const result = () => client.rpc('read_skill_package', args);
+    const { data, error } = options.bundle
+      ? await requestQueryRead(client, 'skill-menu:' + JSON.stringify(args), result) : await result();
     if (error || data === null) fail('UNAVAILABLE');
     return data;
   };
+  async function loadDescriptor() {
+    const data = await read(undefined, null, options.bundle === 'chat' ? -2 : options.bundle === 'menu' ? -1 : 2097152);
+    const bundle = options.bundle && typeof data === 'object' && 'manifest' in data ? data : undefined;
+    const descriptor = validateDescriptor(bundle ? bundle.manifest : data);
+    if (bundle) {
+      const included = bundle.files;
+      if (!included || typeof included !== 'object' || Array.isArray(included)) fail('SOURCE_FAILURE');
+      const files = descriptor.files.filter(f => f.path === 'SKILL.md' || f.path === 'workflow.yaml'
+        || (options.bundle === 'chat' && Object.hasOwn(included, f.path)));
+      menuFiles = batchFiles(bundle, files);
+    }
+    selected = descriptor;
+    return descriptor;
+  }
   return {
     // The first listing is itself a full service check. Repeated listings return
     // the same immutable descriptor; callers reach them only through the loader,
     // which checks state immediately after (discoverSkills, activateSkill).
     async list() {
-      if (!selected) { selected = validateDescriptor(await read()); checked = true; }
-      return [structuredClone(selected)];
+      listing ??= loadDescriptor().catch(error => { listing = undefined; throw error; });
+      return [structuredClone(await listing)];
     },
     async state(identity) {
       if (!selected || !sameIdentity(selected,identity)) return 'denied';
@@ -105,9 +125,14 @@ export function databaseSkillSource(options: {
     // DB-PERF PR-4: the same full service check as state(), returning the listed files in the same call.
     async readMany(identity,files) {
       if (!selected || !sameIdentity(selected,identity)) fail('UNAVAILABLE');
-      if (!files.length && checked) return new Map();
-      const result = batchFiles(await read(identity,null,batchBytes(files),files.map(f => f.path)),files);
-      checked = true;
+      if (!files.length) return new Map();
+      const missing = files.filter(f => !menuFiles.has(f.path));
+      const result = missing.length
+        ? batchFiles(await read(identity,null,batchBytes(missing),missing.map(f => f.path)),missing) : new Map<string, Uint8Array>();
+      for (const file of files) {
+        const bytes = menuFiles.get(file.path);
+        if (bytes) result.set(file.path, Uint8Array.from(bytes));
+      }
       return result;
     },
   };

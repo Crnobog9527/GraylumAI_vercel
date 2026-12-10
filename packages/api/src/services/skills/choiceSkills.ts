@@ -8,7 +8,7 @@ import { asRequiredLevel, lockedForTier, type RequiredMemberLevel } from './memb
 
 /*
  * The Skills the composer offers (runtime.choices): one entry per runnable revision of each visible module.
- * Every module is read from the database twice (its descriptor, then its SKILL.md). The procedure used to do that one
+ * The checked menu read returns the descriptor, SKILL.md and optional workflow.yaml together. The procedure used to do that one
  * module after another, and each read asked the sign-in service who the caller is: 2N identity checks and 2N package reads
  * in a row for N modules (up to 64). Here the request asks once who the caller is, and a few modules are read at a time.
  * What is listed, and in which order, is unchanged; a module whose package cannot be read is still just left out.
@@ -46,7 +46,7 @@ export async function listChoiceSkills(input: {
     try {
       const userVisibleModule = input.visible.find(item => item.id === module.id);
       const source = sourceFor({ userClient: input.userClient, privateClient: input.privateClient, moduleId: module.id,
-        skillId: module.skill_id, userVisibleModule, authentication,
+        skillId: module.skill_id, bundle: 'menu', userVisibleModule, authentication,
         ...(input.pin && module.id === input.pin.moduleId ? { revisionId: input.pin.revisionId } : {}) });
       const descriptors = await source.list();
       const found = await discover(source);

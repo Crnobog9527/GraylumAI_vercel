@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {beforeEach,expect,it,vi} from 'vitest';
 import type {SupabaseClient} from '@supabase/supabase-js';
+import {withCatalogRequest} from '../turn/settings/catalogCache';
 import {databaseSkillSource} from './databaseSource';
 import {activateSkill,clearSkillResourceCache,discoverSkills,frozenDescriptor,identityOf,packageHash,readSkillResource,sha256} from './loader';
 
@@ -33,7 +34,7 @@ function clients(){
  });
  const source=(revisionId?:string)=>databaseSkillSource({userClient:user,privateClient:{rpc} as unknown as SupabaseClient,moduleId,skillId,revisionId});
  const batches=()=>rpc.mock.calls.filter(([,args])=>args.p_paths).map(([,args])=>args.p_paths);
- return {state,rpc,source,batches};
+ return {state,rpc,source,batches,user};
 }
 beforeEach(()=>clearSkillResourceCache());
 
@@ -124,4 +125,31 @@ it('measures the Skill file continuation with one batch read instead of a check 
  expect(c.rpc).toHaveBeenCalledTimes(1);
  c.state.revoked.add(revision(1));
  await expect(c.source(revision(1)).list()).rejects.toMatchObject({code:'UNAVAILABLE'});
+});
+
+
+it('reads one menu bundle per actor and GET, rechecks publication on the next GET and verifies its files', async () => {
+ const c = clients();
+ const admin = { rpc: c.rpc } as unknown as SupabaseClient;
+ const make = (userClient = c.user) => databaseSkillSource({userClient,privateClient:admin,moduleId,skillId,bundle:'menu'});
+ const bundled = (version: number) => ({manifest:manifest(version),files:{
+  'SKILL.md':Buffer.from(text(version)['SKILL.md']).toString('base64'),
+ }});
+ c.rpc.mockImplementation(async () => ({data:bundled(c.state.published),error:null}) as never);
+ const list = async () => (await discoverSkills(make()))[0]?.selection.revisionId;
+ await withCatalogRequest(async () => {
+  expect(await Promise.all([list(),list()])).toEqual([revision(1),revision(1)]);
+  expect(await list()).toBe(revision(1));
+  expect(c.rpc).toHaveBeenCalledTimes(1);
+  const other = {...c.user,auth:{getUser:async () => ({data:{user:{id:'other',email_confirmed_at:'2026-01-01'}},error:null})}};
+  c.rpc.mockResolvedValueOnce({data:null,error:{message:'denied'}});
+  await expect(make(other as unknown as SupabaseClient).list()).rejects.toMatchObject({code:'UNAVAILABLE'});
+  expect(c.rpc).toHaveBeenCalledTimes(2);
+ }, true);
+ c.state.published=2;
+ expect(await withCatalogRequest(list,true)).toBe(revision(2));
+ expect(c.rpc).toHaveBeenCalledTimes(3);
+ clearSkillResourceCache();
+ c.rpc.mockImplementationOnce(async () => ({data:{...bundled(2),files:{'SKILL.md':'YQ=='}},error:null}) as never);
+ await expect(withCatalogRequest(list,true)).rejects.toMatchObject({code:'INTEGRITY_MISMATCH'});
 });

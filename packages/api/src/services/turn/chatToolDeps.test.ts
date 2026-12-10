@@ -62,5 +62,12 @@ describe('chatToolDeps', () => {
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(visibleReads).toHaveBeenCalledTimes(1);
     expect(user.from).toHaveBeenCalledTimes(1);
+    // Old database response: discovery and preparation share the authorized source for each revision.
+    expect(rpc.mock.calls.filter(([, args]) => !args.p_paths)).toHaveLength(2);
+    expect(rpc.mock.calls.filter(([, args]) => args.p_paths)).toHaveLength(2);
+    // Next request: even warm files require a fresh checked listing for each visible module.
+    rpc.mockClear();
+    await chatToolDeps(admin, () => user).skills!(actorId, undefined);
+    expect(rpc.mock.calls.map(([, args]) => args.p_module_id)).toEqual(ids.map(id => id.module));
   });
 });
