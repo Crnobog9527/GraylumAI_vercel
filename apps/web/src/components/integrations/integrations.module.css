@@ -1,0 +1,144 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/* The integrations page: the 功能 page's look (large white cards on the warm background); a product's detail is a dialog on a
+   computer and a sheet from the foot of the screen on a phone (phone plan A). */
+.page { height: 100%; overflow-y: auto; padding: 24px 24px 32px; color: #1f1e1c; max-width: 760px; }
+.page h1 { margin: 2px 4px 6px; font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -.03em; }
+.lede { margin: 0 4px 16px; color: #77736b; font-size: 14px; line-height: 1.5; }
+.banner, .bannerError { margin: 0 0 14px; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.5; }
+.banner { background: #e9f3ea; color: #1f5130; }
+.bannerError { background: #fdecea; color: #8a1f17; }
+.cards { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.card { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 12px; width: 100%; min-height: 76px;
+  padding: 14px; border: 0; border-radius: 20px; background: #fff; box-shadow: 0 0 0 1px rgba(31, 30, 28, .09); text-align: left;
+  color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.card:focus-visible { outline: 2px solid #1f1e1c; outline-offset: 2px; }
+.mark { display: block; flex: none; width: 44px; height: 44px; }
+i.mark { display: grid; place-items: center; border-radius: 14px; background: #fff4dc; }
+i.mark svg { width: 22px; height: 22px; stroke-width: 1.8; }
+.cardText { display: grid; gap: 3px; min-width: 0; }
+.cardText b { font-size: 16px; font-weight: 650; }
+.cardText span { color: #77736b; font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chip { padding: 2px 9px; border-radius: 99px; background: #f4f2ee; color: #77736b; font-size: 12px; white-space: nowrap; }
+.chip[data-connected='true'] { background: #e9f3ea; color: #1f5130; }
+.chevron { color: #77736b; }
+
+/* A product's introduction: the signed-in dialog of DESIGN.md "Light foundation" (white, 18px, the title row and the actions
+   divided from what scrolls between them). The dialog carries `.light`, so the --gl-* values below are the light foundation's. */
+.detail { display: flex; flex-direction: column; gap: 0; }
+.head { display: flex; flex: none; align-items: center; gap: 14px; }
+.head .mark { width: 48px; height: 48px; }
+.detailTitle { color: var(--gl-text); font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -.01em; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--gl-border); }
+.tagline { margin: 0; color: var(--gl-text); font-size: 15px; line-height: 1.7; }
+.philosophy { margin: 8px 0 0; color: var(--gl-text-secondary-aa); font-size: 13px; line-height: 1.7; }
+
+/* The connection: Graylum and the product with what is between them, the state in words, and the one thing to do about it. */
+.connection { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px 16px; margin-top: 18px; padding: 16px;
+  border: 1px solid var(--gl-border); border-radius: var(--gl-radius-card); background: var(--gl-surface-subtle);
+  color: var(--gl-text-body); font-size: 14px; line-height: 22px; }
+.connection[data-connection='connected'] { border-color: #dcebdf; background: var(--gl-success-bg); }
+.connection p { margin: 0; }
+.connection > p { align-self: center; }
+.connection b, .connection strong { color: var(--gl-text); font-weight: 600; }
+.connection strong { font-variant-numeric: tabular-nums; }
+.connection[data-connection='connected'] b { color: var(--gl-success); }
+.connection[data-connection='failed'] { border-color: #f3d6d2; background: #fdf4f2; }
+.connection[data-connection='failed'] b { color: #8a1f17; }
+.connectionBody { display: grid; gap: 12px; min-width: 0; padding-top: 5px; }
+.connectionActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.confirmText { flex-basis: 100%; color: var(--gl-text-body); font-size: 13px; line-height: 20px; }
+.pair { display: inline-flex; align-items: center; }
+.pair img, .pair i { display: block; width: 32px; height: 32px; border-radius: 9px; }
+.pair i { background: var(--gl-surface-muted); }
+.wire { position: relative; display: grid; place-items: center; width: 34px; height: 32px; }
+.wire::before { content: ''; position: absolute; top: 50%; right: 4px; left: 4px; border-top: 2px dotted #bdbdbd; translate: 0 -50%; }
+.pair[data-linked='true'] .wire::before { right: 0; left: 0; border-top: 2px solid var(--gl-success); }
+.wire svg { position: relative; width: 18px; height: 18px; padding: 4px; border-radius: 50%; background: var(--gl-success); color: #fff; }
+
+/* The introduction, row by row: what the row is about, the product's own pictures, then few words. */
+.rows { margin-top: 20px; }
+.row { display: grid; gap: 12px; padding: 18px 0; border-top: 1px solid var(--gl-border); }
+.row:last-child { padding-bottom: 0; }
+.row h3 { margin: 0; color: var(--gl-text); font-size: 15px; font-weight: 600; line-height: 22px; }
+.rowBody { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.row ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; color: var(--gl-text-body); font-size: 14px; line-height: 22px; }
+.row li { position: relative; padding-left: 14px; }
+.row li::before { content: ''; position: absolute; top: 9px; left: 1px; width: 4px; height: 4px; border-radius: 50%; background: #bdbdbd; }
+.lead { margin: 0; color: var(--gl-text-body); font-size: 14px; line-height: 22px; }
+.fine { margin: 0; color: var(--gl-text-secondary-aa); font-size: 13px; line-height: 20px; }
+/* Every sample picture is 4:5 (as the product publishes them); its box is there before the picture is. */
+.shot img, .split img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; background: var(--gl-surface-muted); object-fit: cover; }
+/* 能做什么: the photo as taken, an arrow, what a template made of it, each named under it; the words beside them. */
+.what { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 24px; }
+.turn { display: grid; grid-template-columns: 168px auto 168px; gap: 10px; }
+.shot { display: grid; gap: 6px; min-width: 0; margin: 0; }
+.shot img { border-radius: var(--gl-radius-card); outline: 1px solid rgba(0, 0, 0, .07); outline-offset: -1px; }
+.shot figcaption { color: var(--gl-text-secondary-aa); font-size: 13px; line-height: 20px; }
+.shot + svg + .shot figcaption { color: var(--gl-text); font-weight: 600; }
+/* The arrow sits at the middle of the two pictures, not of the pictures and their captions. */
+.turnArrow { align-self: center; width: 18px; height: 18px; margin-bottom: 26px; color: var(--gl-text-secondary-aa); }
+/* 什么时候适合用: one frame for each kind of use, the photo on the left and what came of it on the right. */
+.row .uses { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; }
+.row .uses li { padding: 0; }
+.row .uses li::before { content: none; }
+.use { display: grid; gap: 8px; min-width: 0; margin: 0; }
+.split { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; overflow: hidden;
+  border-radius: var(--gl-radius-card); background: var(--gl-surface); outline: 1px solid rgba(0, 0, 0, .08); outline-offset: -1px; }
+/* A result without a background stands on the squares that mean "nothing here". */
+.split[data-cutout] button:last-of-type img { background: repeating-conic-gradient(#e6e6e6 0% 25%, #fff 0% 50%) 0 0 / 12px 12px; }
+.seam { position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; padding: 4px; border-radius: 50%; background: #fff;
+  color: var(--gl-text); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); translate: -50% -50%; }
+/* A sample picture is a button that opens it large: the cursor says so, a small mark in its corner says so to a finger. */
+.zoom { display: block; width: 100%; padding: 0; border: 0; border-radius: inherit; background: none; cursor: zoom-in; }
+.zoom:focus-visible { outline: 2px solid var(--gl-text); outline-offset: -2px; }
+.zoom:hover img { filter: brightness(.94); }
+.frame { position: relative; display: block; border-radius: var(--gl-radius-card); }
+.zoomMark { position: absolute; right: 6px; bottom: 6px; width: 20px; height: 20px; padding: 5px; border-radius: 50%;
+  background: rgba(20, 19, 18, .56); color: #fff; pointer-events: none; }
+.seam { pointer-events: none; }
+.use figcaption { display: grid; gap: 1px; color: var(--gl-text-secondary-aa); font-size: 13px; line-height: 19px; }
+.use b { color: var(--gl-text); font-weight: 600; line-height: 20px; }
+
+.links { display: flex; flex: none; justify-content: flex-end; gap: 8px; }
+.primary, .secondary, .danger, .quiet { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px;
+  padding: 0 14px; border: 0; border-radius: var(--gl-radius-control); font: inherit; font-size: 13px; font-weight: 500; line-height: 20px;
+  text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--gl-motion), box-shadow var(--gl-motion), color var(--gl-motion); }
+.primary { background: var(--gl-action); color: var(--gl-action-text); }
+.primary:hover { background: var(--gl-action-hover); }
+.secondary { background: var(--gl-surface); color: var(--gl-text); box-shadow: inset 0 0 0 1px var(--gl-border-control); }
+.secondary:hover { background: var(--gl-surface-subtle); box-shadow: inset 0 0 0 1px var(--gl-border-strong); }
+.danger { background: var(--gl-error); color: #fff; }
+.quiet { margin-left: auto; padding: 0 10px; background: none; color: var(--gl-text-secondary-aa); }
+.quiet:hover { background: rgba(0, 0, 0, .05); color: var(--gl-text); }
+.primary:focus-visible, .secondary:focus-visible, .danger:focus-visible, .quiet:focus-visible { outline: 2px solid var(--gl-text); outline-offset: 2px; }
+.primary:disabled, .danger:disabled { opacity: .6; cursor: wait; }
+.error { color: var(--gl-error); font-size: 13px; line-height: 20px; }
+
+@media (min-width: 640px) {
+  .detail { width: calc(100vw - 48px); max-width: 680px; max-height: min(88vh, 780px); padding: 0; overflow: hidden; }
+  .head { padding: 20px 56px 16px 24px; }
+  .scroll { padding: 20px 24px 24px; }
+  .links { padding: 14px 24px; }
+  .links .primary, .links .secondary { min-width: 128px; min-height: 40px; font-size: 14px; }
+}
+@media (max-width: 639px) {
+  .page { padding: 18px 16px 28px; }
+  /* The sheet's own padding (16px a side) stays; what scrolls reaches both edges of the screen, and so do its two lines. */
+  .head { padding: 0 40px 14px 0; }
+  .scroll { margin: 0 -16px; padding: 16px 16px 20px; }
+  .connection { grid-template-columns: minmax(0, 1fr); }
+  .connectionBody { padding-top: 0; }
+  .row { padding: 16px 0; }
+  /* The two pictures share the sheet's width; the words go under them. Two kinds of use to a row. */
+  .what { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .turn { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .row .uses { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  /* Thumb-sized: 44px for what is pressed inside the sheet (its foot's link is the sheet's own 48px). */
+  .primary, .secondary, .danger, .quiet { min-height: 44px; padding: 0 16px; font-size: 15px; }
+  .connection[data-connection='ready'] .primary { flex: 1; }
+  /* The foot is the sheet's own row of buttons (bottom-sheet.module.css `.bar`): 48px and round, as on the other sheets. */
+  .links .primary, .links .secondary { min-height: 48px; border-radius: 999px; }
+  /* One link, as wide as the sheet (the sheet's row is laid out for two buttons). */
+  .detail .links { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .primary, .secondary, .danger, .quiet { transition: none; } }

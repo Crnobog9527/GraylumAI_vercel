@@ -1,11 +1,16 @@
 'use client';
 
 import { memo, useMemo } from 'react';
-import { Zap, TrendingDown, Package, RefreshCw, Crown, CheckCircle2, Settings, Loader2 } from 'lucide-react';
+import { Zap, TrendingDown, Package, RefreshCw, Crown, CheckCircle2, Settings } from 'lucide-react';
 import { trpc } from '@/trpc/client';
+import { CREDITS_SUMMARY_QUERY_OPTIONS } from './creditsSummaryQuery';
+import { SummaryRetryButton, SummaryStatValue } from './SummaryRetry';
+import { TransactionSearchCharges } from '@/components/research/transaction-search-charges';
 import { formatCreditsBalance } from '@/components/credits/balancePresentation';
+import { PageSkeleton } from '@/components/ui/page-skeleton';
 import {
   countsAsCreditSpend,
+  creditRecordNote,
   getCreditLedgerLabel,
   normalizeCreditLedgerType,
   type CreditLedgerType,
@@ -77,18 +82,18 @@ const DailyUsageTrendChart = memo(function DailyUsageTrendChart({
 
   return (
     <div
-      className="mt-6 rounded-2xl p-6 md:p-8"
+      className="mt-6 rounded-xl p-6 md:p-8"
       style={{
-        background: 'var(--bg-secondary)',
+        background: 'var(--gl-surface, #fff)',
         border: '1px solid var(--border-primary)',
-        boxShadow: '0 4px 20px rgba(0,0,0,0.2)'
+        boxShadow: 'none',
       }}
     >
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-6">
         <div className="flex items-center gap-3">
           <div
             className="p-2 rounded-lg"
-            style={{ background: 'rgba(255, 215, 0, 0.1)', border: '1px solid rgba(255, 215, 0, 0.2)' }}
+            style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
           >
             <TrendingDown className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
           </div>
@@ -111,22 +116,28 @@ const DailyUsageTrendChart = memo(function DailyUsageTrendChart({
       </div>
 
       {/* 简化的条形图 */}
-      <div className="h-[200px] w-full flex items-end justify-between gap-1">
+      <div className="h-[200px] w-full flex items-end justify-between gap-1" data-testid="credit-trend">
         {chartData.map((day, index) => {
           // 防止除以0导致NaN
           const heightPercent = stats.maxUsage > 0 ? (day.usage / stats.maxUsage) * 100 : 0;
           return (
-            <div key={index} className="flex-1 flex flex-col items-center gap-1">
-              <div
-                className="w-full rounded-t transition-opacity duration-200 hover:opacity-80"
-                style={{
-                  height: `${heightPercent}%`,
-                  minHeight: '4px',
-                  background: 'linear-gradient(to top, var(--color-primary), var(--color-secondary))',
-                  opacity: stats.maxUsage > 0 ? 0.7 + (heightPercent / 100) * 0.3 : 0.7
-                }}
-                title={`${day.fullDate}: ${day.usage} 积分`}
-              />
+            // Each day is a column as tall as the chart, and the bar stands in the part above the date. A bar's height is a share
+            // of that part, which needs a height of its own to be a share of: without one every bar fell back to its 4px
+            // minimum, whatever the day's amount (staging validation, 2026-11-13: 2,959 in 14 days drawn as a flat row).
+            <div key={index} className="flex h-full min-w-0 flex-1 flex-col items-center gap-1">
+              <div className="flex min-h-0 w-full flex-1 items-end">
+                <div
+                  className="w-full rounded-t transition-opacity duration-200 hover:opacity-80"
+                  style={{
+                    height: `${heightPercent}%`,
+                    // A day with spending is never thinner than 4px; a day without is a faint 2px mark, not a small bar.
+                    minHeight: day.usage > 0 ? '4px' : '2px',
+                    background: 'var(--color-primary)',
+                    opacity: day.usage > 0 ? 0.7 + (heightPercent / 100) * 0.3 : 0.25
+                  }}
+                  title={`${day.fullDate}: ${day.usage} 积分`}
+                />
+              </div>
               <span className="text-[10px] hidden md:block" style={{ color: 'var(--text-disabled)' }}>
                 {day.date.split('/')[1]}
               </span>
@@ -143,13 +154,13 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
   const credits = typeof user?.credits === 'number' ? user.credits : null;
 
   // 从 API 获取积分统计数据
-  const { data: creditsSummary } = trpc.credits.getCreditsSummary.useQuery({ period: 'month' });
-  const { data: allTimeSummary } = trpc.credits.getCreditsSummary.useQuery({ period: 'all' });
-  const monthlyUsed = creditsSummary?.totalSpent ?? 0;
-  const totalUsed = allTimeSummary?.totalSpent ?? user?.total_credits_used ?? 0;
+  const monthlySummary = trpc.credits.getCreditsSummary.useQuery({ period: 'month' }, CREDITS_SUMMARY_QUERY_OPTIONS);
+  const allTimeSummary = trpc.credits.getCreditsSummary.useQuery({ period: 'all' }, CREDITS_SUMMARY_QUERY_OPTIONS);
 
   // 从 API 获取交易记录
-  const { data: transactionsData, isLoading: isLoadingTx } = trpc.credits.getCreditTransactions.useQuery({ limit: 50 });
+  const records = trpc.credits.getCreditTransactions.useQuery(
+    { limit: 50, actualOnly: true }, CREDITS_SUMMARY_QUERY_OPTIONS);
+  const { data: transactionsData, isLoading: isLoadingTx } = records;
 
   // 转换 API 数据为组件所需格式
   const transactions: Transaction[] = useMemo(() => {
@@ -195,7 +206,7 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
     usage: { icon: Zap, color: 'var(--color-primary)' },
     consumption: { icon: Zap, color: 'var(--color-primary)' },
     bonus: { icon: Crown, color: 'var(--color-secondary)' },
-    refund: { icon: RefreshCw, color: 'rgba(139, 92, 246, 1)' },
+    refund: { icon: RefreshCw, color: 'var(--text-secondary)' },
     admin_adjustment: { icon: Settings, color: 'var(--text-tertiary)' },
     adjustment: { icon: Settings, color: 'var(--text-tertiary)' },
     membership: { icon: Crown, color: 'var(--color-primary)' },
@@ -205,18 +216,18 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
     expiration: { icon: Zap, color: 'var(--text-disabled)' },
     grant: { icon: Crown, color: 'var(--success)' },
     spend: { icon: Zap, color: 'var(--color-primary)' },
-    refund_clawback: { icon: RefreshCw, color: 'rgba(245, 158, 11, 1)' },
+    refund_clawback: { icon: RefreshCw, color: 'var(--warning)' },
   };
 
   return (
     <>
       {/* 积分概览 */}
       <div
-        className="mb-6 rounded-2xl p-6 md:p-8"
+        className="mb-6 rounded-xl p-6 md:p-8"
         style={{
-          background: 'var(--bg-secondary)',
+          background: 'var(--gl-surface, #fff)',
           border: '1px solid var(--border-primary)',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.2)'
+          boxShadow: 'none',
         }}
       >
         <div className="flex items-center justify-between mb-6">
@@ -231,9 +242,7 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
               <div
                 className="text-3xl font-bold"
                 style={{
-                  background: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent'
+                  color: 'var(--text-primary)',
                 }}
               >
                 {formatCreditsBalance(credits === null ? 'unavailable' : 'ready', credits)}
@@ -248,7 +257,7 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
               }}
             >
               <div className="text-sm font-medium mb-1" style={{ color: 'var(--text-tertiary)' }}>本月消耗</div>
-              <div className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{monthlyUsed.toLocaleString()}</div>
+              <SummaryStatValue query={monthlySummary} pick={(summary) => summary.totalSpent} />
             </div>
 
             <div
@@ -259,7 +268,7 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
               }}
             >
               <div className="text-sm font-medium mb-1" style={{ color: 'var(--text-tertiary)' }}>累计消耗</div>
-              <div className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{totalUsed.toLocaleString()}</div>
+              <SummaryStatValue query={allTimeSummary} pick={(summary) => summary.totalSpent} />
             </div>
           </div>
         </div>
@@ -270,11 +279,11 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
 
       {/* 交易记录列表 */}
       <div
-        className="rounded-2xl p-6 mt-6"
+        className="rounded-xl p-6 mt-6"
         style={{
-          background: 'var(--bg-secondary)',
+          background: 'var(--gl-surface, #fff)',
           border: '1px solid var(--border-primary)',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.2)'
+          boxShadow: 'none',
         }}
       >
         <div className="flex items-center justify-between mb-6">
@@ -282,8 +291,11 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
         </div>
 
         {isLoadingTx ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin" style={{ color: 'var(--color-primary)' }} />
+          <PageSkeleton compact rows={5} label="积分记录读取中" />
+        ) : records.isError ? (
+          <div role="alert" className="text-center py-12" style={{ color: 'var(--text-tertiary)' }}>
+            <p>积分记录暂时无法读取，请重试。</p>
+            <SummaryRetryButton query={records} />
           </div>
         ) : transactions.length === 0 ? (
           <div className="text-center py-12" style={{ color: 'var(--text-tertiary)' }}>
@@ -306,20 +318,24 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
                   border: '1px solid var(--border-primary)'
                 }}
               >
-                <div className="flex items-start gap-4 mb-4 md:mb-0">
+                {/* min-w-0 on the row and on its text column: without it a long description keeps its full width and widens the page on a phone. */}
+                <div className="flex min-w-0 items-start gap-4 mb-4 md:mb-0">
                   <div
-                    className="p-3 rounded-xl"
-                    style={{ background: 'rgba(255, 215, 0, 0.1)', border: '1px solid rgba(255, 215, 0, 0.2)' }}
+                    className="shrink-0 p-3 rounded-xl"
+                    style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
                   >
                     <Icon className="h-5 w-5" style={{ color: typeConfig.color }} />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-medium mb-1" style={{ color: 'var(--text-primary)' }}>
                       {typeLabels[ledgerType] || getCreditLedgerLabel(tx)}
                     </div>
-                    <div className="text-xs max-w-md truncate" style={{ color: 'var(--text-tertiary)' }}>
-                      {tx.description || '-'}
-                    </div>
+                    {creditRecordNote(tx.description) && (
+                      <div className="text-xs max-w-md truncate" style={{ color: 'var(--text-tertiary)' }}>
+                        {creditRecordNote(tx.description)}
+                      </div>
+                    )}
+                    {ledgerType === 'spend' && <TransactionSearchCharges transactionId={tx.id} />}
                   </div>
                 </div>
 
@@ -352,7 +368,9 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
         )}
 
         <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between mt-8 pt-4" style={{ borderTop: '1px solid var(--border-primary)' }}>
-          <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>共 {transactions.length} 条记录</span>
+          {!isLoadingTx && !records.isError && <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+            共 {transactions.length} 条记录
+          </span>}
         </div>
       </div>
     </>

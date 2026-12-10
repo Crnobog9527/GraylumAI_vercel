@@ -6,14 +6,12 @@ import { usePathname } from 'next/navigation';
 import {
   Home,
   MessageSquare,
-  Grid3X3,
   User,
   Sparkles,
   ChevronDown,
   LogOut,
   Settings,
   CreditCard,
-  Loader2,
   Shield
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,35 +23,43 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { logClientDevError } from '@/lib/client-log';
-import { createClient } from '@/lib/supabase';
-import { buildAppHref, resolveSiteName } from '@/lib/site-config';
+import { signOutToHome } from '@/lib/sign-out';
+import { resolveSiteName } from '@/lib/site-config';
+import { profileTabHref } from '@/lib/profile-tabs';
 import { useCreditsBalance, CREDIT_THRESHOLDS } from '@/hooks/use-credits';
 import { trpc } from '@/trpc/client';
+import { LanguageSwitch } from './LanguageSwitch';
 import { AlertTriangle } from 'lucide-react';
+import { READ_RETRY } from '@/trpc/read-retry';
 import {
   formatCreditsBalance,
   getCreditsAvailabilityLabel,
   getCreditsRechargeAction,
 } from '@/components/credits/balancePresentation';
 
-// Navigation items configuration
-const navItems = [
-  { href: '/', label: '首页', icon: Home },
-  { href: '/chat', label: '对话', icon: MessageSquare },
-  { href: '/marketplace', label: '功能广场', icon: Grid3X3 },
-  { href: '/profile', label: '个人中心', icon: User },
+// Navigation items configuration. The logged-in home is /app since the single-host move (E1); "/" is the public home.
+export const navItems = [
+  { href: '/app', label: '首页', icon: Home },
+  { href: '/app/positioning', label: '对话', icon: MessageSquare },
+  { href: '/app/profile', label: '个人中心', icon: User },
 ];
+
+/** The home entry is active on the logged-in home only; the others also on the pages below them. */
+export function isNavItemActive(pathname: string | null, href: string) {
+  if (!pathname) return false;
+  if (pathname === href) return true;
+  return href !== '/app' && pathname.startsWith(`${href}/`);
+}
 
 export function AppHeader() {
   const pathname = usePathname();
   const { data: systemSettings } = trpc.settings.getSystemSettings.useQuery(undefined, {
-    retry: false,
+    ...READ_RETRY,
     refetchOnWindowFocus: false,
   });
   const {
     credits,
     status: creditsStatus,
-    isLoading: isCreditsLoading,
     warningLevel,
     warningColor,
     warningBgColor,
@@ -65,7 +71,7 @@ export function AppHeader() {
 
   // Get user profile to check for admin role
   const { data: userProfile } = trpc.user.getUserProfile.useQuery(undefined, {
-    retry: false,
+    ...READ_RETRY,
     refetchOnWindowFocus: false,
   });
   const isAdmin = userProfile?.role === 'admin';
@@ -77,11 +83,8 @@ export function AppHeader() {
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-
-      // 根据环境跳转到不同的着陆页
-      window.location.href = buildAppHref('/landing');
+      // To the home page, as every 退出 on a signed-in page (lib/sign-out.ts).
+      await signOutToHome();
     } catch {
       logClientDevError('Logout failed');
     } finally {
@@ -108,7 +111,7 @@ export function AppHeader() {
 
       <div className="h-full max-w-[1400px] mx-auto px-6 flex items-center justify-between">
         {/* Logo */}
-        <Link href="/" className="flex items-center gap-3 group">
+        <Link prefetch={false} href="/app" className="flex items-center gap-3 group">
           <img
             src="/graylum-logo.svg"
             alt=""
@@ -130,12 +133,11 @@ export function AppHeader() {
         {/* Navigation */}
         <nav className="hidden md:flex items-center gap-1">
           {navItems.map((item) => {
-            const isActive = pathname === item.href ||
-              (item.href !== '/' && pathname?.startsWith(item.href));
+            const isActive = isNavItemActive(pathname, item.href);
             const Icon = item.icon;
 
             return (
-              <Link key={item.href} href={item.href}>
+              <Link prefetch={false} key={item.href} href={item.href}>
                 <Button
                   variant="ghost"
                   className="h-10 gap-2 rounded-xl px-4 transition-colors duration-200"
@@ -155,20 +157,19 @@ export function AppHeader() {
 
         {/* Right section */}
         <div className="flex items-center gap-4">
+          <LanguageSwitch className="border" />
           {/* Credits badge with warning styles */}
           {creditsRechargeAction.available ? (
-          <Link href={creditsRechargeAction.href}>
+          <Link prefetch={false} href={creditsRechargeAction.href} className="hidden sm:block">
             <div
-              className="hidden cursor-pointer items-center gap-2 rounded-xl px-4 py-2 transition-opacity duration-200 hover:opacity-90 sm:flex"
+              className="flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 transition-opacity duration-200 hover:opacity-90"
               style={{
                 background: warningBgColor,
                 border: `1px solid ${warningBorderColor}`
               }}
               title={isLowBalance ? `积分不足，请充值` : undefined}
             >
-              {isCreditsLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--color-primary)' }} />
-              ) : isLowBalance ? (
+              {isLowBalance ? (
                 <AlertTriangle className="h-4 w-4" style={{ color: warningColor }} />
               ) : (
                 <Sparkles className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
@@ -201,11 +202,7 @@ export function AppHeader() {
               }}
               title={creditsStatus === 'unavailable' ? '积分余额暂不可用，请稍后重试' : undefined}
             >
-              {isCreditsLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--text-tertiary)' }} />
-              ) : (
-                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
-              )}
+              <AlertTriangle className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
               <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>--</span>
               <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>积分</span>
               {getCreditsAvailabilityLabel(creditsStatus) && (
@@ -244,7 +241,7 @@ export function AppHeader() {
                 border: '1px solid var(--border-primary)'
               }}
             >
-              <Link href="/profile">
+              <Link prefetch={false} href="/app/profile">
                 <DropdownMenuItem
                   className="gap-2 rounded-lg cursor-pointer"
                   style={{ color: 'var(--text-secondary)' }}
@@ -254,7 +251,7 @@ export function AppHeader() {
                 </DropdownMenuItem>
               </Link>
               {creditsRechargeAction.available && (
-                <Link href={creditsRechargeAction.href}>
+                <Link prefetch={false} href={creditsRechargeAction.href}>
                   <DropdownMenuItem
                     className="gap-2 rounded-lg cursor-pointer"
                     style={{ color: 'var(--text-secondary)' }}
@@ -264,7 +261,7 @@ export function AppHeader() {
                   </DropdownMenuItem>
                 </Link>
               )}
-              <Link href="/profile?tab=settings">
+              <Link prefetch={false} href={profileTabHref('security')}>
                 <DropdownMenuItem
                   className="gap-2 rounded-lg cursor-pointer"
                   style={{ color: 'var(--text-secondary)' }}
@@ -276,7 +273,7 @@ export function AppHeader() {
               {isAdmin && (
                 <>
                   <DropdownMenuSeparator style={{ background: 'var(--border-primary)' }} />
-                  <Link href="/admin">
+                  <Link prefetch={false} href="/admin">
                     <DropdownMenuItem
                       className="gap-2 rounded-lg cursor-pointer"
                       style={{ color: 'var(--color-primary)' }}

@@ -3,22 +3,23 @@
  * All rights reserved.
  * This code is proprietary and confidential.
  */
-
+import { syncMonthlyRefundSubscription, reconcileMonthlyRefundForOrder } from './payments/monthlyRefundWebhook';
+import { reconcileApprovedPackageRefundWebhook } from './payments/packageRefundWebhook';
+import { retrievePaidStripeInvoice, retrieveInvoiceSubscription } from './payments/stripeInvoiceEvidence';
+import { recordStripeInvoiceConflict } from './payments/stripeConflictEvidence';
 import type Stripe from 'stripe';
 import { logger } from '../lib/logger';
-import {
-  mergePaymentOrderStatus,
-  normalizePaymentOrderStatus,
-  resolveCheckoutSessionOrderStatus,
-  type PaymentOrderStatusLike,
-} from './paymentOrderStatus';
+import { type PaymentOrderStatusLike } from './paymentOrderStatus';
 import { getStripeClient } from './stripe';
+import { findStripeReference, resolveStripeOrderIds } from './payments/stripeReferences';
+import { recordStripeCheckout, resolveStripeScope } from './payments/stripeCheckoutPersistence';
+import { closeExpiredStripeCheckout, isExpectedRecurringUpgradePrice } from './payments/stripePurchaseEvidence';
 import {
+  addUtcCalendarMonthsClamped,
   fulfillMembershipInvoiceWithSubscriptionCreditGrants,
   reconcileSubscriptionRefundCreditGrants,
 } from './subscriptionCreditGrants';
 import { isSubscriptionPlanChangeOrder } from './subscriptionPlanChangeLock';
-
 type SupabaseLikeClient = any;
 type SubscriptionRefundOrderRow = {
   id?: string | null;
@@ -35,6 +36,8 @@ type SubscriptionRefundOrderRow = {
 };
 type RefundPaymentOrder = {
   id: string;
+  item_type?: string | null;
+  fulfilled_at?: string | null;
   amount_total?: number | string | null;
   metadata?: Record<string, unknown> | null;
 };
@@ -71,8 +74,17 @@ type StripeRefundWebhookEvent =
   | (Stripe.Event & { type: 'refund.created' | 'refund.updated'; data: { object: Stripe.Refund } })
   | (Stripe.Event & { type: 'charge.refund.updated' | 'refund.failed'; data: { object: Stripe.Refund } })
   | (Stripe.Event & { type: 'charge.refunded'; data: { object: Stripe.Charge } });
-
-const STRIPE_INVOICE_CREATED_SECOND_PRECISION_TOLERANCE_MS = 999;
+const STRIPE_LIST_PAGE_SIZE = 100;
+const STRIPE_LIST_MAX_PAGES = 10;
+const STRIPE_LIST_MAX_ITEMS = 1_000;
+type StripeListPage<T extends { id?: string | null }> = {
+  data: T[];
+  has_more?: boolean;
+};
+type StripePaginationLimits = {
+  maxItems?: number;
+  maxPages?: number;
+};
 const STRIPE_FULFILLMENT_ERRORS = {
   checkoutOrderLookup: 'Failed to look up checkout order',
   checkoutOrderUpdate: 'Failed to update checkout order from session',
@@ -103,7 +115,6 @@ const STRIPE_FULFILLMENT_ERRORS = {
   subscriptionUpdate: 'Failed to update subscription state',
   canceledProfileDowngrade: 'Failed to downgrade canceled subscription profile',
 } as const;
-
 class StripeFulfillmentError extends Error {
   constructor(
     public readonly stage: string,
@@ -115,21 +126,17 @@ class StripeFulfillmentError extends Error {
     this.name = 'StripeFulfillmentError';
   }
 }
-
 function getFirstRpcRow<T>(data: T[] | null | undefined): T | null {
   return Array.isArray(data) && data.length > 0 ? data[0] : null;
 }
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
 }
-
 function asIsoTimestamp(value: number | null | undefined) {
   return value ? new Date(value * 1000).toISOString() : null;
 }
-
 function maskIdentifier(value: string | null | undefined) {
   if (!value) {
     return null;
@@ -445,10 +452,12 @@ async function recordCheckoutFulfillmentAudit(input: {
   now?: string;
 }) {
   try {
+    const ref = await findStripeReference(input.supabase, 'checkout', input.session.id, await resolveStripeScope(getStripeClient()));
+    if (!ref?.order_id) return;
     const lookup = await input.supabase
       .from('payment_orders')
       .select('id, metadata')
-      .eq('stripe_checkout_session_id', input.session.id)
+      .eq('id', ref.order_id)
       .maybeSingle();
 
     if (lookup.error) {
@@ -599,28 +608,155 @@ function getInvoiceSubscriptionId(invoice: Stripe.Invoice) {
   return null;
 }
 
-function getInvoicePaymentIntentId(invoice: Stripe.Invoice) {
-  const invoiceRecord = invoice as Stripe.Invoice & {
-    payment_intent?: string | Stripe.PaymentIntent | null;
-  };
-
-  if (typeof invoiceRecord.payment_intent === 'string') {
-    return invoiceRecord.payment_intent;
+async function collectBoundedStripeList<T extends { id?: string | null }>(input: {
+  fetchNextPage: (startingAfter: string) => Promise<StripeListPage<T>>;
+  initialPage: StripeListPage<T>;
+  limits?: StripePaginationLimits;
+  resource: string;
+}) {
+  const maxItems = input.limits?.maxItems ?? STRIPE_LIST_MAX_ITEMS;
+  const maxPages = input.limits?.maxPages ?? STRIPE_LIST_MAX_PAGES;
+  if (!Number.isInteger(maxItems) || maxItems < 1 || !Number.isInteger(maxPages) || maxPages < 1) {
+    throw new Error(`${input.resource}_invalid_pagination_limits`);
   }
 
-  if (invoiceRecord.payment_intent && typeof invoiceRecord.payment_intent === 'object') {
-    return invoiceRecord.payment_intent.id ?? null;
+  const items = [...input.initialPage.data];
+  if (items.length > maxItems) {
+    throw new Error(`${input.resource}_item_cap_exceeded`);
   }
 
-  return null;
+  let page = input.initialPage;
+  let pageCount = 1;
+  const seenCursors = new Set<string>();
+  while (page.has_more === true) {
+    if (pageCount >= maxPages) {
+      throw new Error(`${input.resource}_page_cap_exceeded`);
+    }
+
+    const cursor = page.data.at(-1)?.id;
+    if (!cursor || seenCursors.has(cursor)) {
+      throw new Error(`${input.resource}_cursor_did_not_advance`);
+    }
+    seenCursors.add(cursor);
+
+    page = await input.fetchNextPage(cursor);
+    pageCount += 1;
+    items.push(...page.data);
+    if (items.length > maxItems) {
+      throw new Error(`${input.resource}_item_cap_exceeded`);
+    }
+  }
+
+  return items;
 }
 
-function getInvoiceCustomerId(invoice: Stripe.Invoice) {
-  return typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id ?? null;
+async function listStripeInvoiceLines(invoiceId: string, startingAfter: string) {
+  return getStripeClient().invoices.listLineItems(invoiceId, {
+    limit: STRIPE_LIST_PAGE_SIZE,
+    starting_after: startingAfter,
+  });
 }
 
-function getFailedInvoiceAmount(invoice: Stripe.Invoice) {
-  return invoice.amount_due ?? invoice.amount_remaining ?? invoice.amount_paid ?? null;
+async function getInvoiceSubscriptionServicePeriod(
+  invoice: Stripe.Invoice,
+  subscriptionId: string,
+  options: {
+    listInvoiceLines?: (
+      invoiceId: string,
+      startingAfter: string,
+    ) => Promise<StripeListPage<Stripe.InvoiceLineItem>>;
+    paginationLimits?: StripePaginationLimits;
+    requiredPriceId?: string;
+    requiredAmount?: number;
+    requiredCurrency?: string;
+    requiredBillingCycle?: 'monthly' | 'yearly';
+  } = {},
+) {
+  const periods = new Map<string, { start: number; end: number; priceId: string }>();
+  const lines = await collectBoundedStripeList({
+    initialPage: {
+      data: invoice.lines?.data ?? [],
+      has_more: invoice.lines?.has_more ?? false,
+    },
+    fetchNextPage: (startingAfter) => (
+      options.listInvoiceLines ?? listStripeInvoiceLines
+    )(invoice.id, startingAfter),
+    limits: options.paginationLimits,
+    resource: 'invoice_lines',
+  });
+
+  if (options.requiredPriceId) {
+    const invoiceRecord = invoice as Stripe.Invoice & {
+      subtotal?: number | null; total?: number | null; starting_balance?: number | null;
+      pre_payment_credit_notes_amount?: number | null; post_payment_credit_notes_amount?: number | null;
+      total_discount_amounts?: Array<{ amount?: number | null }> | null;
+      total_taxes?: Array<{ amount?: number | null }> | null;
+    };
+    const adjustedInvoice = [invoiceRecord.starting_balance, invoiceRecord.pre_payment_credit_notes_amount,
+      invoiceRecord.post_payment_credit_notes_amount].some(value => typeof value === 'number' && value !== 0);
+    if (invoiceRecord.subtotal !== options.requiredAmount || invoiceRecord.total !== options.requiredAmount
+      || adjustedInvoice || Boolean(invoiceRecord.total_discount_amounts?.length)
+      || Boolean(invoiceRecord.total_taxes?.length)) {
+      throw new Error('upgrade_invoice_adjustment_mismatch');
+    }
+  }
+
+  for (const line of lines) {
+    const lineRecord = line as Stripe.InvoiceLineItem & {
+      parent?: {
+        subscription_item_details?: {
+          proration?: boolean | null;
+          subscription?: string | Stripe.Subscription | null;
+        } | null;
+      } | null;
+    };
+    const details = lineRecord.parent?.subscription_item_details;
+    const lineSubscriptionId = getExpandableId(details?.subscription);
+    const start = line.period?.start;
+    const end = line.period?.end;
+    const linePriceId = line.pricing?.price_details?.price;
+
+    if (options.requiredPriceId) {
+      const exactPeriod = typeof start === 'number' && typeof end === 'number' && options.requiredBillingCycle
+        && addUtcCalendarMonthsClamped(new Date(start * 1000), options.requiredBillingCycle === 'yearly' ? 12 : 1).getTime() === end * 1000;
+      if (lineSubscriptionId !== subscriptionId || details?.proration !== false
+        || linePriceId !== options.requiredPriceId
+        || line.amount !== options.requiredAmount || line.currency !== options.requiredCurrency
+        || line.subtotal !== options.requiredAmount || line.quantity !== 1 || !exactPeriod
+        || Boolean(line.discount_amounts?.length) || Boolean(line.discounts?.length)
+        || Boolean(line.pretax_credit_amounts?.length) || Boolean(line.taxes?.length)) {
+        throw new Error('upgrade_invoice_full_target_line_mismatch');
+      }
+    } else {
+      if (lineSubscriptionId !== subscriptionId || details?.proration === true
+        || typeof linePriceId !== 'string'
+        || typeof start !== 'number' || typeof end !== 'number' || end <= start) continue;
+      const amount = invoice.status === 'paid' ? invoice.amount_paid : invoice.amount_due;
+      if (details?.proration !== false || line.quantity !== 1 || line.amount !== amount
+        || line.subtotal !== amount || line.currency !== invoice.currency
+        || Boolean(line.discount_amounts?.length) || Boolean(line.discounts?.length)
+        || Boolean(line.pretax_credit_amounts?.length) || Boolean(line.taxes?.length)) {
+        throw new Error('PAY_COMMON_INVOICE_LINE_MISMATCH');
+      }
+      if (periods.size > 0) throw new Error('invoice_subscription_service_period_not_unique');
+    }
+
+    periods.set(`${start}:${end}:${linePriceId}`, { start, end, priceId: linePriceId });
+  }
+
+  if (periods.size === 0) {
+    throw new Error('invoice_subscription_service_period_missing');
+  }
+
+  if (periods.size > 1) {
+    throw new Error('invoice_subscription_service_period_not_unique');
+  }
+
+  if (options.requiredPriceId && lines.length !== 1) {
+    throw new Error('upgrade_invoice_full_target_line_not_unique');
+  }
+
+  return [...periods.values()][0];
 }
 
 function getExpandableId(value: string | { id?: string | null } | null | undefined) {
@@ -684,16 +820,6 @@ function getRefundChargeId(refund: Stripe.Refund) {
   return getExpandableId(refund.charge);
 }
 
-function getChargeRefundId(charge: Stripe.Charge) {
-  const refund = getSuccessfulChargeRefund(charge) ?? charge.refunds?.data?.[0];
-  return refund?.id ?? null;
-}
-
-function getChargeRefundStatus(charge: Stripe.Charge | null | undefined) {
-  const refund = getSuccessfulChargeRefund(charge) ?? getChargeRefunds(charge)[0];
-  return typeof refund?.status === 'string' ? refund.status : null;
-}
-
 function getChargeRefunds(charge: Stripe.Charge | null | undefined) {
   return (charge?.refunds?.data ?? []) as Array<Stripe.Refund & { status?: string | null }>;
 }
@@ -725,14 +851,6 @@ function getInvoiceSubscriptionIdFromUnknown(value: unknown) {
   }
 
   return getInvoiceSubscriptionId(value as Stripe.Invoice);
-}
-
-function getPaymentIntentInvoiceIdFromUnknown(value: unknown) {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-
-  return getPaymentIntentInvoiceId(value as Stripe.PaymentIntent);
 }
 
 function buildChargeRefundFacts(input: Extract<RefundReconciliationInput, { charge: Stripe.Charge }>): RefundFacts {
@@ -853,111 +971,23 @@ function buildRefundIdempotencyKey(facts: RefundFacts) {
   return `stripe_refund_order:${facts.eventType}:${facts.amountRefunded ?? 0}`;
 }
 
-function isUuid(value: string | null | undefined) {
-  return Boolean(value
-    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value));
-}
-
-async function maybeFindRefundOrder(
-  queryName: string,
-  buildQuery: () => Promise<{ data?: RefundPaymentOrder | null; error?: unknown }>,
-  safeContext: Record<string, unknown>,
-) {
-  const result = await buildQuery();
-
-  if (result.error) {
-    throwFulfillmentError(
-      `refund_order_lookup_${queryName}`,
-      STRIPE_FULFILLMENT_ERRORS.refundOrderLookup,
-      result.error,
-      safeContext,
-    );
+async function findRefundPaymentOrder(supabase: SupabaseLikeClient, facts: RefundFacts): Promise<RefundPaymentOrder | null> {
+  const scope = await resolveStripeScope(getStripeClient());
+  let orderId: string | null = null;
+  for (const [kind, external] of [['invoice', facts.invoiceId], ['checkout', facts.checkoutSessionId],
+    ['payment', facts.paymentIntentId]] as const) {
+    if (!external) continue;
+    const ref = await findStripeReference(supabase, kind, external, scope);
+    if (!ref?.order_id) continue;
+    if (orderId && orderId !== ref.order_id) throw new Error('PAY_COMMON_REFUND_IDENTITY_MISMATCH');
+    orderId = ref.order_id;
   }
-
+  if (!orderId) return null;
+  if (facts.orderId && facts.orderId !== orderId) throw new Error('PAY_COMMON_REFUND_IDENTITY_MISMATCH');
+  const result = await supabase.from('payment_orders').select('id,item_type,fulfilled_at,amount_total,metadata')
+    .eq('id', orderId).maybeSingle();
+  if (result.error) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: result.error });
   return result.data ?? null;
-}
-
-async function findRefundPaymentOrder(
-  supabase: SupabaseLikeClient,
-  facts: RefundFacts,
-): Promise<RefundPaymentOrder | null> {
-  const safeContext = {
-    eventId: maskIdentifier(facts.eventId),
-    eventType: facts.eventType,
-    refundId: maskIdentifier(facts.refundId),
-    chargeId: maskIdentifier(facts.chargeId),
-    invoiceId: maskIdentifier(facts.invoiceId),
-    paymentIntentId: maskIdentifier(facts.paymentIntentId),
-    checkoutSessionId: maskIdentifier(facts.checkoutSessionId),
-    subscriptionId: maskIdentifier(facts.subscriptionId),
-  };
-
-  if (isUuid(facts.orderId)) {
-    const order = await maybeFindRefundOrder(
-      'order_id',
-      () => supabase
-        .from('payment_orders')
-        .select('id, amount_total, metadata')
-        .eq('id', facts.orderId)
-        .maybeSingle(),
-      safeContext,
-    );
-    if (order) return order;
-  }
-
-  if (facts.invoiceId) {
-    const order = await maybeFindRefundOrder(
-      'invoice_id',
-      () => supabase
-        .from('payment_orders')
-        .select('id, amount_total, metadata')
-        .eq('stripe_invoice_id', facts.invoiceId)
-        .maybeSingle(),
-      safeContext,
-    );
-    if (order) return order;
-  }
-
-  if (facts.checkoutSessionId) {
-    const order = await maybeFindRefundOrder(
-      'checkout_session_id',
-      () => supabase
-        .from('payment_orders')
-        .select('id, amount_total, metadata')
-        .eq('stripe_checkout_session_id', facts.checkoutSessionId)
-        .maybeSingle(),
-      safeContext,
-    );
-    if (order) return order;
-  }
-
-  if (facts.paymentIntentId) {
-    const order = await maybeFindRefundOrder(
-      'payment_intent_id',
-      () => supabase
-        .from('payment_orders')
-        .select('id, amount_total, metadata')
-        .eq('metadata->>paymentIntentId', facts.paymentIntentId)
-        .maybeSingle(),
-      safeContext,
-    );
-    if (order) return order;
-  }
-
-  if (facts.chargeId) {
-    const order = await maybeFindRefundOrder(
-      'charge_id',
-      () => supabase
-        .from('payment_orders')
-        .select('id, amount_total, metadata')
-        .eq('metadata->>chargeId', facts.chargeId)
-        .maybeSingle(),
-      safeContext,
-    );
-    if (order) return order;
-  }
-
-  return null;
 }
 
 function isFullStripeRefundForOrder(facts: RefundFacts, order: RefundPaymentOrder) {
@@ -1046,12 +1076,7 @@ function isSuccessfulRefundStatus(status: string | null | undefined) {
 function isRefundReadyForCreditReconciliation(input: {
   eventType: StripeRefundWebhookEvent['type'];
   refundStatus: string | null;
-  charge: Stripe.Charge | null;
 }) {
-  if (input.eventType === 'charge.refunded') {
-    return Boolean(getSuccessfulChargeRefund(input.charge));
-  }
-
   return isSuccessfulRefundStatus(input.refundStatus);
 }
 
@@ -1117,6 +1142,61 @@ async function retrieveStripePaymentIntent(paymentIntentId: string) {
   }
 }
 
+async function listStripeInvoicePayments(paymentIntentId: string, startingAfter?: string) {
+  try {
+    return await getStripeClient().invoicePayments.list({
+      payment: {
+        type: 'payment_intent',
+        payment_intent: paymentIntentId,
+      },
+      status: 'paid',
+      limit: STRIPE_LIST_PAGE_SIZE,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+  } catch (error) {
+    throwFulfillmentError(
+      'refund_invoice_payment_lookup',
+      STRIPE_FULFILLMENT_ERRORS.refundInvoiceLookup,
+      error,
+      { paymentIntentId: maskIdentifier(paymentIntentId) },
+    );
+  }
+}
+
+async function listStripeChargeRefunds(chargeId: string, startingAfter: string) {
+  try {
+    return await getStripeClient().refunds.list({
+      charge: chargeId,
+      limit: STRIPE_LIST_PAGE_SIZE,
+      starting_after: startingAfter,
+    });
+  } catch (error) {
+    throwFulfillmentError(
+      'refund_charge_refund_list',
+      STRIPE_FULFILLMENT_ERRORS.refundChargeLookup,
+      error,
+      { chargeId: maskIdentifier(chargeId) },
+    );
+  }
+}
+
+function getUniquePaidInvoicePaymentInvoiceId(
+  invoicePayments: Stripe.ApiList<Stripe.InvoicePayment>,
+) {
+  const invoiceIds = new Set(
+    invoicePayments.data
+      .filter((invoicePayment) => invoicePayment.status === 'paid')
+      .map((invoicePayment) => getExpandableId(invoicePayment.invoice))
+      .filter((invoiceId): invoiceId is string => Boolean(invoiceId)),
+  );
+
+  if (invoiceIds.size > 1) {
+    throw new Error('paid_invoice_payment_invoice_not_unique');
+  }
+
+  return invoiceIds.size === 1 ? [...invoiceIds][0] ?? null : null;
+}
+
 async function resolveRefundCharge(
   refund: Stripe.Refund,
   retrieveCharge: (chargeId: string) => Promise<Stripe.Charge>,
@@ -1151,11 +1231,9 @@ async function getSubscriptionRefundOrderByInvoice(
     eventType: string;
   },
 ): Promise<SubscriptionRefundOrderRow | null> {
-  const result = await supabase
-    .from('payment_orders')
-    .select(SUBSCRIPTION_REFUND_ORDER_SELECT)
-    .eq('stripe_invoice_id', input.invoiceId)
-    .maybeSingle();
+  const ref = await findStripeReference(supabase, 'invoice', input.invoiceId, await resolveStripeScope(getStripeClient()));
+  if (!ref?.order_id) return null;
+  const result = await supabase.from('payment_orders').select('*').eq('id', ref.order_id).maybeSingle();
 
   if (result.error) {
     throwFulfillmentError(
@@ -1166,7 +1244,7 @@ async function getSubscriptionRefundOrderByInvoice(
     );
   }
 
-  return result.data ?? null;
+  return result.data ? await resolveStripeOrderIds(supabase, result.data) : null;
 }
 
 async function getSubscriptionRefundOrderByMetadataReference(
@@ -1243,6 +1321,11 @@ async function resolveSubscriptionRefundInvoice(input: {
   chargeId: string | null;
   paymentIntentId: string | null;
   retrievePaymentIntent: (paymentIntentId: string) => Promise<Stripe.PaymentIntent>;
+  listInvoicePayments: (
+    paymentIntentId: string,
+    startingAfter?: string,
+  ) => Promise<StripeListPage<Stripe.InvoicePayment>>;
+  paginationLimits?: StripePaginationLimits;
 }): Promise<{ invoiceId: string | null; order: SubscriptionRefundOrderRow | null }> {
   const invoiceIdFromMetadata = getMetadataInvoiceId(input.refundMetadata)
     ?? getMetadataInvoiceId(input.charge?.metadata);
@@ -1252,6 +1335,7 @@ async function resolveSubscriptionRefundInvoice(input: {
   );
   let orderFromMetadata: SubscriptionRefundOrderRow | null = null;
   let invoiceIdFromRetrievedPaymentIntent: string | null = null;
+  let invoiceIdFromInvoicePayment: string | null = null;
 
   if (
     !invoiceIdFromMetadata
@@ -1282,12 +1366,42 @@ async function resolveSubscriptionRefundInvoice(input: {
 
     const paymentIntent = await input.retrievePaymentIntent(input.paymentIntentId);
     invoiceIdFromRetrievedPaymentIntent = getPaymentIntentInvoiceId(paymentIntent);
+
+    if (!invoiceIdFromRetrievedPaymentIntent) {
+      try {
+        const initialInvoicePayments = await input.listInvoicePayments(input.paymentIntentId);
+        const invoicePayments = await collectBoundedStripeList({
+          initialPage: initialInvoicePayments,
+          fetchNextPage: (startingAfter) => input.listInvoicePayments(
+            input.paymentIntentId as string,
+            startingAfter,
+          ),
+          limits: input.paginationLimits,
+          resource: 'invoice_payments',
+        });
+        invoiceIdFromInvoicePayment = getUniquePaidInvoicePaymentInvoiceId({
+          data: invoicePayments,
+          has_more: false,
+        } as Stripe.ApiList<Stripe.InvoicePayment>);
+      } catch (error) {
+        if (error instanceof StripeFulfillmentError) {
+          throw error;
+        }
+        throwFulfillmentError(
+          'refund_invoice_payment_pagination',
+          STRIPE_FULFILLMENT_ERRORS.refundInvoiceLookup,
+          error,
+          { paymentIntentId: maskIdentifier(input.paymentIntentId) },
+        );
+      }
+    }
   }
 
   const invoiceId = invoiceIdFromMetadata
     ?? invoiceIdFromCharge
     ?? invoiceIdFromExpandedPaymentIntent
-    ?? invoiceIdFromRetrievedPaymentIntent;
+    ?? invoiceIdFromRetrievedPaymentIntent
+    ?? invoiceIdFromInvoicePayment;
 
   if (invoiceId) {
     return {
@@ -1381,502 +1495,84 @@ async function recordSubscriptionRefundWebhookAudit(input: {
   }
 }
 
-async function backfillCheckoutOrderFulfillment(
-  supabase: SupabaseLikeClient,
-  subscriptionId: string,
-  fulfilledAt: string,
-) {
-  const query = supabase
-    .from('payment_orders')
-    .update({
-      fulfilled_at: fulfilledAt,
-      status: 'completed',
-      payment_status: 'paid',
-      updated_at: fulfilledAt,
-    })
-    .eq('stripe_subscription_id', subscriptionId)
-    .like('stripe_checkout_session_id', 'cs_%')
-    .is('stripe_invoice_id', null);
-  const result = typeof query.neq === 'function'
-    ? await query.neq('status', 'failed')
-    : await query;
-
-  if (result.error) {
-    throwFulfillmentError(
-      'backfill_checkout_order',
-      STRIPE_FULFILLMENT_ERRORS.backfillCheckoutOrder,
-      result.error,
-      { subscriptionId: maskIdentifier(subscriptionId) },
-    );
-  }
-}
-
 export async function upsertPaymentOrderBySession(
   supabase: SupabaseLikeClient,
   session: Stripe.Checkout.Session,
-  options: {
-    orderStatus?: PaymentOrderStatusLike;
-    eventType?: string;
-    now?: string;
-  } = {},
+  options: { orderStatus?: PaymentOrderStatusLike; eventType?: string; now?: string } = {},
 ) {
-  const metadata = session.metadata ?? {};
-  const existing = await supabase
-    .from('payment_orders')
-    .select('id, status, fulfilled_at, metadata')
-    .eq('stripe_checkout_session_id', session.id)
-    .maybeSingle();
-
-  if (existing.error) {
-    throwFulfillmentError(
-      'upsert_payment_order_lookup',
-      STRIPE_FULFILLMENT_ERRORS.checkoutOrderLookup,
-      existing.error,
-      { checkoutSessionId: maskIdentifier(session.id) },
-    );
+  const stripe = getStripeClient();
+  const scope = await resolveStripeScope(stripe);
+  // Signed event payloads and browser parameters identify what to retrieve, never prove payment.
+  const authoritative = await stripe.checkout.sessions.retrieve(session.id);
+  if (authoritative.id !== session.id) throw new Error('PAY_COMMON_ATTEMPT_IDENTITY_MISMATCH');
+  const mapped = await supabase.from('payment_provider_refs').select('order_id, mode')
+    .eq('channel', 'stripe').eq('merchant_namespace', scope.merchant).eq('mode', scope.mode)
+    .eq('object_type', 'checkout').eq('external_id', authoritative.id).maybeSingle();
+  if (mapped.error) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: mapped.error });
+  if (mapped.data && mapped.data.mode !== scope.mode) throw new Error('PAY_COMMON_ATTEMPT_IDENTITY_MISMATCH');
+  const orderId = mapped.data?.order_id ?? authoritative.metadata?.orderId;
+  if (typeof orderId !== 'string' || !/^[0-9a-f-]{36}$/i.test(orderId)) throw new Error('PAY_COMMON_ORDER_UNKNOWN');
+  // Callback-before-dispatch-write recovery can bind only the already admitted local order.
+  // The RPC validates all frozen facts and commits the ref and derived columns together.
+  await recordStripeCheckout(supabase, orderId, scope, authoritative, options.eventType);
+  if (authoritative.status === 'expired') {
+    const order = await supabase.from('payment_orders')
+      .select('id, user_id, payment_channel, merchant_namespace, payment_mode, purchase_snapshot')
+      .eq('id', orderId).maybeSingle();
+    if (order.error || !order.data) throw new Error('PAY_COMMON_ORDER_UNKNOWN');
+    await closeExpiredStripeCheckout({ stripe, supabase, order: order.data, mappedSessionId: authoritative.id, scope });
   }
-
-  const nextStatus = mergePaymentOrderStatus({
-    existingStatus: existing.data?.status,
-    fulfilledAt: existing.data?.fulfilled_at,
-    nextStatus: resolveCheckoutSessionOrderStatus(session, {
-      orderStatus: options.orderStatus,
-    }),
-  });
-  const now = options.now ?? new Date().toISOString();
-  const orderMetadata = {
-    ...asRecord(existing.data?.metadata),
-    ...metadata,
-    checkoutStatus: session.status ?? null,
-    paymentStatus: session.payment_status ?? null,
-    lastPaymentOrderStatus: nextStatus,
-    lastPaymentOrderStatusSource: options.eventType ?? 'checkout.session.sync',
-    lastPaymentOrderStatusAt: now,
-  };
-
-  const payload = {
-    user_id: metadata.userId ?? session.client_reference_id ?? null,
-    item_type: metadata.itemType ?? null,
-    item_id: metadata.itemId ?? null,
-    billing_cycle: metadata.billingCycle ?? 'one_time',
-    stripe_checkout_session_id: session.id,
-    stripe_customer_id: typeof session.customer === 'string' ? session.customer : null,
-    stripe_subscription_id: getCheckoutSessionSubscriptionId(session),
-    stripe_price_id: metadata.priceId ?? null,
-    amount_total: session.amount_total,
-    currency: session.currency ?? 'usd',
-    mode: session.mode,
-    status: nextStatus,
-    payment_status: session.payment_status ?? null,
-    metadata: orderMetadata,
-    updated_at: now,
-  };
-
-  if (existing.data?.id) {
-    const result = await supabase
-      .from('payment_orders')
-      .update(payload)
-      .eq('id', existing.data.id);
-
-    if (result.error) {
-      throwFulfillmentError(
-        'upsert_payment_order_update',
-        STRIPE_FULFILLMENT_ERRORS.checkoutOrderUpdate,
-        result.error,
-        {
-          checkoutSessionId: maskIdentifier(session.id),
-          subscriptionId: maskIdentifier(payload.stripe_subscription_id),
-          orderId: maskIdentifier(existing.data.id),
-        },
-      );
-    }
-
-    return;
-  }
-
-  if (!payload.user_id || !payload.item_type || !payload.item_id) {
-    throwFulfillmentError(
-      'upsert_payment_order_metadata',
-      STRIPE_FULFILLMENT_ERRORS.missingCheckoutMetadata,
-      new Error('missing checkout session metadata'),
-      {
-        checkoutSessionId: maskIdentifier(session.id),
-        hasUserId: Boolean(payload.user_id),
-        hasItemType: Boolean(payload.item_type),
-        hasItemId: Boolean(payload.item_id),
-      },
-    );
-  }
-
-  const result = await supabase.from('payment_orders').insert(payload);
-  if (result.error) {
-    throwFulfillmentError(
-      'upsert_payment_order_insert',
-      STRIPE_FULFILLMENT_ERRORS.checkoutOrderInsert,
-      result.error,
-      {
-        checkoutSessionId: maskIdentifier(session.id),
-        subscriptionId: maskIdentifier(payload.stripe_subscription_id),
-      },
-    );
-  }
-}
-
-const FAILED_INVOICE_ORDER_SELECT = [
-  'id',
-  'user_id',
-  'item_type',
-  'item_id',
-  'billing_cycle',
-  'stripe_checkout_session_id',
-  'stripe_invoice_id',
-  'stripe_subscription_id',
-  'stripe_customer_id',
-  'stripe_price_id',
-  'status',
-  'fulfilled_at',
-  'created_at',
-  'metadata',
-].join(',');
-
-async function findInvoiceFailureOrders(
-  supabase: SupabaseLikeClient,
-  invoice: Stripe.Invoice,
-  subscriptionId: string | null,
-) {
-  const invoiceId = invoice.id;
-  const existingInvoiceOrder = await supabase
-    .from('payment_orders')
-    .select(FAILED_INVOICE_ORDER_SELECT)
-    .eq('stripe_invoice_id', invoiceId)
-    .maybeSingle();
-
-  if (existingInvoiceOrder.error) {
-    throwFulfillmentError(
-      'invoice_payment_failed_lookup',
-      STRIPE_FULFILLMENT_ERRORS.invoicePaymentFailedLookup,
-      existingInvoiceOrder.error,
-      {
-        invoiceId: maskIdentifier(invoiceId),
-        subscriptionId: maskIdentifier(subscriptionId),
-      },
-    );
-  }
-
-  if (existingInvoiceOrder.data?.id || !subscriptionId) {
-    return {
-      invoiceOrder: existingInvoiceOrder.data ?? null,
-      subscriptionOrder: null,
-    };
-  }
-
-  const sourceCutoff = getFailedInvoiceSourceQueryCutoff(invoice);
-  const subscriptionOrderQuery = supabase
-    .from('payment_orders')
-    .select(FAILED_INVOICE_ORDER_SELECT)
-    .eq('stripe_subscription_id', subscriptionId);
-  const cutoffSubscriptionOrderQuery = sourceCutoff && typeof subscriptionOrderQuery.lte === 'function'
-    ? subscriptionOrderQuery.lte('created_at', sourceCutoff)
-    : subscriptionOrderQuery;
-  const filteredSubscriptionOrderQuery = typeof cutoffSubscriptionOrderQuery.neq === 'function'
-    ? cutoffSubscriptionOrderQuery.neq('status', 'failed')
-    : cutoffSubscriptionOrderQuery;
-  const orderedSubscriptionOrderQuery = filteredSubscriptionOrderQuery
-    .order('created_at', { ascending: false });
-  const canApplyLimitBeforeInvoiceFilter = !sourceCutoff || typeof subscriptionOrderQuery.lte === 'function';
-  const limitedSubscriptionOrderQuery = canApplyLimitBeforeInvoiceFilter
-    && typeof orderedSubscriptionOrderQuery.limit === 'function'
-    ? orderedSubscriptionOrderQuery.limit(1)
-    : orderedSubscriptionOrderQuery;
-  const subscriptionOrder = await limitedSubscriptionOrderQuery.maybeSingle();
-
-  if (subscriptionOrder.error) {
-    throwFulfillmentError(
-      'invoice_payment_failed_subscription_lookup',
-      STRIPE_FULFILLMENT_ERRORS.invoicePaymentFailedLookup,
-      subscriptionOrder.error,
-      {
-        invoiceId: maskIdentifier(invoiceId),
-        subscriptionId: maskIdentifier(subscriptionId),
-      },
-    );
-  }
-
-  return {
-    invoiceOrder: null,
-    subscriptionOrder: subscriptionOrder.data ?? null,
-  };
-}
-
-function isPendingCheckoutOrderForFirstInvoice(order: any) {
-  return Boolean(order?.id)
-    && normalizePaymentOrderStatus(order.status) === 'pending'
-    && !order.fulfilled_at
-    && !order.stripe_invoice_id;
-}
-
-function isCreatedNoLaterThan(
-  createdAt: string | null | undefined,
-  referenceAt: string | null,
-  toleranceMs = 0,
-) {
-  if (!createdAt || !referenceAt) {
-    return false;
-  }
-
-  const createdTime = Date.parse(createdAt);
-  const referenceTime = Date.parse(referenceAt);
-
-  return Number.isFinite(createdTime)
-    && Number.isFinite(referenceTime)
-    && createdTime <= referenceTime + toleranceMs;
-}
-
-function getFailedInvoiceSourceCutoff(invoice: Stripe.Invoice) {
-  return asIsoTimestamp(invoice.created) ?? asIsoTimestamp(invoice.period_start);
-}
-
-function getFailedInvoiceSourceQueryCutoff(invoice: Stripe.Invoice) {
-  const sourceCutoff = getFailedInvoiceSourceCutoff(invoice);
-  if (!sourceCutoff) {
-    return null;
-  }
-
-  const parsedCutoff = Date.parse(sourceCutoff);
-  return Number.isFinite(parsedCutoff)
-    ? new Date(parsedCutoff + STRIPE_INVOICE_CREATED_SECOND_PRECISION_TOLERANCE_MS).toISOString()
-    : sourceCutoff;
-}
-
-function isSourceOrderKnownForFailedInvoice(order: any, invoice: Stripe.Invoice) {
-  const sourceCutoff = getFailedInvoiceSourceCutoff(invoice);
-  if (!sourceCutoff) {
-    return true;
-  }
-
-  return isCreatedNoLaterThan(
-    order.created_at,
-    sourceCutoff,
-    STRIPE_INVOICE_CREATED_SECOND_PRECISION_TOLERANCE_MS,
-  );
-}
-
-function buildFailedInvoiceOrderMetadata(input: {
-  existingMetadata?: unknown;
-  invoice: Stripe.Invoice;
-  invoiceId: string;
-  subscriptionId: string | null;
-  now: string;
-}) {
-  return {
-    ...asRecord(input.existingMetadata),
-    source: 'invoice.payment_failed',
-    invoiceId: input.invoiceId,
-    subscriptionId: input.subscriptionId,
-    invoiceStatus: input.invoice.status ?? null,
-    paymentIntentId: getInvoicePaymentIntentId(input.invoice),
-    lastPaymentOrderStatus: 'failed',
-    lastPaymentOrderStatusSource: 'invoice.payment_failed',
-    lastPaymentOrderStatusAt: input.now,
-  };
-}
-
-function buildFailedInvoiceOrderPayload(input: {
-  sourceOrder: any;
-  invoice: Stripe.Invoice;
-  invoiceId: string;
-  subscriptionId: string | null;
-  now: string;
-}) {
-  return {
-    user_id: input.sourceOrder.user_id,
-    item_type: 'membership_plan',
-    item_id: input.sourceOrder.item_id,
-    billing_cycle: input.sourceOrder.billing_cycle ?? 'monthly',
-    stripe_invoice_id: input.invoiceId,
-    stripe_subscription_id: input.subscriptionId,
-    stripe_customer_id: getInvoiceCustomerId(input.invoice) ?? input.sourceOrder.stripe_customer_id ?? null,
-    stripe_price_id: input.sourceOrder.stripe_price_id ?? null,
-    amount_total: getFailedInvoiceAmount(input.invoice),
-    currency: input.invoice.currency ?? 'usd',
-    mode: 'subscription',
-    status: 'failed',
-    payment_status: input.invoice.status ?? 'payment_failed',
-    metadata: buildFailedInvoiceOrderMetadata({
-      existingMetadata: input.sourceOrder.metadata,
-      invoice: input.invoice,
-      invoiceId: input.invoiceId,
-      subscriptionId: input.subscriptionId,
-      now: input.now,
-    }),
-    updated_at: input.now,
-  };
-}
-
-function getMissingFailedInvoiceOrderFields(sourceOrder: any) {
-  const missingFields: string[] = [];
-
-  if (!sourceOrder?.user_id) {
-    missingFields.push('user_id');
-  }
-
-  if (!sourceOrder?.item_id) {
-    missingFields.push('item_id');
-  }
-
-  if (sourceOrder?.item_type && sourceOrder.item_type !== 'membership_plan') {
-    missingFields.push('item_type');
-  }
-
-  return missingFields;
-}
-
-async function insertFailedInvoiceOrder(
-  supabase: SupabaseLikeClient,
-  invoice: Stripe.Invoice,
-  subscriptionOrder: any,
-  subscriptionId: string | null,
-) {
-  const invoiceId = invoice.id;
-  const missingFields = getMissingFailedInvoiceOrderFields(subscriptionOrder);
-
-  if (missingFields.length > 0) {
-    logger.warn('billing', 'stripe_invoice_payment_failed_order_inference_incomplete', {
-      invoiceId: maskIdentifier(invoiceId),
-      subscriptionId: maskIdentifier(subscriptionId),
-      sourceOrderId: maskIdentifier(subscriptionOrder?.id),
-      sourceOrderStatus: subscriptionOrder?.status ?? null,
-      missingFields,
-    });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const payload = buildFailedInvoiceOrderPayload({
-    sourceOrder: subscriptionOrder,
-    invoice,
-    invoiceId,
-    subscriptionId,
-    now,
-  });
-
-  const result = await supabase
-    .from('payment_orders')
-    .insert(payload);
-
-  if (result.error) {
-    throwFulfillmentError(
-      'invoice_payment_failed_insert',
-      STRIPE_FULFILLMENT_ERRORS.invoicePaymentFailedInsert,
-      result.error,
-      {
-        invoiceId: maskIdentifier(invoiceId),
-        subscriptionId: maskIdentifier(subscriptionId),
-        sourceOrderId: maskIdentifier(subscriptionOrder.id),
-      },
-    );
-  }
+  return authoritative;
 }
 
 export async function markMembershipInvoicePaymentFailed(
   supabase: SupabaseLikeClient,
-  invoice: Stripe.Invoice,
+  eventInvoice: Stripe.Invoice,
+  options: {
+    listInvoiceLines?: (invoiceId: string, startingAfter: string) => Promise<StripeListPage<Stripe.InvoiceLineItem>>;
+    paginationLimits?: StripePaginationLimits;
+  } = {},
 ) {
-  const invoiceId = invoice.id;
+  const stripe = getStripeClient();
+  const scope = await resolveStripeScope(stripe);
+  const invoice = await stripe.invoices.retrieve(eventInvoice.id);
+  if (invoice.id !== eventInvoice.id || invoice.object !== 'invoice' || invoice.livemode !== (scope.mode === 'live')) {
+    throw new Error('PAY_COMMON_INVOICE_RECEIPT_MISMATCH');
+  }
+  if (invoice.status === 'paid') return await fulfillMembershipInvoice(supabase, invoice, options);
   const subscriptionId = getInvoiceSubscriptionId(invoice);
-  const { invoiceOrder, subscriptionOrder } = await findInvoiceFailureOrders(
-    supabase,
-    invoice,
-    subscriptionId,
-  );
-  const existingOrder = invoiceOrder ?? subscriptionOrder;
-
-  if (!existingOrder?.id) {
-    logger.warn('billing', 'stripe_invoice_payment_failed_order_missing', {
-      invoiceId: maskIdentifier(invoiceId),
-      subscriptionId: maskIdentifier(subscriptionId),
-    });
-    return;
+  if (!subscriptionId) throw new Error('PAY_COMMON_SUBSCRIPTION_MAPPING_MISSING');
+  const period = await getInvoiceSubscriptionServicePeriod(invoice, subscriptionId, options);
+  const price = await findStripeReference(supabase, 'price', period.priceId, scope);
+  if (!price) throw new Error('PAY_COMMON_PRICE_MAPPING_MISSING');
+  const invoiceRef = await findStripeReference(supabase, 'invoice', invoice.id, scope);
+  const metadata = invoice.parent?.subscription_details?.metadata;
+  const sourceId = invoiceRef?.order_id ?? (invoice.billing_reason === 'subscription_update'
+    ? metadata?.upgradeAttemptId : invoice.billing_reason === 'subscription_create' ? metadata?.orderId : null);
+  let query = supabase.from('payment_orders').select('id').eq('payment_channel', 'stripe')
+    .eq('merchant_namespace', scope.merchant).eq('payment_mode', scope.mode).eq('price_ref_id', price.id);
+  if (sourceId) query = query.eq('id', sourceId);
+  else {
+    const ref = await findStripeReference(supabase, 'subscription', subscriptionId, scope);
+    if (!ref?.subscription_id) throw new Error('PAY_COMMON_SUBSCRIPTION_MAPPING_MISSING');
+    query = query.eq('subscription_id', ref.subscription_id).not('fulfilled_at', 'is', null);
   }
-
-  if (!invoiceOrder && !isSourceOrderKnownForFailedInvoice(existingOrder, invoice)) {
-    const isPlanChangeLock = isSubscriptionPlanChangeOrder(existingOrder);
-    logger.info('billing', isPlanChangeLock
-      ? 'stripe_invoice_payment_failed_plan_change_lock_preserved'
-      : 'stripe_invoice_payment_failed_stale_source_preserved', {
-      invoiceId: maskIdentifier(invoiceId),
-      subscriptionId: maskIdentifier(subscriptionId),
-      orderId: maskIdentifier(existingOrder.id),
-      sourceOrderCreatedAt: existingOrder.created_at ?? null,
-      invoiceCreatedAt: getFailedInvoiceSourceCutoff(invoice),
-    });
-    return;
-  }
-
-  if (!invoiceOrder && !isPendingCheckoutOrderForFirstInvoice(subscriptionOrder)) {
-    await insertFailedInvoiceOrder(supabase, invoice, subscriptionOrder, subscriptionId);
-    return;
-  }
-
-  const nextStatus = mergePaymentOrderStatus({
-    existingStatus: existingOrder.status,
-    fulfilledAt: existingOrder.fulfilled_at,
-    nextStatus: 'failed',
+  const source = await query.order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (source.error || !source.data) throw new Error('PAY_COMMON_INVOICE_SOURCE_MISMATCH');
+  const result = await supabase.rpc('pay_common_record_failed_invoice', {
+    p_source_order_id: source.data.id, p_merchant_namespace: scope.merchant, p_payment_mode: scope.mode,
+    p_evidence: { id: invoice.id, object: invoice.object, livemode: invoice.livemode,
+      user_id: metadata?.userId, subscription_id: subscriptionId, price_id: period.priceId,
+      amount_due: invoice.amount_due, currency: invoice.currency, status: invoice.status },
   });
-
-  if (nextStatus !== 'failed') {
-    logger.info('billing', 'stripe_invoice_payment_failed_order_preserved', {
-      invoiceId: maskIdentifier(invoiceId),
-      subscriptionId: maskIdentifier(subscriptionId),
-      orderId: maskIdentifier(existingOrder.id),
-      existingStatus: normalizePaymentOrderStatus(existingOrder.status),
-    });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const metadata = buildFailedInvoiceOrderMetadata({
-    existingMetadata: existingOrder.metadata,
-    invoice,
-    invoiceId,
-    subscriptionId,
-    now,
-  });
-  const shouldReleasePlanChangeLock = isSubscriptionPlanChangeOrder(existingOrder);
-
-  const result = await supabase
-    .from('payment_orders')
-    .update({
-      stripe_invoice_id: invoiceId,
-      ...(shouldReleasePlanChangeLock ? { stripe_checkout_session_id: null } : {}),
-      stripe_subscription_id: subscriptionId,
-      amount_total: getFailedInvoiceAmount(invoice),
-      currency: invoice.currency ?? 'usd',
-      status: 'failed',
-      payment_status: invoice.status ?? 'payment_failed',
-      metadata,
-      updated_at: now,
-    })
-    .eq('id', existingOrder.id);
-
-  if (result.error) {
-    throwFulfillmentError(
-      'invoice_payment_failed_update',
-      STRIPE_FULFILLMENT_ERRORS.invoicePaymentFailedUpdate,
-      result.error,
-      {
-        invoiceId: maskIdentifier(invoiceId),
-        subscriptionId: maskIdentifier(subscriptionId),
-        orderId: maskIdentifier(existingOrder.id),
-      },
-    );
-  }
+  if (result.error) throw new Error('PAY_COMMON_INVOICE_FAILURE_WRITE_FAILED', { cause: result.error });
 }
 
 export async function fulfillCreditPackageOrder(
   supabase: SupabaseLikeClient,
   session: Stripe.Checkout.Session,
 ) {
+  if (session.mode !== 'payment' || session.payment_status !== 'paid') return;
   const metadata = session.metadata ?? {};
   const userId = metadata.userId ?? session.client_reference_id;
   const packageId = metadata.itemId;
@@ -1885,28 +1581,11 @@ export async function fulfillCreditPackageOrder(
     return;
   }
 
-  const { data: existingOrder, error: existingOrderError } = await supabase
-    .from('payment_orders')
-    .select('id, fulfilled_at')
-    .eq('stripe_checkout_session_id', session.id)
-    .maybeSingle();
-
-  if (existingOrderError) {
-    throwFulfillmentError(
-      'credit_order_lookup',
-      STRIPE_FULFILLMENT_ERRORS.creditOrderLookup,
-      existingOrderError,
-      { checkoutSessionId: maskIdentifier(session.id) },
-    );
-  }
-
-  if (existingOrder?.fulfilled_at) {
-    return;
-  }
-
+  const scope = await resolveStripeScope(getStripeClient());
+  if (session.livemode !== (scope.mode === 'live')) throw new Error('PAY_COMMON_RECEIPT_MISMATCH');
   const { data, error } = await supabase.rpc('atomic_fulfill_credit_package', {
-    p_checkout_session_id: session.id,
-    p_payment_status: session.payment_status ?? 'paid',
+    p_checkout_session_id: session.id, p_payment_status: session.payment_status ?? 'paid',
+    p_merchant_namespace: scope.merchant, p_payment_mode: scope.mode,
   });
 
   if (error) {
@@ -1928,7 +1607,12 @@ export async function reconcileStripeRefund(
   supabase: SupabaseLikeClient,
   input: RefundReconciliationInput,
 ) {
+  const approval = await reconcileApprovedPackageRefundWebhook(supabase, input);
+  if (approval.handled) return approval.result;
   const facts = 'charge' in input ? buildChargeRefundFacts(input) : buildRefundFacts(input);
+  // Alipay refunds are asynchronous. Pending/canceled refunds must not mark
+  // an order refunded or consume the existing financial idempotency key.
+  if (!facts.failed && !isSuccessfulRefundStatus(facts.refundStatus)) return null;
   const order = await findRefundPaymentOrder(supabase, facts);
 
   if (!order) {
@@ -1942,7 +1626,28 @@ export async function reconcileStripeRefund(
       checkoutSessionId: maskIdentifier(facts.checkoutSessionId),
       subscriptionId: maskIdentifier(facts.subscriptionId),
     });
+    if (!facts.failed) {
+      throwFulfillmentError(
+        'refund_order_lookup',
+        STRIPE_FULFILLMENT_ERRORS.refundOrderLookup,
+        new Error('Payment order binding missing; retry webhook'),
+        { refundId: maskIdentifier(facts.refundId), paymentIntentId: maskIdentifier(facts.paymentIntentId) },
+      );
+    }
     return null;
+  }
+
+  // A bound Checkout may still be waiting on atomic credit fulfillment.
+  // Its monotonic fulfilled_at is committed with grantedCredits and the ledger;
+  // defer successful refunds until that snapshot exists, including when a
+  // concurrent fulfillment has not committed yet. Failed refunds only audit.
+  if (!facts.failed && order.item_type === 'credit_package' && !order.fulfilled_at) {
+    throwFulfillmentError(
+      'refund_order_unfulfilled',
+      STRIPE_FULFILLMENT_ERRORS.refundOrderLookup,
+      new Error('Credit fulfillment not committed; retry refund webhook'),
+      { orderId: maskIdentifier(order.id), refundId: maskIdentifier(facts.refundId) },
+    );
   }
 
   const isFullRefund = isFullStripeRefundForOrder(facts, order);
@@ -1989,10 +1694,23 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
     now?: string;
     retrieveCharge?: (chargeId: string) => Promise<Stripe.Charge>;
     retrievePaymentIntent?: (paymentIntentId: string) => Promise<Stripe.PaymentIntent>;
+    listChargeRefunds?: (
+      chargeId: string,
+      startingAfter: string,
+    ) => Promise<StripeListPage<Stripe.Refund>>;
+    listInvoicePayments?: (
+      paymentIntentId: string,
+      startingAfter?: string,
+    ) => Promise<StripeListPage<Stripe.InvoicePayment>>;
+    paginationLimits?: StripePaginationLimits;
   } = {},
 ) {
+  const approved = await reconcileApprovedPackageRefundWebhook(supabase,
+    event.type === 'charge.refunded' ? { charge: event.data.object } : { refund: event.data.object });
+  if (approved.handled) return approved.result;
   const retrieveCharge = options.retrieveCharge ?? retrieveStripeCharge;
   const retrievePaymentIntent = options.retrievePaymentIntent ?? retrieveStripePaymentIntent;
+  const listInvoicePayments = options.listInvoicePayments ?? listStripeInvoicePayments;
   const now = options.now ?? new Date().toISOString();
   let charge: Stripe.Charge | null = null;
   let refundId: string | null = null;
@@ -2000,13 +1718,56 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
   let refundAmount = 0;
   let refundCurrency: string | null = null;
   let refundMetadata: Stripe.Metadata | null = null;
+  let trustedChargeRefund: Stripe.Refund | null = null;
+  let refundIdentityAmbiguous = false;
 
   if (event.type === 'charge.refunded') {
     charge = event.data.object;
-    refundId = getChargeRefundId(charge) ?? charge.id;
-    refundStatus = getChargeRefundStatus(charge) ?? null;
-    refundAmount = toNonNegativeInteger(charge.amount_refunded);
-    refundCurrency = charge.currency ?? null;
+    let refunds: Stripe.Refund[];
+    try {
+      refunds = await collectBoundedStripeList({
+        initialPage: {
+          data: getChargeRefunds(charge),
+          has_more: charge.refunds?.has_more ?? false,
+        },
+        fetchNextPage: (startingAfter) => (
+          options.listChargeRefunds ?? listStripeChargeRefunds
+        )(charge?.id as string, startingAfter),
+        limits: options.paginationLimits,
+        resource: 'charge_refunds',
+      });
+    } catch (error) {
+      if (error instanceof StripeFulfillmentError) {
+        throw error;
+      }
+      throwFulfillmentError(
+        'refund_charge_refund_list',
+        STRIPE_FULFILLMENT_ERRORS.refundChargeLookup,
+        error,
+        { chargeId: maskIdentifier(charge.id) },
+      );
+    }
+    const successfulRefunds = refunds.filter((refund) => isSuccessfulRefundStatus(refund.status));
+    if (successfulRefunds.length > 1) {
+      // A charge can have several legitimate partial refunds. This aggregate
+      // webhook cannot establish which refund caused the event. It must first
+      // establish a termination-only REVIEW_REQUIRED state, then leave precise
+      // clawback to refund.created; it must never select or timestamp a refund.
+      logger.warn('billing', 'stripe_charge_refunded_refund_identity_ambiguous', {
+        chargeId: maskIdentifier(charge.id),
+        successfulRefundCount: successfulRefunds.length,
+      });
+      refundIdentityAmbiguous = true;
+      refundAmount = toNonNegativeInteger(charge.amount_refunded);
+      refundCurrency = charge.currency ?? null;
+    } else {
+      trustedChargeRefund = successfulRefunds[0] ?? null;
+      const genericRefund = trustedChargeRefund ?? refunds[0] ?? null;
+      refundId = genericRefund?.id ?? charge.id;
+      refundStatus = genericRefund?.status ?? null;
+      refundAmount = toNonNegativeInteger(charge.amount_refunded);
+      refundCurrency = charge.currency ?? null;
+    }
   } else {
     const refund = event.data.object;
     refundId = refund.id;
@@ -2016,6 +1777,13 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
     refundMetadata = refund.metadata ?? null;
     charge = await resolveRefundCharge(refund, retrieveCharge);
   }
+
+  // REFUND-1B (R4): 可信退款时间戳只来自退款对象本身。charge.refunded 缺少
+  // 成功退款对象时不得回退 charge.created (预扣/支付时间), 缺失即
+  // missing_trusted_refund_timestamp → REVIEW_REQUIRED。
+  const refundCreatedAt = event.type === 'charge.refunded'
+    ? asIsoTimestamp(trustedChargeRefund?.created ?? null)
+    : asIsoTimestamp((event.data.object as Stripe.Refund).created);
 
   const chargeId = charge?.id ?? null;
   const paymentIntentId = getMetadataPaymentIntentId(refundMetadata)
@@ -2039,6 +1807,8 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
     chargeId: resolvedChargeId,
     paymentIntentId,
     retrievePaymentIntent,
+    listInvoicePayments,
+    paginationLimits: options.paginationLimits,
   });
   const invoiceId = resolvedInvoice.invoiceId;
 
@@ -2140,10 +1910,11 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
     };
   }
 
-  if (!isRefundReadyForCreditReconciliation({
+  const monthly = await reconcileMonthlyRefundForOrder(supabase, order.id as string, refundIdentityAmbiguous ? null : refundId);
+  if (monthly.handled) return monthly.result;
+  if (!refundIdentityAmbiguous && !isRefundReadyForCreditReconciliation({
     eventType: event.type,
     refundStatus,
-    charge,
   })) {
     await recordSubscriptionRefundWebhookAudit({
       supabase,
@@ -2194,6 +1965,12 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
         order,
         metadata: refundMetadata,
       }),
+      eventId: event.id,
+      refundCreatedAt,
+      refundIdentityAmbiguous,
+      terminationReviewReason: refundIdentityAmbiguous
+        ? 'ambiguous_charge_refunded_refund_identity'
+        : null,
       now,
     });
 
@@ -2221,7 +1998,9 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
 
     return {
       reconciled: true,
-      reason: null,
+      reason: refundIdentityAmbiguous && reconciliation.alreadyReconciled
+        ? 'charge_refunded_already_terminated_aggregate_noop'
+        : null,
       ...reconciliation,
     };
   } catch (error) {
@@ -2243,7 +2022,18 @@ export async function reconcileSubscriptionRefundFromStripeWebhook(
 export async function fulfillMembershipInvoice(
   supabase: SupabaseLikeClient,
   invoice: Stripe.Invoice,
+  options: {
+    listInvoiceLines?: (
+      invoiceId: string,
+      startingAfter: string,
+    ) => Promise<StripeListPage<Stripe.InvoiceLineItem>>;
+    retrievePrice?: (priceId: string) => Promise<Stripe.Price>;
+    paginationLimits?: StripePaginationLimits;
+  } = {},
 ) {
+  const stripe = getStripeClient();
+  const scope = await resolveStripeScope(stripe);
+  invoice = await retrievePaidStripeInvoice(supabase, stripe, scope, invoice.id);
   const subscriptionId = getInvoiceSubscriptionId(invoice);
   const invoiceId = invoice.id;
 
@@ -2256,14 +2046,104 @@ export async function fulfillMembershipInvoice(
     );
   }
 
+  const providerSubscription = await retrieveInvoiceSubscription(stripe, scope, subscriptionId);
+  const providerSubscriptionUserId = providerSubscription.metadata.userId;
+
+  // Upgrade invoices must bind to the exact durable source, never whichever
+  // attempt happens to be newest when a delayed invoice is delivered.
+  let upgradeSource: { id: string; stripe_price_id: string; amountDue: number; currency: string; billingCycle: 'monthly' | 'yearly' } | undefined;
+  if (invoice.billing_reason === 'subscription_update') {
+    const details = invoice.parent?.subscription_details;
+    const attemptId = details?.metadata?.upgradeAttemptId;
+    if (!attemptId || invoice.status !== 'paid') {
+      throw new Error('upgrade_invoice_paid_source_missing');
+    }
+    const subscriptionRef = await findStripeReference(supabase, 'subscription', subscriptionId, scope);
+    if (!subscriptionRef?.subscription_id) throw new Error('PAY_COMMON_SUBSCRIPTION_MAPPING_MISSING');
+    const lookup = await supabase.from('payment_orders').select('*')
+      .eq('id', attemptId).eq('subscription_id', subscriptionRef.subscription_id).maybeSingle();
+    const source = lookup.data ? await resolveStripeOrderIds(supabase, lookup.data) : null;
+    if (lookup.error || !source || source.purchase_closed_at != null
+      || ['refunded', 'partially_refunded'].includes(String(source.status))
+      || ['refunded', 'partially_refunded'].includes(String(source.payment_status))
+      || (source.stripe_invoice_id && source.stripe_invoice_id !== invoice.id)
+      || (!isSubscriptionPlanChangeOrder(source) && !asRecord(source.metadata).upgradeAttempt)
+      || source.stripe_price_id !== details.metadata?.priceId
+      || (source.billing_cycle !== 'monthly' && source.billing_cycle !== 'yearly')
+      || source.user_id !== details.metadata?.userId || source.item_id !== details.metadata?.itemId
+      || source.stripe_customer_id !== getExpandableId(invoice.customer)) {
+      throw new Error('upgrade_invoice_source_mismatch');
+    }
+    const attempt = asRecord(source.purchase_change_request);
+    const quote = asRecord(attempt.quote);
+    if (!Number.isSafeInteger(quote.amountDue) || (quote.amountDue as number) <= 0 || quote.currency !== 'usd'
+      || quote.amountDue !== invoice.amount_due || quote.amountDue !== invoice.amount_paid
+      || quote.currency !== invoice.currency) {
+      throw new Error('upgrade_invoice_quote_mismatch');
+    }
+    const validatedUpgradeSource = { ...source, amountDue: quote.amountDue as number, currency: quote.currency,
+      billingCycle: source.billing_cycle as 'monthly' | 'yearly' } as NonNullable<typeof upgradeSource>;
+    upgradeSource = validatedUpgradeSource;
+    try {
+      const targetPrice = await (options.retrievePrice
+        ?? ((priceId: string) => getStripeClient().prices.retrieve(priceId)))(validatedUpgradeSource.stripe_price_id);
+      if (!isExpectedRecurringUpgradePrice(targetPrice, {
+        mode: scope.mode, priceId: validatedUpgradeSource.stripe_price_id,
+        amount: validatedUpgradeSource.amountDue,
+        currency: validatedUpgradeSource.currency,
+        billingCycle: validatedUpgradeSource.billingCycle,
+      })) {
+        throw new Error('upgrade_price_cadence_mismatch');
+      }
+    } catch (error) {
+      throwFulfillmentError(
+        'upgrade_invoice_price_cadence',
+        STRIPE_FULFILLMENT_ERRORS.fulfillMembershipInvoice,
+        error,
+        { invoiceId: maskIdentifier(invoiceId), subscriptionId: maskIdentifier(subscriptionId) },
+      );
+    }
+  }
+
+  // Stripe documents invoice-level period_start/period_end as the usage
+  // collection window, not the service period for a subscription price. The
+  // service period is carried by the matching non-proration invoice line. Upgrade invoices must contain exactly
+  // one full-price target line; old-price credits or prorations are rejected before entitlement admission. In
+  // particular, subscription_create invoices can have a zero-length top-level
+  // window while their line has the complete monthly or annual term.
+  let servicePeriod: { start: number; end: number; priceId: string };
+  try {
+    servicePeriod = await getInvoiceSubscriptionServicePeriod(invoice, subscriptionId, { ...options,
+      requiredPriceId: upgradeSource?.stripe_price_id, requiredAmount: upgradeSource?.amountDue,
+      requiredCurrency: upgradeSource?.currency, requiredBillingCycle: upgradeSource?.billingCycle });
+  } catch (error) {
+    if (error instanceof Error && ['PAY_COMMON_INVOICE_LINE_MISMATCH', 'invoice_subscription_service_period_missing',
+      'invoice_subscription_service_period_not_unique', 'upgrade_invoice_full_target_line_mismatch',
+      'upgrade_invoice_full_target_line_not_unique', 'upgrade_invoice_adjustment_mismatch'].includes(error.message)) {
+      await recordStripeInvoiceConflict({ db: supabase, scope, invoiceId,
+        sourceOrderId: upgradeSource?.id ?? invoice.parent?.subscription_details?.metadata?.orderId });
+    }
+    throwFulfillmentError(
+      'invoice_subscription_service_period',
+      STRIPE_FULFILLMENT_ERRORS.fulfillMembershipInvoice,
+      error,
+      { invoiceId: maskIdentifier(invoiceId), subscriptionId: maskIdentifier(subscriptionId) },
+    );
+  }
+
   const result = await fulfillMembershipInvoiceWithSubscriptionCreditGrants(supabase, {
+    scope, providerSubscriptionStatus: providerSubscription.status, providerSubscriptionUserId,
+    expectedSourceOrderId: upgradeSource?.id ?? (invoice.billing_reason === 'subscription_create'
+      ? invoice.parent?.subscription_details?.metadata?.orderId : undefined),
+    expectedSourcePriceId: servicePeriod.priceId,
+    excludeSubscriptionPlanChangeSources: !upgradeSource,
     amountTotal: invoice.amount_paid,
     currency: invoice.currency ?? 'usd',
     invoiceId,
     invoiceCreatedAt: asIsoTimestamp(invoice.created),
     paymentStatus: invoice.status ?? 'paid',
-    periodEnd: asIsoTimestamp(invoice.period_end),
-    periodStart: asIsoTimestamp(invoice.period_start),
+    periodEnd: asIsoTimestamp(servicePeriod.end),
+    periodStart: asIsoTimestamp(servicePeriod.start),
     stripeCustomerId: typeof invoice.customer === 'string' ? invoice.customer : null,
     subscriptionId,
   });
@@ -2284,7 +2164,6 @@ export async function fulfillMembershipInvoice(
     );
   }
 
-  await backfillCheckoutOrderFulfillment(supabase, subscriptionId, result.fulfilledAt);
 }
 
 export async function fulfillPaidMembershipCheckoutSession(
@@ -2372,20 +2251,6 @@ export async function fulfillPaidMembershipCheckoutSession(
     );
   }
 
-  try {
-    await syncSubscriptionState(supabase, subscription);
-  } catch (error) {
-    await recordCheckoutFulfillmentException({
-      supabase,
-      session,
-      subscriptionId,
-      stage: 'sync_subscription_state',
-      reason: 'subscription_state_sync_failed',
-      error,
-    });
-    throw error;
-  }
-
   let invoiceResolution: PaidCheckoutInvoiceResolution;
   try {
     invoiceResolution = await resolvePaidCheckoutInvoice({
@@ -2446,7 +2311,12 @@ export async function fulfillPaidMembershipCheckoutSession(
   }
 
   try {
-    await fulfillMembershipInvoice(supabase, paidInvoice);
+    await fulfillMembershipInvoice(supabase, paidInvoice, {
+      listInvoiceLines: (invoiceId, startingAfter) => stripe.invoices.listLineItems(
+        invoiceId,
+        { limit: STRIPE_LIST_PAGE_SIZE, starting_after: startingAfter },
+      ),
+    });
   } catch (error) {
     await recordCheckoutFulfillmentException({
       supabase,
@@ -2460,6 +2330,20 @@ export async function fulfillPaidMembershipCheckoutSession(
     throw error;
   }
 
+  try {
+    await syncSubscriptionState(supabase, subscription);
+  } catch (error) {
+    await recordCheckoutFulfillmentException({
+      supabase,
+      session,
+      subscriptionId,
+      stage: 'sync_subscription_state',
+      reason: 'subscription_state_sync_failed',
+      error,
+    });
+    throw error;
+  }
+
   return {
     fulfilled: true,
     reason: null,
@@ -2468,87 +2352,41 @@ export async function fulfillPaidMembershipCheckoutSession(
   };
 }
 
+function isScheduledAtCurrentPeriodEnd(subscription: Stripe.Subscription): boolean {
+  if (subscription.cancel_at_period_end === true) return true;
+
+  // Portal can schedule cancellation using cancel_at without setting the
+  // legacy flag. Only an exact, valid paid-period boundary is equivalent.
+  const cancelAt = subscription.cancel_at;
+  const periodEnd = subscription.items.data[0]?.current_period_end;
+  return typeof cancelAt === 'number'
+    && Number.isSafeInteger(cancelAt)
+    && cancelAt > 0
+    && typeof periodEnd === 'number'
+    && Number.isSafeInteger(periodEnd)
+    && periodEnd > 0
+    && cancelAt === periodEnd;
+}
+
 export async function syncSubscriptionState(
   supabase: SupabaseLikeClient,
-  subscription: Stripe.Subscription,
+  eventSubscription: Stripe.Subscription,
 ) {
-  const subscriptionId = subscription.id;
-  const primaryItem = subscription.items.data[0];
-  const currentPeriodStart = asIsoTimestamp(primaryItem?.current_period_start ?? null);
-  const currentPeriodEnd = asIsoTimestamp(primaryItem?.current_period_end ?? null);
-  const cancelAtPeriodEnd = subscription.cancel_at_period_end ? 'true' : 'false';
-
-  const existingSubscriptionQuery = supabase
-    .from('user_subscriptions')
-    .select('id, user_id, membership_plan_id, status, created_at')
-    .eq('stripe_subscription_id', subscriptionId);
-  const orderedExistingSubscriptionQuery = typeof existingSubscriptionQuery.order === 'function'
-    ? existingSubscriptionQuery.order('created_at', { ascending: true })
-    : existingSubscriptionQuery;
-  const limitedExistingSubscriptionQuery = typeof orderedExistingSubscriptionQuery.limit === 'function'
-    ? orderedExistingSubscriptionQuery.limit(10)
-    : orderedExistingSubscriptionQuery;
-  const { data: existingSubscriptionData, error: existingSubscriptionError } =
-    typeof limitedExistingSubscriptionQuery.then === 'function'
-      ? await limitedExistingSubscriptionQuery
-      : await limitedExistingSubscriptionQuery.maybeSingle();
-
-  if (existingSubscriptionError) {
-    throwFulfillmentError(
-      'subscription_state_lookup',
-      STRIPE_FULFILLMENT_ERRORS.subscriptionLookup,
-      existingSubscriptionError,
-      { subscriptionId: maskIdentifier(subscriptionId) },
-    );
+  const stripe = getStripeClient();
+  const scope = await resolveStripeScope(stripe);
+  const subscription = await stripe.subscriptions.retrieve(eventSubscription.id);
+  if (await syncMonthlyRefundSubscription(supabase, stripe, eventSubscription.id)) return;
+  const item = subscription.items.data[0];
+  if (subscription.id !== eventSubscription.id || subscription.object !== 'subscription'
+    || subscription.livemode !== (scope.mode === 'live') || subscription.items.data.length !== 1) {
+    throw new Error('PAY_COMMON_SUBSCRIPTION_RECEIPT_MISMATCH');
   }
-
-  const existingSubscriptions = Array.isArray(existingSubscriptionData)
-    ? existingSubscriptionData
-    : existingSubscriptionData
-      ? [existingSubscriptionData]
-      : [];
-  const existingSubscription = existingSubscriptions[0] ?? null;
-  if (existingSubscriptions.length > 1) {
-    logger.warn('billing', 'subscription_state_duplicate_mirror_detected', {
-      subscriptionId: maskIdentifier(subscriptionId),
-      subscriptionCount: existingSubscriptions.length,
-      canonicalSubscriptionId: maskIdentifier(existingSubscription?.id),
-    });
-  }
-
-  const updateResult = await supabase
-    .from('user_subscriptions')
-    .update({
-      status: subscription.status,
-      cancel_at_period_end: cancelAtPeriodEnd,
-      current_period_start: currentPeriodStart,
-      current_period_end: currentPeriodEnd,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('stripe_subscription_id', subscriptionId);
-
-  if (updateResult.error) {
-    throwFulfillmentError(
-      'subscription_state_update',
-      STRIPE_FULFILLMENT_ERRORS.subscriptionUpdate,
-      updateResult.error,
-      { subscriptionId: maskIdentifier(subscriptionId) },
-    );
-  }
-
-  if (subscription.status === 'canceled' && existingSubscription?.user_id) {
-    const profileResult = await supabase
-      .from('profiles')
-      .update({ membership_level: 'free' })
-      .eq('id', existingSubscription.user_id);
-
-    if (profileResult.error) {
-      throwFulfillmentError(
-        'subscription_canceled_profile_update',
-        STRIPE_FULFILLMENT_ERRORS.canceledProfileDowngrade,
-        profileResult.error,
-        { subscriptionId: maskIdentifier(subscriptionId) },
-      );
-    }
-  }
+  const result = await supabase.rpc('pay_common_sync_subscription', {
+    p_merchant_namespace: scope.merchant, p_payment_mode: scope.mode,
+    p_evidence: { id: subscription.id, object: subscription.object, livemode: subscription.livemode,
+      user_id: subscription.metadata?.userId, customer: getExpandableId(subscription.customer),
+      status: subscription.status, cancel_at_period_end: isScheduledAtCurrentPeriodEnd(subscription),
+      period_start: asIsoTimestamp(item?.current_period_start ?? null) },
+  });
+  if (result.error) throw new Error('PAY_COMMON_SUBSCRIPTION_SYNC_FAILED', { cause: result.error });
 }

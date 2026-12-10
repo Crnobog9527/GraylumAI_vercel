@@ -6,7 +6,15 @@ const diagnosticsServiceState = vi.hoisted(() => ({
   runCategoryTests: vi.fn(),
   getLatestResults: vi.fn(),
   getSummaryStats: vi.fn(),
-  getLatestRuntimeProof: vi.fn(),
+}));
+
+// ADMIN-SECRETS OR-1: the health check asks whether the platform OpenRouter Vault slot is filled in.
+const platformKey = vi.hoisted(() => ({ state: 'configured' as 'configured' | 'missing' | 'unavailable' }));
+vi.mock('../services/models/openRouterKey', () => ({
+  openRouterKeyConfigured: async () => {
+    if (platformKey.state === 'unavailable') throw new Error('PLATFORM_SECRET_UNAVAILABLE');
+    return platformKey.state === 'configured';
+  },
 }));
 
 vi.mock('../services/diagnostics', () => {
@@ -15,7 +23,6 @@ vi.mock('../services/diagnostics', () => {
     runCategoryTests = diagnosticsServiceState.runCategoryTests;
     getLatestResults = diagnosticsServiceState.getLatestResults;
     getSummaryStats = diagnosticsServiceState.getSummaryStats;
-    getLatestRuntimeProof = diagnosticsServiceState.getLatestRuntimeProof;
   }
 
   return {
@@ -33,26 +40,12 @@ function createProfilesQueryBuilder(result: Promise<unknown>) {
     eq() {
       return this;
     },
+    limit() {
+      return result;
+    },
     single() {
       return result;
     },
-  };
-}
-
-function createBatchResultsQueryBuilder(result: Promise<unknown>) {
-  return {
-    select() {
-      return this;
-    },
-    eq() {
-      return this;
-    },
-    order() {
-      return result;
-    },
-    then: result.then.bind(result),
-    catch: result.catch.bind(result),
-    finally: result.finally.bind(result),
   };
 }
 
@@ -73,9 +66,10 @@ function createRecentRunsQueryBuilder(result: Promise<unknown>) {
   };
 }
 
-function createHealthQueryBuilder(result: Promise<unknown>) {
+function createHealthQueryBuilder(result: Promise<unknown>, admin = false) {
   return {
-    select() {
+    select(columns: string) {
+      if (!admin && columns === '*') throw new Error('42501');
       return this;
     },
     eq() {
@@ -93,66 +87,64 @@ function createHealthQueryBuilder(result: Promise<unknown>) {
   };
 }
 
+const cleanupCalls: Array<[string, unknown]> = [];
+
 function createAdminCaller(options?: {
-  batchResult?: { data: unknown; error: unknown };
+  role?: string;
   recentRunsResult?: { data: unknown; error: unknown };
-  cleanupResult?: { data: unknown; error: unknown };
+  cleanupResult?: { count: number | null; error: unknown };
   profilesResult?: { data: unknown; error: unknown };
   aiModelsResult?: { data: unknown; error: unknown };
-  aiModelsKeyResult?: { data: unknown; error: unknown };
 }) {
+  let profileCallCount = 0;
   const userScopedSupabase = {
     from(table: string) {
       if (table === 'profiles') {
+        profileCallCount += 1;
+        const result = profileCallCount === 1
+          ? {
+              data: {
+                id: 'admin-user',
+                role: options?.role ?? 'admin',
+                status: 'active',
+                nickname: 'Admin',
+                email: 'admin@example.com',
+              },
+              error: null,
+            }
+          : (options?.profilesResult ?? { data: [{ id: 'admin-user' }], error: null });
         return createProfilesQueryBuilder(
-          Promise.resolve({
-            data: {
-              id: 'admin-user',
-              role: 'admin',
-              status: 'active',
-              nickname: 'Admin',
-              email: 'admin@example.com',
-            },
-            error: null,
-          }),
+          Promise.resolve(result),
         );
+      }
+
+      if (table === 'ai_models') {
+        const result = options?.aiModelsResult ?? { data: [{ id: 'model-1' }], error: null };
+        return createHealthQueryBuilder(Promise.resolve(result));
       }
 
       throw new Error(`Unexpected user-scoped table ${table}`);
     },
   };
 
-  let aiModelsCallCount = 0;
   const adminSupabase = {
     from(table: string) {
       if (table === 'diagnostic_results') {
-        return options?.batchResult
-          ? createBatchResultsQueryBuilder(Promise.resolve(options.batchResult))
-          : createRecentRunsQueryBuilder(Promise.resolve(options?.recentRunsResult ?? { data: [], error: null }));
+        // cleanupOldResults deletes directly; the 0005 cleanup RPC is absent on staging.
+        const result = options?.cleanupResult ?? { count: 0, error: null };
+        const deleteBuilder = {
+          lt: (column: string, value: string) => {
+            cleanupCalls.push([column, value]);
+            return Promise.resolve(result);
+          },
+        };
+        // Since 0146 diagnostic_results is service_role-only; reads also go through this client.
+        const readBuilder = createRecentRunsQueryBuilder(Promise.resolve(options?.recentRunsResult ?? { data: [], error: null }));
+        return { ...readBuilder, delete: (opts: unknown) => { cleanupCalls.push(['delete', opts]); return deleteBuilder; } };
       }
-
-      if (table === 'profiles') {
-        return createHealthQueryBuilder(Promise.resolve(options?.profilesResult ?? {
-          data: [{ id: 'admin-user' }],
-          error: null,
-        }));
-      }
-
-      if (table === 'ai_models') {
-        aiModelsCallCount += 1;
-        const result = aiModelsCallCount === 1
-          ? (options?.aiModelsResult ?? { data: [{ id: 'model-1' }], error: null })
-          : (options?.aiModelsKeyResult ?? { data: [{ api_key: 'secret' }], error: null });
-        return createHealthQueryBuilder(Promise.resolve(result));
-      }
-
       throw new Error(`Unexpected admin-scoped table ${table}`);
     },
     rpc(fn: string) {
-      if (fn === 'cleanup_old_diagnostic_results') {
-        return Promise.resolve(options?.cleanupResult ?? { data: 0, error: null });
-      }
-
       throw new Error(`Unexpected rpc ${fn}`);
     },
   };
@@ -169,72 +161,6 @@ function createAdminCaller(options?: {
     authProvider: 'email',
     supabase: userScopedSupabase,
     supabaseAuth: userScopedSupabase,
-    supabasePublic: {},
-    supabaseAdmin: adminSupabase,
-    hasSupabaseAdminPrivileges: true,
-  } as any);
-}
-
-function createAdminHealthCaller(options?: {
-  profilesResult?: { data: unknown; error: unknown };
-  aiModelsResult?: { data: unknown; error: unknown };
-  aiModelsKeyResult?: { data: unknown; error: unknown };
-}) {
-  const authSupabase = {
-    from(table: string) {
-      if (table === 'profiles') {
-        return createProfilesQueryBuilder(
-          Promise.resolve({
-            data: {
-              id: 'admin-user',
-              role: 'admin',
-              status: 'active',
-              nickname: 'Admin',
-              email: 'admin@example.com',
-            },
-            error: null,
-          }),
-        );
-      }
-
-      throw new Error(`Unexpected auth table ${table}`);
-    },
-  };
-
-  let aiModelsCallCount = 0;
-  const adminSupabase = {
-    from(table: string) {
-      if (table === 'profiles') {
-        return createHealthQueryBuilder(Promise.resolve(options?.profilesResult ?? {
-          data: [{ id: 'admin-user' }],
-          error: null,
-        }));
-      }
-
-      if (table === 'ai_models') {
-        aiModelsCallCount += 1;
-        const result = aiModelsCallCount === 1
-          ? (options?.aiModelsResult ?? { data: [{ id: 'model-1' }], error: null })
-          : (options?.aiModelsKeyResult ?? { data: [{ api_key: 'secret' }], error: null });
-        return createHealthQueryBuilder(Promise.resolve(result));
-      }
-
-      throw new Error(`Unexpected admin table ${table}`);
-    },
-  };
-
-  return diagnosticsRouter.createCaller({
-    headers: new Headers(),
-    user: {
-      id: 'admin-user',
-      email: 'admin@example.com',
-      app_metadata: { provider: 'email' },
-      user_metadata: { email_verified: true },
-    },
-    isEmailVerified: true,
-    authProvider: 'email',
-    supabase: authSupabase,
-    supabaseAuth: authSupabase,
     supabasePublic: {},
     supabaseAdmin: adminSupabase,
     hasSupabaseAdminPrivileges: true,
@@ -259,39 +185,25 @@ describe('diagnosticsRouter error sanitization', () => {
     });
   });
 
-  it('returns a safe runtime proof fallback when lookup fails', async () => {
-    diagnosticsServiceState.getLatestRuntimeProof.mockRejectedValueOnce(
-      new Error('permission denied for table billing_audit_log'),
-    );
+  it('deletes results older than the retention window and reports the count', async () => {
+    cleanupCalls.length = 0;
+    const caller = createAdminCaller({ cleanupResult: { count: 7, error: null } });
+    const before = Date.now();
 
-    const caller = createAdminCaller();
-
-    await expect(caller.getLatestRuntimeProof()).resolves.toMatchObject({
-      found: false,
-      status: 'error',
-      message: '加载运行时凭证失败，请稍后重试',
+    await expect(caller.cleanupOldResults({ daysToKeep: 30 })).resolves.toMatchObject({
+      success: true, deletedCount: 7,
     });
+    expect(cleanupCalls[0]).toEqual(['delete', { count: 'exact' }]);
+    const cutoff = Date.parse(cleanupCalls[1][1] as string);
+    expect(cleanupCalls[1][0]).toBe('created_at');
+    expect(Math.abs(before - 30 * 24 * 60 * 60 * 1000 - cutoff)).toBeLessThan(5000);
   });
 
-  it('sanitizes database errors when loading batch results', async () => {
-    const caller = createAdminCaller({
-      batchResult: {
-        data: null,
-        error: { message: 'syntax error at or near select' },
-      },
-    });
-
-    await expect(caller.getBatchResults({ batchId: 'batch-1' })).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '读取诊断批次结果失败，请稍后重试',
-    });
-  });
-
-  it('sanitizes cleanup rpc errors', async () => {
+  it('sanitizes cleanup errors', async () => {
     const caller = createAdminCaller({
       cleanupResult: {
-        data: null,
-        error: { message: 'cleanup_old_diagnostic_results failed: permission denied' },
+        count: null,
+        error: { message: 'permission denied for table diagnostic_results', code: '42501' },
       },
     });
 
@@ -302,42 +214,33 @@ describe('diagnosticsRouter error sanitization', () => {
   });
 
   it('sanitizes health check database and model failures', async () => {
-    const caller = createAdminHealthCaller({
-      profilesResult: {
-        data: null,
-        error: { message: 'permission denied for table profiles' },
-      },
-      aiModelsResult: {
-        data: null,
-        error: { message: 'relation ai_models does not exist' },
-      },
-      aiModelsKeyResult: {
-        data: null,
-        error: { message: 'relation ai_models does not exist' },
-      },
-    });
-
-    await expect(caller.healthCheck()).resolves.toMatchObject({
+    // The health check is part of the dashboard read (its standalone procedure had no caller and was removed).
+    const health = async (options?: Parameters<typeof createAdminCaller>[0]) => {
+      diagnosticsServiceState.getLatestResults.mockResolvedValueOnce([]);
+      diagnosticsServiceState.getSummaryStats.mockResolvedValueOnce({});
+      return (await createAdminCaller(options).getDashboard()).healthCheck;
+    };
+    platformKey.state = 'unavailable';
+    await expect(health({
+      profilesResult: { data: null, error: { message: 'permission denied for table profiles' } },
+      aiModelsResult: { data: null, error: { message: 'relation ai_models does not exist' } },
+    })).resolves.toMatchObject({
       checks: {
-        database: {
-          ok: false,
-          message: '数据库连接异常，请检查服务端日志',
-        },
-        aiModels: {
-          ok: false,
-          message: '模型配置读取异常，请检查服务端日志',
-        },
-        apiKey: {
-          ok: false,
-          message: 'API 密钥未配置，请检查服务配置',
-        },
+        database: { ok: false, message: '数据库连接异常，请检查服务端日志' },
+        aiModels: { ok: false, message: '模型配置读取异常，请检查服务端日志' },
+        apiKey: { ok: false, message: '暂时无法读取第三方密钥状态，请检查服务端日志' },
       },
     });
+    platformKey.state = 'missing';
+    await expect(health()).resolves.toMatchObject({
+      checks: { apiKey: { ok: false, message: 'OpenRouter 密钥未填写，请到后台“第三方密钥”页填写' } },
+    });
+    platformKey.state = 'configured';
   });
 
   it('aggregates diagnostics dashboard payload from one query', async () => {
     diagnosticsServiceState.getLatestResults.mockResolvedValueOnce([
-      { testId: 'ai_routing', status: 'passed', message: 'ok', category: 'ai', testName: 'AI', latencyMs: 12 },
+      { testId: 'ai_model_status', status: 'passed', message: 'ok', category: 'ai', testName: 'AI', latencyMs: 12 },
     ]);
     diagnosticsServiceState.getSummaryStats.mockResolvedValueOnce({
       total_tests: 1,
@@ -348,13 +251,6 @@ describe('diagnosticsRouter error sanitization', () => {
       avg_latency_ms: 12,
       last_run: '2026-03-29T00:00:00.000Z',
     });
-    diagnosticsServiceState.getLatestRuntimeProof.mockResolvedValueOnce({
-      found: true,
-      status: 'passed',
-      message: 'runtime ok',
-      checkedAt: '2026-03-29T00:00:00.000Z',
-    });
-
     const caller = createAdminCaller({
       recentRunsResult: {
         data: [
@@ -368,10 +264,9 @@ describe('diagnosticsRouter error sanitization', () => {
 
     await expect(caller.getDashboard()).resolves.toMatchObject({
       latestResults: [
-        expect.objectContaining({ testId: 'ai_routing', status: 'passed' }),
+        expect.objectContaining({ testId: 'ai_model_status', status: 'passed' }),
       ],
       summaryStats: expect.objectContaining({ total_tests: 1, pass_rate: 100 }),
-      runtimeProof: expect.objectContaining({ found: true, status: 'passed' }),
       healthCheck: expect.objectContaining({
         healthy: true,
         status: 'healthy',
@@ -381,5 +276,29 @@ describe('diagnosticsRouter error sanitization', () => {
         expect.objectContaining({ batchId: 'batch-2', testCount: 1 }),
       ],
     });
+  });
+});
+
+describe('diagnosticsRouter admin gate', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('lets an admin run all diagnostics, including the billing reconciliation', async () => {
+    diagnosticsServiceState.runAllTests.mockResolvedValueOnce({ batchId: 'batch-1', results: [] });
+    await expect(createAdminCaller().runAllTests()).resolves.toMatchObject({ batchId: 'batch-1' });
+    expect(diagnosticsServiceState.runAllTests).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a regular user before any diagnostic (and its service-role reads) runs', async () => {
+    // Each caller resolves the profile once, so use a fresh one per request.
+    const caller = () => createAdminCaller({ role: 'user' });
+    await expect(caller().runAllTests()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(caller().runCategoryTests({ category: 'billing', runType: 'manual' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(caller().runSingleTest({ testId: 'billing_reconcile' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(diagnosticsServiceState.runAllTests).not.toHaveBeenCalled();
+    expect(diagnosticsServiceState.runCategoryTests).not.toHaveBeenCalled();
   });
 });

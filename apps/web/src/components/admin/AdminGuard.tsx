@@ -10,6 +10,8 @@ import { getSafeErrorMessage, isAdminPermissionError } from '@/lib/safe-error-me
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
+  SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
 
@@ -32,8 +34,8 @@ export default function AdminGuard({ children }: AdminGuardProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const currentPage = getAdminPageMeta(pathname);
 
-  // Use a simple admin check query
-  const { data: stats, isLoading, error } = trpc.admin.getStatistics.useQuery(undefined, {
+  // The role check alone: admin.access reads no data (the dashboard's own statistics are loaded by the dashboard page).
+  const { isLoading, error } = trpc.admin.access.useQuery(undefined, {
     retry: false, // Don't retry on FORBIDDEN errors
   });
 
@@ -147,6 +149,8 @@ export default function AdminGuard({ children }: AdminGuardProps) {
               className="w-[88vw] max-w-80 p-0"
               style={{ background: 'var(--bg-primary)', borderColor: 'var(--border-primary)' }}
             >
+              <SheetTitle className="sr-only">后台菜单</SheetTitle>
+              <SheetDescription className="sr-only">选择要进入的后台栏目</SheetDescription>
               <AdminSidebar mobile onNavigate={() => setMobileNavOpen(false)} />
             </SheetContent>
           </Sheet>
@@ -164,7 +168,7 @@ export default function AdminGuard({ children }: AdminGuardProps) {
             type="button"
             variant="ghost"
             className="shrink-0 px-2 text-sm text-[var(--text-secondary)]"
-            onClick={() => router.push('/chat')}
+            onClick={() => router.push('/app')}
           >
             返回应用
           </Button>

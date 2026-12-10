@@ -1,3 +1,6 @@
+> 历史记录说明：`[retired-staging-host]` 代表当时使用、现已退役的 staging 域名。
+> 当前入口为 `https://auth-staging.graylum.com`；以下历史结果不构成当前域名的验证证据。
+
 # Billing Engine v1.5 Execution Log
 
 > 项目：GraylumAI_vercel / graylum 网站维护
@@ -62,7 +65,7 @@ D packages/db/tests/atomic_reconcile_stripe_refund.sql
 
 ### Blueprint 归档
 
-- 来源：`/Users/simon/Downloads/graylum_billing_engine_v1_5_blueprint.md`
+- 来源：Owner 提供的 Blueprint；仓库副本见 `docs/billing/BILLING_ENGINE_V1_5_BLUEPRINT.md`
 - 目标：`docs/billing/BILLING_ENGINE_V1_5_BLUEPRINT.md`
 - 来源行数：951
 - 来源 SHA-256：`2a5e48efeadc56210d271804c62d5a0b2b0c2b07b5de66c83bbcadf9e144ea81`
@@ -893,10 +896,10 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 
 ### Supabase staging target
 
-- Supabase project ref：`gvcpmcunmfrbxuwimxfa`。
+- Supabase project ref：`staging 项目`。
 - Supabase project name：`GraylumAI Staging`。
-- Supabase database host metadata：`db.gvcpmcunmfrbxuwimxfa.supabase.co`。
-- Production project `fhmshnqjjnnlvplojktv` 未作为目标。
+- Supabase database host metadata：`staging 项目数据库主机`。
+- Production project `正式项目` 未作为目标。
 
 ### 0044 执行前 credit_transactions 状态
 
@@ -944,7 +947,7 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 
 ### Staging no-payment runtime check
 
-- Target app host：`graylumai-staging.vercel.app`。
+- Target app host：`[retired-staging-host]`。
 - Checked page：`/profile?tab=subscription`。
 - Browser state：Chrome existing staging login state；in-app browser without login state redirected to login and was not used for authenticated assertions。
 - 页面可见：`个人中心`、`会员订阅`、`账单记录`、`积分概览`、`积分余额`、`本月消耗`。
@@ -1158,9 +1161,9 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 
 ### Supabase staging target
 
-- Supabase project ref：`gvcpmcunmfrbxuwimxfa`。
+- Supabase project ref：`staging 项目`。
 - Supabase project name：`GraylumAI Staging`。
-- App host：`graylumai-staging.vercel.app`。
+- App host：`[retired-staging-host]`。
 - Safety check：`NEXT_PUBLIC_SUPABASE_URL` project ref 与 `EXPECTED_SUPABASE_PROJECT_REF` 匹配；未发现 production-like target。
 - Production project / production host：未访问、未作为目标。
 
@@ -1225,18 +1228,18 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 
 - 执行模式：unauthenticated / no-payment / no cron secret。
 - 尝试访问：
-  - `https://graylumai-staging.vercel.app/`
-  - `https://graylumai-staging.vercel.app/login`
-  - `https://graylumai-staging.vercel.app/profile?tab=subscription`
-  - `https://graylumai-staging.vercel.app/api/cron/release-subscription-credits`
-- 结果：blocked by local DNS / network. 本机 DNS 将 `graylumai-staging.vercel.app` 解析到异常非 Vercel 地址，并且 HTTPS 443 连接超时。
+  - `[retired-staging-host]/`
+  - `[retired-staging-host]/login`
+  - `[retired-staging-host]/profile?tab=subscription`
+  - `[retired-staging-host]/api/cron/release-subscription-credits`
+- 结果：blocked by local DNS / network. 本机 DNS 将 `[retired-staging-host]` 解析到异常非 Vercel 地址，并且 HTTPS 443 连接超时。
 - 未完成项：页面加载与 cron unauthenticated response 未能在本机完成。
 - Forbidden runtime actions confirmation：未点击购买、升级、Stripe invoice/payment、退款、取消按钮或链接；未携带 cron secret；未触发 `releaseDueAnnualSubscriptionCredits`；未留下 runtime 数据。
 
 #### Runtime no-payment rerun
 
 - 时间：2026-06-11 CST。
-- 重跑目标仍限 staging host：`graylumai-staging.vercel.app`。
+- 重跑目标仍限 staging host：`[retired-staging-host]`。
 - System DNS rerun：仍返回异常非 Vercel 地址，例如 `199.16.156.103`、`108.160.166.142`、`2a03:2880:f117:83:face:b00c:0:25de`。
 - Public DoH rerun：Cloudflare DoH 与 Google DoH 均在本机网络层 HTTPS 443 timeout。
 - Vercel edge forced-connect rerun：使用 staging Host header 指向 common Vercel edge IP `76.76.21.21` 时连接被 reset。
@@ -1252,8 +1255,8 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 
 - 时间：2026-06-11 CST。
 - Owner 指令边界：不重新执行 0045 migration；不修改 staging DB；不使用 cron secret；不触发 `release-subscription-credits`；仅检查 staging host。
-- System DNS rerun：`graylumai-staging.vercel.app` 仍解析到异常非 Vercel 地址 `154.85.102.30`。
-- CLI HTTPS rerun：`https://graylumai-staging.vercel.app/` 返回 SSL handshake failure / `SSL_ERROR_SYSCALL`。
+- System DNS rerun：`[retired-staging-host]` 仍解析到异常非 Vercel 地址 `154.85.102.30`。
+- CLI HTTPS rerun：`[retired-staging-host]/` 返回 SSL handshake failure / `SSL_ERROR_SYSCALL`。
 - Chrome existing-network rerun：新建只读 Chrome tab，访问 `/` 与 `/profile?tab=subscription` 均在 `Page.navigate` 阶段 timeout；未进入页面 DOM，无法读取账单/订阅/积分展示。
 - Rerun result：仍 failed / blocked；runtime no-payment 未通过。
 - Forbidden runtime actions confirmation：未登录、未点击购买/升级/Stripe invoice/payment/refund/cancel；未使用 cron secret；未访问 cron release route；未触发 checkout/payment/refund/cancel/webhook/release；未留下 runtime 数据。
@@ -1261,11 +1264,11 @@ Autopilot paused: owner decision required on checkpoint ambiguity.
 #### Runtime no-payment success rerun
 
 - 时间：2026-06-11 CST。
-- DNS / HTTPS：system DNS now resolves `graylumai-staging.vercel.app` to Clash/Mihomo fake-ip `198.18.0.4`; normal HTTPS to staging host reaches Vercel.
-- `/`：loaded on `graylumai-staging.vercel.app` with title `Graylum AI Staging`; no console error / warning observed.
-- `/profile?tab=subscription`：loaded on `graylumai-staging.vercel.app` with title `Graylum AI Staging`; visible content includes personal center, membership subscription, billing records, credit overview, credit balance, and monthly spend.
+- DNS / HTTPS：system DNS now resolves `[retired-staging-host]` to Clash/Mihomo fake-ip `198.18.0.4`; normal HTTPS to staging host reaches Vercel.
+- `/`：loaded on `[retired-staging-host]` with title `Graylum AI Staging`; no console error / warning observed.
+- `/profile?tab=subscription`：loaded on `[retired-staging-host]` with title `Graylum AI Staging`; visible content includes personal center, membership subscription, billing records, credit overview, credit balance, and monthly spend.
 - Error check：no Next/app error page signal; no internal server error signal; no body-leading `500`.
-- Resource / request check：observed resource hosts only `graylumai-staging.vercel.app`; no production host resource; no observed checkout / Stripe / refund / cancel / webhook / `release-subscription-credits` request.
+- Resource / request check：observed resource hosts only `[retired-staging-host]`; no production host resource; no observed checkout / Stripe / refund / cancel / webhook / `release-subscription-credits` request.
 - Visible payment-adjacent controls / links existed on the page, including invoice links and purchase buttons, but none were clicked.
 - Runtime no-payment result：passed.
 - Forbidden runtime actions confirmation：no production host; no Supabase DB access; no cron secret; no checkout/payment/refund/cancel/webhook/release; no `apps/web/vercel.json` change; no PR4 / PR5 / PR6.
@@ -3445,9 +3448,9 @@ Latest-head Codex review：
 ### Validation
 
 - Targeted PR250/PR251 profile bootstrap, migration static, user/profile, credits, and credit ledger tests：`corepack pnpm --filter @repo/api exec vitest run src/trpc.test.ts src/profileBootstrapMigration.test.ts src/routers/user.test.ts src/routers/credits.test.ts src/services/__tests__/creditLedger.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts` passed；6 files / 81 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm test:api`：passed；49 files / 644 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm lint`：passed。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm --filter web typecheck`：passed。
+- `pnpm test:api`（使用 Node 24）：passed；49 files / 644 tests。
+- `pnpm lint`（使用 Node 24）：passed。
+- `pnpm --filter web typecheck`（使用 Node 24）：passed。
 - `git diff --check`：passed。
 
 ### Remaining gates
@@ -3530,9 +3533,9 @@ Latest-head Codex review：
 ### Validation
 
 - Targeted PR250/PR251 profile bootstrap, migration static, user/profile, credits, and credit ledger tests：`corepack pnpm --filter @repo/api exec vitest run src/trpc.test.ts src/profileBootstrapMigration.test.ts src/routers/user.test.ts src/routers/credits.test.ts src/services/__tests__/creditLedger.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts` passed；6 files / 75 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm test:api`：passed；49 files / 638 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm lint`：passed。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm --filter web typecheck`：passed。
+- `pnpm test:api`（使用 Node 24）：passed；49 files / 638 tests。
+- `pnpm lint`（使用 Node 24）：passed。
+- `pnpm --filter web typecheck`（使用 Node 24）：passed。
 - `git diff --check`：passed。
 
 ### Remaining gates
@@ -3601,9 +3604,9 @@ Latest-head Codex review：
 ### Validation
 
 - Targeted PR250/PR251 profile bootstrap, migration static, user/profile, credits, and credit ledger tests：`corepack pnpm --filter @repo/api exec vitest run src/trpc.test.ts src/profileBootstrapMigration.test.ts src/routers/user.test.ts src/routers/credits.test.ts src/services/__tests__/creditLedger.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts` passed；6 files / 77 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm test:api`：passed；49 files / 640 tests。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm lint`：passed。
-- `PATH=/Users/simon/.nvm/versions/node/v24.14.0/bin:/Users/simon/.local/bin:$PATH pnpm --filter web typecheck`：passed。
+- `pnpm test:api`（使用 Node 24）：passed；49 files / 640 tests。
+- `pnpm lint`（使用 Node 24）：passed。
+- `pnpm --filter web typecheck`（使用 Node 24）：passed。
 - `git diff --check`：passed。
 
 ### Remaining gates
@@ -3839,7 +3842,7 @@ Latest-head Codex review：
 
 ### Failure context
 
-- Owner completed exactly one staging Stripe test-mode yearly checkout for `test04@qq.com`.
+- Owner completed exactly one staging Stripe test-mode yearly checkout for `[个人邮箱已脱敏]`.
 - Runtime evidence showed one `payments.createCheckoutSession` 200, two Stripe webhook POSTs 200, and one `payments.syncCheckoutSession` 500.
 - Postflight showed duplicated billing mirror rows: `payment_orders +3` with two invoice-backed rows for the same masked invoice, and `user_subscriptions +2` active yearly rows for the same masked Stripe subscription.
 - The grant and ledger paths remained idempotent: `subscription_credit_grants +1`, `credit_transactions +1`, and profile credit delta equaled the ledger delta.

@@ -1,44 +1,52 @@
+import { methodPaymentProcedures } from './methodPayments';
+import { createStripeBillingDocumentLoader } from '../services/payments/stripeBillingDocument';
+import { adminOrdersInput, listAdminPaymentOrders } from '../services/payments/adminOrders';
+import { billingDescription, projectBillingStatus, projectOrderPayment, type BillingRecord, type PaymentOrderBillingRow }
+  from '../services/payments/orderProjection';
+import { assertCheckoutChannel } from '../services/payments/channelSettings';
+import { asRecord, getAuditNumber } from './paymentsAuditFields';
+import { assertNoDisputePurchaseBlock } from '../services/payments/disputePurchaseBlock';
+import { hasUnpaidSubscription, unpaidRenewalEntry } from '../services/payments/methodPurchaseError';
 /*
  * Copyright (c) 2026 Grayscale Luminary LLC.
  * All rights reserved.
  * This code is proprietary and confidential.
  */
-
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import type Stripe from 'stripe';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { protectedProcedure, router } from '../trpc';
+import { protectedProcedure, adminProcedure, router } from '../trpc';
 import { logger } from '../lib/logger';
+import { subscriptionManagementAvailable } from '../services/payments/subscriptionManagement';
 import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
 import {
   assertStripeCheckoutConfigured,
+  assertCheckoutRateLimit,
+  assertSubscriptionChangeRateLimit,
   buildStripeMetadata,
-  calculateDiscountedAmountCents,
-  getOrCreateStripeCustomerId,
   getStripeAppUrl,
   getStripeClient,
+  getStripePortalReturnUrl,
 } from '../services/stripe';
-import {
-  fulfillCreditPackageOrder,
-  fulfillPaidMembershipCheckoutSession,
-  syncSubscriptionState,
-  upsertPaymentOrderBySession,
-} from '../services/stripeFulfillment';
-import {
-  normalizePaymentOrderStatus,
-  type PaymentOrderStatus,
-} from '../services/paymentOrderStatus';
+import { fulfillCreditPackageOrder, fulfillPaidMembershipCheckoutSession, upsertPaymentOrderBySession } from '../services/stripeFulfillment';
+import { normalizePaymentOrderStatus, type PaymentOrderStatus } from '../services/paymentOrderStatus';
 import {
   resolveMembershipEligibility,
   type MembershipEligibilityResult,
   type MembershipBillingCycle,
 } from '../services/membershipEligibility';
-import {
-  buildSubscriptionPlanChangeLockKey,
-  isSubscriptionPlanChangeOrder,
-} from '../services/subscriptionPlanChangeLock';
-import { isStripeManagedSubscriptionActive } from '../services/subscriptionOverrides';
-
+import { isSubscriptionPlanChangeOrder } from '../services/subscriptionPlanChangeLock';
+import { STRIPE_MANAGED_ACTIVE_SUBSCRIPTION_STATUSES } from '../services/subscriptionOverrides';
+import { addUtcCalendarMonthsClamped } from '../services/subscriptionCreditGrants';
+import { findStripeReference, resolveStripeOrderIds, loadCurrentStripeSubscription } from '../services/payments/stripeReferences';
+import { loadCurrentStripePrices } from '../services/payments/stripeCatalog';
+import { fulfillRecoveredPaidCheckout, syncMethodCheckoutReturn } from '../services/payments/methodCheckoutSync';
+import { loadCardPortalSubscription, openStripePortal, portalUnavailable } from '../services/payments/stripePortal';
+import { assertCreditPackageMembership } from '../services/payments/creditPackageMembership';
+import { mapPurchaseCheckoutError } from '../services/payments/purchaseCheckoutError';
+import { createDurableStripeCheckout, resolveStripeScope } from '../services/payments/stripeCheckoutPersistence';
 const createCheckoutInput = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('credit_package'),
@@ -50,49 +58,23 @@ const createCheckoutInput = z.discriminatedUnion('kind', [
     billingCycle: z.enum(['monthly', 'yearly']),
   }),
 ]);
-
 const syncCheckoutInput = z.object({
   sessionId: z.string().min(1),
   checkoutState: z.enum(['success', 'canceled', 'cancelled']).optional(),
 });
-
 const changeSubscriptionPlanInput = z.object({
   planId: z.string().uuid(),
   billingCycle: z.enum(['monthly', 'yearly']),
-});
+}).strict();
 
-type BillingRecord = {
-  id: string;
-  itemType: 'credit_package' | 'membership_plan';
-  title: string;
-  description: string;
-  status: string;
-  amountTotal: number;
-  currency: string;
-  billingCycle: 'one_time' | 'monthly' | 'yearly';
-  createdAt: string;
-  fulfilledAt: string | null;
-  invoiceNumber: string | null;
-  invoicePdfUrl: string | null;
-  hostedInvoiceUrl: string | null;
-  receiptUrl: string | null;
-};
-
-type PaymentOrderBillingRow = {
-  id: string;
-  item_id: string;
-  item_type: 'credit_package' | 'membership_plan' | string;
-  billing_cycle: 'one_time' | 'monthly' | 'yearly' | null;
-  stripe_checkout_session_id: string | null;
-  stripe_invoice_id: string | null;
-  amount_total: number | string | null;
-  currency: string | null;
-  status: string;
-  payment_status: string | null;
-  fulfilled_at: string | null;
-  created_at: string;
-  metadata?: Record<string, unknown> | null;
-};
+const upgradeQuoteSchema = z.object({
+  amountDue: z.number().int().nonnegative(),
+  currency: z.string().regex(/^[a-z]{3}$/),
+  quotedAt: z.number().int().positive(),
+  fingerprint: z.string().length(64),
+  freshnessProof: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+type UpgradeQuote = z.infer<typeof upgradeQuoteSchema>;
 
 type CreateCheckoutInput = z.infer<typeof createCheckoutInput>;
 type ChangeSubscriptionPlanInput = z.infer<typeof changeSubscriptionPlanInput>;
@@ -104,6 +86,8 @@ type MembershipPlanPaymentRow = {
   is_active: string;
   stripe_monthly_price_id: string | null;
   stripe_yearly_price_id: string | null;
+  monthly_price: unknown;
+  yearly_price: unknown;
 };
 
 type StripeManagedSubscriptionRow = {
@@ -113,6 +97,8 @@ type StripeManagedSubscriptionRow = {
   stripe_customer_id: string | null;
   status: string | null;
   billing_cycle: MembershipBillingCycle | null;
+  stripe_price_id: string | null;
+  cancel_at_period_end: string | boolean | null;
 };
 
 function maskIdentifier(value: string | null | undefined) {
@@ -339,13 +325,13 @@ async function readSubscriptionChangeData<T>(input: {
   return result.data;
 }
 
-function getCheckoutSessionSubscriptionId(session: any) {
+function getCheckoutSessionSubscriptionId(session: Stripe.Checkout.Session) {
   return typeof session.subscription === 'string'
     ? session.subscription
     : session.subscription?.id ?? null;
 }
 
-function getCheckoutSessionInvoiceId(session: any) {
+function getCheckoutSessionInvoiceId(session: Stripe.Checkout.Session) {
   return typeof session.invoice === 'string'
     ? session.invoice
     : session.invoice?.id ?? null;
@@ -381,20 +367,9 @@ function logSyncCheckoutStageFailure(
   });
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
 function getAuditString(record: Record<string, unknown>, key: string) {
   const value = record[key];
   return typeof value === 'string' ? maskKnownIdentifiers(value.slice(0, 160)) : null;
-}
-
-function getAuditNumber(record: Record<string, unknown>, key: string) {
-  const value = record[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function getAuditStringArray(record: Record<string, unknown>, key: string) {
@@ -464,8 +439,8 @@ function buildSyncCheckoutRouterFailureAudit(input: {
 }
 
 async function recordSyncCheckoutFailureAudit(input: {
-  supabase: any;
-  session: any;
+  supabase: SupabaseClient;
+  session: Stripe.Checkout.Session;
   syncInput: z.infer<typeof syncCheckoutInput>;
   stage: string;
   error: unknown;
@@ -476,10 +451,13 @@ async function recordSyncCheckoutFailureAudit(input: {
     const invoiceResolutionAudit = buildSyncCheckoutInvoiceResolutionAudit(input.error);
     const reason = errorSummary.stage ?? errorSummary.code ?? errorSummary.message ?? 'sync_checkout_failed';
 
+    const reference = await findStripeReference(input.supabase, 'checkout', input.session.id,
+      await resolveStripeScope(getStripeClient()));
+    if (!reference?.order_id) return;
     const lookup = await input.supabase
       .from('payment_orders')
       .select('id, metadata')
-      .eq('stripe_checkout_session_id', input.session.id)
+      .eq('id', reference.order_id)
       .maybeSingle();
 
     if (lookup.error || !lookup.data?.id) {
@@ -563,7 +541,7 @@ function toItemUnavailableError(message = '该商品暂不可购买，请稍后�
 }
 
 function toSubscriptionChangeUnavailableError() {
-  return toCheckoutConfigError('订阅升级暂不可用，请稍后重试');
+  return new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: '订阅升级状态暂无法确认，请稍后重试同一升级。' });
 }
 
 function assertPaymentPersistenceConfigured(hasSupabaseAdminPrivileges: boolean) {
@@ -592,49 +570,9 @@ function throwNonUpgradeEligibilityError(result: MembershipEligibilityResult): n
   throwMembershipEligibilityError(result);
 }
 
-function getMembershipPlanPriceId(
-  plan: MembershipPlanPaymentRow,
-  billingCycle: MembershipBillingCycle,
-) {
-  return billingCycle === 'monthly'
-    ? plan.stripe_monthly_price_id
-    : plan.stripe_yearly_price_id;
-}
-
-function normalizeSubscriptionRows(value: unknown): StripeManagedSubscriptionRow[] {
-  if (!value) {
-    return [];
-  }
-
-  if (Array.isArray(value)) {
-    return value.filter(Boolean) as StripeManagedSubscriptionRow[];
-  }
-
-  return [value as StripeManagedSubscriptionRow];
-}
-
-async function loadCurrentStripeManagedSubscription(supabase: any, userId: string) {
-  const result = await supabase
-    .from('user_subscriptions')
-    .select('id, membership_plan_id, stripe_subscription_id, stripe_customer_id, status, billing_cycle')
-    .eq('user_id', userId)
-    .not('stripe_subscription_id', 'is', null)
-    .order('updated_at', { ascending: false })
-    .limit(10);
-
-  if (result.error) {
-    throw createPaymentOperationError('读取当前订阅', result.error);
-  }
-
-  return normalizeSubscriptionRows(result.data)
-    .find((subscription) => isStripeManagedSubscriptionActive({
-      stripeSubscriptionId: subscription.stripe_subscription_id,
-      status: subscription.status,
-    })) ?? null;
-}
-
-function getPrimarySubscriptionItemId(subscription: Stripe.Subscription) {
-  return subscription.items.data[0]?.id ?? null;
+async function loadCurrentStripeManagedSubscription(supabase: SupabaseClient, userId: string) {
+  return await loadCurrentStripeSubscription(supabase, userId, await resolveStripeScope(getStripeClient()),
+    [...STRIPE_MANAGED_ACTIVE_SUBSCRIPTION_STATUSES]) as StripeManagedSubscriptionRow | null;
 }
 
 function isUniqueConstraintViolation(error: unknown) {
@@ -651,7 +589,7 @@ function toPendingSubscriptionPlanChangeError() {
 }
 
 async function recordSubscriptionPlanChangeOrder(input: {
-  supabase: any;
+  supabase: SupabaseClient;
   userId: string;
   plan: MembershipPlanPaymentRow;
   billingCycle: MembershipBillingCycle;
@@ -660,95 +598,340 @@ async function recordSubscriptionPlanChangeOrder(input: {
   stripeSubscription: Stripe.Subscription;
   metadata: Record<string, unknown>;
 }) {
-  const result = await input.supabase
-    .from('payment_orders')
-    .insert({
-      user_id: input.userId,
-      item_type: 'membership_plan',
-      item_id: input.plan.id,
-      billing_cycle: input.billingCycle,
-      stripe_subscription_id: input.stripeSubscription.id,
-      stripe_checkout_session_id: buildSubscriptionPlanChangeLockKey(input.stripeSubscription.id),
-      stripe_customer_id: input.subscription.stripe_customer_id,
-      stripe_price_id: input.stripePriceId,
-      amount_total: null,
-      currency: 'usd',
-      mode: 'subscription',
-      status: 'pending',
-      payment_status: input.stripeSubscription.status,
-      metadata: {
-        ...input.metadata,
-        source: 'changeSubscriptionPlan',
-        previousMembershipPlanId: input.subscription.membership_plan_id,
-        previousBillingCycle: input.subscription.billing_cycle,
-      },
-    })
-    .select('id')
-    .single();
+  const result = await input.supabase.rpc('pay_common_prepare_change', {
+    p_user_id: input.userId, p_subscription_id: input.subscription.id, p_plan_id: input.plan.id,
+    p_cycle: input.billingCycle, p_price_id: input.stripePriceId,
+    p_request: input.metadata.upgradeAttempt, p_metadata: input.metadata,
+  });
 
   if (result.error) {
-    if (isUniqueConstraintViolation(result.error)) {
+    if (isUniqueConstraintViolation(result.error) || result.error.message === 'PAY_COMMON_PURCHASE_PENDING') {
       throw toPendingSubscriptionPlanChangeError();
     }
 
     throw createPaymentOperationError('保存订阅升级记录', result.error);
   }
 
-  return typeof result.data?.id === 'string' ? result.data.id : null;
+  if (typeof result.data?.id !== 'string') throw toSubscriptionChangeUnavailableError();
+  return result.data.id;
 }
 
 async function markSubscriptionPlanChangeOrderFailed(input: {
-  supabase: any;
+  supabase: SupabaseClient;
   orderId: string | null;
   stripeSubscriptionId: string;
 }) {
   if (!input.orderId) return;
 
-  const result = await input.supabase
-    .from('payment_orders')
-    .update({
-      status: 'failed',
-      payment_status: 'failed',
-      stripe_checkout_session_id: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', input.orderId)
-    .eq('stripe_subscription_id', input.stripeSubscriptionId);
+  const lookup = await input.supabase.from('payment_orders').select('metadata').eq('id', input.orderId).maybeSingle();
+  if (lookup.error || !lookup.data) throw toSubscriptionChangeUnavailableError();
+  const result = await input.supabase.rpc('pay_common_finish_change', {
+    p_order_id: input.orderId, p_previous: lookup.data.metadata, p_next: lookup.data.metadata,
+    p_outcome: 'stripe_upgrade_rejected',
+  });
 
-  if (result.error) {
+  if (result.error || result.data !== true) {
     throw createPaymentOperationError('标记订阅升级记录失败', result.error);
   }
 }
 
 async function loadPendingSubscriptionPlanChangeOrder(
-  supabase: any,
+  supabase: SupabaseClient,
   subscriptionId: string,
-): Promise<Array<{ item_id?: string | null; billing_cycle?: MembershipBillingCycle | null }>> {
-  const query = supabase
-    .from('payment_orders')
-    .select('id, item_id, billing_cycle, status')
-    .eq('stripe_subscription_id', subscriptionId)
-    .eq('item_type', 'membership_plan')
-    .eq('status', 'pending')
-    .order('updated_at', { ascending: false })
-    .limit(10);
-  const result = typeof query.then === 'function'
-    ? await query
-    : await query.maybeSingle();
+): Promise<PendingUpgradeOrder[]> {
+  const reference = await findStripeReference(supabase, 'subscription', subscriptionId,
+    await resolveStripeScope(getStripeClient()));
+  if (!reference?.subscription_id) throw new Error('PAY_COMMON_SUBSCRIPTION_MAPPING_MISSING');
+  const result = await supabase.from('payment_orders').select('*').eq('subscription_id', reference.subscription_id)
+    .eq('purchase_action', 'subscription_change').is('purchase_closed_at', null).is('fulfilled_at', null).limit(2);
+  if (result.error || !Array.isArray(result.data)) throw createPaymentOperationError('读取待处理订阅升级记录', result.error);
+  return await Promise.all(result.data.map(async (row: PendingUpgradeOrder & { purchase_change_request: UpgradeAttempt }) => ({
+    ...await resolveStripeOrderIds(supabase, row),
+    metadata: { ...row.metadata, upgradeAttempt: row.purchase_change_request },
+  })));
 
-  if (result.error) {
-    throw createPaymentOperationError('读取待处理订阅升级记录', result.error);
+}
+
+type UpgradeAttempt = {
+  quote: UpgradeQuote; originalPrice: string; itemId: string; createdAt: number;
+  stripeMetadata: Record<string, string>;
+};
+type PendingUpgradeOrder = {
+  id: string; item_id: string; billing_cycle: MembershipBillingCycle;
+  stripe_price_id: string; stripe_checkout_session_id: string | null;
+  metadata: Record<string, unknown> | null;
+};
+const UPGRADE_QUOTE_TTL_SECONDS = 300;
+const UPGRADE_CURRENCY = 'usd';
+function quoteIsFresh(quote: UpgradeQuote) {
+  const age = Math.floor(Date.now() / 1000) - quote.quotedAt;
+  return age >= 0 && age <= UPGRADE_QUOTE_TTL_SECONDS;
+}
+function createUpgradeQuoteFreshnessProof(fingerprint: string, quotedAt: number) {
+  const stripeSecret = process.env.STRIPE_SECRET_KEY;
+  if (!stripeSecret) throw toSubscriptionChangeUnavailableError();
+  const signingKey = createHash('sha256').update('graylum:pay1:upgrade-quote:v1\0').update(stripeSecret).digest();
+  return createHmac('sha256', signingKey).update(`${fingerprint}:${quotedAt}`).digest('hex');
+}
+function quoteHasValidFreshnessProof(quote: UpgradeQuote) {
+  const expected = Buffer.from(createUpgradeQuoteFreshnessProof(quote.fingerprint, quote.quotedAt), 'hex');
+  const actual = Buffer.from(quote.freshnessProof, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+function quoteExpiredError() {
+  return new TRPCError({ code: 'CONFLICT', message: '升级报价已过期，请重新预览并确认。' });
+}
+const renewalRestoreMessage = '已安排到期取消，请先通过订阅管理恢复续费后再升级套餐。';
+function priceChangedError() {
+  return new TRPCError({ code: 'CONFLICT', message: '价格或订阅状态已变化，请重新预览并确认。' });
+}
+function sameUpgradeQuote(a: UpgradeQuote, b: UpgradeQuote) {
+  return a.amountDue === b.amountDue && a.currency === b.currency
+    && a.quotedAt === b.quotedAt && a.fingerprint === b.fingerprint
+    && a.freshnessProof === b.freshnessProof;
+}
+function upgradeAccepted() {
+  return { action: 'changeSubscriptionPlan' as const, status: 'pending_fulfillment' as const };
+}
+function stripeObjectId(value: string | { id: string } | null | undefined) {
+  return typeof value === 'string' ? value : value?.id;
+}
+function assertUpgradeableRemote(remote: Stripe.Subscription, local: StripeManagedSubscriptionRow, userId: string) {
+  if (remote.id !== local.stripe_subscription_id || !local.stripe_customer_id
+    || stripeObjectId(remote.customer) !== local.stripe_customer_id
+    || (remote.metadata?.userId !== undefined && remote.metadata.userId !== userId)) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: '无法确认订阅归属，请联系支持。' });
   }
-
-  if (Array.isArray(result.data)) {
-    return result.data;
+  if (remote.cancel_at_period_end || remote.cancel_at != null) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: renewalRestoreMessage });
   }
+  if (remote.status !== 'active' || remote.pending_update || remote.pause_collection || remote.schedule
+    || remote.collection_method !== 'charge_automatically'
+    || remote.items.has_more || remote.items.data.length !== 1
+    || !remote.items.data[0]?.id || !remote.items.data[0]?.price?.id
+    || remote.items.data[0].quantity !== 1) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: '当前订阅暂不可升级，请先在订阅管理中确认付款和订阅状态。' });
+  }
+}
+async function validateSubscriptionUpgrade(ctx: {
+  supabase: SupabaseClient; supabaseAdmin: SupabaseClient; profileId: string; headers: Headers; hasSupabaseAdminPrivileges: boolean;
+}, input: ChangeSubscriptionPlanInput) {
+  assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
+  await assertNoDisputePurchaseBlock(ctx.supabaseAdmin, ctx.profileId); // CHARGEBACK G4: upgrades charge the card at once
+  const profile = await readSubscriptionChangeData<{ membership_level: string }>({
+    query: ctx.supabase.from('profiles').select('membership_level').eq('id', ctx.profileId).maybeSingle(),
+    changeInput: input, stage: 'profile_read', operation: '用户资料服务' });
+  if (!profile) throw new TRPCError({ code: 'NOT_FOUND', message: '用户资料不存在，无法升级订阅' });
+  const plan = await readSubscriptionChangeData<MembershipPlanPaymentRow>({
+    query: ctx.supabase.from('membership_plans')
+      .select('id, name, level, is_active, stripe_monthly_price_id, stripe_yearly_price_id, monthly_price, yearly_price')
+      .eq('id', input.planId).maybeSingle(), changeInput: input, stage: 'plan_read', operation: '会员套餐服务' });
+  if (!plan) throw new TRPCError({ code: 'NOT_FOUND', message: '会员套餐不存在' });
+  const scope = await resolveStripeScope(getStripeClient());
+  const prices = await loadCurrentStripePrices({ db: ctx.supabaseAdmin, scope, kind: 'membership_plan', ids: [plan.id] });
+  const priceId = prices.get(`${plan.id}:${input.billingCycle}`) ?? null;
+  const amount = input.billingCycle === 'monthly' ? plan.monthly_price : plan.yearly_price;
+  if (plan.is_active !== 'true' || plan.level === 'free' || !priceId
+    || typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) throw toItemUnavailableError();
+  let eligibility: MembershipEligibilityResult;
+  try {
+    eligibility = await resolveMembershipEligibility({ supabase: ctx.supabase, userId: ctx.profileId,
+      profile, action: 'create_membership_checkout', targetPlan: plan, targetBillingCycle: input.billingCycle });
+  } catch (error) {
+    logSubscriptionChangeStageFailure('eligibility_read', input, error);
+    throw createSafeServiceUnavailableError(error, '会员状态暂不可用，请稍后重试');
+  }
+  if (eligibility.action !== 'changeSubscriptionPlan') throwNonUpgradeEligibilityError(eligibility);
+  const local = await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
+  if (!local?.stripe_subscription_id || !local.stripe_price_id) throw toSubscriptionChangeUnavailableError();
+  if (local.cancel_at_period_end === 'true' || local.cancel_at_period_end === true) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: renewalRestoreMessage });
+  }
+  if (local.membership_plan_id === plan.id && local.billing_cycle === input.billingCycle) throw priceChangedError();
+  const pendingOrders = await loadPendingSubscriptionPlanChangeOrder(ctx.supabaseAdmin, local.stripe_subscription_id);
+  const pending = pendingOrders[0];
+  if (pendingOrders.length > 1 || (pending && (pending.item_id !== plan.id
+    || pending.billing_cycle !== input.billingCycle || pending.stripe_price_id !== priceId))) {
+    throw toPendingSubscriptionPlanChangeError();
+  }
+  const attemptSchema = z.object({ quote: upgradeQuoteSchema, originalPrice: z.string().min(1),
+    itemId: z.string().min(1), createdAt: z.number().int().positive(), stripeMetadata: z.record(z.string(), z.string()) });
+  const parsed = pending ? attemptSchema.safeParse(pending.metadata?.upgradeAttempt) : null;
+  if (pending && !parsed?.success) throw toPendingSubscriptionPlanChangeError();
+  const attempt = parsed?.success ? parsed.data : undefined;
+  await assertSubscriptionChangeRateLimit(ctx.profileId, ctx.headers);
+  let stripe: ReturnType<typeof getStripeClient>;
+  try { stripe = getStripeClient(); } catch { throw toSubscriptionChangeUnavailableError(); }
+  let remote: Stripe.Subscription;
+  try { remote = await stripe.subscriptions.retrieve(local.stripe_subscription_id); }
+  catch { throw toSubscriptionChangeUnavailableError(); }
+  if (remote.livemode !== (scope.mode === 'live')) throw toSubscriptionChangeUnavailableError();
+  assertUpgradeableRemote(remote, local, ctx.profileId);
+  const item = remote.items.data[0];
+  if (item.price.id !== local.stripe_price_id && !(attempt && item.price.id === priceId)) throw priceChangedError();
+  if (attempt && (attempt.itemId !== item.id || attempt.originalPrice !== local.stripe_price_id)) throw priceChangedError();
+  let targetPrice: Stripe.Price;
+  try { targetPrice = await stripe.prices.retrieve(priceId); }
+  catch { throw toSubscriptionChangeUnavailableError(); }
+  if (targetPrice.livemode !== (scope.mode === 'live')
+    || !isExpectedRecurringUpgradePrice(targetPrice, { priceId, amount, billingCycle: input.billingCycle }, true)) {
+    throw priceChangedError();
+  }
+  return { stripe, remote, local, item, plan, priceId, amount, input, pending, attempt, userId: ctx.profileId };
+}
+type ValidatedUpgrade = Awaited<ReturnType<typeof validateSubscriptionUpgrade>>;
+function isCompleteTargetBillingPeriod(start: number, end: number, billingCycle: MembershipBillingCycle) {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false;
+  return addUtcCalendarMonthsClamped(new Date(start * 1000), billingCycle === 'yearly' ? 12 : 1).getTime() === end * 1000;
+}
 
-  return result.data ? [result.data] : [];
+function isExpectedRecurringUpgradePrice(price: Stripe.Price, change: {
+  priceId: string;
+  amount: number;
+  billingCycle: MembershipBillingCycle;
+}, requireActive: boolean) {
+  return price.object === 'price' && price.id === change.priceId
+    && price.billing_scheme === 'per_unit' && !price.custom_unit_amount && !price.transform_quantity && !price.tiers_mode
+    && (price.tax_behavior ?? 'unspecified') === 'unspecified'
+    && (!requireActive || price.active)
+    && price.type === 'recurring'
+    && price.currency === UPGRADE_CURRENCY
+    && price.unit_amount === change.amount
+    && price.recurring?.interval === (change.billingCycle === 'yearly' ? 'year' : 'month')
+    && price.recurring.interval_count === 1 && price.recurring.usage_type === 'licensed';
+}
+
+function assertFullPriceUpgradePreview(invoice: Stripe.Invoice, change: ValidatedUpgrade) {
+  const lines = invoice.lines?.data ?? [];
+  const invoiceRecord = invoice as Stripe.Invoice & {
+    subtotal?: number | null; total?: number | null; starting_balance?: number | null;
+    pre_payment_credit_notes_amount?: number | null; post_payment_credit_notes_amount?: number | null;
+    total_discount_amounts?: Array<{ amount?: number | null }> | null;
+    total_taxes?: Array<{ amount?: number | null }> | null;
+  };
+  const line = lines[0];
+  const details = line?.parent?.subscription_item_details;
+  const priceId = line?.pricing?.price_details?.price;
+  const periodStart = line?.period?.start;
+  const periodEnd = line?.period?.end;
+  const adjustedInvoice = [invoiceRecord.starting_balance, invoiceRecord.pre_payment_credit_notes_amount,
+    invoiceRecord.post_payment_credit_notes_amount].some((value) => typeof value === 'number' && value !== 0);
+
+  if (invoice.lines?.has_more || lines.length !== 1 || !line
+    || invoice.amount_due !== change.amount || invoice.currency !== UPGRADE_CURRENCY
+    || (typeof invoiceRecord.subtotal === 'number' && invoiceRecord.subtotal !== change.amount)
+    || (typeof invoiceRecord.total === 'number' && invoiceRecord.total !== change.amount)
+    || adjustedInvoice || Boolean(invoiceRecord.total_discount_amounts?.length)
+    || Boolean(invoiceRecord.total_taxes?.length)
+    || stripeObjectId(details?.subscription) !== change.remote.id || details?.proration !== false
+    || priceId !== change.priceId || line.amount !== change.amount || line.subtotal !== change.amount
+    || line.currency !== UPGRADE_CURRENCY || line.quantity !== 1
+    || Boolean(line.discount_amounts?.length) || Boolean(line.discounts?.length)
+    || Boolean(line.pretax_credit_amounts?.length) || Boolean(line.taxes?.length)
+    || typeof periodStart !== 'number' || typeof periodEnd !== 'number'
+    || !isCompleteTargetBillingPeriod(periodStart, periodEnd, change.input.billingCycle)) {
+    throw priceChangedError();
+  }
+}
+
+async function previewFullPriceUpgrade(change: ValidatedUpgrade, quotedAt: number): Promise<UpgradeQuote> {
+  let invoice: Stripe.Invoice;
+  try {
+    invoice = await change.stripe.invoices.createPreview({ customer: change.local.stripe_customer_id!,
+      subscription: change.remote.id, subscription_details: {
+        items: [{ id: change.item.id, price: change.priceId }],
+        billing_cycle_anchor: 'now', proration_behavior: 'none',
+      } });
+  } catch { throw toSubscriptionChangeUnavailableError(); }
+  assertFullPriceUpgradePreview(invoice, change);
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    user: change.userId, subscription: change.remote.id, item: change.item.id, oldPrice: change.item.price.id,
+    start: change.item.current_period_start, end: change.item.current_period_end,
+    plan: change.plan.id, price: change.priceId, cycle: change.input.billingCycle, amount: change.amount,
+    amountDue: invoice.amount_due, currency: invoice.currency,
+  })).digest('hex');
+  return { amountDue: invoice.amount_due, currency: invoice.currency, quotedAt, fingerprint,
+    freshnessProof: createUpgradeQuoteFreshnessProof(fingerprint, quotedAt) };
+}
+async function inspectUpgradeOutcome(change: ValidatedUpgrade, orderId: string, attempt: UpgradeAttempt) {
+  try {
+    const remote = await change.stripe.subscriptions.retrieve(change.remote.id);
+    assertUpgradeableRemote(remote, change.local, change.userId);
+    const item = remote.items.data[0];
+    if (item.id !== attempt.itemId) return 'unknown';
+    if (item.price.id === attempt.originalPrice && remote.metadata?.upgradeAttemptId !== orderId) {
+      // Price alone cannot exclude an applied/reverted upgrade or an in-flight invoice.
+      // Incomplete history is ambiguous; never release a lock based on a partial page.
+      const invoices = await change.stripe.invoices.list({ subscription: remote.id,
+        created: { gte: Math.floor(attempt.createdAt / 1000) - 1 }, limit: 100 });
+      if (invoices.has_more) return 'unknown';
+      const latestId = stripeObjectId(remote.latest_invoice);
+      const evidence = [...invoices.data];
+      if (latestId && !evidence.some(invoice => invoice.id === latestId)) {
+        evidence.push(await change.stripe.invoices.retrieve(latestId));
+      }
+      for (const invoice of evidence) {
+        if (stripeObjectId(invoice.customer) !== change.local.stripe_customer_id
+          || stripeObjectId(invoice.parent?.subscription_details?.subscription) !== remote.id
+          || invoice.lines.has_more
+          || invoice.parent?.subscription_details?.metadata?.upgradeAttemptId === orderId
+          || invoice.lines.data.some(line => !line.pricing?.price_details?.price
+            || line.pricing.price_details.price === change.priceId)) return 'unknown';
+      }
+      return 'old';
+    }
+    if (item.price.id !== change.priceId || remote.metadata?.upgradeAttemptId !== orderId) return 'unknown';
+    const invoiceId = stripeObjectId(remote.latest_invoice);
+    if (!invoiceId) return 'unknown';
+    const invoice = await change.stripe.invoices.retrieve(invoiceId);
+    if (stripeObjectId(invoice.customer) !== change.local.stripe_customer_id
+      || stripeObjectId(invoice.parent?.subscription_details?.subscription) !== remote.id
+      || invoice.billing_reason !== 'subscription_update'
+      || !['paid', 'open'].includes(invoice.status ?? '') || invoice.lines.has_more
+      || !invoice.lines.data.some(line => line.pricing?.price_details?.price === change.priceId)) return 'unknown';
+    return 'applied';
+  } catch { return 'unknown'; }
+}
+
+// Serialize recovery/retirement against active calls using the existing durable row.
+// A crashed holder stays locked for inspection; a timeout must never imply a lease expiry.
+async function claimUpgradeRecovery(change: ValidatedUpgrade, supabase: SupabaseClient) {
+  const pending = change.pending!;
+  const previous = pending.metadata!;
+  if (previous.upgradeExecution) throw toSubscriptionChangeUnavailableError();
+  const claimed = { ...previous, upgradeExecution: randomUUID() };
+  const result = await supabase.from('payment_orders').update({ metadata: claimed })
+    .eq('id', pending.id).eq('status', 'pending').is('fulfilled_at', null)
+    .eq('purchase_action', 'subscription_change').is('purchase_closed_at', null)
+    .eq('metadata', JSON.stringify(previous)).select('id');
+  if (result.error || result.data?.length !== 1) throw toSubscriptionChangeUnavailableError();
+  return { previous, claimed };
+}
+async function finishUpgradeRecovery(change: ValidatedUpgrade, supabase: SupabaseClient,
+  claim: { previous: Record<string, unknown>; claimed: Record<string, unknown> }, retire = false) {
+  const result = await supabase.rpc('pay_common_finish_change', {
+    p_order_id: change.pending!.id, p_previous: claim.claimed, p_next: claim.previous,
+    p_outcome: retire ? 'stripe_upgrade_not_applied' : 'release',
+  });
+  if (result.error || (retire && result.data !== true)) throw toSubscriptionChangeUnavailableError();
+
+}
+async function recoverUpgradeAttempt(change: ValidatedUpgrade, supabase: SupabaseClient,
+  claim: Awaited<ReturnType<typeof claimUpgradeRecovery>>) {
+  const outcome = await inspectUpgradeOutcome(change, change.pending!.id, change.attempt!);
+  if (outcome === 'applied') return 'applied';
+  if (outcome !== 'old') throw toSubscriptionChangeUnavailableError();
+  if (!quoteIsFresh(change.attempt!.quote)) {
+    await finishUpgradeRecovery(change, supabase, claim, true);
+    throw quoteExpiredError();
+  }
+  // Independent safety bound for malformed/historical attempt identities.
+  if (Date.now() - change.attempt!.createdAt >= 23 * 60 * 60 * 1000) throw toSubscriptionChangeUnavailableError();
+  return 'old';
 }
 
 async function loadPaymentItemNames(
-  supabase: any,
+  supabase: SupabaseClient,
   orders: Array<{ item_id: string; item_type: string }>
 ): Promise<{
   creditPackageNames: Map<string, string>;
@@ -794,93 +977,6 @@ async function loadPaymentItemNames(
   };
 }
 
-async function loadStripeBillingDocument(stripe: ReturnType<typeof getStripeClient> | null, order: any) {
-  const emptyDocument = {
-    invoiceNumber: null,
-    invoicePdfUrl: null,
-    hostedInvoiceUrl: null,
-    receiptUrl: null,
-  };
-
-  if (!stripe) {
-    return emptyDocument;
-  }
-
-  try {
-    if (isSubscriptionPlanChangeOrder(order)) {
-      return emptyDocument;
-    }
-
-    if (order.stripe_invoice_id) {
-      const invoice = await stripe.invoices.retrieve(order.stripe_invoice_id);
-      return {
-        invoiceNumber: invoice.number ?? null,
-        invoicePdfUrl: invoice.invoice_pdf ?? null,
-        hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
-        receiptUrl: null,
-      };
-    }
-
-    if (!order.stripe_checkout_session_id) {
-      return emptyDocument;
-    }
-
-    const session = await stripe.checkout.sessions.retrieve(order.stripe_checkout_session_id, {
-      expand: ['payment_intent.latest_charge'],
-    });
-
-    const paymentIntent = typeof session.payment_intent === 'object'
-      ? session.payment_intent
-      : null;
-    const latestCharge = paymentIntent?.latest_charge;
-    const receiptUrl =
-      latestCharge && typeof latestCharge === 'object' && 'receipt_url' in latestCharge
-        ? latestCharge.receipt_url ?? null
-        : null;
-
-    return {
-      invoiceNumber: null,
-      invoicePdfUrl: null,
-      hostedInvoiceUrl: null,
-      receiptUrl,
-    };
-  } catch (error) {
-    logger.warn('billing', 'payments_billing_document_lookup_failed', {
-      orderId: order.id,
-      stripeInvoiceId: order.stripe_invoice_id ?? null,
-      stripeCheckoutSessionId: order.stripe_checkout_session_id ?? null,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return {
-      invoiceNumber: null,
-      invoicePdfUrl: null,
-      hostedInvoiceUrl: null,
-      receiptUrl: null,
-    };
-  }
-}
-
-function createStripeBillingDocumentLoader(stripe: ReturnType<typeof getStripeClient> | null) {
-  const documentCache = new Map<string, Promise<Awaited<ReturnType<typeof loadStripeBillingDocument>>>>();
-
-  return async (order: any) => {
-    const cacheKey = order.stripe_invoice_id
-      ? `invoice:${order.stripe_invoice_id}`
-      : order.stripe_checkout_session_id
-        ? `session:${order.stripe_checkout_session_id}`
-        : `order:${order.id}`;
-
-    const cached = documentCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const promise = loadStripeBillingDocument(stripe, order);
-    documentCache.set(cacheKey, promise);
-    return promise;
-  };
-}
-
 function shouldListBillingOrder(order: PaymentOrderBillingRow) {
   if (isSubscriptionPlanChangeOrder(order) && !order.stripe_invoice_id && order.amount_total == null) {
     return false;
@@ -904,6 +1000,36 @@ function shouldListBillingOrder(order: PaymentOrderBillingRow) {
 }
 
 export const paymentsRouter = router({
+  ...methodPaymentProcedures,
+  listAdminOrders: adminProcedure.input(adminOrdersInput).query(async ({ ctx, input }) => {
+    let stripe: ReturnType<typeof getStripeClient> | null = null;
+    try { stripe = getStripeClient(); } catch { /* Original credentials unavailable; keep the order visible. */ }
+    return listAdminPaymentOrders(ctx.supabase, input, createStripeBillingDocumentLoader(stripe, ctx.supabase));
+  }),
+  getSubscriptionManagement: protectedProcedure.query(({ ctx }) => subscriptionManagementAvailable(async () => {
+    // PAY-STRIPE-MP card subscriptions first (no stored Stripe ids), then legacy Stripe subscriptions.
+    if (await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(getStripeClient()))) return true;
+    const subscription = await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
+    return Boolean(subscription?.stripe_customer_id && subscription.stripe_subscription_id);
+  })),
+  createCustomerPortalSession: protectedProcedure
+    .input(z.object({ returnUrl: z.string().url().optional() }).strict().optional())
+    .mutation(async ({ ctx, input }) => {
+      try { // any step can fail with a plain Error: answered "not available" and logged, never a 500 (round 13)
+        const returnUrl = getStripePortalReturnUrl(input?.returnUrl);
+        assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
+        const stripe = getStripeClient();
+        const card = await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(stripe));
+        const subscription = card ? null : await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
+        if (!card && (!subscription?.stripe_customer_id || !subscription.stripe_subscription_id)) {
+          throw new TRPCError({ code: 'NOT_FOUND', message: '当前没有可管理的订阅' });
+        }
+        return await openStripePortal(stripe, card
+          ? { subscriptionId: card.stripeSubscriptionId, orderIds: card.orderIds, userId: ctx.profileId, returnUrl }
+          : { subscriptionId: subscription!.stripe_subscription_id!, expectedCustomer: subscription!.stripe_customer_id,
+            userId: ctx.profileId, returnUrl });
+      } catch (error) { throw portalUnavailable(error); }
+    }),
   getMembershipEligibilityMatrix: protectedProcedure
     .query(async ({ ctx }) => {
       const profile = await readMembershipEligibilityData<{
@@ -943,6 +1069,7 @@ export const paymentsRouter = router({
       }
 
       const billingCycles: MembershipBillingCycle[] = ['monthly', 'yearly'];
+      const unpaid = ctx.hasSupabaseAdminPrivileges ? hasUnpaidSubscription(ctx.supabaseAdmin, ctx.profileId) : false;
       let entries;
 
       try {
@@ -962,17 +1089,9 @@ export const paymentsRouter = router({
                 throw new Error('Membership eligibility facts could not be read');
               }
 
-              return {
-                planId: plan.id,
-                planLevel: plan.level,
-                billingCycle,
-                allowed: eligibility.allowed,
-                state: eligibility.state,
-                currentLevel: eligibility.level,
-                action: eligibility.action,
-                reasonCode: eligibility.reasonCode,
-                safeMessage: eligibility.safeMessage,
-              };
+              return unpaidRenewalEntry({ planId: plan.id, planLevel: plan.level, billingCycle, allowed: eligibility.allowed,
+                state: eligibility.state, currentLevel: eligibility.level, action: eligibility.action,
+                reasonCode: eligibility.reasonCode, safeMessage: eligibility.safeMessage }, await unpaid);
             }),
           ),
         );
@@ -988,230 +1107,88 @@ export const paymentsRouter = router({
         entries,
       };
     }),
-  changeSubscriptionPlan: protectedProcedure
+  previewSubscriptionPlanChange: protectedProcedure
     .input(changeSubscriptionPlanInput)
     .mutation(async ({ ctx, input }) => {
-      assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
-
-      let stripe: ReturnType<typeof getStripeClient>;
-      try {
-        stripe = getStripeClient();
-      } catch (error) {
-        logSubscriptionChangeStageFailure('stripe_config', input, error);
-        throw toSubscriptionChangeUnavailableError();
-      }
-
-      const profile = await readSubscriptionChangeData<{
-        email: string | null;
-        nickname: string | null;
-        membership_level: string | null;
-      }>({
-        query: ctx.supabase
-          .from('profiles')
-          .select('email, nickname, membership_level')
-          .eq('id', ctx.profileId)
-          .maybeSingle(),
-        changeInput: input,
-        stage: 'profile_read',
-        operation: '用户资料服务',
-      });
-
-      if (!profile) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '用户资料不存在，无法切换订阅套餐',
-        });
-      }
-
-      const plan = await readSubscriptionChangeData<MembershipPlanPaymentRow>({
-        query: ctx.supabase
-          .from('membership_plans')
-          .select('id, name, level, is_active, stripe_monthly_price_id, stripe_yearly_price_id')
-          .eq('id', input.planId)
-          .maybeSingle(),
-        changeInput: input,
-        stage: 'plan_read',
-        operation: '会员套餐服务',
-      });
-
-      if (!plan) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '会员套餐不存在',
-        });
-      }
-
-      if (plan.is_active !== 'true') {
-        throw toCheckoutConfigError('该会员套餐当前未启用');
-      }
-
-      const selectedPriceId = normalizeCheckoutPriceId(
-        getMembershipPlanPriceId(plan, input.billingCycle),
-      );
-      if (!selectedPriceId || plan.level === 'free') {
-        throw toItemUnavailableError('该会员套餐暂不可升级，请稍后重试');
-      }
-
-      let eligibility: MembershipEligibilityResult;
-      try {
-        eligibility = await resolveMembershipEligibility({
-          supabase: ctx.supabase,
-          userId: ctx.profileId,
-          profile,
-          action: 'create_membership_checkout',
-          targetPlan: plan,
-          targetBillingCycle: input.billingCycle,
-        });
-      } catch (error) {
-        logSubscriptionChangeStageFailure('eligibility_read', input, error);
-        throw createSafeServiceUnavailableError(
-          error,
-          '会员状态暂不可用，请稍后重试',
-        );
-      }
-
-      if (eligibility.action !== 'changeSubscriptionPlan') {
-        throwNonUpgradeEligibilityError(eligibility);
-      }
-
-      let currentSubscription;
-      try {
-        currentSubscription = await loadCurrentStripeManagedSubscription(ctx.supabase, ctx.profileId);
-      } catch (error) {
-        logSubscriptionChangeStageFailure('subscription_read', input, error);
-        throw error;
-      }
-
-      if (!currentSubscription?.stripe_subscription_id) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: '当前没有可升级的有效订阅，请联系管理员处理。',
-        });
-      }
-
-      if (
-        currentSubscription.membership_plan_id === plan.id &&
-        currentSubscription.billing_cycle === input.billingCycle
-      ) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: '当前套餐仍有效，无需重复购买。',
-        });
-      }
-
-      const pendingPlanChangeOrders = await loadPendingSubscriptionPlanChangeOrder(
-        ctx.supabase,
-        currentSubscription.stripe_subscription_id,
-      );
-      if (pendingPlanChangeOrders.length > 0) {
-        throw toPendingSubscriptionPlanChangeError();
-      }
-
-      let stripeSubscription: Stripe.Subscription;
-      try {
-        stripeSubscription = await stripe.subscriptions.retrieve(currentSubscription.stripe_subscription_id);
-      } catch (error) {
-        logSubscriptionChangeStageFailure('stripe_subscription_retrieve', input, error, {
-          subscriptionId: maskIdentifier(currentSubscription.stripe_subscription_id),
-        });
-        throw createPaymentOperationError('读取 Stripe 订阅', error);
-      }
-
-      const subscriptionItemId = getPrimarySubscriptionItemId(stripeSubscription);
-      if (!subscriptionItemId) {
-        logSubscriptionChangeStageFailure(
-          'stripe_subscription_item_parse',
-          input,
-          new Error('Stripe subscription item missing'),
-          {
-            subscriptionId: maskIdentifier(currentSubscription.stripe_subscription_id),
-          },
-        );
-        throw toSubscriptionChangeUnavailableError();
-      }
-
-      const metadata = {
-        ...stripeSubscription.metadata,
-        ...buildStripeMetadata({
-          itemType: 'membership_plan',
-          itemId: plan.id,
-          userId: ctx.profileId,
-          priceId: selectedPriceId,
-          billingCycle: input.billingCycle,
-        }),
-        changeSource: 'graylum_change_subscription_plan',
-      };
-
-      let planChangeOrderId: string | null = null;
-      try {
-        planChangeOrderId = await recordSubscriptionPlanChangeOrder({
-          supabase: ctx.supabaseAdmin,
-          userId: ctx.profileId,
-          plan,
-          billingCycle: input.billingCycle,
-          subscription: currentSubscription,
-          stripePriceId: selectedPriceId,
-          stripeSubscription,
-          metadata,
-        });
-      } catch (error) {
-        logSubscriptionChangeStageFailure('plan_change_order_insert', input, error, {
-          subscriptionId: maskIdentifier(stripeSubscription.id),
-          priceId: maskIdentifier(selectedPriceId),
-        });
-        throw error;
-      }
-
-      let updatedSubscription: Stripe.Subscription;
-      try {
-        updatedSubscription = await stripe.subscriptions.update(stripeSubscription.id, {
-          items: [
-            {
-              id: subscriptionItemId,
-              price: selectedPriceId,
-            },
-          ],
-          proration_behavior: 'always_invoice',
-          cancel_at_period_end: false,
-          metadata,
-        });
-      } catch (error) {
-        logSubscriptionChangeStageFailure('stripe_subscription_update', input, error, {
-          subscriptionId: maskIdentifier(stripeSubscription.id),
-          priceId: maskIdentifier(selectedPriceId),
-        });
+      const change = await validateSubscriptionUpgrade(ctx, input);
+      if (change.attempt) {
+        const claim = await claimUpgradeRecovery(change, ctx.supabaseAdmin);
         try {
-          await markSubscriptionPlanChangeOrderFailed({
-            supabase: ctx.supabaseAdmin,
-            orderId: planChangeOrderId,
-            stripeSubscriptionId: stripeSubscription.id,
-          });
-        } catch (markFailedError) {
-          logSubscriptionChangeStageFailure('plan_change_order_mark_failed', input, markFailedError, {
-            subscriptionId: maskIdentifier(stripeSubscription.id),
-            priceId: maskIdentifier(selectedPriceId),
-          });
-        }
-        throw createPaymentOperationError('切换订阅套餐', error);
+          if (await recoverUpgradeAttempt(change, ctx.supabaseAdmin, claim) === 'applied') return upgradeAccepted();
+        } finally { await finishUpgradeRecovery(change, ctx.supabaseAdmin, claim); }
       }
-
-      try {
-        await syncSubscriptionState(ctx.supabaseAdmin, updatedSubscription);
-      } catch (error) {
-        logSubscriptionChangeStageFailure('subscription_state_sync', input, error, {
-          subscriptionId: maskIdentifier(updatedSubscription.id),
-        });
-        throw createPaymentOperationError('同步订阅状态', error);
-      }
-
-      return {
-        subscriptionId: updatedSubscription.id,
-        status: updatedSubscription.status,
-        planId: plan.id,
-        planLevel: plan.level,
+      const quote = change.attempt?.quote ?? await previewFullPriceUpgrade(change, Math.floor(Date.now() / 1000));
+      return { status: 'quote' as const, ...quote, planName: change.plan.name, planLevel: change.plan.level,
         billingCycle: input.billingCycle,
-        action: 'changeSubscriptionPlan' as const,
-      };
+        // Catalog prices are full billed cents, not the card's monthly equivalent.
+        annualAmount: input.billingCycle === 'yearly' ? change.amount : null };
+    }),
+  changeSubscriptionPlan: protectedProcedure
+    .input(changeSubscriptionPlanInput.extend({ expected: upgradeQuoteSchema }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const change = await validateSubscriptionUpgrade(ctx, input);
+      let orderId = change.pending?.id;
+      let attempt = change.attempt;
+      const claim = attempt ? await claimUpgradeRecovery(change, ctx.supabaseAdmin) : null;
+      try {
+        if (attempt) {
+          if (await recoverUpgradeAttempt(change, ctx.supabaseAdmin, claim!) === 'applied') return upgradeAccepted();
+          if (!sameUpgradeQuote(attempt.quote, input.expected)) throw priceChangedError();
+        } else {
+          if (!quoteHasValidFreshnessProof(input.expected)) throw priceChangedError();
+          if (!quoteIsFresh(input.expected)) throw quoteExpiredError();
+        }
+        const quote = await previewFullPriceUpgrade(change, input.expected.quotedAt);
+        if (!sameUpgradeQuote(quote, input.expected)) throw priceChangedError();
+        if (!quoteIsFresh(quote)) throw quoteExpiredError();
+        if (!attempt) {
+          attempt = { quote, originalPrice: change.item.price.id, itemId: change.item.id,
+            createdAt: Date.now(), stripeMetadata: {
+              ...buildStripeMetadata({ itemType: 'membership_plan', itemId: change.plan.id,
+                userId: ctx.profileId, priceId: change.priceId, billingCycle: input.billingCycle }),
+              changeSource: 'graylum_change_subscription_plan',
+            } };
+          orderId = await recordSubscriptionPlanChangeOrder({ supabase: ctx.supabaseAdmin,
+            userId: ctx.profileId, plan: change.plan, billingCycle: input.billingCycle,
+            subscription: change.local, stripePriceId: change.priceId, stripeSubscription: change.remote,
+            metadata: { ...attempt.stripeMetadata, productName: change.plan.name, upgradeAttempt: attempt, upgradeExecution: 'initial_request' } });
+        }
+        if (!quoteIsFresh(attempt.quote)) throw quoteExpiredError();
+        try {
+          await change.stripe.subscriptions.update(change.remote.id, {
+            items: [{ id: attempt.itemId, price: change.priceId }],
+            // Start a full target term: yearly grants require a new 12-month term.
+            billing_cycle_anchor: 'now', proration_behavior: 'none', payment_behavior: 'error_if_incomplete',
+            metadata: { ...attempt.stripeMetadata, upgradeAttemptId: orderId! },
+          }, { idempotencyKey: `subscription-change:${orderId}` });
+        } catch (error) {
+          logSubscriptionChangeStageFailure('stripe_subscription_update', input, error);
+          // Only Stripe's explicit payment rejection proves error_if_incomplete did not apply.
+          const rejected = error as { type?: string; statusCode?: number };
+          if (rejected?.type === 'StripeCardError' && rejected.statusCode === 402) {
+            await markSubscriptionPlanChangeOrderFailed({ supabase: ctx.supabaseAdmin,
+              orderId: orderId!, stripeSubscriptionId: change.remote.id });
+            throw new TRPCError({ code: 'BAD_REQUEST',
+              message: '升级付款未完成，原套餐保持不变。请先在订阅管理中处理付款方式。' });
+          }
+          // Transport/5xx/unknown outcomes keep the lock. A later identical request can
+          // recover using this SAME order/key after a fresh remote inspection.
+          if (await inspectUpgradeOutcome(change, orderId!, attempt) !== 'applied') {
+            throw toSubscriptionChangeUnavailableError();
+          }
+        }
+        // Only the existing paid-invoice webhook owns plan/cycle/rights/credit admission.
+        return upgradeAccepted();
+      } finally {
+        if (claim) await finishUpgradeRecovery(change, ctx.supabaseAdmin, claim);
+        else if (orderId && attempt) {
+          const previous = { ...attempt.stripeMetadata, productName: change.plan.name, upgradeAttempt: attempt,
+            source: 'changeSubscriptionPlan', previousMembershipPlanId: change.local.membership_plan_id,
+            previousBillingCycle: change.local.billing_cycle };
+          await finishUpgradeRecovery({ ...change, pending: { id: orderId } as PendingUpgradeOrder },
+            ctx.supabaseAdmin, { previous, claimed: { ...previous, upgradeExecution: 'initial_request' } });
+        }
+      }
     }),
   createCheckoutSession: protectedProcedure
     .input(createCheckoutInput)
@@ -1241,400 +1218,57 @@ export const paymentsRouter = router({
         operation: '用户资料服务',
       });
 
-      if (!profile) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '用户资料不存在，无法创建支付会话',
-        });
-      }
+      if (!profile) throw new TRPCError({ code: 'NOT_FOUND', message: '用户资料不存在，无法创建支付会话' });
 
-      let checkoutContext: {
-        customerId: string;
-        successUrl: string;
-        cancelUrl: string;
-      } | null = null;
-
-      const getCheckoutContext = async () => {
-        if (checkoutContext) {
-          return checkoutContext;
-        }
-
-        let customerId;
-        try {
-          customerId = await getOrCreateStripeCustomerId({
-            supabase: ctx.supabaseAdmin,
-            userId: ctx.profileId,
-            email: profile.email ?? ctx.user.email ?? null,
-            nickname: profile.nickname ?? null,
-          });
-        } catch (error) {
-          logCheckoutStageFailure('customer_lookup', input, error);
-          throw createPaymentOperationError('创建支付会话', error);
-        }
-
-        let appUrl;
-        try {
-          appUrl = getStripeAppUrl(ctx.headers);
-        } catch (error) {
-          logCheckoutStageFailure('checkout_url', input, error);
-          throw toCheckoutUnavailableError();
-        }
-
-        checkoutContext = {
-          customerId,
-          successUrl: `${appUrl}/profile?tab=subscription&checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${appUrl}/profile?tab=subscription&checkout=canceled&session_id={CHECKOUT_SESSION_ID}`,
-        };
-
-        return checkoutContext;
-      };
-
-      if (input.kind === 'credit_package') {
-        const creditPackage = await readCheckoutData<{
-          id: string;
-          name: string;
-          active: string;
-          stripe_price_id: string | null;
-          price: number | null;
-        }>({
-          query: ctx.supabase
-            .from('credit_packages')
-            .select('id, name, active, stripe_price_id, price')
-            .eq('id', input.packageId)
-            .maybeSingle(),
-          checkoutInput: input,
-          stage: 'package_read',
-          operation: '积分包服务',
-        });
-
-        if (!creditPackage) {
-          throw new TRPCError({
-            code: 'NOT_FOUND',
-            message: '积分包不存在',
-          });
-        }
-
-        if (creditPackage.active !== 'true') {
-          throw toCheckoutConfigError('该积分包当前未上架');
-        }
-
-        const selectedPriceId = normalizeCheckoutPriceId(creditPackage.stripe_price_id);
-
-        if (!selectedPriceId) {
-          throw toItemUnavailableError();
-        }
-
-        if (
-          typeof creditPackage.price !== 'number'
-          || !Number.isInteger(creditPackage.price)
-          || creditPackage.price <= 0
-        ) {
-          throw toItemUnavailableError();
-        }
-
-        let eligibility;
-
-        try {
-          eligibility = await resolveMembershipEligibility({
-            supabase: ctx.supabase,
-            userId: ctx.profileId,
-            profile,
-            action: 'create_credit_package_checkout',
-          });
-        } catch (error) {
-          logCheckoutStageFailure('eligibility_read', input, error);
-          throw createSafeServiceUnavailableError(
-            error,
-            '会员状态暂不可用，请稍后重试',
-          );
-        }
-
-        if (!eligibility.allowed) {
-          throwMembershipEligibilityError(eligibility);
-        }
-
-        const membershipPlan =
-          eligibility.level !== 'free'
-            ? await readCheckoutData<{
-                id: string;
-                level: string;
-                package_discount: number | null;
-              }>({
-                query: ctx.supabase
-                  .from('membership_plans')
-                  .select('id, level, package_discount')
-                  .eq('level', eligibility.level)
-                  .eq('is_active', 'true')
-                  .limit(1)
-                  .maybeSingle(),
-                checkoutInput: input,
-                stage: 'plan_discount_read',
-                operation: '会员折扣服务',
-                extra: {
-                  priceId: maskIdentifier(selectedPriceId),
-                  hasPriceId: true,
-                },
-              })
-            : null;
-
-        if (eligibility.level !== 'free' && !membershipPlan) {
-          throw createSafeServiceUnavailableError(
-            new Error('Active membership discount plan not found'),
-            '会员折扣服务暂不可用，请稍后重试',
-          );
-        }
-
-        const { baseAmountCents, discountedAmountCents, normalizedDiscount } =
-          calculateDiscountedAmountCents({
-            amountCents: creditPackage.price,
-            packageDiscount: membershipPlan?.package_discount,
-          });
-
-        if (discountedAmountCents <= 0) {
-          throw toItemUnavailableError();
-        }
-
-        const metadata = {
-          ...buildStripeMetadata({
-            itemType: 'credit_package',
-            itemId: creditPackage.id,
-            userId: ctx.profileId,
-            priceId: selectedPriceId,
-            billingCycle: 'one_time',
-          }),
-          membershipLevel: eligibility.level,
-          packageDiscount: String(normalizedDiscount),
-          basePriceCents: String(baseAmountCents),
-          discountedPriceCents: String(discountedAmountCents),
-        };
-
-        const lineItems =
-          discountedAmountCents === baseAmountCents
-            ? [
-                {
-                  price: selectedPriceId,
-                  quantity: 1,
-                },
-              ]
-            : [
-                {
-                  price_data: {
-                    currency: 'usd',
-                    unit_amount: discountedAmountCents,
-                    product_data: {
-                      name: creditPackage.name,
-                    },
-                  },
-                  quantity: 1,
-                },
-              ];
-
-        const checkout = await getCheckoutContext();
-        let session;
-        try {
-          session = await stripe.checkout.sessions.create({
-            mode: 'payment',
-            customer: checkout.customerId,
-            client_reference_id: ctx.profileId,
-            line_items: lineItems,
-            success_url: checkout.successUrl,
-            cancel_url: checkout.cancelUrl,
-            metadata,
-          });
-        } catch (error) {
-          logCheckoutStageFailure('stripe_session_create', input, error, {
-            priceId: maskIdentifier(selectedPriceId),
-            hasPriceId: true,
-          });
-          throw createPaymentOperationError('创建支付会话', error);
-        }
-
-        const { error: orderError } = await ctx.supabaseAdmin.from('payment_orders').insert({
-          user_id: ctx.profileId,
-          item_type: 'credit_package',
-          item_id: creditPackage.id,
-          billing_cycle: 'one_time',
-          stripe_checkout_session_id: session.id,
-          stripe_customer_id: checkout.customerId,
-          stripe_price_id: selectedPriceId,
-          amount_total: discountedAmountCents,
-          currency: 'usd',
-          mode: 'payment',
-          status: 'pending',
-          payment_status: session.payment_status,
-          metadata,
-        });
-
-        if (orderError) {
-          logCheckoutStageFailure('order_insert', input, orderError, {
-            priceId: maskIdentifier(selectedPriceId),
-            hasPriceId: true,
-          });
-          throw createPaymentOperationError('保存支付订单', orderError);
-        }
-
-        if (!session.url) {
-          throw createPaymentOperationError('创建支付会话', new Error('Stripe checkout URL missing'));
-        }
-
-        return {
-          checkoutUrl: session.url,
-          sessionId: session.id,
-        };
-      }
-
-      const plan = await readCheckoutData<{
-        id: string;
-        name: string;
-        level: string;
-        is_active: string;
-        stripe_monthly_price_id: string | null;
-        stripe_yearly_price_id: string | null;
-        monthly_price: number | null;
-        yearly_price: number | null;
-      }>({
-        query: ctx.supabase
-          .from('membership_plans')
-          .select('id, name, level, is_active, stripe_monthly_price_id, stripe_yearly_price_id, monthly_price, yearly_price')
-          .eq('id', input.planId)
-          .maybeSingle(),
-        checkoutInput: input,
-        stage: 'plan_read',
-        operation: '会员套餐服务',
+      const itemId = input.kind === 'credit_package' ? input.packageId : input.planId;
+      const product = await readCheckoutData<{ id: string; name: string; level?: string; is_active?: string; active?: string }>({
+        query: ctx.supabaseAdmin.from(input.kind === 'credit_package' ? 'credit_packages' : 'membership_plans')
+          .select(input.kind === 'credit_package' ? 'id, name, active' : 'id, name, level, is_active')
+          .eq('id', itemId).maybeSingle(),
+        checkoutInput: input, stage: input.kind === 'credit_package' ? 'package_read' : 'plan_read',
+        operation: input.kind === 'credit_package' ? '积分包服务' : '会员套餐服务',
       });
-
-      if (!plan) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '会员套餐不存在',
-        });
-      }
-
-      if (plan.is_active !== 'true') {
-        throw toCheckoutConfigError('该会员套餐当前未启用');
-      }
-
-      if (plan.level === 'free') {
-        throw toCheckoutConfigError('免费套餐无需创建支付会话');
-      }
-
-      const selectedPriceId = normalizeCheckoutPriceId(
-        input.billingCycle === 'monthly'
-          ? plan.stripe_monthly_price_id
-          : plan.stripe_yearly_price_id,
-      );
-
-      if (!selectedPriceId) {
-        throw toItemUnavailableError('该会员套餐暂不可购买，请稍后重试');
-      }
-
-      const selectedAmount = input.billingCycle === 'monthly'
-        ? plan.monthly_price
-        : plan.yearly_price;
-
-      if (
-        typeof selectedAmount !== 'number'
-        || !Number.isInteger(selectedAmount)
-        || selectedAmount <= 0
-      ) {
-        throw toItemUnavailableError('该会员套餐暂不可购买，请稍后重试');
-      }
-
+      if (!product) throw new TRPCError({ code: 'NOT_FOUND', message: input.kind === 'credit_package' ? '积分包不存在' : '会员套餐不存在' });
+      // Internal lookup includes inactive items hidden by public RLS; nothing here exposes their data.
+      // Admission must first retire an old payable quote before denying an unavailable replacement.
+      if (product.level === 'free') throw toCheckoutConfigError('免费套餐无需创建支付会话');
       let eligibility;
-
       try {
-        eligibility = await resolveMembershipEligibility({
-          supabase: ctx.supabase,
-          userId: ctx.profileId,
-          profile,
-          action: 'create_membership_checkout',
-          targetPlan: plan,
-          targetBillingCycle: input.billingCycle,
+        eligibility = await resolveMembershipEligibility({ supabase: ctx.supabase, userId: ctx.profileId, profile,
+          action: input.kind === 'credit_package' ? 'create_credit_package_checkout' : 'create_membership_checkout',
+          ...(input.kind === 'membership_plan' ? { targetPlan: product, targetBillingCycle: input.billingCycle } : {}),
         });
       } catch (error) {
-        logCheckoutStageFailure('eligibility_read', input, error, {
-          priceId: maskIdentifier(selectedPriceId),
-          hasPriceId: true,
-        });
-        throw createSafeServiceUnavailableError(
-          error,
-          '会员状态暂不可用，请稍后重试',
-        );
+        logCheckoutStageFailure('eligibility_read', input, error);
+        throw createSafeServiceUnavailableError(error, '会员状态暂不可用，请稍后重试');
       }
-
-      if (!eligibility.allowed) {
-        throwMembershipEligibilityError(eligibility);
-      }
-
-      const metadata = buildStripeMetadata({
-        itemType: 'membership_plan',
-        itemId: plan.id,
-        userId: ctx.profileId,
-        priceId: selectedPriceId,
-        billingCycle: input.billingCycle,
-      });
-
-      const checkout = await getCheckoutContext();
-      let session;
+      if (!eligibility.allowed) throwMembershipEligibilityError(eligibility);
+      if (input.kind === 'credit_package') await assertCreditPackageMembership(ctx.supabaseAdmin, ctx.profileId);
+      await assertCheckoutRateLimit(ctx.profileId, ctx.headers);
+      await assertCheckoutChannel(ctx.supabaseAdmin, ctx.profileId, input.kind);
       try {
-        session = await stripe.checkout.sessions.create({
-          mode: 'subscription',
-          customer: checkout.customerId,
-          client_reference_id: ctx.profileId,
-          line_items: [
-            {
-              price: selectedPriceId,
-              quantity: 1,
-            },
-          ],
-          success_url: checkout.successUrl,
-          cancel_url: checkout.cancelUrl,
-          metadata,
-          subscription_data: {
-            metadata,
-          },
+        const scope = await resolveStripeScope(stripe);
+        const appUrl = getStripeAppUrl(ctx.headers);
+        const session = await createDurableStripeCheckout({ db: ctx.supabaseAdmin, stripe, scope,
+          userId: ctx.profileId, expectedLevel: eligibility.level,
+          action: { itemType: input.kind, itemId, billingCycle: input.kind === 'credit_package' ? 'one_time' : input.billingCycle },
+          appUrl,
         });
+        // A recovered paid session: wallet and card orders take their own recovery, only legacy orders the old path.
+        if (session.payment_status === 'paid') {
+          await fulfillRecoveredPaidCheckout(ctx.supabaseAdmin, stripe, session, ctx.profileId, () => session.mode === 'payment'
+            ? fulfillCreditPackageOrder(ctx.supabaseAdmin, session) : fulfillPaidMembershipCheckoutSession(ctx.supabaseAdmin, stripe, session));
+          return { checkoutUrl: `${appUrl}/app/profile?tab=subscription&checkout=success&session_id=${encodeURIComponent(session.id)}`,
+            sessionId: session.id };
+        }
+        if (!session.url) throw new Error('Stripe checkout URL missing');
+        return { checkoutUrl: session.url, sessionId: session.id };
       } catch (error) {
-        logCheckoutStageFailure('stripe_session_create', input, error, {
-          priceId: maskIdentifier(selectedPriceId),
-          hasPriceId: Boolean(selectedPriceId),
-        });
+        logCheckoutStageFailure('stripe_session_create', input, error);
+        const mappedError = mapPurchaseCheckoutError(error, input.kind);
+        if (mappedError) throw mappedError;
         throw createPaymentOperationError('创建支付会话', error);
       }
-
-      const { error: orderError } = await ctx.supabaseAdmin.from('payment_orders').insert({
-        user_id: ctx.profileId,
-        item_type: 'membership_plan',
-        item_id: plan.id,
-        billing_cycle: input.billingCycle,
-        stripe_checkout_session_id: session.id,
-        stripe_customer_id: checkout.customerId,
-        stripe_subscription_id: typeof session.subscription === 'string' ? session.subscription : null,
-        stripe_price_id: selectedPriceId,
-        amount_total: selectedAmount,
-        currency: 'usd',
-        mode: 'subscription',
-        status: 'pending',
-        payment_status: session.payment_status,
-        metadata,
-      });
-
-      if (orderError) {
-        logCheckoutStageFailure('order_insert', input, orderError, {
-          priceId: maskIdentifier(selectedPriceId),
-          hasPriceId: Boolean(selectedPriceId),
-        });
-        throw createPaymentOperationError('保存支付订单', orderError);
-      }
-
-      if (!session.url) {
-        throw createPaymentOperationError('创建支付会话', new Error('Stripe checkout URL missing'));
-      }
-
-      return {
-        checkoutUrl: session.url,
-        sessionId: session.id,
-      };
     }),
   syncCheckoutSession: protectedProcedure
     .input(syncCheckoutInput)
@@ -1687,6 +1321,10 @@ export const paymentsRouter = router({
         });
       }
 
+      // Wallet and PAY-STRIPE-MP card orders never take the legacy recording below.
+      const methodReturn = await syncMethodCheckoutReturn(ctx.supabaseAdmin, stripe, session, ctx.profileId).catch(error => {
+        logSyncCheckoutStageFailure('method_checkout_recover', input, error); throw createPaymentOperationError('同步支付会话', error); });
+      if (methodReturn) return methodReturn;
       let syncStage = 'upsert_payment_order';
       let syncStageContext: Record<string, unknown> = {
         profileId: maskIdentifier(ctx.profileId),
@@ -1699,7 +1337,7 @@ export const paymentsRouter = router({
 
       try {
         logSyncCheckoutStage(syncStage, input, syncStageContext);
-        await upsertPaymentOrderBySession(ctx.supabaseAdmin, session, isCanceledCheckoutState(input.checkoutState)
+        session = await upsertPaymentOrderBySession(ctx.supabaseAdmin, session, isCanceledCheckoutState(input.checkoutState)
           ? {
               orderStatus: 'canceled',
               eventType: 'checkout.return.canceled',
@@ -1767,10 +1405,13 @@ export const paymentsRouter = router({
         throw createPaymentOperationError('同步支付会话', error);
       }
 
+      const scope = await resolveStripeScope(stripe);
+      const reference = await findStripeReference(ctx.supabaseAdmin, 'checkout', session.id, scope);
+      if (!reference?.order_id) throw new Error('PAY_COMMON_MAPPING_READ_FAILED');
       const syncedOrderQuery = ctx.supabaseAdmin
         .from('payment_orders')
-        .select('status, payment_status, fulfilled_at, stripe_subscription_id, stripe_invoice_id')
-        .eq('stripe_checkout_session_id', session.id);
+        .select('*')
+        .eq('id', reference.order_id).eq('user_id', ctx.profileId);
       const orderedSyncedOrderQuery = typeof syncedOrderQuery.order === 'function'
         ? syncedOrderQuery.order('created_at', { ascending: true })
         : syncedOrderQuery;
@@ -1794,7 +1435,7 @@ export const paymentsRouter = router({
         : syncedOrderData
           ? [syncedOrderData]
           : [];
-      const syncedOrder = syncedOrders[0] ?? null;
+      const syncedOrder = syncedOrders[0] ? await resolveStripeOrderIds(ctx.supabaseAdmin, syncedOrders[0]) : null;
       if (syncedOrders.length > 1) {
         logger.warn('billing', 'payments_sync_checkout_duplicate_order_detected', {
           checkoutSessionId: maskIdentifier(session.id),
@@ -1813,7 +1454,7 @@ export const paymentsRouter = router({
       });
 
       return {
-        sessionId: session.id,
+        sessionId: session.id, paymentMethod: session.managed_payments?.enabled === true ? 'card' : null,
         mode: session.mode,
         checkoutStatus: session.status,
         paymentStatus: session.payment_status,
@@ -1825,22 +1466,24 @@ export const paymentsRouter = router({
     }),
   listBillingRecords: protectedProcedure
     .query(async ({ ctx }) => {
-      const { data: orders, error } = await ctx.supabase
+      assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
+      const { data: orders, error } = await ctx.supabaseAdmin
         .from('payment_orders')
         .select([
           'id',
           'item_id',
           'item_type',
           'billing_cycle',
-          'stripe_checkout_session_id',
-          'stripe_invoice_id',
+          'user_id', 'payment_channel', 'merchant_namespace', 'payment_mode', 'payment_amount_facts', 'refund_approval',
+          'price_ref_id', 'subscription_id', 'payment_method',
           'amount_total',
           'currency',
           'status',
           'payment_status',
           'fulfilled_at',
           'created_at',
-          'metadata',
+          'metadata', 'qualification_state', 'purchase_closed_at', 'method_review_reason', 'method_checkout_expires_at',
+          'source_order_id', 'method_transition', 'offer_kind', 'purchase_action',
         ].join(','))
         .eq('user_id', ctx.profileId)
         .order('created_at', { ascending: false });
@@ -1861,7 +1504,7 @@ export const paymentsRouter = router({
       } catch {
         stripe = null;
       }
-      const loadBillingDocument = createStripeBillingDocumentLoader(stripe);
+      const loadBillingDocument = createStripeBillingDocumentLoader(stripe, ctx.supabaseAdmin);
 
       let records;
       try {
@@ -1870,20 +1513,18 @@ export const paymentsRouter = router({
             const stripeDocuments = await loadBillingDocument(order);
             const itemType: BillingRecord['itemType'] =
               order.item_type === 'membership_plan' ? 'membership_plan' : 'credit_package';
-            const status: PaymentOrderStatus = normalizePaymentOrderStatus(order.status);
+            const status: PaymentOrderStatus = projectBillingStatus(order);
             const title: string = itemType === 'membership_plan'
               ? membershipPlanNames.get(order.item_id) ?? '会员订阅'
-              : creditPackageNames.get(order.item_id) ?? '积分加油包';
+              : creditPackageNames.get(order.item_id) ?? '积分包';
             const billingCycle: BillingRecord['billingCycle'] = order.billing_cycle ?? 'one_time';
 
             return {
+              ...projectOrderPayment(order, stripeDocuments),
               id: order.id,
               itemType,
               title,
-              description:
-                itemType === 'membership_plan'
-                  ? `订阅账单 · ${billingCycle === 'yearly' ? '年付' : '月付'}`
-                  : '一次性积分购买',
+              description: billingDescription(order, billingCycle),
               status,
               amountTotal: Number(order.amount_total ?? 0) / 100,
               currency: order.currency ?? 'usd',

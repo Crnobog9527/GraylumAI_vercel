@@ -1,5 +1,6 @@
-import { pgTable, text, uuid, integer, timestamp, jsonb, primaryKey, decimal, uniqueIndex, boolean } from 'drizzle-orm/pg-core';
-
+// 只作类型参考；数据库结构以 migrations/ 和 baseline/ 为准。
+import { sql } from 'drizzle-orm';
+import { pgTable, text, uuid, integer, timestamp, jsonb, primaryKey, decimal, uniqueIndex, boolean, customType, bigint } from 'drizzle-orm/pg-core';
 // --- 核心表 ---
 
 export const profiles = pgTable('profiles', {
@@ -10,7 +11,7 @@ export const profiles = pgTable('profiles', {
   role: text('role', { enum: ['user', 'admin'] }).default('user').notNull(), // User role for access control
   status: text('status', { enum: ['active', 'disabled', 'banned'] }).default('active').notNull(), // Account status
   membershipLevel: text('membership_level', { enum: ['free', 'pro', 'gold'] }).default('free').notNull(), // Membership level
-  credits: integer('credits').default(100).notNull(),
+  credits: integer('credits').default(0).notNull(),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   lastIp: text('last_ip'),
   isDeleted: text('is_deleted').default('false').notNull(), // Soft delete flag
@@ -23,6 +24,9 @@ export const conversations = pgTable('conversations', {
   userId: uuid('user_id').references(() => profiles.id, { onDelete: 'cascade' }).notNull(),
   title: text('title').notNull(),
   modelId: uuid('model_id').references(() => aiModels.id),
+  skillMode: boolean('skill_mode').default(false).notNull(),
+  agentSliceMode: boolean('agent_slice_mode').default(false).notNull(),
+  moduleId: uuid('module_id').references(() => modules.id),
   summary: text('summary'), // Conversation summary for context compression
   summaryTokens: integer('summary_tokens'), // Token count of summary
   summaryUpdatedAt: timestamp('summary_updated_at', { withTimezone: true }),
@@ -43,10 +47,11 @@ export const messages = pgTable('messages', {
 });
 
 export const creditTransactions = pgTable('credit_transactions', {
+  bill2RunId: uuid('bill2_run_id'),
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').references(() => profiles.id, { onDelete: 'set null' }),
   amount: integer('amount').notNull(),
-  type: text('type', { enum: ['deduction', 'addition', 'purchase', 'refund'] }).notNull(),
+  type: text('type', { enum: ['deduction', 'addition', 'purchase', 'refund', 'adjustment', 'consumption'] }).notNull(),
   ledgerType: text('ledger_type', { enum: ['grant', 'spend', 'refund_clawback', 'adjustment', 'expiration'] }),
   reasonCode: text('reason_code'),
   countsAsSpend: boolean('counts_as_spend').default(false).notNull(),
@@ -57,8 +62,8 @@ export const creditTransactions = pgTable('credit_transactions', {
   grantPeriodKey: text('grant_period_key'),
   description: text('description'),
   idempotencyKey: text('idempotency_key'),
-  balanceBefore: integer('balance_before'),
-  balanceAfter: integer('balance_after'),
+  balanceBefore: bigint('balance_before', { mode: 'number' }),
+  balanceAfter: bigint('balance_after', { mode: 'number' }),
   metadata: jsonb('metadata').default({}).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({
@@ -73,7 +78,6 @@ export const aiModels = pgTable('ai_models', {
   name: text('name').notNull(),
   modelId: text('model_id').notNull(),
   provider: text('provider', { enum: ['anthropic', 'openai', 'google', 'custom', 'builtin'] }).default('openai').notNull(),
-  apiKey: text('api_key'),
   apiEndpoint: text('api_endpoint'),
   description: text('description'),
   maxTokens: integer('max_tokens').default(4096).notNull(),
@@ -311,16 +315,19 @@ export const conversationContextSnapshots = pgTable('conversation_context_snapsh
  */
 export const tokenStats = pgTable('token_stats', {
   id: uuid('id').primaryKey().defaultRandom(),
-  conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }).notNull(),
+  conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+  // SQL enforces exactly one chat, workbench or BILL-2 run execution scope.
+  artifactGenerationId: uuid('artifact_generation_id'),
+  bill2RunId: uuid('bill2_run_id'),
   userId: uuid('user_id').references(() => profiles.id, { onDelete: 'cascade' }).notNull(),
   messageId: uuid('message_id').references(() => messages.id, { onDelete: 'set null' }),
   modelUsed: text('model_used').notNull(), // 实际使用的模型 ID (如 claude-sonnet-4-20250514)
-  inputTokens: integer('input_tokens').notNull(), // 输入 Token 数
-  outputTokens: integer('output_tokens').notNull(), // 输出 Token 数
-  cachedTokens: integer('cached_tokens').default(0).notNull(), // 缓存命中的 Token 数
-  cacheCreationTokens: integer('cache_creation_tokens').default(0).notNull(), // 缓存创建的 Token 数
-  webSearchCount: integer('web_search_count').default(0).notNull(), // Web 搜索次数
-  totalCostUsd: decimal('total_cost_usd', { precision: 12, scale: 6 }).notNull(), // 美元成本 (精确到微美元)
+  inputTokens: integer('input_tokens'), // NULL only for unknown BILL-2 usage; legacy SQL rows remain required.
+  outputTokens: integer('output_tokens'), // 输出 Token 数
+  cachedTokens: integer('cached_tokens').default(0), // 缓存命中的 Token 数
+  cacheCreationTokens: integer('cache_creation_tokens').default(0), // 缓存创建的 Token 数
+  webSearchCount: integer('web_search_count').default(0), // Web 搜索次数
+  totalCostUsd: decimal('total_cost_usd').notNull(), // Full provider decimal/FX precision; money stays a string.
   totalCredits: integer('total_credits').notNull(), // 消耗的积分
   metadata: jsonb('metadata').default({}).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -372,6 +379,11 @@ export const userSubscriptions = pgTable('user_subscriptions', {
   cancelAtPeriodEnd: text('cancel_at_period_end').default('false').notNull(),
   currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
   currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+  // REFUND-1B: credit-release termination (first successful refund event wins)
+  creditReleaseTerminatedAt: timestamp('credit_release_terminated_at', { withTimezone: true }),
+  creditReleaseTerminatedReason: text('credit_release_terminated_reason'),
+  creditReleaseTerminatedEventId: text('credit_release_terminated_event_id'),
+  creditReleaseTerminatedPeriodKey: text('credit_release_terminated_period_key'),
   metadata: jsonb('metadata').default({}).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -393,6 +405,13 @@ export const subscriptionCreditGrants = pgTable('subscription_credit_grants', {
   periodIndex: integer('period_index'),
   totalPeriods: integer('total_periods'),
   creditsGranted: integer('credits_granted').notNull(),
+  // REFUND-1B: per-period consumed quota, invariant 0 <= consumedAmount <= creditsGranted
+  consumedAmount: integer('consumed_amount').default(0).notNull(),
+  // REFUND-1B forward repair: legacy accounting is quarantined until exact ledger proof exists.
+  accountingState: text('accounting_state', {
+    enum: ['trusted', 'review_required'],
+  }).default('trusted').notNull(),
+  accountingReviewReason: text('accounting_review_reason'),
   status: text('status', { enum: ['granted', 'skipped', 'reversed', 'failed'] }).default('granted').notNull(),
   idempotencyKey: text('idempotency_key').notNull(),
   creditTransactionId: uuid('credit_transaction_id').references(() => creditTransactions.id, { onDelete: 'set null' }),
@@ -402,6 +421,8 @@ export const subscriptionCreditGrants = pgTable('subscription_credit_grants', {
 }, (table) => ({
   idempotencyKeyUnique: uniqueIndex('subscription_credit_grants_idempotency_key_key')
     .on(table.idempotencyKey),
+  subscriptionPeriodKeyUnique: uniqueIndex('subscription_credit_grants_subscription_period_key_key')
+    .on(table.stripeSubscriptionId, table.grantPeriodKey),
 }));
 
 /**
@@ -417,7 +438,12 @@ export const billingHistory = pgTable('billing_history', {
   reason: text('reason'), // 操作原因描述
   metadata: jsonb('metadata'), // 额外元数据 (如 usage 信息、preDeductId 等)
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  // REFUND-1B (R7): 每个预扣至多一条终态记录 (settle/refund/abort_settle) 的确定性屏障
+  terminalPreDeductUnique: uniqueIndex('billing_history_terminal_pre_deduct_unique')
+    .on(sql`(${table.metadata} ->> 'preDeductId')`)
+    .where(sql`${table.operationType} IN ('settle', 'refund', 'abort_settle') AND (${table.metadata} ->> 'preDeductId') IS NOT NULL`),
+}));
 
 /**
  * AI 使用日志表 - 详细记录每次 AI 调用
@@ -427,6 +453,8 @@ export const aiUsageLogs = pgTable('ai_usage_logs', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').references(() => profiles.id, { onDelete: 'set null' }),
   conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+  artifactGenerationId: uuid('artifact_generation_id'),
+  bill2RunId: uuid('bill2_run_id'),
   requestId: text('request_id'), // Claude API 返回的请求 ID
   modelId: text('model_id').notNull(), // 请求的模型 ID
   status: text('status', { enum: ['success', 'failed', 'timeout', 'rate_limited', 'moderation_blocked'] }).notNull(),
@@ -442,11 +470,55 @@ export const aiUsageLogs = pgTable('ai_usage_logs', {
 // --- 功能模块表 ---
 
 /**
+ * Skill CMS - draft and current published state.
+ * Published revisions are stored separately in skillRevisions.
+ */
+export const skills = pgTable('skills', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  skillKey: text('skill_key').notNull(),
+  contentKind: text('content_kind', { enum: ['text', 'directory'] }).default('text').notNull(),
+  draftContent: text('draft_content').default('').notNull(),
+  publishedContent: text('published_content'),
+  status: text('status', { enum: ['draft', 'published', 'archived'] }).default('draft').notNull(),
+  publishedVersion: integer('published_version').default(0).notNull(),
+  publishedContentHash: text('published_content_hash'),
+  createdBy: uuid('created_by').references(() => profiles.id),
+  updatedBy: uuid('updated_by').references(() => profiles.id),
+  publishedBy: uuid('published_by').references(() => profiles.id),
+  archivedBy: uuid('archived_by').references(() => profiles.id),
+  auditMetadata: jsonb('audit_metadata').default({}).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+}, (table) => ({
+  skillKeyUnique: uniqueIndex('skills_skill_key_key').on(table.skillKey),
+}));
+
+/**
+ * Immutable snapshots created only by the atomic publish RPC.
+ */
+export const skillRevisions = pgTable('skill_revisions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  skillId: uuid('skill_id').references(() => skills.id, { onDelete: 'restrict' }).notNull(),
+  version: integer('version').notNull(),
+  content: text('content').notNull(),
+  contentHash: text('content_hash').notNull(),
+  publishedBy: uuid('published_by').references(() => profiles.id).notNull(),
+  publishMetadata: jsonb('publish_metadata').default({}).notNull(),
+  publishedAt: timestamp('published_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  skillVersionUnique: uniqueIndex('skill_revisions_skill_id_version_key')
+    .on(table.skillId, table.version),
+}));
+
+/**
  * 功能模块表 - 在功能广场中展示的 AI 功能模块
  * 每个模块包含预设的提示词，用户选择后可直接使用
  */
 export const modules = pgTable('modules', {
   id: uuid('id').primaryKey().defaultRandom(),
+  skillId: uuid('skill_id').references(() => skills.id, { onDelete: 'set null' }),
   title: text('title').notNull(), // 模块标题
   description: text('description'), // 简短描述
   fullDescription: text('full_description'), // 详细介绍
@@ -472,7 +544,7 @@ export const modules = pgTable('modules', {
   creditsMultiplier: decimal('credits_multiplier', { precision: 4, scale: 2 }).default('1.00'), // 积分倍率
   sortOrder: integer('sort_order').default(0).notNull(), // 排序权重
   isFeatured: boolean('is_featured').default(false).notNull(), // 是否精选
-  active: boolean('active').default(true).notNull(), // 是否启用
+  active: boolean('active').default(false).notNull(), // 新模块默认停用，显式验收后再启用
 
   // 公开展示字段
   imageUrl: text('image_url'), // 精选模块展示图
@@ -486,4 +558,36 @@ export const modules = pgTable('modules', {
   createdBy: uuid('created_by').references(() => profiles.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// V3 private state. ACL, immutability and transitions are defined in 0064/0065.
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+export const skillPackages = pgTable('skill_packages', {
+  revisionId: uuid('revision_id').primaryKey().references(() => skillRevisions.id),
+  skillId: uuid('skill_id').notNull().references(() => skills.id),
+  requestId: uuid('request_id').notNull().unique(), manifest: jsonb('manifest').notNull(),
+  packageHash: text('package_hash').notNull(), entryHash: text('entry_hash').notNull(),
+  expectedVersion: integer('expected_version').notNull(), actorId: uuid('actor_id').notNull().references(() => profiles.id),
+});
+export const skillPackageFiles = pgTable('skill_package_files', {
+  revisionId: uuid('revision_id').notNull().references(() => skillPackages.revisionId),
+  path: text('path').notNull(), bytes: bytea('bytes').notNull(), byteLength: integer('byte_length').notNull(),
+  mediaType: text('media_type').notNull(), fileHash: text('file_hash').notNull(),
+}, t => [primaryKey({ columns: [t.revisionId, t.path] })]);
+export const skillRevisionRevocations = pgTable('skill_revision_revocations', {
+  revisionId: uuid('revision_id').primaryKey().references(() => skillRevisions.id),
+  revokedBy: uuid('revoked_by').notNull().references(() => profiles.id),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }).defaultNow().notNull(),
+});
+export const researchPlans = pgTable('research_plans', {
+  id: uuid('id').primaryKey(), actorId: uuid('actor_id').notNull().references(() => profiles.id),
+  budgetUnits: bigint('budget_units', { mode: 'number' }).notNull(), maxOperations: integer('max_operations').notNull(),
+  operations: jsonb('operations').notNull(), reservedUnits: bigint('reserved_units', { mode: 'number' }).default(0).notNull(),
+  cancelled: boolean('cancelled').default(false).notNull(), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+export const researchOperations = pgTable('research_operations', {
+  id: uuid('id').primaryKey(), planId: uuid('plan_id').notNull().references(() => researchPlans.id),
+  identityHash: text('identity_hash').notNull(), quoteUnits: bigint('quote_units', { mode: 'number' }).notNull(),
+  dispatchToken: uuid('dispatch_token').notNull(), state: text('state').notNull(), result: jsonb('result'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });

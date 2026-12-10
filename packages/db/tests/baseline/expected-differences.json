@@ -1,0 +1,30 @@
+{
+ "_about": "Differences between an empty database built from files and the staging fingerprint that are expected. Anything else fails the replay; an entry that no longer occurs fails too, so this list stays exact.",
+ "platformOnlyOnStaging": {
+  "_why": "Created by the Supabase platform in every project (event triggers, bundled extensions, supabase_admin defaults, the dashboard auto-RLS event trigger function); not repository objects.",
+  "keys": [
+   "defacl:supabase_admin.S",
+   "defacl:supabase_admin.f",
+   "defacl:supabase_admin.r",
+   "evt:ensure_rls",
+   "evt:issue_graphql_placeholder",
+   "evt:issue_pg_cron_access",
+   "evt:issue_pg_graphql_access",
+   "evt:issue_pg_net_access",
+   "evt:pgrst_ddl_watch",
+   "evt:pgrst_drop_watch",
+   "ext:pg_stat_statements",
+   "ext:supabase_vault",
+   "fn:rls_auto_enable()",
+   "fnacl:rls_auto_enable()"
+  ]
+ },
+ "stricterInFiles": {
+  "_why": "CHECK/UNIQUE constraints and indexes that repository migrations define but staging never received (its tables pre-dated those CREATE TABLE IF NOT EXISTS migrations). Kept: they only reject invalid rows or speed up reads.",
+  "keys": []
+ },
+ "pendingOnStaging": {
+  "_why": "Objects of migrations merged but not yet applied to staging (group or object keys). Empty whenever staging is up to date; list them only while comparing across such a gap. The 2026-10-10 (Asia/Shanghai) snapshot verifies staging through 0197 (ledger 20261009170545); no pending objects remain for that boundary.",
+  "keys": []
+ }
+}
