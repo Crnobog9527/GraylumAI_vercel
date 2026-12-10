@@ -1,59 +1,40 @@
 'use client';
 
-import { memo, useState } from 'react';
-import {
-  User, Crown, Wallet, History, Shield, Headphones, LogOut
-} from 'lucide-react';
-import { logClientDevError } from '@/lib/client-log';
-import { createClient } from '@/lib/supabase';
-import { buildAppHref } from '@/lib/site-config';
+import { memo } from 'react';
+import Link from 'next/link';
+import { LogOut, Shield } from 'lucide-react';
+import { FounderBadge } from '@/components/founder/FounderBadge';
+import type { ProfileTab } from '@/lib/profile-tabs';
+import { PROFILE_MENU_ITEMS as menuItems, useProfileLogout } from './profile-menu';
 
-export type ProfileTab = 'profile' | 'subscription' | 'credits' | 'history' | 'security' | 'tickets';
+export type { ProfileTab };
+
+const ADMIN_ENTRY_CLASS = 'w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors duration-200 '
+  + 'motion-reduce:transition-none hover:bg-[var(--gl-surface-warm,#faf9f5)] hover:text-[var(--text-primary)]';
 
 interface ProfileSidebarProps {
   activeTab: ProfileTab;
   onTabChange: (tab: ProfileTab) => void;
   mobile?: boolean;
+  /** An admin's way into the admin console (Owner 2026-11-13). Only the link: /admin still checks the role on the server. */
+  isAdmin?: boolean;
 }
-
-const menuItems: { id: ProfileTab; label: string; icon: typeof User }[] = [
-  { id: 'profile', label: '个人资料', icon: User },
-  { id: 'subscription', label: '订阅管理', icon: Crown },
-  { id: 'credits', label: '积分记录', icon: Wallet },
-  { id: 'history', label: '使用历史', icon: History },
-  { id: 'security', label: '账户安全', icon: Shield },
-  { id: 'tickets', label: '工单记录', icon: Headphones },
-];
 
 const ProfileSidebar = memo(function ProfileSidebar({
   activeTab,
   onTabChange,
   mobile = false,
+  isAdmin = false,
 }: ProfileSidebarProps) {
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-
-      // 根据环境跳转到不同的着陆页
-      window.location.href = buildAppHref('/landing');
-    } catch {
-      logClientDevError('Logout failed');
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
+  const { pending: isLoggingOut, run: handleLogout } = useProfileLogout();
 
   return (
     <div
-      className={mobile ? "w-full rounded-none p-4" : "w-56 shrink-0 hidden md:block rounded-2xl p-4 h-fit"}
-      style={{
-        background: 'var(--bg-secondary)',
+      className={mobile ? "w-full rounded-none p-4" : "w-56 shrink-0 hidden md:block p-4 h-fit"}
+      style={mobile ? undefined : {
+        background: 'var(--bg-primary)',
         border: '1px solid var(--border-primary)',
-        boxShadow: '0 4px 20px rgba(0,0,0,0.2)'
+        borderRadius: 12,
       }}
     >
       <div className="mb-6">
@@ -63,6 +44,7 @@ const ProfileSidebar = memo(function ProfileSidebar({
         >
           个人中心
         </h2>
+        <div className="mb-3 px-2 empty:hidden"><FounderBadge /></div>
         <nav className="space-y-1">
           {menuItems.map((item) => {
             const Icon = item.icon;
@@ -72,11 +54,11 @@ const ProfileSidebar = memo(function ProfileSidebar({
               <button
                 key={item.id}
                 onClick={() => onTabChange(item.id)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-[background-color,border-color,color] duration-200 motion-reduce:transition-none hover:bg-[rgba(255,215,0,0.05)] hover:text-[var(--text-primary)]"
+                className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-[background-color,border-color,color] duration-200 motion-reduce:transition-none hover:bg-[var(--gl-surface-warm,#faf9f5)] hover:text-[var(--text-primary)]"
                 style={{
-                  background: isActive ? 'rgba(255, 215, 0, 0.1)' : 'transparent',
-                  color: isActive ? 'var(--color-primary)' : 'var(--text-secondary)',
-                  border: isActive ? '1px solid rgba(255, 215, 0, 0.2)' : '1px solid transparent'
+                  background: isActive ? 'var(--gl-accent-selected, #faf4e5)' : 'transparent',
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  border: '1px solid transparent'
                 }}
               >
                 <Icon className="h-4 w-4" />
@@ -88,6 +70,18 @@ const ProfileSidebar = memo(function ProfileSidebar({
       </div>
 
       <div className="pt-4" style={{ borderTop: '1px solid var(--border-primary)' }}>
+        {isAdmin && (
+          <Link
+            prefetch={false}
+            href="/admin"
+            data-testid="profile-admin-entry"
+            className={ADMIN_ENTRY_CLASS}
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Shield className="h-4 w-4" />
+            管理后台
+          </Link>
+        )}
         <button
           onClick={handleLogout}
           disabled={isLoggingOut}

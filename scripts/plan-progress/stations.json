@@ -1,0 +1,679 @@
+{
+  "说明": "上线路线图的站点。每个站是用户能感受到的一项功能，按先后顺序排列；afterLaunch 为 true 的画在终点站后面。tasks 里的名字必须是 MASTER_PLAN 第 7.1 节的任务名，每个任务只能出现在一个站里。站的状态由任务自动推导；waitingForOwner 只在对应任务还没完成时显示。 doneNote 只在任务标注写成\"完成：不含…\"时显示，说明这一站还差什么。 note 是站点的固定说明，写了 note 的站不显示任务状态。 任务上的 note 是\"还没开始\"时显示在卡片下面的固定说明。",
+  "stations": [
+    {
+      "id": "foundation",
+      "name": "先把地基打牢",
+      "plain": "关掉会乱扣积分的旧接口，计费和限流的关键检查每次改代码都自动跑，不让漏洞带上线。",
+      "tasks": [
+        {
+          "name": "P0-1",
+          "plain": "导师不再一直“思考”半天不出字。",
+          "doneNote": "导师出字速度还没有从美国实际测过、确认达标。"
+        },
+        {
+          "name": "P0-2",
+          "plain": "关掉没人用却还能扣积分的旧接口，删掉会动积分的临时脚本。"
+        },
+        {
+          "name": "P0-3",
+          "plain": "把整体规划整理成一份总计划。"
+        },
+        {
+          "name": "P0-4",
+          "plain": "修好一个已经过时的自动测试。"
+        },
+        {
+          "name": "CI-TRUST-1",
+          "plain": "计费和恢复的关键测试，每次改代码都自动跑。"
+        },
+        {
+          "name": "CI-TRUST",
+          "plain": "代码检查覆盖到全部前后端代码。"
+        },
+        {
+          "name": "DEBT-QUICK",
+          "plain": "清理没人用的旧代码。"
+        },
+        {
+          "name": "SEC-RATELIMIT",
+          "plain": "限流服务出故障时宁可拒绝，也不放行。"
+        },
+        {
+          "name": "PII-REGEX",
+          "plain": "隐私信息过滤更快，不会被特殊输入拖慢。"
+        },
+        {
+          "name": "COST-REPORT",
+          "plain": "后台成本报表的金额算对。"
+        },
+        {
+          "name": "RATE-LIMIT",
+          "plain": "防止有人刷接口，出问题时能一键停掉新的 AI 调用。",
+          "doneNote": "正式网站的限流服务还没配置，上线前做。"
+        },
+        {
+          "name": "INVITE-ABUSE",
+          "plain": "下线已取消的邀请码送积分（联盟营销上线后再做）。"
+        },
+        {
+          "name": "DEP-BATCH-A",
+          "plain": "在 staging 上批量做一次低风险依赖升级，大版本升级等上线后再做。"
+        }
+      ]
+    },
+    {
+      "id": "mentor",
+      "name": "导师像真人一样聊",
+      "plain": "定位导师用聊天的方式提问，给出可点选的选项卡，后台随时能换模型。",
+      "tasks": [
+        {
+          "name": "AGENT-CORE",
+          "plain": "定位流程从“逐题填表”改成和导师对话。"
+        },
+        {
+          "name": "AGENT-CORE-UI",
+          "plain": "选项卡片、回复排版和对话提示的显示。"
+        },
+        {
+          "name": "MENTOR-PROMPT-V2",
+          "plain": "整理信息时不再照抄用户原话、不再写错地方。"
+        },
+        {
+          "name": "MENTOR-BUDGET",
+          "plain": "导师每次能说多长、等多久，在后台设置。"
+        },
+        {
+          "name": "MODEL-REASONING",
+          "plain": "每个模型的思考强度在后台选，不写死在代码里。"
+        },
+        {
+          "name": "STG-MENTOR-MODEL",
+          "plain": "导师模型对比测试（已定用 Claude Sonnet，不再做）。"
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "name": "积分扣得准、更省钱",
+      "plain": "按模型的真实价格扣积分，重复的内容走缓存更便宜，长对话也不变慢。",
+      "tasks": [
+        {
+          "name": "BILL-UNIT",
+          "plain": "所有成本统一换成美元再换算积分，每个模型可以单独设倍数。"
+        },
+        {
+          "name": "MODEL-PRICING-SYNC",
+          "plain": "模型价格自动从 OpenRouter 读取。"
+        },
+        {
+          "name": "PROMPT-CACHE",
+          "plain": "固定的说明文字走缓存，八轮对话实测省了约三成费用。"
+        },
+        {
+          "name": "PROMPT-CACHE-HISTORY",
+          "plain": "聊天记录也走缓存，进一步省钱。"
+        },
+        {
+          "name": "RUNTIME-VIEW-PERF",
+          "plain": "长对话打开不再变慢。"
+        },
+        {
+          "name": "BILL-BYOK",
+          "plain": "Claude、Gemini 走两家官方额度，平台成本更低，用户扣费不变。"
+        }
+      ]
+    },
+    {
+      "id": "payg",
+      "name": "余额不够能暂停，充值后继续",
+      "plain": "积分快用完时停在两步之间，充值后接着做，不会扣成负数，也不会重复扣。",
+      "tasks": [
+        {
+          "name": "BILL-PAYG",
+          "plain": "每次调用 AI 前只冻结这一次的费用，用多少扣多少。",
+          "doneNote": "约 100 条历史的长对话没有专门测，上线后用真实数据跟踪。"
+        },
+        {
+          "name": "RUNTIME-FAILURE-RECONCILE",
+          "plain": "系统意外出错、付了积分却没拿到回答的回合，靠每日对账和恢复任务退回积分。"
+        }
+      ]
+    },
+    {
+      "id": "streaming",
+      "name": "回复边写边显示",
+      "plain": "用户不用干等，导师说一句就能看到一句。",
+      "tasks": [
+        {
+          "name": "CHAT-NATIVE-OUTPUT",
+          "plain": "全站对话统一边写边显示，统一回复长度上限。"
+        }
+      ]
+    },
+    {
+      "id": "conversation",
+      "name": "边聊边整理，选题写作也靠聊",
+      "plain": "聊到哪，右边的定位信息就记到哪；定位之后，选题和写内容也像聊天一样推进。",
+      "tasks": [
+        {
+          "name": "CONVERSATION-DRIVEN-CAPTURE",
+          "plain": "右侧信息跟着对话自动填，不用按固定顺序一题一题答。"
+        },
+        {
+          "name": "CONTENT-CONVERSATION-DRIVEN",
+          "plain": "选题和写作改成自由对话，需要时自动用上对应平台的写作技巧。"
+        },
+        {
+          "name": "LOAD-SKILL",
+          "plain": "自由对话里，AI 自己判断要不要用上某个写作技能，不再另外花钱匹配。"
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "name": "一键生成完整报告",
+      "plain": "所有步骤确认后，导师根据全部信息写一份完整的运营策略报告。",
+      "tasks": [
+        {
+          "name": "REPORT-GEN",
+          "plain": "由 AI 按模板写完整报告，和普通对话一样按实际用量扣积分。"
+        },
+        {
+          "name": "REPORT-MODEL",
+          "plain": "后台可单独指定写最终报告的模型，未设置时沿用对话模型。"
+        },
+        {
+          "name": "REPORT-VISUAL",
+          "plain": "报告分两份：给 AI 教练读的结构化要点，和给用户看的目录、图表、精简正文。"
+        }
+      ]
+    },
+    {
+      "id": "account",
+      "name": "账号安全、能注销能删数据",
+      "plain": "忘了密码能用邮件找回；用户能自己注销账号，个人数据会被删除。",
+      "tasks": [
+        {
+          "name": "FORGOT-PASSWORD",
+          "plain": "忘记密码时用邮件链接重设。"
+        },
+        {
+          "name": "DATA-ERASURE",
+          "plain": "注销账号、删除对话和成果，正在进行的扣费也能正确收尾。"
+        },
+        {
+          "name": "PHONE-OTP",
+          "plain": "中国大陆手机号用验证码登录和注册，发码按 IP 限次数防刷。"
+        },
+        {
+          "name": "BOT-GUARD",
+          "plain": "取消人机验证，登录注册不再点图片；改为限制新用户赠送和只认网站上的注册来防刷号。"
+        },
+        {
+          "name": "PROFILE-AVATAR",
+          "plain": "用户可以上传自己的头像，换头像删旧图，注销时一起删。"
+        }
+      ]
+    },
+    {
+      "id": "realdata",
+      "name": "正式站能用 AI、查真实数据",
+      "plain": "正式网站能真实调用 AI，并能查到各社媒平台的真实数据做对标。",
+      "tasks": [
+        {
+          "name": "RUNTIME-PROD",
+          "plain": "正式环境开放真实 AI 调用，带每日花费上限和告警。"
+        },
+        {
+          "name": "RESEARCH-0",
+          "plain": "实测各家搜索服务，选定数据供应商。"
+        },
+        {
+          "name": "RESEARCH-TOOLS",
+          "plain": "接入搜索和对标研究，取不到数据时如实告诉用户。"
+        },
+        {
+          "name": "BENCHMARK-COVERAGE",
+          "plain": "对标搜索做深：多关键词、翻页、直接搜账号、网页线索，扫够了才说找不到。"
+        },
+        {
+          "name": "ADMIN-SECRETS",
+          "plain": "模型、搜索、发布这几家服务的密钥改在后台填写，加密保存，填了就看不到原文。"
+        }
+      ]
+    },
+    {
+      "id": "library",
+      "name": "资料库、我的文风、更好用的输入框",
+      "plain": "用户上传自己的文档，AI 学会用户的文风；输入框能引用资料、加附件。",
+      "tasks": [
+        {
+          "name": "LIB-DOCS",
+          "plain": "上传和管理自己的文档。"
+        },
+        {
+          "name": "CHAT-AUTO-CONTEXT",
+          "plain": "自由对话里 AI 教练自己查资料库、读作品数据和对标，对话里显示正在做什么。"
+        },
+        {
+          "name": "VOICE",
+          "plain": "根据用户的文章总结文风，写作时照着写。"
+        },
+        {
+          "name": "UI-A",
+          "plain": "输入框换成更好用的编辑器。"
+        },
+        {
+          "name": "UI-MODEL",
+          "plain": "输入框里显示当前模型（先固定为自动）。"
+        },
+        {
+          "name": "UI-B",
+          "plain": "在输入框里 @ 引用资料库的内容。"
+        },
+        {
+          "name": "UI-C",
+          "plain": "在输入框里加附件。"
+        },
+        {
+          "name": "UI-FINISH",
+          "plain": "导航、手机适配和整体界面验收。"
+        }
+      ]
+    },
+    {
+      "id": "fusion",
+      "name": "多模型专家评审团",
+      "plain": "几个 AI 一起评审报告、一起回答问题，用户能对比着看（Gold 会员专属）。",
+      "tasks": [
+        {
+          "name": "FUSION-REVIEW",
+          "plain": "多个模型一起评审定稿报告。"
+        },
+        {
+          "name": "FUSION-COMPARE",
+          "plain": "同一个问题让几个模型分别回答，放在一起对比。"
+        }
+      ]
+    },
+    {
+      "id": "paywall",
+      "name": "付费墙和会员",
+      "plain": "银行卡订阅用 Stripe（MP 覆盖的国家由 Stripe 代收代缴税，未覆盖的国家照常卖并开税务门槛监控），中国大陆用户可选微信、支付宝单笔或大陆银行卡订阅；生成报告需要会员。",
+      "tasks": [
+        {
+          "name": "ENTITLEMENTS",
+          "plain": "后台设置每种会员能用哪些功能。"
+        },
+        {
+          "name": "PAY-COMMON",
+          "plain": "订单、付款和发放权益的公共部分。"
+        },
+        {
+          "name": "PAY-WAFFO",
+          "plain": "原 Waffo 收款，2026-10-12 起冻结：停用新购、代码保留，改用 Stripe。"
+        },
+        {
+          "name": "PAY-STRIPE-MP",
+          "plain": "银行卡订阅改用 Stripe（MP 覆盖的国家代收代缴税，未覆盖的照常卖并监控纳税门槛）；中国大陆用户可选微信、支付宝或大陆银行卡。正式开通、税务编码、正式密钥和回调到上线前再逐项请你批准。"
+        },
+        {
+          "name": "PAY-FAILOVER",
+          "plain": "Stripe 出问题时把新购买马上切到 Waffo，上线前实测切换和切回。"
+        },
+        {
+          "name": "PAY-FOUNDER",
+          "plain": "创始社群、展示墙和徽章，独立交付。"
+        },
+        {
+          "name": "PAY-NOTIFY",
+          "plain": "续费与到期事务提醒，独立交付。"
+        },
+        {
+          "name": "PAY-EVIDENCE",
+          "plain": "付款 IP 和设备证据及到期清理，独立交付。"
+        },
+        {
+          "name": "PAY-DISPUTE-GUARD",
+          "plain": "上线前接收 Stripe 拒付通知、可撤回冻结和停续费，独立交付。"
+        },
+        {
+          "name": "PAYWALL",
+          "plain": "价格页、付费弹窗和会员检查。"
+        },
+        {
+          "name": "PAY-STALE-SUB",
+          "plain": "订阅结束通知丢了也能按 Stripe 实际情况收口，不再挡住重新购买。"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "name": "一键发布、看作品数据",
+      "plain": "用户把内容一键发到海外社媒平台，看到自己作品的数据（Pro 近 30 天）；Gold 会员另有 AI 每周自动复盘、给出调整建议。",
+      "tasks": [
+        {
+          "name": "PUBLISH-MONITOR",
+          "plain": "接入 Post for Me 做多平台发布和数据监控，小红书、抖音读公开数据，支持手动导入；每周自动复盘仅限 Gold。"
+        },
+        {
+          "name": "PUBLISH-SCHEDULE",
+          "plain": "发布排期：选好时间到点自动发，日历里能看、能改期、能取消；上线前必须做完整。"
+        },
+        {
+          "name": "UI-UNIFY",
+          "plain": "数据复盘、一键发布、个人中心等登录后页面统一成同一套样式。"
+        }
+      ],
+      "waitingForOwner": [
+        {
+          "task": "PUBLISH-MONITOR",
+          "text": "等你：Post for Me 实测和条款核对通过之前，这项功能不上线。"
+        }
+      ]
+    },
+    {
+      "id": "brand",
+      "name": "官网统一、品牌一致",
+      "plain": "官网合并到 www.graylum.com、中文优先、公开页面换成新风格；用户在对话里看不到真实模型品牌；没做定位的用户聊社媒运营时先引导做定位。",
+      "tasks": [
+        {
+          "name": "PUBLIC-SITE",
+          "plain": "域名合并、SEO/GEO 基础设置、公开页面重做和新落地页。域名合并的正式环境设置、创始人背景措辞到对应那一步再请你批准。"
+        },
+        {
+          "name": "ANALYTICS",
+          "plain": "知道访客从哪来（含 AI 推荐）、多少人注册和付费；Cookie 弹窗用 Termly。开账号、给编号和后台设置需要你来做。"
+        },
+        {
+          "name": "SKILL-I18N-HOOK",
+          "plain": "为英文用户准备：Skill 界面文字可配英文，AI 按用户语言回答。"
+        },
+        {
+          "name": "CHAT-LANGUAGE",
+          "plain": "个人中心选简体、繁體或英文，AI 就用这个语言回复。"
+        },
+        {
+          "name": "MODEL-IDENTITY-GUARD",
+          "plain": "用户看不到真实模型品牌和型号，问到或越狱时统一回复品牌话术。"
+        },
+        {
+          "name": "POSITIONING-GATE",
+          "plain": "没做定位的用户聊社媒运营时，先引导他做定位或导入已有定位。"
+        },
+        {
+          "name": "ANALYTICS-CONSENT",
+          "plain": "统计同意按地区处理，用自己的同意条代替 Termly 弹窗。"
+        },
+        {
+          "name": "LANDING-ART",
+          "plain": "首页换成 D「晨光」风格，首屏放产品对话窗口，便签墙改成对话式；分两步做。"
+        },
+        {
+          "name": "UX-FIX",
+          "plain": "新用户走查发现的引导和文案问题：空页面、英文内部字样、退款说明、价格表等。"
+        }
+      ]
+    },
+    {
+      "id": "launch",
+      "name": "正式上线",
+      "plain": "清掉旧版对话、搭好正式数据库、做完整验收，然后对外开放售卖。",
+      "terminal": true,
+      "tasks": [
+        {
+          "name": "DB-BASELINE",
+          "plain": "正式数据库能从仓库里的文件一步建出来。"
+        },
+        {
+          "name": "DB-PERF",
+          "plain": "数据库读写优化：最小档数据库也能扛住 50 人同时高频对话。"
+        },
+        {
+          "name": "CORE-PATH-V2",
+          "plain": "每轮对话的主路径重做：100 人同时对话也不卡，删掉旧的对话和计费路径，上线前要通过 100 人复测。"
+        },
+        {
+          "name": "ARCH-FIX",
+          "plain": "架构审计修复：防一个账号拖垮全站、卡住的回复自动收尾、计费规则和对账补齐。"
+        },
+        {
+          "name": "STAGING-HOST-CLEANUP",
+          "plain": "清理测试站旧网址的残留。"
+        },
+        {
+          "name": "MODERATION",
+          "plain": "内容审核（目前暂缓，只留了接口）。"
+        },
+        {
+          "name": "LEGACY-CLOSE",
+          "plain": "删掉旧版聊天的代码。"
+        },
+        {
+          "name": "V3-M3",
+          "plain": "上线前的完整验收。",
+          "note": "前面所有站都做完之后才开始。"
+        },
+        {
+          "name": "REL-1",
+          "plain": "发布到正式环境。"
+        },
+        {
+          "name": "ALERT-FEISHU",
+          "plain": "给你的中文业务告警发到 Graylum 飞书群（只配正式环境）。"
+        },
+        {
+          "name": "CODE-HEALTH",
+          "plain": "登录后功能的代码体检：超长文件拆小、旧数据改读新数据、去掉重复读取。"
+        },
+        {
+          "name": "SITE-SPEED",
+          "plain": "全站加载提速，首页滚动不再跳动。"
+        },
+        {
+          "name": "SIM-FLAKE",
+          "plain": "修好一条因测试服务器卡顿而偶尔失败的自动测试。"
+        },
+        {
+          "name": "ADMIN-OVERHAUL",
+          "plain": "管理后台按常办的事重新分组，危险操作加确认，用户详情合成一页，失效的旧页面下线。"
+        },
+        {
+          "name": "BILL-ACTUAL",
+          "plain": "按实际用量边用边扣：余额只够一半就写一半，充值后接着写；新模型启用后就能用。"
+        },
+        {
+          "name": "UI-POLISH",
+          "plain": "用户看得到的页面打磨：出错提示说人话、删除前确认、按钮样式统一。"
+        },
+        {
+          "name": "POSITIONING-LAYOUT",
+          "plain": "定位对话页改布局：提问卡放进对话里，回答后留下问题和选的答案；三个步骤挪进右侧清单，中间整块给对话。"
+        }
+      ],
+      "waitingForOwner": [
+        {
+          "task": "MODERATION",
+          "text": "等你：公开上线前决定内容审核什么时候做。"
+        },
+        {
+          "task": "REL-1",
+          "text": "等你：上线前升级 Vercel Pro、准备客服邮箱、生成隐私条款和服务条款，在 OpenRouter 账号和各 workspace 关闭“允许用于训练”，批准开启 Stripe Tax 门槛监控，在正式环境后台填好 6 把业务密钥，过渡期结束后在 Vercel 删掉对应的 6 个环境变量，最后批准上线。"
+        }
+      ]
+    },
+    {
+      "id": "shotviva",
+      "name": "连上 Shotviva 出图",
+      "plain": "在 Graylum 里连上自家的 Shotviva 直接出图，\"功能\"里能看到自家产品的集成介绍。",
+      "afterLaunch": false,
+      "tasks": [
+        {
+          "name": "INTEGRATION-SHOTVIVA",
+          "plain": "连接和断开 Shotviva 账号、对话里出图、集成展示页，跳转带追踪。"
+        }
+      ]
+    },
+    {
+      "id": "mobile",
+      "name": "手机端原生体验",
+      "plain": "用手机打开应用时，像原生 App 一样操作，而不是把电脑页面挤小。",
+      "afterLaunch": false,
+      "tasks": [
+        {
+          "name": "MOBILE-UX",
+          "plain": "底部导航、全屏页面切换、底部弹层和大点击区，先出方案再做。"
+        }
+      ]
+    },
+    {
+      "id": "voice2",
+      "name": "文风 2.0",
+      "plain": "写稿更像你：参考你同类型的旧稿，写完自动查雷同并只改雷同的句子。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "VOICE-2",
+          "plain": "旧稿范例、导入历史帖子、代码统计写法特征、查雷同、学习你的修改，先出方案再做。"
+        }
+      ]
+    },
+    {
+      "id": "content2",
+      "name": "选题和创作对话 2.0",
+      "plain": "选题和创作对话的后续改进：一窗口一选题提醒、整理纪要等。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "CONTENT-CONVERSATION-2",
+          "plain": "内容对话剩余 7 个 PR 和一窗口一选题提醒，上线后做。"
+        }
+      ]
+    },
+    {
+      "id": "continuation",
+      "name": "长回复自动接着写",
+      "plain": "回复写到长度上限时自动接着写完，用户不用点“继续”。",
+      "afterLaunch": true,
+      "tasks": [],
+      "note": "第二版功能，方案已写好，上线后再做。"
+    },
+    {
+      "id": "attribution",
+      "name": "看清用户从哪来、卡在哪",
+      "plain": "上线前接入 pvuv（和 Shotviva 一样），看访客从哪来（含 AI 推荐和 AI 爬虫）、注册和付款多少；PostHog 和 GA4 不接。",
+      "tasks": [
+        {
+          "name": "ANALYTICS-PVUV",
+          "plain": "接入 pvuv.ai：公开页浏览、注册和付款事件、AI 爬虫访问，跟随 Cookie 同意。"
+        },
+        {
+          "name": "ANALYTICS-POSTHOG",
+          "plain": "接入 PostHog（美国区），跟随 Cookie 同意弹窗；开工前先出方案。",
+          "note": "上线后第一周开工，冻结前不做。"
+        },
+        {
+          "name": "ANALYTICS-GA4",
+          "plain": "GA4 不接（Owner 2026-11-22）。"
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "name": "图片生成",
+      "plain": "在对话里生图、封面生成、图片创作模板和一键做同款；上线后第一个大版本，目标 11-25 左右。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "IMAGE-GEN",
+          "plain": "图片生成：交给 Shotviva，作为连接器接入，不在 Graylum 内结算；上线后开发，方案先给你定。"
+        }
+      ]
+    },
+    {
+      "id": "chargeback",
+      "name": "拒付处理",
+      "plain": "用户找银行拒付时，系统帮你整理申诉材料，判输后扣回对应的积分。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "CHARGEBACK",
+          "plain": "拒付结果出来后的处理和申诉材料导出。"
+        }
+      ]
+    },
+    {
+      "id": "expert",
+      "name": "预约真人专家咨询",
+      "plain": "报告末尾、价格页加预约真人专家诊断的入口（2026-11-04 Owner 定上线后再做；上线初期咨询先在价格页“联系我们”处理）。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "EXPERT-CONSULT",
+          "plain": "报告末尾加“预约真人专家咨询”的入口。"
+        }
+      ]
+    },
+    {
+      "id": "integrations",
+      "name": "连接飞书",
+      "plain": "连上飞书等外部服务（社媒数据同步已并入上线前的\"一键发布、看作品数据\"）。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "INTEGRATION-BASE",
+          "plain": "连接外部服务的公共部分。"
+        },
+        {
+          "name": "V3-FEISHU",
+          "plain": "连接飞书。"
+        },
+        {
+          "name": "SOCIAL-SYNC",
+          "plain": "原「自动同步社媒数据」任务，2026-10-13 并入上线前的「一键发布、看作品数据」。"
+        }
+      ]
+    },
+    {
+      "id": "learning",
+      "name": "越用越懂用户",
+      "plain": "在用户同意的前提下，用真实使用情况改进导师。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "LEARN-1",
+          "plain": "整理用户同意分享的使用记录。"
+        },
+        {
+          "name": "LEARN-2",
+          "plain": "用这些记录改进导师。"
+        }
+      ]
+    },
+    {
+      "id": "library-more",
+      "name": "资料库支持更多格式",
+      "plain": "能上传 PDF、图片和音频，也能从 Google Drive、Notion 导入。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "LIB-EXT",
+          "plain": "更多文件格式、全文搜索和外部导入。"
+        }
+      ]
+    },
+    {
+      "id": "english",
+      "name": "产品英文版",
+      "plain": "英文用户能看到英文界面、英文 Skill 文字和英文网站页面。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "I18N-EN",
+          "plain": "界面英文化、语言提示条、英文 Skill 文字和英文页面。"
+        }
+      ]
+    }
+  ]
+}

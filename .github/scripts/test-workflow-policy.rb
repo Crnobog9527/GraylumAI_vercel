@@ -239,6 +239,32 @@ add_case.call(
   'ci.yml: required pull_request trigger must not use types'
 )
 add_case.call(
+  'required-pr-types-default-plus-ready-for-review',
+  required_files.call(
+    'ci.yml',
+    workflow_yaml(safe_sha, events: { 'pull_request' => { 'branches' => %w[main staging], 'types' => %w[opened synchronize reopened ready_for_review] }, 'push' => nil })
+  ),
+  true
+)
+add_case.call(
+  'required-pr-types-without-synchronize',
+  required_files.call(
+    'ci.yml',
+    workflow_yaml(safe_sha, events: { 'pull_request' => { 'branches' => %w[main staging], 'types' => %w[opened reopened ready_for_review] }, 'push' => nil })
+  ),
+  false,
+  'ci.yml: required pull_request trigger must not use types'
+)
+add_case.call(
+  'required-pr-types-with-extra-type',
+  required_files.call(
+    'ci.yml',
+    workflow_yaml(safe_sha, events: { 'pull_request' => { 'branches' => %w[main staging], 'types' => %w[opened synchronize reopened ready_for_review closed] }, 'push' => nil })
+  ),
+  false,
+  'ci.yml: required pull_request trigger must not use types'
+)
+add_case.call(
   'required-push-tags-only',
   required_files.call(
     'ci.yml',
@@ -885,6 +911,17 @@ add_case.call('pull-request-target', workflow_yaml(safe_sha, events: ['pull_requ
 
 current_category = :action_pinning_cases
 add_case.call(
+  'pinned-official-build-cache',
+  workflow_yaml(safe_sha, jobs: { 'cache' => standard_job(safe_sha, 'steps' => [{ 'uses' => 'actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809', 'with' => { 'path' => 'apps/web/.next/cache', 'key' => 'secretless-next-test' } }]) }),
+  true
+)
+add_case.call(
+  'floating-official-build-cache',
+  workflow_yaml(safe_sha, jobs: { 'cache' => standard_job(safe_sha, 'steps' => [{ 'uses' => 'actions/cache@v4' }]) }),
+  false,
+  'action is not pinned'
+)
+add_case.call(
   'floating-step-action',
   workflow_yaml(safe_sha, jobs: { 'unsafe' => standard_job(safe_sha, 'steps' => [{ 'uses' => 'actions/checkout@v5' }]) }),
   false,
@@ -1450,6 +1487,35 @@ add_case.call(
   'safe-github-sha',
   workflow_yaml(safe_sha, jobs: { 'safe' => standard_job(safe_sha, 'steps' => [{ 'run' => 'echo "${{ github.sha }}"' }]) }),
   true
+)
+add_case.call(
+  'safe-pr-number-in-concurrency-group',
+  amend_workflow(workflow_yaml(safe_sha)) { |workflow| workflow['concurrency'] = { 'group' => "ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}", 'cancel-in-progress' => "${{ github.event_name == 'pull_request' }}" } },
+  true
+)
+add_case.call(
+  'pr-number-in-concurrency-cancel-flag',
+  amend_workflow(workflow_yaml(safe_sha)) { |workflow| workflow['concurrency'] = { 'group' => 'ci', 'cancel-in-progress' => '${{ github.event.pull_request.number > 0 }}' } },
+  false,
+  'direct github context interpolation is forbidden except github.sha and github.event_name'
+)
+add_case.call(
+  'pr-number-in-job-concurrency-group',
+  amend_workflow(workflow_yaml(safe_sha)) { |workflow| workflow['jobs']['test']['concurrency'] = { 'group' => '${{ github.event.pull_request.number }}' } },
+  false,
+  'direct github context interpolation is forbidden except github.sha and github.event_name'
+)
+add_case.call(
+  'secret-in-concurrency-group',
+  amend_workflow(workflow_yaml(safe_sha)) { |workflow| workflow['concurrency'] = { 'group' => 'ci-${{ secrets.DEPLOY_KEY }}' } },
+  false,
+  'trusted_policy_material_v1 workflows must not reference secrets'
+)
+add_case.call(
+  'pr-head-ref-in-concurrency-group',
+  amend_workflow(workflow_yaml(safe_sha)) { |workflow| workflow['concurrency'] = { 'group' => '${{ github.event.pull_request.head.ref }}' } },
+  false,
+  'direct github context interpolation is forbidden except github.sha and github.event_name (concurrency.group may also use github.event.pull_request.number)'
 )
 add_case.call(
   'trusted-event-name-in-run',

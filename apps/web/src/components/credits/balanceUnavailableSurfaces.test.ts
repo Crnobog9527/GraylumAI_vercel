@@ -7,7 +7,7 @@ function readSource(relativePath: string): string {
 
 describe('unavailable balance surface wiring', () => {
   it('uses credits.getBalance state as Profile canonical balance without profile fallback', () => {
-    const source = readSource('../../app/profile/page.tsx');
+    const source = readSource('../../app/(zh-hans)/app/profile/page.tsx');
 
     expect(source).toContain('useCreditsBalance()');
     expect(source).toContain("creditsStatus === 'ready' && credits !== null ? credits : undefined");
@@ -22,7 +22,7 @@ describe('unavailable balance surface wiring', () => {
     const subscriptionSource = readSource('../profile/SubscriptionCard.tsx');
 
     expect(overviewSource).toContain('hasVerifiedBalance &&');
-    expect(overviewSource).toContain('购买加油包');
+    expect(overviewSource).toContain('购买积分包');
     expect(subscriptionSource).toContain('hasVerifiedBalance &&');
     expect(subscriptionSource).toContain('<CreditPackagesSection');
   });
