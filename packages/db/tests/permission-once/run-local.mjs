@@ -145,10 +145,15 @@ try {
     assert.equal(conversations.length, scale);
     await query('BEGIN');
     try {
+      const calls = async name => Number(await value(
+        'SELECT coalesce((SELECT calls FROM pg_stat_xact_user_functions WHERE funcid=$1::regprocedure),0)', [name]));
+      const contentCheck = 'opc_content_allowed(uuid,uuid)';
+      const sourceCheck = 'opc_source_allowed_before_memo(uuid,uuid)';
+      const priorContent = await calls(contentCheck);
+      const priorSource = await calls(sourceCheck);
       await library(perfActor);
-      const calls = name => value('SELECT calls::int FROM pg_stat_xact_user_functions WHERE funcid=$1::regprocedure', [name]);
-      assert.equal(await calls('opc_content_allowed(uuid,uuid)'), scale);
-      assert.equal(await calls('opc_source_allowed_before_memo(uuid,uuid)'), 1);
+      assert.equal(await calls(contentCheck) - priorContent, scale);
+      assert.equal(await calls(sourceCheck) - priorSource, 1);
       assert.equal(await value("SELECT coalesce(current_setting('graylum.check_call',true),'')"), '');
     } finally { await query('ROLLBACK'); }
     previous = scale;
