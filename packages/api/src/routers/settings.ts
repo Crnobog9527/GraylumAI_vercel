@@ -1,29 +1,45 @@
+import { setPaymentFailover, assertNoFailoverChange } from './paymentFailover';
+import { PAYMENT_METHOD_ROUTES_KEY, paymentMethodRoutesSchema, readPaymentMethodRoutes, newPurchaseChannel } from '../services/payments/methodRouting';
+import { FUSION_SETTINGS_KEY, readFusionSwitches } from '../services/fusion/settings';
+import { validateCompareLimit } from '../services/fusion/compareLimit';
+import { PAYMENT_CHANNEL_KEY, paymentChannelSettingSchema, readPaymentChannel } from '../services/payments/channelSettings';
+import { OVERDRAFT_KEY } from '../services/turn/settings/overdraftSetting';
+import { validatePaygAdminSetting } from '../services/adminSettings'; import { validateSettingRules } from '../services/settingRules';
+import {
+  entitlementRowShape, FUSION_COMPARE_SETTING, fusionCompareLimitSchema,
+} from '../services/membershipEntitlementConfig';
+import { RUNTIME_RATE_LIMIT_KEY } from '../services/turn/settings/rateLimitSettings';
+import { parseSearchSurcharge } from '../services/searchPricing';
+import { BILLING_UNIT_SETTING_KEYS, parseCreditsPerUsd, parseMultiplier } from '../services/billingUnit';
+import { PROVIDER_PRICES_KEY } from '../services/billingProviderPrices';
+import { RUNTIME_MODEL_COLUMNS, runtimeModelOption } from "../services/models/runtimeEligibility";
+import { openRouterKeyConfigured } from "../services/models/openRouterKey";
 import { router, publicProcedure, adminProcedure } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
+import { validateReportPrice } from '../services/report/fees';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isStripeCheckoutConfigured } from '../services/stripe';
+import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPackReadiness, legacyStripeCatalogReady, loadWaffoMembershipReadiness }
+  from '../services/payments/stripeCatalog';
+import {
+  LAUNCH_BASELINE_SETTING_KEY,
+  parseLaunchBaselineAt,
+} from '../services/billingReconciliation';
 import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
 import { logger } from '../lib/logger';
+import { MODEL_IDENTITY_GUARD_KEY } from '../services/modelIdentity/guardSetting';
+import { getPublicOffers } from './publicOffers';
+import { swallow } from '../lib/swallow';
 
 const USER_FACING_SYSTEM_SETTING_KEYS = [
+  FUSION_COMPARE_SETTING,
   'site_name',
   'support_email',
   'maintenance_mode',
   'home_show_onboarding',
+  'home_analysis_module_id',
   'home_show_featured_modules',
-  'chat_show_model_selector',
   'max_input_characters',
-  'enable_free_tier',
-  'free_tier_messages',
-  'enable_long_text_warning',
-  'long_text_warning_threshold',
-  'show_token_usage_stats',
-  'chat_prompt_text',
-  'chat_welcome_message',
-  'chat_billing_hint',
-  'input_credits_per_1k',
-  'output_credits_per_1k',
 ] as const;
 
 const creditPackageCatalogRowSchema = z.object({
@@ -34,10 +50,10 @@ const creditPackageCatalogRowSchema = z.object({
   bonus_credits: z.number().int().nonnegative().nullable(),
   is_popular: z.enum(['true', 'false']).nullable(),
   sort_order: z.number().int().nonnegative(),
-  stripe_price_id: z.string().nullable(),
 });
 
 const membershipPlanCatalogRowSchema = z.object({
+  ...entitlementRowShape,
   id: z.string().uuid(),
   name: z.string().trim().min(1),
   level: z.enum(['free', 'pro', 'gold']),
@@ -48,13 +64,81 @@ const membershipPlanCatalogRowSchema = z.object({
   monthly_bonus_credits: z.number().int().nonnegative().nullable(),
   yearly_credits: z.number().int().nonnegative().nullable(),
   package_discount: z.number().int().min(0).max(100).nullable(),
-  history_retention_days: z.number().int().positive().nullable(),
   features: z.array(z.string()).nullable(),
-  stripe_monthly_price_id: z.string().nullable(),
-  stripe_yearly_price_id: z.string().nullable(),
 }).passthrough();
 
 const CATALOG_UNAVAILABLE_MESSAGE = '套餐服务暂不可用，请稍后重试';
+
+function accepts(parse: (value: unknown) => string, value: unknown): boolean {
+  try {
+    parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const systemSettingInputSchema = z.object({
+  key: z.string().trim().min(1),
+  value: z.any(),
+}).superRefine((setting, ctx) => {
+  if (['billing_platform_absorb_alert', 'billing_platform_absorb_ack'].includes(setting.key)) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '平台承担提醒请通过专用接口保存' });
+  }
+  if (setting.key === PAYMENT_METHOD_ROUTES_KEY && !paymentMethodRoutesSchema.safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '付款方式配置或版本无效，请刷新后重试' });
+  }
+  if (setting.key === PAYMENT_CHANNEL_KEY && !paymentChannelSettingSchema.safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '支付渠道或版本无效，请刷新后重试' });
+  }
+  if ([RUNTIME_RATE_LIMIT_KEY, 'runtime_stop_loss'].includes(setting.key)) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '使用额度请通过专用管理接口保存' });
+  }
+  if (setting.key === MODEL_IDENTITY_GUARD_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '模型身份保护请通过专用管理接口保存' });
+  }
+  if (setting.key === PROVIDER_PRICES_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '第三方价格请通过专用管理接口保存' });
+  }
+  if (setting.key === 'runtime_purpose_budgets') {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '用途预算请通过专用管理接口保存' });
+  }
+  if (setting.key === FUSION_SETTINGS_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: 'Fusion 设置请通过专用管理接口保存' });
+  }
+  // BILL-ACTUAL (Owner 2026-12-09): only the card «每轮最多透支积分» saves it, with its 0-100 check and audit (adminOverdraft.ts).
+  if (setting.key === OVERDRAFT_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '透支额度请通过专用管理接口保存' });
+  }
+  validatePaygAdminSetting(setting, ctx);
+  if (setting.key === FUSION_COMPARE_SETTING && !fusionCompareLimitSchema.safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '对比模型上限须为 2 至 8 的整数' });
+  }
+  if (setting.key === BILLING_UNIT_SETTING_KEYS.creditsPerUsd && !accepts(parseCreditsPerUsd, setting.value)) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '每美元积分数须为正数，最多 12 位小数' });
+  }
+  if (setting.key === BILLING_UNIT_SETTING_KEYS.multiplier && !accepts(parseMultiplier, setting.value)) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '全站默认加价倍数须在 1 到 20 之间，最多两位小数' });
+  }
+  if (setting.key === 'search_surcharge_credits' && parseSearchSurcharge(setting.value) === null) {
+    ctx.addIssue({code:'custom',path:['value'],message:'联网附加积分须为0至999999的整数；受控Skill搜索仍须配置正数'});
+  }
+  if (setting.key === 'v3_summary_model_id' && setting.value !== '' && !z.string().uuid().safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '请选择有效的步骤成果整理模型' });
+  }
+  if (setting.key === 'v3_summary_max_tokens' && !z.coerce.number().int().min(128).max(4096).safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '整理输出上限须为128至4096的整数' });
+  }
+  validateSettingRules(setting, ctx);
+  if (setting.key !== LAUNCH_BASELINE_SETTING_KEY) return;
+  if (parseLaunchBaselineAt(setting.value).status === 'BLOCKED') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['value'],
+      message: 'launch_baseline_at 必须是可解析的时间戳',
+    });
+  }
+});
 
 function hasConfiguredStripePriceId(value: string | null): boolean {
   return Boolean(value?.trim());
@@ -94,45 +178,76 @@ export function getPublicReadClient(ctx: {
   return ctx.supabasePublic ?? ctx.supabase;
 }
 
-export const settingsRouter = router({
-  /**
-   * 获取首页公告 (公开接口)
-   * 返回 announcement_type = 'homepage' 的活跃公告列表
-   */
-  getActiveAnnouncements: publicProcedure.query(async ({ ctx }) => {
-    const now = new Date().toISOString();
-    const readClient = getPublicReadClient(ctx);
+export async function assertSettingsWriter(client: SupabaseClient<any, 'public', any>, profileId:string) {
+  const {data,error}=await client.from('profiles').select('role,status,is_deleted').eq('id',profileId).single();
+  if (error) {
+    logger.warn('system', 'settings_writer_profile_read_failed', { code: error.code });
+    throw createSafeServiceUnavailableError(error, '暂时无法验证设置保存权限，请稍后重试');
+  }
+  if(data?.role!=='admin' || data?.status!=='active' || data?.is_deleted!=='false')
+    throw new TRPCError({code:'FORBIDDEN',message:'当前账号无权修改系统设置'});
+}
 
-    const { data, error } = await readClient
-      .from('announcements')
-      .select('id, title, content, type, icon, icon_color, tag, tag_color, banner_link, priority, start_date, end_date, created_at')
-      .eq('active', 'true')  // active 是字符串类型
-      .eq('announcement_type', 'homepage')  // 首页公告
-      .lte('start_date', now)
-      .or(`end_date.is.null,end_date.gt.${now}`)
-      .order('priority', { ascending: false })
-      .order('created_at', { ascending: false });
+/** Whether the platform OpenRouter key is filled in (OR-1); an unreadable key is an error, not "not filled". */
+async function keyConfigured(client: Pick<SupabaseClient, 'rpc'>) {
+  try { return await openRouterKeyConfigured(client); }
+  catch { throw new TRPCError({code:'INTERNAL_SERVER_ERROR',message:'暂时无法读取第三方密钥状态，请稍后重试'}); }
+}
 
-    if (error) {
-      logger.warn('system', 'settings_homepage_announcements_fetch_failed', {
-        code: error.code,
-      });
-      return [];
+async function validateSummarySelection(client: SupabaseClient<any, 'public', any>, input: Array<{key:string;value:unknown}>) {
+  const value=input.find(item=>item.key==='v3_summary_model_id')?.value;
+  if(typeof value!=='string' || !value)return;
+  const {data,error}=await client.from('ai_models').select(RUNTIME_MODEL_COLUMNS).eq('id',value).single();
+  if(error || !data)throw new TRPCError({code:'BAD_REQUEST',message:'所选整理模型不存在，请刷新模型列表'});
+  const option=runtimeModelOption(data,'organizer',await keyConfigured(client));
+  if(!option.available)throw new TRPCError({code:'BAD_REQUEST',message:option.reason??'整理模型不可用'});
+}
+
+async function validateRoutingSelections(client: SupabaseClient<any, 'public', any>, input: Array<{key:string;value:unknown}>) {
+  await assertNoFailoverChange(client, input);
+  for (const setting of input) {
+    if (setting.key !== 'primary_model_id') continue;
+    if (setting.value === '') continue;
+    const label = '主力模型';
+    if (!z.string().uuid().safeParse(setting.value).success) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: `请从列表中选择${label}，不要填写模型名称` });
     }
+    const { data, error } = await client.from('ai_models').select('id,is_active').eq('id', setting.value).maybeSingle();
+    if (error) throw createSafeServiceUnavailableError(error, '暂时无法验证模型配置，请稍后重试');
+    if (!data || data.is_active !== 'true') {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: `所选${label}已删除或停用，请刷新模型列表后重新选择` });
+    }
+  }
+}
 
-    // 映射字段名以兼容前端
-    return (data ?? []).map(item => ({
-      id: item.id,
-      title: item.title,
-      description: item.content,  // content -> description
-      type: item.type,
-      icon: item.icon,
-      tag: item.tag,
-      tag_color: item.tag_color,
-      link_url: item.banner_link,
-      priority: item.priority,
-      created_at: item.created_at,
-    }));
+function throwSettingsWriteError(error: { code?: string }, fallback: string) {
+  if (error.code === 'PT409' || error.code === '40001') {
+    throw new TRPCError({ code: 'CONFLICT', message: '支付渠道已被修改，请刷新后重新保存' });
+  }
+  if (error.code === '23503') {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: '模型配置已变化，请刷新模型列表后重新选择' });
+  }
+  throw createSafeInternalError(error, fallback);
+}
+
+export const settingsRouter = router({
+  getPaymentMethodRoutes: adminProcedure.query(({ ctx }) => readPaymentMethodRoutes(ctx.supabase).catch(error => {
+    throw createSafeServiceUnavailableError(error, '付款方式配置暂时无法读取，请稍后重试');
+  })),
+  setPaymentFailover,
+  getRoutingModels: adminProcedure.query(async ({ ctx }) => {
+    const { data, error } = await ctx.supabase.from('ai_models')
+      .select('id,name,model_id').eq('is_active', 'true').order('name');
+    if (error) throw createSafeServiceUnavailableError(error, '无法读取模型列表，请稍后重试');
+    return (data ?? []).map(({ id, name, model_id }) => ({ id, name, model_id }));
+  }),
+  // Organizer choices by default; the Skill page asks for its own eligibility.
+  getSummaryModels: adminProcedure.input(z.object({use:z.enum(['organizer','skill'])}).strict().optional()).query(async ({ctx,input}) => {
+    const {data,error}=await ctx.supabase.from('ai_models').select(RUNTIME_MODEL_COLUMNS).eq('is_active','true').order('name');
+    if(error)throw new TRPCError({code:'INTERNAL_SERVER_ERROR',message:'无法读取整理模型列表'});
+    // The platform OpenRouter key participates only in server eligibility checks and never leaves this projection.
+    const configured=await keyConfigured(ctx.supabase);
+    return (data??[]).map(row=>runtimeModelOption(row,input?.use??'organizer',configured));
   }),
 
   /**
@@ -185,61 +300,62 @@ export const settingsRouter = router({
     return reduceSettings(data ?? []);
   }),
 
-  getAdminSystemSettings: adminProcedure.query(async ({ ctx }) => {
-    const { data, error } = await ctx.supabase
-      .from('system_settings')
-      .select('key, value');
-
-    if (error) {
-      throw createSafeInternalError(error, '读取系统设置失败，请稍后重试');
-    }
-
-    return reduceSettings(data ?? []);
-  }),
-
-  // Admin only: Update system settings
   updateSystemSettings: adminProcedure
-    .input(z.object({ key: z.string(), value: z.any() }))
+    .input(systemSettingInputSchema)
     .mutation(async ({ ctx, input }) => {
+      await assertSettingsWriter(ctx.supabase,ctx.profileId); validateReportPrice([input]);
+      await validateRoutingSelections(ctx.supabase, [input]);
+      await validateCompareLimit(ctx.supabase, [input]);
+      await validateSummarySelection(ctx.supabase,Array.isArray(input)?input:[input]);
       const { data, error } = await ctx.supabase
         .from('system_settings')
         .upsert({ key: input.key, value: input.value }, { onConflict: 'key' })
         .select();
 
       if (error) {
-        throw createSafeInternalError(error, '更新系统设置失败，请稍后重试');
+        throwSettingsWriteError(error, '更新系统设置失败，请稍后重试');
       }
+      if (input.key === 'site_name' || input.key === 'support_email') ctx.refreshPublicSite?.();
       return data;
     }),
 
   updateSystemSettingsBulk: adminProcedure
-    .input(z.array(z.object({ key: z.string(), value: z.any() })).min(1))
+    .input(z.array(systemSettingInputSchema).min(1))
     .mutation(async ({ ctx, input }) => {
+      await assertSettingsWriter(ctx.supabase,ctx.profileId); validateReportPrice(input);
+      await validateRoutingSelections(ctx.supabase, input);
+      await validateCompareLimit(ctx.supabase, input);
+      await validateSummarySelection(ctx.supabase,Array.isArray(input)?input:[input]);
       const { data, error } = await ctx.supabase
         .from('system_settings')
         .upsert(input, { onConflict: 'key' })
         .select();
 
       if (error) {
-        throw createSafeInternalError(error, '批量更新系统设置失败，请稍后重试');
+        throwSettingsWriteError(error, '批量更新系统设置失败，请稍后重试');
       }
-
+      if (input.some(({ key }) => key === 'site_name' || key === 'support_email')) ctx.refreshPublicSite?.();
       return data;
     }),
 
   /**
-   * 获取积分加油包列表 (公开接口)
-   * 返回活跃的积分加油包供用户购买
+   * 获取积分包列表 (公开接口)
+   * 返回活跃的积分包供用户购买
    */
   getCreditPackages: publicProcedure.query(async ({ ctx }) => {
-    const stripeReady = isStripeCheckoutConfigured();
+    const selectedChannel = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
+      ? await swallow('payment_channel_read_failed', readPaymentChannel(ctx.supabaseAdmin), null) : null;
+    const stripeReady = ctx.hasSupabaseAdminPrivileges && Boolean(ctx.supabaseAdmin)
+      && await swallow('stripe_catalog_read_failed', legacyStripeCatalogReady(ctx.supabaseAdmin, selectedChannel?.channel), false);
+    const routeChannel = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
+      ? await readPaymentMethodRoutes(ctx.supabaseAdmin).then(newPurchaseChannel, () => null) : null;
     const readClient = getPublicReadClient(ctx);
     let result;
 
     try {
       result = await readClient
         .from('credit_packages')
-        .select('id, name, price, credits_amount, bonus_credits, is_popular, sort_order, stripe_price_id')
+        .select('id, name, price, credits_amount, bonus_credits, is_popular, sort_order')
         .eq('active', 'true')
         .order('sort_order', { ascending: true })
         .order('price', { ascending: true });
@@ -265,7 +381,15 @@ export const settingsRouter = router({
       'credit_packages',
     );
 
-    // 映射字段名以兼容前端
+    const priceRefs = stripeReady && ctx.hasSupabaseAdminPrivileges
+      ? await loadConfiguredStripePrices({ db: ctx.supabaseAdmin,
+        kind: 'credit_package', ids: packages.map(pkg => pkg.id) }).catch(() => new Map<string, string>()) : new Map<string, string>();
+    // Member pack availability follows the audited new-purchase route; catalog reads survive provider failures.
+    const memberReady = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
+      ? await loadSelectedMemberPackReadiness(ctx.supabaseAdmin, packages.map(pkg => pkg.id)).catch(() => {
+        logger.warn('billing', 'settings_member_pack_prices_unavailable', {});
+        return new Map<string, boolean>();
+      }) : new Map<string, boolean>();
     return packages.map(pkg => ({
       id: pkg.id,
       name: pkg.name,
@@ -273,19 +397,25 @@ export const settingsRouter = router({
       bonus_credits: pkg.bonus_credits ?? 0,
       price: (pkg.price ?? 0) / 100, // 从分转换为美元
       is_popular: pkg.is_popular === 'true',
-      checkout_ready: stripeReady && hasConfiguredStripePriceId(pkg.stripe_price_id),
+      paymentChannel: routeChannel, // the audited failover switch users buy through, not the legacy key
+      checkout_ready: stripeReady && pkg.price > 0 && hasConfiguredStripePriceId(priceRefs.get(`${pkg.id}:one_time`) ?? null),
+      member_checkout_ready: {
+        pro: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:pro`) === true,
+        gold: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:gold`) === true,
+      },
     }));
   }),
 
-  /**
-   * 获取会员等级列表 (公开接口)
-   * 返回所有会员等级供用户查看和订阅
-   */
+  /** Public offer facts (Gold first month, founder price and seats left); see routers/publicOffers.ts. */
+  getPublicOffers,
+
+  // Public membership catalog.
   getMembershipPlans: publicProcedure.query(async ({ ctx }) => {
-    const stripeReady = isStripeCheckoutConfigured();
+    // Membership uses method checkout: only its audited route controls new sales, never the old global channel.
+    const stripeReady = ctx.hasSupabaseAdminPrivileges && Boolean(ctx.supabaseAdmin)
+      && await swallow('stripe_catalog_read_failed', legacyStripeCatalogReady(ctx.supabaseAdmin, 'stripe'), false);
     const readClient = getPublicReadClient(ctx);
     let result;
-
     try {
       result = await readClient
         .from('membership_plans')
@@ -314,11 +444,18 @@ export const settingsRouter = router({
       'membership_plans',
     );
 
-    // 映射字段名以兼容前端
+    const priceRefs = stripeReady && ctx.hasSupabaseAdminPrivileges
+      ? await swallow('stripe_prices_read_failed', loadConfiguredStripePrices({ db: ctx.supabaseAdmin,
+        kind: 'membership_plan', ids: plans.map(plan => plan.id) }), new Map<string, string>()) : new Map<string, string>();
+    const emergencyReady = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
+      ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, plans.map(plan => plan.id)), undefined) : undefined;
+    // Site-wide switches, the same on every plan: only these two booleans of fusion_settings are public (off when unreadable).
+    const fusion = await readFusionSwitches(ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return plans.map(plan => ({
-      id: plan.id,
-      name: plan.name,
-      level: plan.level,
+      id: plan.id, name: plan.name, level: plan.level,
+      allowFusionReview: plan.allow_fusion_review, fusionReviewEnabled: fusion.review,
+      allowFusionCompare: plan.allow_fusion_compare, fusionCompareEnabled: fusion.compare,
+      libraryStorageBytes: plan.library_storage_bytes, positioningProfileLimit: plan.positioning_profile_limit,
       price: {
         monthly: (plan.monthly_price ?? 0) / 100, // 从分转换为美元
         yearly: (plan.yearly_price ?? 0) / 100,
@@ -331,14 +468,15 @@ export const settingsRouter = router({
       },
       // package_discount: 100 = no discount, 95 = 5% off
       discount: plan.package_discount ? (100 - plan.package_discount) / 100 : 0,
-      historyRetentionDays: plan.history_retention_days ?? 7,
       features: Array.isArray(plan.features) ? plan.features : [],
       // 使用 level 判断推荐：gold 为推荐/高亮
-      recommended: plan.level === 'gold',
-      highlight: plan.level === 'gold',
+      recommended: plan.level === 'gold', highlight: plan.level === 'gold',
+      paymentChannel: emergencyReady ? 'waffo' : emergencyReady === null ? 'stripe' : null,
       checkoutReady: {
-        monthly: stripeReady && hasConfiguredStripePriceId(plan.stripe_monthly_price_id),
-        yearly: stripeReady && hasConfiguredStripePriceId(plan.stripe_yearly_price_id),
+        monthly: plan.level !== 'free' && plan.monthly_price > 0 && (emergencyReady === null
+          ? stripeReady && hasConfiguredStripePriceId(priceRefs.get(`${plan.id}:monthly`) ?? null) : emergencyReady?.get(`${plan.id}:monthly`) === true),
+        yearly: plan.level !== 'free' && plan.yearly_price > 0 && (emergencyReady === null
+          ? stripeReady && hasConfiguredStripePriceId(priceRefs.get(`${plan.id}:yearly`) ?? null) : emergencyReady?.get(`${plan.id}:yearly`) === true),
       },
     }));
   }),

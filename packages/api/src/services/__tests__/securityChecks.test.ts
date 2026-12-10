@@ -6,8 +6,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  checkConsumptionCircuitBreaker,
+  checkUserStatus,
   checkInputSecurity,
-  checkOutputSecurity,
   generateSignature,
   verifyTimestamp,
   verifyRequestSignature,
@@ -253,86 +254,6 @@ describe('checkInputSecurity', () => {
 });
 
 // ============================================
-// Output Security Tests
-// ============================================
-
-describe('checkOutputSecurity', () => {
-  describe('API Key Detection', () => {
-    it('should detect OpenAI API keys (exact 48 char pattern)', () => {
-      // Pattern: sk-[a-zA-Z0-9]{48} - exactly 48 alphanumeric after "sk-"
-      const content = 'Here is your API key: sk-abcdefghij1234567890abcdefghij1234567890abcdef12';
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-
-    it('should detect Anthropic API keys (exact 95 char pattern)', () => {
-      // Pattern: sk-ant-[a-zA-Z0-9-_]{95} - exactly 95 chars after "sk-ant-"
-      const chars95 = 'a'.repeat(95);
-      const content = `The key is sk-ant-${chars95}`;
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-
-    it('should detect generic API key patterns', () => {
-      // Pattern: api_key[:=]... with 20+ chars
-      const content = 'api_key = "abcdefghij1234567890abcd"';
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-
-    it('should NOT detect short API key-like patterns', () => {
-      // Too short to match (less than pattern requirements)
-      const content = 'api_key = "short123"';
-      expect(checkOutputSecurity(content)).toBe(true);
-    });
-  });
-
-  describe('Password Detection', () => {
-    it('should detect password in config format', () => {
-      // Pattern: password[:=]... with 8+ non-whitespace chars
-      const content = 'password="SuperSecret123!"';
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-
-    it('should NOT detect password in natural text (no assignment)', () => {
-      // "password is:" doesn't match "password[:=]" pattern exactly
-      const content = 'Your password is: mySecretPassword123';
-      expect(checkOutputSecurity(content)).toBe(true);
-    });
-  });
-
-  describe('Secret Detection', () => {
-    it('should detect secret key patterns', () => {
-      // Pattern: secret[:=]... with 20+ chars
-      const content = 'secret = "abcdefghij1234567890abcdef"';
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-
-    it('should detect secret in colon format', () => {
-      // Pattern matches SECRET_KEY: with 20+ chars
-      // But the current pattern is /secret\s*[:=]/ which needs lowercase or mixed
-      const content = 'secret: abcdefghij1234567890abcdef';
-      expect(checkOutputSecurity(content)).toBe(false);
-    });
-  });
-
-  describe('Safe Content', () => {
-    const safeContents = [
-      '这是一段正常的回复',
-      'Here is how to use the API...',
-      'The password field should be at least 8 characters',
-      'You can find the API documentation at...',
-      'The secret to good code is clean architecture',
-      'sk-123', // Too short to be a real key
-      'api_key description without actual key',
-    ];
-
-    safeContents.forEach((content) => {
-      it(`should allow safe content: "${content.substring(0, 30)}..."`, () => {
-        expect(checkOutputSecurity(content)).toBe(true);
-      });
-    });
-  });
-});
-
-// ============================================
 // Signature Verification Tests
 // ============================================
 
@@ -543,5 +464,41 @@ describe('Security Edge Cases', () => {
       const sql = 'SELECT * FROM users WHERE id = 1';
       expect(() => checkInputSecurity(sql)).not.toThrow();
     });
+  });
+});
+
+
+describe('public AI consumption admission fails closed', () => {
+  function context(responses: unknown[]) {
+    const gte=vi.fn(); responses.forEach(r=>gte.mockResolvedValueOnce(r));
+    return {userId:'synthetic-user',supabase:{from:()=>({select(){return this},eq(){return this},gte})}} as any;
+  }
+  it.each([
+    ['database error',{data:null,error:{message:'PRIVATE_DATABASE_DETAIL'},count:null}],
+    ['missing rows',{data:null,error:null,count:0}],
+    ['missing amount',{data:[{}],error:null,count:1}],
+    ['string amount',{data:[{amount:'100'}],error:null,count:1}],
+    ['positive settlement',{data:[{amount:-9999},{amount:9999}],error:null,count:2}],
+    ['fractional amount',{data:[{amount:-0.5}],error:null,count:1}],
+    ['null amount',{data:[{amount:null}],error:null,count:1}],
+    ['missing count',{data:[],error:null,count:null}],
+    ['truncated result',{data:[{amount:-1}],error:null,count:1001}],
+    ['unsafe total',{data:[{amount:-Number.MAX_SAFE_INTEGER},{amount:-1}],error:null,count:2}],
+  ])('rejects %s safely',async(_name,result)=>{
+    await expect(checkConsumptionCircuitBreaker(context([result,{data:[],error:null,count:0}]))).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE',message:'消费保护状态暂时无法验证，请稍后重试'});
+  });
+  it('allows complete empty history and keeps the existing hourly/day thresholds',async()=>{
+    const empty={data:[],error:null,count:0};
+    await expect(checkConsumptionCircuitBreaker(context([empty,empty]))).resolves.toEqual({allowed:true});
+    await expect(checkConsumptionCircuitBreaker(context([{data:[{amount:-9999}],error:null,count:1},{data:[{amount:-50000}],error:null,count:1}]))).resolves.toMatchObject({allowed:false,limit:50000});
+    await expect(checkConsumptionCircuitBreaker(context([{data:[{amount:-10000}],error:null,count:1}]))).resolves.toMatchObject({allowed:false,limit:10000});
+  });
+  it('rejects a closed account as closed, not as a transient failure',async()=>{
+    const ctx={userId:'synthetic-user',supabase:{from:()=>({select(){return this},eq(){return this},single:async()=>({data:{status:'deleted',role:'user'},error:null})})}} as unknown as Parameters<typeof checkUserStatus>[0];
+    await expect(checkUserStatus(ctx)).rejects.toMatchObject({code:'FORBIDDEN',message:'ACCOUNT_CLOSED: 账号已注销'});
+  });
+  it.each([null,'pending',undefined])('rejects unknown profile status %s',async status=>{
+    const ctx={userId:'synthetic-user',supabase:{from:()=>({select(){return this},eq(){return this},single:async()=>({data:{status,role:'user'},error:null})})}} as any;
+    await expect(checkUserStatus(ctx)).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
   });
 });

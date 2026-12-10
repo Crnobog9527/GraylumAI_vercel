@@ -9,7 +9,13 @@ some database bootstrap, RLS, grants, and non-secret seed steps were still
 manual.
 
 Use this document as the owner-facing checklist for rebuilding or auditing
-staging. Do not use it as a production procedure.
+staging. Under AGENTS.md section 3, the agent performs staging rebuild,
+migration and seed steps itself after the verification described here. The
+REL-1 section records file-built release database prerequisites; it does not
+authorize production access, production database writes or production
+deployment. Those effects, secrets/credentials, changes to the staging project
+bindings and the other items in AGENTS.md section 1 still require Owner
+approval.
 
 ## Scope
 
@@ -46,7 +52,8 @@ At the time this runbook was introduced:
 ## Fresh Staging Rebuild Order
 
 Use this order for a fresh staging rebuild or a staging drift recovery. Stop if
-any step points at production or requires unapproved writes.
+any step points at production or needs an AGENTS.md section 1 item that the
+Owner has not approved.
 
 1. Confirm the Git baseline.
    - `main` and `staging` should be synchronized for the intended release point.
@@ -62,15 +69,27 @@ any step points at production or requires unapproved writes.
 4. Configure owner-provided secrets manually.
    - Do not commit, paste, or log secret values.
    - Codex may only report variable presence yes/no and safe host/ref metadata.
-5. Run the schema push against staging.
-   - `db:push` updates schema shape from Drizzle.
-   - It is not a complete staging bootstrap by itself.
-6. Apply raw SQL migrations or future bootstrap SQL against staging only.
-   - This step requires explicit owner approval because it writes to the DB.
-   - Prefer reviewed, idempotent repo-owned SQL over ad-hoc SQL copied from
-     chat history.
+5. Verify the platform prerequisites on PostgreSQL 17.
+   - Supabase supplies the roles, `auth.uid()`, extensions, and the `extensions`
+     and `storage` schemas. The local stand-in is
+     `packages/db/tests/baseline/platform-local.sql`; never apply it to staging
+     or a release database.
+6. Build a fresh empty database from repository files. The agent runs these
+   staging writes after steps 1-5 confirm the staging target.
+   - Apply `packages/db/baseline/*.sql` in filename order (currently
+     `0000_core_prerequisites.sql`), then every file in
+     `packages/db/migrations` in filename order.
+   - Apply `packages/db/baseline/bridges/<migration filename>.sql`, when present,
+     immediately before the migration with the same filename.
+   - Baseline and bridges are for empty databases only. For an existing staging
+     database, apply only reviewed pending migrations after the before-write
+     fingerprint check below; never re-bootstrap it with baseline or bridges.
+   - Send each complete SQL file to the server as one string; see REL-1 below.
+   - After building, capture a read-only fingerprint and compare it as described
+     below before proceeding to seed or smoke checks.
 7. Apply non-secret staging seed data.
-   - This step requires explicit owner approval because it writes to the DB.
+   - The agent runs this staging write after the step 6 fingerprint comparison
+     passes.
    - Seeds must be idempotent and must not contain real API keys or production
      billing identifiers.
 8. Verify RLS, grants, and RPC/function readiness.
@@ -95,23 +114,141 @@ any step points at production or requires unapproved writes.
     - This writes chat, billing, and user-data evidence rows.
     - This can spend provider credits.
 
-## Why `db:push` Alone Is Not Enough
+## File-Built Structure And Fingerprint Checks
 
-The root `db:push` script runs Drizzle schema push. It is useful for schema
-shape, but it is not the whole database readiness story.
+`db:push` is retired. `packages/db/schema.ts` is a type reference only. Repository
+baseline and migrations define the application structure, including RLS,
+grants, functions and triggers. The shared local/CI builder is
+`packages/db/tests/baseline/build-from-files.mjs`; its order is platform
+prerequisites, baseline, then all migrations with same-name bridges immediately
+before their migrations. See [the baseline rules](../../packages/db/baseline/README.md)
+and [the engineering requirements](../ENGINEERING.md#数据库文件建库与指纹).
 
-Raw SQL migrations contain important behavior that schema push does not fully
-represent:
+Run the empty-database check locally (local Docker only):
 
-- RLS enablement and policies.
-- Grants and role-specific access posture.
-- `SECURITY DEFINER` RPC/functions.
-- Atomic billing/finalize functions.
-- Payment, invitation, and credit ledger helpers.
-- Supabase Security Advisor hardening.
+```bash
+node packages/db/tests/run-db-baseline-replay.mjs --local-only
+```
 
-Seed data is separate as well. A staging rebuild must not depend on manual SQL
-from chat history, screenshots, or one-off dashboard actions.
+Any PR changing structure through a new migration, baseline or bridge must
+regenerate and commit `packages/db/tests/baseline/built-fingerprint.json`:
+
+```bash
+node packages/db/tests/run-db-baseline-replay.mjs --local-only --write-built
+```
+
+CI compares this fingerprint object by object. New migrations must run twice
+consecutively at their own position in history without changing the structure
+on the second run. The shared builder checks every migration from 0067 on;
+any genuine exception needs a documented reason in its `NOT_REPEATABLE` list
+and independent review (the list is currently empty).
+
+Before and after a migration application to staging, capture a fresh
+catalog-only fingerprint with `packages/db/tests/baseline/fingerprint.sql`
+inside a `BEGIN READ ONLY` transaction and end with `ROLLBACK`. From the repository
+root, after installing the locked dependencies, use the command below. Supply
+`DATABASE_URL` through the confirmed target's private environment; this command
+does not load an environment file or print connection details. Set `SNAPSHOT_OUT`
+to a new filename for each before/after capture (default: `snapshot.json`); it
+refuses to overwrite an existing file. The agent may run it against the
+confirmed staging target; any production use requires Owner approval under
+AGENTS.md section 1. Use a local database for local validation.
+
+The command reuses the existing CTE and group query from `fingerprint.sql`.
+It exports `groups` and per-object `objects`: `acl:` / `defacl:` values remain
+verbatim, while all other object definitions become MD5 hashes. It reads only
+catalogs, checks read-only mode, rolls back before writing the file, and omits
+connection information and business rows from the snapshot and console output.
+
+```bash
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+import pg from 'pg';
+
+let client;
+try {
+  if (!process.env.DATABASE_URL) throw new Error('Missing connection configuration');
+  const source = readFileSync('packages/db/tests/baseline/fingerprint.sql', 'utf8');
+  const marker = source.indexOf('-- FINAL');
+  if (marker < 0) throw new Error('Missing fingerprint query boundary');
+  const cte = source.slice(0, marker);
+  const groupsQuery = source.slice(marker).trim().replace(/;$/, '');
+  const sql = `${cte}
+    SELECT jsonb_build_object(
+      'groups', (${groupsQuery}),
+      'objects', (SELECT jsonb_object_agg(k,
+        CASE WHEN k ~ '^(acl|defacl):' THEN d
+             ELSE md5(coalesce(d, '<null>')) END ORDER BY k)
+        FROM grouped)
+    ) AS snapshot;`;
+  client = new pg.Client({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 10000,
+  });
+  await client.connect();
+  await client.query('BEGIN READ ONLY');
+  const mode = await client.query('SHOW transaction_read_only');
+  if (mode.rows[0].transaction_read_only !== 'on') throw new Error('Not read-only');
+  const result = await client.query(sql);
+  await client.query('ROLLBACK');
+  writeFileSync(process.env.SNAPSHOT_OUT || 'snapshot.json',
+    JSON.stringify(result.rows[0].snapshot, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  console.log('Read-only fingerprint snapshot written.');
+} catch {
+  if (client) await client.query('ROLLBACK').catch(() => {});
+  console.error('Snapshot export failed; no successful capture. Check configuration and output filename privately.');
+  process.exitCode = 1;
+} finally {
+  if (client) await client.end().catch(() => {});
+}
+JS
+```
+
+Compare each exported snapshot against a local file-built database:
+
+```bash
+node packages/db/tests/run-db-baseline-replay.mjs --local-only --staging <read-only-snapshot.json>
+```
+
+`--staging` reads a snapshot file; it does not connect to staging. Only differences
+listed in `packages/db/tests/baseline/expected-differences.json` are allowed.
+Merged but unapplied migration objects may be temporarily listed in
+`pendingOnStaging`; after application, update the committed
+`staging-fingerprint.json` and expected differences in the relevant structure PR.
+An unexplained difference blocks the next write; it does not authorize repair.
+
+Seed data is separate. A rebuild must not depend on manual SQL from chat history,
+screenshots, or one-off dashboard actions.
+
+## REL-1 File-Built Release Database
+
+These are requirements for a separately approved REL-1 execution, not an
+instruction to connect to or write a release database during documentation work.
+
+- Use **PostgreSQL 17**. The built fingerprint, `MAINTAIN` privilege and pinned
+  CI PostgreSQL image target version 17.
+- A fresh Supabase project supplies platform roles, `auth.uid()`, extensions,
+  and the `extensions` and `storage` schemas. Confirm those prerequisites before
+  the application SQL runs; the local `platform-local.sql` is a test substitute.
+- `rls_auto_enable` and the `ensure_rls` event trigger belong to Supabase project
+  settings, outside the repository's application schema. Confirm the intended
+  setting separately; never infer it from a successful local replay.
+- Apply platform prerequisites → `packages/db/baseline` → all migrations, with
+  each same-name bridge immediately before its migration. For **every file**,
+  send the entire SQL text to the server in one call (for example `psql -X -c`
+  with `ON_ERROR_STOP=1`, or one driver submission). **Do not use `psql -f` or
+  split the file into client-interpreted commands**: psql can interpret
+  metacommands embedded in file input. This is especially relevant to baseline
+  and bridge files outside the append-only migration ledger.
+- Migration 0010 creates `pg_cron`; migration **0148 removes it**. Confirm the
+  target project permits that sequence before applying SQL. If removal is
+  prohibited, stop for an approved resolution rather than skipping or rewriting
+  migrations. Ticket auto-close uses the Vercel scheduled task (#506).
+- After the build, capture a catalog fingerprint read-only and compare the
+  snapshot using the `--local-only --staging <snapshot>` command above against
+  the built structure and `expected-differences.json`. Resolve unexplained
+  differences before proceeding; a passed build alone does not prove remote
+  equivalence or product acceptance.
 
 ## Required Non-Secret Staging Seed Categories
 
@@ -123,7 +260,7 @@ Required categories:
 - `system_settings`
 - `membership_plans`
 - `credit_packages`
-- `ai_models` with `api_key` set to NULL
+- active `ai_models` rows; provider credentials stay in the backend platform-secret Vault slots
 - Test profiles or credits only when owner-created and explicitly approved
 
 Do not store:
@@ -148,8 +285,8 @@ packages/db/seeds/staging_non_secret_baseline.sql
 
 This seed is repo-owned, reviewed SQL for the non-secret readiness baseline. It
 is not an automatic migration and is not applied by CI, Vercel, or application
-startup. Applying it to staging is a database write and requires explicit owner
-approval before running any SQL.
+startup. Applying it to staging is a database write that the agent performs
+after confirming the staging target and the fingerprint check above.
 
 The seed covers:
 
@@ -161,15 +298,15 @@ The seed covers:
 Security boundaries:
 
 - Secrets remain owner-provided and outside the repo.
-- `OPENROUTER_API_KEY` remains outside the repo.
-- `ai_models.api_key` remains `NULL`.
+- Provider credentials are entered by an administrator in the backend “第三方密钥” page and remain outside the repo.
+- `ai_models` has no credential column.
 - Stripe price identifiers remain `NULL` unless the owner supplies
   staging-only values separately.
 - Test accounts, account credits, and admin access are outside this baseline
   unless separately approved.
 - Real chat and billing smoke are outside this baseline.
 
-After the owner approves and applies the seed to staging, run the read-only
+After the agent applies the seed to staging, run the read-only
 readiness script to confirm counts and posture:
 
 ```bash
@@ -184,7 +321,6 @@ seed data, schema changes, RLS changes, grants, or platform configuration.
 These values must remain owner-managed and must never be committed, pasted into
 issues, or printed in logs:
 
-- `OPENROUTER_API_KEY`
 - Supabase service role key
 - `DATABASE_URL`
 - E2E passwords
@@ -201,7 +337,7 @@ Codex may only report safe metadata:
 ## RLS, Grants, And RPC Reproducibility Checklist
 
 Future implementation phases should verify this checklist with read-only
-catalog queries before and after any approved staging write.
+catalog queries before and after any staging write.
 
 RPC/functions:
 
@@ -212,13 +348,12 @@ RPC/functions:
 - `atomic_finalize_ai_success`
 - `atomic_finalize_ai_failure`
 - `atomic_finalize_ai_abort`
-- `atomic_apply_invitation_rebate`
 - `atomic_apply_credit_ledger_entry`
-- `atomic_claim_invitation_code`
 - `atomic_fulfill_credit_package`
 - `atomic_fulfill_membership_invoice`
-- `validate_invitation_code`
 - `is_admin` decision and final owner-approved posture
+- Retired by migration 0266 (#988) and expected absent: `atomic_apply_invitation_rebate`,
+  `atomic_claim_invitation_code`, `validate_invitation_code`
 
 Policies and grants:
 
@@ -298,7 +433,7 @@ Output must avoid:
 ## Read-Only Readiness Script
 
 Use the Phase 2A readiness script when auditing staging drift or checking a
-fresh staging rebuild before any approved repair SQL is applied.
+fresh staging rebuild before any reviewed repair SQL is applied.
 
 ```bash
 node scripts/check-staging-db-readiness.mjs --env <staging-env-file> --confirm-staging
@@ -340,7 +475,7 @@ The script checks:
 - RLS enablement, policy names, and role grant summaries for key tables.
 - Active `ai_models`, `membership_plans`, and `credit_packages` counts.
 - `system_settings` and billing-related `system_settings` counts.
-- `ai_models` rows with non-null `api_key` as a count only.
+- configured platform-secret Vault slots as a count only.
 - Drift categories such as missing functions, disabled RLS, missing policies,
   client-role grants to review, and missing readiness seed counts.
 
@@ -358,9 +493,10 @@ Exit codes:
 
 Readiness gaps are not automatically repaired by this script. Missing RPCs,
 policies, grants, or seed counts should feed the next reviewed #148 phase.
-Any SQL write, seed, migration, Supabase/Vercel setting change, secret
-configuration, or real chat/billing smoke still requires explicit owner
-approval.
+Staging SQL writes, seeds and migrations are done by the agent after this
+verification. Production access, secret configuration, changes to the staging
+project bindings, production Supabase/Vercel settings, and real chat/billing
+smoke still require explicit Owner approval.
 
 ## Smoke Checklist
 
@@ -405,14 +541,15 @@ pnpm stripe:readiness:staging
 
 The current staging runtime is the standalone Vercel project `graylumai-staging`
 using the Vercel Production environment at
-`https://graylumai-staging.vercel.app`. Its Stripe test-mode webhook endpoint is:
+`https://auth-staging.graylum.com` (the old Vercel domain was
+removed on 2026-10-01). Its Stripe test-mode webhook endpoint is:
 
 ```text
-https://graylumai-staging.vercel.app/api/stripe/webhook
+https://auth-staging.graylum.com/api/stripe/webhook
 ```
 
 The Stripe readiness script loads `.env.staging.local`, refuses production-like
-app hosts, defaults to the `graylumai-staging.vercel.app` staging host, requires
+app hosts, defaults to the `auth-staging.graylum.com` staging host, requires
 test-mode Stripe keys, checks active plan/package Price ID coverage, and verifies
 the referenced Stripe Price objects are readable, active, test-mode, and match
 their expected one-time/monthly/yearly usage. It prints only presence flags, safe
@@ -464,7 +601,8 @@ Phase 2: migration/RPC/RLS reconciliation.
 
 - Add reviewed, idempotent SQL for missing or drifted repo-covered functions,
   RLS, grants, and hardening.
-- Requires owner approval before any DB write.
+- Staging DB writes are done by the agent after verification; production
+  writes require Owner approval.
 
 Phase 3: seed strategy.
 

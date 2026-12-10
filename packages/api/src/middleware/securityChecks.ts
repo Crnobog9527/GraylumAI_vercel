@@ -6,6 +6,7 @@
  */
 
 import { TRPCError } from '@trpc/server';
+import { assertUsableUserStatus, normalizeUserStatus } from '../lib/accountStatus';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../lib/logger';
@@ -88,32 +89,6 @@ export const SIGNATURE_CONFIG = {
   prefix: 'GRAYLUM-HMAC-SHA256',
 };
 
-const SENSITIVE_OUTPUT_PATTERNS = [
-  /api[_-]?key\s*[:=]\s*["']?[a-zA-Z0-9-_]{20,}/i,
-  /password\s*[:=]\s*["']?[^\s"']{8,}/i,
-  /secret\s*[:=]\s*["']?[a-zA-Z0-9-_]{20,}/i,
-  /sk-[a-zA-Z0-9]{48}/i,
-  /sk-ant-[a-zA-Z0-9-_]{95}/i,
-];
-
-function maskSensitiveValue(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length <= 4) {
-    return '****';
-  }
-
-  return `${trimmed.slice(0, 2)}${'*'.repeat(Math.max(trimmed.length - 4, 4))}${trimmed.slice(-2)}`;
-}
-
-function sanitizeSensitiveMatch(match: string): string {
-  const assignment = match.match(/^([^:=]+[:=]\s*["']?)([^"'\s]+)(["']?)$/i);
-  if (assignment) {
-    return `${assignment[1]}${maskSensitiveValue(assignment[2])}${assignment[3]}`;
-  }
-
-  return maskSensitiveValue(match);
-}
-
 function normalizeSecurityInput(message: string): string {
   return message
     .normalize('NFKC')
@@ -137,29 +112,13 @@ import {
 /**
  * 检查速率限制 (异步版本)
  *
- * 优先使用 Redis (Upstash)，未配置时回退到内存限制器
+ * 使用 Redis (Upstash)，故障或未配置时拒绝，不回退到内存
  */
 export async function checkRateLimitAsync(
   userId: string,
   type: RateLimitType = 'ai'
 ): Promise<void> {
-  // 尝试使用 Redis 速率限制
-  const result = await checkRedisRateLimit(userId, type);
-
-  // 如果 Redis 返回 limit=0 说明未配置，回退到内存限制器
-  if (result.limit === 0) {
-    const limiter = getRateLimiter();
-    limiter.checkOrThrow(userId, type);
-    return;
-  }
-
-  // Redis 结果检查
-  if (!result.success) {
-    throw new TRPCError({
-      code: 'TOO_MANY_REQUESTS',
-      message: `请求过于频繁，请在 ${result.retryAfter} 秒后重试`,
-    });
-  }
+  await checkRedisRateLimitOrThrow(userId, type);
 }
 
 /**
@@ -192,17 +151,31 @@ export async function checkConsumptionCircuitBreaker(
   const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
-  // 查询最近一小时的消费
-  const { data: hourlySpend } = await ctx.supabase
-    .from('billing_history')
-    .select('amount')
-    .eq('user_id', ctx.userId)
-    .eq('operation_type', 'settle')
-    .gte('created_at', hourAgo.toISOString());
-
-  const hourlyTotal = Math.abs(
-    (hourlySpend ?? []).reduce((sum, record) => sum + (record.amount ?? 0), 0)
-  );
+  // All new consumption requires an authorized own-row reader. A capped or
+  // unavailable result is unknown consumption, never an empty spending history.
+  const readSpend = async (since: Date): Promise<number> => {
+    try {
+      const { data, error, count } = await ctx.supabase
+        .from('billing_history')
+        .select('amount', { count: 'exact' })
+        .eq('user_id', ctx.userId)
+        .eq('operation_type', 'settle')
+        .gte('created_at', since.toISOString());
+      if (error || !Array.isArray(data) || !Number.isSafeInteger(count) || count !== data.length) {
+        throw new Error('Consumption history unavailable or incomplete');
+      }
+      let total = 0;
+      for (const record of data) {
+        if (!Number.isSafeInteger(record?.amount) || record.amount > 0) throw new Error('Invalid consumption amount');
+        total += record.amount;
+        if (!Number.isSafeInteger(total)) throw new Error('Invalid consumption total');
+      }
+      return Math.abs(total);
+    } catch (error) {
+      throw createSafeServiceUnavailableError(error, '消费保护状态暂时无法验证，请稍后重试');
+    }
+  };
+  const hourlyTotal = await readSpend(hourAgo);
 
   if (hourlyTotal >= CIRCUIT_BREAKER_CONFIG.hourlyLimit) {
     return {
@@ -213,17 +186,7 @@ export async function checkConsumptionCircuitBreaker(
     };
   }
 
-  // 查询最近一天的消费
-  const { data: dailySpend } = await ctx.supabase
-    .from('billing_history')
-    .select('amount')
-    .eq('user_id', ctx.userId)
-    .eq('operation_type', 'settle')
-    .gte('created_at', dayAgo.toISOString());
-
-  const dailyTotal = Math.abs(
-    (dailySpend ?? []).reduce((sum, record) => sum + (record.amount ?? 0), 0)
-  );
+  const dailyTotal = await readSpend(dayAgo);
 
   if (dailyTotal >= CIRCUIT_BREAKER_CONFIG.dailyLimit) {
     return {
@@ -235,6 +198,14 @@ export async function checkConsumptionCircuitBreaker(
   }
 
   return { allowed: true };
+}
+
+/** Enforce the same complete-read limits for every new AI/search execution. */
+export async function assertAIConsumptionAllowed(ctx: SecurityContext): Promise<void> {
+  const result = await checkConsumptionCircuitBreaker(ctx);
+  if (!result.allowed) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: result.reason ?? '消费熔断触发' });
+  }
 }
 
 /**
@@ -255,7 +226,7 @@ export async function getUserBalance(ctx: SecurityContext): Promise<number> {
 /**
  * 检查用户状态
  */
-export async function checkUserStatus(ctx: SecurityContext): Promise<void> {
+export async function checkUserStatus(ctx: SecurityContext): Promise<{ role: 'user' | 'admin' }> {
   const { data: profile, error } = await ctx.supabase
     .from('profiles')
     .select('status, role')
@@ -264,24 +235,18 @@ export async function checkUserStatus(ctx: SecurityContext): Promise<void> {
 
   if (error || !profile) {
     throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: '用户资料不存在',
+      code: 'SERVICE_UNAVAILABLE',
+      message: '账号状态暂时无法验证，请稍后重试',
     });
   }
 
-  if (profile.status === 'disabled') {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: '账号已被禁用，请联系管理员',
-    });
+  if (['disabled', 'banned', 'deleted'].includes(profile.status)) {
+    assertUsableUserStatus(normalizeUserStatus(profile.status));
   }
-
-  if (profile.status === 'banned') {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: '账号已被封禁',
-    });
+  if (profile.status !== 'active') {
+    throw createSafeServiceUnavailableError(undefined, '账号状态暂时无法验证，请稍后重试');
   }
+  return { role: profile.role === 'admin' ? 'admin' : 'user' };
 }
 
 // ============================================
@@ -316,13 +281,7 @@ export async function preAICallSecurityChecks(
 
   // 3. 消费熔断检查
   if (!options.skipCircuitBreaker) {
-    const circuitBreaker = await checkConsumptionCircuitBreaker(ctx);
-    if (!circuitBreaker.allowed) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: circuitBreaker.reason ?? '消费熔断触发',
-      });
-    }
+    await assertAIConsumptionAllowed(ctx);
   }
 
   // 4. 余额预检
@@ -525,31 +484,6 @@ export async function checkRequestSignature(
   }
 }
 
-/**
- * 内容安全检查 (输出)
- * 检测 AI 输出中的敏感内容
- */
-export function checkOutputSecurity(content: string): boolean {
-  for (const pattern of SENSITIVE_OUTPUT_PATTERNS) {
-    if (pattern.test(content)) {
-      logger.warn('security', 'sensitive_ai_output_detected');
-      return false;
-    }
-  }
-
-  return true;
-}
-
-export function sanitizeOutputSecurity(content: string): string {
-  let sanitized = content;
-
-  for (const pattern of SENSITIVE_OUTPUT_PATTERNS) {
-    sanitized = sanitized.replace(pattern, (match) => sanitizeSensitiveMatch(match));
-  }
-
-  return sanitized;
-}
-
 export default {
   preAICallSecurityChecks,
   checkRateLimit,
@@ -557,8 +491,6 @@ export default {
   getUserBalance,
   checkUserStatus,
   checkInputSecurity,
-  checkOutputSecurity,
-  sanitizeOutputSecurity,
   // 签名验证
   generateSignature,
   verifyTimestamp,

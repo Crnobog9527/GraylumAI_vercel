@@ -1,0 +1,86 @@
+[
+  {
+    "package": "post-and-article",
+    "path": "EVALS.md",
+    "mediaType": "text/markdown",
+    "bytes": 2302,
+    "sha256": "aa7885694f8676c0e4e642a384f111f9014bc8a1ee4ccd5b24e35cd47783f6c3"
+  },
+  {
+    "package": "post-and-article",
+    "path": "SKILL.md",
+    "mediaType": "text/markdown",
+    "bytes": 11226,
+    "sha256": "313158c310272e174cdef2e48aa41c3bf69af081a7eea87a2ab75c32e1febde7"
+  },
+  {
+    "package": "post-and-article",
+    "path": "workflow.yaml",
+    "mediaType": "text/yaml",
+    "bytes": 78,
+    "sha256": "0f988025ddb710ecd894847b4ffaeb372593a6f7a2907f0e6e34558ea9379d84"
+  },
+  {
+    "package": "short-video-script",
+    "path": "EVALS.md",
+    "mediaType": "text/markdown",
+    "bytes": 3409,
+    "sha256": "3fe0ef46abf4e8fc5655b3036a1ba77ebab8672cfa2e4e772e06afd841b27207"
+  },
+  {
+    "package": "short-video-script",
+    "path": "SKILL.md",
+    "mediaType": "text/markdown",
+    "bytes": 14546,
+    "sha256": "fffa2d67d0278465d0ea42a6cdef5b271a3d59f04c8d4b368af98a15aa7bf989"
+  },
+  {
+    "package": "short-video-script",
+    "path": "workflow.yaml",
+    "mediaType": "text/yaml",
+    "bytes": 72,
+    "sha256": "0ef8b6197210165648bfcca36cac727819e52239f58f824e142571d8dd2acca7"
+  },
+  {
+    "package": "video-editing-guide",
+    "path": "EVALS.md",
+    "mediaType": "text/markdown",
+    "bytes": 1243,
+    "sha256": "4e2deaadd123b7cfb185264cf60820f491f1e61d255079f4deacaace5ffbe050"
+  },
+  {
+    "package": "video-editing-guide",
+    "path": "SKILL.md",
+    "mediaType": "text/markdown",
+    "bytes": 7456,
+    "sha256": "24fe1c6b042cb4559b41e2ef7a43571798b4636c4c528dd097ea4ad68814add5"
+  },
+  {
+    "package": "video-editing-guide",
+    "path": "workflow.yaml",
+    "mediaType": "text/yaml",
+    "bytes": 101,
+    "sha256": "d0da3e94a62ad10c115118a54c3597c05b3c7652fa514672cdb75acf67d306c1"
+  },
+  {
+    "package": "video-storyboard",
+    "path": "EVALS.md",
+    "mediaType": "text/markdown",
+    "bytes": 1282,
+    "sha256": "6e8653054b0bb14d46be8179125bf91167753b4107732557ce731a462bca21dc"
+  },
+  {
+    "package": "video-storyboard",
+    "path": "SKILL.md",
+    "mediaType": "text/markdown",
+    "bytes": 7939,
+    "sha256": "0604f7d3ddf9c2f1cc9981c43536a7d274e4890097fdd6fc03ca47f20bd9f30a"
+  },
+  {
+    "package": "video-storyboard",
+    "path": "workflow.yaml",
+    "mediaType": "text/yaml",
+    "bytes": 91,
+    "sha256": "1f181e7d404175f28e178a102483bec894cf7e4cca4d893fb6f15054d895d918"
+  }
+]

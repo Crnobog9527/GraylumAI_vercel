@@ -7,6 +7,15 @@ on:
   push:
     branches: [main, staging]
 
+  schedule:
+    - cron: '0 9 * * 1'
+
+concurrency:
+  # A newer push to the same PR supersedes older runs. Other runs group by event and commit, so a push and a
+  # scheduled run on one commit never replace each other; main gets its own merge commits from staging.
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -15,7 +24,7 @@ env:
 
 jobs:
   lint-and-type:
-    name: Lint & Type Check
+    name: Run lint and typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -30,10 +39,33 @@ jobs:
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
+
+      - name: Check code size ratchet
+        run: node scripts/check-code-size.mjs
+
+      - name: Check code pattern ratchet
+        run: node scripts/check-pattern-ratchet.mjs
+
+      - name: Check backdrop-filter order (unprefixed last)
+        run: node scripts/check-backdrop-filter-order.mjs
+
+      - name: Check new migrations rewrite functions whole
+        run: node scripts/check-function-patches.mjs
+
+      - name: Check refusals in database functions are answered, not re-run
+        run: node scripts/check-function-retry-codes.mjs
+
+      - name: Check no Skill source in public repository
+        run: node scripts/check-no-skill-source.mjs
+
+      # CORE-PATH-V2 V2-1: the main path's database functions. Functions under packages/db/functions/turn must stay within
+      # 15 functions / 18 tables per turn kind and free of hot-row locks and session state; every other function is only reported.
+      - name: Check main-path function closure and rules
+        run: node scripts/db-function-closure.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -44,8 +76,18 @@ jobs:
       - name: Run TypeScript check
         run: pnpm --filter web typecheck
 
+      # ESLint bulk-suppression and tsconfig exclusion baselines only shrink.
+      - name: Run API ESLint
+        run: pnpm --filter @repo/api lint
+
+      - name: Run API TypeScript check
+        run: pnpm --filter @repo/api typecheck
+
+      - name: Check API type-check exclusion baseline
+        run: node scripts/check-api-type-baseline.mjs
+
   test:
-    name: Unit Tests
+    name: Run unit and regression tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -54,13 +96,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -71,11 +114,311 @@ jobs:
       - name: Run API tests
         run: pnpm test:api
 
-  build:
-    name: Build Check
+      - name: Launch regression — PAY-1 frontend checkout readiness and cancellation
+        run: pnpm test:ci:pay-1-frontend
+
+      - name: Launch regression — billing cron authorization and reconciliation
+        run: pnpm --filter web exec vitest run src/app/api/cron/billing-reconcile/route.test.ts
+
+      - name: Launch regression — proxy hostname behavior
+        run: pnpm test:ci:proxy-hostname
+
+      - name: CI safeguards — migration ledger and database baseline
+        run: pnpm test:ci:safeguards
+
+  # The contract and ledger workers stay outside the test worker: a migration
+  # PR the ledger rejects fails both, and that must not stop the unit and
+  # regression tests from reporting. Both gates below require all three.
+  ci-contracts:
+    name: Test required-check contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs: [lint-and-type]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test required-check contracts
+        run: ruby .github/scripts/test-ci-workflows.rb
+
+  # Owner 2026-11-01: one case skips the two slow database jobs below. A pull request into staging whose every changed file is on the
+  # allow-list in scripts/ci-test-scope.mjs (documentation, and page / component / style files with their tests) skips them. Everything
+  # else runs the full suite: pushes, scheduled runs, pull requests into main, and any run whose changed-file list cannot be read.
+  # Owner 2026-11-03: a draft pull request is judged like a ready one (it no longer skips them just for being a draft).
+  scope:
+    name: Decide test scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Decide whether the database jobs run
+        id: scope
+        run: node scripts/ci-test-scope.mjs
+
+  migration-ledger:
+    name: Check migration ledger
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: CI safeguard — check migration ledger
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              migration_base_sha="$(jq -er '.pull_request.base.sha' "$GITHUB_EVENT_PATH")"
+              ;;
+            push)
+              migration_base_sha="$(jq -er '.before' "$GITHUB_EVENT_PATH")"
+              ;;
+            schedule)
+              migration_base_sha="$GITHUB_SHA"
+              ;;
+            *)
+              echo 'Unsupported workflow event for migration ledger check.' >&2
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$migration_base_sha" | grep -Eq '^[0-9a-f]{40}$' ||
+            printf '%s' "$migration_base_sha" | grep -Eq '^0{40}$' ||
+            ! git cat-file -e "${migration_base_sha}^{commit}" 2>/dev/null; then
+            echo 'Exact migration base commit is unavailable.' >&2
+            exit 1
+          fi
+
+          if git cat-file -e "${migration_base_sha}:scripts/check-migration-ledger-v2.mjs" 2>/dev/null; then
+            trusted_checker="$RUNNER_TEMP/graylum-check-migration-ledger.mjs"
+            git show "${migration_base_sha}:scripts/check-migration-ledger-v2.mjs" > "$trusted_checker"
+            echo 'Using migration ledger checker from the exact base commit.'
+            if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              # The frozen checker CLI accepts PR/push events only. Its exported
+              # validator accepts the exact schedule commit without weakening it.
+              node --input-type=module -e '
+                import { pathToFileURL } from "node:url";
+                const { checkMigrationLedger } = await import(pathToFileURL(process.argv[2]).href);
+                const errors = await checkMigrationLedger("packages/db/migrations", {
+                  baseSha: process.argv[3], repositoryRoot: process.cwd(),
+                });
+                for (const error of errors) console.error(`Migration ledger check failed: ${error}`);
+                if (errors.length) process.exit(1);
+                console.log("Migration ledger check passed.");
+              ' -- schedule-ledger "$trusted_checker" "$migration_base_sha"
+            else
+              node "$trusted_checker"
+            fi
+          else
+            echo 'Bootstrapping the migration ledger checker; base-existing migrations must be unchanged.'
+            checker_index_entry="$(git ls-files --stage -- scripts/check-migration-ledger-v2.mjs)"
+            checker_mode="${checker_index_entry%% *}"
+            if [ -z "$checker_index_entry" ] || [ -L scripts/check-migration-ledger-v2.mjs ] ||
+              [ ! -f scripts/check-migration-ledger-v2.mjs ]; then
+              echo 'Bootstrap migration ledger checker must be a tracked regular file.' >&2
+              exit 1
+            fi
+            case "$checker_mode" in
+              100644|100755) ;;
+              *)
+                echo 'Bootstrap migration ledger checker has an unsupported Git mode.' >&2
+                exit 1
+                ;;
+            esac
+            expected_checker_sha='737bc41f2411f17b2872491c5e57e523e77a1545e8ed3dedf718fb051688b17e'
+            actual_checker_sha="$(sha256sum scripts/check-migration-ledger-v2.mjs | awk '{print $1}')"
+            if [ "$actual_checker_sha" != "$expected_checker_sha" ]; then
+              echo 'Bootstrap migration ledger checker does not match the reviewed content.' >&2
+              exit 1
+            fi
+            git diff --quiet --no-ext-diff --no-textconv --no-renames \
+              --diff-filter=MDTUXB "$migration_base_sha" -- packages/db/migrations
+            node scripts/check-migration-ledger-v2.mjs
+          fi
+
+  build-and-e2e:
+    name: Run build and secretless security E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://local.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: local-noncredential-value-local-noncredential-value-local-noncredential-value-local-noncredential-value
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      SECURITY_E2E_LOCAL_ONLY: 'true'
+      E2E_ALLOW_DATABASE_FIXTURES: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+
+      - name: Setup Node.js
+        id: build-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve cache ref scope
+        id: cache-scope
+        run: |
+          set -euo pipefail
+          printf 'workflow=%s\n' "$(sha256sum .github/workflows/ci.yml | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          printf 'ref=%s\n' "$(printf '%s' "$GITHUB_REF" | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      # Cache compiler state only, never build outputs or test results. Scope to
+      # this ref and the exact toolchain/config; Next still checks changed inputs.
+      # One immutable entry per scope, not per commit. Never restore the old v1 keys.
+      - name: Cache Next.js build state
+        id: next-cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: apps/web/.next/cache
+          key: secretless-next-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-node.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'apps/*/package.json', 'packages/*/package.json', 'apps/*/tsconfig*.json', 'packages/tsconfig/*.json', 'apps/web/next.config.*', 'apps/web/postcss.config.*', 'turbo.json') }}-${{ steps.cache-scope.outputs.workflow }}-${{ steps.cache-scope.outputs.ref }}
+
+      - name: Install Playwright browser
+        run: node scripts/install-playwright-ci.mjs
+
+      - name: Run web unit and component tests
+        env:
+          NEXT_PUBLIC_AUTH_APP_URL: https://app.graylum.com
+        run: pnpm --filter web test:unit
+
+      - name: Build application
+        run: pnpm build
+
+      - name: Start application
+        run: |
+          set -euo pipefail
+          cd apps/web
+          pnpm start > "$RUNNER_TEMP/graylum-security-e2e.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/graylum-security-e2e.pid"
+          for _ in $(seq 1 60); do
+            if curl --fail --silent --show-error http://127.0.0.1:3000/login > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Application failed to start for secretless E2E.'
+          exit 1
+
+      - name: Run transitional secretless Security E2E
+        env:
+          CI: 'true'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+        run: |
+          set +e
+          cd apps/web
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/security-e2e-results.json" \
+            pnpm exec playwright test security.spec.ts --project=chromium --reporter=json
+          playwright_status=$?
+          cd ../..
+          set -e
+          node .github/scripts/check-playwright-results.cjs \
+            "$RUNNER_TEMP/security-e2e-results.json" \
+            --allow-skipped
+          if [ "$playwright_status" -ne 0 ]; then
+            exit "$playwright_status"
+          fi
+
+      - name: Stop application
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/graylum-security-e2e.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/graylum-security-e2e.pid")"
+          fi
+
+      - name: Check build cache size
+        id: next-cache-size
+        if: steps.next-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cache_kib="$(du -sk apps/web/.next/cache | cut -f 1)"
+          echo "Next.js compiler cache: ${cache_kib} KiB; save limit: 1048576 KiB."
+          if [ "$cache_kib" -le 1048576 ]; then
+            echo 'save=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'save=false' >> "$GITHUB_OUTPUT"
+            echo 'Oversized compiler cache will not be saved; all checks still ran.'
+          fi
+
+      - name: Save bounded Next.js build state
+        if: steps.next-cache-size.outputs.save == 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: apps/web/.next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+
+      # Browser reports, storage state, traces, videos, and screenshots are intentionally not uploaded.
+
+  # Layer 1 of the three-layer validation (Owner 2026-11-03): the core-path journeys in a real browser against a local app, a
+  # disposable database built from repository files and a deterministic simulated model (scripts/e2e-sim). No secret, no paid
+  # call, no network beyond the runner's loopback. Not a required check yet: it is added as a separate job first.
+  sim-e2e:
+    # Five parallel parts (CI-SPEED, Owner 2026-11-28): each of the two journeys that really wait for the provider's 240 s deadline runs in its own
+    # job (with the warm-up), and the other journeys are split by spec file into three jobs (each spec file is named in exactly one of them; the warm-up file is in
+    # all three, and each deadline part runs it by title). Every journey still runs exactly once; .github/scripts/test-ci-workflows.rb fails if a
+    # spec file is in no part or in two. The three journey parts are balanced by each file's median time over 15 CI runs (2026-12-09: about
+    # 2.5 minutes of journeys each after the warm-up; journeys-b alone had about 4.8 and was the longest job).
+    name: Run simulated-model browser tests (${{ matrix.part }})
+    # A pull request that changes documentation only has nothing for a browser test to find. Front-end changes still run it.
+    needs: [scope]
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: journeys-a
+            args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 01-free-chat.spec.ts 02-failures.spec.ts 03-compare-and-tabs.spec.ts 04-mentor.spec.ts 05-read-retry.spec.ts 06-login-hydration.spec.ts 07-auth-forms-hydration.spec.ts"
+          - part: journeys-b
+            args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 07-refresh-cache.spec.ts 08-no-loading-words.spec.ts 11-light-first-paint.spec.ts"
+          - part: journeys-c
+            args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 07-chat-image.spec.ts 09-pillars-two-tabs.spec.ts 10-steps.spec.ts 12-consent-bar.spec.ts"
+          - part: provider-deadline-headers
+            args: "--grep 'warm-up: compile the routes|provider timeout after its headers'"
+          - part: provider-deadline-silent
+            args: "--grep 'warm-up: compile the routes|provider silent until the deadline'"
+    # Measured 9m52s on CI (2026-11-03) as one job; the 30-minute ceiling of docs/ENGINEERING.md section 7 leaves about 20 minutes.
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -88,7 +431,7 @@ jobs:
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -96,8 +439,335 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm build
+      - name: Install Playwright browser
+        run: node scripts/install-playwright-ci.mjs
+
+      - name: Simulated-model browser tests (${{ matrix.part }})
+        run: |
+          node scripts/e2e-sim/run.mjs ${{ matrix.args }}
+
+      # A failed journey's screenshots only (simulated accounts and data on a disposable local stack; no trace, storage state or
+      # report, which could hold a local session token). The page text, failed requests and turn calls are in the job log.
+      - name: Upload failed-journey screenshots
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sim-e2e-failure-screenshots-${{ matrix.part }}
+          path: apps/web/test-results/sim/artifacts/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  integration:
+    name: Run billing and recovery integration tests (${{ matrix.shard }}/2)
+    needs: [scope]
+    if: needs.scope.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    # Shard 1: empty-database build; shard 2: runtime recovery. (The old BILL2 billing and PAYG runtime steps left with the old path, V2-12.)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Anonymous registry pulls are rate limited on shared runner addresses. The pinned images are cached as image
+      # archives under a key made of their digests (packages/db/tests/v3/images.mjs): a cache hit docker-loads them, and
+      # a loaded image is used only if it resolves by its exact digest reference, otherwise it is pulled as before.
+      # Every miss pulls with the same bounded retry and the job's post step then stores the archives. The cache holds
+      # only these digest-pinned images; what is tested does not change and no check is skipped.
+      - name: Compute pinned service image key
+        id: service-images
+        run: |
+          set -euo pipefail
+          images="$(node --input-type=module -e 'const m = await import("./packages/db/tests/v3/images.mjs"); console.log(Object.values(m).join("\n"))')"
+          printf 'key=%s\n' "$(printf '%s\n' "$images" | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned service images
+        id: service-images-cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/service-images
+          key: service-images-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.service-images.outputs.key }}
+
+      - name: Pull pinned service images
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/service-images"
+          mkdir -p "$dir"
+          images="$(node --input-type=module -e 'const m = await import("./packages/db/tests/v3/images.mjs"); console.log(Object.values(m).join("\n"))')"
+          n=0
+          for image in $images; do
+            n=$((n + 1))
+            archive="$dir/$n.tar"
+            if [ -s "$archive" ] && docker load --quiet --input "$archive" >/dev/null 2>&1 && docker image inspect "$image" >/dev/null 2>&1; then
+              echo "Loaded cached $image"
+              continue
+            fi
+            rm -f "$archive"
+            for attempt in 1 2 3 4 5; do
+              if docker pull --quiet "$image"; then break; fi
+              if [ "$attempt" -eq 5 ]; then echo "Failed to pull $image" >&2; exit 1; fi
+              sleep $((attempt * 15))
+            done
+            docker save --output "$archive" "$image"
+          done
+
+      # Disposable digest-pinned PostgreSQL, PostgREST and GoTrue containers with
+      # per-run synthetic JWTs; the schema is built from repository files only
+      # (--schema-from-files: platform stand-in -> packages/db/baseline -> every migration). No secrets, no provider network, no Next app or
+      # browser; the runner lists and verifies the excluded app-only cases.
+      - name: Integration — Runtime recovery and streaming
+        if: matrix.shard == 2
+        run: node packages/db/tests/v3/run-workbench.mjs --runtime-only --with-staging-schema --without-app --schema-from-files
+
+      # DB-BASELINE: build an empty database from repository files only (platform stand-in ->
+      # packages/db/baseline -> every migration) in the pinned PostgreSQL image and require the
+      # committed built fingerprint, the account-open audit and the credit-guard paths to hold.
+      - name: Integration — Empty-database build from files
+        if: matrix.shard == 1
+        run: node packages/db/tests/run-db-baseline-replay.mjs --ci --after packages/db/tests/baseline/credit-guard-paths.sql,packages/db/tests/pay-common/purchase-admission.sql,packages/db/tests/pay-common/checkout-persistence.sql,packages/db/tests/pay-common/catalog-write.sql,packages/db/tests/pay-common/membership-facts.sql,packages/db/tests/pay-common/invoice-grant.sql,packages/db/tests/pay-common/annual-grant.sql,packages/db/tests/pay-common/upgrade.sql,packages/db/tests/pay-common/invoice-lifecycle.sql,packages/db/tests/runtime-view-perf/fixture.sql,packages/db/tests/content-erasure/fixture.sql
+
+  lint-check:
+    name: Lint & Type Check
+    needs: [lint-and-type]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful worker validation
         env:
-          NEXT_PUBLIC_SUPABASE_URL: https://local.invalid
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: local-noncredential-value
+          WORK_RESULT: ${{ needs.lint-and-type.result }}
+        run: |
+          set -euo pipefail
+          if [ "$WORK_RESULT" != success ]; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'
+
+  typecheck:
+    name: TypeScript Check
+    needs: [lint-and-type]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful worker validation
+        env:
+          WORK_RESULT: ${{ needs.lint-and-type.result }}
+        run: |
+          set -euo pipefail
+          if [ "$WORK_RESULT" != success ]; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'
+
+  # MAINT-P1b: the run-local database suites have their own worker, split in two, so neither this job nor
+  # the integration job comes near its 30-minute limit. Every suite still runs; none is skipped.
+  db-suites:
+    name: Run database behaviour suites (${{ matrix.shard }}/6)
+    needs: [scope]
+    if: needs.scope.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Anonymous registry pulls are rate limited on shared runner addresses. The pinned images are cached as image
+      # archives under a key made of their digests (packages/db/tests/v3/images.mjs): a cache hit docker-loads them, and
+      # a loaded image is used only if it resolves by its exact digest reference, otherwise it is pulled as before.
+      # Every miss pulls with the same bounded retry and the job's post step then stores the archives. The cache holds
+      # only these digest-pinned images; what is tested does not change and no check is skipped.
+      - name: Compute pinned service image key
+        id: service-images
+        run: |
+          set -euo pipefail
+          images="$(node --input-type=module -e 'const m = await import("./packages/db/tests/v3/images.mjs"); console.log(Object.values(m).join("\n"))')"
+          printf 'key=%s\n' "$(printf '%s\n' "$images" | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned service images
+        id: service-images-cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/service-images
+          key: service-images-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.service-images.outputs.key }}
+
+      - name: Pull pinned service images
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/service-images"
+          mkdir -p "$dir"
+          images="$(node --input-type=module -e 'const m = await import("./packages/db/tests/v3/images.mjs"); console.log(Object.values(m).join("\n"))')"
+          n=0
+          for image in $images; do
+            n=$((n + 1))
+            archive="$dir/$n.tar"
+            if [ -s "$archive" ] && docker load --quiet --input "$archive" >/dev/null 2>&1 && docker image inspect "$image" >/dev/null 2>&1; then
+              echo "Loaded cached $image"
+              continue
+            fi
+            rm -f "$archive"
+            for attempt in 1 2 3 4 5; do
+              if docker pull --quiet "$image"; then break; fi
+              if [ "$attempt" -eq 5 ]; then echo "Failed to pull $image" >&2; exit 1; fi
+              sleep $((attempt * 15))
+            done
+            docker save --output "$archive" "$image"
+          done
+
+      # Every database suite that starts its own container (packages/db/tests/<dir>/*-local.mjs) runs in one
+      # of the six shards unless packages/db/tests/local-suites-excluded.json lists it (that list only shrinks).
+      - name: Integration — Database behaviour suites (run-local)
+        run: node packages/db/tests/run-local-suites.mjs --ci --shard ${{ matrix.shard }}/6
+
+      # CORE-PATH-V2 V2-1: turn budget (about a minute), on the same database image; the old path's numbers are reported against
+      # scripts/turn-budget-baseline.json, a scenario marked "enforce": true may not exceed its baseline. CI-SPEED: the check does not
+      # depend on which suites a shard holds, so it runs once (shard 1) instead of six times; the Unit Tests gate still needs this
+      # whole job to succeed, so a failure here still fails it.
+      - name: Check turn budget (database round trips, time, locks)
+        if: matrix.shard == 1
+        run: node scripts/check-turn-budget.mjs --ci
+
+  unit-check:
+    name: Unit Tests
+    needs: [test, integration, db-suites, ci-contracts, migration-ledger, scope]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # The two database jobs may be skipped only when the scope job succeeded and said the run is not full. A failed or
+      # cancelled job, or a skip for any other reason, still fails this check.
+      - name: Require successful worker validation
+        env:
+          WORK_RESULT: ${{ needs.test.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+          DB_SUITES_RESULT: ${{ needs.db-suites.result }}
+          CONTRACTS_RESULT: ${{ needs.ci-contracts.result }}
+          LEDGER_RESULT: ${{ needs.migration-ledger.result }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SCOPE_FULL: ${{ needs.scope.outputs.full }}
+        run: |
+          set -euo pipefail
+          allowed_skip=false
+          if [ "$SCOPE_RESULT" = success ] && [ "$SCOPE_FULL" = false ]; then
+            allowed_skip=true
+          fi
+          database_job_ok() {
+            [ "$1" = success ] || { [ "$1" = skipped ] && [ "$allowed_skip" = true ]; }
+          }
+          if [ "$WORK_RESULT" != success ] || [ "$CONTRACTS_RESULT" != success ] ||
+            [ "$LEDGER_RESULT" != success ] || [ "$SCOPE_RESULT" != success ] ||
+            ! database_job_ok "$INTEGRATION_RESULT" || ! database_job_ok "$DB_SUITES_RESULT"; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'
+
+  security-unit-tests:
+    name: Security Unit Tests
+    needs: [test, ci-contracts, migration-ledger]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful worker validation
+        env:
+          WORK_RESULT: ${{ needs.test.result }}
+          CONTRACTS_RESULT: ${{ needs.ci-contracts.result }}
+          LEDGER_RESULT: ${{ needs.migration-ledger.result }}
+        run: |
+          set -euo pipefail
+          if [ "$WORK_RESULT" != success ] || [ "$CONTRACTS_RESULT" != success ] ||
+            [ "$LEDGER_RESULT" != success ]; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'
+
+  build:
+    name: Build Check
+    needs: [build-and-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful worker validation
+        env:
+          WORK_RESULT: ${{ needs.build-and-e2e.result }}
+        run: |
+          set -euo pipefail
+          if [ "$WORK_RESULT" != success ]; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'
+
+  security-e2e-tests:
+    name: Security E2E Tests
+    needs: [build-and-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful worker validation
+        env:
+          WORK_RESULT: ${{ needs.build-and-e2e.result }}
+        run: |
+          set -euo pipefail
+          if [ "$WORK_RESULT" != success ]; then
+            echo 'Missing, failed, cancelled, or skipped validation.' >&2
+            exit 1
+          fi
+          echo 'Validation passed.'

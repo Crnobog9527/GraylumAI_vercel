@@ -1,0 +1,107 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/* Same visual language as 我的文档 (my-documents.module.css). */
+.root { display: grid; gap: 16px; flex: 1; min-height: 0; overflow: auto; margin: 0 24px; padding: 20px 0 40px; color: #292929;
+  align-content: start; max-width: 880px; }
+.panel { padding: 16px 18px; border: 1px solid #ebebeb; border-radius: 12px; background: #fff; }
+.panel :is(h2,:where([data-demo-heading="h2"])) { font-size: 14px; font-weight: 550; }
+.cardHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hint { margin-top: 6px; color: #6b6b6b; font-size: 12px; line-height: 1.6; }
+.note { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #f7f7f7; color: #555; font-size: 12px; line-height: 1.6; }
+.warn { padding: 10px 12px; border-radius: 8px; background: #fff7f4; color: #8a3d2e; font-size: 12px; line-height: 1.6; }
+.working { color: #444; font-size: 13px; line-height: 1.6; }
+.badge { padding: 3px 9px; border-radius: 20px; background: #f3f3f3; color: #555; font-size: 11px; }
+.badge[data-status='draft'] { background: #fff4e5; color: #8a5a12; }
+.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #333; cursor: pointer; }
+.fields { display: grid; gap: 10px; margin-top: 14px; }
+.fields div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; font-size: 13px; line-height: 1.6; }
+.fields dt { color: #6b6b6b; }
+.samples { display: grid; gap: 8px; margin-top: 14px; }
+.samples blockquote { margin: 0; padding: 8px 12px; border-left: 3px solid #e2e2e2; color: #444; font-size: 13px; line-height: 1.7;
+  white-space: pre-wrap; }
+.form { display: grid; gap: 12px; margin-top: 14px; }
+.form label, .form fieldset { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
+.form label > span, .form legend { font-size: 12px; color: #555; }
+.form small { margin-left: 6px; color: #999; font-size: 11px; }
+.form textarea { width: 100%; padding: 8px 10px; border: 1px solid #e5e5e5; border-radius: 8px; font: inherit; font-size: 13px;
+  line-height: 1.6; resize: vertical; }
+.form fieldset textarea + textarea { margin-top: 6px; }
+.docs { display: grid; gap: 6px; margin: 12px 0; padding: 0; list-style: none; }
+.docs label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; min-height: 40px;
+  padding: 6px 10px; border: 1px solid #eee; border-radius: 8px; font-size: 12px; cursor: pointer; }
+.docs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docs small { color: #888; }
+.docs em { color: #bbb; font-style: normal; }
+.docs label:has(input:checked) { border-color: #242424; }
+.docs label:has(input:checked) em { color: #242424; }
+.actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.actions button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--gl-border-control, #e5e5e5); border-radius: 8px; background: #fff; color: #333;
+  font-size: 12px; cursor: pointer; }
+.actions button:disabled { color: #bbb; cursor: not-allowed; }
+.actions .primary { border-color: var(--gl-action, #262626); background: var(--gl-action, #262626); color: var(--gl-action-text, #fff); }
+.actions .primary:hover:not(:disabled) { border-color: var(--gl-action-hover, #3b3b3b); background: var(--gl-action-hover, #3b3b3b); }
+.actions .primary:disabled { border-color: #cfcfcf; background: #cfcfcf; color: #fff; }
+.actions .danger { color: var(--gl-error, #a23b3b); }
+/* VOICE-2 PR-4: writing stats and each document's type and topics. */
+.writingData, .labels { margin-top: 16px; padding-top: 14px; border-top: 1px solid #f0f0f0; }
+.writingData h3, .labels h3 { font-size: 13px; font-weight: 550; }
+.writingData h3 small, .labels h3 small { margin-left: 8px; color: #999; font-size: 11px; font-weight: 400; }
+.labels ul { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.labels li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; min-height: 36px;
+  padding: 6px 10px; border: 1px solid #eee; border-radius: 8px; font-size: 12px; }
+.labels li.labelEdit { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr) auto auto; }
+.labelName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #333; }
+.labels select, .labels input { min-height: 32px; padding: 4px 8px; border: 1px solid #e5e5e5; border-radius: 6px; font: inherit; font-size: 12px; }
+/* VOICE-2 PR-6: 从我的账号导入. */
+.importSources { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.importSources > li { padding: 8px 10px; border: 1px solid #eee; border-radius: 8px; font-size: 12px; }
+.importHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+.importHead small { color: #6b6b6b; font-size: 12px; }
+.importList ul { display: grid; gap: 6px; margin: 10px 0; padding: 0; list-style: none; max-height: 360px; overflow: auto; }
+.importList label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 6px 8px;
+  border-radius: 6px; background: #fafafa; font-size: 12px; line-height: 1.6; cursor: pointer; }
+.importList label small { color: #999; white-space: nowrap; }
+.importButtons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.importState { display: block; margin-top: 4px; color: #6b6b6b; font-size: 12px; line-height: 1.6; }
+.importError { margin-top: 6px; color: #b42318; font-size: 12px; line-height: 1.6; }
+@media (max-width: 640px) {
+  .root { margin: 0 16px; }
+  .fields div { grid-template-columns: 1fr; gap: 2px; }
+  .docs label { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .docs small { display: none; }
+  .labels li, .labels li.labelEdit { grid-template-columns: minmax(0, 1fr) auto; }
+  /* The file name gets its own line, so the type and 修改 share the next one (staging 11-14: 修改 was squeezed into one column). */
+  .labels li .labelName { grid-column: 1 / -1; }
+  .labels li button { white-space: nowrap; }
+  .labels li.labelEdit input { grid-column: 1 / -1; }
+}
+
+/*
+ * A phone (under 640px; Owner 2026-11-12, phone plan A). 我的文风 as an app lays it out: the same cards, with type large
+ * enough to read, buttons a thumb's height and side by side across the card, and text boxes at 16px so the phone does not
+ * zoom in on them. Nothing is added or removed and no word changes; a computer and a tablet see what they saw.
+ */
+@media (max-width: 639px) {
+  .root { gap: 12px; padding: 4px 0 28px; }
+  .panel { padding: 16px; border-radius: 18px; }
+  .root .panel :is(h2,:where([data-demo-heading="h2"])) { font-size: 16px; font-weight: 600; }
+  .hint, .note, .warn { font-size: 13px; }
+  .working, .fields div, .samples blockquote { font-size: 14.5px; }
+  .badge { padding: 4px 10px; font-size: 12px; }
+  .switch { min-height: 44px; font-size: 14px; }
+  .form label > span, .form legend { font-size: 13.5px; }
+  .form small { font-size: 12px; }
+  .form textarea { padding: 12px; border-radius: 12px; font-size: 16px; }
+  .docs label { min-height: 48px; padding: 8px 12px; border-radius: 14px; font-size: 14px; }
+  .actions { gap: 10px; }
+  .actions button { flex: 1 1 auto; min-height: 48px; padding: 0 16px; border-radius: 99px; font-size: 14.5px; }
+  .writingData h3, .labels h3 { font-size: 14.5px; }
+  .labels li { min-height: 48px; padding: 8px 12px; border-radius: 14px; font-size: 14px; }
+  .labels button { min-height: 44px; padding: 0 14px; border-radius: 99px; font-size: 14px; }
+  .labels select, .labels input { min-height: 44px; padding: 8px 12px; border-radius: 12px; font-size: 16px; }
+  .importSources > li { padding: 12px; border-radius: 14px; font-size: 14px; }
+  .importHead { flex-wrap: wrap; }
+  .importButtons { justify-content: flex-start; }
+  .importState, .importError { font-size: 13px; }
+  .importHead button { min-height: 44px; padding: 0 16px; border-radius: 99px; font-size: 14px; white-space: nowrap; }
+  .importList label { min-height: 48px; padding: 10px 12px; border-radius: 12px; font-size: 14px; }
+}

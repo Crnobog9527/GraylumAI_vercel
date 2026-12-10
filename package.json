@@ -2,16 +2,7 @@
   "name": "GraylumAI_vercel",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
-    "audit:parity": "bash ./scripts/run-refactor-parity-audit.sh",
-    "audit:parity:extended": "bash ./scripts/run-refactor-parity-audit.sh --with-extended",
-    "audit:parity:user-supplemental": "bash ./scripts/run-refactor-parity-audit.sh --with-extended --with-user-extended --with-user-supplemental",
-    "audit:parity:round1": "bash ./scripts/run-refactor-parity-audit.sh --with-extended --with-user-extended --with-user-supplemental",
-    "audit:parity:round2": "bash ./scripts/run-refactor-parity-audit.sh --with-extended --with-user-extended --with-user-supplemental --with-admin-config",
-    "audit:parity:round3": "bash ./scripts/run-refactor-parity-audit.sh --with-extended --with-user-extended --with-user-supplemental --with-admin-config --with-admin-ops",
-    "audit:parity:destructive": "bash ./scripts/run-refactor-parity-audit.sh --with-extended --with-user-extended --with-user-supplemental --with-admin-config --with-admin-ops --with-admin-destructive",
-    "audit:parity:full": "bash ./scripts/run-refactor-parity-audit.sh --with-security",
     "build": "turbo build",
     "dev": "turbo dev",
     "lint": "turbo lint",
@@ -22,12 +13,23 @@
     "stripe:readiness": "node ./scripts/check-stripe-readiness.mjs",
     "stripe:readiness:staging": "node ./scripts/check-stripe-readiness.mjs --env .env.staging.local --confirm-staging --require-test-mode",
     "test": "turbo test",
+    "typecheck:local": "node scripts/typecheck-local.mjs",
+    "db:local": "node packages/db/tests/run-local-suites.mjs --local-only",
+    "db:local:clear": "node packages/db/tests/developer-snapshot.mjs --clear",
     "test:api": "pnpm --filter @repo/api test:run",
-    "db:push": "drizzle-kit push --config=packages/db/drizzle.config.ts"
+    "test:ci:auth-bootstrap": "pnpm --filter @repo/api exec vitest run src/trpc.test.ts",
+    "test:ci:checkout-cancellation": "pnpm --filter @repo/api exec vitest run src/routers/settings.test.ts src/routers/payments.test.ts src/services/__tests__/membershipEligibility.test.ts src/services/__tests__/stripe.test.ts src/services/__tests__/stripeFulfillment.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts src/services/__tests__/subscriptionPlanButtonState.test.ts",
+    "test:ci:pay-1-frontend": "pnpm --filter web exec vitest run src/components/landing/PricingSection.test.tsx src/components/profile/SubscriptionCard.test.tsx --testNamePattern='^(?!.*(local mobile browser|local browser|actual upgrade preview)).*$'",
+    "test:ci:skill-runtime": "pnpm --filter @repo/api exec vitest run src/services/__tests__/skillRuntime.test.ts src/routers/aiStreamRoute.test.ts",
+    "test:ci:year-calendar": "pnpm --filter @repo/api exec vitest run src/services/__tests__/subscriptionCreditGrants.test.ts",
+    "test:ci:refund-race": "pnpm --filter @repo/api exec vitest run src/services/__tests__/refund1bConsumedAmount.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts",
+    "test:ci:billing-cron": "pnpm --filter @repo/api exec vitest run src/services/__tests__/billingReconciliation.test.ts src/services/__tests__/billingReconciliationPermissions.test.ts && pnpm --filter web exec vitest run src/app/api/cron/billing-reconcile/route.test.ts",
+    "test:ci:proxy-hostname": "pnpm --filter web exec vitest run src/proxy-hostname.test.ts",
+    "test:ci:safeguards": "node --test scripts/tests/*.test.mjs"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "UNLICENSED",
   "packageManager": "pnpm@10.28.1",
   "engines": {
     "node": ">=24 <25"
@@ -38,40 +40,52 @@
       "@eslint/eslintrc>minimatch": "3.1.4",
       "@sentry/node>minimatch": "9.0.7",
       "ajv@8.17.1": "8.18.0",
-      "brace-expansion@1.1.13": "1.1.18",
-      "brace-expansion@5.0.4": "5.0.9",
+      "brace-expansion@1.1.13": "1.1.21",
+      "brace-expansion@5.0.4": "5.0.12",
       "flatted": "3.4.2",
-      "fast-uri": "3.1.5",
+      "fast-uri": "3.1.9",
       "nanoid": "3.3.18",
-      "postcss": "8.5.18",
+      "postcss": "8.5.23",
+      "source-map-js": "1.2.2",
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
       "eslint>minimatch": "3.1.4",
       "glob>minimatch": "9.0.7",
-      "next>postcss": "8.5.18",
       "picomatch@2.3.1": "2.3.2",
       "picomatch@4.0.3": "4.0.4",
-      "sharp": "0.35.0",
+      "sharp": "0.35.5",
       "terser-webpack-plugin>serialize-javascript": "7.0.3",
-      "rollup": "4.59.0"
-    }
+      "rollup": "4.59.0",
+      "browserslist": "4.28.7",
+      "@opentelemetry/instrumentation-http>@opentelemetry/core": "2.8.0",
+      "@modelcontextprotocol/client": "2.2.0",
+      "@tiptap/extension-bubble-menu": "3.31.3",
+      "@tiptap/extension-floating-menu": "3.31.3",
+      "@tiptap/react>fast-equals": "5.4.3",
+      "@tiptap/pm>prosemirror-history": "1.5.0",
+      "cross-spawn@>=7.0.0 <7.1.0": "7.1.2",
+      "ws@>=8.0.0 <8.23.0": "8.23.1"
+    },
+    "ignoredOptionalDependencies": [
+      "@napi-rs/canvas"
+    ]
   },
   "devDependencies": {
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.9",
     "drizzle-kit": "^0.31.11",
-    "pg": "^8.20.0",
-    "turbo": "^2.9.14"
+    "pg": "^8.23.1",
+    "turbo": "^2.11.10"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
-    "@tanstack/react-query": "^5.100.10",
+    "@tanstack/react-query": "^5.105.2",
     "@trpc/client": "^11.31.6",
     "@trpc/next": "^11.31.6",
-    "@trpc/react-query": "^11.28.5",
+    "@trpc/react-query": "^11.31.6",
     "@trpc/server": "^11.31.6",
-    "@upstash/ratelimit": "^2.0.8",
-    "@upstash/redis": "^1.36.1",
+    "@upstash/ratelimit": "^2.2.0",
+    "@upstash/redis": "^1.41.0",
     "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.9",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   }
 }

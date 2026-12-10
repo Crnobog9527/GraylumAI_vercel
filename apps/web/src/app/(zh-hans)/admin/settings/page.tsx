@@ -1,0 +1,410 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+import { trpc } from '@/trpc/client';
+import {
+  Save, RefreshCw, Settings, CreditCard, Sliders, Crown,
+  AlertTriangle, MessageSquare
+} from 'lucide-react';
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { DEFAULT_SITE_NAME, DEFAULT_SUPPORT_EMAIL } from '@/lib/site-config';
+import { getSafeErrorMessage } from '@/lib/safe-error-message';
+import AdminSettingsLoadError from '@/components/admin/AdminErrorState';
+import { RuntimeRateLimitSettings, RuntimeRateLimitTabTrigger } from '@/components/admin/RuntimeRateLimitSettings';
+import { ModelIdentityGuardControl } from '@/components/admin/ModelIdentityGuardControl';
+import { ResearchToolsSettings } from '@/components/admin/ResearchToolsSettings';
+import { RuntimeStopLossSettings, RuntimeStopLossTabTrigger } from '@/components/admin/stop-loss/RuntimeStopLossSettings';
+import { SettingsLoadFailure, SettingsLoading } from '@/components/admin/stop-loss/SettingsLoadFailure';
+import { MentorBudgetTabContent, MentorBudgetTabTrigger } from '@/components/admin/MentorBudgetSettings';
+import { changedSettings, mergeReadSettings } from './changedSettings';
+import { MembershipPlanPermissions } from '@/components/admin/MembershipPlanPermissions';
+import { FUSION_COMPARE_SETTING_KEY, FusionCompareSetting } from '@/components/admin/FusionCompareSetting';
+import { VOICE_EXAMPLES_SETTING_KEY, VoiceExamplesSetting } from '@/components/admin/VoiceExamplesSetting';
+import { FusionReviewSettings } from '@/components/admin/FusionReviewSettings';
+import { PaymentFailoverSetting } from '@/components/admin/PaymentFailoverSetting';
+import { SignupGuardCard } from '@/components/admin/SignupGuardCard';
+import { OverdraftCard } from '@/components/admin/OverdraftCard';
+import type { MembershipPlanRow } from '@/components/admin/membershipEntitlementDraft';
+
+// 完整的系统设置定义
+const defaultSettings: Record<string, { value: string; type: 'string' | 'number' | 'boolean'; label: string; description: string }> = {
+  // General (3项)
+  site_name: { value: DEFAULT_SITE_NAME, type: 'string', label: '平台名称', description: '显示在全站的平台名称' },
+  support_email: { value: DEFAULT_SUPPORT_EMAIL, type: 'string', label: '客服邮箱', description: '用户支持咨询邮箱' },
+  maintenance_mode: { value: 'false', type: 'boolean', label: '维护模式', description: '开启后向用户显示维护信息' },
+
+  // Credits & Billing
+  new_user_credits: { value: '500', type: 'number', label: '新用户赠送积分', description: '新用户注册时赠送的积分数量' },
+  report_fixed_price_credits: {
+    value: '500', type: 'number', label: '生成完整报告的价格（积分）',
+    description: '用户点"生成完整报告"时冻结、生成出完整报告才扣；没生成出完整报告全额退回；重新生成照收（整数 1–999999）',
+  },
+  billing_credits_per_usd: { value: '', type: 'number', label: '每美元积分数', description: '留空 = 未配置（计费按缺省值 100 计算，财务页显示未配置）；只影响新操作' },
+  billing_token_price_multiplier: { value: '', type: 'number', label: '全站默认加价倍数', description: '留空 = 未配置（计费缺省 6）；1–20，最多两位小数' },
+  first_purchase_bonus_percent: { value: '20', type: 'number', label: '首充赠送%', description: '历史兼容字段，当前运行时未消费该配置' },
+
+  // Features
+  max_input_characters: { value: '', type: 'number', label: '输入框字符上限', description: '用户单次输入的最大字符数；留空 = 未配置（实际按 2500）' },
+  home_show_onboarding: { value: 'true', type: 'boolean', label: '显示新手引导', description: '首页显示六步引导模块' },
+  home_show_featured_modules: { value: 'true', type: 'boolean', label: '显示精选模块', description: '首页显示精选推荐模块' },
+  primary_model_id: { value: '', type: 'string', label: '主力模型', description: '自由对话默认使用的模型（排在模型列表第一位）' },
+  v3_summary_model_id: { value: '', type: 'string', label: '步骤成果整理模型', description: '独立于用户对话模型；仅负责整理成果。未配置或不可用时保留原成果，不改用主力模型。' },
+  v3_summary_max_tokens: { value: '2048', type: 'number', label: '整理输出上限（tokens）', description: '128–4096；约束整理模型的单次输出。过小可能无法生成完整成果。' },
+  search_surcharge_credits: { value: '', type: 'number', label: '联网附加积分', description: '每次真实联网搜索额外增加的积分；留空 = 未配置：联网搜索和研究不可用' },
+};
+
+// 设置分组
+const settingGroups = {
+  general: ['site_name', 'support_email', 'maintenance_mode'],
+  billing: ['new_user_credits', 'report_fixed_price_credits', 'billing_credits_per_usd', 'billing_token_price_multiplier'],
+  experience: ['home_show_onboarding', 'home_show_featured_modules'],
+  features: ['primary_model_id', 'v3_summary_model_id', 'v3_summary_max_tokens', 'search_surcharge_credits', 'max_input_characters'],
+};
+
+interface SettingData {
+  value: string;
+  type: 'string' | 'number' | 'boolean';
+  label: string;
+  description: string;
+  id?: string;
+}
+
+export { AdminSettingsLoadError };
+
+export default function AdminSettingsPage() {
+  const [settings, setSettings] = useState<Record<string, SettingData>>({});
+  const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState('general');
+
+  const {
+    data: dashboard,
+    error: dashboardError,
+    isLoading,
+    refetch: refetchDashboard,
+  } = trpc.admin.getSettingsDashboard.useQuery();
+  const summaryModels = trpc.settings.getSummaryModels.useQuery();
+  const routingModels = trpc.settings.getRoutingModels.useQuery();
+  const savedSettings = dashboard?.systemSettings;
+  const membershipPlans = dashboard?.membershipPlans;
+
+  const updateSettingsBulk = trpc.settings.updateSystemSettingsBulk.useMutation();
+
+  // Entitlement editors show only values read back from the server after a save.
+  const reloadDashboard = async () => !(await refetchDashboard()).error;
+
+  // 合并默认设置和已保存的设置；重新读取时保留管理员还没保存的修改
+  const previousSaved = useRef<Record<string, unknown> | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousSaved.current;
+    previousSaved.current = savedSettings;
+    setSettings(current => mergeReadSettings(defaultSettings, savedSettings, current, previous));
+  }, [savedSettings]);
+
+  const handleSaveAll = async () => {
+    setSaving(true);
+    try {
+      const changes = changedSettings(settings, savedSettings, defaultSettings);
+      if (changes.length === 0) { toast.success('没有需要保存的修改'); return; }
+      await updateSettingsBulk.mutateAsync(changes);
+      toast.success('设置保存成功');
+      void refetchDashboard();
+    } catch (error) {
+      toast.error(getSafeErrorMessage(error, '保存设置失败，请稍后重试'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSettingChange = (key: string, value: string) => {
+    setSettings(prev => ({
+      ...prev,
+      [key]: { ...prev[key], value }
+    }));
+  };
+
+  const renderSettingInput = (key: string, data: SettingData) => {
+    if (key === 'primary_model_id') {
+      return <div className="w-full md:max-w-md">
+        <select aria-label={data.label} data-testid={`admin-setting-${key}`}
+          value={data.value} disabled={routingModels.isLoading || !!routingModels.error}
+          onChange={event => handleSettingChange(key, event.target.value)}
+          className="w-full rounded-md border p-2 bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+          <option value="">未指定（沿用默认配置）</option>
+          {data.value && !routingModels.data?.some(model => model.id === data.value) && <option value={data.value}>当前配置模型不可用，请重新选择</option>}
+          {routingModels.data?.map(model => <option key={model.id} value={model.id}>{model.name} · {model.model_id}</option>)}
+        </select>
+        {routingModels.error && <p role="alert">无法读取模型列表，请刷新后重试。</p>}
+      </div>;
+    }
+    if (key === 'v3_summary_model_id') {
+      return <div className="w-full md:max-w-md">
+        <select aria-label="步骤成果整理模型" data-testid="admin-setting-v3_summary_model_id"
+          value={data.value} disabled={summaryModels.isLoading || !!summaryModels.error}
+          onChange={event => handleSettingChange(key, event.target.value)}
+          className="w-full rounded-md border p-2 bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+          <option value="">未配置（不使用主力模型代替）</option>
+          {data.value && !summaryModels.data?.some(model => model.id === data.value) && <option value={data.value}>当前配置模型不可用</option>}
+          {summaryModels.data?.map(model => <option key={model.id} value={model.id} disabled={!model.available}>{model.name} · {model.model_id}{model.available ? "" : `（${model.reason}）`}</option>)}
+        </select>
+        {summaryModels.error && <p role="alert">无法读取模型列表，请刷新后重试。</p>}
+      </div>;
+    }
+    if (data.type === 'boolean') {
+      return (
+        <Switch
+          data-testid={`admin-setting-${key}`}
+          checked={data.value === 'true'}
+          onCheckedChange={(checked) => handleSettingChange(key, checked.toString())}
+          className="self-start md:self-center"
+        />
+      );
+    }
+    if (data.type === 'number') {
+      return (
+        <Input
+          data-testid={`admin-setting-${key}`}
+          type="number"
+          value={data.value}
+          onChange={(e) => handleSettingChange(key, e.target.value)}
+          className="w-full max-w-full sm:max-w-[160px] bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+        />
+      );
+    }
+    return (
+      <Input
+        data-testid={`admin-setting-${key}`}
+        value={data.value}
+        onChange={(e) => handleSettingChange(key, e.target.value)}
+        className="w-full max-w-full md:max-w-md bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+      />
+    );
+  };
+
+  const renderSettingGroup = (keys: string[]) => {
+    return keys.map(key => {
+      const data = settings[key];
+      if (!data) return null;
+      return (
+        <div
+          key={key}
+          className="flex flex-col gap-3 py-4 md:flex-row md:items-center md:justify-between"
+          style={{ borderBottom: '1px solid var(--border-primary)' }}
+        >
+          <div className="flex-1 md:pr-4">
+            <Label className="text-base" style={{ color: 'var(--text-primary)' }}>
+              {data.label}
+            </Label>
+            <p className="text-sm mt-1" style={{ color: 'var(--text-tertiary)' }}>
+              {data.description}
+            </p>
+          </div>
+          {renderSettingInput(key, data)}
+        </div>
+      );
+    });
+  };
+
+  if (isLoading) {
+    return <SettingsLoading />;
+  }
+
+  // Only a failed first load replaces the page; a failed re-read keeps the editors (and their state).
+  if (dashboardError && !dashboard) {
+    return (
+      <SettingsLoadFailure error={dashboardError} onRetry={() => { void refetchDashboard(); }} />
+    );
+  }
+
+  return (
+    <div className="space-y-6 p-4 md:p-8">
+      {/* Page Header */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold md:text-3xl" style={{ color: 'var(--text-primary)' }}>
+            系统设置
+          </h1>
+          <p className="mt-1" style={{ color: 'var(--text-tertiary)' }}>
+            管理平台全局配置
+          </p>
+        </div>
+        <Button
+          data-testid="admin-settings-save-all"
+          onClick={handleSaveAll}
+          disabled={saving}
+          className="w-full gap-2 bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90 sm:w-auto"
+        >
+          {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          {saving ? '保存中...' : '保存所有设置'}
+        </Button>
+      </div>
+
+      {dashboardError ? (
+        <div role="alert" data-testid="admin-settings-reread-failed" className="flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm"
+          style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)', color: 'var(--error)' }}>
+          最新设置读取失败，页面上可能不是最新的值。
+          <Button size="sm" variant="outline" onClick={() => { void refetchDashboard(); }}>重新读取</Button>
+        </div>
+      ) : null}
+      {/* Settings Tabs */}
+      <Tabs value={tab} onValueChange={setTab} className="space-y-6">
+        <TabsList
+          className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1"
+          style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
+        >
+          <TabsTrigger value="general" className="shrink-0 gap-2 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black">
+            <Settings className="h-4 w-4" />
+            基础设置
+          </TabsTrigger>
+          <TabsTrigger value="billing" className="shrink-0 gap-2 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black">
+            <CreditCard className="h-4 w-4" />
+            积分计费
+          </TabsTrigger>
+          <TabsTrigger value="experience" className="shrink-0 gap-2 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black">
+            <MessageSquare className="h-4 w-4" />
+            页面体验
+          </TabsTrigger>
+          <TabsTrigger value="features" className="shrink-0 gap-2 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black">
+            <Sliders className="h-4 w-4" />
+            功能设置
+          </TabsTrigger>
+          <TabsTrigger value="membership" className="shrink-0 gap-2 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black">
+            <Crown className="h-4 w-4" />
+            会员权限
+          </TabsTrigger>
+          <MentorBudgetTabTrigger />
+          <RuntimeRateLimitTabTrigger />
+          <RuntimeStopLossTabTrigger />
+        </TabsList>
+
+        {/* General Tab */}
+        <TabsContent value="general">
+          <Card data-testid="admin-settings-general-section" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+            <CardHeader>
+              <CardTitle style={{ color: 'var(--text-primary)' }}>基础设置</CardTitle>
+              <CardDescription style={{ color: 'var(--text-tertiary)' }}>平台基本配置</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {renderSettingGroup(settingGroups.general)}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Billing Tab */}
+        <TabsContent value="billing">
+          <SignupGuardCard />
+          <OverdraftCard />
+          <PaymentFailoverSetting />
+          <Card data-testid="admin-settings-billing-section" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+            <CardHeader>
+              <CardTitle style={{ color: 'var(--text-primary)' }}>积分计费设置</CardTitle>
+              <CardDescription style={{ color: 'var(--text-tertiary)' }}>
+                新用户赠送积分与历史兼容计费配置
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* Warning about per-token pricing */}
+              <div
+                className="p-4 rounded-lg mb-4"
+                style={{ background: 'var(--warning-bg)', border: '1px solid var(--warning)' }}
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-5 w-5 text-amber-400 mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium" style={{ color: 'var(--warning)' }}>
+                      Token 计费规则已迁移至模型管理
+                    </p>
+                    <p className="text-xs mt-1" style={{ color: 'var(--warning)', opacity: 0.8 }}>
+                      每个 AI 模型的输入/输出 Token 成本在「AI 模型管理」页面单独配置。
+                      下方的 Token 积分单价设置仅作为参考显示，实际计费以模型配置为准。
+                    </p>
+                    <a
+                      href="/admin/models"
+                      className="text-xs mt-2 inline-block underline hover:no-underline"
+                      style={{ color: 'var(--color-primary)' }}
+                    >
+                      前往 AI 模型管理 →
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Active settings */}
+              <div className="mb-6" data-testid="admin-settings-billing-active-section">
+                <h4 className="text-sm font-medium mb-3" style={{ color: 'var(--text-secondary)' }}>
+                  有效设置
+                </h4>
+                {renderSettingGroup(settingGroups.billing)}
+              </div>
+
+              {/* Deprecated settings with visual distinction */}
+              <div className="opacity-60" data-testid="admin-settings-billing-reference-section">
+                <h4 className="text-sm font-medium mb-3 flex items-center gap-2" style={{ color: 'var(--text-tertiary)' }}>
+                  <span>已退役 / 参考显示（不作为生产计费真相）</span>
+                  <Badge variant="outline" className="text-xs" style={{ borderColor: 'var(--border-primary)', color: 'var(--text-disabled)' }}>
+                    retired-reference
+                  </Badge>
+                </h4>
+                <p className="text-xs mb-3" style={{ color: 'var(--text-disabled)' }}>
+                  以下字段仍保留在后台，目的是兼容历史数据和帮助排查旧口径；当前运行时不会消费它们。
+                </p>
+                {renderSettingGroup(['first_purchase_bonus_percent'])}
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Experience Tab */}
+        <TabsContent value="experience">
+          <Card data-testid="admin-settings-experience-section" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+            <CardHeader>
+              <CardTitle style={{ color: 'var(--text-primary)' }}>页面体验设置</CardTitle>
+              <CardDescription style={{ color: 'var(--text-tertiary)' }}>
+                统一管理首页的展示模块开关
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {renderSettingGroup(settingGroups.experience)}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Features Tab */}
+        <TabsContent value="features">
+          <Card data-testid="admin-settings-features-section" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+            <CardHeader>
+              <CardTitle style={{ color: 'var(--text-primary)' }}>功能设置</CardTitle>
+              <CardDescription style={{ color: 'var(--text-tertiary)' }}>
+                启用或禁用平台功能
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {renderSettingGroup(settingGroups.features)}
+            </CardContent>
+          </Card>
+          <div className="mt-6"><ModelIdentityGuardControl /></div>
+          <div className="mt-6"><ResearchToolsSettings /></div>
+          <div className="mt-6"><VoiceExamplesSetting saved={savedSettings?.[VOICE_EXAMPLES_SETTING_KEY]} onSaved={reloadDashboard} /></div>
+        </TabsContent>
+
+        {/* Membership Tab */}
+        <TabsContent value="membership">
+          <div className="space-y-6">
+            <MembershipPlanPermissions plans={(membershipPlans ?? []) as MembershipPlanRow[]} onSaved={reloadDashboard} />
+            <FusionCompareSetting saved={savedSettings?.[FUSION_COMPARE_SETTING_KEY]} onSaved={reloadDashboard} />
+            <FusionReviewSettings />
+          </div>
+        </TabsContent>
+        <MentorBudgetTabContent onOpenFeatures={() => setTab('features')} />
+        <RuntimeRateLimitSettings />
+        <RuntimeStopLossSettings />
+      </Tabs>
+    </div>
+  );
+}
