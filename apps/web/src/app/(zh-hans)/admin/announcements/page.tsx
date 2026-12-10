@@ -1,0 +1,691 @@
+'use client';
+
+import { useState } from 'react';
+import { trpc } from '@/trpc/client';
+import {
+  Megaphone, Plus, Pencil, Trash2, Check, X,
+  Info, AlertTriangle, CheckCircle, XCircle,
+  Calendar, RefreshCw, Globe,
+  Link2, Palette, Tag, ArrowUpDown, Sparkles
+} from 'lucide-react';
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import AdminLoadingState from '@/components/admin/AdminLoadingState';
+import AdminErrorState from '@/components/admin/AdminErrorState';
+import {
+  buildAnnouncementPresentationPayload,
+  getAnnouncementLinkFormValue,
+} from './announcementFormPayload';
+import AnnouncementLinkField from './AnnouncementLinkField';
+import AnnouncementScheduleFields from './AnnouncementScheduleFields';
+import { submitAnnouncementSchedule, toDateTimeLocalValue } from './announcementSchedule';
+
+type AnnouncementType = 'info' | 'warning' | 'success' | 'error' | 'promo' | 'announcement';
+type BannerStyle = 'info' | 'warning' | 'success' | 'error' | 'promo' | 'announcement';
+
+interface Announcement {
+  id: string;
+  title: string;
+  content: string;
+  type: AnnouncementType;
+  announcement_type: 'banner';
+  banner_style: BannerStyle | null;
+  banner_link: string | null;
+  icon: string | null;
+  icon_color: string | null;
+  tag: string | null;
+  tag_color: string | null;
+  priority: number;
+  active: string;
+  start_date: string | null;
+  end_date: string | null;
+  created_at: string;
+}
+
+const typeConfig: Record<AnnouncementType, { label: string; color: string; icon: React.ElementType }> = {
+  info: { label: '信息', color: 'bg-blue-500/20 text-blue-400', icon: Info },
+  warning: { label: '警告', color: 'bg-amber-500/20 text-amber-400', icon: AlertTriangle },
+  success: { label: '成功', color: 'bg-emerald-500/20 text-emerald-400', icon: CheckCircle },
+  error: { label: '错误', color: 'bg-rose-500/20 text-rose-400', icon: XCircle },
+  promo: { label: '促销', color: 'bg-purple-500/20 text-purple-400', icon: Sparkles },
+  announcement: { label: '公告', color: 'bg-[var(--color-primary-20)] text-[var(--color-primary)]', icon: Megaphone },
+};
+
+const bannerStyleConfig: Record<BannerStyle, { label: string; color: string }> = {
+  info: { label: '信息蓝', color: 'bg-blue-500' },
+  warning: { label: '警告橙', color: 'bg-amber-500' },
+  success: { label: '成功绿', color: 'bg-emerald-500' },
+  error: { label: '错误红', color: 'bg-rose-500' },
+  promo: { label: '促销紫', color: 'bg-purple-500' },
+  announcement: { label: '公告黄', color: 'bg-[var(--color-primary)]' },
+};
+
+const iconOptions = [
+  'Megaphone', 'Bell', 'Info', 'AlertTriangle', 'CheckCircle', 'XCircle',
+  'Star', 'Gift', 'Zap', 'Sparkles', 'Heart', 'Crown', 'Trophy', 'Rocket'
+];
+
+const tagColorOptions = [
+  { value: 'blue', label: '蓝色', class: 'bg-blue-500' },
+  { value: 'green', label: '绿色', class: 'bg-emerald-500' },
+  { value: 'yellow', label: '黄色', class: 'bg-amber-500' },
+  { value: 'red', label: '红色', class: 'bg-rose-500' },
+  { value: 'purple', label: '紫色', class: 'bg-purple-500' },
+  { value: 'pink', label: '粉色', class: 'bg-pink-500' },
+];
+
+export default function AdminAnnouncementsPage() {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingAnnouncement, setEditingAnnouncement] = useState<Announcement | null>(null);
+  const [startDateError, setStartDateError] = useState<string | null>(null);
+  const [formData, setFormData] = useState({
+    title: '',
+    content: '',
+    type: 'info' as AnnouncementType,
+    bannerStyle: 'info' as BannerStyle,
+    bannerLink: '',
+    icon: 'Megaphone',
+    iconColor: 'text-blue-500',
+    tag: '',
+    tagColor: 'blue',
+    priority: '0',
+    startDate: '',
+    endDate: '',
+  });
+
+  const { data, isLoading, error, refetch } = trpc.admin.getAllAnnouncements.useQuery({
+    limit: 100,
+  });
+
+  const createAnnouncement = trpc.admin.createAnnouncement.useMutation({
+    onSuccess: () => {
+      refetch();
+      closeDialog();
+    }
+  });
+
+  const updateAnnouncement = trpc.admin.updateAnnouncement.useMutation({
+    onSuccess: () => {
+      refetch();
+      closeDialog();
+    }
+  });
+
+  const deleteAnnouncement = trpc.admin.deleteAnnouncement.useMutation({
+    onSuccess: () => {
+      refetch();
+    }
+  });
+
+  const openCreateDialog = () => {
+    setEditingAnnouncement(null);
+    setFormData({
+      title: '',
+      content: '',
+      type: 'info',
+      bannerStyle: 'info',
+      bannerLink: '',
+      icon: 'Megaphone',
+      iconColor: 'text-blue-500',
+      tag: '',
+      tagColor: 'blue',
+      priority: '0',
+      startDate: toDateTimeLocalValue(new Date().toISOString()),
+      endDate: '',
+    });
+    createAnnouncement.reset();
+    updateAnnouncement.reset();
+    setStartDateError(null);
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (announcement: Announcement) => {
+    setEditingAnnouncement(announcement);
+    setFormData({
+      title: announcement.title,
+      content: announcement.content,
+      type: announcement.type,
+      bannerStyle: (announcement.banner_style || 'info') as BannerStyle,
+      bannerLink: getAnnouncementLinkFormValue(announcement.banner_link),
+      icon: announcement.icon || 'Megaphone',
+      iconColor: announcement.icon_color || 'text-blue-500',
+      tag: announcement.tag || '',
+      tagColor: announcement.tag_color || 'blue',
+      priority: announcement.priority.toString(),
+      startDate: toDateTimeLocalValue(announcement.start_date),
+      endDate: toDateTimeLocalValue(announcement.end_date),
+    });
+    createAnnouncement.reset();
+    updateAnnouncement.reset();
+    setStartDateError(null);
+    setDialogOpen(true);
+  };
+
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setEditingAnnouncement(null);
+  };
+
+  const handleSubmit = () => {
+    const priority = parseInt(formData.priority) || 0;
+
+    const payload = {
+      title: formData.title,
+      content: formData.content,
+      type: formData.type,
+      announcementType: 'banner' as const,
+      ...buildAnnouncementPresentationPayload({
+        bannerStyle: formData.bannerStyle,
+        bannerLink: formData.bannerLink,
+      }),
+      icon: formData.icon,
+      iconColor: formData.iconColor,
+      tag: formData.tag || undefined,
+      tagColor: formData.tag ? formData.tagColor : undefined,
+      priority,
+    };
+
+    setStartDateError(submitAnnouncementSchedule({
+      form: formData,
+      editing: editingAnnouncement,
+      base: payload,
+      create: createAnnouncement.mutate,
+      update: updateAnnouncement.mutate,
+    }));
+  };
+
+  const handleToggleActive = (announcement: Announcement) => {
+    updateAnnouncement.mutate({
+      id: announcement.id,
+      active: announcement.active === 'true' ? 'false' : 'true',
+    });
+  };
+
+  const handleDelete = (announcement: Announcement) => {
+    if (confirm(`确定要删除公告 "${announcement.title}" 吗？`)) {
+      deleteAnnouncement.mutate({ id: announcement.id });
+    }
+  };
+
+  // Loading state
+  if (isLoading) {
+    return <AdminLoadingState />;
+  }
+
+  // Error state
+  if (error) {
+    return <AdminErrorState error={error} onRetry={() => refetch()} />;
+  }
+
+  // The list endpoint only returns banner rows; retired homepage rows stay in the table unseen.
+  const bannerAnnouncements: Announcement[] = data?.announcements ?? [];
+
+  const stats = {
+    totalBanner: bannerAnnouncements.length,
+    activeBanner: bannerAnnouncements.filter((a: Announcement) => a.active === 'true').length,
+  };
+
+  const renderAnnouncementTable = (items: Announcement[]) => (
+    <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle className="flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+          <Globe className="h-5 w-5" />
+          横幅公告
+        </CardTitle>
+        <Button
+          onClick={openCreateDialog}
+          size="sm"
+          data-testid="admin-announcement-create-banner"
+          className="bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90"
+        >
+          <Plus className="h-4 w-4 mr-1" />
+          添加
+        </Button>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>标题</TableHead>
+              <TableHead>类型</TableHead>
+              <TableHead>样式</TableHead>
+              <TableHead>标签</TableHead>
+              <TableHead>优先级</TableHead>
+              <TableHead>状态</TableHead>
+              <TableHead className="w-[120px]">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((announcement: Announcement) => {
+              const config = typeConfig[announcement.type];
+              const TypeIcon = config.icon;
+              return (
+                <TableRow key={announcement.id} data-testid={`admin-announcement-row-${announcement.id}`}>
+                  <TableCell>
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="p-2 rounded-lg"
+                        style={{ background: 'var(--bg-tertiary)' }}
+                      >
+                        <Megaphone className="h-4 w-4 text-[var(--color-primary)]" />
+                      </div>
+                      <div>
+                        <p className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {announcement.title}
+                        </p>
+                        <p className="text-xs truncate max-w-[200px]" style={{ color: 'var(--text-tertiary)' }}>
+                          {announcement.content}
+                        </p>
+                        {announcement.banner_link && (
+                          <div className="flex items-center gap-1 mt-1">
+                            <Link2 className="h-3 w-3 text-blue-400" />
+                            <span className="text-xs text-blue-400 truncate max-w-[150px]">
+                              {announcement.banner_link}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge className={config.color}>
+                      <TypeIcon className="h-3 w-3 mr-1" />
+                      {config.label}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    {announcement.banner_style && (
+                      <div className="flex items-center gap-2">
+                        <div className={`w-3 h-3 rounded ${bannerStyleConfig[announcement.banner_style as BannerStyle]?.color || 'bg-gray-400'}`} />
+                        <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                          {bannerStyleConfig[announcement.banner_style as BannerStyle]?.label || announcement.banner_style}
+                        </span>
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {announcement.tag ? (
+                      <Badge className={`bg-${announcement.tag_color || 'blue'}-500/20 text-${announcement.tag_color || 'blue'}-400`}>
+                        {announcement.tag}
+                      </Badge>
+                    ) : (
+                      <span style={{ color: 'var(--text-disabled)' }}>-</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-1">
+                      <ArrowUpDown className="h-3 w-3" style={{ color: 'var(--text-tertiary)' }} />
+                      <span style={{ color: 'var(--text-primary)' }}>
+                        {announcement.priority}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      data-testid={`admin-announcement-toggle-${announcement.id}`}
+                      className={announcement.active === 'true'
+                        ? 'bg-emerald-500/20 text-emerald-400 cursor-pointer'
+                        : 'bg-rose-500/20 text-rose-400 cursor-pointer'
+                      }
+                      onClick={() => handleToggleActive(announcement)}
+                    >
+                      {announcement.active === 'true' ? (
+                        <>
+                          <Check className="h-3 w-3 mr-1" />
+                          已启用
+                        </>
+                      ) : (
+                        <>
+                          <X className="h-3 w-3 mr-1" />
+                          已禁用
+                        </>
+                      )}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        data-testid={`admin-announcement-edit-${announcement.id}`}
+                        onClick={() => openEditDialog(announcement)}
+                        className="h-8 w-8 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)]"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        data-testid={`admin-announcement-delete-${announcement.id}`}
+                        onClick={() => handleDelete(announcement)}
+                        className="h-8 w-8 text-rose-400 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {items.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={7} className="text-center py-12" style={{ color: 'var(--text-disabled)' }}>
+                  暂无横幅公告
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+
+  return (
+    <div className="p-8 overflow-auto">
+      {/* Page Header */}
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-3xl font-bold" style={{ color: 'var(--text-primary)' }}>
+            公告管理
+          </h1>
+          <p className="mt-1" style={{ color: 'var(--text-tertiary)' }}>
+            管理全站顶部横幅公告
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          onClick={() => refetch()}
+          className="border-[var(--border-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
+        >
+          <RefreshCw className="h-4 w-4 mr-2" />
+          刷新
+        </Button>
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+        <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+          <CardContent className="p-6">
+            <div className="flex items-center gap-4">
+              <div className="p-3 rounded-xl bg-blue-500/20">
+                <Globe className="h-6 w-6 text-blue-400" />
+              </div>
+              <div>
+                <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>横幅公告</p>
+                <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {stats.totalBanner}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+          <CardContent className="p-6">
+            <div className="flex items-center gap-4">
+              <div className="p-3 rounded-xl bg-emerald-500/20">
+                <Check className="h-6 w-6 text-emerald-400" />
+              </div>
+              <div>
+                <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>横幅已启用</p>
+                <p className="text-2xl font-bold text-emerald-400">
+                  {stats.activeBanner}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {renderAnnouncementTable(bannerAnnouncements)}
+
+      {/* Create/Edit Dialog */}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent
+          className="max-w-2xl max-h-[90vh] overflow-y-auto"
+          style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
+        >
+          <DialogHeader>
+            <DialogTitle style={{ color: 'var(--text-primary)' }}>
+              {editingAnnouncement ? '编辑公告' : '发布横幅公告'}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              配置横幅公告的标题、内容、样式和生效时间。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label style={{ color: 'var(--text-secondary)' }}>标题</Label>
+              <Input
+                data-testid="announcement-title-input"
+                value={formData.title}
+                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                placeholder="如：系统维护通知"
+                className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label style={{ color: 'var(--text-secondary)' }}>内容</Label>
+              <Textarea
+                data-testid="announcement-content-input"
+                value={formData.content}
+                onChange={(e) => setFormData({ ...formData, content: e.target.value })}
+                placeholder="公告详细内容..."
+                rows={3}
+                className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>类型</Label>
+                <Select
+                  value={formData.type}
+                  onValueChange={(v) => setFormData({ ...formData, type: v as AnnouncementType })}
+                >
+                  <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+                    {Object.entries(typeConfig).map(([key, config]) => {
+                      const TypeIcon = config.icon;
+                      return (
+                        <SelectItem key={key} value={key}>
+                          <div className="flex items-center gap-2">
+                            <TypeIcon className="h-4 w-4" />
+                            {config.label}
+                          </div>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>优先级 (0-100)</Label>
+                <Input
+                  data-testid="announcement-priority-input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={formData.priority}
+                  onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
+                  placeholder="0"
+                  className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>
+                  <div className="flex items-center gap-2">
+                    <Palette className="h-4 w-4" />
+                    横幅样式
+                  </div>
+                </Label>
+                <Select
+                  value={formData.bannerStyle}
+                  onValueChange={(v) => setFormData({ ...formData, bannerStyle: v as BannerStyle })}
+                >
+                  <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+                    {Object.entries(bannerStyleConfig).map(([key, config]) => (
+                      <SelectItem key={key} value={key}>
+                        <div className="flex items-center gap-2">
+                          <div className={`w-3 h-3 rounded ${config.color}`} />
+                          {config.label}
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <AnnouncementLinkField
+                value={formData.bannerLink}
+                onChange={bannerLink => setFormData({ ...formData, bannerLink })}
+                error={editingAnnouncement ? updateAnnouncement.error : createAnnouncement.error}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>
+                  <div className="flex items-center gap-2">
+                    <Tag className="h-4 w-4" />
+                    标签文字 (可选)
+                  </div>
+                </Label>
+                <Input
+                  value={formData.tag}
+                  onChange={(e) => setFormData({ ...formData, tag: e.target.value })}
+                  placeholder="如：新功能、限时"
+                  className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>标签颜色</Label>
+                <Select
+                  value={formData.tagColor}
+                  onValueChange={(v) => setFormData({ ...formData, tagColor: v })}
+                >
+                  <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+                    {tagColorOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        <div className="flex items-center gap-2">
+                          <div className={`w-3 h-3 rounded ${option.class}`} />
+                          {option.label}
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>图标</Label>
+                <Select
+                  value={formData.icon}
+                  onValueChange={(v) => setFormData({ ...formData, icon: v })}
+                >
+                  <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+                    {iconOptions.map((icon) => (
+                      <SelectItem key={icon} value={icon}>
+                        {icon}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label style={{ color: 'var(--text-secondary)' }}>图标颜色</Label>
+                <Select
+                  value={formData.iconColor}
+                  onValueChange={(v) => setFormData({ ...formData, iconColor: v })}
+                >
+                  <SelectTrigger className="bg-[var(--bg-tertiary)] border-[var(--border-primary)] text-[var(--text-primary)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+                    <SelectItem value="text-blue-500">蓝色</SelectItem>
+                    <SelectItem value="text-emerald-500">绿色</SelectItem>
+                    <SelectItem value="text-amber-500">黄色</SelectItem>
+                    <SelectItem value="text-rose-500">红色</SelectItem>
+                    <SelectItem value="text-purple-500">紫色</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <AnnouncementScheduleFields
+              value={formData}
+              onChange={(schedule) => setFormData({ ...formData, ...schedule })}
+              startError={startDateError}
+            />
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={closeDialog}
+              className="border-[var(--border-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
+            >
+              取消
+            </Button>
+            <Button
+              data-testid="admin-announcement-save"
+              onClick={handleSubmit}
+              disabled={!formData.title || !formData.content || createAnnouncement.isPending || updateAnnouncement.isPending}
+              className="bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary)]/90"
+            >
+              {createAnnouncement.isPending || updateAnnouncement.isPending ? '保存中...' : '保存'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,87 +1,67 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
-import { NextResponse, type NextRequest } from 'next/server';
-import { Ratelimit } from '@upstash/ratelimit';
-import { Redis } from '@upstash/redis';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
+import { checkRateLimit } from '@/lib/rateLimit';
+import { TRPC_MAX_BATCH_CALLS, trpcCallCount } from '@/lib/trpcBatchLimit';
 import { isEmailVerified, sanitizeRedirectTarget } from '@/lib/auth';
+import { buildVerifyEmailPath, routeCallbackError } from '@/lib/authFlow';
 import { logServerError } from '@/lib/server-log';
-import { resolveAuthAppUrl, resolveSupabaseCookieOptions } from '@/lib/site-config';
+import { isPublicPathname } from '@/lib/public-paths';
+import { BUY_INTENT_PATH, buyIntentPath, parseBuyIntent } from '@/lib/buyIntent';
+import { resolveSupabaseCookieOptions } from '@/lib/site-config';
+import { withEntryLanguage } from '@/lib/entry-language-server';
+import { withConsentRegion } from '@/lib/analytics/consent-region-proxy';
+import { reportCrawlerHit } from '@/lib/analytics/pvuv-crawler';
 
 const SENTRY_TUNNEL_PATH = '/monitoring';
 
-// 公开路径 - 不需要认证
-const PUBLIC_PATHS = [
-  '/login',
-  '/register',
-  '/verify-email',
-  '/maintenance',
-  '/contact',
-  '/tutorials',
-  '/faq',
-  '/terms',
-  '/privacy',
-  '/acceptable-use',
-  '/auth',
-  '/landing',
-  '/api',
-  '/_next',
-  '/_vercel',
-  '/favicon.ico',
-];
-
-// 公开站点路径 - 仅允许公共内容留在 public 域
+// Public site content: open to everyone and still served while maintenance mode is on, like the public
+// host was before the single-host move (E1). Login entry pages are public too but not in this list.
 const PUBLIC_SITE_PATHS = [
   '/maintenance',
   '/landing',
   '/contact',
-  '/tutorials',
   '/faq',
   '/terms',
   '/privacy',
-  '/acceptable-use',
   '/api',
   '/_next',
   '/_vercel',
   '/favicon.ico',
 ];
 
+// Public site pages added by PUBLIC-SITE. Unlike the prefix list above, these match whole path segments
+// only: /zh-tw and /zh-tw/... are public, /zh-twx is not. /refund is the public refund policy
+// (Owner 2026-10-17), matched by segment so /refunds and /refund-x still need login.
+const PUBLIC_SITE_PAGE_PATHS = [
+  '/about',
+  '/features', // Product feature pages (/features and /features/<name>) linked from the public header and footer.
+  '/blog', // The tutorial blog (/blog and /blog/<article>), linked from the public header as 教程.
+  '/zh-tw',
+  '/refund',
+  '/refund-policy', // The formal refund policy text; /refund stays the plain-language summary.
+  '/cookies', // The cookie policy text.
+  '/accessibility', // The public accessibility statement, linked from every public footer.
+  '/founders', // The founder members' wall: read-only, shows only approved cards the member agreed to publish.
+  '/graylum-vs-chatgpt', // The Graylum vs ChatGPT comparison page (the Taiwan version is under /zh-tw).
+  '/pricing', // The public pricing page (moved from /landing/pricing on 2026-10-18; the old address 308s here).
+];
+
+// Other names people type for the pricing page; they lead to it.
 const PUBLIC_PRICING_ENTRY_PATHS = [
-  '/pricing',
   '/plans',
 ];
 
 // 需要速率限制的 API 路径
 const RATE_LIMITED_PATHS = [
-  '/api/ai/stream',
   '/api/trpc',
+  '/api/upload', // Ticket attachment uploads (ARCH-FIX A1).
+  '/api/profile/avatar', // Avatar uploads (PROFILE-AVATAR).
+  '/api/auth/phone/send', // SMS code requests; the route adds a tighter per-IP attempt limit (deep review 11-11 item 7).
 ];
 
 export function normalizeHostname(hostname: string): string {
   return hostname.split(':')[0].toLowerCase().replace(/\.$/, '');
-}
-
-export function isAppDomain(hostname: string): boolean {
-  return hostname === 'app.graylum.com' || hostname.endsWith('.app.graylum.com');
-}
-
-export function isPreviewDeployment(hostname: string): boolean {
-  return hostname.endsWith('.vercel.app');
-}
-
-export function isLocalhost(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
-}
-
-export function isDevEnvironment(hostname: string): boolean {
-  return isLocalhost(hostname) || hostname.endsWith('.github.dev') || hostname.endsWith('.gitpod.io');
-}
-
-export function isPublicSiteDomain(hostname: string): boolean {
-  return (
-    hostname === 'graylum.com' ||
-    hostname === 'www.graylum.com' ||
-    hostname.endsWith('.www.graylum.com')
-  );
 }
 
 // 判断是否为公开路径
@@ -90,15 +70,18 @@ function isPublicPath(pathname: string): boolean {
     return true;
   }
 
-  return PUBLIC_PATHS.some(path => pathname.startsWith(path));
+  return isPublicPathname(pathname);
 }
 
 function isPublicSitePath(pathname: string): boolean {
-  if (isSentryTunnelPath(pathname)) {
+  if (pathname === '/' || isSentryTunnelPath(pathname)) {
     return true;
   }
 
-  return PUBLIC_SITE_PATHS.some(path => pathname.startsWith(path));
+  return (
+    PUBLIC_SITE_PATHS.some(path => pathname.startsWith(path)) ||
+    PUBLIC_SITE_PAGE_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`))
+  );
 }
 
 function isPublicPricingEntryPath(pathname: string): boolean {
@@ -110,15 +93,32 @@ function isSentryTunnelPath(pathname: string): boolean {
 }
 
 function createPublicPricingRedirect(request: NextRequest): NextResponse {
-  const pricingUrl = request.nextUrl.clone();
-  pricingUrl.pathname = '/landing';
-  pricingUrl.hash = 'pricing';
-  return NextResponse.redirect(pricingUrl);
+  // The public pricing page (PAYWALL); query parameters such as ?domain=www are kept.
+  return NextResponse.redirect(new URL(`/pricing${request.nextUrl.search}`, request.url));
+}
+
+// A logged-out visitor goes to login and comes back to the page afterwards. A landing-page buy link opens
+// sign-up instead (the visitor can switch to login there) and returns to that plan's checkout dialog; the return
+// path is rebuilt from the allowed plan values only (Owner 2026-10-17, lib/buyIntent).
+function createLoginRedirect(request: NextRequest): NextResponse {
+  const { pathname, search, searchParams } = request.nextUrl;
+  const loginUrl = new URL('/login', request.url);
+  const intent = pathname === BUY_INTENT_PATH ? parseBuyIntent(searchParams) : null;
+  if (intent) loginUrl.searchParams.set('action', 'signup');
+  loginUrl.searchParams.set('redirect', intent ? buyIntentPath(intent) : `${pathname}${search}`);
+  return NextResponse.redirect(loginUrl);
 }
 
 // 判断是否需要速率限制
 function needsRateLimit(pathname: string): boolean {
   return RATE_LIMITED_PATHS.some(path => pathname.startsWith(path));
+}
+
+// A bearer token or a Supabase session cookie (sb-<ref>-auth-token, possibly chunked). Not verified here:
+// a forged one only moves the caller to the wider per-IP guard, and the API still checks the login.
+function carriesLogin(request: NextRequest): boolean {
+  return /^Bearer \S/.test(request.headers.get('authorization') ?? '')
+    || request.cookies.getAll().some(({ name }) => /^sb-.+-auth-token(\.\d+)?$/.test(name));
 }
 
 function isMaintenanceBypassPath(pathname: string): boolean {
@@ -149,13 +149,40 @@ function getClientIP(request: NextRequest): string {
   return 'unknown';
 }
 
-// 创建 Redis 速率限制器 (懒加载)
-let rateLimiter: Ratelimit | null = null;
-let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
+// GoTrue sends email and OAuth links to /auth/callback. Only when it does not accept the requested
+// redirect does it fall back to the Site URL root, so only the root is handled here: a code goes to
+// the server callback, which exchanges it with the verifier cookie this request carries (with
+// duplicate cookie names the browser client reads the older one first), the expired-link error
+// code goes to the resend page and other errors go to login. Codes on any other page keep their handling.
+export function routeAuthLanding(request: NextRequest): NextResponse | null {
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname !== '/') {
+    return null;
+  }
 
-function shouldFailClosedRateLimit(): boolean {
-  return process.env.RATE_LIMIT_FAIL_CLOSED === 'true';
+  const code = searchParams.get('code');
+  if (code) {
+    const callbackUrl = new URL('/auth/callback', request.url);
+    callbackUrl.searchParams.set('code', code);
+    callbackUrl.searchParams.set('next', sanitizeRedirectTarget(`${pathname}${request.nextUrl.search}`));
+    return NextResponse.redirect(callbackUrl);
+  }
+
+  const callbackError = routeCallbackError(searchParams)?.to;
+  if (callbackError === 'verify-expired') {
+    return NextResponse.redirect(new URL(buildVerifyEmailPath('/app/profile', 'expired'), request.url));
+  }
+
+  // Any other error goes to the login page, which shows it, as when the root still needed login; the root
+  // itself is now the public home page and would drop it.
+  if (callbackError === 'login-error') {
+    return createLoginRedirect(request);
+  }
+
+  return null;
 }
+
+let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
 
 function shouldFailClosedMaintenance(): boolean {
   if (process.env.VERCEL_ENV) {
@@ -165,11 +192,16 @@ function shouldFailClosedMaintenance(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-function createRateLimitUnavailableResponse(): NextResponse {
+function createRateLimitUnavailableResponse(pathname: string): NextResponse {
+  logServerError('api', 'proxy_service_unavailable', {
+    reasonCode: 'RATE_LIMIT_BACKEND_UNAVAILABLE',
+    operation: pathname.includes('account.conversationErasure') ? 'conversation_erasure' : 'api_admission',
+  });
   return new NextResponse(
     JSON.stringify({
       error: 'Service Unavailable',
-      message: '速率限制服务暂时不可用，请稍后再试',
+      message: '服务暂时繁忙，请稍后再试',
+      retryAfter: 60,
     }),
     {
       status: 503,
@@ -227,32 +259,14 @@ async function isMaintenanceModeEnabled(
   }
 }
 
-function getRateLimiter(): Ratelimit | null {
-  if (rateLimiter) return rateLimiter;
-
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-
-  if (!url || !token) {
-    // 未配置 Redis，跳过速率限制
-    return null;
-  }
-
-  try {
-    const redis = new Redis({ url, token });
-    rateLimiter = new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(60, '1 m'), // 60 requests per minute
-      prefix: 'graylum:middleware:',
-      analytics: true,
-    });
-    return rateLimiter;
-  } catch {
-    return null;
-  }
+// ANALYTICS-CONSENT: every response leaves the visitor's statistics region class for the page (consent-region-proxy.ts).
+// ANALYTICS-PVUV: a page fetch by an AI assistant or search crawler is reported to pvuv.ai after the response (never awaited).
+export async function proxy(request: NextRequest, event?: NextFetchEvent) {
+  reportCrawlerHit(request, event);
+  return withConsentRegion(request, await routeRequest(request));
 }
 
-export async function proxy(request: NextRequest) {
+async function routeRequest(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
   const hostname = request.nextUrl.hostname || request.headers.get('host') || '';
   const normalizedHostname = normalizeHostname(hostname);
@@ -260,58 +274,42 @@ export async function proxy(request: NextRequest) {
   // ========================================
   // 速率限制检查 (API 路径)
   // ========================================
+  if (trpcCallCount(pathname, request.nextUrl.searchParams) > TRPC_MAX_BATCH_CALLS) {
+    return NextResponse.json({ error: 'Bad Request', message: `一次最多 ${TRPC_MAX_BATCH_CALLS} 个请求` }, { status: 400 });
+  }
   if (needsRateLimit(pathname)) {
-    const limiter = getRateLimiter();
-    if (!limiter && shouldFailClosedRateLimit()) {
-      return createRateLimitUnavailableResponse();
-    }
-
-    if (limiter) {
-      const ip = getClientIP(request);
-      const identifier = ip;
-
-      try {
-        const result = await limiter.limit(identifier);
-
-        if (!result.success) {
-          const retryAfter = Math.ceil((result.reset - Date.now()) / 1000);
-          return new NextResponse(
-            JSON.stringify({
-              error: 'Too Many Requests',
-              message: `请求过于频繁，请在 ${retryAfter} 秒后重试`,
-              retryAfter,
-            }),
-            {
-              status: 429,
-              headers: {
-                'Content-Type': 'application/json',
-                'X-RateLimit-Limit': result.limit.toString(),
-                'X-RateLimit-Remaining': result.remaining.toString(),
-                'X-RateLimit-Reset': result.reset.toString(),
-                'Retry-After': retryAfter.toString(),
-              },
-            }
-          );
-        }
-      } catch {
-        if (shouldFailClosedRateLimit()) {
-          logServerError('security', 'proxy_rate_limit_check_failed_denying_request');
-          return createRateLimitUnavailableResponse();
-        }
-
-        logServerError('security', 'proxy_rate_limit_check_failed_allowing_request');
-      }
+    const result = await checkRateLimit(getClientIP(request), carriesLogin(request) ? 'ip_session' : 'ip');
+    if (result.reason === 'unavailable') return createRateLimitUnavailableResponse(pathname);
+    if (!result.success) {
+      const retryAfter = result.retryAfter ?? 60;
+      return NextResponse.json({
+        error: 'Too Many Requests',
+        message: `请求过于频繁，请在 ${retryAfter} 秒后重试`,
+        retryAfter,
+      }, {
+        status: 429,
+        headers: {
+          'X-RateLimit-Limit': result.limit.toString(),
+          'X-RateLimit-Remaining': result.remaining.toString(),
+          'X-RateLimit-Reset': result.reset.toString(),
+          'Retry-After': retryAfter.toString(),
+        },
+      });
     }
   }
 
-  // 判断域名类型
-  const isAppDomainMatch = isAppDomain(normalizedHostname);
-  const isPublicSiteDomainMatch = isPublicSiteDomain(normalizedHostname);
-  const isPreviewDeploymentMatch = isPreviewDeployment(normalizedHostname);
-  const isDevEnvironmentMatch = isDevEnvironment(normalizedHostname);
-  const domainParam = request.nextUrl.searchParams.get('domain');
-  const isPreviewPublicSitePricingEntry =
-    isPreviewDeploymentMatch && domainParam === 'www' && isPublicPricingEntryPath(pathname);
+  const authLandingRedirect = routeAuthLanding(request);
+  if (authLandingRedirect) {
+    return authLandingRedirect;
+  }
+
+  if (isPublicPricingEntryPath(pathname)) return createPublicPricingRedirect(request);
+  // The tRPC route owns session refresh and maintenance enforcement after the IP/batch gates.
+  // Other APIs keep their cookie refresh here. /maintenance can redirect a signed-in administrator.
+  if (pathname.startsWith('/api/trpc/') ||
+      (isPublicSitePath(pathname) && !pathname.startsWith('/api') && pathname !== '/maintenance')) {
+    return NextResponse.next({ request });
+  }
 
   let supabaseResponse = NextResponse.next({
     request,
@@ -356,32 +354,16 @@ export async function proxy(request: NextRequest) {
   }
 
   // ========================================
-  // 认证与路由逻辑
+  // 认证与路由逻辑：所有主机按路径判断（E1 单主机，SEO_GEO_SPEC 第 2、15 节）
   // ========================================
 
-  if (isPreviewPublicSitePricingEntry) {
-    return createPublicPricingRedirect(request);
+  if (maintenanceModeEnabled && isAdminUser && pathname === '/maintenance') {
+    return NextResponse.redirect(new URL('/admin', request.url));
   }
 
-  // 公开站点域名: 展示着陆页 (公开访问)
-  if (isPublicSiteDomainMatch) {
-    // 根路径重写到着陆页
-    if (pathname === '/') {
-      const url = request.nextUrl.clone();
-      url.pathname = '/landing';
-      return NextResponse.rewrite(url);
-    }
-
-    if (isPublicPricingEntryPath(pathname)) {
-      return createPublicPricingRedirect(request);
-    }
-
-    if (isPublicSitePath(pathname)) {
-      return supabaseResponse;
-    }
-
-    const appUrl = new URL(`${pathname}${request.nextUrl.search}`, resolveAuthAppUrl());
-    return NextResponse.redirect(appUrl);
+  // Public site pages stay open, also during maintenance.
+  if (isPublicSitePath(pathname)) {
+    return supabaseResponse;
   }
 
   if (maintenanceModeEnabled && !isAdminUser && !isMaintenanceBypassPath(pathname)) {
@@ -390,105 +372,30 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(maintenanceUrl);
   }
 
-  if (maintenanceModeEnabled && isAdminUser && pathname === '/maintenance') {
-    return NextResponse.redirect(new URL('/admin', request.url));
-  }
-
-  // www 域名允许所有访问，不需要认证
-  if (isPublicSitePath(pathname)) {
-    return supabaseResponse;
-  }
-
-  // app 域名: 应用后台 (需要认证)
-  if (isAppDomainMatch || isPreviewDeploymentMatch) {
-    // 公开路径允许访问
-    if (isPublicPath(pathname)) {
-      // 已登录用户访问登录页时重定向到首页
-      if ((pathname === '/login' || pathname === '/register') && user) {
-        const requestedRedirect = sanitizeRedirectTarget(request.nextUrl.searchParams.get('redirect'));
-        if (!userIsVerified) {
-          const verifyUrl = new URL('/verify-email', request.url);
-          verifyUrl.searchParams.set('email', user.email ?? '');
-          verifyUrl.searchParams.set('redirect', requestedRedirect);
-          return NextResponse.redirect(verifyUrl);
-        }
-        return NextResponse.redirect(new URL(requestedRedirect, request.url));
-      }
-      return supabaseResponse;
-    }
-
-    // 非公开路径需要登录
-    if (!user) {
-      const loginUrl = new URL('/login', request.url);
-      const redirectTarget = `${pathname}${request.nextUrl.search}`;
-      loginUrl.searchParams.set('redirect', redirectTarget);
-      return NextResponse.redirect(loginUrl);
-    }
-
-    if (!userIsVerified) {
-      const verifyUrl = new URL('/verify-email', request.url);
-      verifyUrl.searchParams.set('email', user.email ?? '');
-      verifyUrl.searchParams.set('redirect', `${pathname}${request.nextUrl.search}`);
-      return NextResponse.redirect(verifyUrl);
-    }
-
-    return supabaseResponse;
-  }
-
-  // 开发环境 (localhost / GitHub Codespaces / Gitpod): 根据查询参数判断
-  if (isDevEnvironmentMatch) {
-    // 开发环境使用查询参数 ?domain=www 模拟 www 域名
-    if (domainParam === 'www') {
-      if (isPublicPricingEntryPath(pathname)) {
-        return createPublicPricingRedirect(request);
-      }
-
-      // 根路径重写到着陆页
-      if (pathname === '/' || pathname === '') {
-        // 使用 redirect 而非 rewrite 确保页面正确加载
-        const landingUrl = new URL('/landing', request.url);
-        landingUrl.searchParams.set('domain', 'www');
-        return NextResponse.redirect(landingUrl);
-      }
-      // /landing 路径直接访问，允许公开访问
-      if (pathname === '/landing') {
-        return supabaseResponse;
-      }
-      // 模拟 www 域名，公开访问
-      return supabaseResponse;
-    }
-
-    // 默认行为: 模拟 app 域名逻辑
-    // /landing 路径在开发环境始终允许访问
-    if (pathname === '/landing') {
-      return supabaseResponse;
-    }
-
-    if (!isPublicPath(pathname) && !user) {
-      const loginUrl = new URL('/login', request.url);
-      const redirectTarget = `${pathname}${request.nextUrl.search}`;
-      loginUrl.searchParams.set('redirect', redirectTarget);
-      return NextResponse.redirect(loginUrl);
-    }
-
-    if (!isPublicPath(pathname) && user && !userIsVerified) {
-      const verifyUrl = new URL('/verify-email', request.url);
-      verifyUrl.searchParams.set('email', user.email ?? '');
-      verifyUrl.searchParams.set('redirect', `${pathname}${request.nextUrl.search}`);
-      return NextResponse.redirect(verifyUrl);
-    }
-
-    // 已登录用户访问登录页时重定向到首页
+  // Login entry pages and the other public paths open without a session.
+  if (isPublicPath(pathname)) {
+    // 已登录用户访问登录页时重定向到回跳目标
     if ((pathname === '/login' || pathname === '/register') && user) {
       const requestedRedirect = sanitizeRedirectTarget(request.nextUrl.searchParams.get('redirect'));
       if (!userIsVerified) {
         const verifyUrl = new URL('/verify-email', request.url);
-        verifyUrl.searchParams.set('email', user.email ?? '');
         verifyUrl.searchParams.set('redirect', requestedRedirect);
-        return NextResponse.redirect(verifyUrl);
+        return NextResponse.redirect(await withEntryLanguage(verifyUrl, request, null));
       }
-      return NextResponse.redirect(new URL(requestedRedirect, request.url));
+      return NextResponse.redirect(await withEntryLanguage(new URL(requestedRedirect, request.url), request, user.id));
     }
+    return supabaseResponse;
+  }
+
+  // Everything else (/app/*, /admin/* and any page not listed as public) needs a verified login.
+  if (!user) {
+    return createLoginRedirect(request);
+  }
+
+  if (!userIsVerified) {
+    const verifyUrl = new URL('/verify-email', request.url);
+    verifyUrl.searchParams.set('redirect', `${pathname}${request.nextUrl.search}`);
+    return NextResponse.redirect(verifyUrl);
   }
 
   return supabaseResponse;
@@ -500,8 +407,12 @@ export const config = {
      * Match all request paths except for the ones starting with:
      * - _next/static (static files)
      * - _next/image (image optimization files)
+     * - fonts/misans/ (public font binaries and license notices only)
+     * - fonts/noto-sans-cjk-display/ (style sample D's heading font and its license notice only)
+     * - robots.txt, sitemap.xml (exact public crawler files)
      * - favicon.ico (favicon file)
+     * - image files, except under api/: an API path ending in .png is still an API call and keeps its admission checks
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/(?:static|image)|fonts/(?:misans|noto-sans-cjk-display)/|favicon.ico|robots\\.txt$|sitemap\\.xml$|(?!api/).*\\.(?:svg|png|jpe?g|gif|webp)$).*)',
   ],
 };

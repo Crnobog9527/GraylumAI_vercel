@@ -6,7 +6,10 @@ MAX_WORKFLOW_BYTES = 512 * 1024
 REQUIRED_WORKFLOW_FILES = %w[ci.yml security.yml].freeze
 ALLOWED_REQUIRED_BRANCHES = %w[main staging develop].freeze
 ALLOWED_GITHUB_CONTEXTS = %w[github.sha github.event_name].freeze
+# Top-level concurrency.group may also read the PR number (an integer) to cancel superseded runs.
+CONCURRENCY_GROUP_GITHUB_CONTEXTS = (ALLOWED_GITHUB_CONTEXTS + %w[github.event.pull_request.number]).freeze
 APPROVED_ACTION_REPOSITORIES = %w[
+  actions/cache
   actions/checkout
   actions/dependency-review-action
   actions/download-artifact
@@ -86,7 +89,7 @@ def required_event_configuration_failures(file, event_name, configuration)
       failures << "#{file}: required #{event_name} trigger must not use #{forbidden_filter}"
     end
   end
-  if event_name == 'pull_request' && configuration.key?('types')
+  if event_name == 'pull_request' && configuration.key?('types') && !required_pull_request_types?(configuration['types'])
     failures << "#{file}: required pull_request trigger must not use types"
   elsif event_name == 'push' && configuration.key?('types')
     failures << "#{file}: required push trigger configuration is invalid"
@@ -120,6 +123,14 @@ def required_event_configuration_failures(file, event_name, configuration)
   end
 
   failures
+end
+
+# The default pull_request activity types plus ready_for_review (still accepted; CI itself lists no types since Owner 2026-11-03, when a
+# draft pull request began running the slow database jobs like a ready one). Listing types is otherwise forbidden because a narrower list would stop a required check running.
+REQUIRED_PULL_REQUEST_TYPES = %w[opened ready_for_review reopened synchronize].freeze
+
+def required_pull_request_types?(types)
+  types.is_a?(Array) && types.all? { |type| type.is_a?(String) } && types.sort == REQUIRED_PULL_REQUEST_TYPES
 end
 
 def required_workflow_trigger_failures(file, events)
@@ -274,9 +285,9 @@ def github_contexts_in_implicit_if_expression(value)
   github_contexts_in_expression(value).uniq
 end
 
-def forbidden_github_contexts?(contexts)
+def forbidden_github_contexts?(contexts, allowed = ALLOWED_GITHUB_CONTEXTS)
   contexts.any? do |context|
-    !ALLOWED_GITHUB_CONTEXTS.include?(context)
+    !allowed.include?(context)
   end
 end
 
@@ -351,8 +362,16 @@ files.each do |file|
     failures << "#{file}: trusted_policy_material_v1 workflows must not declare or pass secrets"
   end
 
+  concurrency = workflow['concurrency']
+  if concurrency.is_a?(Hash) && concurrency['group'].is_a?(String) &&
+     forbidden_github_contexts?(github_contexts_in_wrapped_expressions(concurrency['group']), CONCURRENCY_GROUP_GITHUB_CONTEXTS)
+    failures << "#{file}: direct github context interpolation is forbidden except github.sha and github.event_name (concurrency.group may also use github.event.pull_request.number)"
+  end
+  # The group string was context-checked above; it still goes through every other check below.
+  group = concurrency.is_a?(Hash) && concurrency['group'].is_a?(String) ? concurrency['group'] : nil
+
   each_string(workflow) do |value|
-    if forbidden_github_context_in_wrapped_expressions?(value)
+    if !value.equal?(group) && forbidden_github_context_in_wrapped_expressions?(value)
       failures << "#{file}: direct github context interpolation is forbidden except github.sha and github.event_name"
     end
     next unless secret_reference?(value)

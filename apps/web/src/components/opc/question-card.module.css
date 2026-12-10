@@ -1,0 +1,60 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/*
+ * The mentor's open question, on the light OPC workbench (DESIGN.md U0/U1): site font, #262626 text,
+ * #777 secondary text, quiet #ececec borders. A compact choice list like Claude.ai/ChatGPT: rows that
+ * highlight on hover, a small recommended tag, the reason as secondary text.
+ */
+.card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid #ececec;border-radius:12px;background:#fff;
+  font-family:var(--font-primary);color:#262626}
+.head{margin:0;color:#6b6b6b;font-size:12px;font-weight:400;line-height:18px}
+.question{margin:0;color:#262626;font-size:14px;font-weight:500;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.options{display:grid;gap:2px;margin:2px 0 0}
+.optionItem{display:grid}
+.card .option{display:flex;align-items:baseline;gap:8px;width:100%;min-height:36px;margin:0;padding:7px 8px;border:0;border-radius:8px;
+  background:transparent;box-shadow:none;color:#262626;font:inherit;font-size:13px;font-weight:400;line-height:1.6;text-align:left;
+  white-space:normal;overflow-wrap:anywhere;cursor:pointer;transition:background var(--transition-fast)}
+.card .option:hover:not(:disabled),.card .option:focus-visible{background:#f4f4f5;outline:0}
+.card .option:disabled{color:#6b6b6b;cursor:not-allowed}
+.card .other{color:#6b6b6b}
+.tag{flex:none;padding:0 6px;border-radius:999px;background:#f4efe3;color:#7a5f2c;font-size:11px;line-height:18px;white-space:nowrap}
+/* The mentor's reason, directly under the recommended option and aligned with its text. */
+.reason{margin:-4px 0 4px;padding:0 8px;color:#6b6b6b;font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The card's own box (profile links), under the options. 16px text keeps a phone from zooming in on focus. */
+.box{display:grid;gap:6px}
+.hint{margin:0;color:#6b6b6b;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #e6e6e6;border-radius:10px;background:#fff;color:#262626;
+  font:inherit;font-size:13px;line-height:20px;resize:vertical}
+.input:focus-visible{border-color:#a1a1aa;outline:0}
+.card .send{justify-self:end;min-height:34px;padding:6px 16px;border:0;border-radius:10px;background:#262626;color:#fff;font:inherit;
+  font-size:13px;line-height:20px;cursor:pointer}
+.card .send:disabled{background:#e4e4e7;color:#6b6b6b;cursor:not-allowed}
+/* Docked inside the composer, above the text box: the composer draws the border. */
+.docked{position:relative;margin:0;padding:0 0 10px;border:0;border-bottom:1px solid #ececec;border-radius:0;background:none}
+/* Docked, the options wrap as compact chips, so every one is in view without scrolling (defect E, Owner 2026-11-27: a list of
+   five rows was cut to its first one above the box). The recommended option's reason takes its own line right after it. */
+.docked .options{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.docked .optionItem{display:contents}
+.card.docked .option{width:auto;max-width:100%;min-height:34px;padding:6px 12px;border:1px solid #e6e6e6;border-radius:10px;line-height:20px}
+.card.docked .option:hover:not(:disabled),.card.docked .option:focus-visible{border-color:#d4d4d8}
+.docked .reason{flex-basis:100%;margin:0 0 2px;padding:0 4px}
+/* Options with a line of explanation read as rows, not chips: the name, then its line, the whole row clickable. */
+.described .option{flex-wrap:wrap;column-gap:8px;row-gap:0}
+.detail{flex-basis:100%;color:#6b6b6b;font-size:12px;line-height:18px}
+.docked .options.described{display:grid}
+.docked .options.described .optionItem{display:grid}
+.card.docked .described .option{width:100%}
+/* The 32px fold button reaches below the 18px title into the question line: keep both clear of it. */
+.docked .head,.docked .question{padding-right:36px}
+/* At least 32px to tap; inside the box so the scrolling dock never overflows. */
+.dismiss{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:50%;
+  background:none;color:#6b6b6b;cursor:pointer}
+.dismiss:hover{background:#f2f2f2;color:#262626}
+.folded{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid #ececec;border-radius:10px;background:#fff;
+  font-family:var(--font-primary);font-size:13px;line-height:1.6;color:#262626}
+.foldedText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foldedText .head{display:inline;margin-right:8px}
+.folded button.show{flex:none;min-height:0;padding:0;border:0;background:none;color:#555;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer}
+@media(max-width:480px){.card .option,.card .send{min-height:44px}.input{font-size:16px}.docked{padding-bottom:8px}}
+/* A phone keeps the docked card to the question and its options (the section is still named "AI 教练提问" for assistive tech), so
+   the conversation keeps its reading room above it. */
+@media(max-width:639px){.docked .head{display:none}}

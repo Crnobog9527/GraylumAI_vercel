@@ -1,13 +1,10 @@
-import { router, protectedProcedure, adminProcedure } from '../trpc';
+import { router, protectedProcedure } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
+import { createSafeServiceUnavailableError } from '../lib/publicError';
 import { logger } from '../lib/logger';
-import {
-  countsAsCreditSpend,
-  normalizeCreditLedgerType,
-  normalizeCreditTransactionRow,
-} from '../services/creditLedger';
+import { normalizeCreditTransactionRow } from '../services/creditLedger';
+import { readCreditSummary, utcMonthStart, UsageStatsReadError } from '../services/usageStats';
 import {
   CREDIT_BALANCE_UNAVAILABLE_MESSAGE,
   classifyCreditBalanceFailure,
@@ -51,24 +48,6 @@ type TransactionStatus = z.infer<typeof TransactionStatus>;
 // 输入验证 Schema
 // ============================================================================
 
-const DeductCreditsInput = z.object({
-  amount: z.number().positive('扣除金额必须为正数').int('积分必须为整数'),
-  reason: z.string().min(1, '请提供扣除原因').max(500).optional(),
-  referenceId: z.string().optional(), // 关联的业务ID（如订单ID）
-  referenceType: z.string().optional(), // 关联类型（如 'order', 'service'）
-  idempotencyKey: z.string().optional(), // 幂等键，防止重复扣除
-});
-
-const AddCreditsInput = z.object({
-  amount: z.number().positive('添加金额必须为正数').int('积分必须为整数'),
-  type: TransactionType.default('bonus'),
-  reason: z.string().min(1).max(500).optional(),
-  referenceId: z.string().optional(),
-  referenceType: z.string().optional(),
-  idempotencyKey: z.string().optional(),
-  expiresAt: z.string().datetime().optional(), // 积分过期时间
-});
-
 const GetTransactionsInput = z.object({
   limit: z.number().min(1).max(100).default(20),
   cursor: z.string().optional(), // 分页游标
@@ -76,72 +55,31 @@ const GetTransactionsInput = z.object({
   status: TransactionStatus.optional(), // 按状态筛选
   startDate: z.string().datetime().optional(), // 开始日期
   endDate: z.string().datetime().optional(), // 结束日期
+  // Owner 2026-10-25「只给用户看实际扣费」：个人中心积分记录不列调用前的预留和释放、0 积分的扣费行（数据不动）。
+  actualOnly: z.boolean().optional(),
 });
 
-// ============================================================================
-// 辅助函数
-// ============================================================================
-
 /**
- * 检查幂等性（防止重复操作）
- *
- * credit_transactions has a user-scoped idempotency key unique index.
+ * 个人中心不列的两类行，只按明确字段判断，不看描述文字：
+ * - 调用前的预留与释放：成对出现、合计为零（bill2 按调用/按轮次预留，评审团、报告也走同一对 reason_code）；
+ * - 0 积分的扣费行（ledger_type spend、amount 0）：没有实际扣积分。
+ * 补偿（bill2_compensation）、争议冻结、管理员调整、有金额的扣费、到账、退款都不在内。
  */
-export async function checkIdempotency(
-  supabase: any,
-  userId: string,
-  idempotencyKey: string
-): Promise<{ exists: boolean; transactionId?: string }> {
-  const { data, error } = await supabase
-    .from('credit_transactions')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('idempotency_key', idempotencyKey)
-    .maybeSingle();
-
-  if (error) {
-    throw createSafeInternalError(error, '积分操作校验失败，请稍后重试');
-  }
-
-  if (data?.id) {
-    return {
-      exists: true,
-      transactionId: data.id,
-    };
-  }
-
-  return {
-    exists: false,
-  };
+export const RESERVATION_REASON_CODES = ['bill2_reserve', 'bill2_release'] as const;
+export function isReservationLedgerRow(row: { ledger_type?: string | null; reason_code?: string | null }) {
+  return row.ledger_type === 'adjustment'
+    && (RESERVATION_REASON_CODES as readonly string[]).includes(row.reason_code ?? '');
 }
-
-function normalizeTransactionType(type: TransactionType): 'addition' | 'deduction' | 'purchase' | 'refund' {
-  switch (type) {
-    case 'purchase':
-      return 'purchase';
-    case 'refund':
-      return 'refund';
-    case 'checkin':
-      return 'addition';
-    default:
-      return 'addition';
-  }
+export function isZeroSpendLedgerRow(row: { ledger_type?: string | null; amount?: number | string | null }) {
+  return row.ledger_type === 'spend' && row.amount !== null && row.amount !== undefined && Number(row.amount) === 0;
 }
-
-function buildAdminCreditDeductionIdempotencyKey(adminId: string, idempotencyKey?: string | null): string | null {
-  if (!idempotencyKey) {
-    return null;
-  }
-
-  return `admin_credit_deduction:${adminId}:${idempotencyKey}`;
-}
-
-function formatAdminCreditDeductionDescription(reason?: string | null): string {
-  const normalizedReason = reason?.trim() || '积分消费';
-  return normalizedReason.toLowerCase().includes('admin') || normalizedReason.includes('管理员')
-    ? normalizedReason
-    : `[Admin] ${normalizedReason}`;
-}
+export const isHiddenFromCreditRecords = (row: { ledger_type?: string | null; reason_code?: string | null; amount?: number | string | null }) =>
+  isReservationLedgerRow(row) || isZeroSpendLedgerRow(row);
+// 与上面两条判断正好相反的 PostgREST 条件（两组 or 之间是"且"）：空值也保留（NOT IN 遇到 NULL 会把行一起滤掉）。
+export const ACTUAL_LEDGER_FILTERS = [
+  `ledger_type.is.null,ledger_type.neq.adjustment,reason_code.is.null,reason_code.not.in.(${RESERVATION_REASON_CODES.join(',')})`,
+  'ledger_type.is.null,ledger_type.neq.spend,amount.neq.0',
+] as const;
 
 // ============================================================================
 // 积分路由器
@@ -172,222 +110,12 @@ export const creditsRouter = router({
   }),
 
   /**
-   * 扣除积分
-   * 
-   * 注意：生产环境建议使用数据库事务（Supabase RPC）确保原子性
-   * 这里使用乐观锁定策略作为替代方案
-   */
-  deductCredits: adminProcedure
-    .input(DeductCreditsInput)
-    .mutation(async ({ ctx, input }) => {
-      const { amount, reason, referenceId, referenceType, idempotencyKey } = input;
-      const adminIdempotencyKey = buildAdminCreditDeductionIdempotencyKey(ctx.profileId, idempotencyKey);
-
-      // 1. 幂等性检查
-      if (adminIdempotencyKey) {
-        const idempotencyCheck = await checkIdempotency(
-          ctx.supabase,
-          ctx.profileId,
-          adminIdempotencyKey
-        );
-        if (idempotencyCheck.exists) {
-          // 返回已存在的交易结果
-          const { data: existingTxn } = await ctx.supabase
-            .from('credit_transactions')
-            .select('*')
-            .eq('id', idempotencyCheck.transactionId)
-            .single();
-
-          return {
-            success: true,
-            transactionId: idempotencyCheck.transactionId,
-            message: '交易已处理（幂等性检查）',
-            transaction: existingTxn,
-          };
-        }
-      }
-
-      // 2. 获取当前余额（带版本号用于乐观锁）
-      const { data: profile, error: profileError } = await ctx.supabase
-        .from('profiles')
-        .select('credits, updated_at')
-        .eq('id', ctx.profileId)
-        .single();
-
-      if (profileError || !profile) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '用户资料不存在',
-        });
-      }
-
-      // 3. 余额检查
-      if (profile.credits < amount) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: `积分不足。当前余额: ${profile.credits}，需要: ${amount}`,
-        });
-      }
-
-      const newCredits = profile.credits - amount;
-
-      // 4. 使用乐观锁更新余额
-      // 只有当 updated_at 没变时才更新（防止并发修改）
-      const { data: updateResult, error: updateError } = await ctx.supabase
-        .from('profiles')
-        .update({
-          credits: newCredits,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', ctx.profileId)
-        .eq('updated_at', profile.updated_at) // 乐观锁条件
-        .select()
-        .single();
-
-      if (updateError || !updateResult) {
-        throw new TRPCError({
-          code: 'CONFLICT',
-          message: '积分更新冲突，请重试。可能有其他操作正在进行。',
-        });
-      }
-
-      // 5. 记录交易
-      const { data: transaction, error: txnError } = await ctx.supabase
-        .from('credit_transactions')
-        .insert({
-          user_id: ctx.profileId,
-          type: 'deduction',
-          amount: -amount, // 负数表示扣除
-          description: formatAdminCreditDeductionDescription(reason),
-          idempotency_key: adminIdempotencyKey,
-        })
-        .select()
-        .single();
-
-      if (txnError) {
-        // 交易记录失败，但积分已扣除
-        // 生产环境应该有补偿机制或告警
-        logger.error('billing', 'credits_deduction_transaction_record_failed', {
-          code: txnError.code,
-        });
-      }
-
-      return {
-        success: true,
-        transactionId: transaction?.id,
-        previousCredits: profile.credits,
-        newCredits,
-        amountDeducted: amount,
-        transaction,
-      };
-    }),
-
-  /**
-   * 添加积分
-   */
-  addCredits: adminProcedure
-    .input(AddCreditsInput)
-    .mutation(async ({ ctx, input }) => {
-      const { amount, type, reason, referenceId, referenceType, idempotencyKey, expiresAt } = input;
-
-      // 1. 幂等性检查
-      if (idempotencyKey) {
-        const idempotencyCheck = await checkIdempotency(
-          ctx.supabase,
-          ctx.profileId,
-          idempotencyKey
-        );
-        if (idempotencyCheck.exists) {
-          const { data: existingTxn } = await ctx.supabase
-            .from('credit_transactions')
-            .select('*')
-            .eq('id', idempotencyCheck.transactionId)
-            .single();
-
-          return {
-            success: true,
-            transactionId: idempotencyCheck.transactionId,
-            message: '交易已处理（幂等性检查）',
-            transaction: existingTxn,
-          };
-        }
-      }
-
-      // 2. 获取当前余额
-      const { data: profile, error: profileError } = await ctx.supabase
-        .from('profiles')
-        .select('credits, updated_at')
-        .eq('id', ctx.profileId)
-        .single();
-
-      if (profileError || !profile) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: '用户资料不存在',
-        });
-      }
-
-      const newCredits = profile.credits + amount;
-
-      // 3. 乐观锁更新余额
-      const updateData: Record<string, any> = {
-        credits: newCredits,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { data: updateResult, error: updateError } = await ctx.supabase
-        .from('profiles')
-        .update(updateData)
-        .eq('id', ctx.profileId)
-        .eq('updated_at', profile.updated_at)
-        .select()
-        .single();
-
-      if (updateError || !updateResult) {
-        throw new TRPCError({
-          code: 'CONFLICT',
-          message: '积分更新冲突，请重试',
-        });
-      }
-
-      // 4. 记录交易
-      const normalizedType = normalizeTransactionType(type);
-
-      const { data: transaction, error: txnError } = await ctx.supabase
-        .from('credit_transactions')
-        .insert({
-          user_id: ctx.profileId,
-          type: normalizedType,
-          amount: amount, // 正数表示增加
-          description: reason ?? getDefaultReason(type),
-          idempotency_key: idempotencyKey ?? null,
-        })
-        .select()
-        .single();
-
-      if (txnError) {
-        logger.error('billing', 'credits_addition_transaction_record_failed', {
-          code: txnError.code,
-        });
-      }
-
-      return {
-        success: true,
-        transactionId: transaction?.id,
-        previousCredits: profile.credits,
-        newCredits,
-        amountAdded: amount,
-        transaction,
-      };
-    }),
-
-  /**
    * 获取积分交易记录（分页）
    */
   getCreditTransactions: protectedProcedure
     .input(GetTransactionsInput)
     .query(async ({ ctx, input }) => {
-      const { limit, cursor, type, status: _status, startDate, endDate } = input;
+      const { limit, cursor, type, status: _status, startDate, endDate, actualOnly } = input;
 
       // 构建查询
       let query = ctx.supabase
@@ -397,7 +125,11 @@ export const creditsRouter = router({
         .order('created_at', { ascending: false })
         .limit(limit + 1); // 多取一条用于判断是否有下一页
 
-      // 应用筛选条件
+      // 应用筛选条件（在数据库里过滤，分页和条数都是过滤后的）
+      if (actualOnly) {
+        for (const filter of ACTUAL_LEDGER_FILTERS) query = query.or(filter);
+      }
+
       if (type) {
         query = query.eq('type', type);
       }
@@ -428,7 +160,12 @@ export const creditsRouter = router({
       // 处理分页
       const hasNextPage = transactions && transactions.length > limit;
       const rawItems = hasNextPage ? transactions.slice(0, limit) : transactions ?? [];
-      const items = rawItems.map((transaction: any) => normalizeCreditTransactionRow(transaction));
+      // 只给用户看实际扣费时，隐藏的预留/释放行不在列表里，而账本的 balance_after 是含预留的真实余额：
+      // 并发的几笔扣费各自带出“其余还没结算的冻结”，列出来的余额和起始余额、连续扣费都对不上，所以这个视图不带余额。
+      const items = rawItems.map((transaction: any) => {
+        const row = normalizeCreditTransactionRow(transaction);
+        return actualOnly ? { ...row, balance_after: null } : row;
+      });
       const nextCursor = hasNextPage && items.length > 0
         ? items[items.length - 1].created_at
         : undefined;
@@ -451,129 +188,28 @@ export const creditsRouter = router({
     .query(async ({ ctx, input }) => {
       const { period } = input;
 
-      // 计算时间范围
+      // 时间范围。'month' 是本自然月（UTC），和个人中心其他"本月消耗"同一口径（Owner 2026-10-25：只给用户看实际扣费）；
+      // 之前这里是最近 30 天，同一页上两个"本月消耗"对不上。
       const now = new Date();
-      let startDate: Date | null = null;
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const yearAgo = new Date(now);
+      yearAgo.setUTCFullYear(now.getUTCFullYear() - 1);
+      const startDate = period === 'day' ? new Date(now.getTime() - DAY_MS)
+        : period === 'week' ? new Date(now.getTime() - 7 * DAY_MS)
+        : period === 'month' ? utcMonthStart(now)
+        : period === 'year' ? yearAgo
+        : null;
 
-      switch (period) {
-        case 'day':
-          startDate = new Date(now.setDate(now.getDate() - 1));
-          break;
-        case 'week':
-          startDate = new Date(now.setDate(now.getDate() - 7));
-          break;
-        case 'month':
-          startDate = new Date(now.setMonth(now.getMonth() - 1));
-          break;
-        case 'year':
-          startDate = new Date(now.setFullYear(now.getFullYear() - 1));
-          break;
-        case 'all':
-          startDate = null;
-          break;
-      }
-
-      // 获取交易统计
-      let query = ctx.supabase
-        .from('credit_transactions')
-        .select('*')
-        .eq('user_id', ctx.profileId);
-
-      if (startDate) {
-        query = query.gte('created_at', startDate.toISOString());
-      }
-
-      const { data: transactions, error } = await query;
-
-      // 如果查询失败（可能是表不存在），返回默认值而不是抛出错误
-      if (error) {
-        logger.error('billing', 'credits_summary_query_failed', {
-          code: error.code,
-        });
-        return {
-          totalEarned: 0,
-          totalSpent: 0,
-          transactionCount: 0,
-          byType: {},
-          byLedgerType: {},
-        };
-      }
-
-      // 计算统计数据
-      const summary = {
-        totalEarned: 0,
-        totalSpent: 0,
-        transactionCount: transactions?.length ?? 0,
-        byType: {} as Record<string, { count: number; amount: number }>,
-        byLedgerType: {} as Record<string, { count: number; amount: number }>,
-      };
-
-      transactions?.forEach((txn) => {
-        const ledgerType = normalizeCreditLedgerType(txn);
-        if (ledgerType === 'grant' && txn.amount > 0) {
-          summary.totalEarned += txn.amount;
-        }
-        if (countsAsCreditSpend(txn)) {
-          summary.totalSpent += Math.abs(txn.amount);
-        }
-
-        if (!summary.byType[txn.type]) {
-          summary.byType[txn.type] = { count: 0, amount: 0 };
-        }
-        summary.byType[txn.type].count += 1;
-        summary.byType[txn.type].amount += txn.amount;
-
-        if (!summary.byLedgerType[ledgerType]) {
-          summary.byLedgerType[ledgerType] = { count: 0, amount: 0 };
-        }
-        summary.byLedgerType[ledgerType].count += 1;
-        summary.byLedgerType[ledgerType].amount += txn.amount;
-      });
-
-      return summary;
-    }),
-
-  /**
-   * 检查积分是否足够（用于前端预检）
-   */
-  checkSufficientCredits: protectedProcedure
-    .input(z.object({ amount: z.number().positive() }))
-    .query(async ({ ctx, input }) => {
-      let currentCredits: number;
+      // 在数据库里求和（usage_credit_summary_for_user）：不分页读流水会在行数上限处被截断，合计就偏小。
+      // 读不到时报错，不返回全 0 冒充真实汇总。
       try {
-        currentCredits = await readCreditBalance(ctx.supabase, ctx.profileId);
+        if (!ctx.hasSupabaseAdminPrivileges) throw new UsageStatsReadError(null);
+        return await readCreditSummary(ctx.supabaseAdmin, ctx.profileId, startDate);
       } catch (error) {
-        logger.error('billing', 'credits_sufficiency_balance_unavailable', {
-          reason: classifyCreditBalanceFailure(error),
+        logger.error('billing', 'credits_summary_query_failed', {
+          code: error instanceof UsageStatsReadError ? error.code : null,
         });
-        throw createSafeServiceUnavailableError(error, CREDIT_BALANCE_UNAVAILABLE_MESSAGE);
+        throw createSafeServiceUnavailableError(error, '积分汇总暂时无法读取，请稍后重试');
       }
-      const sufficient = currentCredits >= input.amount;
-
-      return {
-        sufficient,
-        currentCredits,
-        requiredAmount: input.amount,
-        shortfall: sufficient ? 0 : input.amount - currentCredits,
-      };
     }),
 });
-
-// ============================================================================
-// 辅助函数
-// ============================================================================
-
-function getDefaultReason(type: TransactionType): string {
-  const reasons: Record<TransactionType, string> = {
-    purchase: '积分购买',
-    consumption: '积分消费',
-    refund: '退款返还',
-    bonus: '奖励积分',
-    checkin: '签到奖励',
-    adjustment: '系统调整',
-    transfer_in: '积分转入',
-    transfer_out: '积分转出',
-    expiration: '积分过期',
-  };
-  return reasons[type] ?? '积分变动';
-}
