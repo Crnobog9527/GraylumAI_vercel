@@ -16,7 +16,7 @@ import { createStripeReadonly } from './stripe-readonly.mjs';
 import { stopProcessGroup } from './process-control.mjs';
 import { blocksLaterConfiguration, releaseSuitePlan, suiteState } from './release-results.mjs';
 import { createMemoryWatch, devServerNodeOptions, withoutMeasurements } from './dev-server-memory.mjs';
-import { createStallWatch } from './dev-server-stalls.mjs';
+import { readCompileSpans, createStallWatch } from './dev-server-stalls.mjs';
 import { startStack } from './stack.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -157,7 +157,8 @@ try {
     if (buildCode !== 0) throw new Error('isolated production build failed');
   }
   const serverStarted = performance.now();
-  const command = productionUi ? ['start'] : ['dev', '--webpack'];
+  // Ordinary simulated journeys use the web app's normal dev compiler. Keep release rehearsal on its validated server.
+  const command = productionUi ? ['start'] : ['dev', release ? '--webpack' : '--turbopack'];
   app = spawn('pnpm', ['--filter', 'web', 'exec', 'next', ...command, '--hostname', '127.0.0.1', '--port', String(appPort)],
     { cwd: root, env: appEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const appLog = [];
@@ -283,6 +284,9 @@ try {
   console.log(`dev server memory: ${JSON.stringify(memory.summary())}`);
   // Stalls of the server's own event loop (what the app's 500 ms rate-limit deadline is measured against), per test, and the routes that
   // compiled after the warm-up test: see dev-server-stalls.mjs.
+  if (!release && process.env.GITHUB_ACTIONS === 'true') {
+    console.log(`sim compile spans: ${JSON.stringify(readCompileSpans(resolve(root, 'apps/web/.next/dev/trace'), sim.resets))}`);
+  }
   console.log(`dev server stalls: ${JSON.stringify(stalls.summary())}`);
   // What the app's Redis calls met at the shim (scripts/e2e-sim/redis-shim.mjs): errors and slow answers, with their times.
   console.log(`redis bridge: ${JSON.stringify(stack.redisStats())}`);

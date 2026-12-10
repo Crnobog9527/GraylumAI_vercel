@@ -6,6 +6,31 @@
 // (preload.cjs) and the "Compiling <route>" lines of the server, and ties them to the test that was running (a test starts with /__sim/reset).
 // It measures and reports; it changes nothing about how the tests run.
 
+import { readFileSync } from 'node:fs';
+
+// Next 16 delays the "Compiling" log by 3 seconds. The flushed compile-path spans
+// also cover shorter builds. Report route templates only, never raw requests or trace tags.
+export function readCompileSpans(path, resets) {
+  try {
+    const spans = readFileSync(path, 'utf8').trim().split('\n').flatMap(line => JSON.parse(line))
+      .filter(span => span.name === 'compile-path' && typeof span.tags?.trigger === 'string')
+      .sort((a, b) => a.startTime - b.startTime);
+    const seen = new Set();
+    const afterWarmup = [];
+    for (const span of spans) {
+      const route = span.tags.trigger;
+      if (span.startTime >= resets[1]) afterWarmup.push({
+        route: /^\/[a-zA-Z0-9_./()[\]-]+$/.test(route) ? route : '(other)',
+        previouslyCompiled: seen.has(route), ms: Math.round(span.duration / 1000),
+      });
+      seen.add(route);
+    }
+    return { count: spans.length, afterWarmup };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
 // One log line per refusal, under a name per limiter (redisRateLimiter.ts, and the web proxy's lib/rateLimit.ts): the per-minute limiter
 // says `minute_rate_limit_unavailable_denying_request`, the supplier one `vendor_rate_limit_unavailable_denying_request`, the others
 // `…rate_limit_backend_unavailable_denying_request`. Counting only the last spelling left the per-minute refusals out, which are the ones a
