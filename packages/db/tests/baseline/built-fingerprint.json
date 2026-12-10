@@ -3927,7 +3927,7 @@
   "fn:publish_monitor_tool_only_run(jsonb)": "c8bc707e5085",
   "fn:publish_monitor_trend_series(uuid,integer)": "8ef8e28567cc",
   "fn:purge_deleted_records(integer)": "931cbb551245",
-  "fn:read_skill_package(uuid,uuid,uuid,uuid,text,text,integer,text[])": "fce270b717b7",
+  "fn:read_skill_package(uuid,uuid,uuid,uuid,text,text,integer,text[])": "7c9e472c5412",
   "fn:refund_1b_guard_accounting_review_row()": "64a33667f291",
   "fn:refund_1b_is_canonical_period_identity(uuid,text,uuid,text,timestamp with time zone,timestamp with time zone,uuid,text,uuid,text,text,text,timestamp with time zone,timestamp with time zone,integer,integer,text)": "10c3b57276d3",
   "fn:report_body_complete(text,jsonb)": "c617f00827de",

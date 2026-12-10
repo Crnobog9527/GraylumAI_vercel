@@ -11,6 +11,7 @@ import { COACH_SWITCH, REVIEW_SWITCH } from '../publishMonitor/reviewSettings';
 import { rowFor } from './settings/settingsRows';
 import { admitOwnPosts } from './agent/workspacePosts';
 import { databaseSkillSource, requestAuthentication, userVisibleModules } from '../skills/databaseSource';
+import type { SkillSource } from '../skills/loader';
 import type { ChatToolDeps } from './tools/chatTools';
 import { FREE_RESULT_RESERVE_BYTES } from './tools/plan';
 import { prepareSkills, withPinnedSkill } from './tools/skills';
@@ -74,14 +75,20 @@ export function chatToolDeps(admin: SupabaseClient, user: () => SupabaseClient, 
       const client = user();
       // The request's reads shared by every Skill below: who the caller is (asked once) and which modules the caller can see
       // (read once, now, by this request; each source then takes its module's row from it instead of reading it again).
-      const request = { visible: userVisibleModules(client, { limit: 65, orderById: true }), authentication: requestAuthentication(client) };
+      const sources = new Map<string, SkillSource>();
+      const request = { sources, visible: userVisibleModules(client, { limit: 65, orderById: true }), authentication: requestAuthentication(client) };
       const listing = discoverSkillCatalog(client, admin, { maxResultBytes: FREE_RESULT_RESERVE_BYTES, excludeSocial: false, actorId, request });
       const [listed, visible] = await Promise.all([listing, request.visible]);
       // A module the caller cannot see in that read gets no row, so its source checks for itself and is refused as before.
       const sourceOf = (entry: { moduleId: string; skillId: string; revisionId: string }) => {
+        const key = JSON.stringify([entry.moduleId, entry.skillId, entry.revisionId]);
+        const hit = sources.get(key);
+        if (hit) return hit;
         const row = visible.error ? undefined : visible.data.find(module => module.id === entry.moduleId);
-        return databaseSkillSource({ userClient: client, privateClient: admin, moduleId: entry.moduleId, skillId: entry.skillId,
-          revisionId: entry.revisionId, authentication: request.authentication, ...(row ? { userVisibleModule: row } : {}) });
+        const source = databaseSkillSource({ userClient: client, privateClient: admin, moduleId: entry.moduleId, skillId: entry.skillId,
+          revisionId: entry.revisionId, bundle: 'chat', authentication: request.authentication, ...(row ? { userVisibleModule: row } : {}) });
+        sources.set(key, source);
+        return source;
       };
       // A work item's method is the revision it is bound to, in place of what the catalog lists for its module.
       const pinned = pin ? await pinnedCatalogEntry(sourceOf(pin), pin, FREE_RESULT_RESERVE_BYTES, await moduleUsesVoice(admin, pin.moduleId),

@@ -33,6 +33,22 @@ BEGIN
       OR p_max_bytes IS NULL OR p_max_bytes<0 OR total>p_max_bytes THEN RAISE EXCEPTION 'resource unavailable'; END IF;
     RETURN jsonb_build_object('files',files);
   END IF;
+  -- A menu listing opts in with a negative limit (ignored for descriptor reads by older databases).
+  -- Menus need the entry and optional workflow. Chat also needs the dependencies of the entry.
+  IF p_path IS NULL AND p_max_bytes IN (-1,-2) THEN
+    WITH RECURSIVE needed(path) AS (
+      VALUES ('SKILL.md'::text)
+      UNION
+      SELECT dep.path FROM needed
+        JOIN jsonb_array_elements(p.manifest->'files') AS meta ON meta->>'path'=needed.path
+        CROSS JOIN LATERAL jsonb_array_elements_text(meta->'requires') AS dep(path)
+        WHERE p_max_bytes=-2
+    )
+    SELECT coalesce(jsonb_object_agg(path,replace(encode(bytes,'base64'),E'\n','')), '{}'::jsonb) INTO files
+      FROM public.skill_package_files WHERE revision_id=p.revision_id AND (path='workflow.yaml' OR path IN (SELECT needed.path FROM needed))
+        AND octet_length(bytes)<=2097152;
+    RETURN jsonb_build_object('manifest',p.manifest,'files',files);
+  END IF;
   IF p_path IS NULL THEN RETURN p.manifest; END IF;
   IF p_path='' THEN RETURN 'true'::jsonb; END IF;
   SELECT * INTO f FROM public.skill_package_files WHERE revision_id=p.revision_id AND path=p_path;
