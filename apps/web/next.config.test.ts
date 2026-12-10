@@ -148,7 +148,11 @@ describe('development server page retention (simulated-model browser tests)', ()
     expect((await loadConfig())(PHASE_DEVELOPMENT_SERVER).onDemandEntries).toBeUndefined();
     vi.stubEnv('SIM_KEEP_COMPILED', '1');
     vi.resetModules();
-    const kept = (await loadConfig())(PHASE_DEVELOPMENT_SERVER).onDemandEntries;
+    const config = await loadConfig();
+    expect(config(PHASE_DEVELOPMENT_SERVER).experimental?.turbopackFileSystemCacheForDev).toBe(false);
+    expect(config(PHASE_PRODUCTION_BUILD).experimental?.turbopackFileSystemCacheForDev).toBeUndefined();
+    expect(config(PHASE_PRODUCTION_BUILD).onDemandEntries).toBeUndefined();
+    const kept = config(PHASE_DEVELOPMENT_SERVER).onDemandEntries;
     expect(kept?.maxInactiveAge).toBeGreaterThan(60 * 60 * 1000);
     expect(kept?.pagesBufferLength).toBeGreaterThanOrEqual(100);
   });

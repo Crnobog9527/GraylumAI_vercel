@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
-import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
 import { validateRedisEnvForBuild } from "../../packages/api/src/lib/envValidator";
 import { buildRobotsHeaderRules, SITE_INDEXING_ENV } from "./src/lib/robots-policy";
 import { buildLegacyHostRedirects, buildPathRedirects, SINGLE_HOST_REDIRECTS_ENV } from "./src/lib/single-host-redirects";
@@ -58,24 +58,6 @@ const nextConfig: NextConfig = {
   // One root layout per language (app/(zh-hans), app/zh-tw): an address that matches no route is answered by
   // app/global-not-found.tsx, since no single layout covers it.
   experimental: { globalNotFound: true },
-  // Development server only, and only for the simulated-model browser tests (scripts/e2e-sim/run.mjs sets the switch): `next dev` drops a page it
-  // compiled once the page has been idle for a minute (and keeps only the last few), so a route warmed up at the start was compiled again in the
-  // middle of a later journey, stalling the server's event loop for seconds (first CI run with stall measurements, #1794). With the switch, the
-  // pages compiled in a run stay compiled.
-  // The same switch stops the development compiler from writing its cache to disk. Webpack writes everything it compiled to .next/cache once
-  // the compiler has been idle (a minute after the last compile; a second after a large one), and reads it back afterwards: over a gigabyte
-  // here, serialised on the server's own thread. The event loop stood still for 5 to 14 seconds each time, in whichever journey was running a
-  // minute after the warm-up, and the rate limiter's fixed deadline refused that journey's request (2026-11-11: the first journey of
-  // 02-failures, now and then). A test run starts without that cache and throws it away, so nothing ever read what was written; what is
-  // compiled stays in memory (Next's own memory cache), so nothing compiles twice. A deployed app has no compiler at all.
-  // Not set anywhere else; a build or a deployed app never reads these options.
-  ...(process.env.SIM_KEEP_COMPILED === "1" ? {
-    onDemandEntries: { maxInactiveAge: 6 * 60 * 60 * 1000, pagesBufferLength: 200 },
-    webpack: (config: { cache?: unknown }, { dev }: { dev: boolean }) => {
-      if (dev) config.cache = false;
-      return config;
-    },
-  } : {}),
   // Single host (E1): old addresses and, once switched on, the old hosts. The rules and why are in
   // src/lib/single-host-redirects; the host rules come first so an old host goes to www in one step.
   async redirects() {
@@ -145,5 +127,18 @@ export default withSentryConfig((phase: string) => {
   if (phase === PHASE_PRODUCTION_BUILD) validateRedisEnvForBuild();
   // All three Sentry initializers use debug: false. Fold out the SDK's internal debug logging in release builds.
   if (phase === PHASE_PRODUCTION_BUILD) return { ...nextConfig, compiler: { define: { __SENTRY_DEBUG__: false } } };
+  // Disposable sim servers never reuse compiler state across runs. Webpack evicts idle entries
+  // and serializes its disk cache on the event loop (#1794). Keep its warmed entries in memory.
+  // Turbopack tracks route dependencies and invalidations itself. It ignores onDemandEntries
+  // and webpack.cache, and enables a separate persistent development cache by default.
+  if (phase === PHASE_DEVELOPMENT_SERVER && process.env.SIM_KEEP_COMPILED === "1") return {
+    ...nextConfig,
+    experimental: { ...nextConfig.experimental, turbopackFileSystemCacheForDev: false },
+    onDemandEntries: { maxInactiveAge: 6 * 60 * 60 * 1000, pagesBufferLength: 200 },
+    webpack: (config: { cache?: unknown }, { dev }: { dev: boolean }) => {
+      if (dev) config.cache = false;
+      return config;
+    },
+  };
   return nextConfig;
 }, sentryWebpackPluginOptions);
