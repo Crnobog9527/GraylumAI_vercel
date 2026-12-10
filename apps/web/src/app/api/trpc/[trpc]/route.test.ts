@@ -160,24 +160,29 @@ it('writes rotated cookies even when the adapter throws after authentication', a
  expect(await response.text()).not.toContain('private adapter detail');
 });
 
-it.each(['unavailable', 'signed out'] as const)('uses one auth lookup when %s and ignores client identity hints', async mode => {
+it.each(['recovers', 'unavailable', 'signed out'] as const)('retries only transient login failures when %s and ignores client identity hints', async mode => {
  const { NextRequest } = await import('next/server');
  const { AuthRetryableFetchError, AuthSessionMissingError } = await import('@supabase/supabase-js');
  const error = mode === 'signed out' ? new AuthSessionMissingError() : new AuthRetryableFetchError('temporary', 503);
- const getUser = vi.fn().mockResolvedValue({ data: { user: null }, error });
+ const failure = { data: { user: null }, error };
+ const verified = { id: 'verified-by-auth-service' };
+ const getUser = vi.fn().mockResolvedValueOnce(failure)
+  .mockResolvedValue(mode === 'recovers' ? { data: { user: verified }, error: null } : failure);
  mocks.auth.mockReturnValue({ auth: { getUser } });
  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
  mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false}})})})})});
  mocks.context.mockImplementation(async opts => opts);
  mocks.handle.mockImplementation(async ({ createContext }) => {
-  expect((await createContext()).user).toBeNull();
-  return new Response(null, { status: 401 });
+  const { user } = await createContext();
+  expect(user).toEqual(mode === 'recovers' ? verified : null);
+  return new Response(null, { status: user ? 200 : 401 });
  });
  const req = new NextRequest('http://localhost/api/trpc/user.getEntitlements', { method:'POST',
   headers: { 'x-graylum-user-id':'test-admin', 'x-graylum-role':'admin', 'x-graylum-maintenance':'false' } });
  const response = await POST(req);
- expect(response.status).toBe(mode === 'unavailable' ? 503 : 401);
- expect(getUser).toHaveBeenCalledTimes(1);
+ expect(response.status).toBe(mode === 'unavailable' ? 503 : mode === 'recovers' ? 200 : 401);
+ expect(mocks.auth).toHaveBeenCalledTimes(1);
+ expect(getUser).toHaveBeenCalledTimes(mode === 'signed out' ? 1 : 2);
  if (mode === 'unavailable') expect(mocks.handle).not.toHaveBeenCalled();
 });
 

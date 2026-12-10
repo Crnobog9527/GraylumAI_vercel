@@ -197,7 +197,8 @@ retains its administrator redirect. Protected procedures enforce the account sta
 queries can share an ongoing profile check. A GET displaying the profile or balance can use the
 signed-in user's profile row returned by that check. Every mutation starts its own check.
 
-The tRPC handler calls the login service once and returns 503 if that service is unavailable.
+The tRPC handler normally calls the login service once. It retries a transient login-service error once
+with the same client and returns 503 if the retry also encounters a transient error.
 It reads maintenance mode for each batch subject to maintenance. A wholly allowlisted batch reads
 public settings through anonymous RLS. In a protected page GET the same service-role query fetches the
 settings used by the listed page procedures. The rows are scoped to that request and client.

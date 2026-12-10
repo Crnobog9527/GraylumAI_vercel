@@ -97,10 +97,13 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
   );
 
-  const identity = await authClient.auth.getUser();
+  let identity = await authClient.auth.getUser();
   if (isAuthRetryableFetchError(identity.error)) {
-    logServerError('api', 'trpc_service_unavailable', { reasonCode: 'AUTH_UNAVAILABLE' });
-    return Response.json({ error: { code: 'SERVICE_UNAVAILABLE', message: '登录服务暂时不可用，请稍后重试' } }, { status: 503 });
+    identity = await authClient.auth.getUser();
+    if (isAuthRetryableFetchError(identity.error)) {
+      logServerError('api', 'trpc_service_unavailable', { reasonCode: 'AUTH_UNAVAILABLE' });
+      return Response.json({ error: { code: 'SERVICE_UNAVAILABLE', message: '登录服务暂时不可用，请稍后重试' } }, { status: 503 });
+    }
   }
   const { user } = identity.data;
   const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
