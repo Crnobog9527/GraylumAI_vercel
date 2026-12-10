@@ -157,7 +157,8 @@ try {
     if (buildCode !== 0) throw new Error('isolated production build failed');
   }
   const serverStarted = performance.now();
-  const command = productionUi ? ['start'] : ['dev', '--webpack'];
+  // Ordinary simulated journeys use the web app's normal dev compiler. Keep release rehearsal on its validated server.
+  const command = productionUi ? ['start'] : ['dev', release ? '--webpack' : '--turbopack'];
   app = spawn('pnpm', ['--filter', 'web', 'exec', 'next', ...command, '--hostname', '127.0.0.1', '--port', String(appPort)],
     { cwd: root, env: appEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const appLog = [];
