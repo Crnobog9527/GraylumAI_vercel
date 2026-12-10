@@ -2,6 +2,9 @@
 -- RPC signatures and results are compatible with both application versions.
 -- Repeatable full definitions. To recover, restore the previous definitions
 -- before dropping the new private fallback; no application data changes.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 CREATE OR REPLACE FUNCTION public.content_erasure_saved_fallback(a uuid, cid uuid)
  RETURNS boolean
  LANGUAGE plpgsql
@@ -123,10 +126,12 @@ END $function$;
 
 CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_library(a uuid, s jsonb)
  RETURNS boolean
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+BEGIN
+ RETURN (
  -- D7 scope tombstones
  SELECT NOT EXISTS(SELECT 1 FROM artifact_projects p WHERE p.actor_id=a AND p.erased_at IS NOT NULL
  AND (p.id=CASE WHEN (s->>'projectId') COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -140,4 +145,58 @@ AS $function$
     OR EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.draft_id=d.draft_id AND t.actor_id=a AND opc_source_allowed(a,t.source_version_id))))) ) AND NOT EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts binding ON binding.draft_id=d.draft_id
   WHERE s->>'kind'='positioning_draft' AND d.draft_id::text=s->>'draftId' AND d.actor_id=a
    AND (NOT opc_source_allowed(a,binding.base_source_version_id) OR NOT artifact_evidence_allowed(d.project_id,'[]')))
-$function$;
+ );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_memo(a uuid, s jsonb)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+ RETURN (
+ SELECT CASE WHEN s->>'kind'='library_document' THEN
+  (SELECT array_agg(x ORDER BY x) FROM jsonb_object_keys(s) x)=ARRAY['documentId','kind']
+  AND coalesce(s->>'documentId','') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  AND EXISTS(SELECT 1 FROM library_documents d WHERE d.id=(s->>'documentId')::uuid AND d.actor_id=a
+   AND d.kind='document' AND d.format IN ('pdf','docx') AND d.status IN ('processing','ready') AND d.deleted_at IS NULL)
+ ELSE bill2_scope_allowed_before_library(a,s) END
+ );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_topic(a uuid, s jsonb)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+ RETURN (
+ SELECT bill2_scope_allowed_before_opc(a,s) OR (s->>'kind'='work_item' AND NOT(s?'draftId') AND EXISTS(
+ SELECT 1 FROM opc_items i JOIN artifact_projects w ON w.id=i.work_item_id JOIN opc_accounts ac ON ac.project_id=i.account_project_id
+ WHERE w.id=(s->>'workItemId')::uuid AND ac.project_id=(s->>'projectId')::uuid AND w.source_project_id=ac.project_id
+ AND w.actor_id=a AND ac.actor_id=a AND opc_source_allowed(a,i.source_version_id)))
+ );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_opc(a uuid, s jsonb)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+ RETURN (
+ SELECT CASE WHEN s->>'kind'='positioning_draft' THEN
+   NOT(s ? 'projectId' OR s ? 'workItemId') AND EXISTS(SELECT 1 FROM bill2_drafts WHERE id=(s->>'draftId')::uuid AND actor_id=a AND NOT revoked)
+ WHEN s->>'kind'='work_item' THEN NOT(s ? 'draftId') AND EXISTS(
+   SELECT 1 FROM artifact_projects w JOIN artifact_projects p ON p.id=w.source_project_id
+   WHERE w.id=(s->>'workItemId')::uuid AND p.id=(s->>'projectId')::uuid
+   AND w.actor_id=a AND p.actor_id=a AND w.work_kind='script' AND p.work_kind='legacy'
+   AND (p.account IS NULL OR EXISTS(SELECT 1 FROM artifact_work_references ref WHERE ref.project_id=w.id AND artifact_reference_available(ref.evidence_id))))
+ ELSE false END
+ );
+END $function$;
+
+COMMIT;
