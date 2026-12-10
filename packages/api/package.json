@@ -81,6 +81,7 @@
     "./skills/modulePublication": "./src/services/skills/modulePublication.ts",
     "./skills/promptPackage": "./src/services/skills/promptPackage.ts",
     "./src/services/platformSecrets/request": "./src/services/platformSecrets/request.ts",
+    "./src/services/turn/settings/pageSettings": "./src/services/turn/settings/pageSettings.ts",
     "./src/services/turn/settings/catalogCache": "./src/services/turn/settings/catalogCache.ts",
     "./src/services/turn/http": "./src/services/turn/http.ts",
     "./src/services/turn/sse": "./src/services/turn/sse.ts",

@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { queryCatalogRead } from './catalogCache';
+import { pageSettingsRows, queryCatalogRead } from './catalogCache';
 import { FUSION_SETTINGS_KEY } from '../../fusion/settings';
 import { FUSION_COMPARE_SETTING } from '../../membershipEntitlementConfig';
 import { CORE_PATH_SETTING } from '../settingKeys';
@@ -18,8 +18,12 @@ import { admissionDeadline, admittedOutputLimit } from '../admission/admissionLi
  * still decides every request, so an unreadable or unknown setting keeps the original order.
  */
 /** DB-PERF PR-3: the settings the model list needs (default model, per-call billing), read once for the whole list. */
+export const MODEL_CHOICE_SETTING_KEYS = ['primary_model_id', PAYG_HOST_SETTING, CORE_PATH_SETTING, FUSION_SETTINGS_KEY, FUSION_COMPARE_SETTING];
+
 export async function readModelChoiceSettings(admin: SupabaseClient): Promise<ConfigurationRows> {
-  const keys = ['primary_model_id', PAYG_HOST_SETTING, CORE_PATH_SETTING, FUSION_SETTINGS_KEY, FUSION_COMPARE_SETTING];
+  const keys = MODEL_CHOICE_SETTING_KEYS;
+  const page = pageSettingsRows(admin, keys);
+  if (page) return page;
   try {
     return await queryCatalogRead(admin, 'settings', 'picker-settings', () => admin.from('system_settings').select('key,value').in('key', keys));
   }

@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createServerClient } from '@supabase/ssr';
+import { createServerClient, type CookieMethodsServer } from '@supabase/ssr';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { NextRequest } from 'next/server';
 import { readShotvivaRouteEnv } from '@repo/api/src/lib/envValidator';
@@ -13,12 +13,12 @@ export const INTEGRATIONS_PAGE = '/app/integrations';
 export type ShotvivaRouteContext = { admin: SupabaseClient; profileId: string | null; baseUrl: string | undefined };
 
 /** The signed-in user from the session cookie and a service client; null when the server is not configured. */
-export async function shotvivaRouteContext(request: NextRequest): Promise<ShotvivaRouteContext | null> {
+export async function shotvivaRouteContext(request: NextRequest, cookies?: CookieMethodsServer): Promise<ShotvivaRouteContext | null> {
   const env = readShotvivaRouteEnv();
   if (!env.supabaseUrl || !env.anonKey || !env.serviceKey) return null;
   const supabase = createServerClient(env.supabaseUrl, env.anonKey, {
     cookieOptions: resolveSupabaseCookieOptions(request.nextUrl.hostname.toLowerCase()),
-    cookies: { getAll: () => request.cookies.getAll(), setAll() {} },
+    cookies: cookies ?? { getAll: () => request.cookies.getAll(), setAll() {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
   return { admin: createClient(env.supabaseUrl, env.serviceKey), profileId: user?.id ?? null, baseUrl: env.shotvivaBaseUrl };

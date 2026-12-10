@@ -8,6 +8,7 @@ import { runtimeRouter } from './runtime';
 import { fusionCompareRouter } from './fusionCompare';
 import { DEFAULT_FUSION_SETTINGS } from '../services/fusion/settings';
 import { clearCatalogCache, withCatalogRequest } from '../services/turn/settings/catalogCache';
+import { readPageMaintenanceSetting } from '../services/turn/settings/pageSettings';
 import { configuredReasoning } from '../services/__tests__/fixtures/runtimeReasoning';
 import { openRouterAccount } from '../services/models/openRouterKey';
 import { resetPlatformSecretCacheForTests } from '../services/platformSecrets/reader';
@@ -71,9 +72,12 @@ it.each([0, 2])('bounds a cold picker batch with %i listed models and keeps memb
   const paths = 'fusionCompare.options,runtime.choices,opc.catalog';
   const req = new Request('http://localhost/api/trpc/' + paths + '?batch=1');
   const app = router({ fusionCompare: fusionCompareRouter, runtime: runtimeRouter, opc: opcRouter });
-  const response = await withCatalogRequest(() => fetchRequestHandler({ req, endpoint: '/api/trpc', router: app,
-    createContext: () => ({ ...f.context, supabaseAuth: db, supabaseAdmin: db, supabase: db } as Awaited<ReturnType<typeof createTRPCContext>>),
-  }), true);
+  const response = await withCatalogRequest(async () => {
+    await readPageMaintenanceSetting(db, paths.split(','));
+    return fetchRequestHandler({ req, endpoint: '/api/trpc', router: app,
+      createContext: () => ({ ...f.context, supabaseAuth: db, supabaseAdmin: db, supabase: db } as Awaited<ReturnType<typeof createTRPCContext>>),
+    });
+  }, true);
   const results = await response.json();
   expect(response.status).toBe(200);
   expect(results).toMatchObject([
@@ -82,10 +86,10 @@ it.each([0, 2])('bounds a cold picker batch with %i listed models and keeps memb
     { result: { data: [] } },
   ]);
   const count = (table: string) => calls.filter(call => call === table).length;
-  // One display catalog read. The shared paid-call eligibility code still checks its setting per active model.
-  expect(count('system_settings')).toBeLessThanOrEqual(1 + modelCount);
+  // Maintenance, picker settings and per-model eligibility share the same request's setting rows.
+  expect(count('system_settings')).toBe(1);
   expect(count('membership_plans')).toBe(1);
   expect(count('ai_models')).toBe(1);
   expect(count('profiles')).toBe(2); // admission, then the entitlement's live check for deletion
-  expect(calls.length).toBeLessThanOrEqual(13 + modelCount);
+  expect(calls.length).toBeLessThanOrEqual(13);
 });

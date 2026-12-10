@@ -115,11 +115,6 @@
       "count": 2
     }
   },
-  "src/proxy.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "tests/e2e/admin-ops.spec.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
