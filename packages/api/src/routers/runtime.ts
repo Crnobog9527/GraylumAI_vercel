@@ -15,7 +15,7 @@ import { pickerModels } from '../services/models/pickerModels';
 import {readCoreConfig} from '../services/turn/chat';
 import {realContract} from '../services/turn/settings/realHost';
 import {realHostMode} from '../services/turn/settings/productionEnvironment';
-import { userVisibleModules } from '../services/skills/databaseSource';
+import { pickerModules } from '../services/skills/databaseSource';
 import { listChoiceSkills } from '../services/skills/choiceSkills';
 import { asRequiredLevel } from '../services/skills/memberOnly';
 import { readOwnDataTier } from '../services/membershipEntitlements';
@@ -80,10 +80,10 @@ export const runtimeRouter=router({
    : ctx.supabaseAdmin!.from('ai_models').select('id,name,model_id,max_tokens,config,is_active')
      .eq('is_active','true').eq('provider','fixture').eq('name','Runtime local');
   // The work-item lookup, the models and the visible modules do not depend on each other: asked together, checked in the old order.
-  const [listing,modelRows,visible]=await Promise.all([
+  const [listing,modelRows,{visible,modules}]=await Promise.all([
    input?.sessionId?ctx.supabaseAdmin!.rpc('opc_query',{p_actor_id:ctx.user.id}):null,
    modelQuery,
-   userVisibleModules(ctx.userScopedSupabase,{limit:64}),
+   pickerModules(ctx.userScopedSupabase,ctx.supabaseAdmin!),
   ]);
   if(listing&&!listing.error){
    type WorkRow={sessionId:string;workItemId:string;moduleId?:string;methodRevisionId?:string};
@@ -93,26 +93,24 @@ export const runtimeRouter=router({
   if(modelRows.error || !modelRows.data)throw new Error('RUNTIME_MODELS_UNAVAILABLE');
   const models = modelRows.data.filter(row => row.is_active === 'true');
   if(visible.error)throw new Error('RUNTIME_SKILLS_UNAVAILABLE');
-  // Respect the narrow public column grant; private metadata is fetched only
-  // for visible modules and the loader independently rechecks current access.
-  const modules=visible.data.length?await ctx.supabaseAdmin!.from('modules').select('id,skill_id,title,model_id,required_member_level')
-   .in('id',visible.data.map(m=>m.id)).eq('active',true):{data:[],error:null};
-  if(modules.error)throw new Error('RUNTIME_SKILLS_UNAVAILABLE');
+  if(!modules || modules.error)throw new Error('RUNTIME_SKILLS_UNAVAILABLE');
   // MEMBER-ONLY-MODULES: a Skill limited to members is listed to everyone and marked locked for a plan below it (the page then shows the
   // paywall instead of choosing it); the plan is read only when some listed module has a requirement, and an unreadable plan locks nothing (lockedForTier).
   const tierNeeded=modules.data.some(m=>asRequiredLevel(m.required_member_level));
-  const tier=tierNeeded?await swallow('runtime_choices_tier_unavailable',readOwnDataTier(ctx.supabaseAdmin!,ctx.user.id),null):null;
+  const profile=ctx.pickerRead ? ctx.pageProfile ?? null : undefined;
+  const tier=tierNeeded?swallow('runtime_choices_tier_unavailable',readOwnDataTier(ctx.supabaseAdmin!,ctx.user.id,profile),null):null;
   // AC-0c: the sources reuse this request's user-scoped (RLS) read above, never the service-role row. One identity check for
   // the request and a few modules at a time (services/skills/choiceSkills.ts); the list and its order are as before.
   const real=ctx.real;
-  const skills=await listChoiceSkills({userClient:ctx.userScopedSupabase,privateClient:ctx.supabaseAdmin,visible:visible.data,modules:modules.data,
+  const skillList=listChoiceSkills({userClient:ctx.userScopedSupabase,privateClient:ctx.supabaseAdmin,visible:visible.data,modules:modules.data,
    runnable:m=>!real||real.callPolicies.some(q=>q.modelId===m.model_id),
    listed:m=>Boolean(real)||work||models.some(model=>model.id===m.model_id),
    pin:workModuleId&&workRevisionId?{moduleId:workModuleId,revisionId:workRevisionId}:null,tier});
   // Staging hides models a free-chat turn is certain to be refused with; the administrator's default comes first.
   // DB-PERF PR-3: one settings read for the whole list instead of one per offered model.
   const choiceSettings=readModelChoiceSettings(ctx.supabaseAdmin!);
-  const offered=ctx.real?await freeChatModels(ctx.supabaseAdmin!,ctx.real,models,process.env,choiceSettings):models.map(({id,name})=>({id,name}));
+  const [skills,offered]=await Promise.all([skillList,ctx.real
+   ?freeChatModels(ctx.supabaseAdmin!,ctx.real,models,process.env,choiceSettings):models.map(({id,name})=>({id,name}))]);
   // MODEL-IDENTITY-GUARD: opaque id plus display label only; never model_id or provider.
   const ordered=await defaultModelFirst(ctx.supabaseAdmin!,offered,choiceSettings);
   const choices=publicModelChoices(ordered,{surface:'user'});

@@ -64,18 +64,22 @@ it.each([0, 2])('bounds a cold picker batch with %i listed models and keeps memb
         return Response.json(single ? rows[0] : rows);
       }
       case 'ai_models': return Response.json(listed);
-      case 'modules': case 'payment_orders': case 'rpc/artifact_query': return Response.json([]);
+      case 'modules': return Response.json(url.searchParams.has('id')
+        ? [{ id: actorId, skill_id: null, title: 'Members only', model_id: null, required_member_level: 'gold' }]
+        : [{ id: actorId, active: true }]);
+      case 'payment_orders': case 'rpc/artifact_query': return Response.json([]);
       default: throw new Error('Unexpected database operation: ' + table);
     }
   };
-  const db = createClient(fakeUrl, 'synthetic', { global: { fetch: databaseFetch }, auth: { persistSession: false, autoRefreshToken: false } });
+  const createDb = () => createClient(fakeUrl, 'synthetic', { global: { fetch: databaseFetch }, auth: { persistSession: false, autoRefreshToken: false } });
+  const db = createDb(), userDb = createDb();
   const paths = 'fusionCompare.options,runtime.choices,opc.catalog';
   const req = new Request('http://localhost/api/trpc/' + paths + '?batch=1');
   const app = router({ fusionCompare: fusionCompareRouter, runtime: runtimeRouter, opc: opcRouter });
   const response = await withCatalogRequest(async () => {
     await readPageMaintenanceSetting(db, paths.split(','));
     return fetchRequestHandler({ req, endpoint: '/api/trpc', router: app,
-      createContext: () => ({ ...f.context, supabaseAuth: db, supabaseAdmin: db, supabase: db } as Awaited<ReturnType<typeof createTRPCContext>>),
+      createContext: () => ({ ...f.context, pickerRead: true, supabaseAuth: userDb, supabaseAdmin: db, supabase: userDb } as Awaited<ReturnType<typeof createTRPCContext>>),
     });
   }, true);
   const results = await response.json();
@@ -89,7 +93,9 @@ it.each([0, 2])('bounds a cold picker batch with %i listed models and keeps memb
   // Maintenance, picker settings and per-model eligibility share the same request's setting rows.
   expect(count('system_settings')).toBe(1);
   expect(count('membership_plans')).toBe(1);
+  expect(count('rpc/pay_common_membership_facts')).toBe(1);
+  expect(count('modules')).toBe(2); // user visibility and private bindings
   expect(count('ai_models')).toBe(1);
-  expect(count('profiles')).toBe(2); // admission, then the entitlement's live check for deletion
+  expect(count('profiles')).toBe(1); // admission also reads the deletion flag for the picker
   expect(calls.length).toBeLessThanOrEqual(13);
 });

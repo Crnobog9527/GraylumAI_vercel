@@ -104,7 +104,7 @@ export const opcRouter = router({
     .input(z.object({ sessionId: z.string().uuid() }).strict())
     .query(({ ctx, input }) => ctx.opc.workResults(input.sessionId)),
   catalog: procedure.query(async ({ ctx, path }) => {
-    try { return await ctx.opc.catalog(); } catch (cause) { throw stagingProcedureError(cause, path); }
+    try { return await ctx.opc.catalog(ctx.pickerRead); } catch (cause) { throw stagingProcedureError(cause, path); }
   }),
   list: readProcedure.query(({ ctx }) => ctx.opc.list()),
   conversations: readProcedure.query(async ({ ctx }) => {

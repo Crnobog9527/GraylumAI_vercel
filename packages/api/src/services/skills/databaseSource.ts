@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { ChoiceModule } from './choiceSkills';
 import { requestQueryRead } from '../turn/settings/catalogCache';
 import { isEmailVerified } from '../../lib/auth';
 import { batchBytes, batchFiles, fail, sameIdentity, validateDescriptor, type PackageDescriptor, type PackageIdentity, type SkillSource } from './loader';
@@ -7,6 +8,10 @@ declare const userScopedRead: unique symbol;
 /** A module row from the user-scoped (RLS-governed) read. Only userVisibleModules()
  * produces it, so a service-role or hand-built row cannot be passed at compile time. */
 export type UserVisibleModule = { readonly id: string; readonly active: true; readonly [userScopedRead]: true };
+export function pickerVisibleModules(user: SupabaseClient) {
+  return requestQueryRead(user, 'picker-visible-modules', () => userVisibleModules(user, { limit: 64 }));
+}
+
 /** The request's user-scoped read of active modules, subject to RLS. */
 export async function userVisibleModules(userClient: SupabaseClient, options: { limit: number; orderById?: boolean }):
   Promise<{ data: UserVisibleModule[]; error: null } | { data: null; error: object }> {
@@ -15,6 +20,20 @@ export async function userVisibleModules(userClient: SupabaseClient, options: { 
   if (result.error) return { data: null, error: result.error };
   return { data: result.data.filter(row => typeof row.id === 'string' && row.active === true) as unknown as UserVisibleModule[], error: null };
 }
+// Only the verified user's visible IDs may be used to look up private model and Skill bindings.
+export async function pickerModules(user: SupabaseClient, admin: SupabaseClient): Promise<{
+  visible: Awaited<ReturnType<typeof userVisibleModules>>;
+  modules: { data: ChoiceModule[]; error: null } | { data: null; error: object } | null;
+}> {
+  const visible = await pickerVisibleModules(user);
+  if (visible.error) return { visible, modules: null };
+  const ids = visible.data.map(row => row.id);
+  const modules = ids.length ? await requestQueryRead(admin, 'picker-module-bindings:' + JSON.stringify(ids), () =>
+    admin.from('modules').select('id,skill_id,title,model_id,required_member_level').in('id', ids).eq('active', true))
+    : { data: [], error: null };
+  return { visible, modules };
+}
+
 export type Authentication = () => ReturnType<SupabaseClient['auth']['getUser']>;
 /**
  * One identity check for a whole request: every Skill read of a request asks the sign-in service who the caller is, so a

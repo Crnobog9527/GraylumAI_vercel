@@ -40,7 +40,7 @@ const compare = z.object({ compareId: uuid }).strict();
  * The compare switch is off by default; with it off every work route refuses (FUSION_COMPARE_DISABLED). */
 export const fusionCompareRouter = router({
   /** The picker's contents. A failed settings read reads as "off" to the page rather than leaking a database error. */
-  options: reader.query(({ ctx }) => compareOptions(ctx.admin, ctx.user.id)),
+  options: reader.query(({ ctx }) => compareOptions(ctx.admin, ctx.user.id, process.env, ctx.pickerRead ? ctx.pageProfile ?? null : undefined)),
   /** The compares of a conversation (started on POST /api/turn/compare), listed, read and adopted from turns (CORE-PATH-V2 V2-10).
    * A compare is started and priced only on the turn routes; the old BILL2 routes are gone (V2-12 B4). */
   turnList: reader.input(z.object({ sessionId: uuid }).strict()).query(async ({ ctx, input }) => {
