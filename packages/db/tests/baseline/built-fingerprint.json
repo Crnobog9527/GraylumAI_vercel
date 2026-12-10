@@ -5410,7 +5410,6 @@
   "idx:session_messages.session_messages_pkey": "ade2f99476ef",
   "idx:session_messages.session_messages_session_id_seq_key": "cfe2df802ba1",
   "idx:session_messages.session_messages_turn": "40db9c8b3a91",
-  "idx:session_messages.session_messages_visible_activity": "3a2e76bf6c30",
   "idx:signup_gift_days.signup_gift_days_pkey": "48be070ca5ac",
   "idx:signup_gift_ips.signup_gift_ips_granted_at_idx": "0bffea1472c3",
   "idx:signup_gift_ips.signup_gift_ips_ip_granted_at_idx": "4a72c7eba55f",

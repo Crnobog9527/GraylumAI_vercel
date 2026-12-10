@@ -1,13 +1,9 @@
 -- Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
 -- DB-PERF J: same RPC signatures and ACLs for old and new callers.
 -- Recovery: restore the two changed functions from the pre-migration full
--- definitions in packages/db/functions/opc, then drop session_messages_visible_activity.
+-- definitions in packages/db/functions/opc. No table or index changes.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
-
--- Latest visible activity is ordered by created_at, whereas history is ordered by seq.
-CREATE INDEX IF NOT EXISTS session_messages_visible_activity
- ON public.session_messages(session_id,created_at DESC) WHERE visible AND deleted_at IS NULL;
 
 CREATE OR REPLACE FUNCTION public.opc_free_conversations(p_actor_id uuid)
  RETURNS jsonb
