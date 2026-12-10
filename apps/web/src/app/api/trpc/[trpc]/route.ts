@@ -3,10 +3,11 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { after, type NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { createServerClient, serializeCookieHeader } from '@supabase/ssr';
-import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { appRouter } from '@repo/api/src/root';
 import { withPlatformSecretRequest } from '@repo/api/src/services/platformSecrets/request';
 import { withCatalogRequest } from '@repo/api/src/services/turn/settings/catalogCache';
+import { readPageMaintenanceSetting } from '@repo/api/src/services/turn/settings/pageSettings';
 import { createTRPCContext,createRuntimeBudget,withRuntimeBudget } from '@repo/api/src/trpc';
 
 export const maxDuration = 300;
@@ -26,45 +27,19 @@ function shouldFailClosedMaintenance(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-// DB-PERF PR-5a: the same short per-instance cache as the page proxy (proxy.ts), so a burst of API calls reads the
-// switch once; turning maintenance on or off reaches the API within about two seconds, as it reaches the pages.
-let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
-
-async function isMaintenanceModeEnabled(budgetFetch:typeof fetch): Promise<boolean> {
-  if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) {
-    return maintenanceCache.enabled;
-  }
-  const enabled = await readMaintenanceMode(budgetFetch);
-  maintenanceCache = { enabled: enabled.value, expiresAt: Date.now() + (enabled.read ? 2_000 : 1_000) };
-  return enabled.value;
-}
-
-async function readMaintenanceMode(budgetFetch:typeof fetch): Promise<{ value: boolean; read: boolean }> {
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+async function isMaintenanceModeEnabled(admin: SupabaseClient | null, paths: string[]) {
+  if (!admin) {
     logServerError('system', 'trpc_service_role_key_missing');
-    return { value: shouldFailClosedMaintenance(), read: false };
+    return shouldFailClosedMaintenance();
   }
-
-  const maintenanceClient = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY,
-    {global:{fetch:budgetFetch}},
-  );
-
-  const { data, error } = await maintenanceClient
-    .from('system_settings')
-    .select('value')
-    .eq('key', 'maintenance_mode')
-    .maybeSingle();
-
+  const { data, error } = await readPageMaintenanceSetting(admin, paths);
   if (error) {
     logServerError('system', 'trpc_maintenance_mode_read_failed', {
-      code: error.code,
+      code: typeof error === 'object' && 'code' in error ? error.code : undefined,
     });
-    return { value: shouldFailClosedMaintenance(), read: false };
+    return shouldFailClosedMaintenance();
   }
-
-  return { value: data?.value === true || data?.value === 'true', read: true };
+  return data?.value === true || data?.value === 'true';
 }
 
 const handler = async (req: NextRequest) => {
@@ -75,17 +50,13 @@ const handler = async (req: NextRequest) => {
   }
   // Before authentication/maintenance: batched procedures share this deadline.
   const runtimeBudget=createRuntimeBudget();
-  try {
-    const procedurePaths = parseTrpcProcedurePaths(req.nextUrl.pathname);
-    runtimeBudget.timing.setProcedures(procedurePaths);
-  } catch {
-    // Timing is measurement only; the maintenance check parses paths again.
-  }
+  const paths = parseTrpcProcedurePaths(url.pathname);
+  runtimeBudget.timing.setProcedures(paths);
   const cookieHeaders = new Headers();
   let response: Response;
   try {
     response = await withPlatformSecretRequest(() => withCatalogRequest(
-      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget, cookieHeaders)), req.method === 'GET',
+      () => runtimeBudget.timing.run(() => handleTrpc(req, runtimeBudget, cookieHeaders, paths)), req.method === 'GET',
     ));
   } catch (error) {
     // Once Supabase rotates the session, even a failed request must deliver its replacement.
@@ -102,7 +73,7 @@ const handler = async (req: NextRequest) => {
   return response;
 };
 
-async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>, cookieHeaders: Headers) {
+async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof createRuntimeBudget>, cookieHeaders: Headers, paths: string[]) {
   const budgetFetch=withRuntimeBudget(runtimeBudget,fetch,true);
   const hostname = new URL(req.url).hostname.toLowerCase();
   const authClient = createServerClient(
@@ -135,7 +106,12 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
   }
   const { user } = identity.data;
-  const maintenanceModeEnabled = await isMaintenanceModeEnabled(budgetFetch);
+  const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY, { global: { fetch: budgetFetch } })
+    : null;
+  // A wholly allowlisted batch is admitted in both switch states; its public reader still uses anonymous RLS.
+  const maintenanceModeEnabled = !isTrpcRequestAllowedDuringMaintenance(paths)
+    && await isMaintenanceModeEnabled(admin, user ? paths : paths.filter(p => p === 'publishMonitor.features'));
 
   if (maintenanceModeEnabled) {
     let isAdminUser = false;
@@ -151,25 +127,21 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
 
     if (!isAdminUser) {
-      const procedurePaths = parseTrpcProcedurePaths(req.nextUrl.pathname);
-
-      if (!isTrpcRequestAllowedDuringMaintenance(procedurePaths)) {
-        logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
-        return new Response(
-          JSON.stringify({
-            error: {
-              code: 'SERVICE_UNAVAILABLE',
-              message: '系统维护中，暂时无法使用该接口',
-            },
-          }),
-          {
-            status: 503,
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          }
-        );
-      }
+      logServerError('api', 'trpc_service_unavailable', { reasonCode: 'MAINTENANCE' });
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'SERVICE_UNAVAILABLE',
+            message: '系统维护中，暂时无法使用该接口',
+          },
+        }),
+        {
+          status: 503,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }
+      );
     }
   }
 
@@ -191,6 +163,8 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
       runtimeBudget,
       user,
       supabaseAuth: authClient,
+      supabaseAdmin: admin ?? undefined,
+      pageReadOnly: req.method === 'GET' && paths.some(path => path === 'user.getUserProfile' || path === 'credits.getBalance'),
       scheduleAfter: (task) => after(task),
       refreshPublicSite: () => revalidatePath('/', 'layout'),
       origin: new URL(req.url).origin,

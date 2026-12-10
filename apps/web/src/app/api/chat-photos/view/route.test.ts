@@ -1,9 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CookieMethodsServer } from '@supabase/ssr';
 import { NextRequest } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ user: vi.fn(), read: vi.fn(), service: vi.fn() }));
-vi.mock('@supabase/ssr', () => ({ createServerClient: () => ({ auth: { getUser: mocks.user } }) }));
+const mocks = vi.hoisted(() => ({ user: vi.fn(), read: vi.fn(), service: vi.fn(), rotate: vi.fn() }));
+vi.mock('@supabase/ssr', async original => ({
+  ...await original<typeof import('@supabase/ssr')>(),
+  createServerClient: (_url: string, _key: string, { cookies }: { cookies: CookieMethodsServer }) => ({
+    auth: { getUser: () => { mocks.rotate(cookies); return mocks.user(); } },
+  }),
+}));
 vi.mock('@supabase/supabase-js', () => ({ createClient: mocks.service }));
 vi.mock('@repo/api/src/services/chatPhotos/photos', () => ({ readOwnPhoto: mocks.read }));
 import { GET } from './route';
@@ -49,6 +55,25 @@ describe('GET /api/chat-photos/view (Owner 2026-11-13: only the owner sees their
     expect(response.headers.get('cache-control')).toBe('no-store');
     // The owner is always the session's user, never the address's.
     expect(mocks.read.mock.calls.at(-1)?.[1]).toBe(ME);
+  });
+
+  it.each([200, 401, 404, 502])('returns rotated cookies and forbids caching on status %s', async status => {
+    mocks.rotate.mockImplementationOnce((cookies: CookieMethodsServer) => cookies.setAll!([
+      { name: 'sb-session.0', value: 'first', options: { path: '/', sameSite: 'lax' } },
+      { name: 'sb-session.1', value: 'second', options: { path: '/', sameSite: 'lax' } },
+    ], { 'Cache-Control': 'private, no-store', Pragma: 'no-cache', Expires: '0' }));
+    if (status === 401) mocks.user.mockResolvedValueOnce({ data: { user: null } });
+    if (status === 404) mocks.read.mockResolvedValueOnce({ ok: false, status });
+    if (status === 502) mocks.read.mockRejectedValueOnce(new Error('storage unavailable'));
+    const response = await get();
+    expect(response.status).toBe(status);
+    expect(mocks.user).toHaveBeenCalledTimes(1);
+    expect(response.headers.getSetCookie()).toEqual([
+      'sb-session.0=first; Path=/; SameSite=Lax', 'sb-session.1=second; Path=/; SameSite=Lax',
+    ]);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('pragma')).toBe('no-cache');
+    expect(response.headers.get('expires')).toBe('0');
   });
 
   it('without the server configured it says unavailable', async () => {

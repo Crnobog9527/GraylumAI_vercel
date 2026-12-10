@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
+import { rowFor } from '../turn/settings/settingsRows';
 import { z } from 'zod';
 
 /**
@@ -44,8 +46,9 @@ function failure(error: { message?: string } | null | undefined): PublishMonitor
 
 /** The feature stays off until an admin explicitly enables it; a missing or malformed value means off. */
 export async function assertPublishMonitorEnabled(db: Pick<SupabaseClient, 'from'>): Promise<void> {
-  const { data, error } = await db.from('system_settings').select('value').eq('key', PUBLISH_MONITOR_SWITCH)
-    .maybeSingle();
+  const page = pageSettingsRows(db, [PUBLISH_MONITOR_SWITCH]);
+  const { data, error } = page ? rowFor(await page, PUBLISH_MONITOR_SWITCH)
+    : await db.from('system_settings').select('value').eq('key', PUBLISH_MONITOR_SWITCH).maybeSingle();
   if (error) throw failure(null);
   if (data?.value !== true) throw new PublishMonitorError('PUBLISH_MONITOR_DISABLED');
 }

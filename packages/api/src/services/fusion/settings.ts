@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { rowFor, type ConfigurationRows } from '../turn/settings/settingsRows';
 import { PURPOSE_OUTPUT_CAP } from '../turn/provider/responseCapacity';
@@ -110,6 +111,7 @@ export const DEFAULT_FUSION_SETTINGS: FusionSettings = {
 
 /** Missing row: defaults (both off). Unreadable or invalid: refuse, never guess a configuration. */
 export async function readFusionSettings(db: SupabaseClient, settings?: Promise<ConfigurationRows>): Promise<FusionSettings> {
+  settings ??= pageSettingsRows(db, [FUSION_SETTINGS_KEY]);
   const result = settings ? rowFor(await settings, FUSION_SETTINGS_KEY)
     : await db.from('system_settings').select('value').eq('key', FUSION_SETTINGS_KEY).maybeSingle();
   if (result.error) throw new Error('FUSION_SETTINGS_UNAVAILABLE');

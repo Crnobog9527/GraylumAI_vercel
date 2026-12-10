@@ -6,7 +6,8 @@ import type { z } from 'zod';
 import type { frozenCallPolicy } from '../turn/provider/frozenRun';
 import { PURPOSE_OUTPUT_CAP } from '../turn/provider/responseCapacity';
 import { isPlainOpenRouterModel } from '../openRouterSearch';
-import { readPaygHostPolicies } from '../turn/admission/paygHostPolicy';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
+import { PAYG_HOST_SETTING, PAYG_PRODUCTION_SETTING, readPaygHostPolicies } from '../turn/admission/paygHostPolicy';
 import { readPaygPolicies } from '../turn/settings/realHost';
 import { admitReasoning } from '../turn/admission/reasoningAdmission';
 import type { ReasoningPolicy } from '../turn/admission/reasoningPolicy';
@@ -57,8 +58,9 @@ export async function admitFusionModel(db: SupabaseClient, window: StagingPolicy
     || !Number.isSafeInteger(row.max_tokens) || row.max_tokens < 1) throw new Error('FUSION_MODEL_ADMISSION_REQUIRED');
   const outputLimit = Math.min(outputTokens, row.max_tokens, quote.outputLimit, PURPOSE_OUTPUT_CAP);
   const reasoning = admitReasoning(row, reasoningPurpose(phase), quote.providerLimits.providerSlug, outputLimit);
+  const page = pageSettingsRows(db, [window.mode === 'production' ? PAYG_PRODUCTION_SETTING : PAYG_HOST_SETTING]);
   const policies = await readPaygPolicies(window)(db, window, [quote], [{ modelId: row.id, phase, outputLimit, reasoning,
-    requestFormat: fusionRequestFormat(phase) }], env, deadline);
+    requestFormat: fusionRequestFormat(phase) }], env, deadline, page);
   if (!policies?.[0]) throw new Error('FUSION_PAYG_REQUIRED');
   return { quote, policy: policies[0], outputLimit, reasoning };
 }

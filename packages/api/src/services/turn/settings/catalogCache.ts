@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { rowsFor, type ConfigurationRows } from './settingsRows';
 import { z } from 'zod';
 
 /*
@@ -28,7 +29,12 @@ const MAX_ENTRIES = 512;
 type Client = Pick<SupabaseClient, 'rpc'>;
 // Per client: only the service role may run catalog_versions_snapshot, so a user-scoped (RLS) client always gets null and
 // reads fresh. Rows kept here were read by the service role and are only ever handed back to a service-role read.
-type Request = { snapshots: WeakMap<Client, Promise<CatalogSnapshot | null>>; reads?: WeakMap<object, Map<string, Promise<Read<unknown>>>> };
+type PageSettings = { client: object; keys: ReadonlySet<string>; rows: Promise<ConfigurationRows> };
+type Request = {
+  page?: PageSettings;
+  snapshots: WeakMap<Client, Promise<CatalogSnapshot | null>>;
+  reads?: WeakMap<object, Map<string, Promise<Read<unknown>>>>;
+};
 const requests = new AsyncLocalStorage<Request>();
 const entries = new Map<string, { group: CatalogGroup; version: number; at: number; value: unknown }>();
 let offUntil = 0;
@@ -36,6 +42,20 @@ let offUntil = 0;
 /** The HTTP owner starts one scope per request; a streamed reply keeps it. Nothing in the scope outlives the request. */
 export function withCatalogRequest<T>(work: () => T, readOnly = false): T {
   return requests.run({ snapshots: new WeakMap(), reads: readOnly ? new WeakMap() : undefined }, work);
+}
+
+/** Only the GET handler binds a server-owned client. Other clients and mutation scopes never see its rows. */
+export function preparePageSettings(client: object, keys: ReadonlySet<string>, load: () => Promise<ConfigurationRows>) {
+  const request = requests.getStore();
+  if (!request?.reads) return undefined;
+  request.page ??= { client, keys, rows: load() };
+  return pageSettingsRows(client, [...keys]);
+}
+
+export function pageSettingsRows(client: object, keys: readonly string[]): Promise<ConfigurationRows> | undefined {
+  const page = requests.getStore()?.page;
+  if (page?.client === client && keys.every(key => page.keys.has(key))) return page.rows.then(rows => rowsFor(rows, keys));
+  return undefined;
 }
 
 /** PR-C: the service-role admission precheck already read the versions; that client then needs no read of its own. */

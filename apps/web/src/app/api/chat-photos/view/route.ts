@@ -1,10 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createServerClient } from '@supabase/ssr';
+import { createServerClient, type CookieMethodsServer } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse, type NextRequest } from 'next/server';
 import { readSupabaseRouteEnv } from '@repo/api/src/lib/envValidator';
 import { readOwnPhoto } from '@repo/api/src/services/chatPhotos/photos';
 import { resolveSupabaseCookieOptions } from '@/lib/site-config';
+import { withRouteSessionCookies } from '@/lib/route-session-cookies';
 import { PHOTO_CACHE } from '@/lib/chat-photos';
 
 export const runtime = 'nodejs';
@@ -13,12 +14,16 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 /** Chat photos (Owner 2026-11-13: "照片只有本人能看"): one of the signed-in user's own photos, shown with its message. The user is the
  * session cookie's; a photo of another account is not found, whatever the address says. */
 export async function GET(request: NextRequest) {
+  return withRouteSessionCookies(request, cookies => readPhoto(request, cookies));
+}
+
+async function readPhoto(request: NextRequest, cookies: CookieMethodsServer) {
   const { url, anonKey, serviceKey } = readSupabaseRouteEnv();
   if (!url || !anonKey || !serviceKey) return new NextResponse(null, { status: 503, headers: NO_STORE });
   try {
     const supabase = createServerClient(url, anonKey, {
       cookieOptions: resolveSupabaseCookieOptions(request.nextUrl.hostname.toLowerCase()),
-      cookies: { getAll: () => request.cookies.getAll(), setAll() {} },
+      cookies,
     });
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return new NextResponse(null, { status: 401, headers: NO_STORE });

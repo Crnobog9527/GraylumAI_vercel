@@ -8,32 +8,35 @@ CREATE OR REPLACE FUNCTION public.opc_library_before_account_strategy(p_actor_id
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE source jsonb;business jsonb;account jsonb;item jsonb;businesses jsonb:='[]';accounts jsonb;items jsonb;ui opc_work_ui;account_ui opc_account_ui;publication opc_publication_ui;item_created_at timestamptz;account_source artifact_versions;
+DECLARE source jsonb; businesses jsonb;
 BEGIN
  source:=opc_library_before_workspace_ui(p_actor_id,p_search,p_from,p_to);
- FOR business IN SELECT value FROM jsonb_array_elements(source->'businesses') LOOP
-  accounts:='[]';
-  FOR account IN SELECT value FROM jsonb_array_elements(business->'accounts') LOOP
-   items:='[]';
-   FOR item IN SELECT value FROM jsonb_array_elements(account->'items') LOOP
-    SELECT * INTO ui FROM opc_work_ui WHERE actor_id=p_actor_id AND work_item_id=(item->>'workItemId')::uuid;
-    SELECT * INTO publication FROM opc_publication_ui WHERE actor_id=p_actor_id AND work_item_id=(item->>'workItemId')::uuid;
-    SELECT created_at INTO item_created_at FROM artifact_projects WHERE id=(item->>'workItemId')::uuid AND actor_id=p_actor_id;
-    items:=items || (item || jsonb_build_object(
-     'createdAt',item_created_at,
-     'chatName',coalesce(ui.display_name,item->>'title'),'pinned',coalesce(ui.pinned,false),
-     'archived',coalesce(ui.archived,false),'deleted',coalesce(ui.deleted,false),
-     'uiRevision',coalesce(ui.revision,1),'publication',jsonb_build_object(
-      'revision',coalesce(publication.revision,1),'plannedDate',publication.planned_date,
-      'status',coalesce(publication.status,'unpublished'),'publishedDate',publication.published_date,'publishedVersion',publication.published_version)));
-   END LOOP;
-   SELECT * INTO account_ui FROM opc_account_ui WHERE actor_id=p_actor_id AND account_project_id=(account->>'projectId')::uuid;
-   SELECT v.* INTO account_source FROM opc_accounts a JOIN artifact_versions v ON v.id=a.source_version_id
-    WHERE a.project_id=(account->>'projectId')::uuid AND a.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,v.id);
-   accounts:=accounts || (jsonb_set(account,'{items}',items) || jsonb_build_object('displayName',coalesce(account_ui.display_name,account->>'account'),'uiRevision',coalesce(account_ui.revision,1),
-    'sourceVersionId',account_source.id,'sourceVersion',account_source.version,'profile',CASE WHEN account_source.id IS NOT NULL THEN opc_profile(account_source.id) ELSE NULL END));
-  END LOOP;
-  businesses:=businesses || jsonb_set(business,'{accounts}',accounts);
- END LOOP;
+ SELECT coalesce(jsonb_agg(jsonb_set(b.value,'{accounts}',accounts.value) ORDER BY b.ordinality),'[]'::jsonb)
+ INTO businesses FROM jsonb_array_elements(source->'businesses') WITH ORDINALITY b
+ CROSS JOIN LATERAL (
+  SELECT coalesce(jsonb_agg(jsonb_set(a.value,'{items}',items.value) || jsonb_build_object(
+   'displayName',coalesce(au.display_name,a.value->>'account'),'uiRevision',coalesce(au.revision,1),
+   'sourceVersionId',v.id,'sourceVersion',v.version,'profile',CASE WHEN v.id IS NOT NULL THEN opc_profile(v.id) END)
+   ORDER BY a.ordinality),'[]'::jsonb) AS value
+  FROM jsonb_array_elements(b.value->'accounts') WITH ORDINALITY a
+  LEFT JOIN opc_account_ui au ON au.actor_id=p_actor_id AND au.account_project_id=(a.value->>'projectId')::uuid
+  LEFT JOIN opc_accounts ac ON ac.actor_id=p_actor_id AND ac.project_id=(a.value->>'projectId')::uuid
+  LEFT JOIN LATERAL (
+   SELECT av.id,av.version FROM artifact_versions av
+   WHERE av.id=ac.source_version_id AND opc_source_allowed(p_actor_id,av.id) OFFSET 0
+  ) v ON true
+  CROSS JOIN LATERAL (
+   SELECT coalesce(jsonb_agg(i.value || jsonb_build_object(
+    'createdAt',p.created_at,'chatName',coalesce(ui.display_name,i.value->>'title'),'pinned',coalesce(ui.pinned,false),
+    'archived',coalesce(ui.archived,false),'deleted',coalesce(ui.deleted,false),'uiRevision',coalesce(ui.revision,1),
+    'publication',jsonb_build_object('revision',coalesce(pub.revision,1),'plannedDate',pub.planned_date,
+     'status',coalesce(pub.status,'unpublished'),'publishedDate',pub.published_date,'publishedVersion',pub.published_version))
+    ORDER BY i.ordinality),'[]'::jsonb) AS value
+   FROM jsonb_array_elements(a.value->'items') WITH ORDINALITY i
+   LEFT JOIN artifact_projects p ON p.id=(i.value->>'workItemId')::uuid AND p.actor_id=p_actor_id
+   LEFT JOIN opc_work_ui ui ON ui.work_item_id=(i.value->>'workItemId')::uuid AND ui.actor_id=p_actor_id
+   LEFT JOIN opc_publication_ui pub ON pub.work_item_id=(i.value->>'workItemId')::uuid AND pub.actor_id=p_actor_id
+  ) items
+ ) accounts;
  RETURN jsonb_set(source,'{businesses}',businesses);
 END $function$;

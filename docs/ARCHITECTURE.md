@@ -194,10 +194,19 @@ See [admin operations](runbooks/ADMIN_OPERATIONS.md) for API inputs, failure han
 The proxy applies the tRPC IP and batch limits before the HTTP handler checks the session and
 maintenance mode. Public site content bypasses both checks in the proxy. The maintenance page
 retains its administrator redirect. Protected procedures enforce the account status. Concurrent
-queries can share an ongoing profile check. Every mutation starts its own check.
+queries can share an ongoing profile check. A GET displaying the profile or balance can use the
+signed-in user's profile row returned by that check. Every mutation starts its own check.
 
-The model pickers share settings, model rows and plan limits within a GET batch. The existing
-catalog version controls reuse across requests. Balance and deletion checks read current data.
+The tRPC handler normally calls the login service once. It retries a transient login-service error once
+with the same client and returns 503 if the retry also encounters a transient error.
+It reads maintenance mode for each batch subject to maintenance. A wholly allowlisted batch reads
+public settings through anonymous RLS. In a protected page GET the same service-role query fetches the
+settings used by the listed page procedures. The rows are scoped to that request and client.
+The model pickers share model rows and plan limits within a GET batch. Deletion checks remain live.
+
+The chat-photo and Shotviva card image GET handlers also verify their own sessions and return any
+rotated cookies with the image or error response. An image response carrying rotated cookies is private
+and must not be stored.
 
 ## Environment Variables
 

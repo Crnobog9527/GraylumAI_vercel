@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { openRouterAccount, readOpenRouterKeyOrUnset } from '../../models/openRouterKey';
 import { rowFor, type ConfigurationRows } from './settingsRows';
-import { queryCatalogRead } from './catalogCache';
+import { pageSettingsRows, queryCatalogRead } from './catalogCache';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../../lib/logger';
@@ -9,7 +9,7 @@ import { deriveFrozenPrices } from '../../../shared/modelPriceBound';
 import { decimal } from '../provider/decimal';
 import { openRouterBound, type OpenRouterLimits } from '../provider/openRouterPolicy';
 import type { FrozenRun } from '../provider/frozenRun';
-import { BillingUnitConfigError, readBillingUnitSettings, readMultiplierSnapshot } from '../../billingUnit';
+import { BILLING_UNIT_SETTING_KEYS, BillingUnitConfigError, readBillingUnitSettings, readMultiplierSnapshot } from '../../billingUnit';
 import { isOpenRouterEndpoint, resolveOpenAICompatibleEndpoint } from '../../providerUtils';
 import { isAdmittedRoute, matchedProfile, paygProductionSettings, paygTemplate, PAYG_PRODUCTION_SETTING, PAYG_PROFILE_MAX_BYTES,
   type Requirement } from '../admission/paygHostPolicy';
@@ -85,9 +85,10 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   options: { offline?: boolean } = {}): Promise<StagingPolicy> {
   productionRuntimeTarget(env);
   await assertProductionAccess(admin, actorId);
-  const config = await readSettings(admin);
+  const configuration = pageSettingsRows(admin, [PAYG_PRODUCTION_SETTING, ...Object.values(BILLING_UNIT_SETTING_KEYS)]);
+  const config = await readSettings(admin, configuration);
   let unitSettings;
-  try { unitSettings = await readBillingUnitSettings(admin); }
+  try { unitSettings = await readBillingUnitSettings(admin, configuration); }
   catch (cause) { if (cause instanceof BillingUnitConfigError) throw new StagingAccessError('RUNTIME_BILLING_UNIT_UNAVAILABLE'); throw cause; }
   // RUNTIME_PROD_PLAN 2.1: production q and m are explicit rows, never the code fallback.
   if (unitSettings.source.creditsPerUsd !== 'configured' || unitSettings.source.defaultMultiplier !== 'configured')
@@ -127,7 +128,7 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   const quotes = built.filter((q): q is Omit<CallPolicy, 'multiplier'> => q !== undefined);
   if (!quotes.length) throw new StagingAccessError('RUNTIME_PRODUCTION_CONFIG_INVALID');
   let snapshot;
-  try { snapshot = await readMultiplierSnapshot(admin, quotes.map(q => q.modelId)); }
+  try { snapshot = await readMultiplierSnapshot(admin, quotes.map(q => q.modelId), undefined, { configuration }); }
   catch (cause) { if (cause instanceof BillingUnitConfigError) throw new StagingAccessError('RUNTIME_BILLING_UNIT_UNAVAILABLE'); throw cause; }
   const callPolicies = quotes.map(q => ({ ...q, multiplier: snapshot.models[q.modelId]!.multiplier }));
   const multiplier = callPolicies.reduce((max, q) => decimal(q.multiplier) > decimal(max) ? q.multiplier : max, callPolicies[0]!.multiplier);

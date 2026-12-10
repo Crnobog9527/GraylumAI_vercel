@@ -18,7 +18,6 @@ vi.mock('@/lib/server-log', () => ({ logServerError: vi.fn() }));
 const VERIFIED = { id: 'user-1', email: 'a@example.com', email_confirmed_at: '2026-10-01T00:00:00Z', app_metadata: {} };
 
 async function get(url: string) {
-  // A fresh module per request: the maintenance switch is cached for a few seconds inside the proxy.
   vi.resetModules();
   const { proxy } = await import('./proxy');
   const response = await proxy(new NextRequest(url));
@@ -49,12 +48,21 @@ describe('maintenance mode on the single host', () => {
 
   it('does no auth, role or switch read on public content and tRPC after the IP guard', async () => {
     vi.clearAllMocks();
-    for (const path of ['/', '/pricing', '/zh-tw/about', '/blog', '/plans', '/api/trpc/user.getUserProfile']) {
+    for (const path of ['/', '/pricing', '/zh-tw/about', '/blog', '/plans', '/api/trpc/user.getUserProfile',
+      '/api/chat-photos/view', '/api/connectors/shotviva/image']) {
       await get(`https://example.test${path}`);
     }
     expect(getUser).not.toHaveBeenCalled();
     expect(role).not.toHaveBeenCalled();
     expect(maintenanceValue).not.toHaveBeenCalled();
+  });
+
+  it('refreshes cookies for the remaining API routes without reading a switch they do not use here', async () => {
+    vi.clearAllMocks();
+    await get('https://example.test/api/health');
+    expect(getUser).toHaveBeenCalledTimes(1);
+    expect(maintenanceValue).not.toHaveBeenCalled();
+    expect(role).not.toHaveBeenCalled();
   });
 
   it('checks the anonymous session on /app and redirects to maintenance with the return path', async () => {

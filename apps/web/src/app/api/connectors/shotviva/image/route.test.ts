@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CookieMethodsServer } from '@supabase/ssr';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({ context: vi.fn(), fetchImage: vi.fn() }));
@@ -39,6 +40,19 @@ describe('GET /api/connectors/shotviva/image', () => {
     expect((await get(JOB)).status).toBe(404);
     mocks.fetchImage.mockRejectedValueOnce(new Error('private'));
     expect((await get(JOB)).status).toBe(502);
+  });
+
+  it.each([200, 401, 404, 502])('delivers a rotated session on status %s without retaining it in the image cache', async status => {
+    mocks.context.mockImplementationOnce((_request: NextRequest, cookies?: CookieMethodsServer) => {
+      cookies?.setAll!([{ name: 'sb-session', value: 'renewed', options: { path: '/' } }], {});
+      return { admin: {}, profileId: status === 401 ? null : me, baseUrl: 'https://shotviva.test' };
+    });
+    if (status === 404) mocks.fetchImage.mockResolvedValueOnce({ ok: false, status });
+    if (status === 502) mocks.fetchImage.mockRejectedValueOnce(new Error('unavailable'));
+    const response = await get(JOB);
+    expect(response.status).toBe(status);
+    expect(response.headers.getSetCookie()).toEqual(['sb-session=renewed; Path=/']);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('the card gets a WebP at most twice its width, not Shotviva\'s full PNG', async () => {

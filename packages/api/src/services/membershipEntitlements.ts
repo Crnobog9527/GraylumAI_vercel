@@ -3,7 +3,7 @@ import { TRPCError } from '@trpc/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { rowFor, type ConfigurationRows } from './turn/settings/settingsRows';
-import { queryCatalogRead } from './turn/settings/catalogCache';
+import { pageSettingsRows, queryCatalogRead } from './turn/settings/catalogCache';
 import { refreshStripeTestClockUser } from './payments/stripeTestClock';
 import { evaluateAction, getState, loadLatestMembershipFacts } from './membershipEligibility';
 import {
@@ -107,6 +107,7 @@ export async function readOwnDataTier(client: SupabaseClient, profileId: string)
 // client is server-owned; the public route binds profileId exclusively to authenticated context.
 export async function readMembershipEntitlements(client: SupabaseClient, profileId: string, settings?: Promise<ConfigurationRows>) {
   try {
+    settings ??= pageSettingsRows(client, [FUSION_COMPARE_SETTING]);
     const [current, settingResult] = await Promise.all([
       resolveCurrentMembership(client, profileId),
       settings ? settings.then(rows => rowFor(rows, FUSION_COMPARE_SETTING))
