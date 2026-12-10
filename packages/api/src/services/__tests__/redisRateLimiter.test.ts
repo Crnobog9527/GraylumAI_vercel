@@ -1,83 +1,117 @@
-import { TRPCError } from '@trpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mockLimit = vi.fn();
-const mockRedis = vi.fn();
-
-vi.mock('@upstash/redis', () => ({
-  Redis: mockRedis,
-}));
-
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), getRemaining: vi.fn(), options: vi.fn() }));
+vi.mock('@upstash/redis', () => ({ Redis: class {} }));
 vi.mock('@upstash/ratelimit', () => ({
-  Ratelimit: class MockRateLimit {
+  Ratelimit: class {
     static slidingWindow = vi.fn(() => 'window');
-    constructor() {}
-    limit = mockLimit;
+    constructor(options: unknown) { mocks.options(options); }
+    limit = mocks.limit;
+    getRemaining = mocks.getRemaining;
   },
 }));
+vi.mock('../../lib/logger', () => ({ logger: { error: vi.fn() } }));
+vi.mock('@/lib/server-log', () => ({ logServerError: vi.fn() }));
 
-const ORIGINAL_ENV = { ...process.env };
+const loaders = [
+  ['API', () => import('../redisRateLimiter')],
+  ['Web', () => import('@/lib/rateLimit')],
+] as const;
+for (const [name, load] of loaders) {
+  describe(`${name} distributed rate limiter`, () => {
+    beforeEach(() => {
+      vi.resetModules();
+      vi.clearAllMocks();
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic');
+      vi.stubEnv('RATE_LIMIT_FAIL_CLOSED', 'false');
+      mocks.limit.mockResolvedValue({ success: true, limit: 20, remaining: 19, reset: Date.now() + 60000 });
+      mocks.getRemaining.mockResolvedValue({ remaining: 20, reset: Date.now() + 60000 });
+    });
+    afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
-describe('redisRateLimiter', () => {
+    it('never enables Upstash analytics (it would keep user ids beyond 30 days)', async () => {
+      const { checkRateLimit } = await load();
+      for (const type of ['ai', 'ai_stream', 'api', 'auth', 'anonymous'] as const) await checkRateLimit('user', type);
+      expect(mocks.options).toHaveBeenCalled();
+      for (const [options] of mocks.options.mock.calls) expect(options).toMatchObject({ analytics: false });
+    });
+
+    for (const type of ['ai', 'ai_stream', 'api', 'auth', 'anonymous'] as const) {
+      it(`${type}: permits healthy requests`, async () => {
+        const { checkRateLimit } = await load();
+        expect(await checkRateLimit('user', type)).toMatchObject({ success: true, limit: 20 });
+      });
+      it(`${type}: rejects exhausted allowance`, async () => {
+        mocks.limit.mockResolvedValue({ success: false, limit: 20, remaining: 0, reset: Date.now() + 60000 });
+        const { checkRateLimit } = await load();
+        expect(await checkRateLimit('user', type)).toMatchObject({ success: false, reason: 'rate_limited', retryAfter: 60 });
+      });
+      it(`${type}: rejects backend errors even with the old opt-out`, async () => {
+        mocks.limit.mockRejectedValue(new Error('synthetic backend failure'));
+        const { checkRateLimit } = await load();
+        expect(await checkRateLimit('user', type)).toMatchObject({ success: false, reason: 'unavailable', retryAfter: 60 });
+      });
+      it(`${type}: rejects the SDK timeout success sentinel`, async () => {
+        mocks.limit.mockResolvedValue({ success: true, reason: 'timeout', limit: 0, remaining: 0, reset: 0 });
+        const { checkRateLimit } = await load();
+        expect(await checkRateLimit('user', type)).toMatchObject({ success: false, reason: 'unavailable' });
+      });
+      it(`${type}: bounds a hanging backend to 1000ms`, async () => {
+        vi.useFakeTimers();
+        mocks.limit.mockImplementation(() => new Promise(() => {}));
+        const { checkRateLimit } = await load();
+        const pending = checkRateLimit('user', type);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await pending).toMatchObject({ success: false, reason: 'unavailable', retryAfter: 60 });
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    }
+    it.each(['development', 'test', 'production'])('rejects missing configuration in %s', async env => {
+      vi.stubEnv('NODE_ENV', env);
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+      const { checkRateLimit } = await load();
+      expect(await checkRateLimit('user')).toMatchObject({ success: false, reason: 'unavailable', retryAfter: 60 });
+      expect(mocks.limit).not.toHaveBeenCalled();
+    });
+    it('rejects missing configuration in deployed staging regardless of NODE_ENV', async () => {
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
+      const { checkRateLimit } = await load();
+      expect(await checkRateLimit('user')).toMatchObject({ success: false, reason: 'unavailable' });
+    });
+    if (name === 'API') {
+      it('rechecks runtime limits without reserving another slot for a waiting credit claim', async () => {
+        const { checkRuntimeRateLimit } = await load();
+        const { DEFAULT_RUNTIME_RATE_LIMITS } = await import('../turn/settings/rateLimitSettings');
+        mocks.getRemaining.mockResolvedValue({ remaining: 0, reset: Date.now() + 60000 });
+        expect(await checkRuntimeRateLimit('user', 'calls', DEFAULT_RUNTIME_RATE_LIMITS, 'staging', 1, 'bill2.v2', false))
+          .toEqual({ success: true });
+        expect(mocks.getRemaining).toHaveBeenCalledTimes(2);
+        expect(mocks.limit).not.toHaveBeenCalled();
+      });
+    }
+  });
+}
+
+describe('API rejection adapters', () => {
   beforeEach(() => {
     vi.resetModules();
-    mockLimit.mockReset();
-    mockRedis.mockReset();
-    process.env = {
-      ...ORIGINAL_ENV,
-      UPSTASH_REDIS_REST_URL: 'https://redis.example.com',
-      UPSTASH_REDIS_REST_TOKEN: 'token',
-    };
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   });
-
-  afterEach(() => {
-    process.env = { ...ORIGINAL_ENV };
-  });
-
-  it('allows requests by default when the rate limit backend is unavailable', async () => {
-    process.env.NODE_ENV = 'production';
-    mockLimit.mockRejectedValue(new Error('redis down'));
-
-    const { checkRateLimit, checkRateLimitForMiddleware, checkRateLimitOrThrow } = await import('../redisRateLimiter');
-
-    await expect(checkRateLimit('user-1', 'api')).resolves.toMatchObject({
-      success: true,
-      limit: 0,
-      remaining: 0,
-      reset: 0,
-    });
-    await expect(checkRateLimitForMiddleware('user-1', 'api')).resolves.toBeNull();
-    await expect(checkRateLimitOrThrow('user-1', 'api')).resolves.toMatchObject({
-      success: true,
-    });
-  });
-
-  it('throws INTERNAL_SERVER_ERROR when fail-closed is explicitly enabled and the backend is unavailable', async () => {
-    process.env.NODE_ENV = 'production';
-    process.env.RATE_LIMIT_FAIL_CLOSED = 'true';
-    mockLimit.mockRejectedValue(new Error('redis down'));
-
-    const { checkRateLimitOrThrow } = await import('../redisRateLimiter');
-
-    await expect(checkRateLimitOrThrow('user-1', 'api')).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '速率限制服务暂时不可用，请稍后再试',
-    });
-  });
-
-  it('returns a 503 middleware response when fail-closed is explicitly enabled and the backend is unavailable', async () => {
-    process.env.NODE_ENV = 'production';
-    process.env.RATE_LIMIT_FAIL_CLOSED = 'true';
-    mockLimit.mockRejectedValue(new Error('redis down'));
-
+  afterEach(() => vi.unstubAllEnvs());
+  it('returns HTTP 503 with a retry interval', async () => {
     const { checkRateLimitForMiddleware } = await import('../redisRateLimiter');
-    const response = await checkRateLimitForMiddleware('user-1', 'api');
-
+    const response = await checkRateLimitForMiddleware('user');
     expect(response?.status).toBe(503);
-    await expect(response?.json()).resolves.toMatchObject({
-      error: 'Service Unavailable',
-      message: '速率限制服务暂时不可用，请稍后再试',
-      retryAfter: 60,
+    expect(response?.headers.get('Retry-After')).toBe('60');
+    expect(await response?.json()).toMatchObject({ retryAfter: 60 });
+  });
+  it('preserves unavailable rejection through the async security wrapper', async () => {
+    const { checkRateLimitAsync } = await import('../../middleware/securityChecks');
+    await expect(checkRateLimitAsync('user')).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE', cause: { retryAfter: 60 },
     });
   });
 });

@@ -7,7 +7,10 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { releaseDueAnnualSubscriptionCredits } from '@repo/api/src/services/subscriptionCreditGrants';
+import { releaseMethodMembershipCredits } from '@repo/api/src/services/payments/methodMaintenance';
 import { logger } from '@repo/api/src/services';
+import { runPaymentReminders } from '@repo/api/src/services/notify/reminders';
+import { reportAnnualReleaseAnomalies, reportPaymentNoticeAttention } from '@/lib/payment-alert.mjs';
 import { validateCronRequest } from '@/lib/cron-auth';
 
 export const runtime = 'nodejs';
@@ -34,21 +37,44 @@ export async function GET(request: Request) {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
     logger.system.cronJob('release-subscription-credits', 'started');
-    const summary = await releaseDueAnnualSubscriptionCredits(supabase);
+    const [creditWork, reminderWork] = await Promise.allSettled([
+      (async () => {
+        const result = await releaseDueAnnualSubscriptionCredits(supabase);
+        const methodResult = await releaseMethodMembershipCredits(supabase);
+        return { result, methodResult };
+      })(),
+      runPaymentReminders(supabase, { deadline: startedAt + 50_000 }),
+    ]);
+    const reminders = reminderWork.status === 'fulfilled' ? reminderWork.value
+      : { success: false, attention: [{ attention: 'PAYMENT_NOTICE_SEND_FAILED' as const }] };
+    reportPaymentNoticeAttention(reminders.attention);
+    if (creditWork.status === 'rejected') throw creditWork.reason;
+    const { result, methodResult } = creditWork.value;
+    reportAnnualReleaseAnomalies(result.anomalies);
+    const summary = {
+      methodResult,
+      reminders,
+      scannedSubscriptions: result.scannedSubscriptions,
+      releasedGrantCount: result.releasedGrantCount,
+      skippedSubscriptions: result.skippedSubscriptions,
+      releasedCredits: result.releasedCredits,
+      anomalyCount: result.anomalies.length,
+      anomalyReasons: [...new Set(result.anomalies.map(({ reason }) => reason))],
+    };
 
     logger.system.cronJob(
       'release-subscription-credits',
-      'completed',
+      reminders.success ? 'completed' : 'failed',
       Date.now() - startedAt,
       undefined,
       { summary },
     );
 
     return NextResponse.json({
-      success: true,
+      success: reminders.success,
       summary,
       timestamp: new Date().toISOString(),
-    });
+    }, { status: reminders.success ? 200 : 500 });
   } catch {
     logger.system.cronJob(
       'release-subscription-credits',

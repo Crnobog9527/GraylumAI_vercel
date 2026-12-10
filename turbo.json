@@ -10,19 +10,25 @@
     "NEXT_PUBLIC_SUPPORT_EMAIL",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY",
     "NEXT_PUBLIC_SUPABASE_URL",
-    "OPENROUTER_API_KEY",
     "POSTGRES_URL_NON_POOLING",
     "SENTRY_AUTH_TOKEN",
     "SENTRY_ORG",
     "SENTRY_PROJECT",
+    "SINGLE_HOST_REDIRECTS",
+    "SITE_INDEXING",
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
-    "SUPABASE_SERVICE_ROLE_KEY"
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+    "VERCEL",
+    "VERCEL_ENV",
+    "VERCEL_TARGET_ENV"
   ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "outputs": [".next/**", "!.next/cache/**", "public/library-sandbox/**"]
     },
     "dev": {
       "cache": false,

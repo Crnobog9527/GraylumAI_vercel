@@ -30,7 +30,8 @@ vi.mock('@/lib/server-log', () => ({
   logServerError: vi.fn(),
 }));
 
-vi.mock('@/lib/site-config', () => ({
+vi.mock('@/lib/site-config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/site-config')>()),
   resolveAuthAppUrl: vi.fn(() => 'https://app.graylum.com'),
   resolveSupabaseCookieOptions: vi.fn(() => ({})),
 }));
@@ -52,6 +53,8 @@ function createProxyRequest(url: string, method = 'GET'): unknown {
     nextUrl,
     url: nextUrl.toString(),
     cookies: {
+      // NextRequest's cookie reader: the proxy reads the consent region cookie (ANALYTICS-CONSENT).
+      get: vi.fn(() => undefined),
       getAll: vi.fn(() => []),
       set: mockCookieSet,
     },
@@ -103,17 +106,17 @@ describe('web proxy monitoring tunnel routing', () => {
     expect(response.headers.get('location')).toBeNull();
   });
 
-  it('keeps marketplace and chat protected for unauthenticated app users', async () => {
-    const marketplaceResponse = await runProxy('https://app.graylum.com/marketplace');
-    const chatResponse = await runProxy('https://app.graylum.com/chat');
+  it('keeps library and positioning protected for unauthenticated app users', async () => {
+    const libraryResponse = await runProxy('https://app.graylum.com/app/library');
+    const chatResponse = await runProxy('https://app.graylum.com/app/positioning');
 
-    expect(marketplaceResponse.status).toBe(307);
-    expect(marketplaceResponse.headers.get('location')).toBe(
-      'https://app.graylum.com/login?redirect=%2Fmarketplace',
+    expect(libraryResponse.status).toBe(307);
+    expect(libraryResponse.headers.get('location')).toBe(
+      'https://app.graylum.com/login?redirect=%2Fapp%2Flibrary',
     );
     expect(chatResponse.status).toBe(307);
     expect(chatResponse.headers.get('location')).toBe(
-      'https://app.graylum.com/login?redirect=%2Fchat',
+      'https://app.graylum.com/login?redirect=%2Fapp%2Fpositioning',
     );
   });
 
@@ -124,14 +127,15 @@ describe('web proxy monitoring tunnel routing', () => {
     const appLoginResponse = await runProxy('https://app.graylum.com/login');
     const wwwLoginResponse = await runProxy('https://www.graylum.com/login');
 
-    expect(rootResponse.headers.get('x-middleware-rewrite')).toBe(
-      'https://www.graylum.com/landing',
-    );
+    expect(rootResponse.status).toBe(200);
+    expect(rootResponse.headers.get('location')).toBeNull();
+    expect(rootResponse.headers.get('x-middleware-rewrite')).toBeNull();
     expect(termsResponse.headers.get('location')).toBeNull();
     expect(privacyResponse.headers.get('location')).toBeNull();
     expect(appLoginResponse.headers.get('location')).toBeNull();
-    expect(wwwLoginResponse.status).toBe(307);
-    expect(wwwLoginResponse.headers.get('location')).toBe('https://app.graylum.com/login');
+    // Single host (E1): www serves login itself instead of forwarding it to the app domain.
+    expect(wwwLoginResponse.status).toBe(200);
+    expect(wwwLoginResponse.headers.get('location')).toBeNull();
   });
 
   it('bypasses maintenance redirects for the monitoring tunnel', async () => {
