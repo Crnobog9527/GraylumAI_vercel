@@ -30,7 +30,12 @@ const seriesName = (series: TrendSeries) => `${series.businessName ? `${series.b
 const motionAllowed = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function TrendCharts({ gold, onOpenTab }: { gold: boolean; onOpenTab?: (tab: 'accounts' | 'import') => void }) {
+/**
+ * `onConnect` opens the 账号 tab with the connect form already open: the 账号 tab's own empty state says the same "还没有连接账号",
+ * so a button that only switched tabs looked like it did nothing (validation of #2159, 2026-12-11).
+ */
+export function TrendCharts({ gold, onOpenTab, onConnect }: { gold: boolean; onOpenTab?: (tab: 'accounts' | 'import') => void;
+  onConnect?: () => void }) {
   // The page asks for this read when it opens (DataReviewView.tsx); within TREND_FRESH_MS the tab takes that answer
   // instead of asking again.
   const trend = trpc.publishMonitor.trend.useQuery(undefined, { retry: false, staleTime: TREND_FRESH_MS });
@@ -50,7 +55,7 @@ export function TrendCharts({ gold, onOpenTab }: { gold: boolean; onOpenTab?: (t
             <StateBlock icon={<ChartNoAxesColumn size={20} aria-hidden />} title="还没有连接账号"
               text="连接后每天记录，第一周数据满 7 天后出现在这里。">
               {onOpenTab && <>
-                <button type="button" className={styles.button} onClick={() => onOpenTab('accounts')}>连接账号</button>
+                <button type="button" className={styles.button} onClick={onConnect ?? (() => onOpenTab('accounts'))}>连接账号</button>
                 <button type="button" className={styles.buttonQuiet} onClick={() => onOpenTab('import')}>用表格导入</button>
               </>}
             </StateBlock>

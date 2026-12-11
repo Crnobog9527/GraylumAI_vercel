@@ -86,7 +86,8 @@ afterAll(async () => { await browser?.close(); }, 30000);
 const Y_TICKS = '.recharts-yAxis-tick-labels text';
 
 type Sent = { paths: string[]; at: number };
-async function open(width: number, height: number, reducedMotion: 'reduce' | 'no-preference' = 'no-preference', firstReadsTakeMs = 0) {
+async function open(width: number, height: number, reducedMotion: 'reduce' | 'no-preference' = 'no-preference', firstReadsTakeMs = 0,
+  answers: Record<string, unknown> = ANSWERS) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion });
   const errors: string[] = [];
   // Every tRPC request in the order it left the page, and when the page's first reads were answered.
@@ -101,7 +102,7 @@ async function open(width: number, height: number, reducedMotion: 'reduce' | 'no
     const first = paths.includes('publishMonitor.data');
     if (first && firstReadsTakeMs) await new Promise(resolve => setTimeout(resolve, firstReadsTakeMs));
     // Batched like the app: one answer per read, in the order asked.
-    const body = paths.map(path => ({ result: { data: ANSWERS[path] ?? {} } }));
+    const body = paths.map(path => ({ result: { data: answers[path] ?? {} } }));
     if (first) answered.firstReads = Date.now();
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
@@ -109,9 +110,28 @@ async function open(width: number, height: number, reducedMotion: 'reduce' | 'no
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: code });
   await ui(page.getByRole('tab', { name: '数据趋势' })).toBeVisible({ timeout: 10000 });
-  await ui(page.locator(Y_TICKS).first()).toBeVisible({ timeout: 10000 });
+  if (answers === ANSWERS) await ui(page.locator(Y_TICKS).first()).toBeVisible({ timeout: 10000 });
   return { page, errors, sent, answered };
 }
+
+it('"连接账号" on the empty trend tab opens the 账号 tab with the connect form showing, not a second empty state', async () => {
+  // Validation of #2159 (2026-12-11): the button only switched to 账号, whose empty state says the same "还没有连接账号",
+  // so it looked as if nothing happened. A tab click on 账号 still opens it with the form closed.
+  const empty = { ...ANSWERS, 'publishMonitor.data': { windowDays: 90, connections: [], posts: [] },
+    'publishMonitor.trend': { windowDays: 90, series: [] } };
+  const { page, errors } = await open(1280, 720, 'reduce', 0, empty);
+  try {
+    await page.getByRole('button', { name: '连接账号' }).click();
+    await ui(page.getByRole('tab', { name: '账号' })).toHaveAttribute('data-state', 'active');
+    await ui(page.getByText('选择要连接的品牌账号')).toBeVisible();
+    await ui(page.getByText('还没有连接账号')).toHaveCount(0);
+    await page.getByRole('tab', { name: '作品数据' }).click();
+    await page.getByRole('tab', { name: '账号' }).click();
+    await ui(page.getByText('还没有连接账号')).toBeVisible();
+    await ui(page.getByText('选择要连接的品牌账号')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
 
 const top = (page: Page) => page.locator('figure').last().evaluate(node => Math.round(node.getBoundingClientRect().top));
 const pageWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth);
