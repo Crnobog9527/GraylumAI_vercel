@@ -8,8 +8,9 @@ CREATE OR REPLACE FUNCTION public.opc_library(p_actor_id uuid, p_search text DEF
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE source jsonb;business jsonb;account jsonb;businesses jsonb:='[]';accounts jsonb;binding opc_account_strategy_drafts;d opc_drafts;r artifact_rounds;history jsonb;
+DECLARE source jsonb;business jsonb;account jsonb;businesses jsonb:='[]';accounts jsonb;binding opc_account_strategy_drafts;d opc_drafts;r artifact_rounds;history jsonb;memo_opened boolean;
 BEGIN
+ memo_opened:=runtime_check_memo_open();
  source:=opc_library_before_account_strategy(p_actor_id,p_search,p_from,p_to);
  FOR business IN SELECT x.value FROM jsonb_array_elements(source->'businesses') x LOOP
   accounts:='[]';
@@ -33,5 +34,9 @@ BEGIN
   END LOOP;
   businesses:=businesses||jsonb_set(business,'{accounts}',accounts);
  END LOOP;
+ PERFORM runtime_check_memo_close(memo_opened);
  RETURN jsonb_set(source,'{businesses}',businesses);
+EXCEPTION WHEN OTHERS THEN
+ PERFORM runtime_check_memo_close(memo_opened);
+ RAISE;
 END $function$;
