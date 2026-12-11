@@ -7,6 +7,7 @@ import { readModelChoiceSettings } from './defaultModel';
 import { readFusionSettings } from '../../fusion/settings';
 import { readPublicFeatures } from '../../publishMonitor/publicFeatures';
 import { assertPublishMonitorEnabled } from '../../publishMonitor/foundation';
+import { libraryRecognition } from '../../library/recognition';
 
 function database() {
   const settings = new Map<string, unknown>([['maintenance_mode', false], ['publish_monitor_enabled', true]]);
@@ -57,6 +58,37 @@ describe('logged-in page settings', () => {
       expect((await rows)?.data?.map(row => row.key)).toEqual(['maintenance_mode']);
       expect(db.read).toHaveBeenCalledTimes(1);
     }, true);
+  });
+
+  // DB-PERF step 2: the library page's scan switch used to be a second settings read in the same batch.
+  it('answers the library scan switch from the batch read, and reads it alone elsewhere', async () => {
+    const db = database();
+    const single = vi.fn(async () => ({ data: { value: true }, error: null }));
+    const from = db.client.from as unknown as ReturnType<typeof vi.fn>;
+    from.mockImplementation(() => ({ select: () => ({ in: db.read, eq: () => ({ maybeSingle: single }) }) }));
+    const recognition = libraryRecognition(db.client, '00000000-0000-4000-8000-000000000001');
+    for (const value of [true, false, 'true']) {
+      db.settings.set('library_scan_recognition_enabled', value);
+      await withCatalogRequest(async () => {
+        const rows = pageSettingsForRequest(db.client, ['library.recognitionEnabled', 'opc.library']);
+        expect(await recognition.recognitionEnabled()).toBe(value === true);
+        expect((await rows)?.data?.map(row => row.key).sort()).toEqual(['library_scan_recognition_enabled', 'maintenance_mode']);
+      }, true);
+    }
+    expect(db.read).toHaveBeenCalledTimes(3);
+    db.settings.delete('library_scan_recognition_enabled');
+    await withCatalogRequest(async () => {
+      pageSettingsForRequest(db.client, ['library.recognitionEnabled']);
+      expect(await recognition.recognitionEnabled()).toBe(false);
+    }, true);
+    db.read.mockResolvedValueOnce({ data: null, error: { code: 'XX000' } } as never);
+    await withCatalogRequest(async () => {
+      pageSettingsForRequest(db.client, ['library.recognitionEnabled']);
+      expect(await recognition.recognitionEnabled()).toBe(false);
+    }, true);
+    expect(single).not.toHaveBeenCalled();
+    expect(await recognition.recognitionEnabled()).toBe(true);
+    expect(single).toHaveBeenCalledTimes(1);
   });
 
   it('does not prefetch without service role or in mutation and background contexts', async () => {
