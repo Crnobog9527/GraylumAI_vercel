@@ -2,6 +2,9 @@
 // Round 13 (staging): TikHub answered HTTP 402 to every call. A benchmark discovery the supplier could not serve says so (not "not enough
 // candidates"), also when the round is continued and every operation is replayed from what was saved. No test reaches a supplier.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import { DISABLED_RESEARCH_TOOLS, researchToolsConfigSchema } from '../vendors/config';
 import { tikhubRouteId } from '../vendors/tikhub';
 import { discover } from './discovery';

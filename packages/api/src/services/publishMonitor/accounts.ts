@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { PublishMonitorError } from './foundation';
+import { platformComingSoon } from '../../shared/platformAvailability';
 
 /**
  * PUBLISH-MONITOR: add a brand account from the data review page (migration 0347), without adopting a topic first
@@ -32,6 +33,8 @@ const KNOWN = ['PUBLISH_MONITOR_ACCOUNT_CLOSED', 'PUBLISH_MONITOR_BUSINESS_NOT_F
 
 export async function addBrandAccount(db: Rpc, profileId: string, raw: z.input<typeof addAccountInput>): Promise<AddedAccount> {
   const input = addAccountInput.parse(raw);
+  // Listed but not open yet (Owner 2026-12-11): refused before the database, so no account is created for it.
+  if (platformComingSoon(input.platform)) throw new PublishMonitorError('PUBLISH_MONITOR_PLATFORM_COMING_SOON');
   const { data, error } = await db.rpc('publish_monitor_account_add', { a: uuid.parse(profileId), p_business: input.businessId,
     p_platform: input.platform, p_account: input.account });
   if (error) {

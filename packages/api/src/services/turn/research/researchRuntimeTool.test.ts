@@ -911,3 +911,33 @@ describe('candidate card total option ceiling', () => {
       .toEqual(['author0', 'author1', 'author2']);
   });
 });
+
+describe('Xiaohongshu is listed but closed (Owner 2026-12-11)', () => {
+  it.each([
+    ['benchmark_discover', { keywordConfirmationId: id, platforms: ['xiaohongshu'] }],
+    ['benchmark_discover', { keywordConfirmationId: id, platforms: ['tiktok', 'xiaohongshu'] }],
+    ['benchmark_fetch', { accounts: [{ platform: 'xiaohongshu', account: '61b46d790000000010008153' }], source: fetchArgs.source }],
+  ] as const)('%s answers "coming soon" for free: nothing stored, sent or charged', async (name, args) => {
+    const f = fixture();
+    const out = await f.execute(name, args);
+    expect(out).toMatchObject({ status: 'not_supported', reason: 'PLATFORM_COMING_SOON' });
+    expect(out.message).toContain('小红书对标即将支持');
+    expect(subcall).not.toHaveBeenCalled();
+    expect(f.store.discoveryStart).not.toHaveBeenCalled();
+    expect(f.store.fetchClaim).not.toHaveBeenCalled();
+  });
+
+  it('a discovery saved with Xiaohongshu before the switch continues to the same free answer', async () => {
+    const f = fixture();
+    f.discoveries.set(discoveryId, { discoveryId, keywords: ['one', 'two', 'three'], platforms: ['xiaohongshu'], cursor: {}, state: 'running' });
+    expect(await f.execute('benchmark_discover', { discoveryId })).toMatchObject({ status: 'not_supported', reason: 'PLATFORM_COMING_SOON' });
+    expect(subcall).not.toHaveBeenCalled();
+  });
+
+  it('the same discovery on another platform still searches', async () => {
+    const f = fixture();
+    expect((await f.execute('benchmark_discover', discoveryArgs)).status).not.toBe('not_supported');
+    expect(f.store.discoveryStart).toHaveBeenCalled();
+    expect(subcall).toHaveBeenCalled();
+  });
+});

@@ -39,6 +39,15 @@ it('lists the connectable platforms (not TikTok Business) and asks for the profi
   expect(renderToStaticMarkup(<AddAccountForm onAdded={() => {}} />)).toContain('选择定位档案');
 });
 
+it('小红书 stays listed but disabled with 即将支持 (Owner 2026-12-11); 抖音 and the others can still be picked', () => {
+  state.list = { data: [profile('a', '甲')], isLoading: false, error: null };
+  const html = renderToStaticMarkup(<AddAccountForm onAdded={() => {}} />);
+  expect(html).toContain('<option value="xiaohongshu" disabled="">小红书（即将支持）</option>');
+  expect(html).toContain('<option value="douyin">抖音</option>');
+  expect(html).toContain('<option value="youtube">YouTube</option>');
+  expect(dataErrorMessage('PUBLISH_MONITOR_PLATFORM_COMING_SOON')).toContain('小红书即将支持');
+});
+
 it('every refusal of the database has its own readable text', () => {
   for (const code of ['PUBLISH_MONITOR_BUSINESS_NOT_READY', 'PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT',
     'PUBLISH_MONITOR_ACCOUNT_EXISTS_ELSEWHERE', 'PUBLISH_MONITOR_BUSINESS_NOT_FOUND']) {

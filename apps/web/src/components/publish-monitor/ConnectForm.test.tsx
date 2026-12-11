@@ -39,3 +39,16 @@ it('sends the publishing choice to the start route', async () => {
     .toEqual({ accountProjectId: 'p', publish: true, connectionType: 'facebook' });
   expect(assign).toHaveBeenCalledWith('https://auth.example/x');
 });
+
+it('a stored 小红书 account is listed but cannot be connected while it is closed (Owner 2026-12-11); 抖音 can', () => {
+  const xhs = renderToStaticMarkup(<ConnectForm brands={[brand('xiaohongshu')]} connected={new Set()} initialProjectId="p"
+    onConnected={() => {}} />);
+  expect(xhs).toMatch(/<option value="p" disabled=""[^>]*>小红书 · me（即将支持）/);
+  expect(text(xhs)).toContain('小红书 · me');
+  expect(text(xhs)).toContain('（即将支持）');
+  expect(text(xhs)).not.toContain('个人主页链接');
+  const douyin = renderToStaticMarkup(<ConnectForm brands={[brand('douyin')]} connected={new Set()} initialProjectId="p"
+    onConnected={() => {}} />);
+  expect(douyin).toContain('<option value="p" selected="">抖音 · me</option>');
+  expect(text(douyin)).toContain('粘贴你在抖音的个人主页链接');
+});

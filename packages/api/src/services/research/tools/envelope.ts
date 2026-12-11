@@ -5,6 +5,7 @@ import type { ResearchCallResult, ResearchItem } from '../vendors/types';
 import { SUPPLIER_UNAVAILABLE_REASON, supplierUnavailable } from '../../../shared/researchTurn';
 import type { ShortfallNotice } from '../runtime/shortfall';
 import type { DiscoveryCoverage } from '../runtime/discoveryLayers';
+import { PLATFORM_COMING_SOON } from '../../../shared/platformAvailability';
 
 export const TOOL_STATUSES = ['ok', 'partial', 'unavailable', 'not_supported', 'not_confirmed', 'budget_exhausted'] as const;
 export type ToolStatus = typeof TOOL_STATUSES[number];
@@ -56,7 +57,7 @@ export function statusForOutcome(result: Pick<ResearchCallResult, 'outcome' | 'r
     case 'failed': return { status: 'unavailable', reason: supplierUnavailable(result.reason) ? SUPPLIER_UNAVAILABLE_REASON : 'PROVIDER_FAILED' };
     case 'unknown': return { status: 'unavailable', reason: 'PROVIDER_RESULT_UNKNOWN' };
     case 'not_sent':
-      return result.reason === 'ROUTE_NOT_SUPPORTED' || result.reason === 'PDF_NOT_SUPPORTED'
+      return result.reason === 'ROUTE_NOT_SUPPORTED' || result.reason === 'PDF_NOT_SUPPORTED' || result.reason === PLATFORM_COMING_SOON
         ? { status: 'not_supported', reason: result.reason } : { status: 'unavailable', reason: result.reason ?? 'NOT_SENT' };
     default: return { status: 'unavailable', reason: 'PROVIDER_FAILED' };
   }

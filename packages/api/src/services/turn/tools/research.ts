@@ -4,6 +4,7 @@ import { decimal } from '../provider/decimal';
 import type { ToolCallPolicy } from '../provider/toolBilling';
 import { canonicalAccount, profileLinksIn, type CanonicalAccount } from '../../research/tools/accountLinks';
 import { toolEnvelope, type ToolEnvelope } from '../../research/tools/envelope';
+import { comingSoonResult } from '../../research/tools/comingSoon';
 import { admitSubcalls, researchToolArgs, subcallNeed, withoutNulls, type ResearchToolArgs } from '../../research/tools/schemas';
 import { BENCHMARK_ROUTE_KINDS, selectRoute, type ResearchToolsConfig } from '../../research/vendors/config';
 import { parallelModeFor } from '../../research/vendors/parallel';
@@ -183,6 +184,8 @@ export function researchTools(input: ResearchToolsInput): RuntimeTool[] {
       const raw = withoutNulls(offered) as Record<string, unknown>;
       const parsed = researchToolArgs[name].safeParse(raw);
       if (!parsed.success) return toolEnvelope({ status: 'not_confirmed', reason: 'INVALID_ARGUMENTS' });
+      const comingSoon = comingSoonResult(parsed.data);
+      if (comingSoon) return comingSoon;
       const planned = planSteps(input, name, parsed.data as Record<string, unknown>);
       if ('refused' in planned) return toolEnvelope({ status: planned.refused === 'ACCOUNT_NOT_CONFIRMED' ? 'not_confirmed'
         : planned.refused === 'ROUTE_NOT_SUPPORTED' ? 'not_supported' : 'unavailable', reason: planned.refused });

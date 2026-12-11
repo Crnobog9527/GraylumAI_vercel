@@ -5,6 +5,7 @@ import { parseProfileLink } from '../research/tools/accountLinks';
 import { readResearchToolsConfig } from '../research/vendors/config';
 import { TIKHUB_ROUTES } from '../research/vendors/tikhub';
 import type { ResearchCallResult, ResearchItem, SocialPlatform } from '../research/vendors/types';
+import { platformComingSoon } from '../../shared/platformAvailability';
 
 /**
  * PUBLISH-MONITOR PR-4a (plan §4.2): the user's own Xiaohongshu/Douyin accounts and Gold benchmark accounts, read
@@ -26,7 +27,8 @@ const PROFILE_METRICS = ['followers', 'following', 'postsCount', 'likesTotal'] a
 
 export type TikhubErrorCode = 'PUBLISH_MONITOR_PROFILE_LINK_INVALID' | 'PUBLISH_MONITOR_PLATFORM_UNSUPPORTED'
   | 'PUBLISH_MONITOR_ACCOUNT_NOT_FOUND' | 'PUBLISH_MONITOR_ACCOUNT_CLOSED' | 'PUBLISH_MONITOR_TARGET_ALREADY_CONNECTED'
-  | 'PUBLISH_MONITOR_BENCHMARK_EXISTS' | 'PUBLISH_MONITOR_BENCHMARK_LIMIT' | 'PUBLISH_MONITOR_UNAVAILABLE';
+  | 'PUBLISH_MONITOR_BENCHMARK_EXISTS' | 'PUBLISH_MONITOR_BENCHMARK_LIMIT' | 'PUBLISH_MONITOR_PLATFORM_COMING_SOON'
+  | 'PUBLISH_MONITOR_UNAVAILABLE';
 export class TikhubConnectionError extends Error {
   constructor(readonly code: TikhubErrorCode) { super(code); }
 }
@@ -47,6 +49,8 @@ async function call<T>(db: Rpc, name: string, args: Record<string, unknown>, sch
 function profileOf(link: string) {
   const parsed = parseProfileLink(link.trim());
   if (!parsed) throw new TikhubConnectionError('PUBLISH_MONITOR_PROFILE_LINK_INVALID');
+  // Listed but not open yet (Owner 2026-12-11): neither an own account nor a benchmark is connected on it.
+  if (platformComingSoon(parsed.platform)) throw new TikhubConnectionError('PUBLISH_MONITOR_PLATFORM_COMING_SOON');
   return parsed;
 }
 

@@ -9,6 +9,7 @@ import { trpc } from '@/trpc/client';
 import { AddAccountForm } from './AddAccountForm';
 import type { Brand, BrandAccount } from './brands';
 import styles from './data-review.module.css';
+import { COMING_SOON_LABEL, platformComingSoon } from '@repo/api/src/shared/platformAvailability';
 import { COMBINED_AUTH_PLATFORMS, connectRoute, dataErrorMessage, errorCode, platformName } from './labels';
 
 /**
@@ -47,10 +48,11 @@ export function ConnectForm({ brands, connected, initialProjectId = '', initialP
           {brands.map(brand => (
             <optgroup key={brand.businessId} label={brand.name}>
               {brand.accounts.map(a => (
-                <option key={a.projectId} value={a.projectId}
-                  disabled={connected.has(a.projectId) || connectRoute(a.platform) === 'unsupported'}>
+                <option key={a.projectId} value={a.projectId} disabled={connected.has(a.projectId)
+                  || connectRoute(a.platform) === 'unsupported' || platformComingSoon(a.platform)}>
                   {platformName(a.platform)} · {a.label}
-                  {connected.has(a.projectId) ? '（已连接）' : connectRoute(a.platform) === 'unsupported' ? '（暂不支持）' : ''}
+                  {connected.has(a.projectId) ? '（已连接）' : connectRoute(a.platform) === 'unsupported' ? '（暂不支持）'
+                    : platformComingSoon(a.platform) ? `（${COMING_SOON_LABEL}）` : ''}
                 </option>
               ))}
             </optgroup>
@@ -62,7 +64,7 @@ export function ConnectForm({ brands, connected, initialProjectId = '', initialP
         : <div><button type="button" className={styles.textButton} onClick={() => setAddOpen(true)}>没有想要的账号？添加品牌账号</button></div>}
       {account && connectRoute(account.platform) === 'postforme' && <PostForMeStart key={account.projectId} account={account}
         initialPublish={initialPublish && account.projectId === initialProjectId} />}
-      {account && connectRoute(account.platform) === 'profile_link'
+      {account && connectRoute(account.platform) === 'profile_link' && !platformComingSoon(account.platform)
         && <ProfileLinkConnect key={account.projectId} account={account} onConnected={onConnected} />}
     </div>
   );

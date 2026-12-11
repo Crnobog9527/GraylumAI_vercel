@@ -221,6 +221,8 @@ describe('accounts', () => {
     expect(stateTone(own({}), delayed)).toBe('warning');
     expect(stateTone(own({ postCount: 0 }), none)).toBe('warning');
     expect(stateTone(own({}), { ...delayed, delayed: false, refreshError: 'x' })).toBe('error');
+    // A stored 小红书 connection skipped while it is closed (Owner 2026-12-11) is a notice, not a failure.
+    expect(stateTone(own({}), { ...delayed, delayed: false, refreshError: 'PLATFORM_COMING_SOON' })).toBe('warning');
     expect(stateTone(own({ status: 'reauth_required' }), none)).toBe('error');
     // A public-data or manual account with no posts yet is not asked to re-authorize.
     expect(stateTone(own({ source: 'tikhub', platform: 'douyin', postCount: 0 }), none)).toBe('ok');

@@ -55,4 +55,11 @@ describe('从我的账号导入 (VOICE-2 PR-6)', () => {
     expect(html).toContain('导入所选（1）');
     expect(html).toContain('收起');
   });
+  it('a stored 小红书 account offers no new read while it is closed (Owner 2026-12-11), but its read posts can still be imported', () => {
+    const xhs = render({ sources: [source({ platform: 'xiaohongshu' })] });
+    expect(xhs).toContain('读取最新帖子即将支持');
+    expect(xhs).not.toContain('>读取最新帖子</button>');
+    expect(xhs).toContain('选择帖子（2）');
+    expect(render()).toContain('>读取最新帖子</button>');
+  });
 });

@@ -1,5 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 const mocks = vi.hoisted(() => ({ read: vi.fn(), settleOpen: vi.fn(), apply: vi.fn(), partial: vi.fn() }));
 vi.mock('./billedRead', () => ({ billedTikhubRead: mocks.read, settleLeftOpenRun: mocks.settleOpen }));
 vi.mock('./tikhub', async original => ({ ...(await original<object>()), applyTikhubRead: mocks.apply, applyTikhubPartial: mocks.partial }));

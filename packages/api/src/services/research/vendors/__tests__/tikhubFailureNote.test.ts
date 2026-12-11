@@ -3,6 +3,9 @@
 // "HTTP_400", so nobody could tell a parameter mistake from a TikHub outage without a key. A failed answer now keeps
 // TikHub's request id and short message. The fixture is that real answer (it holds no key and no account data).
 import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import type { ToolCallPolicy } from '../../../turn/provider/toolBilling';
 import { runSubcall, type EvidencePort, type SubcallContext, type ToolSubcallBilling, type VendorCalls } from '../../runtime/subcall';
 import { buildTikhubRequest, callTikhub, tikhubFailureNote } from '../tikhub';
