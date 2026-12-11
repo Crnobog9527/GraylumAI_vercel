@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { mapBounded } from '../../lib/mapBounded';
-import { databaseSkillSource, requestAuthentication, type UserVisibleModule } from './databaseSource';
+import { databaseSkillSource, readSkillBundles, requestAuthentication, type BundleItem, type UserVisibleModule } from './databaseSource';
 import { discoverSkills, type SkillSource } from './loader';
 import { freeChatExcluded } from './stepGuide';
 import { asRequiredLevel, lockedForTier, type RequiredMemberLevel } from './memberOnly';
@@ -35,19 +35,35 @@ export async function listChoiceSkills(input: {
   sourceFor?: (options: Parameters<typeof databaseSkillSource>[0]) => SkillSource;
   discover?: typeof discoverSkills;
   excluded?: typeof freeChatExcluded;
+  readBundles?: typeof readSkillBundles;
 }): Promise<ChoiceSkill[]> {
   const sourceFor = input.sourceFor ?? databaseSkillSource, discover = input.discover ?? discoverSkills;
   const excluded = input.excluded ?? freeChatExcluded;
   // One identity check for the whole request, shared by every module's source.
   const authentication = requestAuthentication(input.userClient);
+  // A module that would not be listed is not read at all: the answer is the same without the round trip.
+  const read = (module: ChoiceModule) => Boolean(module.skill_id && input.runnable(module) && input.listed(module));
+  const revisionOf = (module: ChoiceModule) => input.pin && module.id === input.pin.moduleId ? input.pin.revisionId : undefined;
+  // DB-PERF step 2: every listed module's package in one database call (each still fully checked there), not one call each.
+  const items: BundleItem[] = [], position = new Map<string, number>();
+  for (const module of input.modules) {
+    const row = input.visible.find(item => item.id === module.id);
+    if (!row || !read(module) || position.has(module.id)) continue;
+    const revisionId = revisionOf(module);
+    position.set(module.id, items.push({ module: row, skillId: module.skill_id!, ...(revisionId ? { revisionId } : {}) }) - 1);
+  }
+  const bundles = items.length > 1
+    ? (input.readBundles ?? readSkillBundles)({ userClient: input.userClient, privateClient: input.privateClient, authentication, bundle: 'menu', items })
+    : undefined;
   const candidates = mapBounded(input.modules, CHOICE_MODULES_AT_ONCE, async (module): Promise<Omit<ChoiceSkill, 'locked'>[]> => {
-    // A module that would not be listed is not read at all: the answer is the same without the two round trips.
-    if (!module.skill_id || !input.runnable(module) || !input.listed(module)) return [];
+    if (!read(module)) return [];
     try {
       const userVisibleModule = input.visible.find(item => item.id === module.id);
+      const at = position.get(module.id), revisionId = revisionOf(module);
       const source = sourceFor({ userClient: input.userClient, privateClient: input.privateClient, moduleId: module.id,
-        skillId: module.skill_id, bundle: 'menu', userVisibleModule, authentication,
-        ...(input.pin && module.id === input.pin.moduleId ? { revisionId: input.pin.revisionId } : {}) });
+        skillId: module.skill_id!, bundle: 'menu', userVisibleModule, authentication,
+        ...(bundles && at !== undefined ? { prefetched: bundles.then(all => all?.[at]) } : {}),
+        ...(revisionId ? { revisionId } : {}) });
       const descriptors = await source.list();
       const found = await discover(source);
       const requiredMemberLevel = asRequiredLevel(module.required_member_level);

@@ -2,7 +2,8 @@
 import { asRequiredLevel } from '../../skills/memberOnly';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { databaseSkillSource, userVisibleModules, type Authentication } from '../../skills/databaseSource';
+import { databaseSkillSource, readSkillBundles, requestAuthentication, userVisibleModules, type Authentication }
+  from '../../skills/databaseSource';
 import { activateFreeChatSkill, freeChatExcluded } from '../../skills/stepGuide';
 import { discoverSkills, SkillLoadError, type SkillSource } from '../../skills/loader';
 import { catalogVersion } from '../settings/catalogCache';
@@ -182,11 +183,21 @@ async function discoverUncached(user: SupabaseClient, admin: SupabaseClient,
     .in('id', visible.data.map(m => m.id)).eq('active', true).order('id');
   if (rows.error) throw new Error('RUNTIME_CATALOG_UNAVAILABLE');
   const catalog: SkillCatalogEntry[] = [];
-  for (const row of rows.data) {
-    if (!row.skill_id || (limits.excludeSocial && row.social_media_related !== false)) continue;
+  const wanted = rows.data.filter(row => row.skill_id && !(limits.excludeSocial && row.social_media_related !== false));
+  // DB-PERF step 2: the listed modules' packages in one database call (each still fully checked there), not one call each. The
+  // catalog stops at MAX_CATALOG_ENTRIES, so no more than that many are read ahead; any later module is read on its own.
+  const items = wanted.slice(0, MAX_CATALOG_ENTRIES).flatMap(row => {
+    const module = visible.data.find(m => m.id === row.id);
+    return module ? [{ module, skillId: row.skill_id as string }] : [];
+  });
+  const bundles = items.length > 1 ? readSkillBundles({ userClient: user, privateClient: admin, bundle: 'chat', items,
+    authentication: limits.request?.authentication ?? requestAuthentication(user) }) : undefined;
+  for (const row of wanted) {
     const userVisibleModule = visible.data.find(m => m.id === row.id);
-    const source = databaseSkillSource({ userClient: user, privateClient: admin, moduleId: row.id, skillId: row.skill_id,
-      bundle: 'chat', userVisibleModule, ...(limits.request ? { authentication: limits.request.authentication } : {}) });
+    const at = items.findIndex(item => item.module.id === row.id);
+    const source = databaseSkillSource({ userClient: user, privateClient: admin, moduleId: row.id, skillId: row.skill_id as string,
+      bundle: 'chat', userVisibleModule, ...(limits.request ? { authentication: limits.request.authentication } : {}),
+      ...(bundles && at >= 0 ? { prefetched: bundles.then(all => all?.[at]) } : {}) });
     let descriptors, found;
     try { descriptors = await source.list(); found = await discoverSkills(source); } catch { continue; }
     for (const item of found) {
