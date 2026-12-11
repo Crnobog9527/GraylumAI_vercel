@@ -14,13 +14,14 @@ import { fusionModelOptions } from './settingsAdmin';
  * many may be ticked. Read only: nothing is held. A model that stopped being runnable since the settings were saved (key,
  * host policy, quote, reasoning profile, output capacity) is left out by the same live eligibility check a save uses, so the
  * defaults are never a selection that the first estimate would refuse. */
-export async function compareOptions(admin: SupabaseClient, actorId: string, env: Record<string, string | undefined> = process.env) {
+export async function compareOptions(admin: SupabaseClient, actorId: string, env: Record<string, string | undefined> = process.env,
+  profile?: Parameters<typeof readMembershipEntitlements>[3]) {
   const configuration = readModelChoiceSettings(admin);
   const allSettings = await readFusionSettings(admin, configuration);
   const settings = allSettings.compare;
   const off = { enabled: false as const };
   if (!settings.enabled) return { ...off, reason: 'disabled' as const };
-  const entitlements = await readMembershipEntitlements(admin, actorId, configuration);
+  const entitlements = await readMembershipEntitlements(admin, actorId, configuration, profile);
   if (!entitlements.allowFusionCompare) return { ...off, reason: 'plan' as const };
   const window = await loadStagingPolicy(admin as unknown as BillingRpc, actorId, env)
     .catch(() => { throw new Error('FUSION_SETTINGS_UNAVAILABLE'); });

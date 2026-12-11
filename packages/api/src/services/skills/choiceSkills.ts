@@ -30,7 +30,7 @@ export async function listChoiceSkills(input: {
   listed: (module: ChoiceModule) => boolean;
   /** A work conversation keeps the method revision it came from. */
   pin?: { moduleId: string; revisionId: string } | null;
-  tier: Parameters<typeof lockedForTier>[0];
+  tier: Parameters<typeof lockedForTier>[0] | Promise<Parameters<typeof lockedForTier>[0]>;
   /** Test seams; the defaults are the database source and the loader. */
   sourceFor?: (options: Parameters<typeof databaseSkillSource>[0]) => SkillSource;
   discover?: typeof discoverSkills;
@@ -40,7 +40,7 @@ export async function listChoiceSkills(input: {
   const excluded = input.excluded ?? freeChatExcluded;
   // One identity check for the whole request, shared by every module's source.
   const authentication = requestAuthentication(input.userClient);
-  const perModule = await mapBounded(input.modules, CHOICE_MODULES_AT_ONCE, async (module): Promise<ChoiceSkill[]> => {
+  const candidates = mapBounded(input.modules, CHOICE_MODULES_AT_ONCE, async (module): Promise<Omit<ChoiceSkill, 'locked'>[]> => {
     // A module that would not be listed is not read at all: the answer is the same without the two round trips.
     if (!module.skill_id || !input.runnable(module) || !input.listed(module)) return [];
     try {
@@ -52,18 +52,18 @@ export async function listChoiceSkills(input: {
       const found = await discover(source);
       const requiredMemberLevel = asRequiredLevel(module.required_member_level);
       const pinned = Boolean(input.pin && module.id === input.pin.moduleId);
-      const listed: ChoiceSkill[] = [];
+      const listed: Omit<ChoiceSkill, 'locked'>[] = [];
       for (const skill of found) {
         const descriptor = descriptors.find(item => item.revisionId === skill.public.revisionId);
         if (!descriptor) continue;
         // A package with tasks is a workflow, not something to pick in the composer. The positioning workflow is free chat's too
         // (freeChatExcluded, the catalog's own rule): a message sent with it would be refused. A work conversation keeps its own method.
         if (pinned ? Object.keys(descriptor.tasks).length > 0 : await excluded(source, descriptor)) continue;
-        listed.push({ moduleId: module.id, revisionId: skill.public.revisionId, name: module.title, requiredMemberLevel,
-          locked: lockedForTier(input.tier, requiredMemberLevel) });
+        listed.push({ moduleId: module.id, revisionId: skill.public.revisionId, name: module.title, requiredMemberLevel });
       }
       return listed;
     } catch { return []; /* unavailable packages are not advertised as runnable */ }
   });
-  return perModule.flat();
+  const [perModule, tier] = await Promise.all([candidates, input.tier]);
+  return perModule.flat().map(skill => ({ ...skill, locked: lockedForTier(tier, skill.requiredMemberLevel) }));
 }

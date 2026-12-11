@@ -5,8 +5,10 @@ export const PAGE_PROFILE_COLUMNS = 'id, email, nickname, avatar_url, role, cred
 
 // This client must be the verified user's RLS client. Phone is needed for bootstrap identity sync,
 // but is excluded from the public getUserProfile projection below.
-export function readOwnPageProfile(client: SupabaseClient, actorId: string) {
-  return client.from('profiles').select(`${PAGE_PROFILE_COLUMNS}, phone`).eq('id', actorId).single();
+export function readOwnPageProfile(client: SupabaseClient, actorId: string, picker = false) {
+  const table = client.from('profiles');
+  if (picker) return table.select(`${PAGE_PROFILE_COLUMNS}, phone, is_deleted`).eq('id', actorId).single();
+  return table.select(`${PAGE_PROFILE_COLUMNS}, phone`).eq('id', actorId).single();
 }
 export type OwnPageProfile = NonNullable<Awaited<ReturnType<typeof readOwnPageProfile>>['data']>;
 

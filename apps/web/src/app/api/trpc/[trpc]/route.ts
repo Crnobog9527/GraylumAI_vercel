@@ -164,6 +164,8 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
       user,
       supabaseAuth: authClient,
       supabaseAdmin: admin ?? undefined,
+      pickerRead: req.method === 'GET' && paths.includes('runtime.choices')
+        && paths.every(path => ['runtime.choices', 'fusionCompare.options', 'opc.catalog'].includes(path)),
       pageReadOnly: req.method === 'GET' && paths.some(path => path === 'user.getUserProfile' || path === 'credits.getBalance'),
       scheduleAfter: (task) => after(task),
       refreshPublicSite: () => revalidatePath('/', 'layout'),

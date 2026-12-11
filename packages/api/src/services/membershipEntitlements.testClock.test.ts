@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('./payments/stripeTestClock', () => ({ refreshStripeTestClockUser: refresh }));
 import { loadLatestMembershipFacts } from './membershipEligibility';
-import { readMembershipEntitlements, readPositioningProfileEntitlement } from './membershipEntitlements';
+import { withCatalogRequest } from './turn/settings/catalogCache';
+import { readMembershipEntitlements, readOwnDataTier, readPositioningProfileEntitlement } from './membershipEntitlements';
 import { actorId, fixture } from './__tests__/entitlementsFixture';
 
 describe('test-clock refresh stays on server-owned entitlement reads', () => {
@@ -29,6 +30,22 @@ describe('test-clock refresh stays on server-owned entitlement reads', () => {
     expect(refresh).toHaveBeenCalledExactlyOnceWith(f.client, actorId);
     expect(rpc).toHaveBeenCalledWith('pay_common_membership_facts', { p_user_id: actorId });
     expect(f.writes).toEqual([]);
+  });
+  it('shares one clock refresh and fact read for a picker, then sees a changed account on the next GET', async () => {
+    const f = fixture('gold'), profile = f.rows.profiles![0]!;
+    const rpc = vi.spyOn(f.client, 'rpc');
+    const page = () => withCatalogRequest(() => Promise.all([
+      readOwnDataTier(f.client, actorId, profile),
+      readMembershipEntitlements(f.client, actorId, undefined, profile),
+    ]), true);
+    expect((await page()).map(result => result.level)).toEqual(['gold', 'gold']);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls.filter(([name]) => name === 'pay_common_membership_facts')).toEqual([
+      ['pay_common_membership_facts', { p_user_id: actorId }],
+    ]);
+    profile.is_deleted = 'true';
+    await expect(page()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
   it('fails closed before reading stale entitlements when a clock observation cannot be verified', async () => {
     const f = fixture('pro');

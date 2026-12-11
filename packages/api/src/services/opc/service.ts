@@ -66,13 +66,13 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
     saveWorkResult: (id: { turnId: number }) => rpc("opc_work_result_turn", { p_turn_id: id.turnId }),
     workResults: (sessionId: string) =>
       rpc("opc_work_results", { p_session_id: uuid.parse(sessionId) }),
-    catalog: async () => {
+    catalog: async (pickerRead = false) => {
       // The positioning rule reads workflow fields the parsed registrations drop, so it runs on the rows of the same catalog
       // read (the catalog used to be queried a second time for them).
       let rows: Array<{ id?: unknown; workflow?: unknown }> = [];
       const catalog = await workbenchService(user, admin, verifiedActorId).catalog(undefined, (raw) => {
         if (Array.isArray(raw)) rows = raw;
-      });
+      }, pickerRead);
       return catalog.filter((c) =>
         rows.some((r) => r.id === c.id && isPositioningWorkflow(r.workflow)),
       );

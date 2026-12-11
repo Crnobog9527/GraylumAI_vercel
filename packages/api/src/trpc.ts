@@ -27,6 +27,7 @@ export const createTRPCContext = async (opts: {
   runtimeBudget?: RuntimeBudget;
   supabaseAdmin?: ApiSupabaseClient;
   pageReadOnly?: boolean;
+  pickerRead?: boolean;
   user?: User | null;
   supabaseAuth?: ApiSupabaseClient | null;
   /** Runs work after the response (Next after(), Vercel waitUntil); absent outside a route handler. */
@@ -264,7 +265,7 @@ async function ensureProfile(ctx: ApiContext, pageRead = false) {
   const derivedNickname = deriveProfileNickname(ctx.user);
   const normalizedEmail = ctx.user.email || null; // Phone accounts carry an empty string.
 
-  const page = pageRead ? await readOwnPageProfile(userScopedSupabase, userId) : null;
+  const page = (pageRead || ctx.pickerRead) ? await readOwnPageProfile(userScopedSupabase, userId, ctx.pickerRead) : null;
   // A missing display column or narrower grant must not break admission that only needs PROFILE_SELECT.
   const useAdmissionColumns = !page || (page.error && ['42501', '42703', 'PGRST204'].includes(page.error.code));
   const lookup = useAdmissionColumns ? await fetchProfileById(userScopedSupabase, userId) : page;
@@ -425,13 +426,14 @@ async function ensureProfile(ctx: ApiContext, pageRead = false) {
   };
 }
 
-// Batched queries reaching admission together share the profile bootstrap already in progress. Drop
-// the result before releasing the waiters: a later check (including every mutation) reads live.
+// Queries share in-flight admission. Only a read-only picker GET keeps the result for late siblings.
 const checkingProfiles = new WeakMap<ApiContext, ReturnType<typeof ensureProfile>>();
 function checkQueryProfile(ctx: ApiContext) {
   const pending = checkingProfiles.get(ctx);
   if (pending) return pending;
-  const check = ensureProfile(ctx, ctx.pageReadOnly).finally(() => checkingProfiles.delete(ctx));
+  const check = ensureProfile(ctx, ctx.pageReadOnly).finally(() => {
+    if (!ctx.pickerRead) checkingProfiles.delete(ctx);
+  });
   checkingProfiles.set(ctx, check);
   return check;
 }

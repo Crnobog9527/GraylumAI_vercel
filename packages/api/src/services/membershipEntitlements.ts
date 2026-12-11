@@ -3,7 +3,7 @@ import { TRPCError } from '@trpc/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { rowFor, type ConfigurationRows } from './turn/settings/settingsRows';
-import { pageSettingsRows, queryCatalogRead } from './turn/settings/catalogCache';
+import { pageSettingsRows, queryCatalogRead, requestQueryRead } from './turn/settings/catalogCache';
 import { refreshStripeTestClockUser } from './payments/stripeTestClock';
 import { evaluateAction, getState, loadLatestMembershipFacts } from './membershipEligibility';
 import {
@@ -44,11 +44,14 @@ async function readPlan(client: SupabaseClient, level: MembershipLevel) {
   return { ...parsed.data[0]!, publish: publish.success ? publish.data : PUBLISH_CLOSED };
 }
 
-async function resolveCurrentMembership(client: SupabaseClient, profileId: string) {
+// Only display callers pass a profile from this request's successful, unchanged RLS admission.
+type PickerProfile = { id?: unknown; membership_level?: unknown; status?: unknown; is_deleted?: unknown };
+async function resolveCurrentMembership(client: SupabaseClient, profileId: string, pickerProfile?: PickerProfile | null) {
   // All callers provide the server-owned admin client. User-scoped eligibility remains strictly read-only.
   await refreshStripeTestClockUser(client, profileId);
   const [profileResult, facts] = await Promise.all([
-    client.from('profiles').select('membership_level,status,is_deleted').eq('id', profileId).single(),
+    pickerProfile?.id === profileId && typeof pickerProfile.is_deleted === 'string' ? { data: pickerProfile, error: null }
+      : client.from('profiles').select('membership_level,status,is_deleted').eq('id', profileId).single(),
     loadLatestMembershipFacts(client, profileId),
   ]);
   if (profileResult.error || facts.error) unavailable();
@@ -72,6 +75,13 @@ async function resolveCurrentMembership(client: SupabaseClient, profileId: strin
   return { profileLevel: profile.data.membership_level, state, level, plan, snapshot };
 }
 
+async function displayMembership(client: SupabaseClient, profileId: string, profile?: PickerProfile | null) {
+  if (profile === undefined) return resolveCurrentMembership(client, profileId);
+  return (await requestQueryRead(client, 'picker-membership:' + profileId, async () => ({
+    data: await resolveCurrentMembership(client, profileId, profile), error: null,
+  }))).data;
+}
+
 // Used by OPC before its transaction. The RPC locks the profile and applies the
 // lower of this fresh effective tier and the locked profile tier.
 export async function readPositioningProfileEntitlement(client: SupabaseClient, profileId: string) {
@@ -90,9 +100,9 @@ export async function readPositioningProfileEntitlement(client: SupabaseClient, 
 
 /** The own post data window and benchmark right, for the free chat's tools (before turn_open): the member's state is read live, the plan
  *  columns come from the catalog cache, and nothing else of the full entitlements (no Fusion setting) is read. */
-export async function readOwnDataTier(client: SupabaseClient, profileId: string) {
+export async function readOwnDataTier(client: SupabaseClient, profileId: string, profile?: PickerProfile | null) {
   try {
-    const current = await resolveCurrentMembership(client, profileId);
+    const current = await displayMembership(client, profileId, profile);
     const publish = current.plan.publish;
     return Object.freeze({ level: current.level, ownDataWindowDays: publish.own_data_window_days,
       allowBenchmarkMonitor: publish.allow_benchmark_monitor });
@@ -105,11 +115,12 @@ export async function readOwnDataTier(client: SupabaseClient, profileId: string)
 // A fresh read for a NEW action. This projection is not a Runtime admission token: consumers
 // must recheck inside their creation/reservation transaction and freeze the resulting allowance.
 // client is server-owned; the public route binds profileId exclusively to authenticated context.
-export async function readMembershipEntitlements(client: SupabaseClient, profileId: string, settings?: Promise<ConfigurationRows>) {
+export async function readMembershipEntitlements(client: SupabaseClient, profileId: string,
+  settings?: Promise<ConfigurationRows>, profile?: PickerProfile | null) {
   try {
     settings ??= pageSettingsRows(client, [FUSION_COMPARE_SETTING]);
     const [current, settingResult] = await Promise.all([
-      resolveCurrentMembership(client, profileId),
+      displayMembership(client, profileId, profile),
       settings ? settings.then(rows => rowFor(rows, FUSION_COMPARE_SETTING))
         : client.from('system_settings').select('value').eq('key', FUSION_COMPARE_SETTING).single(),
     ]);

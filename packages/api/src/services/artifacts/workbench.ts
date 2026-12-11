@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { pickerVisibleModules } from '../skills/databaseSource';
 import {throwIfContentErased} from '../accountErasure/content';
 import { z } from "zod";
 import { DatabaseReadError } from "../../lib/databaseReadError";
@@ -109,7 +110,7 @@ export function workbenchService(
     return data;
   }
   /** `onRaw` receives the rows as the database answered them: the parsed registrations drop workflow fields a caller may need. */
-  const catalog = async (moduleId?:string, onRaw?:(rows:unknown)=>void) => {
+  const catalog = async (moduleId?:string, onRaw?:(rows:unknown)=>void, pickerRead = false) => {
     let raw:unknown;
     if(moduleId){
       const actorId=await actor();
@@ -122,6 +123,16 @@ export function workbenchService(
       .array()
       .parse(raw);
     if (!registrations.length) return registrations;
+    if (pickerRead) {
+      const page = await pickerVisibleModules(userClient);
+      if (!page.error) {
+        const ids = new Set(page.data.map(row => row.id));
+        // A full chooser page cannot establish that a missing registration is invisible.
+        if (page.data.length < 64 || registrations.every(row => ids.has(row.moduleId))) {
+          return registrations.filter(row => ids.has(row.moduleId));
+        }
+      }
+    }
     const visible = await userClient
       .from("modules")
       .select("id,active")
@@ -147,8 +158,8 @@ export function workbenchService(
     });
   }
   return {
-    async catalog(moduleId?:string, onRaw?:(rows:unknown)=>void) {
-      return (await catalog(moduleId, onRaw)).map((r) => ({
+    async catalog(moduleId?:string, onRaw?:(rows:unknown)=>void, pickerRead = false) {
+      return (await catalog(moduleId, onRaw, pickerRead)).map((r) => ({
         id: r.id,
         label: r.label,
         moduleId: r.moduleId,
