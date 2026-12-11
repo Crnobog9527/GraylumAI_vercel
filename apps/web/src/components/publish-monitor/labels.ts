@@ -97,6 +97,7 @@ const MESSAGES: Record<string, string> = {
   PUBLISH_MONITOR_REFRESH_RUNNING: '正在更新这个账号的数据，请稍后再看。',
   PUBLISH_MONITOR_PROFILE_LINK_INVALID: '没认出这个主页链接，请粘贴完整的个人主页链接。',
   PUBLISH_MONITOR_PLATFORM_UNSUPPORTED: '这个平台暂不支持。',
+  PUBLISH_MONITOR_PLATFORM_COMING_SOON: '小红书即将支持，暂时不能添加或连接，可以先用抖音等其他平台。',
   PUBLISH_MONITOR_TARGET_ALREADY_CONNECTED: '这个品牌账号已经连接了另一个社媒账号，请先断开再连接。',
   PUBLISH_MONITOR_BENCHMARK_EXISTS: '这个对标账号已经在监控了。',
   PUBLISH_MONITOR_BENCHMARK_LIMIT: '这个品牌的对标账号已经达到上限。',

@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { parallelRoute } from './parallel';
 import { FIRECRAWL_ROUTE } from './firecrawl';
 import { tikhubRouteId } from './tikhub';
+import { PLATFORM_COMING_SOON, platformComingSoon } from '../../../shared/platformAvailability';
 import {
   RESEARCH_VENDORS, SOCIAL_KINDS, SOCIAL_PLATFORMS,
   type ResearchVendor, type SocialKind, type SocialPlatform,
@@ -250,7 +251,8 @@ function withRevision(read: { data: { value: unknown } | null; error: unknown })
 
 export type RouteSelection =
   | { ok: true; vendor: ResearchVendor; route: string; maxUnitsPerCall: string }
-  | { ok: false; reason: 'RESEARCH_DISABLED' | 'PLATFORM_NOT_VERIFIED' | 'ROUTE_NOT_CONFIGURED' | 'VENDOR_DISABLED' };
+  | { ok: false; reason: 'RESEARCH_DISABLED' | 'PLATFORM_NOT_VERIFIED' | 'ROUTE_NOT_CONFIGURED' | 'VENDOR_DISABLED'
+    | typeof PLATFORM_COMING_SOON };
 
 /**
  * The host, not the model, picks the supplier: platform + query kind → configured primary route.
@@ -260,6 +262,8 @@ export function selectRoute(
   config: ResearchToolsConfig, platform: SocialPlatform | 'web', kind: RouteKind, purpose: 'general' | 'benchmark' = 'general',
 ): RouteSelection {
   if (!config.enabled) return { ok: false, reason: 'RESEARCH_DISABLED' };
+  // Listed but not open yet (Owner 2026-12-11): never routed, whatever the stored config says (it stays valid as stored).
+  if (platform !== 'web' && platformComingSoon(platform)) return { ok: false, reason: PLATFORM_COMING_SOON };
   if (platform !== 'web') {
     const list = purpose === 'benchmark' ? config.benchmarkPlatforms : config.verifiedPlatforms;
     if (!list.includes(platform)) return { ok: false, reason: 'PLATFORM_NOT_VERIFIED' };

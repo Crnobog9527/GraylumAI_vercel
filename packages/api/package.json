@@ -61,6 +61,7 @@
     "./src/shared/opcMethodPolicy": "./src/shared/opcMethodPolicy.ts",
     "./src/shared/agentTurn": "./src/shared/agentTurn.ts",
     "./src/shared/profileLinks": "./src/shared/profileLinks.ts",
+    "./src/shared/platformAvailability": "./src/shared/platformAvailability.ts",
     "./src/shared/expertConsultOpen": "./src/shared/expertConsultOpen.ts",
     "./src/shared/conversationCapture": "./src/shared/conversationCapture.ts",
     "./src/shared/modelReasoning": "./src/shared/modelReasoning.ts",

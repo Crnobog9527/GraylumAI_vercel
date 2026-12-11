@@ -3,6 +3,7 @@
 // Douyin search v5 and Instagram posts v2 failed upstream and are deliberately absent. Responses
 // carry no cost: each successful call is one unit at the frozen official price (RT-2).
 import { exchange } from './http';
+import { PLATFORM_COMING_SOON, platformComingSoon } from '../../../shared/platformAvailability';
 import { keywordCursorParams, keywordNextCursor, validKeywordCursor } from './keywordPaging';
 import { hasEmptyPostList, normalizeTikhub, tikhubBodyCode, videoNextCursor, xhsNextCursor } from './tikhubShapes';
 import type {
@@ -188,6 +189,8 @@ export function tikhubRouteId(platform: SocialPlatform, kind: SocialKind): strin
 
 /** Builds the request, or the reason it must not be sent. Never contacts TikHub. */
 export function buildTikhubRequest(call: TikhubCall): { request: VendorRequest } | { reason: string } {
+  // Listed but not open yet (Owner 2026-12-11): the last guard before any request, so nothing is sent or charged.
+  if (platformComingSoon(call.platform)) return { reason: PLATFORM_COMING_SOON };
   const route = TIKHUB_ROUTES[`${call.platform}:${call.kind}`];
   if (!route) return { reason: 'ROUTE_NOT_SUPPORTED' };
   const limit = Math.min(Math.max(Math.trunc(call.limit ?? MAX_POSTS), 1), MAX_POSTS);

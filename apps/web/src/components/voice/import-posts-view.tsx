@@ -5,6 +5,7 @@ import { DisplayHeading } from '@/components/chat-display/display-heading';
 import { IMPORT_READ_HINT, type ImportReadNotice } from '@/lib/voice/import-read';
 import { IMPORT_NOTE, importPlatformName, type ImportCandidate, type ImportSource } from '@/lib/voice/format';
 import styles from './my-voice.module.css';
+import { COMING_SOON_LABEL, platformComingSoon } from '@repo/api/src/shared/platformAvailability';
 
 export type ImportPostsViewProps = { sources: ImportSource[] | null; busy: boolean; open: string | null;
   candidates: ImportCandidate[] | null; picked: string[]; onOpen: (connectionId: string | null) => void;
@@ -27,8 +28,10 @@ export function ImportPostsView(props: ImportPostsViewProps) {
           <div className={styles.importHead}>
             <span className={styles.labelName}>{name}</span>
             {!source.supported ? <small>这个账号暂不支持导入</small> : <span className={styles.importButtons}>
-              <button type="button" disabled={busy} onClick={() => props.onRead?.(source.connectionId)}>
-                {props.reading === source.connectionId ? '正在读取…' : '读取最新帖子'}</button>
+              {/* Not open yet (Owner 2026-12-11): no new read; posts already read can still be imported. */}
+              {platformComingSoon(source.platform) ? <small>读取最新帖子{COMING_SOON_LABEL}</small>
+                : <button type="button" disabled={busy} onClick={() => props.onRead?.(source.connectionId)}>
+                  {props.reading === source.connectionId ? '正在读取…' : '读取最新帖子'}</button>}
               {source.posts > 0 && <button type="button" disabled={busy} onClick={() => props.onOpen(opened ? null : source.connectionId)}>
                 {opened ? '收起' : `选择帖子（${source.posts}）`}</button>}
             </span>}

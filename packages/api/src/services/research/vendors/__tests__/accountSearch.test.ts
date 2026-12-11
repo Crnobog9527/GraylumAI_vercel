@@ -2,7 +2,10 @@
 // BENCHMARK-COVERAGE PR-2: account search routes checked against REAL TikHub responses recorded on 2026-10-23 (TikTok
 // fetch_user_search_result, Douyin fetch_user_search, Xiaohongshu search_users). The fixtures keep the real structure
 // and follower numbers but replace every name, id and link. No test reaches TikHub.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import { buildTikhubRequest, callTikhub, tikhubRouteId } from '../tikhub';
 import { FIXED_NOW, jsonFetch, type RecordedCall } from './fetchDoubles';
 import samples from './fixtures/accountSearchSamples.json';

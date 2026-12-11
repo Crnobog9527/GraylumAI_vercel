@@ -2,7 +2,10 @@
 // RT-1b: Bilibili account posts, Xiaohongshu profile and posts, YouTube post detail. Bodies follow the TikHub
 // OpenAPI descriptions and the platforms' own published shapes; RT-7 replaces them with recorded real samples.
 // No test reaches TikHub.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import {
   BENCHMARK_CAPABLE_PLATFORMS, BENCHMARK_ROUTE_KINDS, MAX_BENCHMARK_SUBCALLS_PER_ACCOUNT, benchmarkSubcallsPerAccount,
   researchToolsConfigSchema, type ResearchToolsConfig,

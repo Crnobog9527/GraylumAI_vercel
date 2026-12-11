@@ -7,6 +7,7 @@ import { BENCHMARK_ROUTE_KINDS } from '../vendors/config';
 import { authorizeDiscoverStart } from '../tools/authorize';
 import { canonicalAccount } from '../tools/accountLinks';
 import { toolEnvelope } from '../tools/envelope';
+import { comingSoonResult } from '../tools/comingSoon';
 import type { ResearchToolArgs } from '../tools/schemas';
 import { SUPPLIER_UNAVAILABLE_REASON, supplierUnavailable, type ResearchCandidateOption } from '../../../shared/researchTurn';
 import type { ResearchItem, SocialPlatform } from '../vendors/types';
@@ -206,6 +207,9 @@ export async function discover(ctx: ResearchToolContext, args: ResearchToolArgs<
     d = await ctx.store.discoveryStart(args.keywordConfirmationId, approved.platforms);
   }
   if (!d) return toolEnvelope({ status: 'not_confirmed', reason: 'DISCOVERY_NOT_FOUND' });
+  // A discovery started before a platform was closed (Owner 2026-12-11) continues to the same free answer as a new one.
+  const comingSoon = comingSoonResult({ platforms: d.platforms });
+  if (comingSoon) return comingSoon;
   if (d.platforms.some(p => !socialRequest(ctx, p, 'keyword_posts', { keyword: d!.keywords[0] }))) {
     return toolEnvelope({ status: 'not_supported', reason: 'PLATFORM_NOT_VERIFIED' });
   }
