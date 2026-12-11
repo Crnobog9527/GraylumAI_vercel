@@ -6,6 +6,7 @@ import { FUSION_COMPARE_SETTING } from '../../membershipEntitlementConfig';
 import { PUBLISH_MONITOR_SWITCH } from '../../publishMonitor/foundation';
 import { PUBLISH_LISTED_SWITCH } from '../../publishMonitor/publicFeatures';
 import { REVIEW_SWITCH } from '../../publishMonitor/reviewSettings';
+import { RECOGNITION_SWITCH } from '../../library/recognitionSwitch';
 import { PAYG_PRODUCTION_SETTING } from '../admission/paygHostPolicy';
 import { rowFor } from './settingsRows';
 import { preparePageSettings } from './catalogCache';
@@ -27,6 +28,9 @@ export function pageSettingsForRequest(admin: Pick<SupabaseClient, 'from'> | nul
         break;
       case 'publishMonitor.data':
         keys.add(PUBLISH_MONITOR_SWITCH).add(FUSION_COMPARE_SETTING);
+        break;
+      case 'library.recognitionEnabled':
+        keys.add(RECOGNITION_SWITCH);
         break;
       case 'fusionReview.available':
         keys.add(FUSION_SETTINGS_KEY);
