@@ -3,7 +3,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { UNSURE_INPUT } from "@repo/api/src/shared/agentTurn";
-import { LinkBox, linkAnswer, OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
+import { AnsweredQuestion, LinkBox, linkAnswer, OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
 
 const card = { question: "你的内容主要写给谁？", options: ["刚入行的新人", "有经验的同行", "想转行的人"], recommended: null };
 type Props = Parameters<typeof QuestionCardView>[0];
@@ -193,5 +193,30 @@ describe("QuestionCardView: a card with its own box for links (Owner 2026-12-07)
     expect(html).toContain(links.input.hint);
     expect(html).toContain("<textarea");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>发送链接<\/button>/);
+  });
+});
+
+// POSITIONING-LAYOUT v5 (Owner 2026-12-08): the question first, then the chosen answer; the options not chosen are not shown.
+describe("AnsweredQuestion", () => {
+  const answered = (answer: string, recommended: number | null = null) =>
+    renderToStaticMarkup(createElement(AnsweredQuestion, { card: { ...card, recommended }, answer }));
+  it("shows the question and the answer on the user's side, without the other options", () => {
+    const html = answered("有经验的同行");
+    expect(html).toContain('aria-label="已回答的提问"');
+    expect(html).toContain('data-message-role="user"');
+    expect(html).toContain(card.question);
+    expect(html).toContain("有经验的同行");
+    expect(html).toContain('aria-label="已选"');
+    expect(html).not.toContain("刚入行的新人");
+    expect(html).not.toContain("想转行的人");
+    expect(html).not.toContain(OTHER_LABEL);
+    expect(html).not.toContain("推荐");
+  });
+  it("tags a recommended answer, and only that one", () => {
+    expect(answered("有经验的同行", 1)).toContain("推荐");
+    expect(answered("刚入行的新人", 1)).not.toContain("推荐");
+  });
+  it("keeps a typed answer as it was written", () => {
+    expect(answered("其实两种人都有，先写给新人")).toContain("其实两种人都有，先写给新人");
   });
 });
