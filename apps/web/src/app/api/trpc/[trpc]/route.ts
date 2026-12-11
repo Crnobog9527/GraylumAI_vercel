@@ -27,12 +27,22 @@ function shouldFailClosedMaintenance(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-async function isMaintenanceModeEnabled(admin: SupabaseClient | null, paths: string[]) {
-  if (!admin) {
+type MaintenanceRead = { read: Awaited<ReturnType<typeof readPageMaintenanceSetting>> } | { thrown: unknown } | null;
+
+/** Sent together with the login check (Owner 12-10 DB-PERF: one login call, fewer round trips). The settled result is only
+ * judged, logged or rethrown after login succeeds, so the rejection order and logs stay as they were. */
+function startMaintenanceRead(admin: SupabaseClient | null, paths: string[]): Promise<MaintenanceRead> {
+  if (!admin) return Promise.resolve(null);
+  return readPageMaintenanceSetting(admin, paths).then(read => ({ read }), thrown => ({ thrown }));
+}
+
+function isMaintenanceModeEnabled(settled: MaintenanceRead) {
+  if (!settled) {
     logServerError('system', 'trpc_service_role_key_missing');
     return shouldFailClosedMaintenance();
   }
-  const { data, error } = await readPageMaintenanceSetting(admin, paths);
+  if ('thrown' in settled) throw settled.thrown;
+  const { data, error } = settled.read;
   if (error) {
     logServerError('system', 'trpc_maintenance_mode_read_failed', {
       code: typeof error === 'object' && 'code' in error ? error.code : undefined,
@@ -41,6 +51,9 @@ async function isMaintenanceModeEnabled(admin: SupabaseClient | null, paths: str
   }
   return data?.value === true || data?.value === 'true';
 }
+
+// A request without a Supabase session cookie can never verify as signed in.
+const SESSION_COOKIE = /^sb-.+-auth-token(?:\.\d+)?$/;
 
 const handler = async (req: NextRequest) => {
   // The proxy refuses larger batches too; this holds when a request reaches the route without it (deep review 11-11 item 8).
@@ -97,6 +110,16 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
   );
 
+  const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY, { global: { fetch: budgetFetch } })
+    : null;
+  // A wholly allowlisted batch is admitted in both switch states; its public reader still uses anonymous RLS.
+  // Signed out, only the public publishMonitor.features consumes the settings prepared here; every other procedure
+  // refuses before reading them, so a stale session cookie that fails verification only widens an unused key list.
+  const maybeSignedIn = req.cookies.getAll().some(({ name }) => SESSION_COOKIE.test(name));
+  const maintenanceRead = isTrpcRequestAllowedDuringMaintenance(paths) ? null
+    : startMaintenanceRead(admin, maybeSignedIn ? paths : paths.filter(p => p === 'publishMonitor.features'));
+
   let identity = await authClient.auth.getUser();
   if (isAuthRetryableFetchError(identity.error)) {
     identity = await authClient.auth.getUser();
@@ -106,12 +129,7 @@ async function handleTrpc(req: NextRequest, runtimeBudget: ReturnType<typeof cre
     }
   }
   const { user } = identity.data;
-  const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
-    ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY, { global: { fetch: budgetFetch } })
-    : null;
-  // A wholly allowlisted batch is admitted in both switch states; its public reader still uses anonymous RLS.
-  const maintenanceModeEnabled = !isTrpcRequestAllowedDuringMaintenance(paths)
-    && await isMaintenanceModeEnabled(admin, user ? paths : paths.filter(p => p === 'publishMonitor.features'));
+  const maintenanceModeEnabled = maintenanceRead !== null && isMaintenanceModeEnabled(await maintenanceRead);
 
   if (maintenanceModeEnabled) {
     let isAdminUser = false;
