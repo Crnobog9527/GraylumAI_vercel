@@ -38,10 +38,12 @@ export function blockingProjectIds(own: Connection[]): Set<string> {
  * another brand account, and (Gold) the benchmark accounts. Every check is repeated on the server; the buttons are
  * only entry points.
  */
-export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged, onOpenTab }: { brands: Brand[];
+export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged, onOpenTab, openForm = false }: { brands: Brand[];
   connections: Connection[]; refresh: Map<string, RefreshState>; gold: boolean; onChanged: () => void;
-  onOpenTab?: (tab: 'import') => void }) {
-  const [adding, setAdding] = useState(false), [preselect, setPreselect] = useState('');
+  onOpenTab?: (tab: 'import') => void;
+  /** Open with the connect form showing: the user came here from another tab's "连接账号". */
+  openForm?: boolean }) {
+  const [adding, setAdding] = useState(openForm), [preselect, setPreselect] = useState('');
   const [upgrade, setUpgrade] = useState(false);
   const own = connections.filter(c => c.role === 'own');
   const benchmarks = connections.filter(c => c.role === 'benchmark');
