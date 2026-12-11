@@ -24,7 +24,8 @@ const fixture = (values: Record<string, unknown>) => ({ draftId: 'draft', projec
   snapshot: { state: 'draft', workflow: { steps: [{ id: 's', title: '了解你' }, { id: 't', title: '诊断与对标' }] },
     steps: { s: { version: 1, reviewVersion: 0, valid: false }, t: { version: 1, reviewVersion: 0, valid: false } } },
   information: { s: { schema: fields, values, meta: {} }, t: { schema: [{ id: 'g', title: '对标', required: true }], values: {}, meta: {} } } });
-const card = { question: '你每周大概能拿出多少时间做这个账号？', options: ['3 小时以内', '3 到 6 小时', '6 小时以上'], recommended: null,
+type Card = { question: string; options: string[]; recommended: number | null; message: string; recommendationReason: string | null };
+const card: Card = { question: '你每周大概能拿出多少时间做这个账号？', options: ['3 小时以内', '3 到 6 小时', '6 小时以上'], recommended: null,
   message: '下面是中性的范围或类别，请按实际情况选择。', recommendationReason: null };
 // The host's fixed goal question (Owner 2026-11-27 option C), five options: the most a fixed card has.
 const goalCard = { question: '你做这个账号，最希望它最后带来什么？', options: ['每月多份零花钱', '给生意带客户', '慢慢做成主业', '卖课程或产品', '先试试适不适合'],
