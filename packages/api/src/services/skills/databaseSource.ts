@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ChoiceModule } from './choiceSkills';
 import { requestQueryRead } from '../turn/settings/catalogCache';
 import { isEmailVerified } from '../../lib/auth';
+import { logSwallowed } from '../../lib/swallow';
 import { batchBytes, batchFiles, fail, sameIdentity, validateDescriptor, type PackageDescriptor, type PackageIdentity, type SkillSource } from './loader';
 
 declare const userScopedRead: unique symbol;
@@ -30,14 +31,13 @@ export async function pickerModules(user: SupabaseClient, admin: SupabaseClient)
   visible: Awaited<ReturnType<typeof userVisibleModules>>;
   modules: { data: ChoiceModule[]; error: null } | { data: null; error: object } | null;
 }> {
-  const ahead = requestQueryRead(admin, 'picker-module-bindings-ahead', async () =>
-    admin.from('modules').select(BINDING_COLUMNS).eq('active', true).limit(PICKER_BINDINGS_AHEAD + 1));
-  ahead.catch(() => undefined); // awaited below, or unused when the visible list fails
-  const visible = await pickerVisibleModules(user);
+  const [visible, all] = await Promise.all([pickerVisibleModules(user),
+    requestQueryRead(admin, 'picker-module-bindings-ahead', async () =>
+      admin.from('modules').select(BINDING_COLUMNS).eq('active', true).limit(PICKER_BINDINGS_AHEAD + 1))
+      .then(result => result, (error: unknown) => ({ data: null, error: error as object }))]);
   if (visible.error) return { visible, modules: null };
   const ids = visible.data.map(row => row.id);
   if (!ids.length) return { visible, modules: { data: [], error: null } };
-  const all = await ahead.catch(error => ({ data: null, error: error as object }));
   if (!all.error && all.data.length <= PICKER_BINDINGS_AHEAD) {
     const wanted = new Set(ids);
     return { visible, modules: { data: (all.data as ChoiceModule[]).filter(row => wanted.has(row.id)), error: null } };
@@ -201,5 +201,9 @@ export async function readSkillBundles(input: { userClient: SupabaseClient; priv
       () => client.rpc('read_skill_packages', args));
     if (error || !Array.isArray(data) || data.length !== input.items.length) return undefined;
     return data.map(one => one !== null && typeof one === 'object' && !Array.isArray(one) ? one as object : null);
-  } catch { return undefined; }
+  } catch (error) {
+    // Each source then reads its own package; the read is only slower, never wider.
+    logSwallowed('skill_bundles_read_failed', error);
+    return undefined;
+  }
 }
