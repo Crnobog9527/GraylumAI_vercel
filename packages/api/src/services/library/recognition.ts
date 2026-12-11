@@ -4,6 +4,9 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { checkRateLimitAsync } from '../../middleware/securityChecks';
 import { libraryRpc } from './rpc';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
+import { rowFor } from '../turn/settings/settingsRows';
+import { RECOGNITION_SWITCH } from './recognitionSwitch';
 
 /**
  * LIB-2d: saving text that the user's own browser recognised from a scanned PDF page or a Word image (Owner
@@ -67,7 +70,10 @@ export function libraryRecognition(client: SupabaseClient, actorId: string) {
     },
     /** Whether the server switch is on, so the page promises automatic recognition only when it will happen. */
     async recognitionEnabled() {
-      const { data, error } = await client.from('system_settings').select('value').eq('key', 'library_scan_recognition_enabled').maybeSingle();
+      // DB-PERF step 2: on a page batch the request's one settings read already holds this row (pageSettings.ts).
+      const page = pageSettingsRows(client, [RECOGNITION_SWITCH]);
+      const { data, error } = page ? rowFor(await page, RECOGNITION_SWITCH)
+        : await client.from('system_settings').select('value').eq('key', RECOGNITION_SWITCH).maybeSingle();
       return !error && data?.value === true;
     },
     async saveRecognized(raw: z.infer<typeof recognitionSaveInput>) {

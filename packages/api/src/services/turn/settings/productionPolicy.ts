@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { openRouterAccount, readOpenRouterKeyOrUnset } from '../../models/openRouterKey';
 import { rowFor, type ConfigurationRows } from './settingsRows';
-import { pageSettingsRows, queryCatalogRead } from './catalogCache';
+import { pageSettingsRows, queryCatalogRead, requestQueryRead } from './catalogCache';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../../lib/logger';
@@ -34,7 +34,10 @@ const isProductionPolicy = (policy: StagingPolicy) => policy.mode === 'productio
 
 /** Actor active/not deleted and this database marked as production: one SQL decision (no client field). */
 export async function assertProductionAccess(admin: SupabaseClient, actorId: string) {
-  const result = await admin.rpc('runtime_production_access', { p_actor_id: z.string().uuid().parse(actorId) });
+  // DB-PERF step 2: within one read-only HTTP batch every read asks this once (a failure is never reused).
+  const args = { p_actor_id: z.string().uuid().parse(actorId) };
+  const result = await requestQueryRead(admin, 'runtime-production-access:' + args.p_actor_id,
+    () => admin.rpc('runtime_production_access', args));
   if (result.error) stagingRpcFailure(result.error, 'RUNTIME_PRODUCTION_DENIED', 'RUNTIME_PRODUCTION_TARGET_DENIED');
   if (result.data !== true) throw new StagingAccessError('RUNTIME_STAGING_SERVICE_UNAVAILABLE');
 }

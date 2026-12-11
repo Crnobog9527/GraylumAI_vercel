@@ -5,8 +5,19 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 const state = vi.hoisted(() => ({ library: {} as Record<string, unknown>, profile: {} as Record<string, unknown>,
   drafts: {} as Record<string, unknown> }));
-vi.mock('@/trpc/client', () => ({trpc:{user:{getUserProfile:{useQuery:()=>state.profile}},opc:{library:{useQuery:()=>state.library},
-  list:{useQuery:()=>state.drafts}}}}));
+// DB-PERF step 2: the page reads both in one call (opc.home). The cases below still describe the library's accounts and the
+// drafts apart; the one read answers when both do and fails when either does.
+vi.mock('@/trpc/client', () => {
+ type Read={isPending?:boolean;error?:unknown;data?:unknown;refetch?:()=>void};
+ const homeRead=()=>{
+  const library=state.library as Read,drafts=state.drafts as Read;
+  const businesses=(library.data as {businesses?:{accounts:unknown[]}[]}|undefined)?.businesses;
+  const isPending=Boolean(library.isPending||drafts.isPending),error=library.error??drafts.error??null;
+  const data=!isPending&&!error?{accounts:(businesses??[]).flatMap(business=>business.accounts),drafts:drafts.data}:undefined;
+  return {isPending,isSuccess:!isPending&&!error,error,data,refetch:library.refetch};
+ };
+ return {trpc:{user:{getUserProfile:{useQuery:()=>state.profile}},opc:{home:{useQuery:homeRead}}}};
+});
 vi.mock('@/hooks/use-credits',()=>({useCreditsBalance:()=>({status:'ready',credits:100})}));
 vi.mock('@/components/layout/LanguageSwitch',()=>({LanguageSwitch:()=><button data-language-switch=""/>}));
 import HomePage from './page';

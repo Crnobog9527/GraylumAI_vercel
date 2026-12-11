@@ -8,7 +8,7 @@ import { ANNOUNCEMENT } from '@/lib/announcement';
 const read = { isSuccess: true, isPending: false, error: null, refetch: vi.fn() };
 vi.mock('@/trpc/client', () => ({ trpc: {
   user: { getUserProfile: { useQuery: () => ({ data: { nickname: 'Fixture', membership_level: 'free' }, isError: false }) } },
-  opc: { library: { useQuery: () => ({ ...read, data: { businesses: [] } }) }, list: { useQuery: () => ({ ...read, data: { drafts: [] } }) } },
+  opc: { home: { useQuery: () => ({ ...read, data: { accounts: [], drafts: { drafts: [] } } }) } },
 } }));
 vi.mock('@/hooks/use-credits', () => ({ useCreditsBalance: () => ({ status: 'ready', credits: 100 }) }));
 vi.mock('@/components/layout/LanguageSwitch', () => ({ LanguageSwitch: () => <button data-language-switch="" /> }));
