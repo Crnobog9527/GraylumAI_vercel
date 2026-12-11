@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
 import assert from 'node:assert/strict';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { compareScopePlans } from './scope-plans.mjs';
 import { erase } from '../content-erasure/cases.mjs';
 
 const names = ['opc_library', 'opc_free_conversations', 'opc_library_before_workspace_ui',
@@ -12,7 +13,7 @@ const catalog = `SELECT jsonb_object_agg(proname, jsonb_build_array(prosecdef, p
 let original;
 let privileges;
 const db = await localDb({ beforeApply(path, sql) {
-  if (path.endsWith('_permission_checks_once.sql')) {
+  if (path === 'packages/db/migrations/0565_permission_checks_once.sql') {
     privileges = JSON.parse(sql(catalog));
     original = JSON.parse(sql(`SELECT json_agg(pg_get_functiondef(oid) ORDER BY proname)
       FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN (${functions})`));
@@ -72,6 +73,7 @@ try {
     assert.deepEqual(after, before);
     return after;
   }
+  await compareScopePlans(client, actor, other, live, bothVersions);
   const library = a => value('SELECT opc_library($1)', [a]);
   const chats = a => value('SELECT opc_free_conversations($1)', [a]);
   const content = result => result.businesses.flatMap(b => b.accounts.flatMap(a => a.items.flatMap(i => i.content)));
