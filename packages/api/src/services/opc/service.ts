@@ -78,7 +78,7 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
       );
     },
     list: () => rpc("opc_query", {}),
-    /** DB-PERF step 2: the signed-in home page's first screen in one call (9999_home_page_read.sql): each account's
+    /** DB-PERF step 2: the signed-in home page's first screen in one call (0566_home_page_read.sql): each account's
      * positioning draft as the library reports it, and the draft list exactly as `list` returns it. */
     home: () => rpc("opc_home", {}),
     /**
