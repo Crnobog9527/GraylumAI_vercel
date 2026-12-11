@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.opc_library(p_actor_id uuid, p_search text DEF
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE source jsonb;business jsonb;account jsonb;businesses jsonb:='[]';accounts jsonb;binding opc_account_strategy_drafts;d opc_drafts;r artifact_rounds;history jsonb;memo_opened boolean;
+DECLARE source jsonb;business jsonb;account jsonb;businesses jsonb:='[]';accounts jsonb;binding opc_account_strategy_drafts;d opc_drafts;r artifact_rounds;version_count integer;memo_opened boolean;
 BEGIN
  memo_opened:=runtime_check_memo_open();
  source:=opc_library_before_account_strategy(p_actor_id,p_search,p_from,p_to);
@@ -18,12 +18,13 @@ BEGIN
    SELECT * INTO binding FROM opc_account_strategy_drafts WHERE account_project_id=(account->>'projectId')::uuid AND actor_id=p_actor_id AND current;
    -- The library remains readable with redacted content after a source is
    -- withdrawn. Direct strategy-history reads still require a live source.
+   -- Only the number of versions is shown here: count the history's visible set without building its details.
    IF account->>'sourceVersionId' IS NOT NULL THEN
-    history:=opc_account_strategy_history(p_actor_id,(account->>'projectId')::uuid);
+    SELECT count(*)::integer INTO version_count FROM opc_account_strategy_versions(p_actor_id,(account->>'projectId')::uuid);
    ELSE
-    history:='[]'::jsonb;
+    version_count:=0;
    END IF;
-   account:=account||jsonb_build_object('sourceVersion',jsonb_array_length(history),'pendingStrategyDraftId',NULL);
+   account:=account||jsonb_build_object('sourceVersion',version_count,'pendingStrategyDraftId',NULL);
    IF binding.draft_id IS NOT NULL THEN
     SELECT * INTO d FROM opc_drafts WHERE draft_id=binding.draft_id;
     SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id;
