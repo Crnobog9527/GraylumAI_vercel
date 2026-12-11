@@ -24,8 +24,8 @@ import { cardStatus, editedValue, fieldMeta, focusField, type StepInformation } 
 import { reviewedStep, useStepConfirmation } from "@/hooks/use-step-confirmation";
 import { useCaptureResolve } from "@/hooks/use-capture-resolve";
 import { ChatInlineNotice, ChatNoticeList } from "@/components/chat/ChatInlineNotice";
-import { PositioningPanelExpand, PositioningPanelHead, PositioningPhoneBar, PositioningResultPanel, PositioningStepStrip
-} from "@/components/chat-display/positioning-chrome"; import { OpenCardPill, useOpenCardInView } from "./open-card-pill";
+import { PositioningPanelExpand, PositioningPanelHead, PositioningPhoneBar, PositioningResultPanel, PositioningStepStrip,
+  recordedCount } from "@/components/chat-display/positioning-chrome"; import { OpenCardPill, useOpenCardInView } from "./open-card-pill";
 import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage, MentorReply, MentorTurnGroup, MentorUserMessage,
   MentorWelcome } from "@/components/chat-display/mentor-messages";
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
@@ -537,7 +537,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   /** A streaming reply whose execution is not in history yet. */
   const liveOnly = liveReply && !mentorExecutions.some(e => e.executionId === liveReply.executionId) ? liveReply : null;
   // Set while the conversation renders: the last turn's card (an answer below it shows as answered), the right panel's step actions.
-  let chatShown = false, lastTurnNotice = false, lastTurnText = "", askedCard: QuestionCard | null = null, stepActions: ReactNode = null;
+  let chatShown = false, lastTurnNotice = false, lastTurnText = "", stepActions: ReactNode = null;
+  let askedCard: { card: QuestionCard; stepId?: string } | null = null;
   // A retained mentor envelope can exist before its execution is visible in
   // history (or after a lost reply), so recovery is driven by the envelope
   // itself rather than the execution list.
@@ -665,7 +666,9 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       const cardLocked = !status.onShownStep || execution.state !== "completed" || sendLocked || snap.state !== "draft";
                       const openCard = reply.card && !status.answered && !liveOnly ? reply.card : null;
                       // An answer to the card above: the question, then "✓ the answer" (v5); a click on 这一步先到这里 or 清单 is not one.
-                      const answered = asked && !isHostAction(execution.input) ? askedCard : null; askedCard = reply.card;
+                      const answered = asked && !isHostAction(execution.input) && askedCard?.stepId === turn?.stepId
+                        ? askedCard?.card : null;
+                      askedCard = reply.card && { card: reply.card, stepId: turn?.stepId };
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
                           {/* The host opens the step itself: no fabricated user message. */}
@@ -782,10 +785,9 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       {!chatShown && <ChatNoticeList
         notices={[error && { id: "error", tone: "error", text: error }, notice && { id: "notice", tone: "warning", text: notice }]}/>}
     </div></main>);
-  const stepLine = snap.state==='published' ? '已确认' : `第 ${stepNo} 步 ${selectedStep.title} · 进行中`;
   return (
     <WorkspaceFrame area="chat" notice={d?.runtimeMode==='staging_test'?'Staging 真实模型测试':d?.runtimeMode==='production'?undefined:'本地模拟 · 回复、保存与交接均为演示'} revealRight={reveal} turnBusy={turnPath.creditsBusy} rightOpen={resultOpen} onToggleRight={()=>setResultOpen(value=>!value)}
-      phoneBar={<PositioningPhoneBar title={title} step={stepLine} count={recorded}
+      phoneBar={<PositioningPhoneBar title={title} step={snap.state==='published' ? '已确认' : `第 ${stepNo} 步 ${selectedStep.title} · 进行中`} count={recorded}
         onChecklist={()=>{setResultOpen(true);setReveal(n=>n+1);}}/>} right={<PositioningResultPanel
       subtitle={snap.state==='draft'?'跟着对话自动记录；每一步核对后确认一次':'已确认的定位'} bodyRef={setResultBodyNode}
       head={<PositioningPanelHead title={title} onWorkInfo={()=>setWorkInfoOpen(true)}
@@ -833,12 +835,4 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       </footer>}><CaptureChecklist {...checklistProps()}/></PositioningResultPanel>}>
     {center}</WorkspaceFrame>
   );
-}
-
-/** "已记 2/6": how many of the shown step's fields hold something, counting the user's unsaved edits (v5). */
-function recordedCount(info: { schema: Array<{ id: string }>; values?: Record<string, Information> } | undefined,
-  edits: Record<string, Information> | undefined) {
-  if (!info?.schema.length) return "";
-  const filled = info.schema.filter(field => (edits?.[field.id] ?? info.values?.[field.id])?.value?.trim()).length;
-  return `${filled}/${info.schema.length}`;
 }

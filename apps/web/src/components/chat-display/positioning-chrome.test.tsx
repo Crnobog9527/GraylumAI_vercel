@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PositioningHeader, PositioningPanelHead, PositioningPhoneBar, PositioningResultPanel, PositioningStepStrip } from './positioning-chrome';
+import { PositioningHeader, PositioningPanelHead, PositioningPhoneBar, PositioningResultPanel, PositioningStepStrip, recordedCount }
+  from './positioning-chrome';
 
 it('renders the header with and without the reopen button', () => {
   const open = renderToStaticMarkup(<PositioningHeader title="我的定位分析" status="整体规划 · 进行中"/>);
@@ -76,4 +77,12 @@ it('renders the phone row with the step and the 清单 count', () => {
   const html = renderToStaticMarkup(<PositioningPhoneBar title="我的定位分析" step="第 1 步 了解你 · 进行中" count="2/6" onChecklist={() => {}}/>);
   expect(html).toContain('第 1 步 了解你 · 进行中');
   expect(html).toMatch(/清单<small>2\/6<\/small>/);
+});
+
+it('counts the fields that hold something, an unsaved edit included', () => {
+  const info = { schema: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], values: { a: { value: '有' }, b: { value: '  ' } } };
+  expect(recordedCount(info, undefined)).toBe('1/3');
+  expect(recordedCount(info, { c: { value: '刚填' } })).toBe('2/3');
+  expect(recordedCount(info, { a: { value: '' } })).toBe('0/3');
+  expect(recordedCount(undefined, undefined)).toBe('');
 });

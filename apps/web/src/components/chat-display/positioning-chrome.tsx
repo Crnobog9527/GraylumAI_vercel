@@ -120,3 +120,11 @@ export function PositioningPhoneBar({ title, step, count, onChecklist }: {
 export function PositioningPanelExpand({ onExpand }: { onExpand: () => void }) {
   return <button type="button" className={resultStyles.panelExpand} aria-label="展开右边栏" onClick={onExpand}><PanelRightOpen size={18}/></button>;
 }
+
+/** "已记 2/6": how many of the shown step's fields hold something, counting the user's unsaved edits (v5). */
+export function recordedCount(info: { schema: Array<{ id: string }>; values?: Record<string, { value?: string }> } | undefined,
+  edits: Record<string, { value?: string }> | undefined) {
+  if (!info?.schema.length) return "";
+  const filled = info.schema.filter(field => (edits?.[field.id] ?? info.values?.[field.id])?.value?.trim()).length;
+  return `${filled}/${info.schema.length}`;
+}
