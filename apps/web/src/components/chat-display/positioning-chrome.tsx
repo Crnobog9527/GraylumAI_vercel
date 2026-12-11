@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ReactNode, Ref } from "react";
-import { PanelRightOpen } from "lucide-react";
+import { Info, ListChecks, PanelRightOpen } from "lucide-react";
 import resultStyles from "@/components/opc/positioning-result.module.css";
 import { DisplayHeading } from './display-heading';
 
@@ -41,14 +41,16 @@ export type PositioningStepChip = { id: string; title: string; valid: boolean; d
  * `stepTabs` / `stepTab` (no ui/Button to override). Every tab is drawn on a wide screen; on a phone CSS keeps only the selected step and
  * its neighbours (`data-near`), so titles are never cut to a few characters.
  */
-export function PositioningStepStrip({ steps, selectedId, onSelect }: {
+export function PositioningStepStrip({ steps, selectedId, onSelect, thin = false }: {
   steps: PositioningStepChip[];
   selectedId: string;
   onSelect?: (stepId: string) => void;
+  /** The thin strip at the top of the right "定位清单" (POSITIONING-LAYOUT): every step shows, also on a phone's sheet. */
+  thin?: boolean;
 }) {
   const selected = steps.findIndex(step => step.id === selectedId);
   return (
-    <nav aria-label="定位步骤" className={resultStyles.stepTabs}>
+    <nav aria-label="定位步骤" className={thin ? `${resultStyles.stepTabs} ${resultStyles.thinSteps}` : resultStyles.stepTabs}>
       {steps.map((step, index) => (
         <button
           key={step.id}
@@ -66,14 +68,55 @@ export function PositioningStepStrip({ steps, selectedId, onSelect }: {
   );
 }
 
-/** The right column frame ("定位清单"); the checklist itself is `CaptureChecklist`. */
-export function PositioningResultPanel({ subtitle, bodyRef, children }: {
+/**
+ * The right column frame ("定位清单"); the checklist itself is `CaptureChecklist`. With `head` (POSITIONING-LAYOUT, Owner
+ * 2026-12-08) the page's title, state and steps sit above it and "定位清单" becomes a small line; `actions` sit at its foot.
+ */
+export function PositioningResultPanel({ subtitle, bodyRef, children, head, actions }: {
   subtitle: string;
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
+  head?: ReactNode;
+  actions?: ReactNode;
 }) {
   return (
-    <div className={resultStyles.panel}><header><DisplayHeading as="h2">定位清单</DisplayHeading><p>{subtitle}</p></header>
-      <div className={resultStyles.body} ref={bodyRef}>{children}</div></div>
+    <div className={head ? `${resultStyles.panel} ${resultStyles.panelWithHead}` : resultStyles.panel}>{head}
+      <header><DisplayHeading as="h2">定位清单</DisplayHeading><p>{subtitle}</p></header>
+      <div className={resultStyles.body} ref={bodyRef}>{children}</div>
+      {actions && <div className={resultStyles.panelActions}>{actions}</div>}</div>
   );
+}
+
+/** The top of the right column: the work's title, its plan and step ("整体规划 · 第 1 步进行中 · 已记 2/6"), 工作信息, the steps. */
+export function PositioningPanelHead({ title, status, onWorkInfo, steps }: {
+  title: string; status: string; onWorkInfo?: () => void; steps: ReactNode;
+}) {
+  return (
+    <div className={resultStyles.panelHead}>
+      <div className={resultStyles.panelTitle}>
+        <DisplayHeading as="h1">{title}</DisplayHeading>
+        <button type="button" onClick={onWorkInfo}><Info size={13} aria-hidden="true"/>工作信息</button>
+      </div>
+      <p>{status}</p>
+      {steps}
+    </div>
+  );
+}
+
+/** A phone's one row above the conversation: the title, the step under it, and the 清单 button that opens the sheet. */
+export function PositioningPhoneBar({ title, step, count, onChecklist }: {
+  title: string; step: string; count?: string; onChecklist: () => void;
+}) {
+  return (
+    <>
+      <span className={resultStyles.phoneTitle}><strong>{title}</strong><small>{step}</small></span>
+      <button type="button" className={resultStyles.phoneChecklist} onClick={onChecklist}>
+        <ListChecks size={16} aria-hidden="true"/>清单{count && <small>{count}</small>}</button>
+    </>
+  );
+}
+
+/** Reopens the right column on a wide screen once it was closed; the only control left above the conversation. */
+export function PositioningPanelExpand({ onExpand }: { onExpand: () => void }) {
+  return <button type="button" className={resultStyles.panelExpand} aria-label="展开右边栏" onClick={onExpand}><PanelRightOpen size={18}/></button>;
 }

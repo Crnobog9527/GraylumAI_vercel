@@ -108,20 +108,20 @@ const keyboard = (page: import('@playwright/test').Page, inset: number) => page.
   document.documentElement.toggleAttribute('data-keyboard', value > 0);
 }, inset);
 
-it('390x780, no keyboard: the page fits the screen, with the message box and the bar of final actions both on it', async () => {
+// POSITIONING-LAYOUT (Owner 2026-12-08): the final actions moved into the 清单 sheet, so the conversation ends with the box.
+it('390x780, no keyboard: the page fits the screen, with the message box on it and no bar of final actions under it', async () => {
   const { page, errors } = await open(390, 780);
   try {
     const box = await page.getByRole('textbox', { name: '给 AI 教练的回复' }).boundingBox();
-    const confirm = await page.getByRole('button', { name: '确认正式定位' }).boundingBox();
-    expect(box!.y + box!.height).toBeLessThanOrEqual(confirm!.y);
-    expect(confirm!.y + confirm!.height).toBeLessThanOrEqual(780);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(780);
+    await ui(page.getByRole('button', { name: '确认正式定位' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
 
 for (const [width, height] of [[390, 780], [390, 664], [360, 640]]) {
-  it(`${width}x${height} with a ${KEYBOARD}px keyboard: the box being typed in is whole and above the keyboard; the final actions step aside`, async () => {
+  it(`${width}x${height} with a ${KEYBOARD}px keyboard: the box being typed in is whole and above the keyboard`, async () => {
     const { page, errors } = await open(width, height);
     try {
       await keyboard(page, KEYBOARD);
@@ -135,10 +135,8 @@ for (const [width, height] of [[390, 780], [390, 664], [360, 640]]) {
       // The conversation keeps a visible strip above the box (Owner 11-27 run: the step's card steps aside while typing).
       const log = await page.getByRole('log', { name: '完整 AI 教练消息' }).boundingBox();
       expect(Math.min(log!.y + log!.height, box!.y) - Math.max(log!.y, 48), 'messages still in view').toBeGreaterThanOrEqual(40);
-      await ui(page.getByRole('button', { name: '确认正式定位' })).toBeHidden();
-      // The keyboard goes: the final actions are back.
+      // The keyboard goes: the step's card is still in the conversation.
       await keyboard(page, 0);
-      await ui(page.getByRole('button', { name: '确认正式定位' })).toBeVisible();
       await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
       expect(errors).toEqual([]);
     } finally { await page.close(); }

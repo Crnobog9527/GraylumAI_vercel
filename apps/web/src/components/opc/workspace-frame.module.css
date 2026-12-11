@@ -210,3 +210,5 @@
  .workspace:not([data-tabs]) .shell.withRight.mobileRightOpen>.right{animation:phoneSheetRise .26s cubic-bezier(.32,.72,0,1)}
 }
 @keyframes phoneSheetRise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+/* POSITIONING-LAYOUT: a page's own phone row (title, step, 清单 button) fills the row after the way back. */
+@media(max-width:639px){.workspace:not([data-tabs]) .mobileBarOwn{gap:4px;padding:0 8px 0 2px}.mobileBarOwn>a{flex:none;padding:0 4px}}

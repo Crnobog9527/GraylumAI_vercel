@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useId, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
 import { withScheme } from "@repo/api/src/shared/profileLinks";
@@ -24,9 +24,9 @@ export const OTHER_PLACEHOLDER = "其他：自己补充";
  * typed without "https://" get it added; the box never turns an answer away.
  * A card with `descriptions` shows one line under each option.
  *
- * Only an unanswered question is ever shown. Once answered the card simply
- * disappears: the answer is an ordinary user message, and the question and
- * answer stay stored and in the Agent's context as before.
+ * On the positioning page the open card is a message in the conversation (POSITIONING-LAYOUT, Owner 2026-12-08); once
+ * answered it becomes `AnsweredQuestion` on the user's side. `docked` (attached above the message box) is kept for the
+ * landing demo.
  */
 export function QuestionCardView({
   card,
@@ -119,6 +119,24 @@ export function OpenQuestionRecord({ card, onShow }: { card: QuestionCard; onSho
     <section aria-label="AI 教练提问记录" data-question-card="folded" className={styles.folded}>
       <span className={styles.foldedText}><span className={styles.head}>AI 教练提问 · 待回答</span>{card.question}</span>
       <button type="button" className={styles.show} onClick={onShow}>显示选项</button>
+    </section>
+  );
+}
+
+/**
+ * An answered question, on the user's side of the conversation (POSITIONING-LAYOUT v5, Owner 2026-12-08): the question in small
+ * faint text (at most two lines; a tap shows the rest), then "✓ the answer", with the 推荐 tag when it is the recommended option.
+ * The options not chosen are not shown, so a later review still sees what was asked and what was answered.
+ */
+export function AnsweredQuestion({ card, answer }: { card: QuestionCard; answer: string }) {
+  const [open, setOpen] = useState(false);
+  const recommended = typeof card.recommended === "number" && card.options[card.recommended] === answer.trim();
+  return (
+    <section aria-label="已回答的提问" data-message-role="user" data-question-card="answered" className={styles.answered}>
+      <button type="button" className={styles.answeredQuestion} data-open={open || undefined} aria-expanded={open}
+        title={open ? undefined : card.question} onClick={() => setOpen(value => !value)}>{card.question}</button>
+      <p className={styles.answeredChoice}><Check size={14} aria-label="已选" className={styles.check}/>
+        <span>{answer}</span>{recommended && <span className={styles.tag}>推荐</span>}</p>
     </section>
   );
 }
