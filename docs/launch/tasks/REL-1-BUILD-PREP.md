@@ -1,4 +1,6 @@
-# REL-1 建库日顺序清单与准备材料（2026-11-03 更新，11-15 上线）
+# REL-1 建库日顺序清单与准备材料
+
+> [打勾清单](../../RELEASE_PREP_CHECKLIST.md) · [正式部署及开放](../../runbooks/PRODUCTION_RELEASE.md)。下列历史日期与迁移号不作为本次排期或回放终点。
 
 > **这份文件不授权任何操作。** 第 1 部分是建库日从头到尾的**一张顺序清单**，第 2 部分是 B8"种子配置全量核对"的对照底稿，
 > 第 3 部分是上线后第一天的告警值守表，第 4 部分是发现的问题。
@@ -34,13 +36,13 @@
 | 8 | ★ 批准 | **正式库连接池数字**（E4）：Owner 定 PostgREST 连接池大小。它决定第 17 步的 `poolSize`／`p` 和日限，**必须先于设置每日花费上限和 `core_path_v2`**。建库日 Owner 操作（需 Owner 生成的 Supabase 管理令牌，放本机密钥文件，不进仓库、日志或 PR） | 读回 | E4、3.0a |
 | 8a | ★ Owner 做 | **Waffo 后台打开拒付邮件通知** `notifyChargeback`（没打开时拒付只靠我们这边的对账发现）。建库日 Owner 亲手操作，做完告诉总控 | Owner 回复"Waffo 后台的拒付邮件通知已打开" | E5 |
 | 9 | ★ 批准 → 总控 | 正式只读核验（P9）：Vercel 项目仍暂停、Pro、sfo1；`Graylum_main` 是 Pro、PostgreSQL 17、有 `supabase_vault`；三地区一致（Supabase us-west-1、Vercel sfo1、Upstash us-west-1）；Vercel 正式变量**只读名字** | 每项 PASS／NOT_RUN 写进批准包 | P9、Q4 |
-| 10 | ★ 批准 | **选定版本和批准包**（Q3；2026-11-05 起不做功能冻结，这里的版本指建库日选定的那个提交）：该版本的 CI、独立审查、核心 12 项验收、100 人复测都对应同一个版本 | 总控记 Owner 原话 | Q1–Q3 |
+| 10 | ★ 批准 | **选定版本和批准包**（Q3；2026-11-05 起不做功能冻结，这里的版本指建库日选定的那个提交）：该版本的 CI、独立审查、核心 12 项验收材料对应同一个版本，正式 Micro 实测在第 32a–32c 步补齐 | 总控记 Owner 原话 | Q1–Q3 |
 
 ### 1.2 建库（只写数据库，站点保持暂停；需要后台的操作在第 1.4 节 30a–30f，后台要等站点部署之后才有）
 
 | # | 谁 | 做什么 | 怎么确认 | 详见 |
 | --- | --- | --- | --- | --- |
-| 11 | ★ 批准 → 总控 | **从迁移文件建库**：平台前置 → `packages/db/baseline`（0000）→ 全部迁移到冻结版本的最后一个号（含 V2-12 批次 F（0505 已于 2026-11-04 晚上 staging；原写的 0495 作废，0495、0498 两个空号不补）；2026-11-05 目录里最后一个有号的是 0507：0497–0504 是作品复盘、复盘结算标签、对话截图诊断存储和拒绝不再被 PostgREST 重跑的改动，0506 是会员专享 Skill 的等级列（#1739），0507 是刷新后保留步骤列表（#1752），**都不需要额外配置**；#1762 的导师步骤迁移已改名为 `0508_mentor_turn_steps_history.sql`（2026-11-06），之后的新迁移从 0509 起，回放时按目录里实际有的文件逐个来，并重核号码是否连续、没有 9999 之类的占位名漏进正式库；每个文件整段交服务端执行，不用 `psql -f`。**走逐个迁移回放**：Master Plan 第 2.1 节 2026-10-25 BASELINE-SQUASH 只规定"起点建库、逐个迁移建库、staging 指纹三方逐对象一致才用干净起点，不一致就退回旧方式"，所以直接按顺序回放全部迁移就满足那条决定，不需要先做干净起点；若冻结前干净起点已做好且三方一致，才可改用 | 只读抓指纹，和 `built-fingerprint`、`expected-differences.json` 比对，没有解释不了的差异 | B1 |
+| 11 | ★ 批准 → 总控 | **从空库按文件回放**。按[正式建库要求](../../runbooks/STAGING_REPRODUCIBILITY.md#rel-1-file-built-release-database)核对平台前提，依次执行 baseline 和选定版本的全部迁移，同名 bridge 紧挨对应迁移之前。以实际文件名排序，不补空号，排查占位名。每文件整段提交，不用 `psql -f`。2026-12-12 staging 目录核对至 0568，执行时重新列出末文件 | 用 v2 只读快照与本版 built-fingerprint 逐对象核对，不启用 staging 测试权限，无未解释差异 | B1 |
 | 12 | ★ 批准 → 总控 | **正式库标记**：`runtime_environment="production"`（绝不在 staging 写） | `runtime_production_database()` 为 true；测试窗口为 0 | B2 |
 | 13 | ★ 批准 → 总控 | **模型导入**：Sonnet 5.5、Gemini 3.8 Flash、GPT-6.1 Sol、Opus 5.5、Gemini 4 Argon、GPT-6 Luna 共 6 个（Qwen 不导入，见第 4 部分问题 8）；用 SQL 写 `ai_models` 行（不含密钥，staging 种子也是这样导入的；若实际只能经后台导入，则第 13–15 步整体挪到第 30b 步之后）；价格不从 staging 抄、连接测试记录也不抄（"读取价格"要用后台，挪到第 30c 步）；Sol、Opus 加低思考档；输出上限 32768 | 后台模型页读回；记下 6 个正式 uuid | B3、B7 |
 | 14 | ★ 批准 → 总控 | **Skill 导入**：从私密仓库 `graylum-skills` 导入定位、写作、评审团评审（内部）、运营教练复盘的 Skill 和模块，**全部保持未发布**；评审团内部 Skill 记下 uuid（第 15 步要填）。运营教练复盘包（Skill 名 `review-coach`）要导入**冻结时的最新版本**（2026-11-05 已发到 **v4**，staging 上这一版的发布版本号（revision）是 `167035dd-f1f3-4327-a904-5f1574d19b43`，包哈希以 `ec8b8762` 开头（完整值以总控记录和后台读回为准）；#1777 已更新公开仓库的 v4 逐文件哈希清单；建库时以冻结版本及私密源逐文件核对，包发布记录的 packageHash 不能代替逐文件哈希；清单内容：`SKILL.md` 正文就是教练方法、`workflow.yaml`、`handbook/douyin.yaml`、`handbook/tiktok.yaml`；原文只在私密仓库，公开仓库只有 `docs/skill-candidates/review-coach-handbook/file-hashes.json` 的哈希清单），导入后逐文件哈希必须等于该清单；这一步只导入，发布和写环境变量在第 30e、30e1 步 | 后台 Skill 版本读回，状态都是未发布 | B3 |
@@ -63,7 +65,7 @@
 | 25a | ★ 批准 → 总控（staging 验收先行） | 打开 `LANDING_PROMO_OFFERS` 之前，先在 staging 把落地页开、关两种状态各验一遍（#987 的 A/B 验收：关时只显示标准价；开时显示首月和创始价，名额为 0 或读取失败时创始块整块隐藏，JSON-LD 不含创始价）；通过后才在正式变量里设 `on`，属于正式环境设置，Owner 当次批准 | #987 上 A/B 两份验收记录 | — |
 | 26 | 总控只读 | **不能设**：任何 `V3_RUNTIME_STAGING_*`、`WAFFO_TEST_*`、`E2E_*`、`LOADTEST_*`、`LANDING_PREVIEW_FEATURES`、`ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY`、`PAYMENT_NOTICE_TEST_RECIPIENTS`；`EXPECTED_APP_HOST` 也不加（只有本机检查脚本读） | 名字清单里没有 | V3 |
 | 27 | 总控只读 | **定时任务**（`apps/web/vercel.json`，Vercel Pro，全部要 `CRON_SECRET`，没有就 503）：每分钟 `runtime-recovery`；每 5 分钟 `account-erasure`、`library-cleanup`；每 10 分钟 `fusion-recovery`、`social-monitor`；每天 02:00 `tickets/auto-close`、03:00 `release-subscription-credits`、03:30 `ticket-attachments-cleanup`、04:00 `billing-reconcile`、10:00 `diagnostics`（UTC） | 第一次部署后 Vercel Cron 页列出 10 个；冒烟日看到调用记录不是 503 | A2 |
-| 28 | ★ 批准 → 总控 | **合并到 `main`**（合并即正式部署）：建库日选定的版本从 staging 合并到 `main`；`main` 上 Dependency Audit 通过、不新增豁免；部署时站点保持暂停、`stopNewCalls` 开 | CI 全绿；部署连的是新库 | M1 |
+| 28 | ★ 批准 → 总控 | **合并后手动部署**。获批将选定版本合入 `main`，确认 main CI 和 Dependency Audit 通过，不新增豁免。main 不自动部署。核对部署批准后在正式项目用 Create Deployment 选择已核准的合并提交，站点保持暂停、`stopNewCalls` 开 | 核实部署版本、Ready、连接新库 | M1 |
 
 ### 1.4 冒烟日（部署访问保护开着，只有受控身份能进）
 
@@ -80,6 +82,9 @@
 | 30f | 总控（★ 批准只读新库） | **全量核对**（B8）和安全核对（B9）：按第 2 部分逐项和当天 staging 对照，每个差异补上或写明不需要；Vault、两个资料库桶私有、存储表没有策略 | 差异表没有未处理项 | B8、B9 |
 | 31 | 总控 | **先查 `TURN_DATABASE_HOST`**：受控身份打开一次对话，`/api/turn` 不是 503 `TURN_DATABASE_MISMATCH`（缺了或和实际库不一致时**全部对话 503**）；再发一条消息，返回"新调用暂停"（不是 5xx） | 没有 `TURN_DATABASE_MISMATCH`；限流连上 Redis | S-5 |
 | 32 | ★ 批准（模型调用开放，单独一次批准） | 冒烟窗口内临时关 `stopNewCalls`，结束后立刻重新打开 | 读回 | S-6 |
+| 32a | ★ 当次批准 → 总控 | **建库日正式 Micro 100 人并发压测**。按[打勾清单](../../RELEASE_PREP_CHECKLIST.md)的命令、预算和通过线执行，staging 免费档不计 | 两次 100 人档均达标、对账并交 Owner 确认；未过不开放 | 第 32 步 |
+| 32b | ★ 当次批准 → 总控 | 按 #2143 在正式 Micro 复测开轮和收尾 | 普通轮与续写分别记录 | 第 32 步 |
+| 32c | ★ 当次批准 → 总控 | 正式 Micro 自然对话 20 轮，分列开轮、首次冻结、网关耗时与锁等待 | 扣费两步占比明显大或锁等待 > 2% 才另提方案，不直接改 | Master Plan 第 2.1 节 2026-12-11 |
 | 33 | ★ 批准（金额、次数、总预算） → 总控 | **冒烟**：K1 注册／开户 500／找回密码／Google 登录；K2 一次成功、一次拒绝、一次重复、回执对账；K3 定位第 1 步加一次对标；K4 @ 文档、写作 Skill、对话内研究；K5 文风；K6 Gold 评审团和对比各一次；K7 作品复盘页、运营教练复盘真实生成一次（第 30e1 步之后）、对话里说“帮我复盘”能读到已保存的复盘包（免费账号读不到）、在对话里用 + 发一张截图能读出数字（一条最多 4 张；对话照片随聊天长期保存，删除对话或注销时一并清理；另行核验私有桶、跨账号拒绝、回看及对象删除。周复盘截图读取数字的路径单独核验）、名单外平台被拒；K10 后台手动跑一次成本告警检查；K11 每日对账；K12 TikHub 价格手工刷新一次；K13 首字速度 20 次（不挡上线）。**不做 K8 真钱付款和 K9**（Owner 11-03：staging 付款链路全部测通即可，正式站不测） | 每项记录贴上线 PR | 4.1 |
 | 34 | ★ 批准（每次） | 一键发布：X、YouTube 各真实发布一次（Owner 在场授权账号） | 帖子在平台上可见，扣费 6 积分／平台 | 核心 10 ③ |
 | 35 | ★ 批准 | 打开四条付款路由（`card`、`card_cn`、`wechat_pay`、`alipay`），逐个读回；只开，不在正式站付真钱 | 结账页能建单（不付款） | S-6 |
@@ -89,7 +94,7 @@
 
 | # | 谁 | 做什么 | 怎么确认 | 详见 |
 | --- | --- | --- | --- | --- |
-| 37 | 总控 | 开放前核对：核心项"（正式）"部分已过；资料库清理积压演练、备份恢复演练（Owner 11-03：在 staging 原地恢复）有 PASS 记录；正式库没有测试数据（见第 4 部分问题 18：迁移 0005 自带的诊断账户，Owner 11-04 选 A：开放前删掉）；告警值守表有人接 | 记录交 Owner | O-1 |
+| 37 | 总控 | 开放前核对：正式 Micro 第 32a 步通过，32b、32c 独立记录齐全；核心项"（正式）"部分已过；资料库清理积压演练、备份恢复演练（Owner 11-03：在 staging 原地恢复）有 PASS 记录；正式库没有测试数据（见第 4 部分问题 18：迁移 0005 自带的诊断账户，Owner 11-04 选 A：开放前删掉）；告警值守表有人接 | 记录交 Owner | O-1 |
 | 38 | ★ 批准 → 总控 | **`SITE_INDEXING=public` 并重新部署**（构建时读，不重新部署不生效） | `/robots.txt` 放行搜索爬虫、拒绝训练爬虫；首页和公开页响应头没有 `X-Robots-Tag: noindex`，`/app`、登录页仍有；**canonical 检查**：首页和任意一个公开页的 `<link rel="canonical">`、`og:url` 都是 `https://www.graylum.com/...`（代码里写死 `SITE_ORIGIN`），不出现 `app.graylum.com` 或 vercel.app；`/sitemap.xml` 只有 www 地址 | O-2 |
 | 39 | ★ Owner 做 | 撤掉部署访问保护；作废回调绕过口令并从回调地址上去掉 | 公众能打开首页；Stripe 回调仍成功 | O-3 |
 | 40 | ★ 批准 → 总控 | 关 `stopNewCalls`，其他限流保持初始值 | 一个公开测试身份完成一次对话 | O-4 |
