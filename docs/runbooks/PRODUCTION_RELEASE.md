@@ -26,7 +26,9 @@ node scripts/check-prod-env-names.mjs --phase build "${NAMES_FILE:?请指定仅�
 - [ ] Owner 注册管理员，获批授权后核对管理员可进入、普通用户被拒。Owner 填后台密钥槽、客服邮箱和止损设置，核对研究工具费用上限。
 - [ ] 读取模型价格，按顺序表第 2 节核对 `billing_payg_start_thresholds` 全部启用用途，含文风取帖四项。核对正式模型显示名、倍率 6 和有效价格。逐项记录缺项或差异。
 - [ ] Owner 确认样例及具体版本后发布 Skill。按 30e1 用正式发布记录配置 `PUBLISH_MONITOR_HANDBOOK_PACKAGE`，获批重新部署。核对 smoke 名单、复盘包生效、B8 配置差异与 B9 权限及私有存储。
-- [ ] 先确认对话未报 `TURN_DATABASE_MISMATCH`。按 [REL-1 第 4 节](../launch/tasks/REL-1.md) 分项记录 K1–K7、K10–K13。真实短信、模型等先核对次数及费用授权，仅在批准窗口临时关闭 `stopNewCalls`，结束立即恢复并读回。正式 Micro 的 20 轮复测按 [#2143](https://github.com/Crnobog9527/GraylumAI_vercel/pull/2143) 单列，不沿用 staging 耗时。
+- [ ] 先确认对话未报 `TURN_DATABASE_MISMATCH`。第 33 步前先完成以下建库日实测。
+- [ ] 按[建库日清单](../RELEASE_PREP_CHECKLIST.md)第 32a–32c 步逐项获批并执行。正式 Micro 100 人并发压测必须通过，另附 #2143 开轮与收尾复测、20 轮自然对话扣费锁分段记录。分别核对费用和 `stopNewCalls` 恢复状态。
+- [ ] 按 [REL-1 第 4 节](../launch/tasks/REL-1.md) 分项记录 K1–K7、K10–K13。真实短信、模型等先核对次数及费用授权，仅在批准窗口临时关闭 `stopNewCalls`，结束立即恢复并读回。
 - [ ] Owner 核对 Shotviva 后台密钥槽与对端配置，经授权验证正式连接、回跳、档位允许与拒绝、断连和失败。出图另核预算。X、YouTube 真实发布按第 34 步分别获批并由 Owner 在场授权。
 - [ ] 付款以 staging 沙盒完整证据为准。经批准逐一打开并读回 `card`、`card_cn`、`wechat_pay`、`alipay`，验证可建单即停。**不做真钱付款、退款或拒付冒烟**（K8、K9 取消）。
 - [ ] 确认 Sentry、止损邮件和飞书测试告警实际收到，每日对账成功。核对核心 12 项、资料库积压清理、备份恢复演练、无未解决 P0/P1。开放前列清测试及诊断账户，按 41a 另获批准清理并复查。
