@@ -1,5 +1,7 @@
 # REL-1 上线手册（放行条件：核心 12 项全部验收通过）
 
+> 执行入口见[建库日和上线日清单](../../RELEASE_PREP_CHECKLIST.md)。以下修订历史中的日期和迁移号仅代表当时快照。
+>
 > 2026-10-24 按 Owner 要求重写（原话：「重写上线手册，确保上线手册和 masterplan 都更新到最新的状态。」）。
 > 依据：[Master Plan](../MASTER_PLAN.md) 第 2.1 节 2026-10-23（晚）及之后的 Owner 决定、当天 GitHub 上的 PR 状态、
 > 总控本机的缺口清单（10-24 晚版）和正式环境配置清单（10-23，含各执行窗口的补充和总控更正）。
@@ -43,7 +45,7 @@
 
 ### 1.1 规则（Owner 2026-10-23 晚，Master Plan 第 2.1 节）
 
-1. **核心 12 项全部验收通过才上线。** 日期：**上线日 2026-11-15**（Owner 2026-11-03，Master Plan 第 2.1 节；取代 10-28 之后"日期待定"的状态）。冻结日沿用 11-10（Owner 11-03 没有再改，总控 11-03 确认）。
+1. **核心 12 项全部验收通过才上线。** 具体日期和版本按第 1.4 节及 Owner 当次批准执行。
    同日 Owner 定：运营教练复盘、七个平台一键发布、删旧数据库表、100 人复测都必须在上线前完成，100 人复测没过就继续优化（第 1.4 节）。
 2. **核心项不能用"关开关、对外隐藏"降级上线。** 赶不上就顺延上线日。**没有例外**：原先"Post for Me 正式项目或 TikHub 价格来不及时作品复盘整体先关"的例外已删除——
    Owner 2026-10-26 说"作品复盘上线开"，2026-11-02 再次确认**运营教练复盘上线时必须开**（2026-11-02 决定来自总控转达的 Owner 指令，**第 2.1 节还没有这条记录，待总控补**；
@@ -65,7 +67,7 @@
 | 5 | 付款和会员 | ① 银行卡订阅（月付、年付、创始年付、Gold 首月）结账开通；② 续费成功、续费失败宽限后取消、续费期退款规则；③ 微信、支付宝一次性会员和年付在沙盒付款成功和失败；④ 升级、改年付规则；⑤ 积分包只给会员；⑥ 付款前条款勾选 | PAY-STRIPE-MP、PAY-FOUNDER、PAY-NOTIFY 各 PR 验收；续费沙盒测试时钟记录；[#1302](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1302)、[#1304](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1304)、[#1307](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1307) | 续费成功、失败全链、续费外部退款在沙盒 PASS；创始 7 天宽限本机集成测试 PASS；钱包沙盒结果未核实；#1307 后台文案、#1304 回归抽查待页面复验；[#1299](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1299)（旧冒烟脚本）在途 | Codex；总控 |
 | 6 | 退款和拒付 | ① 用户申请 → 管理员报价 → 批准 → 执行，只退一次；② 积分已用的订单被拒、续费订单不退；③ 拒付冻结、停续费、判赢后手动撤回；④ 已退款续费单报价说明原因 | [#1104](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1104) 验收表、[#1152](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1152)、[#1155](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1155)、[#1253](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1253)、[#1307](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1307) | 退款主路径和拒付冻结此前 PASS；#1253 后台两栏、②、"上一期拒付 + 下一期续费并发"未核实 | Codex；上线当天真钱一笔见第 4 节 |
 | 7 | 注销 24 小时 | ① 真实注销一个现有测试账号，24 小时内正文和存储清完；② 删除定位对话不超时；③ 注销清理慢查询修好；④ 注销弹窗页面验收；⑤ 新表都接入注销审计；⑥ **资料库清理积压演练**：在 Pro 的 5 分钟频率下做大量并发删除、存储删除失败后重试、签名晚到对象，证明最坏情况也在 24 小时内清完，并定出积压告警阈值，结果记在 PR 上（[LIB_DOCS_PLAN](../LIB_DOCS_PLAN.md) 第 146–147 行；只看定时任务返回 200 不算） | 端到端结果表在 [#1292](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1292) 评论；[#1311](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1311)、[#1312](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1312) | ① PASS（约 3 小时清完）；②③⑤ 在途（0344、0349）；④ 浏览器提示词还没出；⑥ PASS（2026-11-06，[#1781](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1781)：按现行每轮 100 条，在 GitHub 干净机器上演练，5000 条 11.3 小时、存储断 8 小时后 19.1 小时清完，24 小时上限约 12,600 条；告警沿用 #1422 阈值。正式环境一轮实际耗时上线首周按 `scheduled_job_runs` 的 `budgetExhausted` 复核） | DATA-ERASURE 窗口；Codex |
-| 8 | 注册登录 + 开户 500 积分 | ① 冻结版本上新邮箱从零注册（过 hCaptcha、邮件确认）→ 恰好 500 积分、一条流水；② 登录、找回密码邮件送达；③ Google 登录只发一次赠送 | 第 4 节冒烟记录；staging 回归记录 | 0230 已合并、此前单点验过；同邮箱重注册 Owner 说 10-12 已测，不再重测；①② 冻结版本上未跑 | Codex（人机验证由 Owner 点）；Owner |
+| 8 | 注册登录 + 开户 500 积分 | ① 冻结版本上新邮箱从零注册（注册防刷、邮件确认）→ 恰好 500 积分、一条流水；② 登录、找回密码邮件送达；③ Google 登录只发一次赠送 | 第 4 节冒烟记录；staging 回归记录 | 0230 已合并、此前单点验过；同邮箱重注册 Owner 说 10-12 已测，不再重测；①② 冻结版本上未跑 | Codex（人机验证由 Owner 点）；Owner |
 | 9 | 多模型对比 | ① 只给 Gold，非 Gold 看到"Gold 专属"；② 默认勾 Sonnet 5.5、Gemini 3.8 Flash、GPT-6.1 Sol，Opus 只在可选列表；③ 每次用户扣的积分合计最多 500 积分（5 美元，Owner 2026-10-26）；④ 新对话第一条消息就能对比；⑤ 出字后全部停止，已开始的列按部分计费、各列之和等于合计；⑥ 采用一列后对话继续；⑦（正式）正式库"正式模式准入"验证通过（第 4.1 节 K6） | [#1260](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1260)、[#1270](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1270)、[#1273](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1273)、[#1309](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1309) 验收；[#1310](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1310)（0348，上库前后各跑一次 PR 评论里的比对 SQL） | 首轮 13 步有 5 步失败，修后复验部分通过；⑤ 没覆盖；④ #1310 在途；⑦ 正式路径从没测过 | 对比窗口；总控；Codex |
 | 10 | 作品复盘 + 一键发布 | 一键发布：① 从选题定稿、成果夹成果、"我的账号"里添加的品牌账号都能走到发布（添加账号要先有已确认定位）；② 不真发的 7 步验收通过；③ X、YouTube 各真实发布并查回一次（每次 Owner 当次批准）；④ 名单内平台开放（见第 7 节 E1）。运营教练复盘：⑤ 导入表格、按档位显示 30/90 天（长期成绩单和实验账本不按窗口截断）、每周自动复盘、对话里主动复盘，每份平台成本上限 1 美元（Owner 2026-10-27，取代原 0.30 美元；读截图的费用算在内）；**上线必须开，没有整体关的例外**（Owner 2026-11-02，第 1.1 节第 2 条） | [#1263](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1263)、[#1261](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1261)、[#1267](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1267) 验收；[#1300](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1300)（0347）、[#1295](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1295) | 复盘关闭态和后台页 PASS；一键发布已合并但全库品牌账号 0 条、入口可能走不到，等 #1300、#1295；② 未跑；Post for Me 多平台计数回复未核实 | 一键发布窗口；Codex；Owner |
 | 11 | 自由对话研究工具 | ① 4 个场景真实调用并逐条扣费；② 删除整段对话后研究证据被清；③ TikHub 价格每日刷新和到期告警已上线；④ 三家供应商硬上限已设、后台勾"已设硬上限" | [#1264](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1264) 验收；[#1294](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1294)（0346） | ① PASS；② 等 #1292；③ #1294 在途；④ Owner 设 | 研究工具/对标窗口；Codex；Owner |
@@ -90,7 +92,7 @@
 | 5 | 付款和会员 | 10-26 六项 PASS（微信／支付宝为 Owner 亲测）。 | 不在主路径，不用重验；冻结版本冒烟一遍；免费账号点积分包被拒 |
 | 6 | 退款和拒付 | 退款只退一次、拒付冻结／停续费／撤回 PASS。 | "上一期拒付 + 下一期续费并发"；确认"冻结只冻真实剩余"与新回合冻结不冲突（**未核实**）；Owner 在 Waffo 后台打开拒付邮件（E5） |
 | 7 | 注销 24 小时 | 10-26 真实注销 24 小时内清完（Owner 亲测）。 | **必须重验**：注销的钱检查、会话墓碑、内容清除改接新表的 PR 还在途；删除 20+ 轮定位对话不超时（**未核实**）；新表接入注销审计；备份恢复演练（E2，费用待 Owner 确认） |
-| 8 | 注册登录 + 500 积分 | Owner 亲测通过。 | 冻结版本冒烟；建库日 hCaptcha 由 Owner 点 |
+| 8 | 注册登录 + 500 积分 | Owner 亲测通过。 | 冻结版本冒烟；核对注册防刷钩子 |
 | 9 | 多模型对比 | 两列、三列各 7／4／2 积分、采用后内容进入对话。 | 新路径上的停止／部分计费、非 Gold 付费墙；>500 积分拒绝开始以单元测试为准 |
 | 10 | 运营教练复盘 + 一键发布 | 仅"复盘关闭态 + 后台页"PASS。 | **必须重验并补做**：付费读取 TikHub 接主路径、复盘（RC-2）的 PR 在途；复盘开启态整套（导入、30／90 天、每周自动复盘、每份 ≤1 美元、余额不足跳过）**从没成功生成过**；不真发 7 步没跑；X／YouTube 真发要 Owner 当次批准；**这是剩余里最不确定的一项** |
 | 11 | 自由对话研究工具 | 10-26 四场景真实调用并逐条扣费 PASS、删对话证据被清、三家各 30 美元硬上限为 Owner 设。 | **必须重验**研究读取函数改接主路径后的四场景 |
@@ -111,10 +113,10 @@
 内容对话剩余 7 个 PR（不含成果夹和 LOAD-SKILL）、"一窗口一选题"提醒、整理纪要、首字速度优化、新一轮定位沿用上一轮对标
 （上线时每轮重新对标）、MODERATION（上线时继续暂缓）、MOBILE-UX、ANALYTICS-POSTHOG、GA4 方案。见第 5 节。
 
-### 1.4 上线日期（2026-11-03 更新）
+### 1.4 上线日期
 
-- **上线日 2026-11-15**（Owner 2026-11-03："全力推进，不要找任何借口"，Master Plan 第 2.1 节 11-03），取代 10-28 推迟上线后"日期待定"的状态。
-- ~~冻结日：沿用 11-10~~ **不再做功能冻结**（Owner 2026-11-05：“功能不冻结，继续推进 master plan ，但是要分轻重缓急，尽量在上线前将主要功能体验全部打通。”，Master Plan 第 2.1 节 11-05）。上线日不变。
+- 11-15 已由后续排期取代。历史排期见 Master Plan 第 2.1 节，不能作为当次上线授权。
+- ~~冻结日：沿用 11-10~~ **不再做功能冻结**（Owner 2026-11-05：“功能不冻结，继续推进 master plan ，但是要分轻重缓急，尽量在上线前将主要功能体验全部打通。”，Master Plan 第 2.1 节 11-05）。
 - 100 人复测：按 11-04 新口径算通过（Owner 2026-11-05：“100 人复测按 11-04 口径算通过”），即第 3 节总顺序第 ① 步已完成。
 - 11-03 同日 Owner 的"上线必须有"：运营教练复盘和七个平台一键发布、删旧数据库表（V2-12 批次 F）、100 人复测，都必须在上线前完成；复测没过就继续优化（"七个平台"以第 7 节 E1 的 9 个平台名单为准，总控 11-03 确认）。
 - 11-03 同日：正式站不做真钱付款测试（staging 付款链路全部测通为前提）；备份恢复演练改在 staging 原地恢复。
@@ -141,7 +143,7 @@
 
 ### 2.1 迁移清单（截至 staging `5cfb5ff42`，2026-11-02）
 
-- **当前最新号 0471**（`0471_core_path_v2_admin_turn_reports`，费用报表读 `turn_calls`）。`packages/db/migrations/` 里从 0349 起共 89 个文件，**号码有空缺是正常的**
+- **当时最新号 0471**（`0471_core_path_v2_admin_turn_reports`，费用报表读 `turn_calls`）。`packages/db/migrations/` 里从 0349 起共 89 个文件，**号码有空缺是正常的**
   （被改号或关闭的 PR 不补号）。正式库建库按文件目录为准，不按下面的摘要；建库日用 `built-fingerprint` 和 `expected-differences.json` 比对（B1）。
 - **上库状态我没法核实**（没有读数据库）：某个号"在仓库里"不等于"已在 staging 库应用"。已上库的记录以总控的迁移账本和 PR 评论为准；本节只列仓库里有的。
 - **10-24 版手册写的"待上库 0343–0351、下一个可用号 0352"已过期**：0343–0348 在仓库里；0349–0351 没有对应文件（未使用或已改号，**未核实原因**）。
@@ -155,14 +157,14 @@
 ## 3. 正式环境上线步骤
 
 顺序铁律（出错代价最大的三件事）：
-① `main` 还是旧依赖（Next 有严重漏洞），**绝不能单独部署 `main`**，只能在 staging 合并进 `main` 时一起部署；
+① `main` 还是旧依赖（Next 有严重漏洞），**绝不能单独部署 `main`**，只部署经批准合入 staging 内容后的 main 版本，按 M1 手动触发；
 ② Vercel 正式变量**先**换成新 Supabase 项目，**再**合并 `main`，否则部署出来连的是旧库；
 ③ 域名：先撤 `www → app` 的临时 307，先把 Stripe、Post for Me 回调主机改成 `www.graylum.com`，**最后**才放旧主机到 www 的 308，否则无限循环。
 站点恢复、模型调用开放是两件事，分别批准，不能一句话全包（正式站不做真钱付款测试，Owner 2026-11-03）。
 
 **总顺序（2026-11-02 刷新；每个箭头都是一次停下来等 Owner）**：
-① 主路径在 staging 上完成并通过 **100 人验收**（Owner 当次说通过）→ ② 上线日 2026-11-15（Owner 11-03，第 1.4 节）→ ③ 旧路径删除（V2-12）完成、冻结版本选定、核心 12 项全部 PASS（Q1）→
-④ 批准包（Q2）、Owner 同意（Q3）、三地区一致（Q4）→ ⑤ 建库日：B1 建库 → B2 标记 → B3–B12 配置（含连接池数字、日限，第 3.0a 节）→ ⑥ V1–V4 Vercel 变量 → M1 合并到 `main` 部署（站点仍暂停）→
+① 主路径在 staging 上完成并通过 **100 人验收**（Owner 当次说通过）→ ② 确认当次排期（第 1.4 节）→ ③ 旧路径删除（V2-12）完成、冻结版本选定、核心 12 项全部 PASS（Q1）→
+④ 批准包（Q2）、Owner 同意（Q3）、三地区一致（Q4）→ ⑤ 建库日：B1 建库 → B2 标记 → B3–B12 配置（含连接池数字、日限，第 3.0a 节）→ ⑥ V1–V4 Vercel 变量 → M1 合并到 `main` 后手动部署（站点仍暂停）→
 ⑦ 冒烟日 S-1…S-8 + 第 4 节冒烟 → ⑧ 同日对账无误、备份恢复演练（staging 原地恢复）通过 → ⑨ O-1…O-6 公开开放。
 第 3.1 节（P1…P9）是 Owner 外部事项，可以在 ① 之前就做，不依赖冻结版本，但**每一项仍要 Owner 自己操作或当次批准**。
 
@@ -212,11 +214,11 @@
 
 | # | 谁 | 做什么 | 怎么确认 |
 | --- | --- | --- | --- |
-| P1 | ★ Owner 操作 | Supabase `Graylum_main` → Authentication：SMTP 接 Resend（发件 `Graylum <mail@graylum.com>`，Owner 2026-11-07 定）；Google Cloud 的 OAuth 客户端加新项目回调，客户端编号和密钥填进新项目；hCaptcha 填密钥；Site URL 设 `https://www.graylum.com`（不是 `/app`），Redirect URLs 允许 `https://www.graylum.com/**`；邮箱确认开启。其余 Auth 设置（邮件模板、密码强度）按总控整理的 staging 对照清单逐项设；手机号登录（PHONE-OTP）：打开 Phone（有效期 300 秒、6 位、不配测试号码），Send SMS Hook 指向 `https://www.graylum.com/api/auth/sms-hook`、正式专用密钥 | 第 4 节冒烟时真实走一遍注册、确认邮件、Google 登录、找回密码 |
+| P1 | ★ Owner 操作 | Supabase `Graylum_main` → Authentication：SMTP 接 Resend（发件 `Graylum <mail@graylum.com>`，Owner 2026-11-07 定）；Google Cloud 的 OAuth 客户端加新项目回调，客户端编号和密钥填进新项目；关闭 Captcha protection，新代码部署后启用 Before User Created → `public.hook_before_user_created`；Site URL 设 `https://www.graylum.com`（不是 `/app`），Redirect URLs 允许 `https://www.graylum.com/**`；邮箱确认开启。其余 Auth 设置（邮件模板、密码强度）按总控整理的 staging 对照清单逐项设；手机号登录（PHONE-OTP）：打开 Phone（有效期 300 秒、6 位、不配测试号码），Send SMS Hook 指向 `https://www.graylum.com/api/auth/sms-hook`、正式专用密钥 | 第 4 节冒烟时真实走一遍注册、确认邮件、Google 登录、找回密码 |
 | P2 | ★ Owner 操作 | Stripe 正式：建 webhook 端点 `https://www.graylum.com/api/stripe/webhook`，**事件选"所有事件"**（Owner 2026-10-21 同意；代码对没处理的事件直接返回成功）；新端点的签名密钥由 Owner 填进 Vercel，之后不轮换。重试改为第 1、3、5 天、失败后取消（Stripe 后台没有第 6 天选项，2026-11-07 实际设为第 1、3、5 天）；账单描述、客服邮箱、条款和隐私链接；开 Stripe Tax 门槛监控；客户门户关闭"切换套餐"；开通 WeChat Pay、Alipay | 端点详情显示"所有事件"；后台设置读回 |
 | P3 | ★ Owner 操作 | Post for Me：订阅正式环境**独占**的项目（每月至少 10 美元，不与 staging 共用）。Owner 2026-10-26 的话是“Post for Me 正式已订阅”；项目是否独占、Webhook 是否已指向 www、项目里是否只有正式环境的账号，**未核实**，由 Owner 在后台确认；Webhook 指向 `https://www.graylum.com/api/postforme/webhook`，订阅账号变化和发布结果事件 | 项目里只有正式环境的账号 |
 | P4 | ★ Owner 操作 | 花费上限（Owner 自己设，总控不定金额）：OpenRouter 正式专用密钥的每日美元上限、不自动充值；BYOK 按 Owner 11-07 新要求启用，计费和上限口径照 BILL-BYOK（#1815）；TikHub、Parallel、Firecrawl 各自硬上限；止损金额（每用户每日、全站每日、全站告警线、供应商余额告警线）在建库后由 Owner 在后台"成本止损"页填。**金额是空的时候不会发任何告警**。真正挡住花费的每日上限和连接池数字在 `core_path_v2`（第 3.0a 节、B12） | 各家后台读回；建库后后台读回 `runtime_stop_loss` 和 `core_path_v2` |
-| P5 | ★ Owner 操作 | 取得正式站的 hCaptcha sitekey（域名 `www.graylum.com`）（Termly 网站编号不再需要，ANALYTICS-CONSENT）；生成正式专用的 `OPENING_GRANT_HMAC_KEYS`（不复用 staging）、`CRON_SECRET`（没有它所有定时任务返回 503） | 3.3 节变量清单里有这些变量名 |
+| P5 | ★ Owner 操作 | 不再需要 hCaptcha sitekey（Termly 网站编号不再需要，ANALYTICS-CONSENT）；生成正式专用的 `OPENING_GRANT_HMAC_KEYS`（不复用 staging）、`CRON_SECRET`（没有它所有定时任务返回 503） | 3.3 节变量清单里有这些变量名 |
 | P6 | ★ Owner 操作 | 正式 Sentry、Vercel、Resend 的日志保留期 ≤30 天；`Graylum_main` 的每日备份和 PITR 保留期 ≤30 天（隐私政策承诺；删除清单在 Redis 里保留 35 天，备份保留期更长会让已删内容在恢复后复活） | 各后台读回，记进上线记录 |
 | P7 | ★ Owner 操作 | 隐私条款补写：素材经 Post for Me 处理、发布期间是公开链接、失败素材约一天后由对方清理；Parallel 未书面确认零保留前按"可能用于训练"写（条款文字由 Owner 用第三方工具生成，AI 不写） | Owner 确认 |
 | P8 | ★ Owner 操作 | Stripe 正式商品目录（第 3.6 节 S1–S5），在建库日之前跑完 `plan`、`apply`；`sql`、`sql-packs` 的输出只交总控审核 | 再跑一次 `plan` 全部 exists、没有 MISMATCH |
@@ -239,7 +241,7 @@
 
 | # | 谁 | 做什么 | 怎么确认 |
 | --- | --- | --- | --- |
-| B1 | ★ Owner 批准 → 总控 | `Graylum_main` 从空库建库（按 Master Plan 第 2.1 节 2026-10-25 BASELINE-SQUASH：冻结后先做干净起点，三方一致才用；不一致退回下面的旧方式）：平台前置 → `packages/db/baseline`（0000）→ 全部迁移（同名 bridge 紧挨在迁移前）；**每个文件整段交给服务端执行，不用 `psql -f`** | 只读抓指纹，和 `built-fingerprint`、`expected-differences.json` 比对，没有解释不了的差异 |
+| B1 | ★ Owner 批准 → 总控 | 按[顺序清单第 11 步](REL-1-BUILD-PREP.md)从空库逐文件建库，平台前置 → baseline → 全部迁移（同名 bridge 紧挨迁移前）。每个文件整段提交，不用 `psql -f` | 只读核对正式库指纹，不套用 staging 测试权限，未知差异为零 |
 | B2 | ★ Owner 批准 → 总控 | 写正式库标记：`runtime_environment="production"`，读回 `runtime_production_database()` 为 true；正式库启用的测试窗口为 0（**绝不在 staging 写**） | 读回 |
 | B3 | ★ Owner 批准 → 总控 | 配置类数据：套餐（Pro $29 / 3,480、Gold $69 / 8,970，年付 $279 / $621，免费每月 0、每年 0）、积分包和会员折扣、`billing_credits_per_usd`=100、`billing_token_price_multiplier`=6、模型和线路（用 SQL 写入；"读取价格"要用后台，排在部署之后；不从 staging 复制价格）、`runtime_purpose_budgets`、已发布的 Skill 和模块、输出上限 32768。不复制 staging 的测试账号、对话、订单、流水、沙盒编号、测试窗口 | 逐项读回 |
 | B3a | ★ Owner 确认 → 总控 | （排在部署并恢复站点之后）**首批创作 Skill 正式发布前，Owner 看过样例并单独确认**（Master Plan 第 2.1 节 2026-10-17：只豁免 staging 测试发布，正式版本仍须单独确认）。确认前这些 Skill 不在正式库发布（可以导入但保持未发布）；不能用"同意建库""同意上线"这类通用批准代替 | Owner 原话记在上线记录；正式后台 Skill 版本读回 |
@@ -258,10 +260,10 @@
 | # | 谁 | 做什么 | 怎么确认 |
 | --- | --- | --- | --- |
 | V1 | ★ Owner 操作（新凭证） | 换成新项目：`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`DATABASE_URL`、`EXPECTED_SUPABASE_PROJECT_REF`；Stripe 三件和 P2 的新 webhook 密钥；`OPENING_GRANT_HMAC_KEYS`、`CRON_SECRET`；`SEND_SMS_HOOK_SECRET` 和四个 `ALIYUN_SMS_*`（PHONE-OTP）；`GA4_API_SECRET`（可选，GA4 上线后第一周再定，不设不影响业务）；飞书告警 `FEISHU_ALERT_WEBHOOK_URL`、`FEISHU_ALERT_SECRET`（ALERT-FEISHU；Owner 2026-11-07 已在 `graylum-ai-vercel-v1` 填好、只勾 Production，这里只核对名字） | 变量名清单读回（不读值） |
-| V2 | ★ Owner 批准 → 总控 | 非密钥：`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_AUTH_APP_URL`＝`https://www.graylum.com`；`APP_ENV` / `NEXT_PUBLIC_APP_ENV`；`V3_RUNTIME_PRODUCTION_PROJECT_ID`、`V3_RUNTIME_PRODUCTION_DATABASE_HOST`、`V3_RUNTIME_PRODUCTION_ENABLED=true`（此时 `stopNewCalls` 开着；CORE-PATH-V2 只保留一条“部署声明的数据库主机必须等于实际连接的主机”的防串库检查，这三个变量在 V2-12 之后是否还要设**未核实**，建库日按当天代码对照）；`STRIPE_CARD_RECONCILIATION_MODE=live`；`PAY_PRODUCTION_CARD_CHECKOUT_ENABLED=true`、`PAY_PRODUCTION_WALLET_CHECKOUT_ENABLED=true`（必须恰好是 `true`，后台付款路由此时仍关）；`NEXT_PUBLIC_HCAPTCHA_SITEKEY`、`SMS_PROVIDER=aliyun`（PHONE-OTP）、`NEXT_PUBLIC_COMPOSER_REFERENCES=on`、资料库三个 `NEXT_PUBLIC_LIBRARY_*` 开关（值照 staging）、`PAYMENT_NOTICE_FROM=Graylum <mail@graylum.com>`、Sentry 几个变量（**`NEXT_PUBLIC_SENTRY_DSN` 必须有**，缺了所有告警静默；Sentry 正式项目要建 error/fatal 的通知规则，上线前做一次合成告警演练，见 [建库准备包](REL-1-BUILD-PREP.md) 第一天告警值守表）。**`SITE_INDEXING` 这时不设成 `public`**；`NEXT_PUBLIC_TERMLY_WEBSITE_UUID` 不设（ANALYTICS-CONSENT 起代码不读） | 变量名清单和本行对照 |
+| V2 | ★ Owner 批准 → 总控 | 非密钥：`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_AUTH_APP_URL`＝`https://www.graylum.com`；`APP_ENV` / `NEXT_PUBLIC_APP_ENV`；`V3_RUNTIME_PRODUCTION_PROJECT_ID`、`V3_RUNTIME_PRODUCTION_DATABASE_HOST`、`V3_RUNTIME_PRODUCTION_ENABLED=true`（此时 `stopNewCalls` 开着；CORE-PATH-V2 只保留一条“部署声明的数据库主机必须等于实际连接的主机”的防串库检查，这三个变量在 V2-12 之后是否还要设**未核实**，建库日按当天代码对照）；`STRIPE_CARD_RECONCILIATION_MODE=live`；`PAY_PRODUCTION_CARD_CHECKOUT_ENABLED=true`、`PAY_PRODUCTION_WALLET_CHECKOUT_ENABLED=true`（必须恰好是 `true`，后台付款路由此时仍关）；`TURN_DATABASE_HOST`（正式库主机）、`SHOTVIVA_BASE_URL`、`SMS_PROVIDER=aliyun`（PHONE-OTP）、`NEXT_PUBLIC_COMPOSER_REFERENCES=on`、资料库三个 `NEXT_PUBLIC_LIBRARY_*` 开关（值照 staging）、`PAYMENT_NOTICE_FROM=Graylum <mail@graylum.com>`、Sentry 几个变量（**`NEXT_PUBLIC_SENTRY_DSN` 必须有**，缺了所有告警静默；Sentry 正式项目要建 error/fatal 的通知规则，上线前做一次合成告警演练，见 [建库准备包](REL-1-BUILD-PREP.md) 第一天告警值守表）。**`SITE_INDEXING` 这时不设**；`NEXT_PUBLIC_TERMLY_WEBSITE_UUID` 不设（ANALYTICS-CONSENT 起代码不读） | 变量名清单和本行对照 |
 | V3 | 总控只读核对 | **不能设**：任何 `V3_RUNTIME_STAGING_*`（设了代码拒绝）、`WAFFO_TEST_*`、`E2E_*`、`LANDING_PREVIEW_FEATURES`、`ANTHROPIC_API_KEY`、`PAYMENT_NOTICE_TEST_RECIPIENTS`、`OPENROUTER_API_KEY`（只从后台槽位读）；也**不要**把 `EXPECTED_APP_HOST` 加进 Vercel——应用运行时不读它，只有本机就绪检查脚本读，总控在本机跑检查时设成 `www.graylum.com` | 变量名清单里没有这些 |
 | V4 | ★ Owner 操作 | 删除 Vercel 正式环境里过渡期的旧后备变量和不再需要的 E2E 测试凭证（OR-2 和 T-END 已合并，前提是 B11 的槽位都已填写） | 删除后发布、Webhook、三家搜索和模型调用都正常 |
-| M1 | ★ Owner 批准 → 总控 | 把冻结版本从 staging 合并到 `main`（**合并前就要拿到批准**，合并会自动触发正式部署）；Dependency Audit 在 `main` 的 CI 上通过，不新增豁免 | CI 全绿；部署连的是新库；站点仍暂停 |
+| M1 | ★ Owner 批准 → 总控 | 按[正式发布手册](../../runbooks/PRODUCTION_RELEASE.md)核对合并及部署批准。选定版本合入 `main` 后检查 CI 和 Dependency Audit，不新增豁免。main 不自动部署，手动 Create Deployment 指定核准的合并提交 | CI 全绿；部署 Ready 且连新库；站点仍暂停 |
 
 ### 3.5 恢复访问和冒烟日（公众仍被部署访问保护挡住）
 
@@ -310,7 +312,7 @@
 
 | # | 冒烟什么 | 通过标准 |
 | --- | --- | --- |
-| K1 | 注册：新邮箱注册（hCaptcha、确认邮件）→ 开户 500 积分 → 登录 → 找回密码；Google 登录一次；手机号（PHONE-OTP）由 Owner 用自己的号码在简体登录页注册一次（收到真短信 → 填码 → 500 积分） | 赠送恰好 500、一条流水；邮件发件人是 `Graylum <mail@graylum.com>` |
+| K1 | 注册：新邮箱注册（注册防刷、确认邮件）→ 开户 500 积分 → 登录 → 找回密码；Google 登录一次；手机号（PHONE-OTP）由 Owner 用自己的号码在简体登录页注册一次（收到真短信 → 填码 → 500 积分） | 赠送恰好 500、一条流水；邮件发件人是 `Graylum <mail@graylum.com>` |
 | K2 | 模型调用：一次成功、一次已确认拒绝、一次重复操作、回执对账 | 官方成本、名义费用、实际扣款、平台承担一致；重复请求没有新派发 |
 | K3 | 定位第 1 步和一次对标（研究工具真实调用一次） | 对标表出数据；子调用逐条扣费 |
 | K4 | 自由对话：@ 一份文档、加载一个写作 Skill、一次对话内研究 | 回答用到文档；Skill 加载；工具行出现 |
@@ -368,7 +370,7 @@
 本节所有“同意”都不包含对方没写进句子的其他操作。
 
 **A. 现在就能做（不依赖冻结版本；多数是 Owner 自己点后台）**
-1. 我来在 Supabase `Graylum_main` 配好 Resend SMTP、Google 登录回调、hCaptcha、Site URL 和回跳地址。
+1. 我来在 Supabase `Graylum_main` 配好 Resend SMTP、Google 登录回调、注册防刷（按 P1 分阶段操作）、Site URL 和回跳地址。
 2. 我来在 Stripe 正式环境建“所有事件”的 webhook 端点，设好重试、账单描述、Stripe Tax 门槛监控，关闭门户“切换套餐”，开通 WeChat Pay 和 Alipay。
 3. 我确认 Post for Me 正式独占项目已订阅，Webhook 已指向 `www.graylum.com`，项目里只有正式环境的账号。（Owner 10-26 说已订阅；独占和 Webhook 未核实）
 4. 我来自己设 OpenRouter 正式密钥的每日上限、TikHub / Parallel / Firecrawl 硬上限。（建库后的后台止损金额见 C 组）
@@ -391,7 +393,7 @@
 17. 我来在正式后台“成本止损”页填好每用户每日、全站每日、全站告警线、供应商余额告警线的金额：`<金额>`。
 18. 同意总控设置 Vercel 正式环境的非密钥变量 `<变量清单>`，并给 `<管理员账号>` 授予管理员角色。
 19. 我来在正式后台填好 7 个密钥槽和客服邮箱，并对照 Post for Me Webhook 共享密钥的末 4 位。
-20. 同意把 staging `<版本>` 合并到 `main` 并部署正式环境，部署时站点保持暂停、新调用保持关闭。
+20. 同意把 staging `<版本>` 合并到 `main`，检查通过后手动部署该版本到正式环境，部署时站点保持暂停、新调用保持关闭。
 
 **D. 冒烟日**
 21. 同意恢复正式站 `graylum-ai-vercel-v1` 的访问，部署访问保护保持开启，新调用仍关闭。

@@ -244,11 +244,32 @@ instruction to connect to or write a release database during documentation work.
   target project permits that sequence before applying SQL. If removal is
   prohibited, stop for an approved resolution rather than skipping or rewriting
   migrations. Ticket auto-close uses the Vercel scheduled task (#506).
-- After the build, capture a catalog fingerprint read-only and compare the
-  snapshot using the `--local-only --staging <snapshot>` command above against
-  the built structure and `expected-differences.json`. Resolve unexplained
-  differences before proceeding; a passed build alone does not prove remote
-  equivalence or product acceptance.
+- After the build, generate the v2 catalog query with `node scripts/staging-structure.mjs sql`.
+  With explicit Owner approval, run that entire read-only transaction against the
+  confirmed new database. Save the full snapshot privately. Do not use the older
+  hashed export above. The `--staging` and `compare-staging` commands require
+  test permissions that must be absent from production.
+- From the approved checkout, compare the private snapshot offline against the
+  committed build. Only the reviewed platform differences apply to a fresh
+  release database. Stop on errors or unexplained differences. A match does
+  not establish product acceptance.
+
+```bash
+SNAPSHOT_FILE="${SNAPSHOT_FILE:?Set the private v2 snapshot path}" node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import { parseSnapshot } from './scripts/staging-structure.mjs';
+import { compareStructure } from './packages/db/tests/baseline/staging-comparison.mjs';
+const read = name => JSON.parse(readFileSync('packages/db/tests/baseline/' + name, 'utf8'));
+const expected = read('expected-differences.json');
+if (expected.pendingOnStaging.keys.length || expected.stricterInFiles.keys.length) {
+  throw new Error('Review staging-only differences before release comparison');
+}
+const snapshot = parseSnapshot(readFileSync(process.env.SNAPSHOT_FILE, 'utf8'));
+const result = compareStructure(read('built-fingerprint.json').objects, snapshot, { hashed: true });
+console.log('Unexpected differences:', result.unexpected.length);
+if (result.unexpected.length) process.exitCode = 1;
+JS
+```
 
 ## Required Non-Secret Staging Seed Categories
 

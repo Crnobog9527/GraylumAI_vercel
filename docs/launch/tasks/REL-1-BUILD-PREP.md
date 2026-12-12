@@ -1,4 +1,6 @@
-# REL-1 建库日顺序清单与准备材料（2026-11-03 更新，11-15 上线）
+# REL-1 建库日顺序清单与准备材料
+
+> [打勾清单](../../RELEASE_PREP_CHECKLIST.md) · [正式部署及开放](../../runbooks/PRODUCTION_RELEASE.md)。下列历史日期与迁移号不作为本次排期或回放终点。
 
 > **这份文件不授权任何操作。** 第 1 部分是建库日从头到尾的**一张顺序清单**，第 2 部分是 B8"种子配置全量核对"的对照底稿，
 > 第 3 部分是上线后第一天的告警值守表，第 4 部分是发现的问题。
@@ -40,7 +42,7 @@
 
 | # | 谁 | 做什么 | 怎么确认 | 详见 |
 | --- | --- | --- | --- | --- |
-| 11 | ★ 批准 → 总控 | **从迁移文件建库**：平台前置 → `packages/db/baseline`（0000）→ 全部迁移到冻结版本的最后一个号（含 V2-12 批次 F（0505 已于 2026-11-04 晚上 staging；原写的 0495 作废，0495、0498 两个空号不补）；2026-11-05 目录里最后一个有号的是 0507：0497–0504 是作品复盘、复盘结算标签、对话截图诊断存储和拒绝不再被 PostgREST 重跑的改动，0506 是会员专享 Skill 的等级列（#1739），0507 是刷新后保留步骤列表（#1752），**都不需要额外配置**；#1762 的导师步骤迁移已改名为 `0508_mentor_turn_steps_history.sql`（2026-11-06），之后的新迁移从 0509 起，回放时按目录里实际有的文件逐个来，并重核号码是否连续、没有 9999 之类的占位名漏进正式库；每个文件整段交服务端执行，不用 `psql -f`。**走逐个迁移回放**：Master Plan 第 2.1 节 2026-10-25 BASELINE-SQUASH 只规定"起点建库、逐个迁移建库、staging 指纹三方逐对象一致才用干净起点，不一致就退回旧方式"，所以直接按顺序回放全部迁移就满足那条决定，不需要先做干净起点；若冻结前干净起点已做好且三方一致，才可改用 | 只读抓指纹，和 `built-fingerprint`、`expected-differences.json` 比对，没有解释不了的差异 | B1 |
+| 11 | ★ 批准 → 总控 | **从空库按文件回放**。按[正式建库要求](../../runbooks/STAGING_REPRODUCIBILITY.md#rel-1-file-built-release-database)核对平台前提，依次执行 baseline 和选定版本的全部迁移，同名 bridge 紧挨对应迁移之前。以实际文件名排序，不补空号，排查占位名。每文件整段提交，不用 `psql -f`。2026-12-12 staging 目录核对至 0568，执行时重新列出末文件 | 用 v2 只读快照与本版 built-fingerprint 逐对象核对，不启用 staging 测试权限，无未解释差异 | B1 |
 | 12 | ★ 批准 → 总控 | **正式库标记**：`runtime_environment="production"`（绝不在 staging 写） | `runtime_production_database()` 为 true；测试窗口为 0 | B2 |
 | 13 | ★ 批准 → 总控 | **模型导入**：Sonnet 5.5、Gemini 3.8 Flash、GPT-6.1 Sol、Opus 5.5、Gemini 4 Argon、GPT-6 Luna 共 6 个（Qwen 不导入，见第 4 部分问题 8）；用 SQL 写 `ai_models` 行（不含密钥，staging 种子也是这样导入的；若实际只能经后台导入，则第 13–15 步整体挪到第 30b 步之后）；价格不从 staging 抄、连接测试记录也不抄（"读取价格"要用后台，挪到第 30c 步）；Sol、Opus 加低思考档；输出上限 32768 | 后台模型页读回；记下 6 个正式 uuid | B3、B7 |
 | 14 | ★ 批准 → 总控 | **Skill 导入**：从私密仓库 `graylum-skills` 导入定位、写作、评审团评审（内部）、运营教练复盘的 Skill 和模块，**全部保持未发布**；评审团内部 Skill 记下 uuid（第 15 步要填）。运营教练复盘包（Skill 名 `review-coach`）要导入**冻结时的最新版本**（2026-11-05 已发到 **v4**，staging 上这一版的发布版本号（revision）是 `167035dd-f1f3-4327-a904-5f1574d19b43`，包哈希以 `ec8b8762` 开头（完整值以总控记录和后台读回为准）；#1777 已更新公开仓库的 v4 逐文件哈希清单；建库时以冻结版本及私密源逐文件核对，包发布记录的 packageHash 不能代替逐文件哈希；清单内容：`SKILL.md` 正文就是教练方法、`workflow.yaml`、`handbook/douyin.yaml`、`handbook/tiktok.yaml`；原文只在私密仓库，公开仓库只有 `docs/skill-candidates/review-coach-handbook/file-hashes.json` 的哈希清单），导入后逐文件哈希必须等于该清单；这一步只导入，发布和写环境变量在第 30e、30e1 步 | 后台 Skill 版本读回，状态都是未发布 | B3 |
@@ -63,7 +65,7 @@
 | 25a | ★ 批准 → 总控（staging 验收先行） | 打开 `LANDING_PROMO_OFFERS` 之前，先在 staging 把落地页开、关两种状态各验一遍（#987 的 A/B 验收：关时只显示标准价；开时显示首月和创始价，名额为 0 或读取失败时创始块整块隐藏，JSON-LD 不含创始价）；通过后才在正式变量里设 `on`，属于正式环境设置，Owner 当次批准 | #987 上 A/B 两份验收记录 | — |
 | 26 | 总控只读 | **不能设**：任何 `V3_RUNTIME_STAGING_*`、`WAFFO_TEST_*`、`E2E_*`、`LOADTEST_*`、`LANDING_PREVIEW_FEATURES`、`ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY`、`PAYMENT_NOTICE_TEST_RECIPIENTS`；`EXPECTED_APP_HOST` 也不加（只有本机检查脚本读） | 名字清单里没有 | V3 |
 | 27 | 总控只读 | **定时任务**（`apps/web/vercel.json`，Vercel Pro，全部要 `CRON_SECRET`，没有就 503）：每分钟 `runtime-recovery`；每 5 分钟 `account-erasure`、`library-cleanup`；每 10 分钟 `fusion-recovery`、`social-monitor`；每天 02:00 `tickets/auto-close`、03:00 `release-subscription-credits`、03:30 `ticket-attachments-cleanup`、04:00 `billing-reconcile`、10:00 `diagnostics`（UTC） | 第一次部署后 Vercel Cron 页列出 10 个；冒烟日看到调用记录不是 503 | A2 |
-| 28 | ★ 批准 → 总控 | **合并到 `main`**（合并即正式部署）：建库日选定的版本从 staging 合并到 `main`；`main` 上 Dependency Audit 通过、不新增豁免；部署时站点保持暂停、`stopNewCalls` 开 | CI 全绿；部署连的是新库 | M1 |
+| 28 | ★ 批准 → 总控 | **合并后手动部署**。获批将选定版本合入 `main`，确认 main CI 和 Dependency Audit 通过，不新增豁免。main 不自动部署。核对部署批准后在正式项目用 Create Deployment 选择已核准的合并提交，站点保持暂停、`stopNewCalls` 开 | 核实部署版本、Ready、连接新库 | M1 |
 
 ### 1.4 冒烟日（部署访问保护开着，只有受控身份能进）
 
