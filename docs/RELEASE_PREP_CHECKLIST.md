@@ -1,149 +1,26 @@
-# 上线前发布清单（Stripe 最后接入）
+# REL-1 建库日与上线日打勾清单
 
-## 目标
+每次发布复制一份到私密执行记录。逐项填写日期、执行人、批准范围、版本、结果和脱敏证据。只给已验证的项目打勾，失败、未跑、受阻、跳过分别记录。**清单不授予权限**。按 [仓库规则](../AGENTS.md) 和 [建库顺序表](launch/tasks/REL-1-BUILD-PREP.md) 的 ★ 标记逐步取得 Owner 当次同意或由 Owner 亲自操作。版本变化重新核对受影响项并重新获批。
 
-这份清单用于把当前状态从“非支付功能已完成严格签核”推进到“可正式进入 Stripe 接入与生产发布”。
+## 建库前 · 第 1–10 步
 
-执行顺序固定：
+- [ ] 总控锁定 staging 版本，附 CI、安全检查、独立审查、[预发布演练](runbooks/PRE_RELEASE_REHEARSAL.md) 和 [REL-1](launch/tasks/REL-1.md) 核心项证据。列清待正式验证项，未解决的 P0/P1 不放行。
+- [ ] **Stripe 已接入**。核对 staging 沙盒付款及权益对账结果。Owner 核实正式商户账单名 `GRAYLUM AI`、条款、税务、重试策略、正式目录和 `https://www.graylum.com/api/stripe/webhook` 的事件及签名密钥来源。目录复核全部为 `exists`，差异停下处理。
+- [ ] Owner 核对 Waffo 拒付邮件通知 `notifyChargeback`、Post for Me 独立项目和回调、各供应商费用上限、OpenRouter BYOK 限额、Upstash 容量、监控及备份保留期。
+- [ ] Owner 核对 Resend 域名记录和 SMTP、Google 登录回调、正式站邮箱确认与回跳、阿里云短信专用 RAM 和 Send SMS Hook。关闭 Captcha protection，正式项目不留测试号码。
+- [ ] 总控获准后核实目标项目、区域、连接池和平台前提。确认正式站暂停、访问保护到位、新库为空，记录恢复方案。目标不符或已有业务数据即停。
 
-1. 先完成非支付发布准备
-2. 跑完整预发布演练
-3. 关闭演练中的最后非支付问题
-4. 最后接入 Stripe
-5. 再做正式生产发布
+## 建库日 · 第 11–27 步
 
-## 当前 accepted risk
+- [ ] 总控取得本版建库批准。按 [文件建库要求](runbooks/STAGING_REPRODUCIBILITY.md#rel-1-file-built-release-database) 核对 PostgreSQL 17、平台角色、扩展、RLS 设置及 pg_cron 创建与移除权限。正式库不用本机平台替身。
+- [ ] 以批准版本列出的实际文件为准。先按文件名执行 `packages/db/baseline/*.sql`，再顺序回放 `packages/db/migrations/*.sql`，每个同名 `baseline/bridges` 文件紧挨对应迁移之前执行。每文件整段一次提交，禁用 `psql -f`。失败记录最后成功文件，核实状态再决定恢复，不能跳过或盲重跑。
+- [ ] 记录实际末文件。2026-12-12 核对 staging 代码时为 `0568_library_strategy_version_count.sql`，不代表线上已执行，也不是日后截止号。只读采集结构指纹，对照本版 `built-fingerprint.json` 逐对象核查差异，不引入 staging 测试权限。未知差异未清零就停。
+- [ ] 按第 12–17 步分别获批，写入并读回正式环境标记、模型及显示名、未发布 Skill、非密钥种子、连接池与止损限额。核实正式计费倍率 `billing_token_price_multiplier` 为字符串 `"6"`，保持 `stopNewCalls` 开启。
+- [ ] 第 18 步核实付款条款版本和基准时间。经批准将审核过的 Stripe 目录绑定写入 `payment_provider_refs`，按套餐或积分包、方式、周期读回唯一当前 live 映射。四条付款路由仍关。随后按第 19–20 步核对限流和功能配置。
+- [ ] 按[正式发布手册](runbooks/PRODUCTION_RELEASE.md)核对 Production 变量、定时任务与新库绑定。建库阶段不设置 `SITE_INDEXING`。
 
-- Supabase 免费套餐无法启用 `Leaked Password Protection`
-- 该项保留为平台级 accepted risk，不阻塞非支付发布准备
+## 上线日 · 第 28–42 步
 
-## 一、生产前非支付发布准备
-
-### 环境变量
-
-必须核对：
-
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `NEXT_PUBLIC_APP_URL`
-- `NEXT_PUBLIC_SITE_NAME`
-- `NEXT_PUBLIC_SUPPORT_EMAIL`
-- `NEXT_PUBLIC_SENTRY_DSN`
-- OpenRouter 等第三方密钥由 Owner 在后台“第三方密钥”页填写并核对，不从 Vercel 环境变量读取
-
-不再配置：
-
-- `ANTHROPIC_API_KEY`（官方 Anthropic API 已退役；旧 key 只做 revoke/delete）
-
-需要预留但暂不启用：
-
-- `STRIPE_SECRET_KEY`
-- `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`
-- `STRIPE_WEBHOOK_SECRET`
-
-### 外部配置
-
-必须核对：
-
-- Supabase Auth redirect URLs
-- `verify-email` 回跳地址
-- Vercel preview / production base URL
-- Deployment Protection bypass 流程
-- Sentry 项目、DSN、告警入口
-- 新落地页公开上线时，在正式环境设置 `SITE_INDEXING=public`（`/robots.txt` 才会改为拒绝训练爬虫、放行搜索爬虫，未设置时所有站点一律 `Disallow: /`），并撤掉 `apps/web/next.config.ts` 里的 `X-Robots-Tag: noindex, nofollow` 响应头
-- 最终上线前删除或重置 `E2E_TEST_PASSWORD` / `E2E_ADMIN_PASSWORD` 对应测试账号，并从生产环境变量中移除不再需要的 E2E 凭证
-
-### 本地基线
-
-必须通过：
-
-```bash
-pnpm --dir apps/web exec tsc --noEmit
-pnpm build
-```
-
-## 二、预发布演练
-
-统一使用锁定的 preview / staging URL，不允许测试过程中切换部署版本。
-
-推荐入口：
-
-```bash
-pnpm release:preflight -- --with-preview --preview-url <preview-url> --bypass-cookie <cookie>
-```
-
-如果要纳入隔离 destructive 演练：
-
-```bash
-pnpm release:preflight:destructive -- --preview-url <preview-url> --bypass-cookie <cookie>
-```
-
-### 预发布环境必跑
-
-- `auth.spec.ts`
-- `chat.spec.ts`
-- `admin.spec.ts`
-- `admin-config.spec.ts`
-- `admin-ops.spec.ts`
-- `security.spec.ts`
-- `user-extended.spec.ts`
-- `user-supplemental.spec.ts`
-
-### 人工确认
-
-- 登录 / 退出
-- 聊天发送 / 中断
-- `route_upgraded`
-- diagnostics runtime proof
-- 后台修改设置后前台生效
-- 工单附件授权访问
-- 维护模式与管理员旁路
-
-## 三、演练问题收口
-
-只允许修复：
-
-- 登录、聊天、后台、用户中心阻塞问题
-- 回调、redirect、cookie、deployment protection、Auth 回跳错误
-- 监控缺口或生产域名配置错误
-
-不允许在这一轮继续扩功能。
-
-## 四、Stripe 最后接入
-
-进入条件：
-
-- 非支付预发布演练全部通过
-- 无未关闭的 P0/P1
-
-最小必做项：
-
-- 配置 `STRIPE_SECRET_KEY`
-- 配置 `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`
-- 配置 `STRIPE_WEBHOOK_SECRET`
-- 为积分包 / 会员计划填写真实 `price_xxx`
-- 验收 checkout 成功 / 取消 / 失败 / webhook 幂等 / 权益到账
-
-## 五、正式生产发布
-
-生产前最后核对：
-
-- 生产域名
-- `NEXT_PUBLIC_APP_URL`
-- Supabase redirect URL
-- Stripe webhook URL
-- Sentry 告警入口
-- 回滚路径
-- 生产 smoke test
-
-发布后确认：
-
-- 首页 / 登录 / 聊天可访问
-- 后台正常
-- 支付链路正常
-- Webhook 到账与状态一致
-
-正式执行时，按这份 runbook 操作：
-
-- [`runbooks/PRODUCTION_RELEASE.md`](./runbooks/PRODUCTION_RELEASE.md)
+- [ ] 按正式发布手册逐步核对。获批合并到 main 后，另核对部署授权，手动 Create Deployment。记录实际部署版本和 Ready 状态。
+- [ ] 在访问保护下完成管理员、价格与启动门槛、Skill 发布、认证、模型和告警验证。核对账务与恢复演练。正式站不做真钱支付或退款冒烟。
+- [ ] 公开获批后，仅在正式项目 Production 设置 `SITE_INDEXING=public` 并重新部署。检查 robots、公开页和私有页响应头，无需改代码。按第 39–42 步开放、回查、留证并交班。
