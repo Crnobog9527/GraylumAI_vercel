@@ -18,8 +18,8 @@ import { selectNominalPrices, type NominalPricing } from '../../../shared/nomina
  *     The route limits' promptUsdPerMillion is the bound's (deriveFrozenPrices keeps the higher of the prompt and cache-write
  *     prices), so it cannot stand for the charge: #2123 read it and still estimated a quarter too high on Anthropic routes
  *     (#2123 validation, 2026-12-08: free chat needed 10, not 9). A low estimate only lets T run a little past the balance, which the turn's
- *     overdraft (at most 20 credits, Graylum's) and the settlement cap D = min(N, frozen + available) absorb; the balance never
- *     goes negative.
+ *     overdraft (policy.overdraftCredits, the admin setting, Graylum's) and the settlement cap D = min(N, frozen + available)
+ *     absorb; the balance never goes negative.
  *   - outUsd: the output price per token (reasoning tokens are output tokens).
  *   - outputLimit: the use's limit, never more than the context window leaves after the prompt bound.
  *   - minOutput: the least output worth sending, "最少一两句输出" (Owner 12-08): MIN_VISIBLE_TOKENS of answer plus what the

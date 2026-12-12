@@ -1,7 +1,6 @@
 'use client';
 
-import { PaymentDisputeNotice } from '@/components/profile/PaymentDisputeNotice';
-import { useState, Suspense, useMemo, useEffect, useCallback, useRef } from 'react';
+import { lazy, useState, Suspense, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, Menu, RefreshCw } from 'lucide-react';
 import { logClientDevError } from '@/lib/client-log';
@@ -26,15 +25,7 @@ import {
   QuickActionsCard,
   type MockUser
 } from '@/components/profile/PersonalInfoCard';
-import { SubscriptionCard, CreditStatsCard } from '@/components/profile/SubscriptionCard';
-import BillingRecordsCard from '@/components/profile/BillingRecordsCard';
-import { CreditRecordsCard } from '@/components/profile/CreditRecordsCard';
-import { SecuritySettingsCard } from '@/components/profile/SecuritySettingsCard';
-import { AccountErasureCard } from '@/components/profile/AccountErasureCard';
-import { DataUseConsentCard } from '@/components/profile/DataUseConsentCard';
 import { FounderProfileCard } from '@/components/founder/FounderProfileCard';
-import { DATA_USE_CONSENT_VISIBLE } from '@/components/profile/dataUseConsentVisibility';
-import TicketsPanel from '@/components/profile/TicketsPanel';
 import { trpc } from '@/trpc/client';
 import { useBanner } from '@/hooks/use-banner';
 import { useCreditsBalance } from '@/hooks/use-credits';
@@ -43,6 +34,11 @@ import { isProfileTab, withProfileTab, type ProfileTab } from '@/lib/profile-tab
 import { ProfileLoadError } from '@/components/profile/ProfileLoadError';
 import { PaymentNoticeInbox } from '@/components/profile/PaymentNoticeInbox';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
+
+const TicketsPanel = lazy(() => import('@/components/profile/TicketsPanel'));
+const CreditRecordsCard = lazy(() => import('@/components/profile/CreditRecordsCard').then(m => ({ default: m.CreditRecordsCard })));
+const SubscriptionSection = lazy(() => import('@/components/profile/SubscriptionSection'));
+const SecuritySection = lazy(() => import('@/components/profile/SecuritySection'));
 
 function ProfilePageContent() {
   const searchParams = useSearchParams();
@@ -157,7 +153,7 @@ function ProfilePageContent() {
   return (
     // A phone's bottom bar (phone plan A): "我的" is this page's list. A section opened from it is a page of its own with a way back,
     // so the bar shows on the list only. It draws nothing above 639px.
-    <ProfileShell onOpenNav={() => setMenuOpen(true)} foot={onHub ? <PhoneTabs on="me" /> : null}>
+    <ProfileShell idleMenuReady={!!userProfile && activeTab === 'profile'} onOpenNav={() => setMenuOpen(true)} foot={onHub ? <PhoneTabs on="me" /> : null}>
       {/* 全站横幅公告 */}
       <GlobalBanner banners={banners} />
 
@@ -263,34 +259,24 @@ function ProfilePageContent() {
               </>
             )}
 
-            {userProfile && activeTab === 'subscription' && (
-              <>
-                <PaymentDisputeNotice />
-                <PaymentNoticeInbox />
-                <SubscriptionCard user={effectiveUser} />
-                <BillingRecordsCard />
-                <CreditStatsCard user={effectiveUser} />
-              </>
-            )}
+            <Suspense fallback={<PageSkeleton compact />}>
+              {userProfile && activeTab === 'subscription' && <SubscriptionSection user={effectiveUser} />}
 
-            {userProfile && activeTab === 'credits' && <CreditRecordsCard user={effectiveUser} />}
+              {userProfile && activeTab === 'credits' && <CreditRecordsCard user={effectiveUser} />}
 
-            {userProfile && activeTab === 'security' && <SecuritySettingsCard user={effectiveUser} />}
-            {userProfile && activeTab === 'security' && DATA_USE_CONSENT_VISIBLE && <DataUseConsentCard />}
-            {/* No "Cookie 和统计设置" card here (Owner 2026-11-12). The statistics choice is still changed from "Cookie 设置" in the
-                footer of the public pages (ConsentPreferenceLinks), which stays: withdrawing consent needs a place. */}
-            {userProfile && activeTab === 'security' && <AccountErasureCard user={effectiveUser} />}
+              {userProfile && activeTab === 'security' && <SecuritySection user={effectiveUser} />}
 
-            {userProfile && activeTab === 'tickets' && (
-              // No key here. It used to be keyed on the view the panel reports, so opening a ticket ('detail') remounted
-              // the panel, which dropped the chosen ticket and showed the list again. The panel is only mounted on this
-              // tab, so `initialView` (where to open it next time: the list, or the form after 联系客服) is all it needs.
-              <TicketsPanel
-                user={effectiveUser}
-                initialView={ticketInitialView}
-                onViewChange={(view) => setTicketInitialView(view === 'create' ? 'create' : 'list')}
-              />
-            )}
+              {userProfile && activeTab === 'tickets' && (
+                // No key here. It used to be keyed on the view the panel reports, so opening a ticket ('detail') remounted
+                // the panel, which dropped the chosen ticket and showed the list again. The panel is only mounted on this
+                // tab, so `initialView` (where to open it next time: the list, or the form after 联系客服) is all it needs.
+                <TicketsPanel
+                  user={effectiveUser}
+                  initialView={ticketInitialView}
+                  onViewChange={(view) => setTicketInitialView(view === 'create' ? 'create' : 'list')}
+                />
+              )}
+            </Suspense>
           </div>
         </div>
       </div>

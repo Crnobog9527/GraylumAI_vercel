@@ -28,14 +28,20 @@ export async function actualCases(t){
   await c.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2,$3,$4,'{}')",
    [id,a.actor,JSON.stringify({kind:'positioning_draft',probe:randomUUID()}),randomUUID()]);return id;};
 
- // Shape checks: no G, no hold numbers, an overdraft of at most 20, never on a fixed-price kind.
+ // Shape checks: no G, no hold numbers, an overdraft of 0 to 100 whole credits (the admin setting, Owner 12-09, 0560; it was
+ // at most 20), never on a fixed-price kind.
  {
   const a=await account(1000);
-  for(const pol of [actual({gCredits:60}),actual({holdCredits:12}),actual({overdraftCredits:21}),actual({overdraftCredits:1.5}),
+  for(const pol of [actual({gCredits:60}),actual({holdCredits:12}),actual({overdraftCredits:101}),actual({overdraftCredits:-1}),
+   actual({overdraftCredits:1.5}),
    actual({billing:'other'}),{...actual(),overdraftCredits:undefined},actual({continueOf:'1'})])
    assert.match(await refusal(open(a,{pol})),/TURN_POLICY_INVALID/);
   assert.match(await refusal(open(a,{kind:'compare',pol:actual()})),/TURN_POLICY_INVALID/);
   assert.match(await refusal(open(a,{pol:actual({uTurnUsd:2})})),/TURN_STOP_LOSS_CONFIG/,'the open reservation stays within U_fast');
+  for(const overdraftCredits of [0,21,100]){
+   const b=await account(1000),o=await open(b,{pol:actual({overdraftCredits})});
+   assert.equal((await turnOf(b,o.turnId)).policy.overdraftCredits,overdraftCredits,'the open keeps the overdraft it was given');
+  }
  }
  // Normal: nothing frozen at the open; the call freezes its own estimate; the charge is the usage; records equal the balance.
  {

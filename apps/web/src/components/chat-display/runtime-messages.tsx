@@ -42,6 +42,15 @@ export function RuntimeEmptyState({ text }: { text: string }) {
   );
 }
 
+/** BILL-ACTUAL #2116: a conversation not read yet (the server's first page, or a read on its way). Never "开始一段对话", which reads as
+ *  if the conversation were gone. */
+export function RuntimeLoadingState() {
+  return (
+    <div role="status" className="mx-auto flex min-h-64 max-w-xl items-center justify-center px-6 py-12 text-center text-[13px] text-[var(--text-tertiary)]">
+      正在读取对话…</div>
+  );
+}
+
 /**
  * One turn: optional date line, the user's message, then the coach's message. `children` is the
  * body of the coach's message (reply, proposal, buttons, notices).

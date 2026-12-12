@@ -15,7 +15,8 @@ import { createInformationAutosave, informationBaseKey, keepConflictingEdits, ta
 import { admissionMessage } from "./admission-message";
 import { readWorkflowMentorExecution } from "./mentor-response";
 import { focusReply, mentorReplyDisplay, showsTurnState } from "./agent-turn-display";
-import { OpenQuestionRecord, OTHER_PLACEHOLDER, QuestionCardView } from "@/components/opc/question-card";
+import { AnsweredQuestion, OTHER_PLACEHOLDER, QuestionCardView } from "@/components/opc/question-card";
+import questionStyles from "@/components/opc/question-card.module.css"; import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
 import { CaptureChecklist } from "@/components/opc/capture-checklist";
 import { StepReviewDialog } from "@/components/opc/step-review-dialog";
 import { focusChecklistField, StepConfirmCard } from "@/components/opc/step-confirm-card";
@@ -23,7 +24,8 @@ import { cardStatus, editedValue, fieldMeta, focusField, type StepInformation } 
 import { reviewedStep, useStepConfirmation } from "@/hooks/use-step-confirmation";
 import { useCaptureResolve } from "@/hooks/use-capture-resolve";
 import { ChatInlineNotice, ChatNoticeList } from "@/components/chat/ChatInlineNotice";
-import { PositioningHeader, PositioningResultPanel, PositioningStepStrip } from "@/components/chat-display/positioning-chrome";
+import { PositioningPanelExpand, PositioningPanelHead, PositioningPhoneBar, PositioningResultPanel, PositioningStepStrip,
+  recordedCount } from "@/components/chat-display/positioning-chrome"; import { OpenCardPill, useOpenCardInView } from "./open-card-pill";
 import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage, MentorReply, MentorTurnGroup, MentorUserMessage,
   MentorWelcome } from "@/components/chat-display/mentor-messages";
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
@@ -61,8 +63,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const discussionAccount = discussionAccounts.length===1?discussionAccounts[0]:undefined;
   const list = trpc.opc.list.useQuery(), turnPath = useMentorTurnPath(read.data?.sessionId, draftId);
   const [pendingBubble,setPendingBubble]=useState<MentorRequest|null>(null);
-  // The execution whose docked question card the user folded away; the step whose missing items the user asked about by trying to move on.
-  const [foldedCard,setFoldedCard]=useState(''), [movingOn,setMovingOn]=useState('');
+  // The step whose missing items the user asked about by trying to move on; where the open question card is (POSITIONING-LAYOUT).
+  const [movingOn,setMovingOn]=useState(''), cardView=useOpenCardInView();
   const mentorSendInFlight=useRef(false);
   /** One turn's events: a resumed execution passes its id, a new turn learns it from `admitted`. */
   const streamTurn=(open:()=>Promise<AsyncIterable<AgentTurnEvent>>,executionId?:string,onAdmitted?:(id:string)=>void)=>
@@ -534,9 +536,9 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const hasPendingConfirmation = steps.some(step => confirmation.envelopeState(step.id).kind === "valid");
   /** A streaming reply whose execution is not in history yet. */
   const liveOnly = liveReply && !mentorExecutions.some(e => e.executionId === liveReply.executionId) ? liveReply : null;
-  // The one open question card, docked to the message box. Set while the conversation renders.
-  let chatShown = false, lastTurnNotice = false, lastTurnText = "";
-  let dock: ReactNode = liveOnly?.card ? <QuestionCardView key="live" card={liveOnly.card} disabled docked reveal/> : null;
+  // Set while the conversation renders: the last turn's card (an answer below it shows as answered), the right panel's step actions.
+  let chatShown = false, lastTurnNotice = false, lastTurnText = "", stepActions: ReactNode = null;
+  let askedCard: { card: QuestionCard; stepId?: string } | null = null;
   // A retained mentor envelope can exist before its execution is visible in
   // history (or after a lost reply), so recovery is driven by the envelope
   // itself rather than the execution list.
@@ -609,25 +611,18 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       busy={busy || Boolean(pendingMentor) || awaitingReply || Boolean(liveOnly)} error={error} stays={!!d.accountRevision||steps.at(-1)?.id===review.stepId}
       loading={review.loading} loadError={review.loadError} onConfirm={() => confirmation.submit(info)} onClose={confirmation.close}/>;
   }
-  return (
-    <WorkspaceFrame area="chat" notice={d?.runtimeMode==='staging_test'?'Staging 真实模型测试':d?.runtimeMode==='production'?undefined:'本地模拟 · 回复、保存与交接均为演示'} revealRight={reveal} turnBusy={turnPath.creditsBusy} rightOpen={resultOpen} onToggleRight={()=>setResultOpen(value=>!value)} right={<PositioningResultPanel
-      subtitle={snap.state==='draft'?'跟着对话自动记录；每一步核对后确认一次':'已确认的定位'} bodyRef={setResultBodyNode}><CaptureChecklist {...checklistProps()}/></PositioningResultPanel>}>
+  // POSITIONING-LAYOUT (Owner 2026-12-08, v5): the middle is the conversation only; the title, steps and step actions are on the right.
+  const title = discussionAccount ? (discussionAccount.displayName??discussionAccount.account)+" · 定位策略"
+    : existingEntry ? "核对已有定位" : "我的定位分析", stepNo = steps.indexOf(selectedStep) + 1;
+  const recorded = recordedCount(d.information[selectedStep.id], infoEdits[selectedStep.id]);
+  const center = (
     <main className={`${resultStyles.workspaceMain} ${resultStyles.conversationPage} h-full w-full overflow-y-auto text-[var(--text-primary)]`}><div className={resultStyles.workspaceContent}>
-      <PositioningHeader
-        title={discussionAccount ? (discussionAccount.displayName??discussionAccount.account)+" · 定位策略"
-          : existingEntry ? "核对已有定位" : "我的定位分析"}
-        status={(discussionAccount?discussionAccount.platform:'整体规划')+(snap.state==='published'?' · 已确认':' · 进行中')}
-        onWorkInfo={()=>setWorkInfoOpen(true)} showExpand={!resultOpen} onExpand={()=>setResultOpen(true)}/>
+      {!resultOpen && <PositioningPanelExpand onExpand={()=>setResultOpen(true)}/>}
       {workInfoOpen&&<div className={resultStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setWorkInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={resultStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setWorkInfoOpen(false)}>×</button></header><p>当前工作：{existingEntry?'已有定位核对':'定位分析'}</p><p>状态：{snap.state==='published'?'定位已确认':'定位进行中'}</p><p>定位讨论、待确认修改与历史版本留在原工作；查看不会确认或保存。</p><footer><button type="button" onClick={()=>{void read.refetch();setWorkInfoOpen(false);}}>重新读取状态</button><Link href="/app/positioning">新任务与账号</Link></footer></section></div>}
       <>
       {d.accountRevision?.methodConflict&&<ChatInlineNotice tone="warning" alert>此修改草稿使用的方法与原正式版本不同，未自动合并或覆盖任何答案。请对照原正式内容核对当前草稿。
           <details><summary>查看原正式版本完整内容</summary>{Object.entries(d.accountRevision.sourceInformation as Record<string,{title:string;schema:Array<{id:string;title:string}>;values:Record<string,Information>}>).map(([id,part])=><section key={id}><h4>{part.title}</h4>{part.schema.map(field=><p key={field.id}>{field.title}：{part.values?.[field.id]?.value}</p>)}</section>)}</details>
       </ChatInlineNotice>}
-      <PositioningStepStrip selectedId={selectedStep.id} onSelect={setActiveStep} steps={steps.map((step, index) => ({
-        id: step.id, title: step.title, valid: Boolean(snap.steps[step.id].valid),
-        disabled: busy || hasPendingConfirmation || hasPendingStepRequest ||
-          (!d.accountRevision && firstPending >= 0 && index > firstPending && !snap.steps[step.id].valid),
-      }))}/>
       <section aria-label="当前定位步骤" className="space-y-4">
         {snap.workflow.steps.map((step: Step, index: number) => {
           if (step.id !== selectedStep.id) return null;
@@ -636,6 +631,12 @@ function PositioningDraftContent({draftId}:{draftId:string}){
             hasPendingConfirmation || hasPendingStepRequest || free.busy, replying = sendLocked && !recoveryNeedsUser.length;
           const nudged = s.valid || infoEdits[step.id] ? [] : savedFields(sessionStorage, draftId, step.id, d.information[step.id].schema);
           chatShown = true; // Its message list carries the page's notices.
+          // "这一步先到这里" sits at the foot of the right panel (v5).
+          if (snap.state === "draft" && !s.valid && offersStepSummary(mentorExecutions.filter(execution => {
+            const turn = mentorTurns.get(execution.executionId);
+            return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
+          }))) stepActions = <Button variant="outline" className={resultStyles.quietAction} disabled={sendLocked}
+            onClick={() => { setMovingOn(step.id); void ask(step, STEP_SUMMARY_INPUT); }}>{STEP_SUMMARY_LABEL}</Button>;
           return (
             <article key="positioning-workspace" className={`${resultStyles.stepArticle} space-y-3`}>
               <h2 className="text-lg">{index + 1}. {step.title} {s.valid ? "· 已确认" : "· 待确认"}</h2>
@@ -663,21 +664,23 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                         reply: next ? { ...mentorTurns.get(next.executionId), input: isOpeningInput(next.input) ? null : next.input }
                           : pendingBubble && { ...pendingBubble, roundId: d.roundId } });
                       const cardLocked = !status.onShownStep || execution.state !== "completed" || sendLocked || snap.state !== "draft";
-                      if (reply.card && !status.answered && !liveOnly && foldedCard !== execution.executionId) {
-                        dock = <QuestionCardView key={execution.executionId} card={reply.card} disabled={cardLocked} docked reveal
-                          onAnswer={(input, optionIndex) => void ask(step, input, {executionId: execution.executionId, optionIndex})}
-                          onOther={focusReply} onDismiss={() => setFoldedCard(execution.executionId)}/>;
-                      }
+                      const openCard = reply.card && !status.answered && !liveOnly ? reply.card : null;
+                      // An answer to the card above: the question, then "✓ the answer" (v5); a click on 这一步先到这里 or 清单 is not one.
+                      const answered = asked && !isHostAction(execution.input) && askedCard?.stepId === turn?.stepId
+                        ? askedCard?.card : null;
+                      askedCard = reply.card && { card: reply.card, stepId: turn?.stepId };
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
                           {/* The host opens the step itself: no fabricated user message. */}
-                          {asked && <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}/>}
+                          {asked && (answered ? <AnsweredQuestion card={answered} answer={execution.input ?? ""}/>
+                            : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}/>)}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
                           {reply.text && <MentorReply kind={summaryTurn ? "summary" : openingTurn ? "opening" : "reply"} stepLabel={turnLabel}
                             text={reply.text} live={Boolean(live)} result={execution}
                             summaryHint={Boolean(summaryTurn && !next && !s.valid && turn?.stepId === step.id && summaryShown(execution))}/>}
-                          {/* Answered: gone. Open: docked. Folded: one line. */reply.card && !status.answered && foldedCard === execution.executionId
-                            && <OpenQuestionRecord card={reply.card} onShow={() => setFoldedCard("")}/>}
+                          {openCard && <div ref={cardView.ref} className={questionStyles.inChat}>
+                            <QuestionCardView card={openCard} disabled={cardLocked} onOther={focusReply}
+                              onAnswer={(input, optionIndex) => void ask(step, input, {executionId: execution.executionId, optionIndex})}/></div>}
                           {/* Polling follows a running turn; the retry is for one that stopped advancing. */}
                           <ChatNoticeList notices={[cut.under(execution, turn, sendLocked), mentorTurnNotice(execution.executionId, reply.notice,
                             !busy && execution.executionId === history.data?.activeExecution && turnNeedsRetry(execution, stale)
@@ -690,10 +693,18 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       text={shownInput(pendingBubble.input)} sending={running} accepted={Boolean(stepEnvelopeFor(pendingBubble.stepId)?.parsed?.executionId)}/>}
                   {liveOnly && <MentorTurnSteps live={liveOnly} reply={liveOnly} calls={research.of(liveOnly.executionId)}/>}
                   {liveOnly?.text&&<MentorLiveReply text={liveOnly.text}/>}
+                  {liveOnly?.card && <div ref={cardView.ref} className={questionStyles.inChat}><QuestionCardView card={liveOnly.card} disabled/></div>}
                   {read.data?.sessionId && <ResearchSessionPanel sessionId={read.data.sessionId} settledTurns={settledTurns} {...research.panel}
                     disabled={replying ? "busy" : sendLocked || snap.state !== "draft" ||
                       mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id}
                     onSend={(text, refreshId) => ask(step, text, undefined, refreshId)}/>}
+                  {/* "请看一眼再确认" is a message in the conversation too (v5). */}
+                  {snap.state === "draft" && !s.valid && <StepConfirmCard
+                    title={step.title} info={d.information[step.id]} edits={infoEdits[step.id]} resuming={confirmation.displayState(step.id) === "valid"}
+                    stepId={step.id} canConfirm={confirmableStep(step)} disabled={busy || hasPendingStepRequest} signal={d.stepConfirmation?.[step.id]}
+                    onConfirm={settled => confirmation.confirmNow(step.id, d.information[step.id], infoEdits[step.id], snap.steps, settled)}
+                    onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
+                    movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
                     ...mentorTailNotices({ livePhase: live.phase, stop: live.stopAction,
@@ -702,21 +713,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     recovery: recoveryNeedsUser[0] && !busy
                       ? { readable: recoveryNeedsUser[0].readable, onClick: () => void recoverPendingStep(recoveryNeedsUser[0]!.step) } : null })]}/>
                   </MentorChatLog>
-                  {snap.state === "draft" && !s.valid && <div className={resultStyles.chatTray} data-chat-tray=""><StepConfirmCard
-                    title={step.title} info={d.information[step.id]} edits={infoEdits[step.id]} resuming={confirmation.displayState(step.id) === "valid"}
-                    stepId={step.id} canConfirm={confirmableStep(step)} disabled={busy || hasPendingStepRequest} signal={d.stepConfirmation?.[step.id]}
-                    onConfirm={settled => confirmation.confirmNow(step.id, d.information[step.id], infoEdits[step.id], snap.steps, settled)}
-                    onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
-                    movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>
-                  {offersStepSummary(mentorExecutions.filter(execution => {
-                    const turn = mentorTurns.get(execution.executionId);
-                    return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
-                  })) && <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="sm" disabled={sendLocked}
-                      onClick={() => { setMovingOn(step.id); void ask(step, STEP_SUMMARY_INPUT); }}>{STEP_SUMMARY_LABEL}</Button>
-                    <span className="text-xs text-[var(--text-secondary)]">让 AI 教练先整理这一步的小结，还缺什么会如实列出；确认仍由你来点。</span>
-                  </div>}</div>}
-                  <WorkComposer references={false} value={mentorInput} onChange={setMentorInput} label="给 AI 教练的回复" placeholder={OTHER_PLACEHOLDER} attachment={dock} maxLength={8000} disabled={snap.state!=="draft"} sendDisabled={sendLocked} onSend={skill=>{if(skill)void free.send(mentorInput,skill);else void ask(step);}}/>
+                  <OpenCardPill shown={cardView.offscreen} onShow={cardView.show}/>
+                  <WorkComposer references={false} value={mentorInput} onChange={setMentorInput} label="给 AI 教练的回复" placeholder={OTHER_PLACEHOLDER} maxLength={8000} disabled={snap.state!=="draft"} sendDisabled={sendLocked} onSend={skill=>{if(skill)void free.send(mentorInput,skill);else void ask(step);}}/>
                   <p className="text-xs text-[var(--text-secondary)]">
                     同一账号的步骤共用这条对话，未确认内容保留在草稿中。{d?.runtimeMode==='staging_test'||d?.runtimeMode==='production'?'当前使用真实模型，仅处理你提供的资料。':'当前为隔离模拟，不调用真实模型。'}
                   </p>
@@ -727,7 +725,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                   <h3>本步骤进度已完成</h3>
                   <p>
                     {snap.state === "published"
-                      ? "定位版本已发布。你可以在下方进入第一周计划，或修订定位并保留原版本；历史版本与对话保持不变。"
+                      ? "定位版本已发布。你可以在定位清单底部进入第一周计划，或修订定位并保留原版本；历史版本与对话保持不变。"
                       : hasUnconfirmedRequired
                         ? "暂缓内容已保留，但必需信息仍需回来确认，才能发布正式定位。"
                         : <PublishNext workflow={snap.workflow}/>}
@@ -746,84 +744,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       </section>
       {confirmation.review && reviewDialog(confirmation.review)}
       </>
-      {<footer className={resultStyles.publishBar}><div>
-      <InformationExport draftId={draftId} current={d}/>
-      {snap.state === "published" && (
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await revise.mutateAsync({
-                draftId,
-                requestId: crypto.randomUUID(),
-                expectedRoundId: d.roundId,
-              });
-            })
-          }
-        >
-          修订定位，保留原版本
-        </Button>
-      )}
-      {d.accountRevision && snap.state === "draft" && nextReviewStep && <div role="status">
-        <p>“{nextReviewStep.title}”还有修改的信息待确认。只需确认修改项，未修改内容沿用原确认。</p>
-        <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest}
-          onClick={() => { setError(""); setActiveStep(nextReviewStep.id); }}>
-          核对修改：{nextReviewStep.title}
-        </Button>
-      </div>}
-      {!reportPublishes(snap.workflow) && <Button
-        disabled={
-          busy ||
-          hasUnsavedInformation ||
-          hasPendingConfirmation || hasPendingStepRequest || hasUnconfirmedRequired || (d.accountRevision ? Boolean(nextReviewStep) : steps.some((step) => !snap.steps[step.id].valid)) ||
-          snap.state !== "draft"
-        }
-        onClick={() =>
-          run(async () => {
-            await change.mutateAsync({
-              action: "publish",
-              projectId: d.projectId,
-              roundId: d.roundId,
-              requestId: crypto.randomUUID(),
-              expectedSteps: Object.fromEntries(
-                Object.entries(
-                  snap.steps as Record<
-                    string,
-                    { version: number; reviewVersion: number }
-                  >,
-                ).map(([k, v]) => [
-                  k,
-                  { version: v.version, reviewVersion: v.reviewVersion },
-                ]),
-              ),
-            });
-            // Publishing the confirmed positioning only ends the step-by-step
-            // confirmation. It never authorizes a generation: the next step is
-            // the explicit "现在生成第一周选题吗？" ask.
-            setConsentOpen(true);
-          })
-        }
-      >
-        确认正式定位
-      </Button>}
-      {snap.state === "published" && (
-        <Button variant="outline"
-          disabled={busy || hasUnsavedInformation || hasPendingStepRequest}
-          onClick={() => setConsentOpen(true)}
-        >
-          继续生成第一周选题
-        </Button>
-      )}
-      {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
-        sessionId={read.data.sessionId} published={snap.state === "published"}
-        projectId={d.projectId} roundId={d.roundId} report={d.report} busy={busy || hasUnsavedInformation || hasPendingStepRequest}
-        onTopics={() => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
-          .then(failure => { if (!failure) setConsentOpen(true); })} // Only with the finalized version read back.
-        confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
-      </div><p><PublishFootnote workflow={snap.workflow}/></p>
-      {topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
-      </footer>}
       {consentOpen && (
         <div
           ref={consentDialog}
@@ -864,6 +784,55 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       )}
       {!chatShown && <ChatNoticeList
         notices={[error && { id: "error", tone: "error", text: error }, notice && { id: "notice", tone: "warning", text: notice }]}/>}
-    </div></main></WorkspaceFrame>
+    </div></main>);
+  return (
+    <WorkspaceFrame area="chat" notice={d?.runtimeMode==='staging_test'?'Staging 真实模型测试':d?.runtimeMode==='production'?undefined:'本地模拟 · 回复、保存与交接均为演示'} revealRight={reveal} turnBusy={turnPath.creditsBusy} rightOpen={resultOpen} onToggleRight={()=>setResultOpen(value=>!value)}
+      phoneBar={<PositioningPhoneBar title={title} step={snap.state==='published' ? '已确认' : `第 ${stepNo} 步 ${selectedStep.title} · 进行中`} count={recorded}
+        onChecklist={()=>{setResultOpen(true);setReveal(n=>n+1);}}/>} right={<PositioningResultPanel
+      subtitle={snap.state==='draft'?'跟着对话自动记录；每一步核对后确认一次':'已确认的定位'} bodyRef={setResultBodyNode}
+      head={<PositioningPanelHead title={title} onWorkInfo={()=>setWorkInfoOpen(true)}
+        status={[discussionAccount?discussionAccount.platform:'整体规划', snap.state==='published'?'已确认':`第 ${stepNo} 步进行中`, recorded&&`已记 ${recorded}`]
+          .filter(Boolean).join(' · ')}
+        steps={<PositioningStepStrip thin selectedId={selectedStep.id} onSelect={setActiveStep} steps={steps.map((step, index) => ({
+          id: step.id, title: step.title, valid: Boolean(snap.steps[step.id].valid),
+          disabled: busy || hasPendingConfirmation || hasPendingStepRequest ||
+            (!d.accountRevision && firstPending >= 0 && index > firstPending && !snap.steps[step.id].valid),
+        }))}/>}/>}
+      actions={<footer className={resultStyles.panelFooter}><div>
+      {stepActions}<InformationExport draftId={draftId} current={d}/>
+      {snap.state === "published" && <Button variant="outline" disabled={busy}
+        onClick={() => run(async () => { await revise.mutateAsync({ draftId, requestId: crypto.randomUUID(), expectedRoundId: d.roundId }); })}>
+        修订定位，保留原版本</Button>}
+      {d.accountRevision && snap.state === "draft" && nextReviewStep && <div role="status">
+        <p>“{nextReviewStep.title}”还有修改的信息待确认。只需确认修改项，未修改内容沿用原确认。</p>
+        <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest}
+          onClick={() => { setError(""); setActiveStep(nextReviewStep.id); }}>
+          核对修改：{nextReviewStep.title}
+        </Button>
+      </div>}
+      {!reportPublishes(snap.workflow) && <Button disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest ||
+        hasUnconfirmedRequired || (d.accountRevision ? Boolean(nextReviewStep) : steps.some((step) => !snap.steps[step.id].valid)) ||
+        snap.state !== "draft"}
+        onClick={() => run(async () => {
+          const versions = snap.steps as Record<string, { version: number; reviewVersion: number }>;
+          await change.mutateAsync({ action: "publish", projectId: d.projectId, roundId: d.roundId, requestId: crypto.randomUUID(),
+            expectedSteps: Object.fromEntries(Object.entries(versions).map(([k, v]) => [k, { version: v.version, reviewVersion: v.reviewVersion }])) });
+          // Publishing the confirmed positioning only ends the step-by-step confirmation. It never authorizes a generation: the next
+          // step is the explicit "现在生成第一周选题吗？" ask.
+          setConsentOpen(true);
+        })}>确认正式定位</Button>}
+      {snap.state === "published" && <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingStepRequest}
+        onClick={() => setConsentOpen(true)}>继续生成第一周选题</Button>}
+      {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
+        sessionId={read.data.sessionId} published={snap.state === "published"}
+        projectId={d.projectId} roundId={d.roundId} report={d.report} busy={busy || hasUnsavedInformation || hasPendingStepRequest}
+        onTopics={() => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
+          .then(failure => { if (!failure) setConsentOpen(true); })} // Only with the finalized version read back.
+        confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
+      </div>{stepActions && <p>“{STEP_SUMMARY_LABEL}”：让 AI 教练先整理这一步的小结，还缺什么会如实列出；确认仍由你来点。</p>}
+      <p><PublishFootnote workflow={snap.workflow}/></p>
+      {topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
+      </footer>}><CaptureChecklist {...checklistProps()}/></PositioningResultPanel>}>
+    {center}</WorkspaceFrame>
   );
 }

@@ -24,7 +24,8 @@ const fixture = (values: Record<string, unknown>) => ({ draftId: 'draft', projec
   snapshot: { state: 'draft', workflow: { steps: [{ id: 's', title: '了解你' }, { id: 't', title: '诊断与对标' }] },
     steps: { s: { version: 1, reviewVersion: 0, valid: false }, t: { version: 1, reviewVersion: 0, valid: false } } },
   information: { s: { schema: fields, values, meta: {} }, t: { schema: [{ id: 'g', title: '对标', required: true }], values: {}, meta: {} } } });
-const card = { question: '你每周大概能拿出多少时间做这个账号？', options: ['3 小时以内', '3 到 6 小时', '6 小时以上'], recommended: null,
+type Card = { question: string; options: string[]; recommended: number | null; message: string; recommendationReason: string | null };
+const card: Card = { question: '你每周大概能拿出多少时间做这个账号？', options: ['3 小时以内', '3 到 6 小时', '6 小时以上'], recommended: null,
   message: '下面是中性的范围或类别，请按实际情况选择。', recommendationReason: null };
 // The host's fixed goal question (Owner 2026-11-27 option C), five options: the most a fixed card has.
 const goalCard = { question: '你做这个账号，最希望它最后带来什么？', options: ['每月多份零花钱', '给生意带客户', '慢慢做成主业', '卖课程或产品', '先试试适不适合'],
@@ -58,11 +59,14 @@ beforeAll(async () => {
           const row={height:48,boxSizing:'border-box',flex:'none',borderBottom:'1px solid #f0f0f0',padding:'12px 10px'};
           const body={flex:1,minHeight:0,display:'flex'};
           const side={width:'min(380px,40vw)',flex:'none',overflow:'auto',borderLeft:'1px solid #eee'};
-          export function WorkspaceFrame(p){return React.createElement('div',{style:shell},
-            React.createElement('div',{style:row},'‹ 对话'),React.createElement('div',{style:body},
+          export function WorkspaceFrame(p){const [closed,setClosed]=React.useState(0),phone=innerWidth<640;
+            return React.createElement('div',{style:shell},
+            React.createElement('div',{style:{...row,display:'flex',alignItems:'center',gap:6,padding:'0 8px'}},'‹',phone?p.phoneBar:'对话'),
+            React.createElement('div',{style:body},
               React.createElement('div',{style:{flex:1,minWidth:0,minHeight:0}},p.children),
-              p.right&&p.rightOpen&&(innerWidth>=640||p.revealRight)?React.createElement('aside',{style:innerWidth>=640?side:
-                {position:'fixed',inset:'48px 0 0 0',overflow:'auto',background:'#fff'},'aria-label':'当前成果'},p.right):null))}`;
+              p.right&&p.rightOpen&&(!phone||p.revealRight&&p.revealRight!==closed)?React.createElement('aside',{style:!phone?side:
+                {position:'fixed',inset:'48px 0 0 0',overflow:'auto',background:'#fff',display:'flex',flexDirection:'column'},'aria-label':'当前成果'},
+                phone&&React.createElement('button',{type:'button','aria-label':'收起成果面板',onClick:()=>setClosed(p.revealRight)},'×'),p.right):null))}`;
         if (id.endsWith('/lib/supabase')) return `export const createClient=()=>({auth:{getSession:async()=>({data:{session:{user:{id:'u'}}},error:null}),
           onAuthStateChange:cb=>{cb('INITIAL_SESSION',{user:{id:'u'}});return {data:{subscription:{unsubscribe:()=>{}}}}}}});`;
         if (id !== entry) return;
@@ -89,7 +93,7 @@ afterAll(async () => { await browser?.close(); }, 30000);
 /** A stand-in for the turn path: what POST /api/turn answers, and what GET /api/turn reads after it. */
 type TurnServer = { post: (body: Record<string, unknown>) => { status: number; body: string; sse?: boolean }; view?: () => Record<string, unknown> };
 async function open(width: number, height: number,
-  state: { values: Record<string, unknown>; withCard: boolean; card?: typeof card; turn?: TurnServer }) {
+  state: { values: Record<string, unknown>; withCard: boolean; card?: typeof card; turn?: TurnServer; messages?: object[] }) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -103,7 +107,8 @@ async function open(width: number, height: number,
       return route.fulfill({ status: answer.status, contentType: answer.sse ? 'text/event-stream' : 'application/json', body: answer.body });
     }
     if (path === '/api/turn') return route.fulfill({ contentType: 'application/json',
-      body: JSON.stringify({ activeTurn: null, lastTurn: null, messages: messages(state.withCard, state.card), calls: [], ...state.turn?.view?.() }) });
+      body: JSON.stringify({ activeTurn: null, lastTurn: null, messages: state.messages ?? messages(state.withCard, state.card), calls: [],
+        ...state.turn?.view?.() }) });
     const result = path.endsWith('/opc.read') ? data : path.endsWith('/runtime.choices') ? {}
       : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
         : path.endsWith('/opc.capturePending') ? { processed: [] } : {};
@@ -128,7 +133,11 @@ const sse = (...events: object[]) => events.map(event => `data: ${JSON.stringify
  * refuses it here, so nothing else changes on the page.
  */
 async function moveOn(page: Page) {
+  // POSITIONING-LAYOUT: the button is at the foot of the right "定位清单"; on a phone that is the sheet the 清单 button opens.
+  const phone = await page.evaluate(() => innerWidth < 640);
+  if (phone) await page.getByRole('button', { name: /^清单/ }).click();
   await page.getByRole('button', { name: '这一步先到这里' }).click();
+  if (phone) await page.getByRole('button', { name: '收起成果面板' }).click();
   await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
 }
 
@@ -159,7 +168,7 @@ const reachable = (target: import('@playwright/test').Locator) => target.evaluat
 const SIZES: Array<[number, number, number | 'half']> = [[1440, 900, 'half'], [1280, 800, 'half'], [390, 844, 180], [360, 640, 180]];
 const stepHeight = (page: Page) => page.evaluate(() => document.querySelector('section[aria-label="当前定位步骤"]')!.getBoundingClientRect().height);
 for (const [width, height, floor] of SIZES) {
-  for (const state of [{ name: 'step ready (every field listed) and a docked question card', values: ready, withCard: true },
+  for (const state of [{ name: 'step ready (every field listed) and an open question card', values: ready, withCard: true },
     { name: 'two fields still missing, after trying to move on', values: missing, withCard: false, turn: refused }]) {
     it(`${width}x${height}, ${state.name}: the message list keeps ${floor === 'half' ? 'half the step' : floor + 'px'} on screen, uncovered`, async () => {
       const { page, errors } = await open(width, height, state);
@@ -172,9 +181,8 @@ for (const [width, height, floor] of SIZES) {
           'folded confirmation card').toBeLessThanOrEqual(56);
         if (state.withCard) await ui(page.getByRole('button', { name: '3 到 6 小时' })).toBeVisible();
         const room = await logRoom(page);
-        const docked = floor === 'half' ? await page.evaluate(() =>
-          document.querySelector('[data-question-card]')?.parentElement?.getBoundingClientRect().height ?? 0) : 0;
-        expect(room.visible + docked, 'visible height of the message list (and the docked question)').toBeGreaterThanOrEqual(minimum);
+        // POSITIONING-LAYOUT: the question card is a message in the list, so the list alone keeps the room.
+        expect(room.visible, 'visible height of the message list').toBeGreaterThanOrEqual(minimum);
         expect(room.covered, 'pixels of the message list covered by something else').toBe(0);
         // The box, and the step card's buttons, are on screen and nothing is drawn over them.
         // A short phone (360x640) with both cards scrolls the step as a whole to reach them.
@@ -261,25 +269,24 @@ const inView = (target: import('@playwright/test').Locator) => target.evaluate(e
 });
 
 // Defect E (Owner 2026-11-27, #2060 run): with the step's missing-fields card above the box, the docked card showed only its
-// first option ("每月多份零花钱"); the rest scrolled inside a frame cut to about 100px, with no sign there was more. Every option
-// and "其他" must now be on screen without scrolling anything, at the four sizes.
+// first option. POSITIONING-LAYOUT (Owner 2026-12-08) made the card a message in the conversation: once it is scrolled to, every
+// option and "其他" is in view at once, at the four sizes, and the box stays reachable.
 for (const [width, height] of SIZES) {
-  it(`${width}x${height}, two fields missing and the five-option goal card docked: every option is directly visible`, async () => {
+  it(`${width}x${height}, two fields missing and the five-option goal card in the conversation: every option is in view at once`, async () => {
     const { page, errors } = await open(width, height, { values: missing, withCard: true, card: goalCard, turn: refused });
     try {
       await moveOn(page);
-      const options = page.getByRole('region', { name: 'AI 教练提问' }).getByRole('group', { name: '建议选项' }).getByRole('button');
+      const card = page.getByRole('region', { name: 'AI 教练提问' });
+      await card.evaluate(element => element.scrollIntoView({ block: 'nearest' }));
+      const options = card.getByRole('group', { name: '建议选项' }).getByRole('button');
       await ui(options).toHaveCount(6);
       for (const label of [...goalCard.options, '其他']) {
         const seen = await inView(options.filter({ hasText: label }).first());
         expect(seen, `${label} at ${width}x${height}: ${JSON.stringify(seen)}`).toMatchObject({ inside: true, onTop: true });
       }
-      // The box and the missing-fields card's buttons stay on screen too (the step scrolls as a whole only on a short phone).
-      for (const target of [page.getByRole('textbox', { name: '给 AI 教练的回复' }),
-        page.getByRole('region', { name: '本步确认' }).getByRole('button').first()]) {
-        if (height < 700) await target.scrollIntoViewIfNeeded();
-        expect(await reachable(target)).toBe(true);
-      }
+      const box = page.getByRole('textbox', { name: '给 AI 教练的回复' });
+      if (height < 700) await box.scrollIntoViewIfNeeded();
+      expect(await reachable(box)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
@@ -288,7 +295,7 @@ for (const [width, height] of SIZES) {
 
 // Review of #2061: the docked card is scrolled into view once, when it first shows. Typing re-renders the page and parses the card
 // again; that must not pull the step back to the card while the box being typed in keeps its caret in view (360x640).
-it('360x640, the goal card docked: after "其他", typing with the keyboard up keeps the box in view, no jump back to the card', async () => {
+it('360x640, the goal card open: after "其他", typing with the keyboard up keeps the box in view, no jump back to the card', async () => {
   const { page, errors } = await open(360, 640, { values: missing, withCard: true, card: goalCard });
   try {
     const box = page.getByRole('textbox', { name: '给 AI 教练的回复' });
@@ -392,3 +399,106 @@ it('a typed answer whose stream dropped and whose turn then closed without a rep
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 90000);
+
+// POSITIONING-LAYOUT (Owner 2026-12-08, mockup v5).
+/** The fifth reply asked the card and the user's sixth message answered it with the given text. */
+const answeredMessages = (answer: string) => messages(false).map(message =>
+  message.seq === 10 ? { ...message, content: reply('第 5 段回复。先问一个问题。', card) } : message.seq === 11 ? { ...message, content: answer } : message);
+
+for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+  it(`${width}x${height}: an answered card stays on the user's side as the question and "✓ the answer", without the other options`, async () => {
+    const { page, errors } = await open(width, height, { values: missing, withCard: false, messages: answeredMessages('3 到 6 小时') });
+    try {
+      const answered = page.getByRole('region', { name: '已回答的提问' });
+      await ui(answered).toHaveCount(1);
+      await ui(answered).toContainText(card.question);
+      await ui(answered).toContainText('3 到 6 小时');
+      await ui(answered.getByText('3 小时以内')).toHaveCount(0);
+      await ui(answered.getByText('6 小时以上')).toHaveCount(0);
+      await ui(answered.getByText('推荐')).toHaveCount(0);
+      // No open card, so no "有 1 个提问等你回答", even with the answer scrolled away.
+      await ui(page.getByRole('region', { name: 'AI 教练提问' })).toHaveCount(0);
+      await page.getByRole('log', { name: '完整 AI 教练消息' }).evaluate(log => { log.scrollTop = 0; });
+      await page.waitForTimeout(200);
+      await ui(page.getByRole('button', { name: '有 1 个提问等你回答' })).toHaveCount(0);
+      // Its own side: the card ends at the right of the list, like a message the user sent, and is narrower than a reply.
+      const box = (await answered.boundingBox())!, log = (await page.getByRole('log', { name: '完整 AI 教练消息' }).boundingBox())!;
+      expect(box.x + box.width / 2, 'on the right half').toBeGreaterThan(log.x + log.width / 2);
+      if (width >= 640) expect(box.width, 'as wide as its words').toBeLessThan(log.width * 0.7);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60000);
+}
+
+it('a recommended answer carries the 推荐 tag on the answered card', async () => {
+  const recommended = messages(false).map(message => message.seq === 10
+    ? { ...message, content: reply('第 5 段回复。', { ...card, recommended: 1, recommendationReason: '时间够拍也够剪。' }) }
+    : message.seq === 11 ? { ...message, content: '3 到 6 小时' } : message);
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: false, messages: recommended });
+  try {
+    await ui(page.getByRole('region', { name: '已回答的提问' }).getByText('推荐', { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);
+
+for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+  it(`${width}x${height}: the open card is a message in the list; scrolled away, "有 1 个提问等你回答" brings it back`, async () => {
+    const { page, errors } = await open(width, height, { values: missing, withCard: true });
+    try {
+      const log = page.getByRole('log', { name: '完整 AI 教练消息' }), cardRegion = page.getByRole('region', { name: 'AI 教练提问' });
+      expect(await cardRegion.evaluate(element => Boolean(element.closest('[role=log]'))), 'card inside the message list').toBe(true);
+      const pill = page.getByRole('button', { name: '有 1 个提问等你回答' });
+      await cardRegion.evaluate(element => element.scrollIntoView({ block: 'nearest' }));
+      await page.waitForTimeout(200);
+      await ui(pill).toHaveCount(0);
+      await log.evaluate(element => { element.scrollTop = 0; });
+      await ui(pill).toBeVisible();
+      expect(await reachable(pill)).toBe(true);
+      await pill.click();
+      await ui(pill).toHaveCount(0, { timeout: 3000 });
+      await expect.poll(async () => (await inView(cardRegion.getByRole('button', { name: '3 到 6 小时' }))).inside).toBe(true);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60000);
+}
+
+it('1280x800: the title, the steps and the step actions are in the right column; the middle is the conversation only', async () => {
+  const { page, errors } = await open(1280, 800, { values: missing, withCard: false });
+  try {
+    const right = page.getByRole('complementary', { name: '当前成果' });
+    await ui(right.getByRole('heading', { name: '我的定位分析' })).toBeVisible();
+    await ui(right.getByText(/整体规划 · 第 1 步进行中 · 已记 4\/6/)).toBeVisible();
+    await ui(right.getByRole('navigation', { name: '定位步骤' })).toBeVisible();
+    await ui(right.getByRole('button', { name: '工作信息' })).toBeVisible();
+    await ui(right.getByRole('button', { name: '这一步先到这里' })).toBeVisible();
+    await ui(right.getByRole('button', { name: '导出已确认资料' })).toBeVisible();
+    // The steps strip is thin and sits above the checklist.
+    const strip = (await right.getByRole('navigation', { name: '定位步骤' }).boundingBox())!;
+    expect(strip.height).toBeLessThanOrEqual(40);
+    expect(strip.y).toBeLessThan((await right.getByLabel('定位清单').first().boundingBox())!.y);
+    const main = page.locator('main');
+    await ui(main.getByRole('navigation', { name: '定位步骤' })).toHaveCount(0);
+    await ui(main.getByRole('button', { name: '导出已确认资料' })).toHaveCount(0);
+    await ui(main.getByRole('button', { name: '这一步先到这里' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);
+
+it('390x844: one row above the conversation (title, step, 清单); the steps are at the top of the 清单 sheet', async () => {
+  const { page, errors } = await open(390, 844, { values: missing, withCard: false });
+  try {
+    await ui(page.getByText('第 1 步 了解你 · 进行中')).toBeVisible();
+    await ui(page.getByRole('navigation', { name: '定位步骤' })).toHaveCount(0);
+    const open = page.getByRole('button', { name: /^清单/ });
+    await ui(open).toContainText('4/6');
+    expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await open.click();
+    const sheet = page.getByRole('complementary', { name: '当前成果' });
+    const steps = sheet.getByRole('navigation', { name: '定位步骤' });
+    await ui(steps).toBeVisible();
+    for (const title of ['了解你', '诊断与对标']) await ui(steps.getByRole('button', { name: new RegExp(title) })).toBeVisible();
+    expect((await steps.boundingBox())!.y).toBeLessThan((await sheet.getByLabel('定位清单').first().boundingBox())!.y);
+    await ui(sheet.getByRole('button', { name: '导出已确认资料' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);

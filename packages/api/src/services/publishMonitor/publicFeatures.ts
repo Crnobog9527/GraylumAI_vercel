@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
 import { PUBLISH_MONITOR_SWITCH } from './foundation';
 import { REVIEW_SWITCH } from './reviewSettings';
 
@@ -15,8 +16,8 @@ export const NO_PUBLIC_FEATURES: PublicPublishMonitorFeatures = { ownData: false
 
 export async function readPublicFeatures(db: Pick<SupabaseClient, 'from'>): Promise<PublicPublishMonitorFeatures> {
   try {
-    const { data, error } = await db.from('system_settings').select('key,value')
-      .in('key', [PUBLISH_MONITOR_SWITCH, REVIEW_SWITCH, PUBLISH_LISTED_SWITCH]);
+    const keys = [PUBLISH_MONITOR_SWITCH, REVIEW_SWITCH, PUBLISH_LISTED_SWITCH];
+    const { data, error } = await (pageSettingsRows(db, keys) ?? db.from('system_settings').select('key,value').in('key', keys));
     if (error || !Array.isArray(data)) return NO_PUBLIC_FEATURES;
     const on = (key: string) => data.some(row => row.key === key && row.value === true);
     const ownData = on(PUBLISH_MONITOR_SWITCH);

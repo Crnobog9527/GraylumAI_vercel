@@ -1,7 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Response bodies are built from the shapes RESEARCH-0 parsed (#457, #465); RT-7 replaces them with
 // recorded real samples. No test reaches TikHub.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import { buildTikhubRequest, callTikhub, TIKHUB_ROUTES } from '../tikhub';
 import { FIXED_NOW, failingFetch, hangingFetch, jsonFetch, type RecordedCall } from './fetchDoubles';
 

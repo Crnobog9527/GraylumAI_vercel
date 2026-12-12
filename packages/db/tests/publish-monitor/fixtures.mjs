@@ -38,13 +38,18 @@ export const scheduleMigrationPath = () => `packages/db/migrations/${readdirSync
 // POSITIONING-FIX 0553 redefines turn_close (and the other turn functions) after 0542, so it replays last of these.
 // BILL-ACTUAL 0554 redefines turn_call_begin, turn_call_record and turn_open after 0553, so it replays after it.
 // BILL-ACTUAL 0556 (start threshold) redefines turn_call_begin after 0554, so it replays after that.
+// BILL-ACTUAL 0560 (overdraft setting) redefines turn_open after 0554, so it replays after that.
+// DB-PERF 0563 restores the current read_skill_package definition during historical suite replay.
+// DB-PERF 0564 restores the conversation list after replaying the publish-monitor reviews migration.
+// DB-PERF 0565 restores library permission checks after replaying the earlier read definitions.
+// DB-PERF 0568 restores the library version count after replaying the earlier read definitions.
 // A migration that still names an object batch F drops (the old run tables and functions) cannot be replayed on the finished database
 // (V2-12 F); the ones that only mention them in a comment still can.
 const OLD_OBJECTS = /^(?!\s*--).*\b(runtime_executions|bill2_prepare|bill2_runs|bill2_calls|bill2_claim|bill2_close|bill2_receipts|runtime_tool_calls|runtime_session_history|runtime_admit\w*|runtime_cancel|report_fees|fusion_billing_groups|fusion_review_fees)\b/m;
 const REFUSALS = /^\d{4}_refusals_no_postgrest_retry\.sql$/; // replays without its content_erasure_confirm copy (replaySql)
 const namesDroppedPrepare = file => !REFUSALS.test(file) && OLD_OBJECTS.test(readFileSync(resolve(import.meta.dirname, '../../migrations', file), 'utf8'));
 export const laterRedefinitions = from => readdirSync(resolve(import.meta.dirname, '../../migrations'))
-  .filter(file => /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold)\.sql$/.test(file) && file.slice(0, 4) > from && !namesDroppedPrepare(file)).sort()
+  .filter(file => /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold|bill_actual_overdraft_setting|skill_menu_bundle|page_reads|permission_checks_once|library_strategy_version_count)\.sql$/.test(file) && file.slice(0, 4) > from && !namesDroppedPrepare(file)).sort()
   .map(file => `packages/db/migrations/${file}`);
 
 // The SQL to replay for one path laterRedefinitions returned.

@@ -8,30 +8,8 @@ CREATE OR REPLACE FUNCTION public.content_erasure_saved_readable(a uuid, cid uui
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE c opc_content_versions;p artifact_projects;v artifact_versions;r artifact_rounds;
- current_id uuid:=cid;seen uuid[]:='{}';first_row boolean:=true;
 BEGIN
  IF opc_content_allowed(a,cid) THEN RETURN true; END IF;
- LOOP
-  IF current_id IS NULL THEN RETURN true; END IF;
-  IF current_id=ANY(seen) THEN RETURN false; END IF;
-  SELECT * INTO c FROM opc_content_versions WHERE id=current_id AND actor_id=a;
-  IF NOT FOUND OR (first_row AND c.erased_at IS NOT NULL) THEN RETURN false; END IF;
-  SELECT * INTO p FROM artifact_projects WHERE id=c.work_item_id AND actor_id=a;
-  IF NOT FOUND OR (first_row AND p.erased_at IS NOT NULL) THEN RETURN false; END IF;
-  SELECT av.* INTO v FROM opc_items i JOIN artifact_versions av ON av.id=i.source_version_id WHERE i.work_item_id=p.id;
-  SELECT * INTO p FROM artifact_projects WHERE id=v.project_id AND actor_id=a;
-  SELECT * INTO r FROM artifact_rounds WHERE id=v.round_id AND state='published';
-  IF p.id IS NULL OR r.id IS NULL THEN RETURN false; END IF;
-  -- Retain current package/actor authorization even when the source body is gone.
-  PERFORM read_skill_package(a,p.module_id,p.skill_id,r.revision_id,r.package_hash,NULL);
-  IF v.erased_at IS NULL AND NOT opc_source_allowed(a,v.id) THEN RETURN false; END IF;
-  -- CORE-PATH-V2 V2-12 F: a version saved from an old execution has no execution to read from any more.
-  IF c.execution_id IS NOT NULL THEN RETURN false; END IF;
-  -- A deleted conversation leaves the version readable; an account being erased does not.
-  IF c.turn_id IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.actor_id=a AND t.id=c.turn_id
-    AND (turn_tombstones(a,t.session_id,'{}'::jsonb)->>'accountErasing')::boolean) THEN RETURN false; END IF;
-  seen:=array_append(seen,current_id);current_id:=c.source_content_id;first_row:=false;
- END LOOP;
+ RETURN content_erasure_saved_fallback(a,cid);
 EXCEPTION WHEN insufficient_privilege OR raise_exception THEN RETURN false;
 END $function$;

@@ -6,6 +6,7 @@
 // nothing is written; only service_role may execute.
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
+import {checkOwnLedgerRead} from './own-ledger-read.mjs';
 import {localDb} from '../runtime-view-perf/local-db.mjs';
 const db=await localDb(),c=db.client,report={build:db.build,checks:[]};
 const one=async(sql,args=[])=>(await c.query(sql,args)).rows[0]?.v;
@@ -107,6 +108,8 @@ try{
  for(const fn of ['usage_stats_for_user(uuid)','usage_credit_summary_for_user(uuid,timestamptz)'])
   for(const [role,expected] of [['anon',false],['authenticated',false],['service_role',true]])
    assert.equal(await one("select has_function_privilege($1,'public.'||$2,'EXECUTE') v",[role,fn]),expected,role+' '+fn);
+ await checkOwnLedgerRead(c,a,b,empty);
+ report.checks.push('own ledger read: owner, other, absent identity, admin, closed owner and admin, anonymous');
  report.checks.push('a 1500-row ledger is summed whole; nothing is written; only service_role may execute');
 }catch(error){report.failed=String(error.stack??error);process.exitCode=1;}
 finally{await db.close();report.cleanup='PASS';console.log(JSON.stringify(report,null,2));}

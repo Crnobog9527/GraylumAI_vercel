@@ -8,7 +8,7 @@ import { readCreditSummary, utcMonthStart, UsageStatsReadError } from '../servic
 import {
   CREDIT_BALANCE_UNAVAILABLE_MESSAGE,
   classifyCreditBalanceFailure,
-  readCreditBalance,
+  normalizeCreditBalance, readCreditBalance,
 } from '../services/creditBalance';
 
 // ============================================================================
@@ -91,7 +91,7 @@ export const creditsRouter = router({
    */
   getBalance: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const credits = await readCreditBalance(ctx.supabase, ctx.profileId);
+      const credits = ctx.pageProfile ? normalizeCreditBalance(ctx.pageProfile.credits) : await readCreditBalance(ctx.supabase, ctx.profileId);
       logger.info('billing', 'credits_balance_read', {
         outcome: credits === 0 ? 'real_zero' : 'ready',
       });

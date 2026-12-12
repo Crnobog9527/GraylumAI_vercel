@@ -15,20 +15,10 @@ BEGIN
  -- DB-PERF PR-7b-B memo scope: identical permission sub-checks of this list are evaluated once (0367).
  memo_opened:=runtime_check_memo_open();
  PERFORM bill2_actor(p_actor_id);
- WITH recent AS MATERIALIZED (
- SELECT s.id,first_turn.id AS execution_id,first_turn.payload,first_compare.id AS compare_id,first_compare.question AS compare_question,first_compare.created_at AS compare_at,
+ WITH ranked AS MATERIALIZED (
+ SELECT s.id,s.scope,first_compare.id AS compare_id,first_compare.question AS compare_question,first_compare.created_at AS compare_at,
   first_msg.content AS message_text,first_msg.created_at AS message_at,activity.last_activity
- FROM (
-  -- DB-PERF PR-7b-A exclusions first: the permission check runs only on sessions the list can show.
-  SELECT candidate.* FROM (
-   SELECT session.* FROM runtime_sessions session
-   WHERE session.erased_at IS NULL AND session.content_deleted_at IS NULL AND session.actor_id=p_actor_id AND session.scope->>'kind'='positioning_draft'
-    AND NOT EXISTS(SELECT 1 FROM opc_drafts draft WHERE draft.session_id=session.id)
-    AND NOT EXISTS(SELECT 1 FROM opc_topic_workspaces topics WHERE topics.session_id=session.id)
-   OFFSET 0
-  ) candidate WHERE bill2_scope_allowed(p_actor_id,candidate.scope)
- ) s
- LEFT JOIN LATERAL (SELECT NULL::uuid AS id, NULL::jsonb AS payload WHERE false) first_turn ON true
+ FROM runtime_sessions s
  -- FUSION-COMPARE first message: a conversation that so far holds only a compare
  LEFT JOIN LATERAL (
   SELECT c.id,c.question,c.created_at FROM fusion_compares c
@@ -47,10 +37,17 @@ BEGIN
    (SELECT max(greatest(t.opened_at,t.closed_at)) FROM turns t WHERE t.session_id=s.id AND t.actor_id=p_actor_id),
    (SELECT max(m.created_at) FROM session_messages m WHERE m.session_id=s.id AND m.visible AND m.deleted_at IS NULL)) AS last_activity
  ) activity
- -- PR6 scheduled review list filter
- WHERE (first_turn.id IS NOT NULL OR first_compare.id IS NOT NULL OR first_msg.created_at IS NOT NULL)
- AND NOT coalesce(first_turn.payload ? 'weeklyReview',false)
- ORDER BY activity.last_activity DESC,s.id LIMIT 100
+ WHERE s.actor_id=p_actor_id AND s.erased_at IS NULL AND s.content_deleted_at IS NULL
+  AND s.scope->>'kind'='positioning_draft'
+  AND NOT EXISTS (SELECT 1 FROM opc_drafts d WHERE d.session_id=s.id)
+  AND NOT EXISTS (SELECT 1 FROM opc_topic_workspaces t WHERE t.session_id=s.id)
+  AND (first_compare.id IS NOT NULL OR first_msg.created_at IS NOT NULL)
+ ORDER BY activity.last_activity DESC,s.id
+ ), recent AS MATERIALIZED (
+ -- Check the ranked list until 100 allowed rows have been found. Empty sessions
+ -- cannot contribute a result. A denied row never uses a place in the limit.
+ SELECT * FROM ranked WHERE bill2_scope_allowed(p_actor_id,scope)
+ ORDER BY last_activity DESC,id LIMIT 100
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object(
   'sessionId',s.id,

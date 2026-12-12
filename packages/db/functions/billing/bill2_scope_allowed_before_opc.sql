@@ -4,10 +4,12 @@
 -- bill2_scope_allowed_before_opc(uuid,jsonb)
 CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_opc(a uuid, s jsonb)
  RETURNS boolean
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+BEGIN
+ RETURN (
  SELECT CASE WHEN s->>'kind'='positioning_draft' THEN
    NOT(s ? 'projectId' OR s ? 'workItemId') AND EXISTS(SELECT 1 FROM bill2_drafts WHERE id=(s->>'draftId')::uuid AND actor_id=a AND NOT revoked)
  WHEN s->>'kind'='work_item' THEN NOT(s ? 'draftId') AND EXISTS(
@@ -15,5 +17,6 @@ AS $function$
    WHERE w.id=(s->>'workItemId')::uuid AND p.id=(s->>'projectId')::uuid
    AND w.actor_id=a AND p.actor_id=a AND w.work_kind='script' AND p.work_kind='legacy'
    AND (p.account IS NULL OR EXISTS(SELECT 1 FROM artifact_work_references ref WHERE ref.project_id=w.id AND artifact_reference_available(ref.evidence_id))))
- ELSE false END;
-$function$;
+ ELSE false END
+ );
+END $function$;

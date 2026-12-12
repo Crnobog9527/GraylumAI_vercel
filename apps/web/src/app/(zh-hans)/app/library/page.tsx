@@ -1,28 +1,34 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { toast } from 'sonner';
 import { Search } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
-import { ContentEditor } from '@/components/opc/content-editor';
-import { VersionCompare } from '@/components/opc/version-compare';
-import { StrategyOverviewDialog } from '@/components/opc/strategy-overview-dialog';
+
 import { useVersionMarks, VersionMark } from '@/components/fusion-review/VersionMark';
 // The data review's name table (小红书, 抖音, TikTok …): a platform is stored by its code and shown by its name.
 import { platformName } from '@/components/publish-monitor/labels';
-import { MyDocuments } from '@/components/library/my-documents';
-import { MyVoice } from '@/components/voice/my-voice';
 import { useScanRecognition } from '@/hooks/use-scan-recognition';
-import { LibraryEvidence } from '@/components/research/library-evidence';
-import { PublishEntry } from '../publish-monitor/publish/publish-entry';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
 import { isNewUser } from '@/lib/confirmed-positioning';
+
+const StrategyOverviewDialog = dynamic(() => import('@/components/opc/strategy-overview-dialog').then(m => m.StrategyOverviewDialog));
+
+const panelLoading = () => <PageSkeleton compact />;
+const MyDocuments = dynamic(() => import('@/components/library/my-documents').then(m => m.MyDocuments), { loading: panelLoading });
+const MyVoice = dynamic(() => import('@/components/voice/my-voice').then(m => m.MyVoice), { loading: panelLoading });
+const LibraryEvidence = dynamic(() => import('@/components/research/library-evidence').then(m => m.LibraryEvidence), { loading: panelLoading });
+const ContentEditor = dynamic(() => import('@/components/opc/content-editor').then(m => m.ContentEditor), { loading: panelLoading });
+const PublishEntry = dynamic(() => import('../publish-monitor/publish/publish-entry').then(m => m.PublishEntry), { loading: panelLoading });
+const VersionCompare = dynamic(() => import('@/components/opc/version-compare').then(m => m.VersionCompare), { loading: panelLoading });
 
 const INTRO:Record<LibraryTab,string>={documents:'上传和管理你自己写的文章和参考资料。',
  voice:'让 AI 教练学会你的说话习惯，写出来的稿子像你本人。',
@@ -47,7 +53,8 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
  const edit=trpc.opc.editLibrary.useMutation(),finalize=trpc.opc.saveContentManual.useMutation();
  const publicationEdit=trpc.opc.publicationUiChange.useMutation();
  const kind=item.contentType==='video'?'script':'brief';
- const versions=item.content.filter(version=>version.kind===kind).sort((a,b)=>b.version-a.version),latest=versions[0];
+ const versions=useMemo(()=>item.content.filter(version=>version.kind===kind).sort((a,b)=>b.version-a.version),[item.content,kind]);
+ const latest=versions[0];
  const editKey='opc-library-edit:'+item.workItemId,finalKey='opc-library-final:'+item.workItemId;
  useEffect(()=>{setPending(Boolean(localStorage.getItem(editKey)||localStorage.getItem(finalKey)));},[editKey,finalKey]);
  useEffect(()=>{setPublicationRecovery(Boolean(sessionStorage.getItem('opc-publication:'+item.workItemId)));},[item.workItemId]);
@@ -100,18 +107,52 @@ export default function LibraryPage(){
  async function updateStage(account:Account,stage:Account['stage']){setError('');try{await edit.mutateAsync({requestId:crypto.randomUUID(),target:'account',targetId:account.projectId,expectedRevision:account.revision,patch:{stage}});await library.refetch();}catch{setError('账号阶段已有新版本。已停止覆盖，请刷新后重试。');}}
  const libraryReady=library.isSuccess&&!library.error;
  const count=(value:number)=>libraryReady?value:'—';
- const businesses=(library.data?.businesses??[]) as Business[];
+ const businesses=library.data?.businesses as Business[] | undefined;
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
- const accounts=businesses.flatMap(business=>business.accounts).filter(accountHasContent);
+ const accounts=useMemo(()=>(businesses??[]).flatMap(business=>business.accounts).filter(accountHasContent),[businesses]);
  // "返回当前工作" never leads to a positioning the user no longer has; with no work to return to it offers to start one.
  const drafts=trpc.opc.list.useQuery(),back=liveWorkReturn(returnHref,drafts)??'/app/positioning',startNew=back==='/app/positioning'&&isNewUser(drafts);
  const selectedAccount=accounts.find(account=>account.projectId===selectedProject);
  const scopeAccounts=selectedAccount?[selectedAccount]:accounts;
  // Report version marks (已评审 / 衍生) of every card in one call (Owner 2026-10-20).
  const versionMarks=useVersionMarks(scopeAccounts.map(account=>account.strategyDraftId));
- const rows=accounts.filter(account=>!selectedProject||account.projectId===selectedProject).flatMap(account=>account.items.map(item=>({account,item,latest:item.content.filter(version=>version.kind===(item.contentType==='video'?'script':'brief')).sort((a,b)=>b.version-a.version)[0]}))).filter(row=>!search.trim()||[row.item.title,row.item.brief,row.account.platform,platformName(row.account.platform),row.account.displayName,row.account.account].some(value=>value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))).filter(row=>statusFilter==='all'||(statusFilter==='new'?!row.latest:statusFilter==='draft'?row.latest?.status==='draft':statusFilter==='published'?row.item.publication?.status==='published':row.latest?.status==='final')).sort((a,b)=>sortOrder==='created'?(b.item.createdAt??'').localeCompare(a.item.createdAt??''):sortOrder==='scheduled'?(a.item.publication?.plannedDate??'9999').localeCompare(b.item.publication?.plannedDate??'9999'):(b.item.lastActivityAt??b.item.createdAt??'').localeCompare(a.item.lastActivityAt??a.item.createdAt??''));
+ const topics=useMemo(()=>{
+  const rows: Array<{account:Account;item:Item;latest:ContentVersion|undefined}>=[];
+  const counts={all:0,new:0,draft:0,final:0,published:0};
+  if(tab==='topics'){
+   for(const account of accounts){
+    if(selectedProject && account.projectId!==selectedProject)continue;
+    for(const item of account.items){
+     const kind=item.contentType==='video'?'script':'brief';
+     let latest:ContentVersion|undefined;
+     for(const version of item.content){
+      if(version.kind===kind && (!latest || version.version>latest.version))latest=version;
+     }
+     rows.push({account,item,latest});
+     counts.all++;
+     counts[latest?.status??'new']++;
+     if(item.publication?.status==='published')counts.published++;
+    }
+   }
+  }
+  return {rows,counts};
+ },[accounts,selectedProject,tab]);
+ const sorted=useMemo(()=>{
+  const date=(item:Item)=>sortOrder==='scheduled'?(item.publication?.plannedDate??'9999'):
+   sortOrder==='created'?(item.createdAt??''):(item.lastActivityAt??item.createdAt??'');
+  return [...topics.rows].sort((a,b)=>sortOrder==='scheduled'?date(a.item).localeCompare(date(b.item)):date(b.item).localeCompare(date(a.item)));
+ },[topics,sortOrder]);
+ const rows=useMemo(()=>{
+  const term=search.trim().toLocaleLowerCase();
+  return sorted.filter(({account,item,latest})=>{
+   if(statusFilter==='published' && item.publication?.status!=='published')return false;
+   if(statusFilter!=='all' && statusFilter!=='published' && statusFilter!==(latest?.status??'new'))return false;
+   return !term || [item.title,item.brief,account.platform,platformName(account.platform),account.displayName,account.account]
+    .some(value=>value?.toLocaleLowerCase().includes(term));
+  });
+ },[sorted,search,statusFilter]);
  const pages=Math.max(1,Math.ceil(rows.length/15));const currentPage=Math.min(page,pages);const pagedRows=rows.slice((currentPage-1)*15,currentPage*15);
- return <WorkspaceFrame area="library"><main className={styles.page}>
+ return <WorkspaceFrame area="library" idleMenuReady={tab === 'topics' && libraryReady}><main className={styles.page}>
   <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
    :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>
   <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
@@ -131,7 +172,7 @@ export default function LibraryPage(){
     {libraryReady&&!!scopeAccounts.length&&<section className={styles.strategyOverview}><div className={styles.strategyCaption}><h3>定位概览</h3><p>先看摘要，点击查看完整定位</p></div><div className={styles.strategyCards}>{scopeAccounts.map(account=>account.strategyDraftId?<button type="button" key={account.projectId} onClick={()=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}><strong>{platformName(account.platform)} · {(account.displayName??account.account)}</strong><small>{account.sourceVersion?`正式 v${account.sourceVersion}`:'进行中'} · {stageLabel[account.stage]} <VersionMark inert mark={account.sourceVersionId?versionMarks[account.sourceVersionId]:null}/></small><span>查看详情 →</span></button>:<div key={account.projectId} className={styles.strategyMissing}><strong>{platformName(account.platform)} · {(account.displayName??account.account)}</strong><small>尚无可用定位策略</small></div>)}</div></section>}
     <div className={styles.filterCaption}><span>查找选题</span><span>排序</span></div>
     <div className={styles.filters}><label><Search size={17}/><input aria-label="查找选题" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="搜索标题、平台或账号"/></label><select aria-label="排序" value={sortOrder} onChange={event=>{setSortOrder(event.target.value as 'updated'|'created'|'scheduled');setPage(1);}}><option value="updated">最近更新</option><option value="created">创建日期</option><option value="scheduled">预计发布日期</option></select></div>
-    <div className={styles.statusTabs} role="group" aria-label="筛选选题">{([['all','全部'],['new','待创作'],['draft','草稿'],['final','已定稿'],['published','已发布']] as const).map(([key,label])=><button key={key} aria-pressed={statusFilter===key} onClick={()=>{setStatusFilter(key);setPage(1);}}>{label} <span>{count(accounts.filter(account=>!selectedProject||account.projectId===selectedProject).flatMap(account=>account.items).filter(item=>{const version=item.content.filter(v=>v.kind===(item.contentType==='video'?'script':'brief')).sort((a,b)=>b.version-a.version)[0];return key==='all'||(key==='new'?!version:key==='draft'?version?.status==='draft':key==='published'?item.publication?.status==='published':version?.status==='final');}).length)}</span></button>)}</div>
+    <div className={styles.statusTabs} role="group" aria-label="筛选选题">{([['all','全部'],['new','待创作'],['draft','草稿'],['final','已定稿'],['published','已发布']] as const).map(([key,label])=><button key={key} aria-pressed={statusFilter===key} onClick={()=>{setStatusFilter(key);setPage(1);}}>{label} <span>{count(topics.counts[key])}</span></button>)}</div>
     <QueryNotice error={library.error} loading={library.isPending} label="资料库" retry={()=>library.refetch()}/>
     <div className={styles.tableHead}><span>选题 / 稿件</span><span>平台 · 账号</span><span>稿件状态</span><span>发布状态</span><span>创建日期</span><span>预计发布</span></div>
     <div className={styles.items}>{pagedRows.map(({account,item})=><ItemCard key={item.workItemId} item={item} account={account} focused={focusedItemId===item.workItemId} onSaved={()=>library.refetch()}/>)}</div>

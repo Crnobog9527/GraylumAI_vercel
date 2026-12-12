@@ -7,6 +7,7 @@ import { trpc } from '@/trpc/client';
 import styles from './data-review.module.css';
 import { dataErrorMessage, errorCode, platformName } from './labels';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
+import { COMING_SOON_LABEL, platformComingSoon } from '@repo/api/src/shared/platformAvailability';
 
 /**
  * PUBLISH-MONITOR: add a brand account without adopting a topic first (Owner 2026-10-23). It hangs on one of the user's
@@ -69,7 +70,10 @@ export function AddAccountForm({ onAdded }: { onAdded: (projectId: string) => vo
       )}
       <select className={styles.select} value={platform} onChange={event => setPlatform(event.target.value)} aria-label="平台">
         <option value="">选择平台</option>
-        {ADD_PLATFORMS.map(code => <option key={code} value={code}>{platformName(code)}</option>)}
+        {/* 小红书 stays listed but cannot be picked until it opens (Owner 2026-12-11); the server refuses it too. */}
+        {ADD_PLATFORMS.map(code => platformComingSoon(code)
+          ? <option key={code} value={code} disabled>{platformName(code)}（{COMING_SOON_LABEL}）</option>
+          : <option key={code} value={code}>{platformName(code)}</option>)}
       </select>
       <Input aria-label="账号名" placeholder="账号名，例如 your_handle（小写字母、数字和 . _ : -）" maxLength={128} value={account}
         onChange={event => setAccount(event.target.value)} />

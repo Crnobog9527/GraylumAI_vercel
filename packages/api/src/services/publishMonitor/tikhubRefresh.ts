@@ -7,6 +7,7 @@ import type { SocialPlatform } from '../research/vendors/types';
 import { billedTikhubRead, settleLeftOpenRun, type BilledReadDeps } from './billedRead';
 import { applyTikhubPartial, applyTikhubRead, tikhubClaimSchema, tikhubOutcome, type TikhubClaim } from './tikhub';
 import { swallow } from '../../lib/swallow';
+import { PLATFORM_COMING_SOON, platformComingSoon } from '../../shared/platformAvailability';
 
 /**
  * PUBLISH-MONITOR PR-4b (plan §4.2, §6, §8): the daily TikHub step of `/api/cron/social-monitor`. Own Xiaohongshu/Douyin
@@ -64,6 +65,12 @@ export type ClaimOutcome = 'read' | 'stale' | 'insufficient_credits' | 'unavaila
  */
 export async function readTikhubClaim(db: Db, deps: Omit<BilledReadDeps, 'admin'>, claim: TikhubClaim,
   onNothingNew?: () => Promise<unknown>): Promise<{ outcome: ClaimOutcome; fetched: boolean }> {
+  // A platform that is not open yet (Owner 2026-12-11) is never read or charged; only this connection is skipped today.
+  if (platformComingSoon(claim.platform)) {
+    await onNothingNew?.();
+    await settle(db, claim, 'failed', PLATFORM_COMING_SOON);
+    return { outcome: 'failed', fetched: false };
+  }
   const keys = { connectionId: claim.connectionId, actorId: claim.actorId, lease: claim.lease, refreshId: claim.refreshId };
   const read = await billedTikhubRead({ ...deps, admin: db }, keys, claim.platform as SocialPlatform, claim.account);
   if (read.kind === 'stale') return { outcome: 'stale', fetched: false };

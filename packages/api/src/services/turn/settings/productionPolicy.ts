@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { openRouterAccount, readOpenRouterKeyOrUnset } from '../../models/openRouterKey';
 import { rowFor, type ConfigurationRows } from './settingsRows';
-import { catalogRead } from './catalogCache';
+import { pageSettingsRows, queryCatalogRead, requestQueryRead } from './catalogCache';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../../lib/logger';
@@ -9,7 +9,7 @@ import { deriveFrozenPrices } from '../../../shared/modelPriceBound';
 import { decimal } from '../provider/decimal';
 import { openRouterBound, type OpenRouterLimits } from '../provider/openRouterPolicy';
 import type { FrozenRun } from '../provider/frozenRun';
-import { BillingUnitConfigError, readBillingUnitSettings, readMultiplierSnapshot } from '../../billingUnit';
+import { BILLING_UNIT_SETTING_KEYS, BillingUnitConfigError, readBillingUnitSettings, readMultiplierSnapshot } from '../../billingUnit';
 import { isOpenRouterEndpoint, resolveOpenAICompatibleEndpoint } from '../../providerUtils';
 import { isAdmittedRoute, matchedProfile, paygProductionSettings, paygTemplate, PAYG_PRODUCTION_SETTING, PAYG_PROFILE_MAX_BYTES,
   type Requirement } from '../admission/paygHostPolicy';
@@ -34,14 +34,17 @@ const isProductionPolicy = (policy: StagingPolicy) => policy.mode === 'productio
 
 /** Actor active/not deleted and this database marked as production: one SQL decision (no client field). */
 export async function assertProductionAccess(admin: SupabaseClient, actorId: string) {
-  const result = await admin.rpc('runtime_production_access', { p_actor_id: z.string().uuid().parse(actorId) });
+  // DB-PERF step 2: within one read-only HTTP batch every read asks this once (a failure is never reused).
+  const args = { p_actor_id: z.string().uuid().parse(actorId) };
+  const result = await requestQueryRead(admin, 'runtime-production-access:' + args.p_actor_id,
+    () => admin.rpc('runtime_production_access', args));
   if (result.error) stagingRpcFailure(result.error, 'RUNTIME_PRODUCTION_DENIED', 'RUNTIME_PRODUCTION_TARGET_DENIED');
   if (result.data !== true) throw new StagingAccessError('RUNTIME_STAGING_SERVICE_UNAVAILABLE');
 }
 
 async function readSettings(admin: SupabaseClient, configuration?: Promise<ConfigurationRows>): Promise<Settings> {
   const { data, error } = configuration ? rowFor(await configuration, PAYG_PRODUCTION_SETTING)
-    : await catalogRead(admin, 'settings', 'payg-production', () =>
+    : await queryCatalogRead(admin, 'settings', 'payg-production', () =>
       admin.from('system_settings').select('value').eq('key', PAYG_PRODUCTION_SETTING).maybeSingle());
   if (error) throw new StagingAccessError('RUNTIME_PAYG_CONFIG_UNAVAILABLE');
   let value: unknown = data?.value ?? null;
@@ -85,9 +88,10 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   options: { offline?: boolean } = {}): Promise<StagingPolicy> {
   productionRuntimeTarget(env);
   await assertProductionAccess(admin, actorId);
-  const config = await readSettings(admin);
+  const configuration = pageSettingsRows(admin, [PAYG_PRODUCTION_SETTING, ...Object.values(BILLING_UNIT_SETTING_KEYS)]);
+  const config = await readSettings(admin, configuration);
   let unitSettings;
-  try { unitSettings = await readBillingUnitSettings(admin); }
+  try { unitSettings = await readBillingUnitSettings(admin, configuration); }
   catch (cause) { if (cause instanceof BillingUnitConfigError) throw new StagingAccessError('RUNTIME_BILLING_UNIT_UNAVAILABLE'); throw cause; }
   // RUNTIME_PROD_PLAN 2.1: production q and m are explicit rows, never the code fallback.
   if (unitSettings.source.creditsPerUsd !== 'configured' || unitSettings.source.defaultMultiplier !== 'configured')
@@ -96,7 +100,7 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   // (offline) may use a cached read; anything that authorizes a paid call reads it fresh.
   const key = await readOpenRouterKeyOrUnset(admin, { fresh: !options.offline });
   const models = config.profiles.map(p => p.model);
-  const rows = await catalogRead(admin, 'models', 'production-models:' + JSON.stringify(models), () =>
+  const rows = await queryCatalogRead(admin, 'models', 'production-models:' + JSON.stringify(models), () =>
     admin.from('ai_models').select('id,model_id,provider,api_endpoint,config,updated_at').in('model_id', models).eq('is_active', 'true'));
   if (rows.error) stagingRpcFailure(rows.error);
   const candidates: Array<{ row: ModelRow; profile: Settings['profiles'][number] }> = [];
@@ -127,7 +131,7 @@ export async function loadProductionPolicy(admin: SupabaseClient, actorId: strin
   const quotes = built.filter((q): q is Omit<CallPolicy, 'multiplier'> => q !== undefined);
   if (!quotes.length) throw new StagingAccessError('RUNTIME_PRODUCTION_CONFIG_INVALID');
   let snapshot;
-  try { snapshot = await readMultiplierSnapshot(admin, quotes.map(q => q.modelId)); }
+  try { snapshot = await readMultiplierSnapshot(admin, quotes.map(q => q.modelId), undefined, { configuration }); }
   catch (cause) { if (cause instanceof BillingUnitConfigError) throw new StagingAccessError('RUNTIME_BILLING_UNIT_UNAVAILABLE'); throw cause; }
   const callPolicies = quotes.map(q => ({ ...q, multiplier: snapshot.models[q.modelId]!.multiplier }));
   const multiplier = callPolicies.reduce((max, q) => decimal(q.multiplier) > decimal(max) ? q.multiplier : max, callPolicies[0]!.multiplier);

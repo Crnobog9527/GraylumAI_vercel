@@ -9,7 +9,7 @@ import { sidebarCreditsLabel } from './credits-label';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { signOutToHome } from '@/lib/sign-out';
 import { accountDisplayName, membershipText } from '@/lib/account-presentation';
-import { StrategyOverviewDialog } from './strategy-overview-dialog';
+import dynamic from 'next/dynamic';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
@@ -38,19 +38,25 @@ import { READ_RETRY } from '@/trpc/read-retry';
 import { platformName } from '@/components/publish-monitor/labels';
 import { AccountAvatar } from '@/components/profile/AccountAvatar';
 
+const StrategyOverviewDialog = dynamic(() => import('./strategy-overview-dialog').then(m => m.StrategyOverviewDialog));
+
 type Item = {workItemId:string;sessionId:string;title:string;chatName?:string;uiRevision?:number;pinned?:boolean;archived?:boolean;deleted?:boolean;brief:string|null;day:string;revision:number;contentType?:string;lastActivityAt?:string};
 type Account = {projectId:string;platform:string;account:string;displayName?:string;uiRevision?:number;strategyDraftId?:string|null;pendingStrategyDraftId?:string|null;sourceVersionId?:string|null;sourceVersion?:number|null;profile?:Record<string,{label?:string;value?:string;status?:string}>|null;items:Item[]};
 type Business = {businessId:string;accounts:Account[]};
 type Draft = UnassignedDraft&{createdAt?:string;currentVersion?:number};
 
 /** The accepted U0/U1 shell, with real owned OPC projections instead of demo state. */
-export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,turnBusy=false}:{
+export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,
+ turnBusy=false,idleMenuReady=false,phoneBar}:{
  children:ReactNode;
  /** A conversation turn is running: the sidebar does not show the balance its freeze leaves (credits-label.ts). */
- turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
+ idleMenuReady?:boolean;turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
  /** Changes to a new number when the page wants the right panel shown, also on a phone (where it is an overlay). */
  revealRight?:number;
  activeWorkItemId?:string;area?:RailArea;notice?:string;
+ /** A phone's row above the conversation after the way back (the positioning page's title and 清单 button); it then opens the
+  *  right panel itself, so the frame's own button is not drawn. */
+ phoneBar?:ReactNode;
 }){
  // A phone's bottom bar (Owner 2026-11-12, phone plan A). The conversation and topics pages do not show it: there the message box
  // sits at the foot of the screen. Everywhere else it replaces the drawer, so the button that opened the drawer goes (CSS, data-tabs).
@@ -240,7 +246,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
 
  return <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
-  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)} end={<LanguageSwitch/>}/>
+  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)}
+    end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
   {noticeOpen&&<AnnouncementBar notice={notice} returnParam={returnParam} onClose={closeNotice}/>}
   <div className={[styles.shell,right&&rightOpen?styles.withRight:'',mobileNav?styles.navOpen:'',mobileRight?styles.mobileRightOpen:'',!noticeOpen?styles.noNotice:''].join(' ')}>
    <RailView area={area} returnParam={returnParam} dataReview={publishMonitor.data?.ownData===true} onCloseMobile={()=>setMobileNav(false)}
@@ -303,10 +310,11 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
      onProfile={event=>openBottomPanel('profile',event.currentTarget)}/>
    </RailView>
    <section className={styles.center}>
-   {right&&<button type="button" className={styles.mobileRightToggle} aria-label="展开右边栏" onClick={()=>{if(!rightOpen)onToggleRight?.();setMobileRight(true);}}><PanelRightClose size={18}/></button>}
+   {right&&!phoneBar&&<button type="button" className={styles.mobileRightToggle} aria-label="展开右边栏" onClick={()=>{if(!rightOpen)onToggleRight?.();setMobileRight(true);}}><PanelRightClose size={18}/></button>}
    {/* A phone's conversation page fills the screen (Owner 2026-11-12, phone plan A, screen A3): its top row is the way back to the
        list of conversations. The button that opens the right panel stands at this row's right end (mobileRightToggle above). */}
-   {!phoneTab&&<div className={styles.mobileBar}><Link prefetch={false} href="/app/chats"><ChevronLeft size={24} aria-hidden="true"/>对话</Link></div>}
+   {!phoneTab&&<div className={phoneBar?`${styles.mobileBar} ${styles.mobileBarOwn}`:styles.mobileBar}><Link prefetch={false} href="/app/chats"
+    aria-label={phoneBar?'返回对话列表':undefined}><ChevronLeft size={24} aria-hidden="true"/>{!phoneBar&&'对话'}</Link>{phoneBar}</div>}
     {children}
    </section>
    {right&&rightOpen&&<aside className={styles.right} aria-label="当前成果"><div className={styles.rightToggle}><button aria-label="收起成果面板" onClick={()=>{if(window.matchMedia('(max-width:639px)').matches)setMobileRight(false);else onToggleRight?.();}}><PanelRightClose size={18}/></button></div>{right}</aside>}

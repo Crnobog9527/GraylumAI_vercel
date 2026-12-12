@@ -54,7 +54,10 @@ export function DataReviewView() {
   // page while it is open); a click on a tab is the user's own choice and stays until then.
   const named = tabFromSearch(useSearchParams()?.toString() ?? '');
   const [tab, setTab] = useState<TabId>(named);
-  useEffect(() => { setTab(named); }, [named]);
+  // Set only by a "连接账号" on another tab, so the 账号 tab opens with its form showing; any other way there opens it closed.
+  const [connectOpen, setConnectOpen] = useState(false);
+  const openTab = (next: TabId, connect = false) => { setConnectOpen(connect); setTab(next); };
+  useEffect(() => { setConnectOpen(false); setTab(named); }, [named]);
   // The page opens on the trend tab, but that tab is only drawn once the first reads are back. Its data and its drawing
   // code are asked for now, not after that (PERF 2026-11-11: the trend read was a second wave, one round trip later).
   // An account without access gets one refused read here; the tab's own read (same key) then finds the answer waiting.
@@ -91,21 +94,22 @@ export function DataReviewView() {
     .flatMap(c => (c.accountProjectId && accounts.get(c.accountProjectId) ? [[c.id, accounts.get(c.accountProjectId)!] as const] : [])));
   return (
     <Shell meta={`近 ${windowDays} 天数据`}>
-      <Tabs.Root className={styles.tabsRoot} value={tab} onValueChange={value => setTab(value as TabId)}>
+      <Tabs.Root className={styles.tabsRoot} value={tab} onValueChange={value => openTab(value as TabId)}>
         {/* Five tabs are wider than a 360px phone: the bar scrolls sideways instead of widening the page. */}
         <Tabs.List className={styles.tabs} aria-label="数据复盘的内容">
           {TABS.map(([id, label]) => <Tabs.Trigger key={id} value={id} className={styles.tab}>{label}</Tabs.Trigger>)}
         </Tabs.List>
         <div className={styles.body}>
           {library.error && <p role="alert" className={styles.lead}>读不到你的品牌账号列表，连接和导入暂时不能选账号。</p>}
-          <Tabs.Content value="trend" className={styles.panel}><TrendCharts gold={gold} onOpenTab={setTab} /></Tabs.Content>
+          <Tabs.Content value="trend" className={styles.panel}><TrendCharts gold={gold} onOpenTab={openTab}
+            onConnect={() => openTab('accounts', true)} /></Tabs.Content>
           <Tabs.Content value="posts" className={styles.panel}>
             <PostsPanel windowDays={windowDays} posts={data.data.posts as Post[]} connections={data.data.connections}
-              accountOf={id => accountOfConnection.get(id)} onLinked={changed} onOpenTab={setTab} />
+              accountOf={id => accountOfConnection.get(id)} onLinked={changed} onOpenTab={openTab} />
           </Tabs.Content>
           <Tabs.Content value="accounts" className={styles.panel}>
             <ConnectionsPanel brands={brands} connections={connections.data as Connection[]} refresh={refresh} gold={gold}
-              onChanged={changed} onOpenTab={setTab} />
+              onChanged={changed} onOpenTab={openTab} openForm={connectOpen} />
           </Tabs.Content>
           <Tabs.Content value="review" className={styles.panel}><ReviewPanel gold={gold} /></Tabs.Content>
           <Tabs.Content value="import" className={styles.panel}><ManualImport brands={brands} onImported={changed} /></Tabs.Content>

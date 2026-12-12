@@ -182,8 +182,6 @@ export function routeAuthLanding(request: NextRequest): NextResponse | null {
   return null;
 }
 
-let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
-
 function shouldFailClosedMaintenance(): boolean {
   if (process.env.VERCEL_ENV) {
     return process.env.VERCEL_ENV === 'production';
@@ -213,18 +211,10 @@ function createRateLimitUnavailableResponse(pathname: string): NextResponse {
   );
 }
 
-async function isMaintenanceModeEnabled(
-  _request: NextRequest
-): Promise<boolean> {
-  if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) {
-    return maintenanceCache.enabled;
-  }
-
+async function isMaintenanceModeEnabled(): Promise<boolean> {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     logServerError('system', 'proxy_service_role_key_missing');
-    const enabled = shouldFailClosedMaintenance();
-    maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-    return enabled;
+    return shouldFailClosedMaintenance();
   }
 
   try {
@@ -243,19 +233,13 @@ async function isMaintenanceModeEnabled(
       logServerError('system', 'proxy_maintenance_mode_read_failed', {
         code: error.code,
       });
-      const enabled = shouldFailClosedMaintenance();
-      maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-      return enabled;
+      return shouldFailClosedMaintenance();
     }
 
-    const enabled = data?.value === true || data?.value === 'true';
-    maintenanceCache = { enabled, expiresAt: Date.now() + 2_000 };
-    return enabled;
+    return data?.value === true || data?.value === 'true';
   } catch {
     logServerError('system', 'proxy_maintenance_mode_unexpected_error');
-    const enabled = shouldFailClosedMaintenance();
-    maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-    return enabled;
+    return shouldFailClosedMaintenance();
   }
 }
 
@@ -303,6 +287,15 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     return authLandingRedirect;
   }
 
+  if (isPublicPricingEntryPath(pathname)) return createPublicPricingRedirect(request);
+  // These handlers own session refresh after the IP/batch gates. The tRPC handler also enforces maintenance.
+  const privateImage = request.method === 'GET'
+    && (pathname === '/api/chat-photos/view' || pathname === '/api/connectors/shotviva/image');
+  if (privateImage || pathname.startsWith('/api/trpc/') ||
+      (isPublicSitePath(pathname) && !pathname.startsWith('/api') && pathname !== '/maintenance')) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -331,8 +324,10 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
 
   // 获取用户会话
   const { data: { user } } = await supabase.auth.getUser();
+  // API handlers enforce their own maintenance policy. Other APIs still receive refreshed cookies.
+  if (pathname === '/api' || pathname.startsWith('/api/')) return supabaseResponse;
   const userIsVerified = isEmailVerified(user);
-  const maintenanceModeEnabled = await isMaintenanceModeEnabled(request);
+  const maintenanceModeEnabled = await isMaintenanceModeEnabled();
   let isAdminUser = false;
 
   if (maintenanceModeEnabled && user) {
@@ -348,10 +343,6 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
   // ========================================
   // 认证与路由逻辑：所有主机按路径判断（E1 单主机，SEO_GEO_SPEC 第 2、15 节）
   // ========================================
-
-  if (isPublicPricingEntryPath(pathname)) {
-    return createPublicPricingRedirect(request);
-  }
 
   if (maintenanceModeEnabled && isAdminUser && pathname === '/maintenance') {
     return NextResponse.redirect(new URL('/admin', request.url));

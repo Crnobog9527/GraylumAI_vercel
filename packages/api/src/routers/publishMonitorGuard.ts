@@ -62,7 +62,9 @@ function toTrpc(cause: unknown): TRPCError {
   }
   if (code === 'PUBLISH_MONITOR_PROFILE_LINK_INVALID') return new TRPCError({ code: 'BAD_REQUEST', message: code, cause });
   if (code === 'PUBLISH_MONITOR_IMPORT_INVALID') return new TRPCError({ code: 'BAD_REQUEST', message: code, cause });
-  if (code === 'PUBLISH_MONITOR_PLATFORM_UNSUPPORTED') return new TRPCError({ code: 'BAD_REQUEST', message: code, cause });
+  if (code === 'PUBLISH_MONITOR_PLATFORM_UNSUPPORTED' || code === 'PUBLISH_MONITOR_PLATFORM_COMING_SOON') {
+    return new TRPCError({ code: 'BAD_REQUEST', message: code, cause });
+  }
   if (FORBIDDEN.has(code)) return new TRPCError({ code: 'FORBIDDEN', message: code, cause });
   if (CONFLICT.has(code)) return new TRPCError({ code: 'CONFLICT', message: code, cause });
   return new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: code, cause });

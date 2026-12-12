@@ -10,6 +10,7 @@ import { accountIndex, type Brand } from './brands';
 import { ConnectForm } from './ConnectForm';
 import styles from './data-review.module.css';
 import { StateBlock } from './StateBlock';
+import { PLATFORM_COMING_SOON } from '@repo/api/src/shared/platformAvailability';
 import {
   CONNECTION_STATUS, SOURCE_LABEL, dataErrorMessage, errorCode, formatTime, platformName,
 } from './labels';
@@ -37,10 +38,12 @@ export function blockingProjectIds(own: Connection[]): Set<string> {
  * another brand account, and (Gold) the benchmark accounts. Every check is repeated on the server; the buttons are
  * only entry points.
  */
-export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged, onOpenTab }: { brands: Brand[];
+export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged, onOpenTab, openForm = false }: { brands: Brand[];
   connections: Connection[]; refresh: Map<string, RefreshState>; gold: boolean; onChanged: () => void;
-  onOpenTab?: (tab: 'import') => void }) {
-  const [adding, setAdding] = useState(false), [preselect, setPreselect] = useState('');
+  onOpenTab?: (tab: 'import') => void;
+  /** Open with the connect form showing: the user came here from another tab's "连接账号". */
+  openForm?: boolean }) {
+  const [adding, setAdding] = useState(openForm), [preselect, setPreselect] = useState('');
   const [upgrade, setUpgrade] = useState(false);
   const own = connections.filter(c => c.role === 'own');
   const benchmarks = connections.filter(c => c.role === 'benchmark');
@@ -61,7 +64,7 @@ export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged
         onConnected={() => { setAdding(false); onChanged(); }} onAccountAdded={onChanged} />}
       {own.length === 0 ? (!adding && (
         <StateBlock icon={<Link2 size={20} aria-hidden />} title="还没有连接账号"
-          text="海外 9 个平台授权后读取你自己作品的数据；小红书、抖音贴主页链接读取公开数据；其他平台可以用表格导入。">
+          text="海外 9 个平台授权后读取你自己作品的数据；抖音贴主页链接读取公开数据（小红书即将支持）；其他平台可以用表格导入。">
           <button type="button" className={styles.button} onClick={toggleForm}>连接账号</button>
           {onOpenTab && <button type="button" className={styles.buttonQuiet} onClick={() => onOpenTab('import')}>用表格导入</button>}
         </StateBlock>
@@ -82,6 +85,7 @@ export function ConnectionsPanel({ brands, connections, refresh, gold, onChanged
 
 function stateLine(c: Connection, refresh: RefreshState | undefined): string {
   if (c.status !== 'connected') return CONNECTION_STATUS[c.status] ?? c.status;
+  if (refresh?.refreshError === PLATFORM_COMING_SOON) return '小红书数据读取即将支持，暂时不更新';
   if (refresh?.refreshError) return '数据更新失败，会自动重试';
   if (refresh?.delayed) return c.lastSuccessAt ? '数据更新延迟' : '首次更新中';
   if (c.source === 'postforme' && c.lastSuccessAt && c.postCount === 0) return '还没读到作品，如果你已经发过，请重新授权';
@@ -90,6 +94,7 @@ function stateLine(c: Connection, refresh: RefreshState | undefined): string {
 
 /** The colour of the state line: something to act on, something to keep an eye on, or fine. Decides nothing else. */
 export function stateTone(c: Connection, refresh: RefreshState | undefined): 'ok' | 'warning' | 'error' {
+  if (c.status === 'connected' && refresh?.refreshError === PLATFORM_COMING_SOON) return 'warning';
   if (c.status !== 'connected' || refresh?.refreshError) return 'error';
   if (refresh?.delayed || (c.source === 'postforme' && c.lastSuccessAt && c.postCount === 0)) return 'warning';
   return 'ok';

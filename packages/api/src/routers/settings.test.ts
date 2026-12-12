@@ -78,6 +78,18 @@ describe('billing unit setting validation', () => {
     expect(upsert).not.toHaveBeenCalled();
   });
 
+  // BILL-ACTUAL (Owner 2026-12-09): the overdraft is saved only by its own card, with its range check and audit. A generic write
+  // of -1 over a saved 0 would otherwise make new turns overdraw the default 10.
+  it.each([10, 0, -1, 101, '10'])('refuses billing_overdraft_credits=%j through both generic writers, writing nothing', async value => {
+    const upsert = vi.fn();
+    const caller = callerWithFailingWriterRead(upsert);
+    await expect(caller.updateSystemSettings({ key: 'billing_overdraft_credits', value }))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
+    await expect(caller.updateSystemSettingsBulk([{ key: 'max_input_characters', value: '10000' }, { key: 'billing_overdraft_credits', value }]))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
   it.each([['billing_credits_per_usd', '100'], ['billing_token_price_multiplier', '3'], ['billing_token_price_multiplier', '19.99']])(
     'accepts %s=%s and continues to the writer check', async (key, value) => {
       const upsert = vi.fn();
@@ -186,14 +198,19 @@ const validMembershipPlan = {
 describe('getPublicReadClient', () => {
   it('intentionally exposes only the D3 comparison limit through the public settings allowlist', async () => {
     const rows = [{ key: 'fusion_compare_max_models', value: 4 }, { key: 'runtime_purpose_budgets', value: 'private' }];
+    let reads = 0;
     const caller = settingsRouter.createCaller({
       supabasePublic: { from: () => ({ select: () => ({ in: (_column: string, keys: string[]) => {
+        reads++;
         expect(keys).toContain('fusion_compare_max_models');
         expect(keys).not.toContain('runtime_purpose_budgets');
         return Promise.resolve({ data: rows.filter(row => keys.includes(row.key)), error: null });
       } }) }) },
     } as unknown as Parameters<typeof settingsRouter.createCaller>[0]);
-    expect(await caller.getSystemSettings()).toEqual({ fusion_compare_max_models: 4 });
+    const { withCatalogRequest } = await import('../services/turn/settings/catalogCache');
+    const settings = await withCatalogRequest(() => Promise.all([caller.getSystemSettings(), caller.getSystemSettings()]), true);
+    expect(settings).toEqual([{ fusion_compare_max_models: 4 }, { fusion_compare_max_models: 4 }]);
+    expect(reads).toBe(1);
   });
 
   it('uses the public client even when admin credentials are configured', () => {

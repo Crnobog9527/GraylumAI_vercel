@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CHAT_ACTION, ChatInlineNotice, ChatNoticeList } from '@/components/chat/ChatInlineNotice';
 import { AgentWorkStatus } from '@/components/chat-display/agent-work-status';
 import {
-  RuntimeEmptyState,
+  RuntimeEmptyState, RuntimeLoadingState,
   RuntimeHeader,
   RuntimePendingMessage,
   RuntimeReply,
@@ -249,6 +249,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   return (
     <WorkspaceFrame
       area="chat"
+      idleMenuReady={!!chat.view}
       activeWorkItemId={workItemId}
       turnBusy={chat.creditsBusy}
       rightOpen={panelOpen}
@@ -316,7 +317,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
         </div>
         <QueryNotice error={choices.error || library.error} label="当前工作" retry={() => Promise.all([choices.refetch(), library.refetch()])} />
         <div ref={scrollArea} className={workStyles.scrollArea} aria-label="对话记录">
-          {!messages.length && !outgoing && <RuntimeEmptyState text="已带入选题简报和原工作方法，正在根据当前进度准备引导。" />}
+          {!messages.length && !outgoing && (chat.view ? <RuntimeEmptyState text="已带入选题简报和原工作方法，正在根据当前进度准备引导。" /> : <RuntimeLoadingState />)}
           <section className={workStyles.transcript}>
             {workItem && typePending && (
               <ChatInlineNotice

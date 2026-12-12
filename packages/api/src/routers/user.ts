@@ -1,4 +1,5 @@
 import { readMembershipEntitlements } from '../services/membershipEntitlements';
+import { PAGE_PROFILE_COLUMNS, visiblePageProfile } from '../lib/ownPageProfile';
 import { maskPhone } from '../shared/mainlandPhone';
 import { readPaymentNoticeInbox } from '../services/notify/inbox';
 import { router, protectedProcedure } from '../trpc';
@@ -20,12 +21,8 @@ export const userRouter = router({
     return readMembershipEntitlements(ctx.supabaseAdmin, ctx.profileId);
   }),
   getUserProfile: protectedProcedure.query(async ({ ctx }) => {
-    // 只查询数据库中实际存在的列
-    // profiles 表结构: id, credits, created_at, role, status, membership_level,
-    //                  is_deleted, nickname, avatar_url, email, last_login_at, last_ip, deleted_at
-    const { data: userProfile, error } = await ctx.supabase
-      .from('profiles')
-      .select('id, email, nickname, avatar_url, role, credits, membership_level, status, created_at, reply_language')
+    const { data: userProfile, error } = ctx.pageProfile ? { data: visiblePageProfile(ctx.pageProfile), error: null }
+      : await ctx.supabase.from('profiles').select(PAGE_PROFILE_COLUMNS)
       .eq('id', ctx.profileId)
       .single();
 

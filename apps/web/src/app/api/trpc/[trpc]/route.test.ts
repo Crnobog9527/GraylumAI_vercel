@@ -6,8 +6,10 @@ vi.mock('@trpc/server/adapters/fetch',()=>({fetchRequestHandler:mocks.handle}));
 vi.mock('@repo/api/src/trpc',async importOriginal=>({...await importOriginal<Record<string,unknown>>(),createTRPCContext:mocks.context}));
 vi.mock('@/lib/server-log',()=>({logServerError:mocks.log}));
 vi.mock('@repo/api/src/root',()=>({appRouter:{}}));
-vi.mock('@supabase/ssr',()=>({createServerClient:mocks.auth}));
-vi.mock('@supabase/supabase-js',()=>({createClient:mocks.admin}));
+vi.mock('@supabase/ssr',async original=>({...await original<typeof import('@supabase/ssr')>(),createServerClient:mocks.auth}));
+vi.mock('@supabase/supabase-js', async original => ({
+ ...await original<typeof import('@supabase/supabase-js')>(), createClient: mocks.admin,
+}));
 vi.mock('@/lib/site-config',()=>({resolveSupabaseCookieOptions:()=>({})}));
 import {POST,maxDuration} from './route';
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();vi.clearAllMocks();});
@@ -62,30 +64,23 @@ it('starts a fresh secret scope for each HTTP request and retains it for respons
  expect(rpc).toHaveBeenCalledTimes(3);
 });
 
-it('DB-PERF PR-5a: reads the maintenance switch at most once per two seconds; a change is honoured after that', async () => {
- let now=10_000_000_000_000;vi.spyOn(Date,'now').mockImplementation(()=>now);
+it('reads the maintenance decision once per request, including an immediate administrator change', async () => {
  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
- const role={from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{role:'user'},error:null})})})})};
- mocks.auth.mockReturnValue({auth:{getUser:async()=>({data:{user:{id:'synthetic'}}})},...role});
- let maintenance=false;const reads=vi.fn(async()=>({data:{value:maintenance},error:null}));
+ let role = 'user';
+ const auth = {from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{role},error:null})})})})};
+ mocks.auth.mockReturnValue({auth:{getUser:async()=>({data:{user:{id:'synthetic'}}})},...auth});
+ let maintenance=false;
+ const reads=vi.fn(async()=>({data:{value:maintenance},error:null}));
  mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:reads})})})});
  mocks.handle.mockImplementation(async()=>new Response('handled'));
- const req=()=>({url:'http://localhost/api/trpc/runtime.start',nextUrl:{pathname:'/api/trpc/runtime.start'},
-  headers:new Headers(),cookies:{getAll:()=>[]}} as unknown as NextRequest);
- expect(await(await POST(req())).text()).toBe('handled');
- maintenance=true;now+=1_500;
- expect(await(await POST(req())).text()).toBe('handled'); // within two seconds: the switch is not read again
- expect(reads).toHaveBeenCalledTimes(1);
- now+=600;
- expect((await POST(req())).status).toBe(503); // after two seconds: maintenance refuses the call
- expect(reads).toHaveBeenCalledTimes(2);
- // A failed read fails as before (open outside production) and is retried after one second, not two.
- reads.mockImplementationOnce(async()=>({data:null,error:{code:'57014'}} as never));
- now+=2_100;
- expect(await(await POST(req())).text()).toBe('handled');
- now+=1_100;
+ const {NextRequest} = await import('next/server');
+ const req=()=>new NextRequest('http://localhost/api/trpc/runtime.start', {method:'POST'});
+ expect((await POST(req())).status).toBe(200);
+ maintenance=true;
  expect((await POST(req())).status).toBe(503);
- expect(reads).toHaveBeenCalledTimes(4);
+ role='admin';
+ expect((await POST(req())).status).toBe(200);
+ expect(reads).toHaveBeenCalledTimes(3);
 });
 
 it('logs every tRPC 503 with the rejecting layer and no private error text',async()=>{
@@ -119,13 +114,114 @@ it('refuses a batch over the cap before any login or database read, whatever the
  expect(mocks.handle).not.toHaveBeenCalled();
 });
 
-it('lets a full batch of ten through to tRPC', async () => {
+it('returns refreshed session chunks and private cache headers on allowed and maintenance-denied replies', async () => {
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ vi.resetModules();
+ const {POST: postWithFreshCache}=await import('./route');
+ let now=40_000_000_000_000;
+ vi.spyOn(Date,'now').mockImplementation(()=>now);
+ for (const maintenance of [false,true]) {
+  mocks.auth.mockImplementation((_url,_key,{cookies})=>({
+   auth:{getUser:async()=>{
+    cookies.setAll(['a','b'].map((value,i)=>({name:`sb-test-auth-token.${i}`,value,options:{path:'/',httpOnly:true}})),
+     {'Cache-Control':'private, no-store'});
+    return {data:{user:{id:'synthetic'}}};
+   }},
+   from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{role:'user'}})})})}),
+  }));
+  mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:maintenance},error:null})})})})});
+  mocks.handle.mockResolvedValue(new Response('ok'));
+  const {NextRequest}=await import('next/server');
+  const response=await postWithFreshCache(new NextRequest('http://localhost/api/trpc/runtime.choices', {method:'POST'}));
+  expect(response.status).toBe(maintenance?503:200);
+  expect(response.headers.getSetCookie()).toHaveLength(2);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  now+=3_000;
+ }
+});
+
+it('writes rotated cookies even when the adapter throws after authentication', async () => {
+ const { NextRequest } = await import('next/server');
+ mocks.auth.mockImplementation((_url, _key, { cookies }) => ({
+  auth: { getUser: async () => {
+   cookies.setAll([{ name: 'sb-test-auth-token', value: 'rotated', options: { httpOnly: true } }],
+    { 'Cache-Control': 'private, no-store' });
+   return { data: { user: { id: 'synthetic' } } };
+  } },
+ }));
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ vi.spyOn(Date, 'now').mockReturnValue(50_000_000_000_000);
+ mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false}})})})})});
+ mocks.handle.mockRejectedValue(new Error('private adapter detail'));
+ const response = await POST(new NextRequest('http://localhost/api/trpc/runtime.choices', {method:'POST'}));
+ expect(response.status).toBe(500);
+ expect(response.headers.getSetCookie()).toEqual([expect.stringContaining('sb-test-auth-token=rotated')]);
+ expect(response.headers.get('cache-control')).toBe('private, no-store');
+ expect(await response.text()).not.toContain('private adapter detail');
+});
+
+it.each(['recovers', 'unavailable', 'signed out'] as const)('retries only transient login failures when %s and ignores client identity hints', async mode => {
+ const { NextRequest } = await import('next/server');
+ const { AuthRetryableFetchError, AuthSessionMissingError } = await import('@supabase/supabase-js');
+ const error = mode === 'signed out' ? new AuthSessionMissingError() : new AuthRetryableFetchError('temporary', 503);
+ const failure = { data: { user: null }, error };
+ const verified = { id: 'verified-by-auth-service' };
+ const getUser = vi.fn().mockResolvedValueOnce(failure)
+  .mockResolvedValue(mode === 'recovers' ? { data: { user: verified }, error: null } : failure);
+ mocks.auth.mockReturnValue({ auth: { getUser } });
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
+ mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false}})})})})});
+ mocks.context.mockImplementation(async opts => opts);
+ mocks.handle.mockImplementation(async ({ createContext }) => {
+  const { user } = await createContext();
+  expect(user).toEqual(mode === 'recovers' ? verified : null);
+  return new Response(null, { status: user ? 200 : 401 });
+ });
+ const req = new NextRequest('http://localhost/api/trpc/user.getEntitlements', { method:'POST',
+  headers: { 'x-graylum-user-id':'test-admin', 'x-graylum-role':'admin', 'x-graylum-maintenance':'false' } });
+ const response = await POST(req);
+ expect(response.status).toBe(mode === 'unavailable' ? 503 : mode === 'recovers' ? 200 : 401);
+ expect(mocks.auth).toHaveBeenCalledTimes(1);
+ expect(getUser).toHaveBeenCalledTimes(mode === 'signed out' ? 1 : 2);
+ if (mode === 'unavailable') expect(mocks.handle).not.toHaveBeenCalled();
+});
+
+it('lets a full maintenance-allowlisted batch through without a service-role settings lookup', async () => {
  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','SYNTHETIC');
  mocks.auth.mockReturnValue({auth:{getUser:async()=>({data:{user:null}})}});
- mocks.admin.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:false},error:null})})})})});
  mocks.handle.mockResolvedValue(new Response('ok'));
  const calls=Array.from({length:10},()=>'settings.getSystemSettings').join(',');
+ const readSettings = vi.fn(() => { throw new Error('redundant privileged read'); });
+ mocks.admin.mockReturnValue({from: readSettings});
  const res=await POST({url:`http://localhost/api/trpc/${calls}?batch=1`,headers:new Headers(),cookies:{getAll:()=>[]}} as unknown as NextRequest);
+ expect(readSettings).not.toHaveBeenCalled();
  expect(await res.text()).toBe('ok');
  expect(mocks.handle).toHaveBeenCalledTimes(1);
+});
+
+it('shares the settings client with a logged-in GET and trusts only the login service', async () => {
+ const { NextRequest } = await import('next/server');
+ const { GET } = await import('./route');
+ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'SYNTHETIC');
+ const user = { id: 'session-user' };
+ const getUser = vi.fn(async () => ({ data: { user } }));
+ mocks.auth.mockReturnValue({ auth: { getUser } });
+ const read = vi.fn(async () => ({ data: [{ key: 'maintenance_mode', value: false }], error: null }));
+ const admin = { from: () => ({ select: () => ({ in: read }) }) };
+ mocks.admin.mockReturnValue(admin);
+ mocks.context.mockImplementation(async opts => opts);
+ mocks.handle.mockImplementation(async ({ createContext }) => {
+  const ctx = await createContext();
+  expect(ctx.user).toBe(user);
+  expect(ctx.supabaseAdmin).toBe(admin);
+  expect(ctx.pageReadOnly).toBe(true);
+  return new Response('ok');
+ });
+ const req = new NextRequest('http://localhost/api/trpc/user.getUserProfile,publishMonitor.features?batch=1', {
+  headers: { 'x-graylum-user-id': 'client-asserted-id', 'x-graylum-role': 'admin' },
+ });
+ expect((await GET(req)).status).toBe(200);
+ expect(getUser).toHaveBeenCalledTimes(1);
+ expect(read).toHaveBeenCalledTimes(1);
+ expect(read.mock.calls[0]).toEqual(['key', expect.arrayContaining(['maintenance_mode', 'publish_monitor_enabled'])]);
 });

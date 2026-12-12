@@ -11,7 +11,11 @@ AS $function$
  SELECT o.name FROM storage.objects o
  WHERE o.bucket_id = 'chat-photos' AND o.created_at < now() - interval '10 minutes'
    AND NOT EXISTS (SELECT 1 FROM runtime_sessions s
-     WHERE s.id::text = split_part(split_part(o.name, '/', 2), '.', 1) AND s.actor_id::text = split_part(o.name, '/', 1)
+     -- Match exactly the original uuid::text spelling, including for malformed or noncanonical object names.
+     WHERE s.id = CASE WHEN split_part(split_part(o.name, '/', 2), '.', 1) COLLATE "C"
+                            ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                       THEN split_part(split_part(o.name, '/', 2), '.', 1)::uuid END
+       AND s.actor_id::text = split_part(o.name, '/', 1)
        AND s.content_deleted_at IS NULL AND s.erased_at IS NULL)
  ORDER BY o.created_at, o.name
  LIMIT least(greatest(coalesce(p_limit, 0), 0), 1000);

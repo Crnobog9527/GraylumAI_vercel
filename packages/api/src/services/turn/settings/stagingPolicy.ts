@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import {requestQueryRead} from './catalogCache';
 import {z} from 'zod';
 import {frozenCallPolicy,type BillingRpc} from '../provider/frozenRun';
 import {modelCallPolicies,toolCallPolicies} from '../admission/runPolicies';
@@ -22,7 +23,8 @@ export async function loadStagingPolicy(database:BillingRpc,actorId:string,env:R
  // RUNTIME-PROD: the production deployment has no window; the same entry point serves both hosts.
  if(realRuntimeEnvironment(env)==='production')return loadProductionPolicy(database as never,actorId,env);
  const windowId=stagingRuntimeWindow(env);
- const response=await database.rpc('runtime_test_policy',{p_actor_id:z.string().uuid().parse(actorId),p_window_id:windowId});
+ const args={p_actor_id:z.string().uuid().parse(actorId),p_window_id:windowId};
+ const response=await requestQueryRead(database,'runtime-test-policy:'+JSON.stringify(args),()=>database.rpc('runtime_test_policy',args));
  if(response.error)stagingRpcFailure(response.error,'RUNTIME_TEST_WINDOW_DENIED','RUNTIME_STAGING_POLICY_DENIED');
  return parseStagingPolicy(response.data,windowId);
 }
@@ -69,7 +71,9 @@ export async function executionRouteAccess(database:BillingRpc,actorId:string,en
 export async function assertStagingReadAccess(database:BillingRpc,actorId:string,env:Record<string,string|undefined>){
  if(realRuntimeEnvironment(env)==='production'){productionRuntimeTarget(env,true);return assertProductionAccess(database as never,actorId);}
  stagingRuntimeWindow(env,true);
- const r=await database.rpc('runtime_test_actor_access',{p_actor_id:z.string().uuid().parse(actorId)});
+ // DB-PERF step 2: within one read-only HTTP batch every read asks this once (a failure is never reused).
+ const args={p_actor_id:z.string().uuid().parse(actorId)};
+ const r=await requestQueryRead(database,'runtime-test-actor-access:'+args.p_actor_id,()=>database.rpc('runtime_test_actor_access',args));
  if(r.error)stagingRpcFailure(r.error,'RUNTIME_TEST_ACTOR_DENIED','RUNTIME_STAGING_ACTOR_DENIED');
  if(r.data!==true)throw new StagingAccessError('RUNTIME_STAGING_SERVICE_UNAVAILABLE');
 }

@@ -6,6 +6,7 @@ import { admitSubcalls, POSITIONING_RESEARCH_TOOLS, RESEARCH_TOOL_DESCRIPTIONS, 
   declaredResearchParameters, undeclaredResearchToolArgs, withoutNulls, type ResearchToolName } from '../../research/tools/schemas';
 import { SOCIAL_PLATFORMS } from '../../research/vendors/types';
 import { statusForOutcome, toolEnvelope } from '../../research/tools/envelope';
+import { comingSoonResult } from '../../research/tools/comingSoon';
 import { selectRoute, type ResearchToolsConfig } from '../../research/vendors/config';
 import { parallelModeFor } from '../../research/vendors/parallel';
 import { benchmarkFetch } from '../../research/runtime/benchmarkFetch';
@@ -90,6 +91,8 @@ export function researchRuntimeTools(ctx: ResearchToolContext, names: readonly R
       if (freeChat && ++calls > FREE_CHAT_RESEARCH_CALLS) return toolEnvelope({ status: 'budget_exhausted', reason: 'REPLY_CALL_LIMIT' });
       const parsed = runArgs[name].safeParse(raw);
       if (!parsed.success) return toolEnvelope({ status: 'not_confirmed', reason: 'INVALID_ARGUMENTS' });
+      const comingSoon = comingSoonResult(parsed.data);
+      if (comingSoon) return comingSoon;
       if (!ctx.config.enabled) return toolEnvelope({ status: 'unavailable', reason: 'RESEARCH_DISABLED' });
       remaining ??= Math.max(0, ctx.config.limits.maxSubcallsPerRound - (await options.usedSubcalls?.() ?? 0));
       const allowance = admitSubcalls(subcallNeed(name, parsed.data, ctx.config), remaining);

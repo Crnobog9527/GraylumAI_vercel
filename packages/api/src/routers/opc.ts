@@ -104,9 +104,11 @@ export const opcRouter = router({
     .input(z.object({ sessionId: z.string().uuid() }).strict())
     .query(({ ctx, input }) => ctx.opc.workResults(input.sessionId)),
   catalog: procedure.query(async ({ ctx, path }) => {
-    try { return await ctx.opc.catalog(); } catch (cause) { throw stagingProcedureError(cause, path); }
+    try { return await ctx.opc.catalog(ctx.pickerRead); } catch (cause) { throw stagingProcedureError(cause, path); }
   }),
   list: readProcedure.query(({ ctx }) => ctx.opc.list()),
+  // DB-PERF step 2: the home page's first screen (accounts' positioning drafts and the draft list) in one database call.
+  home: readProcedure.query(({ ctx }) => ctx.opc.home()),
   conversations: readProcedure.query(async ({ ctx }) => {
     // Actor is always derived from the verified session, never supplied by input.
     const { data, error } = await ctx.supabaseAdmin.rpc('opc_free_conversations', { p_actor_id: ctx.user.id });

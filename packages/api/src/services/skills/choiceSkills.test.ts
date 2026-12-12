@@ -110,4 +110,20 @@ describe('listChoiceSkills', () => {
     // A plan that could not be read locks nothing (the real gate is the chat catalog's own check).
     expect((await list(null)).map(skill => skill.locked)).toEqual([false, false]);
   });
+
+  it('DB-PERF step 2: reads every listed module\'s package in one call and hands each source its own answer', async () => {
+    const modules = [moduleRow(1), moduleRow(2, { model_id: id(901) }), moduleRow(3), moduleRow(4, { skill_id: null })];
+    const h = harness({});
+    const readBundles = vi.fn(async (input: { items: Array<{ module: { id: string }; skillId: string; revisionId?: string }> }) =>
+      input.items.map(item => ({ for: item.module.id })));
+    await listChoiceSkills({ userClient: h.userClient, privateClient: null, visible: visibleOf(modules), modules,
+      runnable: module => module.model_id === id(900), listed: all, tier: null, pin: { moduleId: id(3), revisionId: id(777) },
+      readBundles: readBundles as never, ...h.seams });
+    // Only the modules that would be read at all, in order, with the pinned revision; one call for all of them.
+    expect(readBundles).toHaveBeenCalledTimes(1);
+    expect(readBundles.mock.calls[0]?.[0].items.map(item => [item.module.id, item.skillId, item.revisionId]))
+      .toEqual([[id(1), id(101), undefined], [id(3), id(103), id(777)]]);
+    expect(await Promise.all(h.sources.map(source => source.prefetched as Promise<unknown>)))
+      .toEqual([{ for: id(1) }, { for: id(3) }]);
+  });
 });

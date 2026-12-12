@@ -3,6 +3,7 @@ import { PAYMENT_METHOD_ROUTES_KEY, paymentMethodRoutesSchema, readPaymentMethod
 import { FUSION_SETTINGS_KEY, readFusionSwitches } from '../services/fusion/settings';
 import { validateCompareLimit } from '../services/fusion/compareLimit';
 import { PAYMENT_CHANNEL_KEY, paymentChannelSettingSchema, readPaymentChannel } from '../services/payments/channelSettings';
+import { OVERDRAFT_KEY } from '../services/turn/settings/overdraftSetting';
 import { validatePaygAdminSetting } from '../services/adminSettings'; import { validateSettingRules } from '../services/settingRules';
 import {
   entitlementRowShape, FUSION_COMPARE_SETTING, fusionCompareLimitSchema,
@@ -28,6 +29,7 @@ import { createSafeInternalError, createSafeServiceUnavailableError } from '../l
 import { logger } from '../lib/logger';
 import { MODEL_IDENTITY_GUARD_KEY } from '../services/modelIdentity/guardSetting';
 import { getPublicOffers } from './publicOffers';
+import { requestQueryRead } from '../services/turn/settings/catalogCache';
 import { swallow } from '../lib/swallow';
 
 const USER_FACING_SYSTEM_SETTING_KEYS = [
@@ -104,6 +106,10 @@ const systemSettingInputSchema = z.object({
   }
   if (setting.key === FUSION_SETTINGS_KEY) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: 'Fusion 设置请通过专用管理接口保存' });
+  }
+  // BILL-ACTUAL (Owner 2026-12-09): only the card «每轮最多透支积分» saves it, with its 0-100 check and audit (adminOverdraft.ts).
+  if (setting.key === OVERDRAFT_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '透支额度请通过专用管理接口保存' });
   }
   validatePaygAdminSetting(setting, ctx);
   if (setting.key === FUSION_COMPARE_SETTING && !fusionCompareLimitSchema.safeParse(setting.value).success) {
@@ -283,10 +289,10 @@ export const settingsRouter = router({
   // Public: Get system settings (for display purposes)
   getSystemSettings: publicProcedure.query(async ({ ctx }) => {
     const readClient = getPublicReadClient(ctx);
-    const { data, error } = await readClient
+    const { data, error } = await requestQueryRead(readClient, 'public-system-settings', () => readClient
       .from('system_settings')
       .select('key, value')
-      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]);
+      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]));
 
     if (error) {
       throw createSafeInternalError(error, '获取系统设置失败，请稍后重试');

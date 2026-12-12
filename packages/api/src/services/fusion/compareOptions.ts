@@ -5,6 +5,8 @@ import { FUSION_COMPARE_SURFACE, publicModelChoices } from '../modelIdentity/dis
 import type { BillingRpc } from '../turn/provider/frozenRun';
 import { loadStagingPolicy } from '../turn/settings/stagingPolicy';
 import { readFusionSettings } from './settings';
+import { readModelChoiceSettings } from '../turn/settings/defaultModel';
+import { pickerModels } from '../models/pickerModels';
 import { fusionModelOptions } from './settingsAdmin';
 
 /** What the compare picker shows when it opens (FUSION-COMPARE §3.3): whether compare can be used at all, the models the
@@ -12,18 +14,18 @@ import { fusionModelOptions } from './settingsAdmin';
  * many may be ticked. Read only: nothing is held. A model that stopped being runnable since the settings were saved (key,
  * host policy, quote, reasoning profile, output capacity) is left out by the same live eligibility check a save uses, so the
  * defaults are never a selection that the first estimate would refuse. */
-export async function compareOptions(admin: SupabaseClient, actorId: string, env: Record<string, string | undefined> = process.env) {
-  const allSettings = await readFusionSettings(admin);
+export async function compareOptions(admin: SupabaseClient, actorId: string, env: Record<string, string | undefined> = process.env,
+  profile?: Parameters<typeof readMembershipEntitlements>[3]) {
+  const configuration = readModelChoiceSettings(admin);
+  const allSettings = await readFusionSettings(admin, configuration);
   const settings = allSettings.compare;
   const off = { enabled: false as const };
   if (!settings.enabled) return { ...off, reason: 'disabled' as const };
-  const entitlements = await readMembershipEntitlements(admin, actorId);
+  const entitlements = await readMembershipEntitlements(admin, actorId, configuration, profile);
   if (!entitlements.allowFusionCompare) return { ...off, reason: 'plan' as const };
-  // The allowed models and the host window do not depend on each other: asked together.
-  const [rows, window] = await Promise.all([
-    admin.from('ai_models').select('id,name,model_id,is_active').in('id', settings.allowedModelIds),
-    loadStagingPolicy(admin as unknown as BillingRpc, actorId, env).catch(() => { throw new Error('FUSION_SETTINGS_UNAVAILABLE'); }),
-  ]);
+  const window = await loadStagingPolicy(admin as unknown as BillingRpc, actorId, env)
+    .catch(() => { throw new Error('FUSION_SETTINGS_UNAVAILABLE'); });
+  const rows = await pickerModels(admin, window.callPolicies.map(policy => policy.modelId));
   if (rows.error) throw new Error('FUSION_SETTINGS_UNAVAILABLE');
   // Only the compare purpose is checked (the picker never used the review and summary answers), with the settings read above.
   const options = await fusionModelOptions(admin, actorId, env, window, { only: 'compare', settings: allSettings });
