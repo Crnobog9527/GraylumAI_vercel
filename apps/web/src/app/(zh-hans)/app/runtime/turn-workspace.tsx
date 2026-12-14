@@ -120,7 +120,8 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   });
 
   async function send(text = input) {
-    if (!text.trim() || chat.busy || images.busy) return;
+    // The start page's images are still being read: they go with the first message, so it waits for them (review on #2176).
+    if (!text.trim() || chat.busy || images.busy || handoff === 'reading') return;
     // An unconfirmed earlier send of the same text keeps its request id, so the server replays instead of charging twice.
     const url = new URL(location.href);
     const sent = COMPOSER_REFERENCES_ENABLED ? referencesNamedIn(text, references) : [];
@@ -277,7 +278,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
             : images.images.length || images.busy ? '附了图片的消息暂时不能多模型对比，请移除图片后再试。' : undefined}
           onStarted={compareId => { update(''); compare.add(compareId); void compare.refresh(); }}
           onMaybeStarted={() => void compare.refresh()}/>
-        <WorkComposer value={input} onChange={update} onSend={() => void send()} sendDisabled={chat.busy} sessionId={sessionId}
+        <WorkComposer value={input} onChange={update} onSend={() => void send()} sendDisabled={chat.busy || handoff === 'reading'} sessionId={sessionId}
           skillId={skillId} onSkillChange={chooseSkill} referenceList={references} onReferencesChange={updateReferences}
           images={images} tools={<ComparePhoneEntry/>}/>
       </div></footer>
