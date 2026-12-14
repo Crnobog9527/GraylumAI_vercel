@@ -11,7 +11,7 @@ export type VercelAnalyticsCategory = 'essential' | 'analytics';
 export type AnalyticsConfig = {
   /** GA4 measurement ID, `G-…`; staging and production use different properties. */
   gaMeasurementId: string | null;
-  /** pvuv.ai site id (ANALYTICS-PVUV); null = no pvuv script. Public (it is in the page source). */
+  /** pvuv.ai site id (ANALYTICS-PVUV); gates the server sign-up event only (A7s replaced the pvuv script, ANALYTICS-A7S). */
   pvuvSite: string | null;
   /** Whether Speed Insights waits for statistics consent (plan O5). Default: analytics (it waits). Web Analytics never waits. */
   vercelCategory: VercelAnalyticsCategory;

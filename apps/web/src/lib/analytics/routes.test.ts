@@ -48,3 +48,20 @@ describe('route templates', () => {
     expect(isSensitivePath('/authority')).toBe(false);
   });
 });
+
+describe('isPublicStatsPath (ANALYTICS-A7S)', () => {
+  it('refuses logged-in, money, sensitive, email-like and token-like pages', async () => {
+    const { isPublicStatsPath } = await import('./routes');
+    for (const path of ['/app', '/app/positioning/abc', '/admin/users', '/auth/callback', '/reset-password', '/verify-email',
+      '/checkout/x', '/account/billing', '/billing', '/api/trpc', '/blog/me@example.com', '/share/0123456789abcdef0123456789abcdef0123']) {
+      expect(isPublicStatsPath(path), path).toBe(false);
+    }
+  });
+
+  it('allows public pages', async () => {
+    const { isPublicStatsPath } = await import('./routes');
+    for (const path of ['/', '/pricing', '/blog/how-to-position', '/login', '/register', '/zh-tw/ig-jingying', '/pricing/']) {
+      expect(isPublicStatsPath(path), path).toBe(true);
+    }
+  });
+});

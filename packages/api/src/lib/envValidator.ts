@@ -107,10 +107,13 @@ const envSchema = z.object({
   ALIYUN_SMS_SIGN_NAME: optionalString,
   ALIYUN_SMS_TEMPLATE_CODE: optionalString,
 
-  // ANALYTICS-PVUV: server events and AI-crawler hits go to pvuv.ai only when both are set. PVUV_INGEST_TOKEN is a secret
+  // ANALYTICS-PVUV: server sign-up and payment events go to pvuv.ai only when both are set. PVUV_INGEST_TOKEN is a secret
   // (ingest-only: it can report events and read nothing); it never gets a NEXT_PUBLIC_ prefix.
   PVUV_SITE: optionalString,
   PVUV_INGEST_TOKEN: optionalString,
+  // ANALYTICS-A7S: AI-crawler page fetches go to A7s only when this is set. A secret (a7s_sk_...): server only, never
+  // NEXT_PUBLIC_, never logged.
+  A7S_SECRET_KEY: optionalString,
 
   SENTRY_AUTH_TOKEN: rejectDuplicatedEnvPrefix('SENTRY_AUTH_TOKEN')
     .regex(/^sntrys_/, 'SENTRY_AUTH_TOKEN 必须以 sntrys_ 开头')
@@ -175,7 +178,8 @@ const envSchema = z.object({
   NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID: optionalString,
   NEXT_PUBLIC_GOOGLE_APP_ID: optionalString,
   NEXT_PUBLIC_GA4_MEASUREMENT_ID: optionalString,
-  NEXT_PUBLIC_PVUV_SITE: optionalString, // ANALYTICS-PVUV: pvuv.ai site id (public); unset = no pvuv script
+  // ANALYTICS-PVUV: pvuv.ai site id (public); the browser script is gone (ANALYTICS-A7S), it only gates the server sign-up event.
+  NEXT_PUBLIC_PVUV_SITE: optionalString,
   NEXT_PUBLIC_VERCEL_ANALYTICS_CATEGORY: optionalString,
 
   // 平台注入和测试专用

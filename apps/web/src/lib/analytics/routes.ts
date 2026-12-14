@@ -111,3 +111,21 @@ export function routeTemplate(pathname: string): string | null {
     && template.every((part, index) => part.startsWith('[') || part === segments[index]));
   return match ? `/${match.join('/')}` : null;
 }
+
+const EMAIL_LIKE_PATH = /[^/\s]+(?:@|%40)[^/\s]+/i;
+// A long path segment made of token characters (hex, base64url, JWT parts): an invite, reset or share key.
+const TOKEN_LIKE_SEGMENT = /^(?=.*\d)[A-Za-z0-9_-]{32,}$/;
+/** Logged-in and money pages: third-party page statistics never load or report there. */
+const PRIVATE_STATS_PREFIXES = ['/app', '/admin', '/account', '/checkout', '/billing', '/api'];
+
+/**
+ * A page third-party page statistics (A7s, ANALYTICS-A7S) may count: public, not sensitive, and no email- or token-like
+ * segment. Takes a decoded path. Moved here unchanged from pvuv-scrub.ts (ANALYTICS-PVUV) when A7s replaced pvuv.ai.
+ */
+export function isPublicStatsPath(pathname: string): boolean {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (isSensitivePath(path)) return false;
+  if (PRIVATE_STATS_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`))) return false;
+  if (EMAIL_LIKE_PATH.test(path)) return false;
+  return !path.split('/').some(segment => TOKEN_LIKE_SEGMENT.test(segment));
+}
