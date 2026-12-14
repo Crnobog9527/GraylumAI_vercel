@@ -117,6 +117,8 @@ describe('A7s event filter', () => {
     expect(a7sReportPath('/app')).toBe('/app');
     expect(a7sReportPath('/app/positioning/abc/topics')).toBe('/app/positioning/:draftId/topics');
     expect(a7sReportPath('/admin')).toBeNull();
+    // Where AdminGuard sends a refused admin visit: no page view either (PR #2174 acceptance step 7).
+    expect(a7sReportPath('/access-denied')).toBeNull();
   });
 
   it('lets public page events through and trims an outbound link to origin and path', () => {
