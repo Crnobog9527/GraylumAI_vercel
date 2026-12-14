@@ -49,6 +49,8 @@ export default function PublicPageHero({
                   : primaryAction.href
               }
               className={styles.pill}
+              {...(primaryAction.href.startsWith('/login') || primaryAction.href.startsWith('/register')
+                ? { 'data-a7s-event': 'cta_clicked', 'data-a7s-prop-location': 'page_hero' } : {})}
             >
               {primaryAction.label}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />

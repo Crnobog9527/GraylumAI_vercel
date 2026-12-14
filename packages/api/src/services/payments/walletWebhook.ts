@@ -12,8 +12,8 @@ import { readDisputePayment } from './disputePayment';
 import { resumeOrderDisputes, type DisputeAlert } from './disputes';
 import { observeStripeTestClock } from './stripeTestClock';
 import { closeRefundedTestClockCheckout } from './stripeTestClockClose';
-import { reportGaPurchase } from '../analytics/gaPurchase';
-import { reportOrderEvent } from '../analytics/pvuv';
+import { reportGaPurchase, takeCheckoutRefs } from '../analytics/gaPurchase';
+import { reportA7sPayment } from '../analytics/a7s';
 
 const isCard = (method: string) => method === 'card' || method === 'card_cn';
 
@@ -107,8 +107,6 @@ export async function recoverMethodCheckout(db: SupabaseClient, stripe: Stripe, 
         p_state: validated.status === 'complete' && !isCard(order.payment_method) ? 'failed_unpaid' : 'closed_unpaid',
         p_payment: null, p_amount: 0, p_currency: 'usd', p_paid_at: null });
       if (closed.error) throw new Error('PAY_WAFFO_CHECKOUT_UNAVAILABLE');
-      // ANALYTICS-PVUV: the buyer left without paying (statistics only; queued, never awaited, repeats are ignored by its dedupe id).
-      reportOrderEvent(db, order.id, 'checkout_cancel', sessionId, { order });
     }
     // The session as this recovery validated it (newer than the caller's copy): a browser return reports it.
     return { orderId: order.id, checkoutStatus: validated?.status ?? null, paymentStatus: validated?.payment_status ?? null };
@@ -168,9 +166,11 @@ export async function recoverMethodCheckout(db: SupabaseClient, stripe: Stripe, 
   // ANALYTICS: only the call that newly delivered the order (duplicate false) reports, whichever caller wins
   // (webhook, browser return, reconciliation). Statistics only: it never throws and never blocks delivery.
   if (delivered && (applied.data as { duplicate?: unknown }).duplicate === false) {
-    await reportGaPurchase(db, order);
-    // ANALYTICS-PVUV: the same newly delivered payment, once per payment id (statistics only; never throws).
-    reportOrderEvent(db, order.id, 'purchase', cash.paymentId, { order });
+    // The order's statistics refs are taken once (never throws): GA's purchase as before, and the A7s payment
+    // (ANALYTICS-A7S), queued after the response and never awaited.
+    const statsRefs = await takeCheckoutRefs(db, order.id);
+    await reportGaPurchase(order, statsRefs.ga);
+    reportA7sPayment(order, cash.paymentId, statsRefs.a7sVisitor);
   }
   if (failures.length) throw failures[0];
   return { orderId: order.id, checkoutStatus: validated?.status ?? null, paymentStatus: 'paid' as const };

@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { checkoutValue, effectiveRequestTime, gaServerConfig, parseGaCheckoutIds, purchaseEvent, reportGaPurchase, storeGaCheckoutIds, withdrawGaConsent } from './gaPurchase';
+import { checkoutValue, effectiveRequestTime, gaServerConfig, parseGaCheckoutIds, purchaseEvent, reportGaPurchase, storeCheckoutRefs,
+  takeCheckoutRefs, withdrawGaConsent } from './gaPurchase';
 
 const env = { NEXT_PUBLIC_GA4_MEASUREMENT_ID: 'G-TEST1234', GA4_API_SECRET: 'secret-value-123' };
 const ids = { clientId: '123456789.1700000000', sessionId: '1700000000' };
@@ -46,44 +47,79 @@ describe('purchaseEvent', () => {
 });
 
 describe('reportGaPurchase', () => {
-  it('takes the ids once and sends one event with a fresh transaction ID', async () => {
-    const d = db(), fetch = ok();
-    expect(await reportGaPurchase(d.client, order, { fetch, env, newId: () => 'tx-1' })).toBe(true);
-    expect(d.rpc).toHaveBeenCalledWith('analytics_take_checkout_ids', { p_order: order.id });
+  it('sends one event with a fresh transaction ID for the taken ids', async () => {
+    const fetch = ok();
+    expect(await reportGaPurchase(order, ids, { fetch, env, newId: () => 'tx-1' })).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe('https://www.google-analytics.com/mp/collect?measurement_id=G-TEST1234&api_secret=secret-value-123');
     expect(JSON.parse(init.body).events[0].params.transaction_id).toBe('tx-1');
   });
 
-  it('still clears the ids but sends nothing without consent ids, configuration, or for a founder renewal', async () => {
+  it('sends nothing without consent ids, configuration, or for a founder renewal', async () => {
     for (const [taken, config, extra] of [[null, env, {}], [ids, {}, {}], [ids, env, { method_transition: 'founder_renewal' }]] as const) {
-      const d = db(taken), fetch = ok();
-      expect(await reportGaPurchase(d.client, { ...order, ...extra }, { fetch, env: config })).toBe(false);
-      expect(d.rpc).toHaveBeenCalledWith('analytics_take_checkout_ids', { p_order: order.id });
+      const fetch = ok();
+      expect(await reportGaPurchase({ ...order, ...extra }, taken, { fetch, env: config })).toBe(false);
       expect(fetch).not.toHaveBeenCalled();
     }
   });
 
-  it('never throws: database, network and HTTP failures are swallowed', async () => {
-    expect(await reportGaPurchase(db(null, { message: 'down' }).client, order, { fetch: ok(), env })).toBe(false);
-    expect(await reportGaPurchase(db().client, order, { fetch: vi.fn().mockRejectedValue(new Error('net')), env })).toBe(false);
-    expect(await reportGaPurchase(db().client, order, { fetch: vi.fn().mockResolvedValue({ ok: false, status: 400 }), env }))
-      .toBe(false);
+  it('never throws: network and HTTP failures are swallowed', async () => {
+    expect(await reportGaPurchase(order, ids, { fetch: vi.fn().mockRejectedValue(new Error('net')), env })).toBe(false);
+    expect(await reportGaPurchase(order, ids, { fetch: vi.fn().mockResolvedValue({ ok: false, status: 400 }), env })).toBe(false);
+  });
+});
+
+describe('takeCheckoutRefs (ANALYTICS-A7S)', () => {
+  const visitor = '0123456789abcdef0123456789abcdef';
+  it('takes the refs once and returns GA ids and the A7s visitor id in their formats only', async () => {
+    const d = db({ ...ids, a7sVisitor: visitor });
+    expect(await takeCheckoutRefs(d.client, order.id)).toEqual({ ga: ids, a7sVisitor: visitor });
+    expect(d.rpc).toHaveBeenCalledWith('analytics_take_checkout_ids', { p_order: order.id });
+    expect(await takeCheckoutRefs(db({ clientId: null, sessionId: null, a7sVisitor: visitor }).client, order.id))
+      .toEqual({ ga: null, a7sVisitor: visitor });
+    expect(await takeCheckoutRefs(db({ ...ids, a7sVisitor: 'x@y.z' }).client, order.id)).toEqual({ ga: ids, a7sVisitor: null });
+    expect(await takeCheckoutRefs(db(null).client, order.id)).toEqual({ ga: null, a7sVisitor: null });
+  });
+  it('never throws', async () => {
+    expect(await takeCheckoutRefs(db(null, { message: 'down' }).client, order.id)).toEqual({ ga: null, a7sVisitor: null });
   });
 });
 
 describe('store and withdraw', () => {
+  const visitor = '0123456789abcdef0123456789abcdef';
   it('stores only well-formed ids and never throws', async () => {
     const d = db(true);
     const requestedAt = new Date('2026-10-17T10:00:00Z');
-    expect(await storeGaCheckoutIds(d.client, 'user', 'order', ids, requestedAt)).toBe(true);
-    expect(d.rpc).toHaveBeenCalledWith('analytics_store_checkout_ids', { p_user: 'user', p_order: 'order',
-      p_client: ids.clientId, p_session: ids.sessionId, p_requested_at: '2026-10-17T10:00:00.000Z' });
+    expect(await storeCheckoutRefs(d.client, 'user', 'order', { ga: ids }, requestedAt)).toBe(true);
+    expect(d.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', { p_user: 'user', p_order: 'order',
+      p_client: ids.clientId, p_session: ids.sessionId, p_a7s: null, p_requested_at: '2026-10-17T10:00:00.000Z' });
+    const both = db(true);
+    expect(await storeCheckoutRefs(both.client, 'user', 'order', { ga: ids, a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:59:00Z' } },
+      requestedAt)).toBe(true);
+    // The earliest capture time counts, so neither id can outlive a withdrawal that came after it was read.
+    expect(both.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: ids.clientId, p_a7s: visitor,
+      p_requested_at: '2026-10-17T09:59:00.000Z' }));
+    const a7sOnly = db(true);
+    expect(await storeCheckoutRefs(a7sOnly.client, 'user', 'order', { a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:58:00Z' } },
+      requestedAt)).toBe(true);
+    expect(a7sOnly.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', { p_user: 'user', p_order: 'order',
+      p_client: null, p_session: null, p_a7s: visitor, p_requested_at: '2026-10-17T09:58:00.000Z' });
+    // ANALYTICS-A7S review: an untimed, skewed or bare visitor id is dropped (it could predate a withdrawal).
+    for (const bad of [visitor, { id: visitor }, { id: visitor, capturedAt: '2026-10-17T09:00:00Z' }, { id: 'x@y.z', capturedAt: '2026-10-17T09:59:00Z' }]) {
+      const d2 = db(true);
+      expect(await storeCheckoutRefs(d2.client, 'user', 'order', { a7sVisitor: bad }, requestedAt), JSON.stringify(bad)).toBe(false);
+      expect(d2.rpc).not.toHaveBeenCalled();
+    }
+    const skewedGa = db(true);
+    expect(await storeCheckoutRefs(skewedGa.client, 'user', 'order', { ga: { ...ids, capturedAt: '2026-10-17T09:00:00Z' },
+      a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:59:30Z' } }, requestedAt)).toBe(true);
+    expect(skewedGa.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: null, p_a7s: visitor }));
     const forged = db(true);
-    expect(await storeGaCheckoutIds(forged.client, 'user', 'order', { clientId: 'a@b.c', sessionId: '1' }, new Date())).toBe(false);
+    expect(await storeCheckoutRefs(forged.client, 'user', 'order', { ga: { clientId: 'a@b.c', sessionId: '1' }, a7sVisitor: 'x@y.z' },
+      new Date())).toBe(false);
     expect(forged.rpc).not.toHaveBeenCalled();
-    expect(await storeGaCheckoutIds(db(null, { message: 'x' }).client, 'user', 'order', ids, new Date())).toBe(false);
+    expect(await storeCheckoutRefs(db(null, { message: 'x' }).client, 'user', 'order', { ga: ids }, new Date())).toBe(false);
   });
 
   it('withdrawal surfaces a failure so the browser retries', async () => {
@@ -122,7 +158,8 @@ describe('effectiveRequestTime', () => {
   it('stores nothing for a skewed capture', async () => {
     for (const capturedAt of ['2026-10-17T10:30:00Z', '2026-10-17T08:00:00Z']) {
       const d = db(true);
-      expect(await storeGaCheckoutIds(d.client, 'user', 'order', { ...ids, capturedAt }, server)).toBe(false);
+      expect(await storeCheckoutRefs(d.client, 'user', 'order', { ga: { ...ids, capturedAt },
+        a7sVisitor: { id: '0123456789abcdef0123456789abcdef', capturedAt } }, server)).toBe(false);
       expect(d.rpc).not.toHaveBeenCalled();
     }
   });

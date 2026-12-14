@@ -46,7 +46,7 @@ export function SiteHeaderJ({ siteName, cta = J_NAV.cta, onlyBuilt = false }: { 
         <div className={styles.end}>
           <LanguageMenuJ className={styles.desktopOnly} />
           <Link href={J_NAV.login.href} className={cn(page.pillSmallLight, styles.desktopOnly)}>{J_NAV.login.label}</Link>
-          <Link href={SIGNUP_CTA_HREF} className={page.pillSmall} data-header-cta="">{cta}</Link>
+          <Link href={SIGNUP_CTA_HREF} className={page.pillSmall} data-header-cta="" data-a7s-event="cta_clicked" data-a7s-prop-location="header">{cta}</Link>
           <button type="button" className={styles.burger} aria-expanded={drawer} aria-controls={drawerId}
             aria-label={drawer ? J_NAV.close : J_NAV.menu} onClick={() => setDrawer(value => !value)}>
             {drawer ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}

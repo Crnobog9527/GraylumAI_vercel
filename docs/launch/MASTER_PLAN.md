@@ -92,8 +92,16 @@ Owner 2026-12-14 在 Mira 群（g-graylum#290）的原话：
 
 - 页面浏览和访客统计改由 A7s 浏览器脚本做（站点 `s_5viuq3kv`，Owner 指定的 `a7s-quality-privacy.js` 标签和属性）；pvuv 浏览器脚本下线。脚本照旧只在公开页、统计同意允许后加载，拒绝后清除并刷新。
 - AI 爬虫访问改报 A7s（服务端密钥 `A7S_SECRET_KEY`，只放服务端环境，由 Owner 配置）；pvuv 爬虫上报下线。
-- GA、Vercel Analytics、Speed Insights 不动。pvuv 的服务端注册和付款事件暂时保留，等 Owner 确认 A7s 业务埋点和漏斗方案后再一起替换；结账不等待任何统计。
-- 本条只记决定，不授权新增密钥、改正式环境或在 A7s 后台建漏斗、接付款。
+- GA、Vercel Analytics、Speed Insights 不动。结账不等待任何统计。
+- 业务埋点和漏斗：Owner 同日在 Mira 群（g-graylum#303）选择
+
+  > 上面的埋点和漏斗方案：照这个做（推荐）；A7s 脚本范围：扩到登录后页面（推荐）；付款怎么报给 A7s：服务器到账处发（推荐）；PR 2173 先合后验：同意先合后验（推荐）
+
+  - 事件：`signup_completed`（method）、`positioning_completed`、`paywall_viewed`（scene）、`checkout_started`（item）、`cta_clicked`（location，落地页和定价页主按钮）；付款由服务器在到账处报 `payment`/`renewal`（金额、币种、付款编号），结账时同步读一次 A7s 访客 id，读不到就不带。都不带邮箱、手机号、账号 id。
+  - 漏斗：① 首页 → 定价页 → signup_completed → checkout_started → revenue（7 天）；② paywall_viewed → checkout_started → revenue（24 小时）。
+  - 脚本范围扩到登录后应用的已知页面，仍需统计同意，路径里的 id 打码；后台、账号、结账、认证和敏感页面照旧不统计。
+  - pvuv 的服务端注册、结账、付款事件随之删除，pvuv 全部下线。
+- 本条只记决定，不授权新增密钥、改正式环境或开 A7s 付费版。
 
 **2026-12-11：小红书上线先不开，入口标"即将支持"，对标、读取和发布都不走小红书（RESEARCH-TOOLS、PUBLISH-MONITOR；取代 11-29"先等小红书"和 12-02"小红书暂放"的等待安排）**
 
@@ -4879,7 +4887,7 @@ node scripts/plan-progress.mjs --ref origin/staging
 | **5 上线后** | INTEGRATION-BASE → V3-FEISHU、SOCIAL-SYNC | **2026-11-22 Owner 决定暂不接飞书，这两项暂停（第 2.1 节 2026-11-22）。** 2026-11-14 Owner 把 INTEGRATION-BASE、V3-FEISHU 改为上线前**（第 2.1 节 2026-11-14），**同日选定缩小版：作品一键写入飞书多维表格，授权码连接，只做飞书，只给 Pro/Gold**（第 2.1 节 2026-11-14 飞书条）。沿用 v11 §8（C1 套餐式自动追踪已确认）。2026-10-13：SOCIAL-SYNC 并入 PUBLISH-MONITOR 上线前完成（第 2.1 节），本行只剩 INTEGRATION-BASE、V3-FEISHU | — | 高 | 大 | INTEGRATION-BASE：阻塞：Owner 2026-11-22 决定暂不接飞书；V3-FEISHU：阻塞：Owner 2026-11-22 决定暂不接飞书；SOCIAL-SYNC：关闭：2026-10-13 并入 PUBLISH-MONITOR 上线前完成 |
 | | ANALYTICS-POSTHOG | **已关闭（2026-11-22，Owner 决定改用 pvuv，见第 2.1 节 2026-11-22；由 ANALYTICS-PVUV 取代）**。原内容：用户归因接入 PostHog 云（美国区）（第 2.1 节 2026-10-21，已被取代） | — | — | — | 关闭：Owner 2026-11-22 改用 pvuv |
 | | ANALYTICS-PVUV | **2026-11-22 Owner 决定，上线前做**（第 2.1 节 2026-11-22）：照 Shotviva 现在的 pvuv 做法实现 Graylum 的访问和来源统计（页面浏览、访客去重、来源归因），按 Graylum 自己的代码写；跟随现有 Termly 同意状态；注销时删除该用户的统计数据。具体范围以 Shotviva 方案到后总控出的方案为准 | 进行中：浏览器端 [#2036](https://github.com/Crnobog9527/GraylumAI_vercel/pull/2036)、服务器事件和 AI 爬虫 [#2037](https://github.com/Crnobog9527/GraylumAI_vercel/pull/2037)；等 Owner 在 pvuv.ai 建站点并填 staging 变量后验收 | 中（含注销对接） | 待方案 | — |
-| | ANALYTICS-A7S | 访问统计改用 A7s（第 2.1 节 2026-12-14）：浏览器页面浏览替换 pvuv 脚本、AI 爬虫改报 A7s；业务埋点和漏斗等 Owner 确认方案 | ANALYTICS-PVUV | 普通 | 小 / 1–2 | — |
+| | ANALYTICS-A7S | 访问统计改用 A7s（第 2.1 节 2026-12-14）：浏览器页面浏览替换 pvuv 脚本、AI 爬虫改报 A7s；业务埋点 5 个、服务器报付款、两个漏斗；pvuv 全部下线 | ANALYTICS-PVUV | 普通 | 小 / 1–2 | — |
 | | CHARGEBACK | **2026-11-14 Owner 改为上线前**（第 2.1 节 2026-11-14）；**范围以第 2.1 节 2026-11-14"拒付处理上线前四块全做"为准**：G1 判输结案（Owner 点按钮）、G2 判赢补发加重订邮件、G3 申诉材料汇总页（不自动提交）、G4 未结或判输拒付不能再买；账单商户名"GRAYLUM AI"由 Owner 在 Stripe 正式后台设置。以下旧写法里与之冲突的（"上线后""限制反复拒付"未定规则、账单商户名由 Waffo 控制）以该条为准。方向（Owner 2026-10-04，第 2.1 节第 51 项，[记录 W](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5981381009)、[记录 X](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5981808905)；**上线后任务，不阻塞上线**）：拒付最终判定输了，按商品分别处理：订阅按退款规则处理这一期（扣掉还没用完的积分、终止这份订阅以后的积分发放，是创始会员的立即结束创始身份，名额不放回）；微信一次性会员结束这一期，1 年期的终止以后按月发放的积分、扣掉这一期还没用完的积分（是创始会员的同样结束创始身份）；订阅和微信一次性会员被冻结的已发积分判输扣回、判赢解冻，不动其他来源（[记录 AC](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5982525998)）；积分包扣回这个包里没用完的积分、判赢解冻，不动其他来源的积分（[记录 Z](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5982115736)）；所有拒付都不自动接受，由 Owner 人工处理（[记录 Y](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5982111397)）；赢了就解除 PAY-DISPUTE-GUARD 的冻结、恢复，按幂等处理（拒付期间被暂停的按月积分，判赢后按原发放日逐期补发，幂等，不改变原会员期限和发放日期，不延到原到期日之后）；订阅判赢后不自动恢复扣费，提醒用户自己重新订阅；判输时订阅终止（[记录 AD](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5982615688)），具体由 CHARGEBACK 方案提出、Owner 批准；一键导出申诉材料（用收款核心的同意记录和订单、付款、Stripe 记录；PAY-EVIDENCE 已于 2026-10-19 决定不做，不采集付款 IP/设备证据）；限制同一人反复拒付；信用卡账单商户名（由 Waffo 控制）。续费和到期提醒归 PAY-NOTIFY，拒付事件接收和可撤回冻结归 PAY-DISPUTE-GUARD，上线前完成（2026-10-09 拆分）。拒付通知方式、举证截止日和手续费（每笔 $25）已由 [Waffo 2026-10-10 答复](https://github.com/Crnobog9527/GraylumAI_vercel/pull/752#issuecomment-6095292601)；开工前仍须向 Waffo 核实要交的材料和账单商户名。2026-10-12 补充：新订单改走 Stripe（MP 订单由 Stripe 作为记录商户处理拒付，大陆通道和钱包单笔由我们处理），上文 Waffo 的通知方式、手续费、材料和账单商户名只适用于旧 Waffo 订单；按 Stripe 的做法实施时由方案细化 | PAY-STRIPE-MP、PAY-NOTIFY、PAY-DISPUTE-GUARD；拒付材料和账单商户名核实（旧 Waffo 订单仍向 Waffo 核实） | 高 | 待实施方案细化 | — |
 | | LEARN-1 | 第 6.3 节：读取用户数据、依赖数据使用同意（2026-10-12：同意开关上线先隐藏，LEARN-1 做问题案例分析时再定开关方案，第 2.1 节） | 有真实用户 | 高 | 中 | — |
 | | LEARN-2 | 第 6.3 节：读取用户数据和社媒作品数据、依赖数据使用同意（同上） | 有真实用户 / PUBLISH-MONITOR（2026-10-13 起取代 SOCIAL-SYNC） | 高 | 中 | — |

@@ -1,13 +1,14 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Local-only ANALYTICS 0280 verification: GA checkout ids stored only in the right shape for the buyer's own unpaid
 // order, taken at most once (also under concurrency), withheld after a consent withdrawal, expired after the 45-minute window, refused when the request began before a withdrawal,
-// grants, and account-erasure cleanup.
+// grants, and account-erasure cleanup. ANALYTICS-A7S 0569: the A7s visitor id rides the same hand-off, alone or with GA's ids.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 
 const migrationPath = 'packages/db/migrations/0280_analytics_purchase_report.sql';
+const a7sMigrationPath = 'packages/db/migrations/0569_analytics_checkout_a7s_visitor.sql';
 const db = await localDb(), c = db.client;
 const report = { build: db.build, migration: '0280', checks: [] };
 const v = async (sql, args = [], client = c) => (await client.query(sql, args)).rows[0]?.v;
@@ -19,10 +20,12 @@ try {
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const before = await v(catalogSql);
   await c.query(read(migrationPath));
+  await c.query(read(a7sMigrationPath));
   assert.deepEqual(await v(catalogSql), before);
   ok('reapplication after the full chain preserves the complete catalog');
 
   const fns = ['analytics_store_checkout_ids(uuid,uuid,text,text,timestamp with time zone)', 'analytics_take_checkout_ids(uuid)',
+    'analytics_store_checkout_refs(uuid,uuid,text,text,text,timestamp with time zone)',
     'analytics_withdraw_consent(uuid)', 'analytics_prune_checkout_ids()'];
   for (const f of fns) {
     for (const role of ['anon', 'authenticated']) {
@@ -43,7 +46,7 @@ try {
     try { await code(c.query('SELECT analytics_take_checkout_ids($1)', [randomUUID()]), '42501'); }
     finally { await c.query('RESET ROLE'); }
   }
-  ok('clients have no table or function access; service_role only through the four functions; RLS on');
+  ok('clients have no table or function access; service_role only through the five functions; RLS on');
 
   // Fixtures: the purchase contracts are covered by the pay-waffo suites; only order ownership and fulfilment matter.
   for (const { conname } of (await c.query("SELECT conname FROM pg_constraint WHERE conrelid='payment_orders'::regclass"
@@ -87,10 +90,38 @@ try {
 
   assert.equal(await store(buyer, unpaid), true);
   assert.equal(await store(buyer, unpaid, '987.654', '42'), true, 'a repeated checkout replaces the ids');
-  assert.deepEqual(await take(unpaid), { clientId: '987.654', sessionId: '42' });
+  assert.deepEqual(await take(unpaid), { clientId: '987.654', sessionId: '42', a7sVisitor: null });
   assert.equal(await take(unpaid), null, 'a replay gets nothing');
   assert.equal(await rows(buyer), 0);
   ok('take returns the ids once and clears them; a replay gets nothing');
+
+  // ANALYTICS-A7S 0569: the A7s visitor id alone, with GA's ids, or forged.
+  const visitor = '0123456789abcdef0123456789abcdef';
+  const refs = (u, o, client, session, a7s, requestedAt = null) =>
+    v('SELECT analytics_store_checkout_refs($1,$2,$3,$4,$5,coalesce($6::timestamptz,clock_timestamp())) v',
+      [u, o, client, session, a7s, requestedAt]);
+  const a7sOrder = await order(buyer);
+  for (const bad of ['user@example.com', visitor.toUpperCase(), `${visitor}0`, null]) {
+    assert.equal(await refs(buyer, a7sOrder, null, null, bad), false, String(bad));
+  }
+  assert.equal(await refs(buyer, a7sOrder, '1.2', null, null), false, 'half a GA pair alone stores nothing');
+  assert.equal(await refs(other, a7sOrder, null, null, visitor), false, 'someone else\'s order');
+  assert.equal(await refs(buyer, paid, null, null, visitor), false, 'an already fulfilled order');
+  assert.equal(await rows(buyer), 0);
+  assert.equal(await refs(buyer, a7sOrder, null, null, visitor), true);
+  assert.deepEqual(await take(a7sOrder), { clientId: null, sessionId: null, a7sVisitor: visitor });
+  assert.equal(await refs(buyer, a7sOrder, '1.2', 'bad', visitor), true, 'a malformed GA pair is dropped, the visitor kept');
+  assert.equal(await refs(buyer, a7sOrder, '987.654', '42', visitor), true, 'a repeated checkout replaces both');
+  assert.deepEqual(await take(a7sOrder), { clientId: '987.654', sessionId: '42', a7sVisitor: visitor });
+  await code(c.query("INSERT INTO analytics_checkout_ids(order_id,user_id,client_id,session_id) VALUES($1,$2,'1.2',NULL)",
+    [await order(buyer), buyer]), '23514');
+  await code(c.query('INSERT INTO analytics_checkout_ids(order_id,user_id) VALUES($1,$2)', [await order(buyer), buyer]), '23514');
+  const withdrawnA7s = await order(buyer);
+  const a7sStarted = await v('SELECT clock_timestamp() v');
+  await v('SELECT analytics_withdraw_consent($1) v', [buyer]);
+  assert.equal(await refs(buyer, withdrawnA7s, null, null, visitor, a7sStarted), false, 'a request begun before a withdrawal');
+  assert.equal(await rows(buyer), 0);
+  ok('A7s visitor id: stored alone or with GA ids in its own format only, taken once, refused after a withdrawal; a row holds an id');
 
   // Concurrent deliveries of the same order (checkout.session.completed and invoice.paid): exactly one report.
   const raced = await order(buyer);
@@ -116,7 +147,7 @@ try {
   assert.equal(await rows(buyer), 0, 'and cleared anyway');
   // Consent given again later: a new checkout is reported.
   await store(buyer, b);
-  assert.deepEqual(await take(b), { clientId: '123456789.1700000000', sessionId: '1700000000' });
+  assert.deepEqual(await take(b), { clientId: '123456789.1700000000', sessionId: '1700000000', a7sVisitor: null });
   ok('withdrawal clears pending ids; ids older than the last withdrawal are withheld; renewed consent reports again');
 
   // A request that began before the withdrawal cannot bring the ids back, whenever it finishes (provider call in flight).

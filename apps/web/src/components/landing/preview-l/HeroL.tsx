@@ -33,7 +33,8 @@ export function HeroL({ note }: { note: string }) {
             {L_HERO_PROMISE.split(/(?<=，)/).map(part => <span key={part}>{part}</span>)}
           </p>
           <div className={hero.actions}>
-            <Link href={SIGNUP_CTA_HREF} className={page.pill}>{HERO.primaryCta}<ArrowRight size={18} aria-hidden="true" /></Link>
+            <Link href={SIGNUP_CTA_HREF} className={page.pill}
+              data-a7s-event="cta_clicked" data-a7s-prop-location="hero">{HERO.primaryCta}<ArrowRight size={18} aria-hidden="true" /></Link>
             <p className={hero.note}>{note}</p>
           </div>
         </div>

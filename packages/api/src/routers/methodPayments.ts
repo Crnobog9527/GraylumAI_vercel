@@ -2,8 +2,7 @@ import { observeFailoverUpgrade } from '../services/payments/failoverAfterFulfil
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { assertCheckoutRateLimit, getStripeAppUrl, getStripeClient } from '../services/stripe';
 import { methodCheckoutInputSchema } from '../services/payments/methodPurchase';
-import { checkoutValue, storeGaCheckoutIds } from '../services/analytics/gaPurchase';
-import { pvuvVisitorId, reportOrderEvent } from '../services/analytics/pvuv';
+import { checkoutValue, storeCheckoutRefs } from '../services/analytics/gaPurchase';
 import { createWalletCheckout } from '../services/payments/walletCheckout';
 import { createStripeCardCheckout } from '../services/payments/stripeMethodCheckout';
 import { readPaymentMethodRoutes, assertPaymentMethodRoute, isCardMethod } from '../services/payments/methodRouting';
@@ -50,7 +49,7 @@ export const methodPaymentProcedures = {
   }),
   methodCheckout: protectedProcedure.input(methodCheckoutInputSchema).mutation(async ({ ctx, input: request }) => {
     // GA ids never reach the purchase (checkout_request, Stripe metadata); they are kept beside the order.
-    const { analytics, stripeTestClockCustomerId, ...input } = request;
+    const { analytics, a7sVisitor, stripeTestClockCustomerId, ...input } = request;
     // Stamped before the provider is called: ids are refused if consent was withdrawn after this moment.
     const requestedAt = new Date();
     try {
@@ -84,10 +83,12 @@ export const methodPaymentProcedures = {
           ? createStripeCardCheckout({ ...common, stripe: getStripeClient(), stripeTestClockCustomerId })
           : createWalletCheckout({ ...common, stripe: getStripeClient() }));
       if (result.state !== 'open') return result;
-      if (analytics !== undefined) await storeGaCheckoutIds(ctx.supabaseAdmin, ctx.profileId, result.orderId, analytics, requestedAt);
-      // ANALYTICS-PVUV: checkout_start, once per order, after the response when the host allows (statistics only; never throws).
-      reportOrderEvent(ctx.supabaseAdmin, result.orderId, 'checkout_start', result.orderId, {
-        userId: ctx.profileId, visitorId: pvuvVisitorId(ctx.headers), scheduleAfter: ctx.scheduleAfter });
+      // GA ids and the A7s visitor id (ANALYTICS-A7S), each only when the browser sent one under statistics consent. Kept
+      // after the response: the buyer is never held up by statistics (storeCheckoutRefs never throws).
+      if (analytics !== undefined || a7sVisitor !== undefined) {
+        const keep = () => storeCheckoutRefs(ctx.supabaseAdmin, ctx.profileId, result.orderId, { ga: analytics, a7sVisitor }, requestedAt);
+        if (ctx.scheduleAfter) ctx.scheduleAfter(keep); else void keep();
+      }
       // The order's pre-tax amount for the browser's begin_checkout (statistics only; null when unreadable).
       return { ...result, checkoutValue: await checkoutValue(ctx.supabaseAdmin, ctx.profileId, result.orderId) };
     } catch (error) {
