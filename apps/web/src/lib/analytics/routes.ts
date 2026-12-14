@@ -115,8 +115,9 @@ export function routeTemplate(pathname: string): string | null {
 const EMAIL_LIKE_PATH = /[^/\s]+(?:@|%40)[^/\s]+/i;
 // A long path segment made of token characters (hex, base64url, JWT parts): an invite, reset or share key.
 const TOKEN_LIKE_SEGMENT = /^(?=.*\d)[A-Za-z0-9_-]{32,}$/;
-/** Logged-in and money pages: third-party page statistics never load or report there. */
-const PRIVATE_STATS_PREFIXES = ['/app', '/admin', '/account', '/checkout', '/billing', '/api'];
+/** Logged-in and money pages: third-party page statistics never load or report there. `/access-denied` is where an
+ * admin or other refused address lands (AdminGuard), so it stays as private as the page that sent the visitor there. */
+const PRIVATE_STATS_PREFIXES = ['/app', '/admin', '/account', '/checkout', '/billing', '/api', '/access-denied'];
 
 /**
  * A page third-party page statistics (A7s, ANALYTICS-A7S) may count: public, not sensitive, and no email- or token-like

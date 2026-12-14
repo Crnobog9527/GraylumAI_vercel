@@ -155,15 +155,29 @@ export async function withdrawGaConsent(db: SupabaseClient, userId: string) {
 }
 
 /** The opened order's pre-tax amount in dollars for the browser's begin_checkout, or null (statistics only). */
-export async function checkoutValue(db: SupabaseClient, userId: string, orderId: string): Promise<number | null> {
+export async function checkoutValue(db: SupabaseClient, userId: string, orderId: string,
+  budgetMs = CHECKOUT_VALUE_BUDGET_MS): Promise<number | null> {
+  const read = (async () => {
+    try {
+      const row = await db.from('payment_orders').select('amount_total').eq('id', orderId).eq('user_id', userId).maybeSingle();
+      const cents = row.data?.amount_total;
+      return row.error || typeof cents !== 'number' ? null : Number(centsToMajor(cents));
+    } catch {
+      return null;
+    }
+  })();
+  // The buyer's hand-off to the payment page never waits on statistics (Owner 2026-12-14): a slow read gives null.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), budgetMs); });
   try {
-    const row = await db.from('payment_orders').select('amount_total').eq('id', orderId).eq('user_id', userId).maybeSingle();
-    const cents = row.data?.amount_total;
-    return row.error || typeof cents !== 'number' ? null : Number(centsToMajor(cents));
-  } catch {
-    return null;
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+/** How long the checkout answer may wait for the order's value before going without it (statistics only). */
+export const CHECKOUT_VALUE_BUDGET_MS = 300;
 
 /** Daily clean-up of ids that were never taken (well past their 45-minute window). Best effort. */
 export async function pruneGaCheckoutIds(db: SupabaseClient) {

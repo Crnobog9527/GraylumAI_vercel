@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { checkoutValue, effectiveRequestTime, gaServerConfig, parseGaCheckoutIds, purchaseEvent, reportGaPurchase, storeCheckoutRefs,
+import { CHECKOUT_VALUE_BUDGET_MS, checkoutValue, effectiveRequestTime, gaServerConfig, parseGaCheckoutIds, purchaseEvent, reportGaPurchase, storeCheckoutRefs,
   takeCheckoutRefs, withdrawGaConsent } from './gaPurchase';
 
 const env = { NEXT_PUBLIC_GA4_MEASUREMENT_ID: 'G-TEST1234', GA4_API_SECRET: 'secret-value-123' };
@@ -139,6 +139,18 @@ describe('checkoutValue', () => {
     expect((db as unknown as { chain: { eq: ReturnType<typeof vi.fn> } }).chain.eq).toHaveBeenCalledWith('user_id', 'user');
     expect(await checkoutValue(read(null), 'user', 'order')).toBeNull();
     expect(await checkoutValue(read(null, { message: 'x' }), 'user', 'order')).toBeNull();
+  });
+  it('never holds the checkout answer for a slow read: past its budget the value is null', async () => {
+    vi.useFakeTimers();
+    try {
+      const chain = { select: () => chain, eq: () => chain, maybeSingle: () => new Promise(() => {}) };
+      const slow = { from: () => chain } as unknown as SupabaseClient;
+      const value = checkoutValue(slow, 'user', 'order');
+      await vi.advanceTimersByTimeAsync(CHECKOUT_VALUE_BUDGET_MS);
+      expect(await value).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
