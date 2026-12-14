@@ -11,8 +11,11 @@ import { isPublicStatsPath } from './routes';
  * Privacy: the page address goes without its query or fragment, the referrer as its origin, and logged-in, money, sensitive,
  * email- or token-like paths never leave (the same page rule as the browser tracker).
  */
-export const AUTOMATED =
-  /bot|crawl|spider|slurp|scrap|fetch|preview|headless|python|curl|wget|http-?client|okhttp|axios|undici|go-http|java\/|ChatGPT|OpenAI|Claude|Anthropic|Perplexity|GoogleOther|Bytespider|meta-external|Mistral|cohere|DeepSeek/i;
+// A7s's AUTOMATED pattern, word for word, split only to keep lines short.
+export const AUTOMATED = new RegExp([
+  'bot|crawl|spider|slurp|scrap|fetch|preview|headless|python|curl|wget|http-?client|okhttp|axios|undici|go-http|java\\/',
+  'ChatGPT|OpenAI|Claude|Anthropic|Perplexity|GoogleOther|Bytespider|meta-external|Mistral|cohere|DeepSeek',
+].join('|'), 'i');
 const ASSET = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|mp4|webm)$/i;
 const COLLECT_URL = 'https://a7s.ai/api/collect';
 const TIMEOUT_MS = 5000;
