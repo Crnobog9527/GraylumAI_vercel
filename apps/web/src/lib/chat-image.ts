@@ -1,16 +1,19 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /*
  * PUBLISH-MONITOR B2: screenshots for one free chat message, each made a JPEG in the browser within LIB-2d's limits (the server checks
- * them again, chatImage.ts): at most 2048 px a side, the short side at least 64 px, at most 4:1, and a data URL of at most 819,223
- * bytes (a 614,400-byte JPEG). A taller screenshot is padded with white to 4:1 rather than refused. The data URLs live only in the
- * page until they are sent; the server then keeps them with the message as chat photos (Owner 2026-11-13).
+ * them again, chatImage.ts: at most 2048 px a side and an 819,223-byte data URL). The composer stays well inside them so that ten
+ * images fit in one request (Owner 2026-12-14: "图片最多一次支持 10 张"): at most 1568 px a side (the size Claude and Gemini scale
+ * larger images down to anyway), the short side at least 64 px, at most 4:1, and a data URL of at most 340,000 bytes. A taller
+ * screenshot is padded with white to 4:1 rather than refused. The data URLs live only in the page until they are sent; the server then
+ * keeps them with the message as chat photos (Owner 2026-11-13).
  */
-export const CHAT_IMAGE_MAX_EDGE = 2048;
+export const CHAT_IMAGE_MAX_EDGE = 1568;
 export const CHAT_IMAGE_MIN_EDGE = 64;
 export const CHAT_IMAGE_MAX_ASPECT = 4;
-export const CHAT_IMAGE_MAX_DATA_URL_BYTES = 819_223;
-/** As the server's CHAT_MAX_IMAGES: four images and the longest message stay under the 4.5 MB request body. */
-export const CHAT_MAX_IMAGES = 4;
+/** Ten of these (3.4 MB) and the longest message (200,000 characters, at most 600,000 bytes) stay under Vercel's 4.5 MB request body. */
+export const CHAT_IMAGE_MAX_DATA_URL_BYTES = 340_000;
+/** As the server's CHAT_MAX_IMAGES. */
+export const CHAT_MAX_IMAGES = 10;
 const QUALITIES = [0.9, 0.8, 0.7, 0.6, 0.5];
 /** Each step down after the qualities run out (a very detailed screenshot). */
 const SHRINK = 0.8;

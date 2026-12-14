@@ -12,7 +12,8 @@ const url = (width: number, height: number, filler = 0) => JPEG_DATA_URL_PREFIX
 describe('chat images', () => {
   it('are 1 to 4 JPEGs, each within LIB-2d limits: 614,400 bytes and 2048 px a side, short side 64, at most 4:1', () => {
     expect(chatImages([url(1170, 2048)])).toMatchObject([{ width: 1170, height: 2048, url: url(1170, 2048) }]);
-    expect(chatImages(Array(CHAT_MAX_IMAGES).fill(url(800, 600)))).toHaveLength(4);
+    expect(CHAT_MAX_IMAGES, 'Owner 2026-12-14: up to ten images a message').toBe(10);
+    expect(chatImages(Array(CHAT_MAX_IMAGES).fill(url(800, 600)))).toHaveLength(CHAT_MAX_IMAGES);
     expect(chatImages(Array(CHAT_MAX_IMAGES + 1).fill(url(800, 600)))).toBeNull();
     expect(chatImages([])).toBeNull();
     for (const bad of [url(2049, 1000), url(1000, 1000, 614_400), url(1, 1), url(100, 500),
@@ -45,12 +46,12 @@ describe('the OpenRouter adapter and a turn-core chat image', () => {
       ...[image].flat().map(one => ({ type: 'image_url', image_url: { url: one } }))] }] });
   const adapter = () => openRouterAdapter({ credential: async () => 'LOCAL_SYNTHETIC_KEY', transport: vi.fn(async () => new Response('{}')) });
 
-  it('sends the images its quote admitted (up to 4), with OpenRouter told the image itself costs nothing', async () => {
+  it('sends the images its quote admitted (up to CHAT_MAX_IMAGES), with OpenRouter told the image itself costs nothing', async () => {
     const admitted = identity('0', { maxDataUrlBytes: 819_223, maxEdge: 2048 });
     await expect(adapter().prepareDispatch({ input: body(url(1170, 2048), admitted.providerLimits) }, admitted)).resolves.toBeTypeOf('function');
-    await expect(adapter().prepareDispatch({ input: body(Array(4).fill(url(800, 600)), admitted.providerLimits) }, admitted))
+    await expect(adapter().prepareDispatch({ input: body(Array(CHAT_MAX_IMAGES).fill(url(800, 600)), admitted.providerLimits) }, admitted))
       .resolves.toBeTypeOf('function');
-    await expect(adapter().prepareDispatch({ input: body(Array(5).fill(url(800, 600)), admitted.providerLimits) }, admitted))
+    await expect(adapter().prepareDispatch({ input: body(Array(CHAT_MAX_IMAGES + 1).fill(url(800, 600)), admitted.providerLimits) }, admitted))
       .rejects.toThrow('REQUEST_DENIED');
     expect(JSON.parse(body(url(10, 10), admitted.providerLimits)).provider.max_price.image).toBe(0);
   });

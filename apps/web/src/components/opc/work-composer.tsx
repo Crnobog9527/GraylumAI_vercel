@@ -11,7 +11,8 @@ import { useComposerReferences } from './reference-menu';
 import { ComposerView, SkillMenuView } from './composer-view';
 import { attachmentAccept, attachmentFormatsText, useComposerAttachments } from './composer-attachments';
 import { ComposerImages, type ChatImages } from './composer-image';
-import { CHAT_MAX_IMAGES, imageFiles } from '@/lib/chat-image';
+import { CHAT_MAX_IMAGES, imageFiles, type ChatImage } from '@/lib/chat-image';
+import { HANDOFF_IMAGES_KEY, keepHandoffImages } from '@/lib/chat-image-handoff';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 import dynamic from 'next/dynamic';
 
@@ -174,11 +175,15 @@ export function useFreeConversation(options:{withReferences?:boolean}={}){
   const result=await start.mutateAsync({requestId:request.current,scope:{kind:'positioning_draft'}});
   return result.sessionId as string;
  }
- async function send(input:string,moduleId=''){
+ async function send(input:string,moduleId='',images:readonly ChatImage[]=[]){
   if(!input.trim()||start.isPending)return;setError('');
   request.current ||= crypto.randomUUID();
   try{
    const result=await start.mutateAsync({requestId:request.current,scope:{kind:'positioning_draft'}});
+   // The first message's images wait for the conversation page in this browser (chat-image-handoff.ts); none kept, none sent.
+   if(images.length)try{await keepHandoffImages(result.sessionId as string,images);}
+   catch{setError('图片没能暂存到这台浏览器，请移除图片后发送，或进入对话后再添加。输入已保留。');return;}
+   if(images.length)sessionStorage.setItem(HANDOFF_IMAGES_KEY+result.sessionId,String(images.length));
    const sendId=crypto.randomUUID();
    localStorage.setItem('opc-runtime-input:'+result.sessionId,input);
    const named=referencesNamedIn(input,references);

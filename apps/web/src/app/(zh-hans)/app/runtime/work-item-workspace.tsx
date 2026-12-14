@@ -17,6 +17,8 @@ import {
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
 import { ContentEditor } from '@/components/opc/content-editor';
 import { WorkComposer } from '@/components/opc/work-composer';
+import { ImageDropHint, useChatImages, useImageDrop } from '@/components/opc/composer-image';
+import { PHOTO_MARK, photosOfTurns } from '@/lib/chat-photos';
 import composerStyles from '@/components/opc/work-composer.module.css';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { QueryNotice } from '@/components/opc/query-notice';
@@ -87,6 +89,8 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   });
 
   const cut = useBalanceCut(chat.view);
+  // Owner 2026-12-14: images in the topic window too, as in free chat (up to CHAT_MAX_IMAGES, kept with the message as chat photos).
+  const images = useChatImages(), drop = useImageDrop(images);
 
   const workItem = useMemo(() => {
     for (const business of library.data?.businesses ?? [])
@@ -109,7 +113,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
 
   const { save, setType, editPending } = useWorkItemSteps({ library, versions, workItem, saveKey, setError, setSaving, setTypePending });
 
-  async function send(text: string, shown: string | null, requestKey = true) {
+  async function send(text: string, shown: string | null, requestKey = true, withImages = false) {
     const url = new URL(location.href);
     const requestId = requestIdFor(requestKey ? url.searchParams.get('request') : null, readPending(localStorage, sessionId), text, undefined, []);
     url.searchParams.set('request', requestId);
@@ -120,9 +124,11 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
       markPendingRestored(localStorage, sessionId);
     });
     setOutgoing(shown);
-    const answer = await chat.send(text, requestId, { workItem: true });
+    const sentImages = withImages ? images.images : [];
+    if (withImages) images.set([]);
+    const answer = await chat.send(text, requestId, { workItem: true, ...(sentImages.length ? { images: sentImages.map(image => image.url) } : {}) });
     setOutgoing(null);
-    if (answer === 'kept') restore();
+    if (answer === 'kept') { restore(); images.restore(sentImages); }
     if (answer !== 'unknown') {
       forgetPending(localStorage, sessionId);
       const done = new URL(location.href);
@@ -131,9 +137,9 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
     }
   }
   async function submit() {
-    if (busy || !workItem || !choices.data || !input.trim()) return;
+    if (busy || !workItem || !choices.data || !input.trim() || images.busy) return;
     setError('');
-    await send(input, input);
+    await send(input, input, true, true);
   }
   async function guide() {
     if (!workItem || !methodId || contentType === 'unknown') return;
@@ -194,8 +200,15 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   const chains = cutChains(replies, asked);
   // VOICE-ABORT-FIX: a question whose round was voided (no saved reply) still shows where it was asked, as in the free chat.
   const unanswered = unansweredByPlace(messages);
+  // Chat photos: a message sent with images shows them; read again when a reply is added (its photos are kept), as in free chat.
+  const photoMarked = messages.some(m => m.role === 'user' && m.content.startsWith(PHOTO_MARK));
+  const photos = trpc.chatPhotos.list.useQuery({ sessionId }, { enabled: photoMarked, staleTime: 30_000, retry: 1 });
+  const photosByTurn = useMemo(() => photosOfTurns(photos.data ?? []), [photos.data]);
+  const refetchPhotos = photos.refetch;
+  useEffect(() => { if (photoMarked) void refetchPhotos(); }, [photoMarked, replies.length, refetchPhotos]);
   const unansweredAt = (place: number) => (unanswered.get(place) ?? []).filter(m => !m.content.startsWith(WORK_CONTINUE)).map(m =>
-    <RuntimeTurnView key={'unanswered-' + m.seq} userText={shownRuntimeInput(m.content)}>
+    <RuntimeTurnView key={'unanswered-' + m.seq} userText={shownRuntimeInput(m.content)}
+      photos={m.turnId === null ? undefined : photosByTurn.get(m.turnId)}>
       <ChatInlineNotice tone="status">{UNANSWERED_NOTE}</ChatInlineNotice>
     </RuntimeTurnView>);
   const signature = transcriptSignature(messages.map(m => m.seq).join('|'), outgoing ? { text: outgoing } : null);
@@ -273,7 +286,9 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
         ) : undefined
       }
     >
-      <main className={`${workStyles.conversation} flex h-full min-h-0 flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]`}>
+      <main className={`${workStyles.conversation} relative flex h-full min-h-0 flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]`}
+        {...drop.props}>
+        <ImageDropHint show={drop.dragging}/>
         <RuntimeHeader
           title={workItem?.title ?? '工作对话'}
           meta={
@@ -343,6 +358,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
                 {unansweredAt(index)}
                 <RuntimeTurnView
                   userText={question && !question.startsWith(WORK_CONTINUE) ? shownRuntimeInput(question) : null}
+                  photos={reply.turnId === null ? undefined : photosByTurn.get(reply.turnId)}
                   completed={canSave}
                 >
                   {reply.turnId !== null && <TurnStepList steps={chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? []} />}
@@ -389,6 +405,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
               onSend={() => void submit()}
               sendDisabled={busy || !workItem || !choices.data}
               sessionId={sessionId}
+              images={images}
               showSkills={false}
               note={
                 isVideo

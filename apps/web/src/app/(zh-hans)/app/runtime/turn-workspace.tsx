@@ -11,7 +11,8 @@ import {
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
 import { useBalanceCut } from '@/hooks/use-balance-cut';
 import { WorkComposer } from '@/components/opc/work-composer';
-import { useChatImages } from '@/components/opc/composer-image';
+import { ImageDropHint, useChatImages, useImageDrop } from '@/components/opc/composer-image';
+import { forgetHandoffImages, HANDOFF_IMAGES_KEY, readHandoffImages } from '@/lib/chat-image-handoff';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { SaveReplyButton, SessionResultsPanel } from '@/components/opc/session-results';
 import { offersSave } from '@/lib/session-results';
@@ -43,6 +44,8 @@ import { QueryNotice } from '@/components/opc/query-notice';
 import { MinutesButton, SessionMinutesPanel, useSessionMinutes } from '@/components/opc/session-minutes';
 import { asksForMinutes } from '@/lib/session-minutes';
 
+const HANDOFF_LOST = '首页附的图片没能带进对话，这条消息还没有发送：请重新添加图片后再发送。';
+
 /*
  * CORE-PATH-V2 V2-10: the free conversation on the turn path (core_path_v2.enabled). Each user message and the reply saved with it
  * (session_messages) is one turn of the transcript. A conversation with old-path history never gets here (page.tsx). An ordinary conversation has no
@@ -65,8 +68,23 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   const minutesShown = minutes.running || Boolean(minutes.notice) || minutes.items.some(item => item.available && item.body);
   const scrollArea = useRef<HTMLDivElement>(null), scrollState = useRef({ key: '', follow: true, signature: '' });
   const [skillId, setSkillId] = useState(''), [references, setReferences] = useState<LibraryReference[]>([]);
-  const images = useChatImages();
+  const images = useChatImages(), drop = useImageDrop(images);
   const firstSent = useRef(false);
+  // The start page's images for the first message (chat-image-handoff.ts): back in the box before the first send goes out. When they
+  // cannot be read the message is not sent by itself: it stays in the box, with a note to add the images again.
+  const [handoff, setHandoff] = useState<'reading' | 'ready' | 'lost'>('reading');
+  const setImages = images.set, refuseImages = images.refuse;
+  useEffect(() => {
+    let alive = true;
+    if (!sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) { setHandoff('ready'); return; }
+    setHandoff('reading');
+    readHandoffImages(sessionId).then(kept => {
+      if (!alive) return;
+      if (kept.length) setImages(kept); else refuseImages(HANDOFF_LOST);
+      setHandoff(kept.length ? 'ready' : 'lost');
+    }, () => { if (!alive) return; refuseImages(HANDOFF_LOST); setHandoff('lost'); });
+    return () => { alive = false; };
+  }, [sessionId, setImages, refuseImages]);
   useEffect(() => {
     const draft = openingDraftWithReferences(localStorage, sessionId);
     setInput(draft.text); setSkillId(localStorage.getItem('opc-runtime-skill:' + sessionId) ?? '');
@@ -116,12 +134,18 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   // Watch only: says in Sentry when a send from the start page was not asked for in time, and which conditions held (first-send-watch.ts).
   useFirstSendWatch(sessionId, firstSent, { hasInput: Boolean(input.trim()), hasView: Boolean(chat.view), notBusy: !chat.busy });
   useEffect(() => {
-    if (initial.current || !input.trim() || !chat.view || chat.busy) return;
+    if (initial.current || !input.trim() || !chat.view || chat.busy || handoff === 'reading') return;
     const marker = sessionStorage.getItem('opc-runtime-send:' + sessionId);
     if (!marker || new URL(location.href).searchParams.get('request') !== marker) return;
-    initial.current = true; sessionStorage.removeItem('opc-runtime-send:' + sessionId); void send();
+    initial.current = true; sessionStorage.removeItem('opc-runtime-send:' + sessionId);
+    if (handoff !== 'ready') return;
+    void send();
+    // The images went out with it (or came back to the box if it was not sent): the browser's copy is no longer needed.
+    if (sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) {
+      sessionStorage.removeItem(HANDOFF_IMAGES_KEY + sessionId); void forgetHandoffImages(sessionId).catch(() => {});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, input, chat.view, chat.busy]);
+  }, [sessionId, input, chat.view, chat.busy, handoff]);
 
   const chosenSkill = choices.data?.skills.find(skill => skill.moduleId === skillId);
   const compareSkill = { ready: Boolean(choices.data && (!skillId || chosenSkill)),
@@ -186,10 +210,10 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
       <SessionMinutesPanel minutes={minutes} title="纪要"/>
       {results.data?.length ? <SessionResultsPanel sessionId={sessionId} items={results.data}/> : null}
     </> : undefined}>
-    <main className={`${workStyles.conversation} flex h-full min-h-0 flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]`}
+    <main className={`${workStyles.conversation} relative flex h-full min-h-0 flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]`}
       // PUBLISH-MONITOR B2: screenshots dropped anywhere on the conversation join the next message.
-      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-      onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); void images.add(event.dataTransfer.files); }}>
+      {...drop.props}>
+      <ImageDropHint show={drop.dragging}/>
       <RuntimeHeader title="工作对话" action={<MinutesButton minutes={minutes} label="整理纪要"
         disabled={chat.sending || Boolean(chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes') || !chat.view?.messages.length}
         onStarted={() => { setPanelOpen(true); setReveal(n => n + 1); }}/>}/>

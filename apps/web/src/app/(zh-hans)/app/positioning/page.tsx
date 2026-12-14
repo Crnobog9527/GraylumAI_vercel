@@ -11,6 +11,7 @@ import { QueryNotice } from '@/components/opc/query-notice';
 import { WorkspaceFrame } from "@/components/opc/workspace-frame";
 import styles from './start-work.module.css';
 import { WorkComposer, useFreeConversation } from '@/components/opc/work-composer';
+import { ImageDropHint, useChatImages, useImageDrop } from '@/components/opc/composer-image';
 import { CompareHost } from '@/components/fusion-compare/ComparePicker';
 import { ComparePhoneEntry } from '@/components/fusion-compare/ComparePhoneEntry';
 import { askCompare, COMPARE_ENTRY_PARAM } from '@/components/fusion-compare/compare-entry';
@@ -34,6 +35,8 @@ export default function PositioningHome() {
   // Only a complete entry (mode and intent) auto-starts; anything else shows the ordinary start page.
   useEffect(()=>{const entry=readStartEntry(location.search);setDirectEntry(entry?.intent?entry.mode:null);},[]);
   const free = useFreeConversation({ withReferences: true });
+  // The first message's images (Owner 2026-12-14): sent from the conversation page, which takes them from this browser.
+  const images = useChatImages(), drop = useImageDrop(images);
   // Arriving from the rail's "多模型对比" on a page without a message box (?compare=1): ask here, once the box below is ready.
   const compareOptions = trpc.fusionCompare.options.useQuery(undefined, { staleTime: 60_000, ...READ_RETRY });
   const compareAsked = useRef(false);
@@ -139,7 +142,8 @@ export default function PositioningHome() {
     <Link href="/app/profile?tab=subscription">查看会员方案 →</Link></>;
   if(directEntry)return <WorkspaceFrame area="start"><main className={styles.page}><section className={styles.selection} aria-label="正在进入定位流程"><h1>{START_TEXT[directEntry].title}</h1>{start.isPending&&<p role="status">正在建立定位草稿…</p>}<QueryNotice error={catalog.error} loading={catalog.isPending} label="定位方法" retry={()=>catalog.refetch()}/>{catalog.isSuccess&&!catalog.data?.length&&<p>当前没有已发布的定位方法。</p>}{error&&<p role="alert">{error}</p>}{limitWaysOut}{error&&pendingStart&&<Button disabled={start.isPending} onClick={()=>void runStart(pendingStart)}>恢复上次开始请求</Button>}<Link href="/app/positioning" onClick={()=>setDirectEntry(null)}>返回对话入口</Link></section></main></WorkspaceFrame>;
   return (
-    <WorkspaceFrame area="start"><main className={styles.page}><header className={styles.startTop}><strong>我的增长工作</strong>{workReturn&&<Link href={workReturn}>返回当前工作 →</Link>}</header><div className={styles.content}>
+    <WorkspaceFrame area="start"><main className={styles.page} style={{position:'relative'}} {...drop.props}><ImageDropHint show={drop.dragging}/>
+      <header className={styles.startTop}><strong>我的增长工作</strong>{workReturn&&<Link href={workReturn}>返回当前工作 →</Link>}</header><div className={styles.content}>
       <header className={styles.hero}><h1>今天，想推进什么？</h1></header>
       <section className={styles.actions} aria-label="选择新任务">
         <button aria-pressed={intent==='topics'} onClick={chooseTopics}><Sparkles size={15}/>做一批新选题</button>
@@ -150,13 +154,14 @@ export default function PositioningHome() {
       </section>
       <CompareHost resolveSession={free.ensureSession} question={startInput}
         disabled={free.busy||!compareSkill.ready}
-        blockedReason={free.references.length?'带 @ 引用资料的消息暂时不能多模型对比，请去掉引用后再试。':undefined}
+        blockedReason={free.references.length?'带 @ 引用资料的消息暂时不能多模型对比，请去掉引用后再试。'
+          :images.images.length||images.busy?'附了图片的消息暂时不能多模型对比，请移除图片后再试。':undefined}
         skill={compareSkill.skill}
         onStarted={(_compareId,_names,session)=>{
           // The compare belongs to the new conversation now: carry the chosen Skill there and open it (the question stays in its history).
           try{sessionStorage.removeItem('opc-new-task-input');if(skillId)localStorage.setItem('opc-runtime-skill:'+session,skillId);}catch{}
           location.assign('/app/runtime?session='+session);}}/>
-      <WorkComposer value={startInput} onChange={value=>{setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}} onSend={()=>void free.send(startInput,skillId)} disabled={free.busy} referenceList={free.references} onReferencesChange={free.setReferences} label="新任务内容" placeholder="问一个问题，或描述你想做的事…" skillId={skillId} onSkillChange={setSkillId} note="直接发送即可开始对话，也可以添加资料或选择技能。" tools={<ComparePhoneEntry/>}/>
+      <WorkComposer value={startInput} onChange={value=>{setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}} onSend={()=>void free.send(startInput,skillId,images.images)} disabled={free.busy} images={images} referenceList={free.references} onReferencesChange={free.setReferences} label="新任务内容" placeholder="问一个问题，或描述你想做的事…" skillId={skillId} onSkillChange={setSkillId} note="直接发送即可开始对话，也可以添加资料或选择技能。" tools={<ComparePhoneEntry/>}/>
       {free.error&&<p role="alert">{free.error}</p>}
       {/* UI-B: topic and positioning work cannot read referenced documents; the text carries over without them. */}
       {intent&&free.references.length>0&&<p role="note">
