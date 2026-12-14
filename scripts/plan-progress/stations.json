@@ -562,8 +562,12 @@
     {
       "id": "attribution",
       "name": "看清用户从哪来、卡在哪",
-      "plain": "上线前接入 pvuv（和 Shotviva 一样），看访客从哪来（含 AI 推荐和 AI 爬虫）、注册和付款多少；PostHog 和 GA4 不接。",
+      "plain": "上线前接入统计，看访客从哪来（含 AI 推荐和 AI 爬虫）、注册和付款多少；页面浏览和 AI 爬虫 12-14 起改用 A7s，PostHog 和 GA4 不接。",
       "tasks": [
+        {
+          "name": "ANALYTICS-A7S",
+          "plain": "接入 A7s：公开页浏览（替换 pvuv 脚本）、AI 爬虫访问，跟随 Cookie 同意；业务埋点和漏斗等 Owner 确认方案。"
+        },
         {
           "name": "ANALYTICS-PVUV",
           "plain": "接入 pvuv.ai：公开页浏览、注册和付款事件、AI 爬虫访问，跟随 Cookie 同意。"

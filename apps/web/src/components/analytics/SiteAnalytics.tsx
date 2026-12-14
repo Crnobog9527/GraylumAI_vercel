@@ -10,13 +10,12 @@ import { ANALYTICS_CONFIG, gtagScriptUrl } from '@/lib/analytics/config';
 import { consentSnapshot, serverConsentSnapshot, subscribeConsent } from '@/lib/analytics/consent';
 import { captureFirstTouch } from '@/lib/analytics/attribution';
 import { enterPage, syncGa } from '@/lib/analytics/ga';
-import { syncPvuv } from '@/lib/analytics/pvuv';
+import { syncA7s } from '@/lib/analytics/a7s';
 import { isSensitivePath } from '@/lib/analytics/routes';
 import { cleanVercelEvent } from '@/lib/analytics/vercel';
 import type { SiteLocale } from '@/lib/seo/site';
 import { AccountConsentSync } from './AccountConsentSync';
 import { ConsentBar } from './ConsentBar';
-import { usePvuvIdentity } from './use-pvuv-identity';
 
 /**
  * Consent bar and statistics for every page (ANALYTICS plan §3, ANALYTICS-CONSENT). Our own consent module decides from
@@ -26,7 +25,7 @@ import { usePvuvIdentity } from './use-pvuv-identity';
  * scripts need no tRPC; only AccountConsentSync does.
  */
 export function SiteAnalytics({ onVercel, locale }: { onVercel: boolean; locale: SiteLocale }) {
-  const { gaMeasurementId, pvuvSite, vercelCategory } = ANALYTICS_CONFIG;
+  const { gaMeasurementId, vercelCategory } = ANALYTICS_CONFIG;
   const pathname = usePathname();
   const consent = useSyncExternalStore(subscribeConsent, consentSnapshot, serverConsentSnapshot);
   const previous = useRef<string | null>(null);
@@ -46,11 +45,11 @@ export function SiteAnalytics({ onVercel, locale }: { onVercel: boolean; locale:
     if (consent.analytics) captureFirstTouch(window.location.href, document.referrer);
   }, [consent.analytics, gaMeasurementId]);
 
-  // pvuv.ai (ANALYTICS-PVUV): the script is added on a public page once consent allows; a refusal removes it (page reload).
+  // A7s (ANALYTICS-A7S, replaces pvuv.ai): the tracker tag is added to <head> on a public page once consent allows; a refusal
+  // removes its visitor id and reloads the page. It counts page views itself; nothing here reports one.
   useEffect(() => {
-    syncPvuv(pvuvSite, window.location.pathname);
-  }, [pathname, consent.analytics, pvuvSite]);
-  usePvuvIdentity(Boolean(pvuvSite) && consent.analytics);
+    syncA7s(window.location.pathname);
+  }, [pathname, consent.analytics]);
 
   const reportable = !isSensitivePath(pathname ?? '/');
 

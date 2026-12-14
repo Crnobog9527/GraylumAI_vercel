@@ -11,7 +11,7 @@ import { BUY_INTENT_PATH, buyIntentPath, parseBuyIntent } from '@/lib/buyIntent'
 import { resolveSupabaseCookieOptions } from '@/lib/site-config';
 import { withEntryLanguage } from '@/lib/entry-language-server';
 import { withConsentRegion } from '@/lib/analytics/consent-region-proxy';
-import { reportCrawlerHit } from '@/lib/analytics/pvuv-crawler';
+import { reportCrawlerHit } from '@/lib/analytics/a7s-crawler';
 
 const SENTRY_TUNNEL_PATH = '/monitoring';
 
@@ -244,7 +244,7 @@ async function isMaintenanceModeEnabled(): Promise<boolean> {
 }
 
 // ANALYTICS-CONSENT: every response leaves the visitor's statistics region class for the page (consent-region-proxy.ts).
-// ANALYTICS-PVUV: a page fetch by an AI assistant or search crawler is reported to pvuv.ai after the response (never awaited).
+// ANALYTICS-A7S: a page fetch by an AI assistant or search crawler is reported to A7s after the response (never awaited).
 export async function proxy(request: NextRequest, event?: NextFetchEvent) {
   reportCrawlerHit(request, event);
   return withConsentRegion(request, await routeRequest(request));
