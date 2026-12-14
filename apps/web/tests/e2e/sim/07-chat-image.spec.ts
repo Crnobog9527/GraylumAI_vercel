@@ -64,7 +64,7 @@ test('chat images: "+", paste and drop add screenshots, one is removed, two go w
   const thumbs = page.getByRole('img', { name: /^已附图片 \d$/ });
   // 1. The "+" menu's file picker (the same input as other attachments).
   await page.getByRole('button', { name: '添加资料', exact: true }).click();
-  await expect(page.getByText(/图片（截图、PNG、JPG、WebP，最多 4 张）/)).toBeVisible();
+  await expect(page.getByText(/图片（截图、PNG、JPG、WebP，最多 10 张）/)).toBeVisible();
   await page.getByLabel('选择附件').setInputFiles({ name: 'plus.png', mimeType: 'image/png', buffer: png(320, 640, [200, 30, 30]) });
   await expect(thumbs).toHaveCount(1);
   // 2. Ctrl/⌘+V into the box.
