@@ -15,7 +15,7 @@ import { turnClients } from './db';
 import type { CounterStore } from './limiter';
 import { RUNTIME_PAYG_SETTING } from './quote';
 import type { TurnEvent } from './sse';
-import { JPEG_DATA_URL_PREFIX } from './provider/imageInput';
+import { CHAT_MAX_IMAGES, JPEG_DATA_URL_PREFIX } from './provider/imageInput';
 import { syntheticJpeg } from '../__tests__/fixtures/syntheticJpeg';
 import { logger } from '../../lib/logger';
 
@@ -1085,7 +1085,7 @@ it('RUNTIME: PUBLISH-MONITOR B2: a model that does not read images, and an image
   const g = await setup(1000, { image: true });
   const png = 'data:image/png;base64,' + randomBytes(600).toString('base64');
   const huge = JPEG_DATA_URL_PREFIX + Buffer.concat([syntheticJpeg(4000, 3000).subarray(0, -2), Buffer.from([0xff, 0xd9])]).toString('base64');
-  for (const images of [[png], [huge], [JPEG_DATA_URL_PREFIX + 'not-base64!'], Array(5).fill(screenshot()), [screenshot(), png]])
+  for (const images of [[png], [huge], [JPEG_DATA_URL_PREFIX + 'not-base64!'], Array(CHAT_MAX_IMAGES + 1).fill(screenshot()), [screenshot(), png]])
     expect((await turn({ actor: g.actor, session: g.session, text: '看图', transport, images })).events)
       .toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
   expect(transport).not.toHaveBeenCalled();

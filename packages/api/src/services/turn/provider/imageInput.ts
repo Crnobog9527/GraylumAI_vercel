@@ -15,9 +15,10 @@ export const IMAGE_MAX_DATA_URL_BYTES = 819_223;
 export const IMAGE_MAX_EDGE = 2048;
 export const IMAGE_TOKEN_OVERHEAD = 2048;
 export const IMAGE_MIN_EDGE = 64;
-/** PUBLISH-MONITOR B2: images one free chat message may carry. 4 x 819,223 bytes of data URL plus the largest text (200,000 characters,
- * up to 600,000 bytes) stays under Vercel's 4.5 MB request body; a fifth image would not with a long message. */
-export const CHAT_MAX_IMAGES = 4;
+/** PUBLISH-MONITOR B2: images one free chat message may carry (Owner 2026-12-14: ten, was four). Each may still be as large as
+ * IMAGE_MAX_DATA_URL_BYTES here; the composer makes them at most 340,000 bytes (apps/web/src/lib/chat-image.ts) so that ten of them and
+ * the largest text stay under Vercel's 4.5 MB request body, which refuses a larger request before it reaches this code. */
+export const CHAT_MAX_IMAGES = 10;
 export const IMAGE_MAX_ASPECT = 4;
 /** Conservative input-token ceiling for one image of w×h pixels, independent of vendor:
  * twice the number of 14-pixel patches (the smallest common ViT patch, and tile padding at most

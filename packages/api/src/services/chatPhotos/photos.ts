@@ -4,6 +4,7 @@ import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import type { ErasureStorageAdapter } from '../accountErasure/processor';
 import { cleanOwnPrefix, type ErasureBucket } from '../profileAvatar/erasure';
+import { CHAT_MAX_IMAGES } from '../turn/provider/imageInput';
 
 /*
  * Chat photos (Owner 2026-11-13: "用户上传的照片在聊天记录里面，应该要做到常驻长期保存呀……" and "同意，用 Supabase"). The images a
@@ -16,10 +17,10 @@ import { cleanOwnPrefix, type ErasureBucket } from '../profileAvatar/erasure';
 export const CHAT_PHOTO_BUCKET = 'chat-photos';
 /** The bucket's own cap (migration): the composer makes a JPEG of at most 614,400 bytes. */
 export const CHAT_PHOTO_MAX_BYTES = 1024 * 1024;
-/** As the composer's limit: four photos per message. */
-const PHOTOS_PER_TURN = 4;
+/** As the composer's limit: up to CHAT_MAX_IMAGES (ten, Owner 2026-12-14) photos per message, numbered 0–9 in the path. */
+const PHOTOS_PER_TURN = CHAT_MAX_IMAGES;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const OBJECT = new RegExp(`^(${UUID})/(${UUID})\\.([1-9][0-9]{0,18})\\.([0-3])\\.${UUID}\\.jpg$`);
+const OBJECT = new RegExp(`^(${UUID})/(${UUID})\\.([1-9][0-9]{0,18})\\.([0-9])\\.${UUID}\\.jpg$`);
 const ID = new RegExp(`^${UUID}$`);
 const PAGE = 100;
 /** A conversation's photos are listed up to this many (25 pages); a longer conversation shows its first ones. */

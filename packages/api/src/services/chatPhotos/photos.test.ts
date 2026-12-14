@@ -38,7 +38,7 @@ describe('photo names', () => {
     expect(isChatPhotoPath(photo(ME, SESSION, 1), ME, SESSION)).toBe(true);
     expect(isChatPhotoPath(photo(ME, SESSION, 1), OTHER)).toBe(false);
     expect(isChatPhotoPath(photo(ME, SESSION, 1), ME, SESSION_2)).toBe(false);
-    for (const bad of [`${ME}/${SESSION}.1.0.${id(1)}.png`, `${ME}/${SESSION}.0.0.${id(1)}.jpg`, `${ME}/${SESSION}.1.4.${id(1)}.jpg`,
+    for (const bad of [`${ME}/${SESSION}.1.0.${id(1)}.png`, `${ME}/${SESSION}.0.0.${id(1)}.jpg`, `${ME}/${SESSION}.1.10.${id(1)}.jpg`,
       `${ME}/${SESSION}.1.${id(1)}.jpg`, `../${ME}/${SESSION}.1.0.${id(1)}.jpg`, `${ME}/${SESSION}/1.0.${id(1)}.jpg`])
       expect(isChatPhotoPath(bad), bad).toBe(false);
   });
@@ -62,6 +62,16 @@ describe('keepTurnPhotos: the photos stay with their message', () => {
     expect(s.bucket.upload).toHaveBeenCalledWith(kept[0]!.path, JPEG, expect.objectContaining({ contentType: 'image/jpeg', upsert: false }));
     for (const bad of [{ profileId: 'x' }, { sessionId: 'x' }, { turnId: 0 }, { turnId: 1.5 }])
       expect(await keepTurnPhotos({ client: s.client, profileId: ME, sessionId: SESSION, turnId: 1, photos: [JPEG], ...bad })).toEqual([]);
+  });
+
+  // Owner 2026-12-14: ten images a message, and every one of them is kept (review on #2176: only four were).
+  it('keeps all ten photos of a ten-image message, numbered 0–9, and no eleventh', async () => {
+    const s = storage();
+    let n = 0;
+    const kept = await keepTurnPhotos({ client: s.client, profileId: ME, sessionId: SESSION, turnId: 9, objectId: () => id(++n),
+      photos: Array(11).fill(JPEG) });
+    expect(kept.map(photo => photo.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(kept.every(item => parseChatPhotoPath(item.path)?.index === item.index && isChatPhotoPath(item.path, ME, SESSION))).toBe(true);
   });
 
   it('a failed upload is left out, never retried, and the others still go', async () => {

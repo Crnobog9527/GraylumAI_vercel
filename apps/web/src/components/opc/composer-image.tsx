@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type DragEvent } from 'react';
 import { X } from 'lucide-react';
 import { CHAT_MAX_IMAGES, chatImageFromFile, imageFiles, type ChatImage } from '@/lib/chat-image';
 
@@ -13,6 +13,8 @@ export type ChatImages = {
   images: ChatImage[]; busy: boolean; error: string;
   add: (files: Iterable<File> | ArrayLike<File> | null | undefined) => Promise<void>;
   remove: (id: string) => void; set: (images: ChatImage[]) => void;
+  /** Shows a sentence about the images (the start page's could not be brought in). */
+  refuse: (message: string) => void;
   /** A message that was not sent gives its images back, ahead of any added while it was being sent (restoredImages). */
   restore: (sent: readonly ChatImage[]) => void;
 };
@@ -68,7 +70,42 @@ export function useChatImages(): ChatImages {
     current.current = next.images; setImages(next.images);
     if (next.dropped) setError(`一条消息最多附 ${CHAT_MAX_IMAGES} 张图片：退回的图片已放回，之后新加的有 ${next.dropped} 张放不下，请重新添加。`);
   }, []);
-  return { images, busy: pending > 0, error, add, remove, set: setImages, restore };
+  return { images, busy: pending > 0, error, add, remove, set: setImages, restore, refuse: setError };
+}
+
+/**
+ * Files dragged onto a conversation (one or many at once) join the next message's images; `dragging` is true while files are held
+ * over it, for the drop hint. Without images (a page that cannot send them) nothing is taken and the browser keeps its own behaviour.
+ */
+export function useImageDrop(images: ChatImages | undefined) {
+  const [dragging, setDragging] = useState(false);
+  const depth = useRef(0);
+  const files = (event: DragEvent) => Boolean(images) && event.dataTransfer.types.includes('Files');
+  return {
+    dragging,
+    props: {
+      onDragEnter: (event: DragEvent) => { if (!files(event)) return; event.preventDefault(); depth.current += 1; setDragging(true); },
+      onDragOver: (event: DragEvent) => { if (files(event)) event.preventDefault(); },
+      onDragLeave: (event: DragEvent) => {
+        if (!files(event)) return;
+        depth.current = Math.max(depth.current - 1, 0); if (!depth.current) setDragging(false);
+      },
+      onDrop: (event: DragEvent) => {
+        depth.current = 0; setDragging(false);
+        if (!images || !event.dataTransfer.files.length) return;
+        event.preventDefault(); void images.add(event.dataTransfer.files);
+      },
+    },
+  };
+}
+
+/** Shown over the conversation while files are dragged onto it. */
+export function ImageDropHint({ show }: { show: boolean }) {
+  if (!show) return null;
+  return <div aria-hidden className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed
+    border-[var(--border-primary)] bg-[var(--bg-primary)]/80 text-sm text-[var(--text-secondary)]">
+    {`松开即可添加图片（一条消息最多 ${CHAT_MAX_IMAGES} 张）`}
+  </div>;
 }
 
 /** The thumbnails above the text, each removable, with the processing state and any refusal. */
