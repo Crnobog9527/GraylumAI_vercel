@@ -16,5 +16,5 @@ BEGIN
    AND w.withdrawn_at>=taken.created_at)
   OR taken.created_at<clock_timestamp()-interval '45 minutes'
   OR EXISTS(SELECT 1 FROM account_erasure_requests WHERE profile_id=taken.user_id) THEN RETURN NULL; END IF;
- RETURN jsonb_build_object('clientId',taken.client_id,'sessionId',taken.session_id);
+ RETURN jsonb_build_object('clientId',taken.client_id,'sessionId',taken.session_id,'a7sVisitor',taken.a7s_visitor);
 END $function$;

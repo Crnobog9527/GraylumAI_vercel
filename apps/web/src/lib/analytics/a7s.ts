@@ -1,15 +1,17 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 
 import { analyticsAllowed, refusalPersisted } from './consent';
-import { isPublicStatsPath } from './routes';
+import { isPublicStatsPath, isSensitivePath, routeTemplate } from './routes';
 
 /**
  * ANALYTICS-A7S (Owner 2026-12-14, replaces pvuv.ai's page views): the A7s tracker in the browser. The queue stub is in the
  * shared <head> (RootDocument, A7S_STUB_SCRIPT); the tracker tag below is added to <head> once, and only when our consent
- * module allows statistics and the page is a public one, so it keeps the consent rules pvuv.ai followed. The tracker counts
- * page loads and route changes itself: nothing here sends a page view. It keeps one random id in local storage (`a7s_vid`);
- * a refusal removes it and reloads the page, where the tracker is no longer added. Every event passes `filterGraylumA7s`
- * first (data-before-send): nothing goes while statistics are not allowed or from a logged-in, money or token page.
+ * module allows statistics on a countable page, so it keeps the consent rules pvuv.ai followed. Countable: public pages, and
+ * (Owner 2026-12-14) the logged-in app's known pages with every id in the path masked (`/app/positioning/:draftId`); never
+ * admin, account, checkout, billing, auth, sensitive or email/token-like pages. The tracker counts page loads and route
+ * changes itself: nothing here sends a page view. It keeps one random id in local storage (`a7s_vid`); a refusal removes it
+ * and reloads the page, where the tracker is no longer added. Every event passes `filterGraylumA7s` first
+ * (data-before-send): nothing goes while statistics are not allowed or from a page that is not countable.
  */
 export const A7S_SITE = 's_5viuq3kv';
 export const A7S_SCRIPT_URL = 'https://a7s.ai/js/a7s-quality-privacy.js';
@@ -42,11 +44,25 @@ function originAndPath(href: string): string | null {
   }
 }
 
-/** The tracker's last word before it sends: null cancels the event. */
+/** The path A7s may see for a page (decoded path in), or null when the page is never counted. App ids are masked. */
+export function a7sReportPath(pathname: string): string | null {
+  if (isPublicStatsPath(pathname)) return pathname;
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (path !== '/app' && !path.startsWith('/app/')) return null;
+  if (isSensitivePath(path)) return null;
+  const template = routeTemplate(path);
+  return template ? template.replace(/\[(?:\.\.\.)?([^\]]+)\]/g, ':$1') : null;
+}
+
+/** The tracker's last word before it sends: null cancels the event. An app page's address loses its ids and query. */
 export function filterA7sEvent(event: A7sEvent): A7sEvent | null {
   try {
     if (!analyticsAllowed() || typeof event?.url !== 'string') return null;
-    if (!isPublicStatsPath(decodeSafe(new URL(event.url).pathname))) return null;
+    const url = new URL(event.url);
+    const decoded = decodeSafe(url.pathname);
+    const reported = a7sReportPath(decoded);
+    if (!reported) return null;
+    if (reported !== decoded) event.url = `${url.origin}${reported}`;
     if (event.props && typeof event.props.url === 'string') {
       const kept = originAndPath(event.props.url);
       if (kept) event.props.url = kept; else delete event.props.url;
@@ -104,7 +120,31 @@ export function syncA7s(pathname: string, reload: () => void = () => window.loca
     }
     return;
   }
-  if (!inserted && isPublicStatsPath(pathname)) insertTracker();
+  if (!inserted && a7sReportPath(decodeSafe(pathname))) insertTracker();
+}
+
+/**
+ * A business event (ANALYTICS-A7S, names approved by the Owner 2026-12-14). Sent only with live statistics consent; queued
+ * by the stub until the tracker runs; never throws. Properties carry no email, name, phone or account id.
+ */
+export function trackA7s(name: string, props?: Record<string, string | number | boolean>): void {
+  try {
+    if (typeof window === 'undefined' || !analyticsAllowed()) return;
+    if (props) window.a7s?.(name, props); else window.a7s?.(name);
+  } catch {
+    // Statistics only.
+  }
+}
+
+/** This browser's A7s visitor id, read synchronously for checkout (never awaited); null when absent or not allowed. */
+export function readA7sVisitor(): string | null {
+  try {
+    if (typeof window === 'undefined' || !analyticsAllowed()) return null;
+    const id = window.a7s?.('visitor');
+    return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Test hook. */

@@ -10,7 +10,8 @@ import styles from './k.module.css';
 export function CtaK() {
   return (
     <p className={styles.cta}>
-      <Link href={SIGNUP_CTA_HREF} className={page.pill}>{K_CTA}<ArrowRight size={18} aria-hidden="true" /></Link>
+      <Link href={SIGNUP_CTA_HREF} className={page.pill}
+        data-a7s-event="cta_clicked" data-a7s-prop-location="cta_band">{K_CTA}<ArrowRight size={18} aria-hidden="true" /></Link>
     </p>
   );
 }

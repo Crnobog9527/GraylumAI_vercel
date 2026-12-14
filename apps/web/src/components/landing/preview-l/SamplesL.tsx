@@ -82,7 +82,7 @@ export function SamplesL() {
             {overview ? <AsDemo><OverviewL key={chosen.slug} data={overview} /></AsDemo> : null}
             <div className={own.actions}>
               <FullReportL key={chosen.slug} title={`${chosen.who} · ${chosen.platform}`} slug={chosen.slug} />
-              <Link href={SIGNUP_CTA_HREF} className={page.pill}>{COPY.mine}</Link>
+              <Link href={SIGNUP_CTA_HREF} className={page.pill} data-a7s-event="cta_clicked" data-a7s-prop-location="samples">{COPY.mine}</Link>
             </div>
           </div>
         </div>

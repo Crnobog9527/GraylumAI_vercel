@@ -68,7 +68,7 @@ function PricingPlansInner({ plans: source, links, offers }: {
           <p><b className="text-3xl" style={{ color: 'var(--text-primary)' }}>$0</b></p>
           <PointList points={freeLimit ? [COPY.freePoints[0], `${freeLimit}定位档案`, ...COPY.freePoints.slice(1)] : COPY.freePoints} />
           <Link className={cn('mt-2 rounded-full border px-4 py-2.5 text-center text-sm font-medium', PHONE_CTA)} style={{ borderColor: 'var(--border-primary)',
-            color: 'var(--text-primary)' }} href={links.signup}>{COPY.freeCta}</Link>
+            color: 'var(--text-primary)' }} href={links.signup} data-a7s-event="cta_clicked" data-a7s-prop-location="pricing_free">{COPY.freeCta}</Link>
         </section>
         {plans.map(plan => <PaidPlanCard key={plan.id} plan={plan} billing={billing} membershipHref={links.membership} offers={offers}
           founderUsd={founderUsd} />)}

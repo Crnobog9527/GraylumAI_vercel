@@ -49,22 +49,42 @@ export function effectiveRequestTime(raw: unknown, requestedAt: Date): Date | nu
   return new Date(Math.min(captured, requestedAt.getTime()));
 }
 
-/** Checkout: keep the ids for this buyer's own unpaid order. `requestedAt` is the server's stamp from before the
- * provider was called: ids from a request that began before the latest consent withdrawal are refused.
- * Never fails the checkout. */
-export async function storeGaCheckoutIds(db: SupabaseClient, userId: string, orderId: string, raw: unknown,
-  requestedAt: Date) {
-  const ids = parseGaCheckoutIds(raw);
-  const effective = effectiveRequestTime(raw, requestedAt);
-  if (!ids || !effective) return false;
+/** Checkout: keep the GA ids and/or the A7s visitor id (ANALYTICS-A7S, migration 0569) for this buyer's own unpaid
+ * order. `requestedAt` is the server's stamp from before the provider was called: ids from a request that began before the
+ * latest consent withdrawal are refused. Malformed values are dropped. Never fails the checkout. */
+export async function storeCheckoutRefs(db: SupabaseClient, userId: string, orderId: string,
+  refs: { ga?: unknown; a7sVisitor?: unknown }, requestedAt: Date) {
+  const ids = refs.ga === undefined ? null : parseGaCheckoutIds(refs.ga);
+  const visitor = typeof refs.a7sVisitor === 'string' && /^[a-f0-9]{32}$/.test(refs.a7sVisitor) ? refs.a7sVisitor : null;
+  // The GA capture time bounds the request start when GA ids are sent; the A7s id is read in the same click, so the
+  // server's own stamp holds for it alone.
+  const effective = ids ? effectiveRequestTime(refs.ga, requestedAt) : requestedAt;
+  if ((!ids && !visitor) || !effective) return false;
   try {
-    const stored = await db.rpc('analytics_store_checkout_ids', { p_user: userId, p_order: orderId,
-      p_client: ids.clientId, p_session: ids.sessionId, p_requested_at: effective.toISOString() });
+    const stored = await db.rpc('analytics_store_checkout_refs', { p_user: userId, p_order: orderId,
+      p_client: ids?.clientId ?? null, p_session: ids?.sessionId ?? null, p_a7s: visitor,
+      p_requested_at: effective.toISOString() });
     if (stored.error) throw stored.error;
     return stored.data === true;
   } catch (error) {
     logger.warn('system', 'analytics_checkout_ids_store_failed', { reason: error instanceof Error ? error.name : 'unknown' });
     return false;
+  }
+}
+
+export type CheckoutRefs = { ga: GaCheckoutIds | null; a7sVisitor: string | null };
+
+/** Fulfilment: take this order's kept refs out (always cleared, at most one caller gets them). Never throws. */
+export async function takeCheckoutRefs(db: Pick<SupabaseClient, 'rpc'>, orderId: string): Promise<CheckoutRefs> {
+  try {
+    const taken = await db.rpc('analytics_take_checkout_ids', { p_order: orderId });
+    if (taken.error) throw taken.error;
+    const data = taken.data as Record<string, unknown> | null;
+    const visitor = data?.a7sVisitor;
+    return { ga: parseGaCheckoutIds(data), a7sVisitor: typeof visitor === 'string' && /^[a-f0-9]{32}$/.test(visitor) ? visitor : null };
+  } catch (error) {
+    logger.warn('system', 'analytics_checkout_ids_take_failed', { reason: error instanceof Error ? error.name : 'unknown' });
+    return { ga: null, a7sVisitor: null };
   }
 }
 
@@ -95,14 +115,11 @@ export function purchaseEvent(order: PurchaseOrder, ids: GaCheckoutIds, transact
 type ReportDeps = { fetch?: typeof fetch; env?: Record<string, string | undefined>; newId?: () => string };
 
 /**
- * Called once from the branch where this call newly fulfilled the order. The ids are always taken (cleared);
+ * Called once from the branch where this call newly fulfilled the order, with the GA ids takeCheckoutRefs took out;
  * a founder renewal is not a new purchase (O2), and nothing is sent without configuration or consent ids.
  */
-export async function reportGaPurchase(db: SupabaseClient, order: PurchaseOrder, deps: ReportDeps = {}): Promise<boolean> {
+export async function reportGaPurchase(order: PurchaseOrder, ids: GaCheckoutIds | null, deps: ReportDeps = {}): Promise<boolean> {
   try {
-    const taken = await db.rpc('analytics_take_checkout_ids', { p_order: order.id });
-    if (taken.error) throw taken.error;
-    const ids = parseGaCheckoutIds(taken.data);
     const config = gaServerConfig(deps.env);
     if (!ids || !config || order.method_transition === 'founder_renewal') return false;
     const url = `${MP_ENDPOINT}?measurement_id=${encodeURIComponent(config.measurementId)}`

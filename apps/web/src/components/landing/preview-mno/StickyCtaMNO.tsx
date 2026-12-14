@@ -43,7 +43,8 @@ export function StickyCtaMNO({ line, phoneBottom = false, hideHeaderCta = false 
       aria-hidden={!shown || undefined} inert={!shown || undefined}>
       <div className={styles.stickyInner}>
         <p>{line}</p>
-        <Link href={SIGNUP_CTA_HREF} className={styles.stickyButton}>{HERO.primaryCta}<ArrowRight size={15} aria-hidden="true" /></Link>
+        <Link href={SIGNUP_CTA_HREF} className={styles.stickyButton}
+          data-a7s-event="cta_clicked" data-a7s-prop-location="sticky">{HERO.primaryCta}<ArrowRight size={15} aria-hidden="true" /></Link>
       </div>
     </div>
   );

@@ -7,7 +7,7 @@ import { describeWaffoFailure } from './waffoFailure';
 import type { WaffoChargeback } from './waffoTestOperationsClient';
 import { deliverWaffoOneTime } from './waffoOneTimeDelivery';
 import { logger } from '../../lib/logger';
-import { reportOrderEvent } from '../analytics/pvuv';
+import { reportA7sDelivery } from '../analytics/a7s';
 
 type Db = Pick<SupabaseClient, 'rpc' | 'from'>;
 type Provider = WaffoTestPayments & Pick<WaffoTestOperations, 'cancelSubscription' | 'readSubscription'>
@@ -60,8 +60,8 @@ async function firstPayment(db: Db, provider: Provider, facts: PaymentFacts): Pr
     p_amount: facts.amountCents, p_currency: facts.currency, p_paid_at: facts.createdAt, p_subscription: facts.waffoOrderId,
     p_start: facts.periodStart, p_end: facts.periodEnd,
   });
-  // ANALYTICS-PVUV: a delivered payment, once per payment id (statistics only; never throws or changes the decision).
-  if (decision.state === 'applied') reportOrderEvent(db as SupabaseClient, order.id, 'purchase', facts.paymentId);
+  // ANALYTICS-A7S: a delivered payment, once per payment id (statistics only; never throws or changes the decision).
+  if (decision.state === 'applied') reportA7sDelivery(db as SupabaseClient, order.id, facts.paymentId);
   return decision;
 }
 

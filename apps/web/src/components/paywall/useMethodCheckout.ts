@@ -3,6 +3,7 @@
 
 import { useRef, useState } from 'react';
 import { checkoutAnalyticsIds, reportBeginCheckout } from '@/lib/analytics/events';
+import { readA7sVisitor } from '@/lib/analytics/a7s';
 import { trpc } from '@/trpc/client';
 import {
   CHECKOUT_COPY, checkoutMethods, checkoutEntryOpen, describeCheckoutError, isMethodCheckoutUrl,
@@ -43,11 +44,14 @@ export function useMethodCheckout() {
     try {
       // GA ids only with statistics consent (ANALYTICS §3.1); the server keeps them beside the order, never in it.
       const analytics = await checkoutAnalyticsIds();
+      // ANALYTICS-A7S: the A7s visitor id, read synchronously (never awaited); omitted when the tracker is absent or blocked.
+      const a7sVisitor = readA7sVisitor();
       const customerId = new URLSearchParams(window.location.search).get('stripe_test_clock_customer');
       const stripeTestClockCustomerId = customerId && /^cus_[A-Za-z0-9]{6,128}$/.test(customerId) ? customerId : undefined;
       const result = await mutation.mutateAsync({ ...purchase, method, routingVersion: entry.routes.version,
         acceptedTerms: true, termsVersion: acceptedTermsVersion,
-        ...(stripeTestClockCustomerId ? { stripeTestClockCustomerId } : {}), ...(analytics ? { analytics } : {}) });
+        ...(stripeTestClockCustomerId ? { stripeTestClockCustomerId } : {}), ...(analytics ? { analytics } : {}),
+        ...(a7sVisitor ? { a7sVisitor } : {}) });
       if (result.state === 'open' && isMethodCheckoutUrl(result.url, entry.purchaseChannel)) {
         setRedirecting(true);
         // Statistics only (catalog item and pre-tax value, no order ID); a no-op without consent.
