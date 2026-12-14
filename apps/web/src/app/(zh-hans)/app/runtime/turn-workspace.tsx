@@ -74,12 +74,18 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   // cannot be read the message is not sent by itself: it stays in the box, with a note to add the images again.
   const [handoff, setHandoff] = useState<'reading' | 'ready' | 'lost'>('reading');
   const setImages = images.set, refuseImages = images.refuse;
+  // Set once the message they belong to is stored (here or, after a reload, found in the history): a read still under way then puts
+  // nothing back, and the box drops the ones it already put back (review on #2176).
+  const handoffStored = useRef(false), handedIds = useRef<string[]>([]);
   useEffect(() => {
     let alive = true;
+    handoffStored.current = false; handedIds.current = [];
     if (!sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) { setHandoff('ready'); return; }
     setHandoff('reading');
     readHandoffImages(sessionId).then(kept => {
       if (!alive) return;
+      if (handoffStored.current) { setHandoff('ready'); return; }
+      handedIds.current = kept.map(image => image.id);
       if (kept.length) setImages(kept); else refuseImages(HANDOFF_LOST);
       setHandoff(kept.length ? 'ready' : 'lost');
     }, () => { if (!alive) return; refuseImages(HANDOFF_LOST); setHandoff('lost'); });
@@ -99,7 +105,16 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
 
   // A send the server stored (found by its request id after a reload) leaves the box again; the references the kept draft still names stay
   // (the same document may be named again after the put-back text); the rest go with it.
+  // The first message stored with the start page's images: the browser's copy goes, and so do those put back in the box.
+  function forgetHandoff(fromBox: boolean) {
+    if (!sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) return;
+    handoffStored.current = true; sessionStorage.removeItem(HANDOFF_IMAGES_KEY + sessionId);
+    void forgetHandoffImages(sessionId).catch(() => {});
+    if (fromBox && handedIds.current.length)
+      setImages(images.images.filter(image => !handedIds.current.includes(image.id)));
+  }
   useStoredSendCleanup(sessionId, chat, input, (next, pending) => {
+    forgetHandoff(true);
     setInput(next); localStorage.setItem('opc-runtime-input:' + sessionId, next);
     if (pending.references?.length) updateReferences(COMPOSER_REFERENCES_ENABLED ? referencesNamedIn(next, references) : []);
   });
@@ -126,9 +141,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
     if (answer === 'kept') { restore(); updateReferences(sent); images.restore(sentImages); }
     // The start page's images are forgotten only once a message is stored: a refused or unconfirmed one finds them again after a
     // reload (review on #2176).
-    if (answer === 'done' && sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) {
-      sessionStorage.removeItem(HANDOFF_IMAGES_KEY + sessionId); void forgetHandoffImages(sessionId).catch(() => {});
-    }
+    if (answer === 'done') forgetHandoff(false);
     if (answer !== 'unknown') {
       forgetPending(localStorage, sessionId);
       const done = new URL(location.href); done.searchParams.delete('request'); history.replaceState(null, '', done);
