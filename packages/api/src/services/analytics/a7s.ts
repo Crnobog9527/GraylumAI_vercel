@@ -106,6 +106,15 @@ export function reportA7sPayment(order: PaymentOrder, paymentId: string, visitor
   });
 }
 
+/** An automatic renewal (Stripe card subscription_cycle invoice, Waffo period > 1): no checkout, so no visitor id. */
+export function reportA7sRenewal(paymentId: string, amountCents: number): void {
+  dispatchStats(async () => {
+    if (!paymentId || !Number.isFinite(amountCents)) return;
+    await sendA7sPayment({ kind: 'renewal', order_id: paymentId.slice(0, 256), amount: Number(centsToMajor(amountCents)),
+      currency: 'USD', t: Math.floor(Date.now() / 1000) });
+  });
+}
+
 /** A delivered payment where nothing took the refs yet (Waffo): loads the order when not given, takes the refs, reports. */
 export function reportA7sDelivery(db: SupabaseClient, orderId: string, paymentId: string, order?: PaymentOrder): void {
   dispatchStats(async () => {

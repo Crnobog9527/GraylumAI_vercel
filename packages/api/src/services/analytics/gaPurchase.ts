@@ -49,17 +49,28 @@ export function effectiveRequestTime(raw: unknown, requestedAt: Date): Date | nu
   return new Date(Math.min(captured, requestedAt.getTime()));
 }
 
+/** The browser's A7s visitor id with its capture time (`{ id, capturedAt }`), or null when malformed or untimed. */
+export function parseA7sCheckoutVisitor(value: unknown): { id: string; capturedAt: unknown } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { id, capturedAt } = value as Record<string, unknown>;
+  return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && capturedAt !== undefined ? { id, capturedAt } : null;
+}
+
 /** Checkout: keep the GA ids and/or the A7s visitor id (ANALYTICS-A7S, migration 0569) for this buyer's own unpaid
- * order. `requestedAt` is the server's stamp from before the provider was called: ids from a request that began before the
- * latest consent withdrawal are refused. Malformed values are dropped. Never fails the checkout. */
+ * order. Each id counts consent from its own browser capture time (effectiveRequestTime): an id read before the latest
+ * consent withdrawal is refused even when its request reaches the server afterwards; a skewed capture drops that id.
+ * Malformed values are dropped. Never fails the checkout. */
 export async function storeCheckoutRefs(db: SupabaseClient, userId: string, orderId: string,
   refs: { ga?: unknown; a7sVisitor?: unknown }, requestedAt: Date) {
-  const ids = refs.ga === undefined ? null : parseGaCheckoutIds(refs.ga);
-  const visitor = typeof refs.a7sVisitor === 'string' && /^[a-f0-9]{32}$/.test(refs.a7sVisitor) ? refs.a7sVisitor : null;
-  // The GA capture time bounds the request start when GA ids are sent; the A7s id is read in the same click, so the
-  // server's own stamp holds for it alone.
-  const effective = ids ? effectiveRequestTime(refs.ga, requestedAt) : requestedAt;
-  if ((!ids && !visitor) || !effective) return false;
+  const gaIds = refs.ga === undefined ? null : parseGaCheckoutIds(refs.ga);
+  const gaTime = gaIds ? effectiveRequestTime(refs.ga, requestedAt) : null;
+  const a7s = parseA7sCheckoutVisitor(refs.a7sVisitor);
+  const a7sTime = a7s ? effectiveRequestTime(a7s, requestedAt) : null;
+  const ids = gaTime ? gaIds : null;
+  const visitor = a7sTime ? a7s!.id : null;
+  const times = [gaTime, a7sTime].filter((time): time is Date => time !== null);
+  if (!times.length) return false;
+  const effective = new Date(Math.min(...times.map(time => time.getTime())));
   try {
     const stored = await db.rpc('analytics_store_checkout_refs', { p_user: userId, p_order: orderId,
       p_client: ids?.clientId ?? null, p_session: ids?.sessionId ?? null, p_a7s: visitor,

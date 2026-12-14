@@ -161,7 +161,8 @@ it('keeps GA ids out of the purchase and stores only well-formed ones beside the
   // ANALYTICS-A7S: the A7s visitor id alone is kept the same way, and never reaches the purchase.
   const visitor = '0123456789abcdef0123456789abcdef';
   const a7s = fixture('user', settings(true));
-  await expect(a7s.caller.methodCheckout({ ...card, a7sVisitor: visitor })).resolves.toMatchObject({ state: 'open' });
+  await expect(a7s.caller.methodCheckout({ ...card, a7sVisitor: { id: visitor, capturedAt: new Date().toISOString() } }))
+    .resolves.toMatchObject({ state: 'open' });
   expect(mocks.card).toHaveBeenLastCalledWith(expect.objectContaining({ purchase: card }));
   expect(a7s.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: null, p_a7s: visitor }));
   const badVisitor = fixture('user', settings(true));

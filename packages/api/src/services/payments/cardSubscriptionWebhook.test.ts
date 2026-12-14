@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
 const mocks = vi.hoisted(() => ({ scope: vi.fn(), recover: vi.fn(), conflict: vi.fn(), monthly: vi.fn(), clock: vi.fn(),
-  resumeDisputes: vi.fn(async () => {}), refundDisputedRenewal: vi.fn(async () => 'succeeded') }));
+  resumeDisputes: vi.fn(async () => {}), refundDisputedRenewal: vi.fn(async () => 'succeeded'), a7sRenewal: vi.fn() }));
+vi.mock('../analytics/a7s', () => ({ reportA7sRenewal: mocks.a7sRenewal }));
 vi.mock('./stripeCheckoutPersistence', () => ({ resolveStripeScope: mocks.scope }));
 vi.mock('./walletWebhook', () => ({ recoverMethodCheckout: mocks.recover }));
 vi.mock('./stripeConflictEvidence', () => ({ recordStripeInvoiceConflict: mocks.conflict }));
@@ -130,6 +131,8 @@ describe('PAY-STRIPE-MP card subscription webhooks', () => {
     expect(f.rpc).toHaveBeenLastCalledWith('pay_stripe_mp_record_tax', { p_order: 'renewal_order', p_merchant: 'fixture',
       p_payment: 'in_1', p_tax: 1380 });
     expect(mocks.recover).not.toHaveBeenCalled();
+    // ANALYTICS-A7S: the delivered renewal goes to A7s at the pre-tax amount, by invoice (A7s counts a repeat once).
+    expect(mocks.a7sRenewal).toHaveBeenCalledWith('in_1', 6900);
   });
   it('passes structured dispute alerts through renewal freeze and refund recovery', async () => {
     const f = fixture({ subscriptionRef: { subscription_id: 'local_sub' }, order: { ...cardOrder, purchase_snapshot: firstMonth } });
@@ -154,8 +157,10 @@ describe('PAY-STRIPE-MP card subscription webhooks', () => {
     f.raw.subscriptions.retrieve.mockResolvedValueOnce(active).mockResolvedValueOnce({ ...active, cancel_at_period_end: true });
     (f.raw.subscriptions as unknown as { update: ReturnType<typeof vi.fn> }).update = vi.fn(async () => ({}));
     const alert = vi.fn();
+    mocks.a7sRenewal.mockClear();
     await expect(handleCardSubscriptionInvoice(f.db, f.stripe, 'in_1', 'invoice.paid', undefined, alert)).resolves.toBe(true);
     expect(alert).toHaveBeenCalledTimes(1);
+    expect(mocks.a7sRenewal).not.toHaveBeenCalled();
     expect((f.raw.subscriptions as unknown as { update: ReturnType<typeof vi.fn> }).update)
       .toHaveBeenCalledWith('sub_1', { cancel_at_period_end: true,
       cancellation_details: { comment: 'graylum_initiated' } });

@@ -95,12 +95,26 @@ describe('store and withdraw', () => {
     expect(d.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', { p_user: 'user', p_order: 'order',
       p_client: ids.clientId, p_session: ids.sessionId, p_a7s: null, p_requested_at: '2026-10-17T10:00:00.000Z' });
     const both = db(true);
-    expect(await storeCheckoutRefs(both.client, 'user', 'order', { ga: ids, a7sVisitor: visitor }, requestedAt)).toBe(true);
-    expect(both.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: ids.clientId, p_a7s: visitor }));
+    expect(await storeCheckoutRefs(both.client, 'user', 'order', { ga: ids, a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:59:00Z' } },
+      requestedAt)).toBe(true);
+    // The earliest capture time counts, so neither id can outlive a withdrawal that came after it was read.
+    expect(both.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: ids.clientId, p_a7s: visitor,
+      p_requested_at: '2026-10-17T09:59:00.000Z' }));
     const a7sOnly = db(true);
-    expect(await storeCheckoutRefs(a7sOnly.client, 'user', 'order', { a7sVisitor: visitor }, requestedAt)).toBe(true);
+    expect(await storeCheckoutRefs(a7sOnly.client, 'user', 'order', { a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:58:00Z' } },
+      requestedAt)).toBe(true);
     expect(a7sOnly.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', { p_user: 'user', p_order: 'order',
-      p_client: null, p_session: null, p_a7s: visitor, p_requested_at: '2026-10-17T10:00:00.000Z' });
+      p_client: null, p_session: null, p_a7s: visitor, p_requested_at: '2026-10-17T09:58:00.000Z' });
+    // ANALYTICS-A7S review: an untimed, skewed or bare visitor id is dropped (it could predate a withdrawal).
+    for (const bad of [visitor, { id: visitor }, { id: visitor, capturedAt: '2026-10-17T09:00:00Z' }, { id: 'x@y.z', capturedAt: '2026-10-17T09:59:00Z' }]) {
+      const d2 = db(true);
+      expect(await storeCheckoutRefs(d2.client, 'user', 'order', { a7sVisitor: bad }, requestedAt), JSON.stringify(bad)).toBe(false);
+      expect(d2.rpc).not.toHaveBeenCalled();
+    }
+    const skewedGa = db(true);
+    expect(await storeCheckoutRefs(skewedGa.client, 'user', 'order', { ga: { ...ids, capturedAt: '2026-10-17T09:00:00Z' },
+      a7sVisitor: { id: visitor, capturedAt: '2026-10-17T09:59:30Z' } }, requestedAt)).toBe(true);
+    expect(skewedGa.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: null, p_a7s: visitor }));
     const forged = db(true);
     expect(await storeCheckoutRefs(forged.client, 'user', 'order', { ga: { clientId: 'a@b.c', sessionId: '1' }, a7sVisitor: 'x@y.z' },
       new Date())).toBe(false);
@@ -144,8 +158,8 @@ describe('effectiveRequestTime', () => {
   it('stores nothing for a skewed capture', async () => {
     for (const capturedAt of ['2026-10-17T10:30:00Z', '2026-10-17T08:00:00Z']) {
       const d = db(true);
-      expect(await storeCheckoutRefs(d.client, 'user', 'order', { ga: { ...ids, capturedAt }, a7sVisitor: '0123456789abcdef0123456789abcdef' },
-        server)).toBe(false);
+      expect(await storeCheckoutRefs(d.client, 'user', 'order', { ga: { ...ids, capturedAt },
+        a7sVisitor: { id: '0123456789abcdef0123456789abcdef', capturedAt } }, server)).toBe(false);
       expect(d.rpc).not.toHaveBeenCalled();
     }
   });

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { a7sPaymentEvent, dispatchStats, parseA7sVisitor, registerStatsScheduler, reportA7sDelivery, reportA7sPayment,
-  sendA7sPayment } from './a7s';
+  reportA7sRenewal, sendA7sPayment } from './a7s';
 
 const env = { A7S_SECRET_KEY: 'a7s_sk_test_value' };
 const visitor = '0123456789abcdef0123456789abcdef';
@@ -66,5 +66,22 @@ describe('A7s payment events (ANALYTICS-A7S)', () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body).events[0]).toMatchObject({ order_id: 'PAY_1', visitor, amount: 17.99 });
     dispatchStats(async () => { throw new Error('boom'); });
     await expect(queued[1]()).resolves.toBeUndefined();
+  });
+
+  it('reports an automatic renewal by its payment id, without a visitor', async () => {
+    vi.stubEnv('A7S_SECRET_KEY', env.A7S_SECRET_KEY);
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 202 });
+    vi.stubGlobal('fetch', fetch);
+    const queued: (() => Promise<unknown>)[] = [];
+    registerStatsScheduler(task => { queued.push(task); });
+    reportA7sRenewal('in_1', 6900);
+    expect(fetch).not.toHaveBeenCalled();
+    await queued[0]();
+    const event = JSON.parse(fetch.mock.calls[0][1].body).events[0];
+    expect(event).toMatchObject({ kind: 'renewal', order_id: 'in_1', amount: 69, currency: 'USD' });
+    expect(event.visitor).toBeUndefined();
+    reportA7sRenewal('in_2', Number.NaN);
+    await queued[1]();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

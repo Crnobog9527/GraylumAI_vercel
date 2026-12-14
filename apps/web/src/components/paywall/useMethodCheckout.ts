@@ -44,8 +44,10 @@ export function useMethodCheckout() {
     try {
       // GA ids only with statistics consent (ANALYTICS §3.1); the server keeps them beside the order, never in it.
       const analytics = await checkoutAnalyticsIds();
-      // ANALYTICS-A7S: the A7s visitor id, read synchronously (never awaited); omitted when the tracker is absent or blocked.
-      const a7sVisitor = readA7sVisitor();
+      // ANALYTICS-A7S: the A7s visitor id, read synchronously (never awaited) with its capture time, so the server can refuse
+      // an id read before a consent withdrawal; omitted when the tracker is absent or blocked.
+      const a7sId = readA7sVisitor();
+      const a7sVisitor = a7sId ? { id: a7sId, capturedAt: new Date().toISOString() } : null;
       const customerId = new URLSearchParams(window.location.search).get('stripe_test_clock_customer');
       const stripeTestClockCustomerId = customerId && /^cus_[A-Za-z0-9]{6,128}$/.test(customerId) ? customerId : undefined;
       const result = await mutation.mutateAsync({ ...purchase, method, routingVersion: entry.routes.version,
