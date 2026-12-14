@@ -124,6 +124,11 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
       ...(sent.length ? { references: referenceRequest(sent) } : {}), ...(sentImages.length ? { images: sentImages.map(image => image.url) } : {}) });
     setOutgoing(null);
     if (answer === 'kept') { restore(); updateReferences(sent); images.restore(sentImages); }
+    // The start page's images are forgotten only once a message is stored: a refused or unconfirmed one finds them again after a
+    // reload (review on #2176).
+    if (answer === 'done' && sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) {
+      sessionStorage.removeItem(HANDOFF_IMAGES_KEY + sessionId); void forgetHandoffImages(sessionId).catch(() => {});
+    }
     if (answer !== 'unknown') {
       forgetPending(localStorage, sessionId);
       const done = new URL(location.href); done.searchParams.delete('request'); history.replaceState(null, '', done);
@@ -138,12 +143,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
     const marker = sessionStorage.getItem('opc-runtime-send:' + sessionId);
     if (!marker || new URL(location.href).searchParams.get('request') !== marker) return;
     initial.current = true; sessionStorage.removeItem('opc-runtime-send:' + sessionId);
-    if (handoff !== 'ready') return;
-    void send();
-    // The images went out with it (or came back to the box if it was not sent): the browser's copy is no longer needed.
-    if (sessionStorage.getItem(HANDOFF_IMAGES_KEY + sessionId)) {
-      sessionStorage.removeItem(HANDOFF_IMAGES_KEY + sessionId); void forgetHandoffImages(sessionId).catch(() => {});
-    }
+    if (handoff === 'ready') void send();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, input, chat.view, chat.busy, handoff]);
 
