@@ -44,7 +44,8 @@ export async function withKeptImages<T extends ImageRequest>(request: T, key: st
   return null;
 }
 
-/** The box's images, the drop area, and the chat photos of the stored messages (`userTexts`, read again when `refresh` changes). */
+/** The box's images, the drop area, and the chat photos of the stored messages (`userTexts`), read again when `refresh` changes: pass the
+ * number of finished turns, not of all turns (a running one is listed before its photos are uploaded; review on #2177). */
 export function useTurnImages(prefix: 'mentor' | 'topic', sessionId: string | undefined, userTexts: ReadonlyArray<string | null | undefined>,
   refresh: unknown) {
   const images = useChatImages(), drop = useImageDrop(images);

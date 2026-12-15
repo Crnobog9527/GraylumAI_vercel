@@ -97,7 +97,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   },[resultBodyNode,draftId]);
   const [error, setError] = useState("");
   const history = turnPath.history, mentorImages = useTurnImages('mentor', read.data?.sessionId,
-    history.data?.executions.map(execution => execution.input) ?? [], history.data?.executions.length);
+    history.data?.executions.map(execution => execution.input) ?? [], history.data?.executions.filter(e => e.state === 'completed').length);
   const research = useResearchCalls(read.data?.sessionId);
   const live = useLiveReply(draftId, history.data, research.observe), liveReply = live.reply, stopLocal = live.stopLocal, stale = live.reopenGraceOver;
   const [activeStep, setActiveStep] = useState<string | null>(null), cut = useMentorBalanceCut({ turnPath, run, streamTurn, history, live, draft: read.data });

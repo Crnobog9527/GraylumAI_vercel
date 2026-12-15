@@ -170,7 +170,7 @@ function TopicWorkspaceContent() {
 
   const executions = view.data?.executions as Array<{ executionId: string; state: string; input: string | null; body: string | null;
     primaryBody: string | null; contentAvailable: boolean; unavailableReason?: string | null; turnId?: number }> | undefined;
-  const topicImages = useTurnImages('topic', sessionId ?? undefined, executions?.map(e => e.input) ?? [], executions?.length);
+  const topicImages = useTurnImages('topic', sessionId, executions?.map(e => e.input) ?? [], executions?.filter(e => e.state === 'completed').length);
 
   const scrollSignature=transcriptSignature(executions?.map(item=>[item.executionId,item.state,item.body,item.primaryBody].join(':')).join('|'),outgoing);
   useEffect(()=>{
