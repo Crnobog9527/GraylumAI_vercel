@@ -8,7 +8,7 @@ import { turnCodeNotice } from '@/app/(zh-hans)/app/runtime/turn-notices';
 import type { ChatNotice } from '@/components/chat/ChatInlineNotice';
 import { readTurnView } from '../mentor-turn-path';
 import { topicFailureMessage } from './topic-notices';
-import { turnRequestBody } from '@/components/opc/turn-images';
+import { turnRequestBody, withoutImages, type ImageRequest } from '@/components/opc/turn-images';
 
 /*
  * CORE-PATH-V2 V2-10b: the topic workspace on POST /api/turn/topic (kind=chat in the workspace's conversation). The page works on
@@ -48,8 +48,9 @@ export function topicSendOutcome(outcome: Awaited<ReturnType<typeof runTurn>>): 
 }
 
 /** Refused, no turn opened: the record stops an opening sending itself again on a later visit. */
-export function refuseTopic(storage: Pick<Storage, 'setItem' | 'removeItem'>, key: string, op: { request: { requestId: string } }) {
-  storage.setItem(key + ':rejected:' + op.request.requestId, JSON.stringify(op));
+export function refuseTopic(storage: Pick<Storage, 'setItem' | 'removeItem'>, key: string, op: { request: ImageRequest }) {
+  // The images stay in IndexedDB (turn-images.ts): ten of them would fill this browser's storage (review on #2177).
+  storage.setItem(key + ':rejected:' + op.request.requestId, JSON.stringify({ ...op, request: withoutImages(op.request) }));
   storage.removeItem(key);
 }
 

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import type { TurnView } from '@repo/api/src/services/turn/view';
-import { topicExecutions, topicRequestSeen, topicSendOutcome, turnRunningNotice } from './use-topic-turn-path';
+import { refuseTopic, topicExecutions, topicRequestSeen, topicSendOutcome, turnRunningNotice } from './use-topic-turn-path';
 
 const R = '00000000-0000-4000-8000-000000000001';
 const view = (over: Partial<TurnView> = {}): TurnView => ({ activeTurn: null, lastTurn: null, calls: [], messages: [
@@ -42,5 +42,18 @@ describe('the topic workspace on the turn path (CORE-PATH-V2 V2-10b)', () => {
       notice: expect.stringContaining('定位版本') });
     expect(turnRunningNotice({ executionId: 'turn:1', state: 'completed' })).toBeNull();
     expect(turnRunningNotice({ executionId: 'turn:1', state: 'running' })).toMatchObject({ busy: true });
+  });
+});
+
+describe('a refused topic message with images (review on #2177)', () => {
+  it('is recorded without its images, so browser storage never fills up', () => {
+    const store = new Map<string, string>();
+    const storage = { setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+    store.set('topic-key', 'pending');
+    refuseTopic(storage, 'topic-key', { kind: 'chat', request: { requestId: 'r1', input: '看图', images: ['data:image/jpeg;base64,' + 'A'.repeat(1000)],
+      imageCount: 1 } } as never);
+    expect(store.has('topic-key')).toBe(false);
+    const kept = JSON.parse(store.get('topic-key:rejected:r1')!);
+    expect(kept).toEqual({ kind: 'chat', request: { requestId: 'r1', input: '看图', imageCount: 1 } });
   });
 });
