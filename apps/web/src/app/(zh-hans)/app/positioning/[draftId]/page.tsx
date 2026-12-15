@@ -32,6 +32,7 @@ import { useMentorLogScroll } from "./use-mentor-log-scroll";
 import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
 import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
 import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery"; import { ImageDropHint } from "@/components/opc/composer-image";
+import { ChatPhotoStrip } from "@/components/chat-display/runtime-messages";
 import { TURN_IMAGES_LOST, useTurnImages, withoutImages } from "@/components/opc/turn-images";
 import { executionSettled } from "./step-recovery"; import { useMentorBalanceCut } from "./use-mentor-balance-cut";
 import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
@@ -651,7 +652,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       const parsed = readWorkflowMentorExecution(execution.body ?? execution.primaryBody, execution.summary, turn?.stepId ?? step.id, d.information);
                       const openingTurn = turn?.kind === "opening" || isOpeningInput(execution.input);
                       const summaryTurn = isStepSummaryInput(execution.input), asked = !openingTurn && execution.input !== null; // BILL-ACTUAL: or continued
-                      const live = liveReply?.executionId === execution.executionId ? liveReply : null;
+                      const live = liveReply?.executionId === execution.executionId ? liveReply : null, photos = mentorImages.photosOf(execution.executionId);
                       const next = mentorExecutions[executionIndex + 1];
                       const reply = mentorReplyDisplay({ ...execution, body: execution.body ?? execution.primaryBody, earlier: Boolean(next),
                         legacyMessage: parsed.message, liveText: live?.text, liveCard: live?.card, stopLocal: stopLocal(execution.executionId),
@@ -669,9 +670,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
                           {/* The host opens the step itself: no fabricated user message. */}
-                          {asked && (answered ? <AnsweredQuestion card={answered} answer={execution.input ?? ""}/>
-                            : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}
-                              photos={mentorImages.photosOf(execution.executionId)}/>)}
+                          {asked && (answered ? <><AnsweredQuestion card={answered} answer={execution.input ?? ""}/><ChatPhotoStrip photos={photos}/></>
+                            : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"} photos={photos}/>)}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
                           {reply.text && <MentorReply kind={summaryTurn ? "summary" : openingTurn ? "opening" : "reply"} stepLabel={turnLabel}
                             text={reply.text} live={Boolean(live)} result={execution}

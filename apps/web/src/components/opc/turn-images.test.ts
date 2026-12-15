@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { withKeptImages, withoutImages } from './turn-images';
+import { turnRequestBody, withKeptImages, withoutImages } from './turn-images';
+import { opcTopicTurn } from '@repo/api/src/shared/opcRequests';
 import type { ChatImage } from '@/lib/chat-image';
 
 const image = (url: string) => ({ id: url, url }) as unknown as ChatImage;
@@ -29,5 +30,18 @@ describe('a retained request with images (positioning coach, topic discussion)',
     const fresh = { requestId: 'r3', input: '看图', images: ['data:a'], imageCount: 1 };
     expect(await withKeptImages(fresh, 'topic:r3', read)).toBe(fresh);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('the request a page sends (review on #2177)', () => {
+  const draftId = '00000000-0000-4000-8000-000000000001', requestId = '00000000-0000-4000-8000-000000000002';
+  it('passes the server schema with and without images: imageCount never leaves this browser', () => {
+    for (const request of [{ draftId, requestId, input: '你好' }, { draftId, requestId, input: '你好', imageCount: undefined },
+      { draftId, requestId, input: '看图', images: ['data:image/jpeg;base64,/9j/'], imageCount: 1 }]) {
+      expect(turnRequestBody(request)).not.toHaveProperty('imageCount');
+      expect(opcTopicTurn.safeParse(turnRequestBody(request)).success, JSON.stringify(request)).toBe(true);
+    }
+    // The schema is strict: a request that kept the key, even undefined, would be refused for every message.
+    expect(opcTopicTurn.safeParse({ draftId, requestId, input: '你好', imageCount: undefined }).success).toBe(false);
   });
 });

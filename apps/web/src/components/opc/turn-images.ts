@@ -26,6 +26,13 @@ export function withoutImages<T extends ImageRequest>(request: T): T {
   return rest;
 }
 
+/** The request as the server takes it: `imageCount` stays in this browser (the server's request schemas are strict). */
+export function turnRequestBody<T extends ImageRequest>(request: T): Omit<T, 'imageCount'> {
+  const body = { ...request };
+  delete body.imageCount;
+  return body;
+}
+
 /** The request with its images again, as `read` finds them; null when a request that had images cannot have them back. */
 export async function withKeptImages<T extends ImageRequest>(request: T, key: string, read: (key: string) => Promise<ChatImage[]>)
   : Promise<T | null> {

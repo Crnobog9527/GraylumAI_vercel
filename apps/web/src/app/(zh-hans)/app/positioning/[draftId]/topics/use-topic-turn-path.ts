@@ -8,6 +8,7 @@ import { turnCodeNotice } from '@/app/(zh-hans)/app/runtime/turn-notices';
 import type { ChatNotice } from '@/components/chat/ChatInlineNotice';
 import { readTurnView } from '../mentor-turn-path';
 import { topicFailureMessage } from './topic-notices';
+import { turnRequestBody } from '@/components/opc/turn-images';
 
 /*
  * CORE-PATH-V2 V2-10b: the topic workspace on POST /api/turn/topic (kind=chat in the workspace's conversation). The page works on
@@ -88,9 +89,7 @@ export function useTopicTurnPath(sessionId: string) {
   const send = async (request: { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number },
     candidate?: unknown) => {
     if (candidate) localStorage.setItem(`opc-topic-adoption-context:${sessionId}:${request.requestId}`, JSON.stringify(candidate));
-    // imageCount stays in this browser (turn-images.ts); the images themselves go with the message.
-    const body = { ...request }; delete body.imageCount;
-    const outcome = await runTurn(body, () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
+    const outcome = await runTurn(turnRequestBody(request), () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
     const next = await refetch();
     void utils.credits.getBalance.invalidate(); // the turn is settled: the sidebar balance moved (opening, chat, adoption turns alike)
     const told = topicSendOutcome(outcome), seen = topicRequestSeen(next, request.requestId);

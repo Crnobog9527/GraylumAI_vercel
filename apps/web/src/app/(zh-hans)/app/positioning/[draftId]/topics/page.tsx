@@ -33,8 +33,8 @@ import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorks
 import { useTopicRestart } from './use-topic-restart';
 import { StaleWorkspaceNotice } from './stale-workspace-notice';
 import { useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
-import { TURN_IMAGES_LOST, useTurnImages, withoutImages } from '@/components/opc/turn-images'; import { ImageDropHint } from '@/components/opc/composer-image';
- import { TopicUserMessage } from './topic-user-message';
+import { TURN_IMAGES_LOST, turnRequestBody, useTurnImages, withoutImages } from '@/components/opc/turn-images';
+import { ImageDropHint } from '@/components/opc/composer-image'; import { TopicUserMessage } from './topic-user-message';
 type PlanItem = {
   id: string;
   platform: string;
@@ -200,7 +200,7 @@ function TopicWorkspaceContent() {
         // Use the exact server schemas before freezing or dispatching. Even an
         // invalid pre-upgrade pending record can be released without guessing
         // whether a transport failure committed a valid business operation.
-        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse({ ...op.request, imageCount: undefined })
+        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse(turnRequestBody(op.request))
           : op.kind === 'save' ? opcPlan.safeParse(op.request)
           : op.kind === 'adopt' ? opcHandoff.safeParse(op.request)
           : op.kind === 'draft' ? opcTopicDraft.safeParse(op.request)
