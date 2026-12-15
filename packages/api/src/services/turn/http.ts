@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { CHAT_MAX_IMAGES, IMAGE_MAX_DATA_URL_BYTES } from './provider/imageInput';
+import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { compareSkillInput, loadCompareTurnParts } from '../fusion/compareLoad';
@@ -31,7 +31,7 @@ export const turnRequest = z.discriminatedUnion('kind', [
     references: z.array(z.object({ kind: z.literal('library_document'), documentId: z.string().uuid(),
       version: z.number().int().positive() }).strict()).min(1).max(8).optional(),
     // PUBLISH-MONITOR B2: JPEG data URLs for this message only (chatImage.ts checks them and keeps them nowhere).
-    images: z.array(z.string().min(1).max(IMAGE_MAX_DATA_URL_BYTES)).min(1).max(CHAT_MAX_IMAGES).optional(),
+    images: chatImagesField.optional(),
     // BILL-ACTUAL (Owner 12-08): go on with a reply cut where the balance ran out ("充值后继续"); the text is the page's label of
     // the button, never sent to the model. Only a plain continuation: no Skill, documents, images or work item.
     continueOf: z.number().int().positive().optional() }).strict(),
@@ -40,6 +40,8 @@ export const turnRequest = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('mentor'), ...common, moduleId: z.string().uuid(), stepId: z.string().min(1).max(128),
     text: z.string().trim().min(1).max(8000), organizeAfter: z.boolean(), answer: mentorAnswer.optional(),
     researchRefreshId: z.string().uuid().optional(),
+    // Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts).
+    images: chatImagesField.optional(),
     // BILL-ACTUAL: as chat's continueOf, in the same module and step; no answer, refresh or organizer (mentor.ts refuses them).
     continueOf: z.number().int().positive().optional() }).strict(),
   // CONTENT-CONVERSATION-2: the minutes of this conversation ("整理纪要" / "整理本选题"); a button press or the chat's request.
@@ -142,7 +144,7 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
   if (input.kind === 'mentor') return stream(emit => runMentorTurn(deps.chat, { actorId, sessionId: input.sessionId,
     requestId: input.requestId, moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
     ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
-    ...(input.continueOf ? { continueOf: input.continueOf } : {}) }, emit));
+    ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) }, emit));
   const chosen = { ...(input.moduleId ? { moduleId: input.moduleId } : {}), ...(input.references ? { references: input.references } : {}) };
   return stream(emit => runChatTurn(deps.chat, { actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
     ...(input.workItem ? { workItem: true } : {}), ...(Object.keys(chosen).length ? { chosen } : {}),

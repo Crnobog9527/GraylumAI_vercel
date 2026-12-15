@@ -45,7 +45,8 @@ export class MentorCatalogError extends Error {
 const KNOWN = /^[A-Z][A-Z0-9_]{2,63}$/;
 
 export async function mentorCatalog(admin: SupabaseClient,
-  input: { actorId: string; moduleId: string; organize: boolean; research: boolean; pricing?: PricingDeps })
+  input: { actorId: string; moduleId: string; organize: boolean; research: boolean; pricing?: PricingDeps;
+    /** The message carries images (turnImages.ts): the coach's quote needs the route's image allowance. */ image?: boolean })
   : Promise<MentorCatalog> {
   // Every setting from the admission configuration rows (one cached query), as chat.ts.
   const configuration = readAdmissionConfiguration(admin);
@@ -60,7 +61,8 @@ export async function mentorCatalog(admin: SupabaseClient,
     throw new MentorCatalogError('TURN_MENTOR_DENIED');
   try {
     const quoteMentor = (inputBytes: number) => chatQuote(admin, { configuration: rows, modelId: module.data.model_id, inputBytes,
-      deps: input.pricing, use: { phase: 'skill', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive' } });
+      deps: input.pricing, use: { phase: 'skill', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive' },
+      ...(input.image ? { image: true } : {}) });
     let mentor = await quoteMentor(budgets?.interactive.inputBytes ?? MENTOR_INPUT_BYTES);
     // A turn with usable research may use the research ceiling (Owner 10-17, 10-27) and is quoted for it.
     const research = input.research ? await planMentorResearch({ admin, configuration, modelCalls: input.organize ? 4 : 3,

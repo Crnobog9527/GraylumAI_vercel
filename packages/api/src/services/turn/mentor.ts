@@ -47,6 +47,7 @@ import { benchmarkReady, benchmarkToolBytes, turnBenchmarkTools, type BenchmarkD
 import { preparedResearch, type PreparedResearch } from './tools/benchmarkStore';
 import { logSwallowed, swallow } from '../../lib/swallow';
 import { markStage, noteStageTurn } from './stageTiming';
+import { imageStopCode, turnImages, turnPhotos } from './turnImages';
 
 /*
  * CORE-PATH-V2 kind=mentor (plan 2.7, 6.1 V2-5): one turn of the positioning mentor. Database work is turn_open (which also
@@ -67,7 +68,8 @@ export type MentorInput = { actorId: string; sessionId: string; requestId: strin
   organizeAfter: boolean; /** V2-5b: an answer to the card of the latest mentor reply of this step. */ answer?: MentorAnswer;
   /** V2-5c: the user pressed Refresh on one benchmark account. */ researchRefreshId?: string;
   /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead };
-  /** BILL-ACTUAL: the reply of this step cut where the balance ran out, continued by this turn ("充值后继续"). */ continueOf?: number };
+  /** BILL-ACTUAL: the reply of this step cut where the balance ran out, continued by this turn ("充值后继续"). */ continueOf?: number;
+  /** Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts); not on an opening, summary or continuation. */ images?: string[] };
 
 const MARKER_RESERVE_BYTES = 256;
 /** Supplier time of a turn: its 300 s minus the reply and the organizer after the last lookup. */
@@ -93,14 +95,17 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   // BILL-ACTUAL: a continuation is only itself (as chat.ts): the coach goes on from the cut reply (the history's last message) under
   // a fixed instruction that is never saved, in the same module and step; no card, research, organizer or answer. One model call.
   const extending = input.continueOf !== undefined;
-  if (extending && (opening || summary || organize || input.answer || input.researchRefreshId || input.resume))
+  if (extending && (opening || summary || organize || input.answer || input.researchRefreshId || input.resume || input.images))
     return emit({ type: 'error', code: CONTINUE_DENIED });
+  const images = turnImages(input.images);
+  if (images === 'invalid' || (images && (opening || summary))) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   let catalog;
   try { catalog = await mentorCatalog(admin, { actorId: input.actorId, moduleId: input.moduleId, organize,
-    research: !opening && !summary && !extending, pricing: deps.pricing }); }
+    research: !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
   catch (error) { return emit({ type: 'error', code: error instanceof MentorCatalogError ? error.code : 'TURN_QUOTE_UNAVAILABLE' }); }
   markStage('catalog');
   const { mentor, organizer, research } = catalog;
+  if (images && !images.fits(mentor.imageInput)) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   // The administrator's pause and the message limit, before anything is frozen (as chat.ts).
   const admitted = await deps.newWork.message(input.actorId, Promise.resolve(catalog.settings));
   markStage('gate');
@@ -174,8 +179,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   emit({ type: 'opened', turnId: opened.turnId, reservedCredits: opened.reservedCredits, replay: opened.replay,
     ...((opened.kindContext as { fallbackEligible?: boolean } | null)?.fallbackEligible ? { fallbackEligible: true } : {}) });
   if (opened.replay) return emit({ type: 'error', code: 'TURN_REQUEST_REPLAYED', turnId: opened.turnId });
-
-  let seq = 0;
+  const photos = turnPhotos(images, { admin, actorId: input.actorId, sessionId: input.sessionId, turnId: opened.turnId }); // Kept if messageKept.
+  let seq = 0, messageKept = false;
   // The steps the reply showed (the step's method, a source read, a search; the latest state of each), kept at the close so a reload shows them
   // again (TURN-STEPS, as a chat turn does). Every step event of this turn goes through emitStep.
   const stepLog = new Map<string, StepEvent>();
@@ -227,7 +232,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // The user's words of this turn: a chosen option's text replaces the input, as the old path did.
     const words = extending ? CONTINUE_INSTRUCTION : answeredText(input.text, answered);
     /** The user's message a delivered close saves before the reply; a continuation saves its reply alone. */
-    const said = extending ? [] : [{ role: 'user' as const, content: words }];
+    const said = extending ? [] : [{ role: 'user' as const, content: images ? images.mark(words) : words }];
     let host = mentorHost(state, input.stepId, { opening, summary, updatedFieldIds: kind.updatedFieldIds });
     // The benchmark step cannot go on without its tools; nothing was sent, the whole turn is refunded. A continuation only finishes
     // the cut reply and runs no tool (BILL-ACTUAL), so it needs none.
@@ -259,7 +264,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       summary, mode: ctx.mode, words: opening ? '' : words };
     const chosen = extending ? null : fixedQuestionFor(pick), later = extending ? [] : laterFixedQuestions(pick);
     const title = (fieldId: string) => host.checklist.find(step => step.id === host.stepId)?.fields.find(f => f.id === fieldId)?.title;
-    const userMessage = mentorUserMessage(words, state.scopeMaterial, { ...host, ...(asked ? { confirmationAsked: true } : {}),
+    const userMessage = mentorUserMessage(images ? images.mark(words) : words, state.scopeMaterial, { ...host, ...(asked ? { confirmationAsked: true } : {}),
       ...(chosen ? { fixedQuestion: { question: chosen.question, note: FIXED_QUESTION_NOTE } } : {}),
       ...(later.length ? { laterQuestions: { note: LATER_QUESTIONS_NOTE,
         questions: later.map(q => ({ field: title(q.fixed.fieldId) || q.fixed.fieldId, question: q.question })) } } : {}) });
@@ -339,12 +344,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       model: mentor.model, instructions: system.instructions, input: userMessage, session: turnSession(history),
       maxOutputTokens: mentor.outputLimit, maxTurns: opening || extending ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
       allowEmptyResult: true, firstToolCallOnly: true, stopAtToolNames: [ASK_QUESTION_TOOL],
-      selectHistory: async (items, incoming) => { sources = cardSources(words, items); return [...items, ...incoming]; },
+      selectHistory: async (items, incoming) => { sources = cardSources(words, items); return [...items, ...images ? images.attach(incoming) : incoming]; },
       onText: delta => { text += delta; const show = reminder.push(delta); shownText += show; if (show) emit({ type: 'text', delta: show }); },
       exchange: async (_sequence, body, onChunk) => {
         text = ''; shownText = ''; reminder.reset(); cardMessage = undefined;
         const request = openRouterRequestBody(body, { context, policy: callPolicy(mentor) as never, phase: 'ordinary', primaryDialogue: true });
-        try { assertRuntimeRequestCapacity(request, mentor.inputLimit); }
+        try { assertRuntimeRequestCapacity(request, mentor.inputLimit + (images?.bytes ?? 0)); }
         catch { stopped = new TurnStop('TURN_INPUT_TOO_LARGE'); throw stopped; }
         const stored = replay?.model();
         if (!stored) await callGate().catch(keep);
@@ -425,11 +430,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         ...(researchMade ? { research: researchMade } : {}), ...(stepLog.size ? { steps: savedSteps(stepLog.values()) } : {}) } } : {}) });
     markStage('close');
     if (closed.closeKind === 'erased') return emit({ type: 'error', code: 'TURN_TOMBSTONED', turnId: opened.turnId });
+    messageKept = true; await photos.pending;
     emit({ type: 'result', turnId: opened.turnId, body: turn.body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,
       ...(closed.kindResult ? { kindResult: closed.kindResult } : {}) });
   } catch (error) {
-    const code = stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError ? error.code
-      : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED';
+    const code = imageStopCode(images, stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError
+      ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
     if (code === 'TURN_PAUSED_FOR_CREDITS') await swallow('turn_pause_save_failed', db.pauseSave({ actorId: input.actorId,
       turnId: opened.turnId, input: { kind: 'mentor', moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
         ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}) } }),
@@ -439,12 +445,14 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       // (shownReply.ts). A save that fails falls through to the close below.
       if (code === 'TURN_CALL_UNKNOWN' && saveShown) {
         const kept = await swallow('turn_reply_cut_save_failed', saveShown(), null, { category: 'ai' });
+        messageKept = Boolean(kept && kept.closeKind !== 'erased');
         if (kept) return emit({ type: 'error', code: kept.closeKind === 'erased' ? 'TURN_TOMBSTONED' : REPLY_CUT, turnId: opened.turnId });
       }
       // BILL-ACTUAL (Owner 12-08): the reply stopped where the balance ran out. What was shown is saved and charged by its receipt; after
       // a top-up the user goes on with a next message (the cut reply is in the step's history). Nothing shown: nothing charged.
       if (code === BALANCE_CUT) {
         const kept = saveShown ? await swallow('turn_balance_cut_save_failed', saveShown(BALANCE_CUT_FAILURE), null, { category: 'ai' }) : null;
+        messageKept = Boolean(kept && kept.closeKind !== 'erased');
         if (kept) return emit({ type: 'error', code: kept.closeKind === 'erased' ? 'TURN_TOMBSTONED' : BALANCE_CUT, turnId: opened.turnId });
         const made = benchmark?.journal();
         await swallow('turn_close_failed', close('failed', { refundAll: true, failureCode: 'turn_balance_empty',
@@ -463,7 +471,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         { category: 'ai' });
     }
     emit({ type: 'error', code, turnId: opened.turnId });
-  }
+  } finally { await photos.settle(messageKept); }
 }
 
 /** One organizer call (no tools, no history): its JSON object, or null when the reply is not one. */

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Pure request schemas shared by the server and browser before durable freezing.
 import { z } from "zod";
+import { chatImagesField } from "../services/turn/provider/imageInput";
 const uuid = z.string().uuid();
 export const planItem = z
   .object({
@@ -38,7 +39,8 @@ export const opcHandoff = z
   })
   .strict();
 export const opcTopicTurn = z
-  .object({ draftId: uuid, requestId: uuid, input: z.string().trim().min(1).max(8000) })
+  .object({ draftId: uuid, requestId: uuid, input: z.string().trim().min(1).max(8000),
+    /** Owner 2026-12-15: the message's images, as a free chat's (services/turn/turnImages.ts). */ images: chatImagesField.optional() })
   .strict();
 export const opcTopicDraft = opcPlan.extend({ executionId: uuid }).strict();
 export const opcAdoptTopics = opcPlan.extend({

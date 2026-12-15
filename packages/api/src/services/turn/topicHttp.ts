@@ -24,5 +24,6 @@ export async function handleTopicTurn(request: Request, deps: TopicHttpDeps): Pr
   if (!actorId) return json(401, 'TURN_UNAUTHENTICATED');
   // A limiter that cannot answer refuses (fails closed).
   if (await swallow('turn_rate_limit_unavailable', deps.rateLimited(actorId), true, { category: 'api' })) return json(429, 'TURN_RATE_LIMITED');
-  return eventStream(emit => runTopicTurn(deps.chat, { actorId, draftId: input.draftId, requestId: input.requestId, text: input.input }, emit));
+  return eventStream(emit => runTopicTurn(deps.chat, { actorId, draftId: input.draftId, requestId: input.requestId, text: input.input,
+    ...(input.images ? { images: input.images } : {}) }, emit));
 }
