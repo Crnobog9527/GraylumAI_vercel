@@ -10,7 +10,7 @@ const view = (over: Partial<TurnView> = {}): TurnView => ({ activeTurn: null, la
 describe('the topic workspace on the turn path (CORE-PATH-V2 V2-10b)', () => {
   it('shows each saved exchange under its request id, the handle of the draft and the adoption', () => {
     expect(topicExecutions(view()).executions).toEqual([{ executionId: R, state: 'completed', input: 'topics', body: 'TEXT', primaryBody: 'TEXT',
-      contentAvailable: true, unavailableReason: null }]);
+      contentAvailable: true, unavailableReason: null, turnId: 9 }]); // turnId: its chat photos (Owner 2026-12-15).
   });
 
   it('shows the running turn and holds the box while it runs', () => {

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ReactNode, Ref, UIEventHandler } from "react";
 import { Loader2 } from "lucide-react";
+import { ChatPhotoStrip } from './runtime-messages';
 import { ChatPendingStatus } from "@/components/chat/ChatInlineNotice";
 import resultStyles from "@/components/opc/positioning-result.module.css";
 import { MentorMarkdown } from "@/app/(zh-hans)/app/positioning/[draftId]/MentorMarkdown";
@@ -52,11 +53,11 @@ export function MentorTurnGroup({ executionId, children }: { executionId: string
   return <div data-execution-id={executionId} className="space-y-2">{children}</div>;
 }
 
-/** A message the user sent. `stepLabel` is " · <step title>" or empty. */
-export function MentorUserMessage({ stepLabel, text }: { stepLabel: string; text: string }) {
+/** A message the user sent. `stepLabel` is " · <step title>" or empty; `photos`, the images sent with it (chat photos). */
+export function MentorUserMessage({ stepLabel, text, photos }: { stepLabel: string; text: string; photos?: readonly string[] }) {
   return (
     <div data-message-role="user" className="ml-8 rounded-xl bg-[var(--bg-tertiary)] p-3">
-      <span className="text-xs text-[var(--text-secondary)]">你{stepLabel}</span>
+      <span className="text-xs text-[var(--text-secondary)]">你{stepLabel}</span><ChatPhotoStrip photos={photos}/>
       <p className={`mt-1 whitespace-pre-wrap break-words ${resultStyles.messageBody}`}>
         {text}</p>
     </div>
@@ -97,8 +98,10 @@ export function MentorReply({ kind, stepLabel, text, live = false, result, summa
  * it (`accepted`), the turn's own steps show its progress: a long turn must not
  * keep saying it waits for the server.
  */
-export function MentorPendingMessage({ requestId, stepTitle, text, sending, accepted = false }: {
+export function MentorPendingMessage({ requestId, stepTitle, text, sending, accepted = false, photos }: {
   requestId?: string;
+  /** The images going with it, shown from this browser until the stored message lists its own. */
+  photos?: readonly string[];
   stepTitle?: string;
   text?: string | null;
   sending: boolean;
@@ -106,7 +109,7 @@ export function MentorPendingMessage({ requestId, stepTitle, text, sending, acce
 }) {
   return (
     <div data-message-role="user" data-request-id={requestId} className="ml-8 rounded-xl bg-[var(--bg-tertiary)] p-3">
-      <span>你 · {stepTitle}</span>
+      <span>你 · {stepTitle}</span><ChatPhotoStrip photos={photos}/>
       <p className={`whitespace-pre-wrap break-words ${resultStyles.messageBody}`}>
         {text}</p>{!accepted && <ChatPendingStatus sending={sending}/>}</div>
   );

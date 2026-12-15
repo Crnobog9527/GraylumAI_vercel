@@ -31,7 +31,8 @@ import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
 import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
 import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
-import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery";
+import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery"; import { ImageDropHint } from "@/components/opc/composer-image";
+import { TURN_IMAGES_LOST, useTurnImages, withoutImages } from "@/components/opc/turn-images";
 import { executionSettled } from "./step-recovery"; import { useMentorBalanceCut } from "./use-mentor-balance-cut";
 import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
 import { PublishFootnote, PublishNext, ReportEntry, reportPublishes } from "./report-panel";
@@ -94,7 +95,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     return()=>{cancelAnimationFrame(frame);resultBodyNode.removeEventListener('scroll',save);};
   },[resultBodyNode,draftId]);
   const [error, setError] = useState("");
-  const history = turnPath.history;
+  const history = turnPath.history, mentorImages = useTurnImages('mentor', read.data?.sessionId,
+    history.data?.executions.map(execution => execution.input) ?? [], history.data?.executions.length);
   const research = useResearchCalls(read.data?.sessionId);
   const live = useLiveReply(draftId, history.data, research.observe), liveReply = live.reply, stopLocal = live.stopLocal, stale = live.reopenGraceOver;
   const [activeStep, setActiveStep] = useState<string | null>(null), cut = useMentorBalanceCut({ turnPath, run, streamTurn, history, live, draft: read.data });
@@ -356,9 +358,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       setRunning(false);
     }
   }
-  function stepEnvelopeFor(
-    stepId: string,
-  ): { raw: string; parsed: StepEnvelope | null } | null {
+  function stepEnvelopeFor(stepId: string): { raw: string; parsed: StepEnvelope | null } | null {
     if (hydratedDraft !== draftId || typeof window === "undefined") return null;
     const raw = sessionStorage.getItem("opc-step:" + draftId + ":" + stepId);
     return raw ? { raw, parsed: parseStepEnvelope(raw) } : null;
@@ -374,13 +374,15 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         const next = {...old}; delete next[step.id]; infoEditsRef.current = next; return next;
       });
     }
-    const request = fixed.request;
+    const request = fixed.executionId ? fixed.request : await mentorImages.resolve(fixed.request); // A reload: its images again.
+    if (!request) { sessionStorage.removeItem(key); setPendingBubble(null); setMentorInput(old => restoreSentText(old, fixed.request.input));
+      throw new TurnEnded(TURN_IMAGES_LOST); }
     if (!request.input?.trim()) throw new Error("OPC_INPUT_REQUIRED");
     let executionId = fixed.executionId, failureCode = null as string | null;
     const result = executionId ? await execute.mutateAsync({ executionId })
       : await mentorTurn(request, id => { executionId = id; retainExecution(sessionStorage, key, request.requestId, id); }).catch(async cause => {
         if (releaseRejectedAnswer(sessionStorage, key, request.requestId, cause, text => setMentorInput(old => old.trim() ? old : text), !!executionId)) {
-          setPendingBubble(old => old?.requestId === request.requestId ? null : old); live.clear();
+          setPendingBubble(old => old?.requestId === request.requestId ? null : old); live.clear(); void mentorImages.restore(request);
           await Promise.all([read.refetch(), history.refetch()]);
         } else if (sentTurnState((await history.refetch()).data, executionId, request.requestId) !== "open") { // The server ended it: read back below.
           failureCode = cause instanceof TurnRefused ? cause.code : null; return { state: "completed", executionId } as AgentTurnOutcome;
@@ -398,6 +400,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     setPendingBubble(old=>old?.requestId===request.requestId?null:old);
     live.clear(); // A turn that ended without a reply puts the words back (Owner 2026-12-07): one notice, nothing left to retry.
     const ended = endedTurnNotice(historyRead.data, { executionId, requestId: request.requestId }, failureCode, () => restoreInput(step.id, request.input));
+    if (ended) void mentorImages.restore(request); else mentorImages.forget(request.requestId); // Words back: the images too.
     if (ended) throw new TurnEnded(ended);
   }
   function restoreInput(stepId: string, input: string) {
@@ -406,17 +409,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     return restored;
   }
   async function resumeInterruptedOpening() {
-    // An Agent opening interrupted by a reload can still own the session's
-    // active execution. Resume that same execution before creating a new turn:
-    // a new admission would be refused while the session is busy, and the
-    // user's own action would be lost. Resuming is idempotent.
-    const interrupted = mentorExecutions.find(
-      execution =>
-        mentorTurns.get(execution.executionId)?.kind === "opening" &&
-        execution.executionId === history.data?.activeExecution,
-    );
-    if (interrupted)
-      await execute.mutateAsync({ executionId: interrupted.executionId });
+    // An opening a reload interrupted may still own the active execution: resume it (a new admission would be refused while busy).
+    const interrupted = mentorExecutions.find(execution => mentorTurns.get(execution.executionId)?.kind === "opening"
+      && execution.executionId === history.data?.activeExecution);
+    if (interrupted) await execute.mutateAsync({ executionId: interrupted.executionId }); // Idempotent.
   }
   /**
    * One user turn on a step. The focus is only the request identity: the server
@@ -441,9 +437,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     const fixed:StepEnvelope={request:summary?stepSummaryRequest(draftId,step.id,crypto.randomUUID()):{...(answerSource ? {answerSource} : {}),
       ...(researchRefreshId ? {researchRefreshId} : {}),
       draftId,stepId:step.id,purpose:'mentor',requestId:crypto.randomUUID(),input,questionId,organizeAfter:true}};
-    sessionStorage.setItem(key,JSON.stringify(fixed));
-    mentorSendInFlight.current=true;
-    setPendingBubble(fixed.request);if(inputOverride===undefined)setMentorInput('');
+    mentorSendInFlight.current=true; // Set before the images are kept for a reload: a second press waits (mentor-images.ts).
+    const typed=inputOverride===undefined, sent=typed&&!summary?await mentorImages.attach(fixed.request):fixed.request;
+    if(!sent){mentorSendInFlight.current=false;return;} fixed.request=sent;sessionStorage.setItem(key,JSON.stringify({...fixed,request:withoutImages(sent)}));
+    setPendingBubble(fixed.request);if(typed)setMentorInput('');
     chatFollow.current=true;
     // The nudge is cleared after the flush: this message carries those saved edits too.
     try{await run(async()=>{await flushInformation(step.id);clearSavedFields(sessionStorage,draftId);await resumeStepEnvelope(step,fixed);});}
@@ -641,8 +638,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
             <article key="positioning-workspace" className={`${resultStyles.stepArticle} space-y-3`}>
               <h2 className="text-lg">{index + 1}. {step.title} {s.valid ? "· 已确认" : "· 待确认"}</h2>
               <div className={resultStyles.stepColumns}>
-                <aside aria-label="全程 AI 教练聊天" className={`${resultStyles.mentorChat} space-y-3`}>
-                  <MentorChatHeading/>
+                <aside aria-label="全程 AI 教练聊天" className={`${resultStyles.mentorChat} relative space-y-3`} {...mentorImages.drop.props}>
+                  <MentorChatHeading/><ImageDropHint show={mentorImages.drop.dragging}/>
                   <MentorChatLog logRef={attachChatScroll} onScroll={onChatScroll}>
                     {mentorExecutions.length===0&&<MentorWelcome text={existingEntry ? EXISTING_WELCOME : d.accountRevision
                       ? "已保留原正式定位的全部步骤。请选择需要修改的部分；未变化且已确认的内容无需重新填写。修改保存为草稿，核对后可更新正式版本。"
@@ -673,7 +670,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
                           {/* The host opens the step itself: no fabricated user message. */}
                           {asked && (answered ? <AnsweredQuestion card={answered} answer={execution.input ?? ""}/>
-                            : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}/>)}
+                            : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"}
+                              photos={mentorImages.photosOf(execution.executionId)}/>)}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
                           {reply.text && <MentorReply kind={summaryTurn ? "summary" : openingTurn ? "opening" : "reply"} stepLabel={turnLabel}
                             text={reply.text} live={Boolean(live)} result={execution}
@@ -690,7 +688,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     })}
                     {pendingBubble&&!mentorExecutions.some(e=>e.request?.requestId===pendingBubble.requestId)&&<MentorPendingMessage
                       requestId={pendingBubble.requestId} stepTitle={steps.find(candidate => candidate.id === pendingBubble.stepId)?.title}
-                      text={shownInput(pendingBubble.input)} sending={running} accepted={Boolean(stepEnvelopeFor(pendingBubble.stepId)?.parsed?.executionId)}/>}
+                      text={shownInput(pendingBubble.input)} sending={running} accepted={Boolean(stepEnvelopeFor(pendingBubble.stepId)?.parsed?.executionId)}
+                      photos={pendingBubble.images}/>}
                   {liveOnly && <MentorTurnSteps live={liveOnly} reply={liveOnly} calls={research.of(liveOnly.executionId)}/>}
                   {liveOnly?.text&&<MentorLiveReply text={liveOnly.text}/>}
                   {liveOnly?.card && <div ref={cardView.ref} className={questionStyles.inChat}><QuestionCardView card={liveOnly.card} disabled/></div>}
@@ -714,7 +713,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                       ? { readable: recoveryNeedsUser[0].readable, onClick: () => void recoverPendingStep(recoveryNeedsUser[0]!.step) } : null })]}/>
                   </MentorChatLog>
                   <OpenCardPill shown={cardView.offscreen} onShow={cardView.show}/>
-                  <WorkComposer references={false} value={mentorInput} onChange={setMentorInput} label="给 AI 教练的回复" placeholder={OTHER_PLACEHOLDER} maxLength={8000} disabled={snap.state!=="draft"} sendDisabled={sendLocked} onSend={skill=>{if(skill)void free.send(mentorInput,skill);else void ask(step);}}/>
+                  <WorkComposer references={false} value={mentorInput} onChange={setMentorInput} label="给 AI 教练的回复" placeholder={OTHER_PLACEHOLDER} maxLength={8000} disabled={snap.state!=="draft"} sendDisabled={sendLocked} images={mentorImages.images}
+                    onSend={skill=>{if(skill)void free.send(mentorInput,skill,mentorImages.images.images);else void ask(step);}}/>
                   <p className="text-xs text-[var(--text-secondary)]">
                     同一账号的步骤共用这条对话，未确认内容保留在草稿中。{d?.runtimeMode==='staging_test'||d?.runtimeMode==='production'?'当前使用真实模型，仅处理你提供的资料。':'当前为隔离模拟，不调用真实模型。'}
                   </p>

@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -33,6 +33,8 @@ import { ASK_QUESTION_TOOL } from '../../shared/agentTurn';
 import { runTurnRecovery } from './recovery';
 import type { TurnEvent } from './sse';
 import { logger } from '../../lib/logger';
+import { syntheticJpeg } from '../__tests__/fixtures/syntheticJpeg';
+import { JPEG_DATA_URL_PREFIX } from './provider/imageInput';
 
 // The draft is started through the old service (it is not part of a turn); its rate limiter is not under test here.
 vi.mock('./admission/newWorkGate', async importOriginal => ({
@@ -72,11 +74,13 @@ afterAll(async () => {
 // BILL-ACTUAL PR-4: no billing profile. The workspace's allowed providers (staging's three) admit each model's route.
 const PROVIDERS = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
 
-async function model(id: string, name: string) {
+async function model(id: string, name: string, image = false) {
   const { pricing } = pricingConfig(name, ROUTE, '0.000003', '0.000015');
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const off = { mode: 'off', wire: 'reasoning_effort' };
-  const config = { pricing, reasoning: { route: ROUTE, purposes: { interactive: off, organize: off },
+  // Owner 2026-12-15: the administrator admits images on a model by giving it LIB-2d's allowance (as chat.integration.ts).
+  const config = { pricing, ...(image ? { imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : {}),
+    reasoning: { route: ROUTE, purposes: { interactive: off, organize: off },
     catalog: { fetchedAt: pricing.fetchedAt, model: name, reasoning: { mandatory: false, defaultEnabled: false, supportedEfforts: ['low', 'high'],
       defaultEffort: 'high', supportsMaxTokens: true },
     endpoints: [{ tag: ROUTE, providerName: 'Anthropic', supportedParameters: ['tools', 'reasoning', 'reasoning_effort'], contextLength: 1050000,
@@ -86,7 +90,7 @@ async function model(id: string, name: string) {
   [id, 'Mentor fixture ' + name, name, JSON.stringify(config)]);
 }
 
-async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string }> } = {}) {
+async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string }>; image?: boolean } = {}) {
   clearCatalogCache();
   const owner = randomUUID(), mentorId = randomUUID(), organizerId = randomUUID(), moduleId = randomUUID();
   const email = randomUUID() + '@example.test', password = 'Local-' + randomUUID() + '!';
@@ -97,7 +101,7 @@ async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: stri
   await db.query("insert into profiles(id,role,credits) values($1,'admin',10000),($2,'user',1000)", [owner, actor]);
   await db.query(`insert into credit_transactions(user_id,amount,type,ledger_type,reason_code,source_type,idempotency_key,balance_before,balance_after)
     values($1,1000,'addition','grant','opening_grant','system',$2,0,1000)`, [actor, 'opening_grant:' + actor]);
-  await model(mentorId, MENTOR); await model(organizerId, ORGANIZER);
+  await model(mentorId, MENTOR, input.image); await model(organizerId, ORGANIZER);
   const pack = makePackage(), registration = 'mentor-' + randomUUID(), flow = makeWorkflow(3);
   flow.steps.forEach((s, i) => { s.information = i === 0 && input.fields
     ? input.fields.map(field => ({ ...field, required: true, profileKey: field.id + '_' + i }))
@@ -132,12 +136,24 @@ async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: stri
   return { actor, session, moduleId, draftId: draft.draftId, steps, user, admin, mentorId };
 }
 
+/** The chat photo bucket as Storage answers it (the local stack has no Storage): what was uploaded and what was removed. */
+const photoStore = { uploads: [] as Array<{ path: string; bytes: Buffer }>, removed: [] as string[] };
+const PHOTO_OBJECT = '/storage/v1/object/chat-photos';
 /** A Supabase client that counts its Postgres round trips by REST path. */
 function countingAdmin() {
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
     if (path.startsWith('/rest/v1/')) calls.push(path.slice('/rest/v1/'.length));
+    if (path.startsWith(`${PHOTO_OBJECT}/`) && init?.method === 'POST') {
+      const key = decodeURIComponent(path.slice(PHOTO_OBJECT.length + 1));
+      photoStore.uploads.push({ path: key, bytes: Buffer.from(await new Response(init.body).arrayBuffer()) });
+      return Response.json({ Key: `chat-photos/${key}`, Id: randomUUID() });
+    }
+    if (path === PHOTO_OBJECT && init?.method === 'DELETE') {
+      photoStore.removed.push(...(JSON.parse(String(init.body)) as { prefixes: string[] }).prefixes);
+      return Response.json([]);
+    }
     return fetch(input, init);
   };
   return { admin: createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false },
@@ -165,7 +181,8 @@ type RpcAnswer = PromiseLike<{ data: unknown; error: unknown }>;
 type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnswer;
 async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string; transport: typeof fetch; moduleId?: string;
   organizeAfter?: boolean; newWork?: NewWork; answer?: { sourceSeq: number; optionIndex?: number }; research?: MentorDeps['research'];
-  researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number }) {
+  researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number;
+  images?: string[] }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -183,7 +200,7 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
     { actorId: f.actor, sessionId: f.session, requestId: randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
       text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
       ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
-      ...(input.continueOf ? { continueOf: input.continueOf } : {}) },
+      ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) },
     e => events.push(e)));
   return { events, calls };
 }
@@ -1539,4 +1556,52 @@ it('RUNTIME: POSITIONING-FIX: a module switched to another model goes on with th
   expect(sent).toContain(answered);
   const settled = (await db.query("select state, close_kind from turns where actor_id=$1 order by id desc limit 1", [f.actor])).rows[0];
   expect(settled).toMatchObject({ state: 'closed', close_kind: 'completed' });
+});
+
+// Owner 2026-12-15: the positioning coach takes the images of a message as free chat does (turnImages.ts).
+const screenshot = () => {
+  const jpeg = syntheticJpeg(1170, 2048);
+  return JPEG_DATA_URL_PREFIX + Buffer.concat([jpeg.subarray(0, -2), randomBytes(2048), Buffer.from([0xff, 0xd9])]).toString('base64');
+};
+it('RUNTIME: positioning coach images reach the coach with the message, are kept as chat photos, and never reach the organizer', async () => {
+  const f = await setup({ image: true }), url = screenshot(), second = screenshot();
+  const open = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
+    : prose('gen-open-' + n, 'Welcome. What is your goal?'));
+  await turn(f, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: open.fn });
+  photoStore.uploads.length = 0; photoStore.removed.length = 0;
+  const t = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, patch('Sell coffee to students'))
+    : prose('gen-reply-' + n, 'I can see both screenshots.'));
+  const sent = await turn(f, { text: 'Here is my backend data', transport: t.fn, images: [url, second] });
+  const result = sent.events.at(-1) as Extract<TurnEvent, { type: 'result' }>;
+  expect(result.type, JSON.stringify(sent.events)).toBe('result');
+  // The coach's request: the marked words, then both images, in the current user message; OpenRouter may not price an image.
+  const coach = t.bodies.find(b => b.model === MENTOR)! as unknown as { messages: Array<{ role: string; content: unknown }>;
+    provider: { max_price: { image: number } } };
+  const user = coach.messages.at(-1)!;
+  expect(user.role).toBe('user');
+  const parts = user.content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+  expect(parts.filter(p => p.type === 'image_url').map(p => p.image_url!.url)).toEqual([url, second]);
+  expect(parts.find(p => p.type === 'text')!.text).toContain('[截图×2] Here is my backend data');
+  expect(coach.provider.max_price.image).toBe(0);
+  // The organizer reads words, never images.
+  expect(JSON.stringify(t.bodies.filter(b => b.model === ORGANIZER))).not.toContain(url.slice(JPEG_DATA_URL_PREFIX.length, 200));
+  // The conversation keeps the marked words; the photos are kept with this turn, by position.
+  expect((await db.query("select content from session_messages where session_id=$1 and role='user' order by seq desc limit 1", [f.session])).rows)
+    .toEqual([{ content: '[截图×2] Here is my backend data' }]);
+  expect(photoStore.uploads.map(upload => upload.path.replace(/\.[0-9a-f-]{36}\.jpg$/, '')).sort())
+    .toEqual([`${f.actor}/${f.session}.${result.turnId}.0`, `${f.actor}/${f.session}.${result.turnId}.1`]);
+  expect(photoStore.removed).toEqual([]);
+});
+
+it('RUNTIME: positioning coach images are refused before anything opens on a model that does not read images, or on an opening', async () => {
+  const plain = await setup(), t = transport(() => prose('gen-never', 'never'));
+  const open = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
+    : prose('gen-open-' + n, 'Welcome.'));
+  await turn(plain, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: open.fn });
+  const refused = await turn(plain, { text: 'look', transport: t.fn, images: [screenshot()] });
+  expect(refused.events).toEqual([{ type: 'error', code: 'TURN_IMAGE_UNSUPPORTED' }]);
+  const g = await setup({ image: true });
+  expect((await turn(g, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: t.fn, images: [screenshot()] })).events)
+    .toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
+  expect(t.bodies).toHaveLength(0);
 });

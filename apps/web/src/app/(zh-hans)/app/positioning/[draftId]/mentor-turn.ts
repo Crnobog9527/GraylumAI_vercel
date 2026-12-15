@@ -19,6 +19,10 @@ export type MentorRequest = {
   organizeAfter?: boolean;
   /** RT-5: a one-time refresh grant from `research.createRefresh`; the host checks it, never trusts it as given. */
   researchRefreshId?: string;
+  /** Owner 2026-12-15: the message's images (JPEG data URLs), sent with it; never kept in sessionStorage (mentor-images.ts). */
+  images?: string[];
+  /** How many images the request has, kept with it so a reload can find them again (mentor-images.ts). */
+  imageCount?: number;
 };
 
 /**

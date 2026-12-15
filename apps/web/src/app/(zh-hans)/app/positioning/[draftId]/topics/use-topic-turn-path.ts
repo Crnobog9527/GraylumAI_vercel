@@ -24,11 +24,12 @@ const FIELDS = { contentAvailable: true, unavailableReason: null };
 
 export function topicExecutions(view: TurnView) {
   const executions: Array<{ executionId: string; state: string; input: string | null; body: string | null; primaryBody: string | null;
-    contentAvailable: boolean; unavailableReason: null }> = [];
+    contentAvailable: boolean; unavailableReason: null; /** The stored turn (its chat photos). */ turnId?: number }> = [];
   for (const reply of view.messages) {
     if (reply.role !== 'assistant' || !reply.requestId) continue;
     const input = view.messages.find(m => m.role === 'user' && m.turnId === reply.turnId)?.content ?? null;
-    executions.push({ executionId: reply.requestId, state: 'completed', input, body: reply.content, primaryBody: reply.content, ...FIELDS });
+    executions.push({ executionId: reply.requestId, state: 'completed', input, body: reply.content, primaryBody: reply.content, ...FIELDS,
+      ...(reply.turnId === null ? {} : { turnId: reply.turnId }) });
   }
   const running = view.activeTurn ? `turn:${view.activeTurn.turnId}` : null;
   if (running) executions.push({ executionId: running, state: 'running', input: null, body: null, primaryBody: null, ...FIELDS });
@@ -84,9 +85,12 @@ export function useTopicTurnPath(sessionId: string) {
     return () => window.removeEventListener('focus', onFocus);
   }, [refetch]);
   const data = useMemo(() => view ? topicExecutions(view) : { executions: [], activeExecution: null }, [view]);
-  const send = async (request: { draftId: string; requestId: string; input: string }, candidate?: unknown) => {
+  const send = async (request: { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number },
+    candidate?: unknown) => {
     if (candidate) localStorage.setItem(`opc-topic-adoption-context:${sessionId}:${request.requestId}`, JSON.stringify(candidate));
-    const outcome = await runTurn(request, () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
+    // imageCount stays in this browser (turn-images.ts); the images themselves go with the message.
+    const body = { ...request }; delete body.imageCount;
+    const outcome = await runTurn(body, () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
     const next = await refetch();
     void utils.credits.getBalance.invalidate(); // the turn is settled: the sidebar balance moved (opening, chat, adoption turns alike)
     const told = topicSendOutcome(outcome), seen = topicRequestSeen(next, request.requestId);

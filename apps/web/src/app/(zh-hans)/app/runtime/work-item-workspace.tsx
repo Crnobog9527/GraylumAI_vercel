@@ -18,7 +18,7 @@ import { followTranscript, transcriptSignature } from '@/components/chat/chat-sc
 import { ContentEditor } from '@/components/opc/content-editor';
 import { WorkComposer } from '@/components/opc/work-composer';
 import { ImageDropHint, useChatImages, useImageDrop } from '@/components/opc/composer-image';
-import { PHOTO_MARK, photosOfTurns } from '@/lib/chat-photos';
+import { useChatPhotos } from '@/lib/use-chat-photos';
 import composerStyles from '@/components/opc/work-composer.module.css';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { QueryNotice } from '@/components/opc/query-notice';
@@ -201,11 +201,7 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
   // VOICE-ABORT-FIX: a question whose round was voided (no saved reply) still shows where it was asked, as in the free chat.
   const unanswered = unansweredByPlace(messages);
   // Chat photos: a message sent with images shows them; read again when a reply is added (its photos are kept), as in free chat.
-  const photoMarked = messages.some(m => m.role === 'user' && m.content.startsWith(PHOTO_MARK));
-  const photos = trpc.chatPhotos.list.useQuery({ sessionId }, { enabled: photoMarked, staleTime: 30_000, retry: 1 });
-  const photosByTurn = useMemo(() => photosOfTurns(photos.data ?? []), [photos.data]);
-  const refetchPhotos = photos.refetch;
-  useEffect(() => { if (photoMarked) void refetchPhotos(); }, [photoMarked, replies.length, refetchPhotos]);
+  const photosByTurn = useChatPhotos(sessionId, messages.filter(m => m.role === 'user').map(m => m.content), replies.length);
   const unansweredAt = (place: number) => (unanswered.get(place) ?? []).filter(m => !m.content.startsWith(WORK_CONTINUE)).map(m =>
     <RuntimeTurnView key={'unanswered-' + m.seq} userText={shownRuntimeInput(m.content)}
       photos={m.turnId === null ? undefined : photosByTurn.get(m.turnId)}>
