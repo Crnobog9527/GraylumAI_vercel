@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { jpegFromDataUrl, keepTurnPhotos, removeTurnPhotos } from '../chatPhotos/photos';
+import { swallow } from '../../lib/swallow';
 import { chatImages, imageMark, withImages, type ChatImage } from './chatImage';
 import type { ImageInputPolicy } from './provider/imageInput';
 
@@ -53,7 +54,8 @@ export function turnPhotos(images: TurnImages | null, at: { admin: SupabaseClien
     pending: photos,
     settle: async (kept: boolean) => {
       if (!photos) return;
-      await (kept ? photos : photos.then(list => removeTurnPhotos(at.admin, list))).catch(() => undefined);
+      await swallow('chat_photo_settle_failed', photos.then(list => kept ? undefined : removeTurnPhotos(at.admin, list)), undefined,
+        { category: 'api' });
     },
   };
 }

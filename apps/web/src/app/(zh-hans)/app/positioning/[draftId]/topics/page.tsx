@@ -192,6 +192,7 @@ function TopicWorkspaceContent() {
         const raw = localStorage.getItem(storageKey);
         let op: Operation = raw ? JSON.parse(raw) : proposed;
         if (op.request.draftId !== draftId) throw new Error('OPC_REQUEST_CONFLICT');
+        if (raw && proposed.kind === 'chat' && proposed.request.requestId !== op.request.requestId) void topicImages.restore(proposed.request);
         const back = () => { if (op.kind === 'chat') { putBack(op.request.requestId, op.request.input); void topicImages.restore(op.request); } };
         if (op.kind === 'chat') { const found = await topicImages.resolve(op.request); // A reload: the images from this browser again.
           if (!found) { back(); localStorage.removeItem(storageKey); setPending(null); setError(TURN_IMAGES_LOST); return; } op = { ...op, request: found }; }
