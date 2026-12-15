@@ -20,6 +20,8 @@ export const IMAGE_MIN_EDGE = 64;
  * the largest text stay under Vercel's 4.5 MB request body, which refuses a larger request before it reaches this code. */
 export const CHAT_MAX_IMAGES = 10;
 export const IMAGE_MAX_ASPECT = 4;
+/** The images field of every conversation turn request (free chat, positioning coach, topic discussion; Owner 2026-12-15). */
+export const chatImagesField = z.array(z.string().min(1).max(IMAGE_MAX_DATA_URL_BYTES)).min(1).max(CHAT_MAX_IMAGES);
 /** Conservative input-token ceiling for one image of w×h pixels, independent of vendor:
  * twice the number of 14-pixel patches (the smallest common ViT patch, and tile padding at most
  * doubles it) plus a fixed overhead that covers the minimum tile cost of a tiny image. Known schemes (750 px²/token, 512/768 tiles, 28/32 px patches)

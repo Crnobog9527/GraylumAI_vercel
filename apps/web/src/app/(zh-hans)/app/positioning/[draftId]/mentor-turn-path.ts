@@ -63,7 +63,8 @@ export function mentorTurnBody(request: MentorRequest, ids: { sessionId: string;
     organizeAfter: request.organizeAfter ?? false,
     ...(sourceSeq === undefined ? {} : { answer: { sourceSeq,
       ...(request.answerSource!.optionIndex === undefined ? {} : { optionIndex: request.answerSource!.optionIndex }) } }),
-    ...(request.researchRefreshId ? { researchRefreshId: request.researchRefreshId } : {}) };
+    ...(request.researchRefreshId ? { researchRefreshId: request.researchRefreshId } : {}),
+    ...(request.images?.length ? { images: request.images } : {}) };
 }
 
 /** BILL-ACTUAL: the request that goes on with the reply `cut` stopped at, on the same step. It has no organizer call. */

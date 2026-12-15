@@ -30,8 +30,9 @@ export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=
  references?:boolean;
  /** The references of `value`, kept by the page with its draft and sent with the message (UI-B). */
  referenceList?:readonly LibraryReference[];onReferencesChange?:(references:LibraryReference[])=>void;
- /** PUBLISH-MONITOR B2 (free chat only): screenshots for this message. The "+" picker and a paste into the box add image files here. */
- images?:ChatImages;
+ /** Screenshots for this message (PUBLISH-MONITOR B2): the "+" picker and a paste into the box add image files here. Required: every
+  *  conversation takes images the same way (Owner 2026-12-15), so a new page's send carries them (components/opc/turn-images.ts). */
+ images:ChatImages;
  /** More entries for the row of tools (a phone's "多模型对比", fusion-compare/ComparePhoneEntry.tsx). */
  tools?:ReactNode;
  /** CONTENT-CONVERSATION-2: false hides the "使用技能" menu (the topic window: the model loads the writing Skill itself). */

@@ -8,6 +8,7 @@ import { turnCodeNotice } from '@/app/(zh-hans)/app/runtime/turn-notices';
 import type { ChatNotice } from '@/components/chat/ChatInlineNotice';
 import { readTurnView } from '../mentor-turn-path';
 import { topicFailureMessage } from './topic-notices';
+import { turnRequestBody, withoutImages, type ImageRequest } from '@/components/opc/turn-images';
 
 /*
  * CORE-PATH-V2 V2-10b: the topic workspace on POST /api/turn/topic (kind=chat in the workspace's conversation). The page works on
@@ -24,11 +25,12 @@ const FIELDS = { contentAvailable: true, unavailableReason: null };
 
 export function topicExecutions(view: TurnView) {
   const executions: Array<{ executionId: string; state: string; input: string | null; body: string | null; primaryBody: string | null;
-    contentAvailable: boolean; unavailableReason: null }> = [];
+    contentAvailable: boolean; unavailableReason: null; /** The stored turn (its chat photos). */ turnId?: number }> = [];
   for (const reply of view.messages) {
     if (reply.role !== 'assistant' || !reply.requestId) continue;
     const input = view.messages.find(m => m.role === 'user' && m.turnId === reply.turnId)?.content ?? null;
-    executions.push({ executionId: reply.requestId, state: 'completed', input, body: reply.content, primaryBody: reply.content, ...FIELDS });
+    executions.push({ executionId: reply.requestId, state: 'completed', input, body: reply.content, primaryBody: reply.content, ...FIELDS,
+      ...(reply.turnId === null ? {} : { turnId: reply.turnId }) });
   }
   const running = view.activeTurn ? `turn:${view.activeTurn.turnId}` : null;
   if (running) executions.push({ executionId: running, state: 'running', input: null, body: null, primaryBody: null, ...FIELDS });
@@ -46,8 +48,9 @@ export function topicSendOutcome(outcome: Awaited<ReturnType<typeof runTurn>>): 
 }
 
 /** Refused, no turn opened: the record stops an opening sending itself again on a later visit. */
-export function refuseTopic(storage: Pick<Storage, 'setItem' | 'removeItem'>, key: string, op: { request: { requestId: string } }) {
-  storage.setItem(key + ':rejected:' + op.request.requestId, JSON.stringify(op));
+export function refuseTopic(storage: Pick<Storage, 'setItem' | 'removeItem'>, key: string, op: { request: ImageRequest }) {
+  // The images stay in IndexedDB (turn-images.ts): ten of them would fill this browser's storage (review on #2177).
+  storage.setItem(key + ':rejected:' + op.request.requestId, JSON.stringify({ ...op, request: withoutImages(op.request) }));
   storage.removeItem(key);
 }
 
@@ -84,9 +87,10 @@ export function useTopicTurnPath(sessionId: string) {
     return () => window.removeEventListener('focus', onFocus);
   }, [refetch]);
   const data = useMemo(() => view ? topicExecutions(view) : { executions: [], activeExecution: null }, [view]);
-  const send = async (request: { draftId: string; requestId: string; input: string }, candidate?: unknown) => {
+  const send = async (request: { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number },
+    candidate?: unknown) => {
     if (candidate) localStorage.setItem(`opc-topic-adoption-context:${sessionId}:${request.requestId}`, JSON.stringify(candidate));
-    const outcome = await runTurn(request, () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
+    const outcome = await runTurn(turnRequestBody(request), () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
     const next = await refetch();
     void utils.credits.getBalance.invalidate(); // the turn is settled: the sidebar balance moved (opening, chat, adoption turns alike)
     const told = topicSendOutcome(outcome), seen = topicRequestSeen(next, request.requestId);

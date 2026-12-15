@@ -66,9 +66,7 @@ export function RuntimeTurnView({ dateLabel, userText, photos, completed = false
 }) {
   return (
     <div>{dateLabel&&<p className={workStyles.dateMarker}>{dateLabel}</p>}<article className={workStyles.turn}>
-      {photos?.length ? <div className={photoStyles.photos} role="group" aria-label="你发的图片">{photos.map((src, index) =>
-        <a key={src} className={photoStyles.photo} href={src} target="_blank" rel="noopener noreferrer">
-          <img src={src} alt={`你发的第 ${index + 1} 张图片`} loading="lazy" decoding="async"/></a>)}</div> : null}
+      <ChatPhotoStrip photos={photos}/>
       {userText!=null&&<p className={workStyles.userMessage}>{userText}</p>}
       <div className={workStyles.agentMessage}><div className={workStyles.agentIdentity}><img src="/graylum-logo.png" alt=""/>
         <span>Graylum · AI 自媒体陪跑教练</span>{completed&&<span className="ml-2 text-xs opacity-70">已完成本轮建议</span>}</div><div>
@@ -76,6 +74,13 @@ export function RuntimeTurnView({ dateLabel, userText, photos, completed = false
       </div></div>
     </article></div>
   );
+}
+
+/** The images the user sent with a message (chat photos), on every conversation page; nothing when there are none. */
+export function ChatPhotoStrip({ photos }: { photos?: readonly string[] }) {
+  return photos?.length ? <div className={photoStyles.photos} role="group" aria-label="你发的图片">{photos.map((src, index) =>
+    <a key={src} className={photoStyles.photo} href={src} target="_blank" rel="noopener noreferrer">
+      <img src={src} alt={`你发的第 ${index + 1} 张图片`} loading="lazy" decoding="async"/></a>)}</div> : null;
 }
 
 /** A plain reply, or the line that its source is gone. */

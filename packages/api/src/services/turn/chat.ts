@@ -44,8 +44,7 @@ import { afterCut, BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_I
 import { reviseVoiceDraft } from './voiceRevise';
 import { RESEARCH_INPUT_BYTES } from './tools/plan';
 import { fitToolTurn } from './tools/capacity';
-import { chatImages, imageMark, withImages } from './chatImage';
-import { jpegFromDataUrl, keepTurnPhotos, removeTurnPhotos } from '../chatPhotos/photos';
+import { imageStopCode, turnImages, turnPhotos } from './turnImages';
 
 /*
  * CORE-PATH-V2 kind=chat (2.7): a free-chat turn without tools (V2-4a; the free tools come in V2-4b). Database work is
@@ -135,9 +134,9 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   const continuing = input.continueOf !== undefined;
   if (continuing && (input.chosen || input.images || input.workItem || input.resume))
     return emit({ type: 'error', code: CONTINUE_DENIED });
-  const images = input.images === undefined ? null : chatImages(input.images);
-  if (input.images !== undefined && !images) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
-  const text = continuing ? CONTINUE_INSTRUCTION : images ? imageMark(images.length) + input.text : input.text;
+  const images = turnImages(input.images);
+  if (images === 'invalid') return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
+  const text = continuing ? CONTINUE_INSTRUCTION : images ? images.mark(input.text) : input.text;
   /** What a delivered close saves: the user's message and the reply, or a continuation's reply alone (spaced after the cut, afterCut). */
   let cutEnd = '';
   const saved = (reply: string) => continuing ? [{ role: 'assistant' as const, content: afterCut(cutEnd, reply) }]
@@ -179,10 +178,9 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   const { interactiveBytes, quote } = quoted;
   markStage('quote');
   const allowance = quote.imageInput;
-  if (images && (!allowance || images.some(image => image.dataUrlBytes > allowance.maxDataUrlBytes || image.width > allowance.maxEdge
-    || image.height > allowance.maxEdge))) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
+  if (images && !images.fits(allowance)) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   // The data URLs are outside the text budget (as LIB-2d): every byte check of the request adds them back.
-  const imageBytes = images?.reduce((sum, image) => sum + image.dataUrlBytes, 0) ?? 0;
+  const imageBytes = images?.bytes ?? 0;
 
   // The current message with the smallest instructions must fit the input budget, or nothing opens (the request bytes are
   // checked again before sending, with everything in them).
@@ -281,8 +279,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   if (opened.replay) return emit({ type: 'error', code: 'TURN_REQUEST_REPLAYED', turnId: opened.turnId });
   // Chat photos (Owner 2026-11-13): the images stay with this message, uploaded while the model answers. When the turn ends (finally,
   // below) a kept message waits for the uploads; a turn that kept no message takes them back.
-  const photos = images ? keepTurnPhotos({ client: admin, profileId: input.actorId, sessionId: input.sessionId, turnId: opened.turnId,
-    photos: images.flatMap(image => jpegFromDataUrl(image.url) ?? []) }) : null;
+  const photos = turnPhotos(images, { admin, actorId: input.actorId, sessionId: input.sessionId, turnId: opened.turnId });
   let messageKept = false;
   // Archived between the read and the open: the turn runs on, as one opened just before; the miss is only logged (B1).
   if (work) void swallow('turn_work_business_archived_after_read', db.workCheck({ actorId: input.actorId, sessionId: input.sessionId,
@@ -383,7 +380,8 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     const built = tools ? await tools.build({ db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq },
       { slots: deps.slots, currentMessage: input.text, deadline: started + TURN_BUDGET_MS,
         callGate, onStop: stop => { stopped ??= stop; }, gated, onCall: { emit, q: quote.q },
-        announce: event => { stepLog.set(event.id, event); emit(event); }, ...(photos ? { photos } : {}), ...(replay ? { replay } : {}) }) : null;
+        announce: event => { stepLog.set(event.id, event); emit(event); }, ...(photos.pending ? { photos: photos.pending } : {}),
+        ...(replay ? { replay } : {}) }) : null;
     const output = await runRuntime({
       model: quote.model, instructions, input: current, session: turnSession(history),
       maxOutputTokens: quote.outputLimit, maxTurns: 1 + (built?.maxToolCalls ?? 0), reasoning: quote.reasoning,
@@ -395,7 +393,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
         fitToolTurn(items, text, history.length, inputLimit - 8192 - tools!.definitionBytes + imageBytes) } : {}),
       // The history was trimmed above; the SDK appends what this returns to nothing else, so the current message goes last. The image
       // joins the current message here, in memory only (the session writes nothing back, history.ts).
-      selectHistory: async (items, incoming) => [...items, ...(images ? withImages(incoming, images.map(image => image.url)) : incoming)],
+      selectHistory: async (items, incoming) => [...items, ...(images ? images.attach(incoming) : incoming)],
       onText: delta => {
         reply += delta;
         if (holding) {
@@ -446,7 +444,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     }
     messageKept = true;
     // The page reads the photos again on the result: they are uploaded first (they started before the model call).
-    if (photos) await photos;
+    await photos.pending;
     // The held-back tail of a reply that has a hidden block (a lone backtick the stream could not yet tell from its start) goes out now.
     if (captured && answer.length > sentChars && answer.startsWith(reply.slice(0, sentChars))) emit({ type: 'text', delta: answer.slice(sentChars) });
     emit({ type: 'result', turnId: opened.turnId, body: answer, chargedCredits: closed.chargedCredits, settlement: closed.settlement, ...revisedEvent });
@@ -454,7 +452,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     const thrown = stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError ? error.code : 'TURN_FAILED';
     // A turn with images never pauses: a resume could not send them to the model again, so it ends now, refunded in full,
     // and the user sends the screenshots again after topping up.
-    const code = images && thrown === 'TURN_PAUSED_FOR_CREDITS' ? 'TURN_IMAGE_CREDITS_LOW' : thrown;
+    const code = imageStopCode(images, thrown);
     // Paused for credits: the turn waits (recovery or a resume closes it); everything else closes now.
     // The resume needs nothing from the browser. A save that fails leaves it to expire: runResumedTurn refunds it.
     if (code === 'TURN_PAUSED_FOR_CREDITS') await swallow('turn_pause_save_failed', db.pauseSave({ actorId: input.actorId,
@@ -495,6 +493,6 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     emit({ type: 'error', code, turnId: opened.turnId });
   } finally {
     // A paused turn never has images (it ends as TURN_IMAGE_CREDITS_LOW above), so a message is either kept now or never.
-    if (photos) await (messageKept ? photos : photos.then(kept => removeTurnPhotos(admin, kept)));
+    await photos.settle(messageKept);
   }
 }

@@ -33,6 +33,8 @@ import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorks
 import { useTopicRestart } from './use-topic-restart';
 import { StaleWorkspaceNotice } from './stale-workspace-notice';
 import { useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
+import { TURN_IMAGES_LOST, turnRequestBody, useTurnImages, withoutImages } from '@/components/opc/turn-images';
+import { ImageDropHint } from '@/components/opc/composer-image'; import { TopicUserMessage } from './topic-user-message';
 type PlanItem = {
   id: string;
   platform: string;
@@ -43,7 +45,7 @@ type PlanItem = {
   contentType?: 'article'|'image_text'|'video'|'unknown';
 };
 
-type ChatRequest = { draftId: string; requestId: string; input: string };
+type ChatRequest = { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number };
 type CandidateSnapshot = { body: PlanItem[]; requestId: string };
 type SaveRequest = { draftId: string; requestId: string; expectedVersion: number; sourceVersionId: string; body: PlanItem[] };
 type AdoptRequest = { draftId: string; requestId: string; planId: string; accounts: Array<{ platform: string; account: string; expectedRevision: number | null }> };
@@ -64,7 +66,7 @@ function TopicWorkspaceContent() {
   const { input, updateInput, clearForSend, putBack, stored } = useTopicInput(inputKey);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   // The user's message, shown at once until the server records its turn.
-  const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string } | null>(null);
+  const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string; photos?: string[] } | null>(null);
   const [pending, setPending] = useState<Operation | null>(null);
   const operationBusy = useRef(false);
   const [working, setWorking] = useState(false);
@@ -167,7 +169,8 @@ function TopicWorkspaceContent() {
   const accounts = (accountList.data?.accounts ?? []) as Array<{ platform: string; account: string; revision: number }>;
 
   const executions = view.data?.executions as Array<{ executionId: string; state: string; input: string | null; body: string | null;
-    primaryBody: string | null; contentAvailable: boolean; unavailableReason?: string | null }> | undefined;
+    primaryBody: string | null; contentAvailable: boolean; unavailableReason?: string | null; turnId?: number }> | undefined;
+  const topicImages = useTurnImages('topic', sessionId, executions?.map(e => e.input) ?? [], executions?.filter(e => e.state === 'completed').length);
 
   const scrollSignature=transcriptSignature(executions?.map(item=>[item.executionId,item.state,item.body,item.primaryBody].join(':')).join('|'),outgoing);
   useEffect(()=>{
@@ -187,13 +190,17 @@ function TopicWorkspaceContent() {
       // The browser lock prevents two tabs from replacing an unknown operation.
       await navigator.locks.request(storageKey, async () => {
         const raw = localStorage.getItem(storageKey);
-        const op: Operation = raw ? JSON.parse(raw) : proposed;
+        let op: Operation = raw ? JSON.parse(raw) : proposed;
         if (op.request.draftId !== draftId) throw new Error('OPC_REQUEST_CONFLICT');
-        let reached = false; const back = () => { if (op.kind === 'chat') putBack(op.request.requestId, op.request.input); };
+        if (raw && proposed.kind === 'chat' && proposed.request.requestId !== op.request.requestId) void topicImages.restore(proposed.request);
+        const back = () => { if (op.kind === 'chat') { putBack(op.request.requestId, op.request.input); void topicImages.restore(op.request); } };
+        if (op.kind === 'chat') { const found = await topicImages.resolve(op.request); // A reload: the images from this browser again.
+          if (!found) { back(); localStorage.removeItem(storageKey); setPending(null); setError(TURN_IMAGES_LOST); return; } op = { ...op, request: found }; }
+        let reached = false; const record = JSON.stringify(op.kind === 'chat' ? { ...op, request: withoutImages(op.request) } : op);
         // Use the exact server schemas before freezing or dispatching. Even an
         // invalid pre-upgrade pending record can be released without guessing
         // whether a transport failure committed a valid business operation.
-        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse(op.request)
+        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse(turnRequestBody(op.request))
           : op.kind === 'save' ? opcPlan.safeParse(op.request)
           : op.kind === 'adopt' ? opcHandoff.safeParse(op.request)
           : op.kind === 'draft' ? opcTopicDraft.safeParse(op.request)
@@ -209,16 +216,16 @@ function TopicWorkspaceContent() {
             : '候选格式不完整：标题须为 1–160 字，简报须为 1–2000 字，请核对账号、日期和内容后重试。本次未发送。');
           return;
         }
-        localStorage.setItem(storageKey, JSON.stringify(op));
+        localStorage.setItem(storageKey, record);
         setPending(op); if (fromBox && !raw && op.kind === 'chat') clearForSend(op.request.input);
         try {
           if (op.kind === 'chat') {
-            setOutgoing({ text: op.request.input });
+            setOutgoing({ text: op.request.input, photos: op.request.images });
             const id = op.request.requestId; reached = true; setOutgoing(old => old && { ...old, executionId: id });
             const told = await turnPath.send(op.request, op.candidateAtSend); if (told.notice) setError(told.notice);
             if (told.unknown) { setOutgoing(null); throw new Error('TURN_STREAM_LOST'); } // Kept: a repeat sends the same request.
             if (told.keepInput) { setOutgoing(null); back(); refuseTopic(localStorage, storageKey, op); setPending(null); return; }
-            stored(id, op.request.input);
+            stored(id, op.request.input); topicImages.forget(id);
           } else if (op.kind === 'save') {
             const result = await savePlan.mutateAsync(op.request);
             editCandidate(null);
@@ -237,14 +244,14 @@ function TopicWorkspaceContent() {
             setAdopted(result.items as typeof adopted);
             setNotice('已采用所选内容并保存到资料库。可从下方进入对应内容工作。');
           }
-          localStorage.setItem(storageKey + ':completed:' + op.request.requestId, JSON.stringify(op));
+          localStorage.setItem(storageKey + ':completed:' + op.request.requestId, record);
           localStorage.removeItem(storageKey);
           setPending(null);
         } catch (cause) {
           setOutgoing(old => old?.executionId ? old : null); if (!reached) back(); // Not admitted: the text goes back.
           const message = cause instanceof Error ? cause.message : '';
           if (definiteRejections.has(message)) {
-            localStorage.setItem(storageKey + ':rejected:' + op.request.requestId, JSON.stringify(op));
+            localStorage.setItem(storageKey + ':rejected:' + op.request.requestId, record);
             localStorage.removeItem(storageKey);
             setPending(null);
             setError(message === 'OPC_VERSION_CONFLICT' && stale ? STALE_WORKSPACE_NOTICE : message === 'OPC_BUSINESS_CONFLICT' ? '这个账号已属于另一项业务，本次没有采用。请展开选题，修改为当前业务的账号后再采用；原请求已保留。' : '本次请求已明确拒绝（' + message + '），未提交此项修改。请核对刷新后的计划与账号，再明确重试。');
@@ -257,10 +264,11 @@ function TopicWorkspaceContent() {
   }
 
   async function send() {
-    if (!sessionId || !input.trim() || pending || !turnPath.decided || stale) return;
+    if (!sessionId || !input.trim() || pending || !turnPath.decided || stale || operationBusy.current) return;
     const visible = candidate ?? (topicDraft.data?.body?.length
       ? { body: topicDraft.data.body as PlanItem[], requestId: topicDraft.data.draftVersionId ?? '' } : null);
-    await perform({ kind: 'chat', request: { draftId, requestId: crypto.randomUUID(), input: input.trim() }, candidateAtSend:visible?structuredClone(visible):null }, true);
+    const request = await topicImages.attach({ draftId, requestId: crypto.randomUUID(), input: input.trim() }); if (!request) return;
+    await perform({ kind: 'chat', request, candidateAtSend:visible?structuredClone(visible):null }, true);
   }
 
   const opening = workspace.data?.opening as (ChatRequest & { executionId?: string | null }) | null | undefined;
@@ -392,7 +400,7 @@ function TopicWorkspaceContent() {
       <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
         {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
-    </div>}><main className={topicStyles.main}>
+    </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       <header className={topicStyles.top}>
         <h1>第一批选题</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
@@ -437,13 +445,7 @@ function TopicWorkspaceContent() {
             <section className={topicStyles.transcript}>
               {executions?.map((e) => (
                 <article key={e.executionId} className="space-y-3">
-                  {e.input && (
-                    <div className="flex justify-end gap-3">
-                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#f5f5f6] px-4 py-3 text-[15px] leading-[1.75] text-[#303030]">
-                        {e.input}
-                      </p>
-                    </div>
-                  )}
+                  {e.input && <TopicUserMessage text={e.input} photos={e.turnId === undefined ? undefined : topicImages.photosOf(e.turnId)}/>}
                   <div className={topicStyles.assistantTurn}>
                     <img className={topicStyles.agentAvatar} src="/graylum-logo.png" alt="" />
                     <div className={topicStyles.assistantMessage}>
@@ -473,13 +475,8 @@ function TopicWorkspaceContent() {
                   </div>
                 </article>
               ))}
-              {pendingOutgoing && (
-                <div className="flex justify-end" data-message-role="user">
-                  <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#f5f5f6] px-4 py-3 text-[15px] leading-[1.75] text-[#303030]">
-                    {pendingOutgoing.text}<ChatPendingStatus sending={busy} />
-                  </p>
-                </div>
-              )}
+              {pendingOutgoing && <TopicUserMessage pending text={pendingOutgoing.text} photos={pendingOutgoing.photos}>
+                <ChatPendingStatus sending={busy} /></TopicUserMessage>}
               <ChatNoticeList notices={tailNotices} />
             </section>
           </div>
@@ -487,7 +484,7 @@ function TopicWorkspaceContent() {
             <div className={composerStyles.wrap}>
               <WorkComposer references={false} maxLength={8000} value={input} onChange={updateInput}
                 sendDisabled={stale||busy||!turnPath.decided||Boolean(pending)||Boolean(view.data?.activeExecution)||free.busy}
-                onSend={skill=>{if(skill)void free.send(input,skill);else void send();}}/>
+                images={topicImages.images} onSend={skill=>{if(skill)void free.send(input,skill,topicImages.images.images);else void send();}}/>
               <p className={composerStyles.note}>
                 候选会自动保存；只有你明确采用的具体选题才会进入资料库。
               </p>

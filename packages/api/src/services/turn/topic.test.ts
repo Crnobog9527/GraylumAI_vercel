@@ -6,6 +6,8 @@ import type { TurnEvent } from './sse';
 import { logger } from '../../lib/logger';
 import { runTopicTurn, type TopicInput } from './topic';
 import { handleTopicTurn, type TopicHttpDeps } from './topicHttp';
+import { JPEG_DATA_URL_PREFIX } from './provider/imageInput';
+import { syntheticJpeg } from '../__tests__/fixtures/syntheticJpeg';
 
 /*
  * CORE-PATH-V2 V2-10b, Node side of a topic turn with the database, the catalog and the provider faked (the database rules are
@@ -221,5 +223,45 @@ describe('POST /api/turn/topic', () => {
     const res = await handleTopicTurn(post(good), deps());
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     expect(await res.text()).toContain('OPC_TOPIC_UNBOUND');
+  });
+});
+
+describe('a topic turn with images (Owner 2026-12-15: every conversation takes them the same way, turnImages.ts)', () => {
+  const jpeg = (w: number, h: number) => JPEG_DATA_URL_PREFIX + syntheticJpeg(w, h).toString('base64');
+  beforeEach(() => { h.call.mockReset(); h.runtime.mockReset(); h.chatQuote.mockReset(); h.module.mockReset();
+    h.module.mockResolvedValue({ error: null, data: { id: workspace.moduleId, active: true, model_id: uuid(20) } }); });
+
+  it('quotes for images, gives them to the model after the marked words, saves the marked words and keeps the photos', async () => {
+    h.chatQuote.mockResolvedValue({ ...quote, imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } });
+    const t = harness(), uploads: string[] = [];
+    (t.deps as unknown as { admin: unknown }).admin = { storage: { from: () => ({
+      upload: async (path: string) => { uploads.push(path); return { data: { path }, error: null }; } }) } };
+    let selected: unknown[] = [];
+    h.call.mockResolvedValue('{}');
+    h.runtime.mockImplementation(async (o: Run & { selectHistory: (items: unknown[], incoming: unknown[]) => Promise<unknown[]> }) => {
+      selected = await o.selectHistory([], [{ role: 'user', content: o.input }]);
+      await o.exchange(1, '{}'); o.onText('Seen'); return 'Seen'; });
+    const images = [jpeg(800, 600), jpeg(1170, 2048)];
+    await runTopicTurn(t.deps, { ...input, actorId: uuid(30), images }, t.emit); // A real id: photos are kept under it.
+    expect(h.chatQuote.mock.calls[0]![1]).toMatchObject({ image: true });
+    const user = selected.at(-1) as { content: Array<{ type: string; text?: string; image?: string }> };
+    expect(user.content[0]!.text).toContain('[截图×2] topics for tiktok');
+    expect(user.content.slice(1)).toEqual(images.map(image => ({ type: 'input_image', image })));
+    expect(t.args('turn_close')).toMatchObject({ p_messages: [{ role: 'user', content: '[截图×2] topics for tiktok' }, { role: 'assistant', content: 'Seen' }] });
+    expect(uploads.map(path => path.split('.').slice(1, 3).join('.')).sort()).toEqual(['9.0', '9.1']);
+    expect(t.events.at(-1)).toMatchObject({ type: 'result', turnId: 9 });
+  });
+
+  it('refuses images before anything opens on a model that does not read them, or when they are not checked JPEGs', async () => {
+    h.chatQuote.mockResolvedValue(quote);
+    const plain = harness();
+    await runTopicTurn(plain.deps, { ...input, images: [jpeg(800, 600)] }, plain.emit);
+    expect(plain.events).toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
+    expect(plain.names()).not.toContain('turn_open');
+    const bad = harness();
+    await runTopicTurn(bad.deps, { ...input, images: ['data:image/png;base64,AAAA'] }, bad.emit);
+    expect(bad.events).toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
+    expect(bad.names()).toEqual([]);
+    expect(h.runtime).not.toHaveBeenCalled();
   });
 });
