@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { verifiedAuthor } from './channelName';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { RESEARCH_TOOL_NAMES, undeclaredResearchToolArgs } from '../tools/schemas';
@@ -150,7 +151,26 @@ const benchmark = z.object({
 });
 export async function researchBenchmarks(db: Db | null, actor: string, sessionId: string) {
   const rows = parse(z.array(benchmark), await rpc(db, 'research_user_benchmarks', { a: actor, s: id.parse(sessionId) }));
-  return { items: rows };
+  // Reuse the authorised detail behind the date/subscriber count, including rows created before names were shown.
+  // Never expose the operation itself. Missing or deleted evidence leaves the original account id and metrics alone.
+  const items: Array<z.infer<typeof benchmark> & { displayName?: string }> = rows;
+  const details = z.object({ state: z.literal('succeeded'), result: z.object({
+    call: z.object({ platform: z.literal('youtube'), dataKind: z.literal('post_detail') }),
+    items: z.array(z.object({ fields: z.record(z.string(), z.unknown()) })),
+  }) });
+  const youtube = items.filter(row => row.platform === 'youtube');
+  for (let start = 0; start < youtube.length; start += 4) {
+    await Promise.all(youtube.slice(start, start + 4).map(async row => {
+      const ref = row.refs.lastPublishedAt[0] ?? row.refs.followers[0];
+      if (!ref) return;
+      const [operation, index] = ref.split('#');
+      const result = await rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }).catch(() => null);
+      const parsed = details.safeParse(result);
+      const name = parsed.success && verifiedAuthor(row.account, parsed.data.result.items[Number(index) - 1]?.fields);
+      if (name) row.displayName = name;
+    }));
+  }
+  return { items };
 }
 
 // BENCHMARK-SHORTFALL (0320, Owner 2026-10-20 choice B): the session's choice card and the user's one answer.

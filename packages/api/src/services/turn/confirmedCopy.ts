@@ -20,23 +20,30 @@ function saved(text: string) {
   return copy;
 }
 
-// Only bind literal user text, never a model's paraphrase or an ambiguous "use that one".
-function decision(words: string) {
-  const input = words.trim();
-  const clean = input.replace(/^我(?:修改|优化|改)(?:优化)?了?一下[：:]\s*/, '');
-  const after = clean.match(/^([\s\S]+?)\s*(?:请|就)?用(?:我写的|这个|这|此)(?:一)?版(?:本)?(?:做|作|作为|当)(账号简介|简介|账号名称|频道名称|名称|一句话定位)[。！!]?$/);
-  const before = input.match(/^(?:我的|最终版?|定稿)?(账号简介|简介|账号名称|频道名称|名称|一句话定位)(?:就用|改成|定为|用|定稿|最终版)[：:\s]*([\s\S]+)$/);
-  const label = after?.[2] ?? before?.[1];
-  const value = (after?.[1] ?? before?.[2])?.trim();
-  if (!label || !value || /【(?:简介定稿|名称定稿|一句话定位定稿|完)】/.test(value)) return;
-  const key = keys.find(k => label.endsWith(labels[k]));
-  if (key) return { key, value };
+// The organizer identifies explicit decisions, not the host. Only copy unambiguous spans of the actual user message.
+function decisions(output: unknown, words: string) {
+  const spans = (output as { finalCopy?: unknown } | null)?.finalCopy;
+  const found: Copy = {};
+  if (!Array.isArray(spans)) return found;
+  for (const span of spans.slice(0, 3)) {
+    const { key, start, end } = span ?? {};
+    if (!keys.includes(key) || typeof start !== 'string' || typeof end !== 'string' || !start.trim() || !end.trim()) continue;
+    const first = words.indexOf(start), last = words.indexOf(end, first);
+    if (first < 0 || last < first || first !== words.lastIndexOf(start) || last !== words.lastIndexOf(end)) continue;
+    const value = words.slice(first, last + end.length).trim();
+    if (!value.includes(start.trim()) || /【(?:简介定稿|名称定稿|一句话定位定稿|完)】/.test(value)) continue;
+    found[key as Key] = value;
+  }
+  return found;
 }
 
-export function withConfirmedCopy(output: unknown, words: string, information: Record<string, CaptureState>) {
-  const chosen = decision(words);
+export function withConfirmedCopy(output: unknown, words: string, information: Record<string, CaptureState>, warn?: (message: string) => void) {
+  const chosen = decisions(output, words);
   const parsed = readCaptureOutput(JSON.stringify(output), information);
-  const patches = parsed?.patches ?? [];
+  if (!parsed) return output;
+  const spans = (output as { finalCopy?: unknown }).finalCopy;
+  const requested = new Set<Key>(Array.isArray(spans) ? spans.map(s => s?.key).filter(k => keys.includes(k)) : []);
+  const patches = parsed.patches;
   const edits: CapturePatch[] = [];
   const protectedFields = new Set<string>();
   for (const [stepId, step] of Object.entries(information)) {
@@ -45,31 +52,40 @@ export function withConfirmedCopy(output: unknown, words: string, information: R
       const old = step.meta?.[fieldId]?.pendingSuggestion?.value ?? step.values?.[fieldId]?.value;
       const prior = typeof old === 'string' ? old : '';
       const copy = saved(prior);
-      const update = chosen && field(chosen.key) === fieldId ? chosen : undefined;
-      if (!update && !Object.keys(copy).length) continue;
+      const updates = keys.filter(k => field(k) === fieldId && chosen[k]);
+      const patch = patches.find(p => p.stepId === stepId && p.fieldId === fieldId);
+      const targets = keys.filter(k => field(k) === fieldId && requested.has(k));
+      if (!targets.length && !Object.keys(copy).length && !patch?.value.includes('定稿】')) continue;
       protectedFields.add(stepId + '/' + fieldId);
-      if (!update) continue;
-      copy[update.key] = update.value;
+      if (targets.length !== updates.length) {
+        warn?.('没能准确匹配你给的定稿，原清单未替换。请在定位清单中核对原文后再确认。');
+        continue;
+      }
+      if (!updates.length) continue;
+      for (const k of updates) copy[k] = chosen[k];
       const exact = keys.flatMap(k => copy[k] ? [tag(k, copy[k]!)] : []).join('\n');
-      const other = prior.replace(marked, '').trim().split(/\n|；/).filter(line => line && !line.includes(labels[update.key]));
-      const value = [exact, ...other].join('\n');
-      if (Array.from(exact).length > CAPTURE_VALUE_LIMIT) continue;
+      const rest = (patch?.value ?? prior).replace(marked, '').trim();
+      const value = rest ? exact + '\n' + rest : exact;
+      if (Array.from(exact).length > CAPTURE_VALUE_LIMIT) {
+        warn?.('定稿超出清单每项 400 字的限制，原清单未替换。请精简后再确认。');
+        continue;
+      }
       edits.push({ stepId, fieldId, value: Array.from(value).length <= CAPTURE_VALUE_LIMIT ? value : exact,
         status: 'provisional', nature: 'decision', basis: 'user_statement' });
     }
   }
   if (!protectedFields.size) return output;
   const keep = (p: {stepId: string; fieldId: string}) => !protectedFields.has(p.stepId + '/' + p.fieldId);
-  const raw = output as { notes?: unknown[] } | null;
-  return { inputKind: parsed?.inputKind ?? 'answer', notes: parsed ? raw?.notes : [],
-    patches: [...edits, ...patches.filter(keep)].slice(0, 12), withdrawals: parsed?.withdrawals.filter(keep) ?? [] };
+  return { inputKind: parsed.inputKind, notes: (output as { notes: unknown[] }).notes,
+    patches: [...edits, ...patches.filter(keep)].slice(0, 12), withdrawals: parsed.withdrawals.filter(keep) };
 }
 
 // Only the confirmed snapshot used by report admission, never live chat history. Keep the model's other strategy fields.
 export function applyConfirmedCopy(body: string, facts: string) {
   if (!facts.includes('定稿】')) return { body, complete: true };
   const copy = saved((JSON.parse(facts) as {body: string}[]).map(s => s.body).join('\n'));
-  const { text, block } = splitReportBody(body);
+  const { text, block, pending } = splitReportBody(body);
+  if (pending) return { body, complete: false };
   if (!Object.keys(copy).length) return { body, complete: true };
   const rows = (block?.split('\n').slice(1, -1) ?? []).filter(line => {
     try {

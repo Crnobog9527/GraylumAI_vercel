@@ -10,6 +10,7 @@ import { MISSING_TEXT, platformLabel } from "./research-model";
 export interface BenchmarkRow {
   platform: SocialPlatform;
   account: string;
+  displayName?: string;
   category: BenchmarkCategory | null;
   qualified: boolean;
   metrics: Pick<AccountMetrics, "followers" | "medianViews" | "engagementRate" | "postsPerWeek" | "lastPublishedAt">;
@@ -103,7 +104,7 @@ export function numberSources(rows: BenchmarkRow[]): { entries: SourceEntry[]; n
         const evidenceId = evidenceOf(ref);
         if (numbers.has(evidenceId)) continue;
         numbers.set(evidenceId, entries.length + 1);
-        entries.push({ number: entries.length + 1, evidenceId, account: `${platformLabel(row.platform)} ${row.account}` });
+        entries.push({ number: entries.length + 1, evidenceId, account: `${platformLabel(row.platform)} ${row.displayName ?? row.account}` });
       }
     }
   }

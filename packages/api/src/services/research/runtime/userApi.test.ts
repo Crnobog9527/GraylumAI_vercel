@@ -147,6 +147,20 @@ describe('research user API', () => {
     await expect(researchToolCharges(db([{ provider: 'private' }]), actor, other))
       .rejects.toMatchObject({ message: 'RESEARCH_UNAVAILABLE' });
   });
+  it('looks up only a matching saved author and never returns the raw result', async () => {
+    const row = { platform: 'youtube', account: 'UCtest', followers: null, medianViews: null, engagementRate: null,
+      postsPerWeek: null, lastPublishedAt: '2026-10-13', postsAnalyzed: 30, category: null, qualified: false, excluded: null,
+      fetchedAt: '2026-10-15', refs: { followers: [], medianViews: [], engagementRate: [], postsPerWeek: [], lastPublishedAt: [id+'#1'] } };
+    for (const authorId of ['UCtest','stranger']) {
+      const reader = { rpc: vi.fn(async (name: string) => ({ error: null, data: name === 'research_user_benchmarks' ? [row]
+        : { state: 'succeeded', result: { call: { platform: 'youtube', dataKind: 'post_detail' },
+          items: [{ fields: { authorId, author: '演示频道', secret: 'private' } }] } } })) };
+      const answer = await researchBenchmarks(reader, actor, other);
+      expect(reader.rpc).toHaveBeenCalledWith('research_runtime_read', { a: actor, s: other, e: null, p_kind: 'operation', p_id: id });
+      expect(answer.items[0]?.displayName).toBe(authorId === 'UCtest' ? '演示频道' : undefined);
+      expect(JSON.stringify(answer)).not.toContain('private');
+    }
+  });
   it('reads the session benchmark table with its evidence refs, keeping missing numbers null', async () => {
     const ref = (n: number) => `${id}#${n}`;
     const row = { platform: 'douyin', account: 'alpha', followers: 38200, medianViews: null, engagementRate: 0.0634,

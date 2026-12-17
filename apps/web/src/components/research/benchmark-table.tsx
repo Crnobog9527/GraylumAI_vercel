@@ -51,7 +51,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
           {rows.map(row => (
             <tr key={`${row.platform}:${row.account}`} data-qualified={row.qualified}>
               <th scope="row" className={styles.account}>
-                <span className={styles.accountName}>{row.account}</span>
+                <span className={styles.accountName} title={row.account}>{row.displayName ?? row.account}</span>
                 <span className={styles.accountMeta}>
                   {platformLabel(row.platform)}
                   {row.category && <span className={styles.category}>{CATEGORY_LABELS[row.category]}</span>}

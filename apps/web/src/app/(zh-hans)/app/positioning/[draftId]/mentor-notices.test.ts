@@ -83,3 +83,11 @@ it("under the retry of a retained request, the unspecific failure of the same se
   expect(notices.map(notice => notice.id)).toEqual(["recovery"]);
   expect(mentorTailNotices({ ...base, error: RUN_FAILED_NOTICE }).map(notice => notice.id)).toEqual(["error"]);
 });
+
+it("distinguishes an interrupted opening from an untouched step without starting or assuming a charge", () => {
+  const onClick = vi.fn();
+  const ctx = { ...base, opening: { onClick }, last: { kind: 'mentor', failureCode: 'recovery_interrupted', chargedCredits: 0 } };
+  expect(mentorTailNotices(ctx)[0]?.text).toContain("上次未扣积分");
+  expect(mentorTailNotices({ ...ctx, last: { ...ctx.last, chargedCredits: null } })[0]?.text).not.toContain("未扣");
+  expect(onClick).not.toHaveBeenCalled();
+});

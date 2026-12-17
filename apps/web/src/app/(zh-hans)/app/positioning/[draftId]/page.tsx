@@ -20,6 +20,7 @@ import questionStyles from "@/components/opc/question-card.module.css"; import t
 import { CaptureChecklist } from "@/components/opc/capture-checklist";
 import { StepReviewDialog } from "@/components/opc/step-review-dialog";
 import { focusChecklistField, StepConfirmCard } from "@/components/opc/step-confirm-card";
+import { draftReadFailure, RETRY_DRAFT, copyUpdate } from './draft-read';
 import { cardStatus, editedValue, fieldMeta, focusField, type StepInformation } from "@/components/opc/capture-state";
 import { reviewedStep, useStepConfirmation } from "@/hooks/use-step-confirmation";
 import { useCaptureResolve } from "@/hooks/use-capture-resolve";
@@ -295,14 +296,11 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       flowSteps[Math.max(0, firstPending)];
     if (!step) return;
     const stepIndex = flowSteps.findIndex(candidate => candidate.id === step.id);
-    // Only the current pending step is opened; reviewing a confirmed step restores
-    // its content and never generates another turn.
     if (d.snapshot.steps[step.id].valid || stepIndex !== firstPending) return;
     const question = d.information[step.id].schema[0] as { id: string } | undefined;
     if (!question) return;
     const turns = (d.turns ?? []) as Array<{ stepId: string; roundId?: string | null; kind: string }>;
     if (turnPath.stepOpened(turns, step.id, d.roundId)) return gate.clear();
-    // A retained explicit mentor request already owns this step's next turn.
     if (sessionStorage.getItem("opc-step:" + draftId + ":" + step.id)) return;
     if (sessionStorage.getItem("opc-confirm-step:" + draftId + ":" + step.id)) return;
     const key = openingEntryKey(draftId, d.roundId, step.id, question.id);
@@ -390,13 +388,12 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         }
         throw summaryRefusal(request, cause);
       });
-    // Read the turn binding and its execution together while the retained
-    // envelope still blocks automatic opening. Clearing the envelope first
-    // lets that effect race an explicit first message on a manual draft.
+    // Read both before clearing the envelope so automatic opening cannot race an explicit request.
     const [draftRead, historyRead] = await Promise.all([read.refetch(), history.refetch()]);
     if (draftRead.error || !draftRead.data || historyRead.error || !historyRead.data)
       throw new Error('OPC_MENTOR_READBACK_UNAVAILABLE');
-    // A running execution keeps envelope and bubble until a resume sees a terminal result; a Q1 refusal refills the box.
+    const update = copyUpdate(d?.information, draftRead.data.information);
+    if (update) { setNotice(update); setResultOpen(true); setReveal(n => n + 1); }
     if (!settleEnvelope(sessionStorage, key, request.requestId, executionId, result)) return;
     setPendingBubble(old=>old?.requestId===request.requestId?null:old);
     live.clear(); // A turn that ended without a reply puts the words back (Owner 2026-12-07): one notice, nothing left to retry.
@@ -500,12 +497,13 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     setInformationConflicts(old=>{const next={...old};delete next[stepId];return next;});
   }
   if (read.isLoading || hydratedDraft !== draftId) return <WorkspaceSkeleton area="chat" label="定位读取中" />;
-  if (read.error || !d) return <main className="p-6" role="alert">
-    {read.error?.data?.code==="NOT_FOUND"?"找不到这份定位，它可能已被删除。":"无法读取这份定位，请检查登录和访问权限。"}<Link href="/app/positioning">返回定位列表</Link></main>;
+  const denial = read.error && draftReadFailure(read.error.data?.code);
+  const retryRead = <button type="button" disabled={read.isFetching} onClick={() => void read.refetch()}>重试</button>;
+  if (denial || !d) return <main className="p-6" role="alert">{denial || RETRY_DRAFT}{!denial && retryRead}
+    <Link href="/app/positioning">返回定位列表</Link></main>;
   if (d.conversationDeleted) return <ReadonlyDraftView draftId={draftId} draft={d}/>; // Owner 2026-10-14: read-only after deletion.
   const steps: Step[] = snap.workflow.steps;
   const firstPending = steps.findIndex((step) => !snap.steps[step.id].valid);
-  /** 我已有定位 (R15): the same Agent workspace; only the wording differs. */
   const existingEntry = d.mode === "manual" && !d.accountRevision;
   const hasUnconfirmedRequired = steps.some(step =>
     (d.information[step.id]?.schema ?? []).some((field: { id: string; required: boolean }) =>
@@ -615,6 +613,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const recorded = recordedCount(d.information[selectedStep.id], infoEdits[selectedStep.id]);
   const center = (
     <main className={`${resultStyles.workspaceMain} ${resultStyles.conversationPage} h-full w-full overflow-y-auto text-[var(--text-primary)]`}><div className={resultStyles.workspaceContent}>
+      {read.error && <div role="status">{RETRY_DRAFT} {retryRead}</div>}
       {!resultOpen && <PositioningPanelExpand onExpand={()=>setResultOpen(true)}/>}
       {workInfoOpen&&<div className={resultStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setWorkInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={resultStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setWorkInfoOpen(false)}>×</button></header><p>当前工作：{existingEntry?'已有定位核对':'定位分析'}</p><p>状态：{snap.state==='published'?'定位已确认':'定位进行中'}</p><p>定位讨论、待确认修改与历史版本留在原工作；查看不会确认或保存。</p><footer><button type="button" onClick={()=>{void read.refetch();setWorkInfoOpen(false);}}>重新读取状态</button><Link href="/app/positioning">新任务与账号</Link></footer></section></div>}
       <>
@@ -708,7 +707,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
                     ...mentorTailNotices({ livePhase: live.phase, stop: live.stopAction,
                     saving: hasUnsavedInformation, error, notice, freeError: free.error,
-                    opening: gate.offer(step.id, openingSteps.length === 0 && !busy), replying: awaitingReply, lastTurnOpen: lastTurnNotice, lastTurnText,
+                    opening: gate.offer(step.id, openingSteps.length === 0 && !busy && !turnPath.view?.activeTurn), lastTurnText,
+                    last: turnPath.view?.lastTurn, replying: awaitingReply, lastTurnOpen: lastTurnNotice,
                     recovery: recoveryNeedsUser[0] && !busy
                       ? { readable: recoveryNeedsUser[0].readable, onClick: () => void recoverPendingStep(recoveryNeedsUser[0]!.step) } : null })]}/>
                   </MentorChatLog>

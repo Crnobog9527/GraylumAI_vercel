@@ -300,6 +300,8 @@ export async function discover(ctx: ResearchToolContext, args: ResearchToolArgs<
       return;
     }
     unmatched.delete(key);
+    const displayName = accountName(label);
+    if (platform === 'youtube' && displayName) (ctx.channelNames ??= new Map()).set(account, displayName);
     const request = authorLookup(ctx, platform, account, authorPosts);
     if (!request) { complete = false; return; }
     const kind = cacheKind(request);

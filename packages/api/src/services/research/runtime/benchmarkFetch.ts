@@ -127,6 +127,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         partial = true;
         continue;
       }
+      (ctx.channelNames ??= new Map()).set(channel.id, handle);
       account = { platform: 'youtube', account: channel.id };
     }
     // Two links of one channel are one account.
@@ -238,7 +239,9 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         fetchedAt: ctx.now().toISOString() };
       await ctx.store.fetchFinish(claim.fetchId, claim.attempt, 'succeeded', evidence);
       // What the coach judges the account by (pay4 2026-11-28, I): its name and newest post titles, for this reply only (not saved).
-      rows.push({ fields: { ...account, ...accountView(profile, posts), evidence: JSON.stringify(evidence) }, missing: metrics.missing });
+      rows.push({ fields: { ...account, ...accountView(profile, posts),
+        ...(account.platform === 'youtube' && fetchContext.channelNames?.has(account.account) ? { name: fetchContext.channelNames.get(account.account)! } : {}),
+        evidence: JSON.stringify(evidence) }, missing: metrics.missing });
     } catch (error) {
       // A failure after dispatch can conceal a supplier response. Never make this attempt retryable.
       // Keep an unsent prepared attempt recoverable (including its original refresh grant). A balance pause keeps the

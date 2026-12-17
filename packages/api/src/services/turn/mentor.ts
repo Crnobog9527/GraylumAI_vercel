@@ -42,6 +42,7 @@ import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCh
   SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   keywordCardHeld, organizerWrote } from './fixedQuestions';
+import { benchmarkInput } from './benchmarkChecklist';
 import { withConfirmedCopy } from './confirmedCopy';
 import { withBenchmarkAnswer } from './benchmarkAnswer';
 import { benchmarkReady, benchmarkToolBytes, turnBenchmarkTools, type BenchmarkDeps } from './tools/benchmark';
@@ -86,10 +87,8 @@ const callPolicy = (q: ChatQuote) => ({ modelId: q.modelId, provider: 'openroute
 
 export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: (event: TurnEvent) => void): Promise<void> {
   const { admin } = deps, db = turnDatabase(deps.clients);
-  // The time this request has (settings/budget.ts): a model call never runs past it, so the turn ends here and not by the platform
-  // stopping the function (which could save nothing of what the user was shown).
+  // Leave enough time for the host to save the reply before the platform stops the function.
   const budget = createRuntimeBudget();
-  // The kind of turn: an opening, a step summary, a checklist-updated event, an answer to a card, or the user's words (V2-5b).
   let kind;
   try { kind = mentorTurnInput(input); } catch { return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' }); }
   const { opening, summary, organize } = kind;
@@ -230,13 +229,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // Everything later steps may read, prepared now: no database read between model calls.
     const prepared = await prepareMentorFiles(source, binding, Boolean(organizer));
     const answered = input.answer ? mentorAnsweredCard(opened.history, input.stepId, input.answer, opened.turnId) : undefined;
-    // The user's words of this turn: a chosen option's text replaces the input, as the old path did.
     const words = extending ? CONTINUE_INSTRUCTION : answeredText(input.text, answered);
     /** The user's message a delivered close saves before the reply; a continuation saves its reply alone. */
     const said = extending ? [] : [{ role: 'user' as const, content: images ? images.mark(words) : words }];
     let host = mentorHost(state, input.stepId, { opening, summary, updatedFieldIds: kind.updatedFieldIds });
-    // The benchmark step cannot go on without its tools; nothing was sent, the whole turn is refunded. A continuation only finishes
-    // the cut reply and runs no tool (BILL-ACTUAL), so it needs none.
+    // Only a benchmark turn needs its tools. A continuation finishes the cut reply without tools.
     const benchmarkStep = !opening && !summary && !extending && requiresBenchmarkResearch(host);
     if (benchmarkStep && !benchmarkReady(research)) throw new TurnStop('RESEARCH_TOOLS_UNAVAILABLE');
     if (flow?.refresh && input.researchRefreshId) {
@@ -305,7 +302,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     benchmark = researchFits ? turnBenchmarkTools({ research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
-      requestId: input.requestId, text: words, deadline: Date.now() + MENTOR_RESEARCH_MS,
+      requestId: input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
       emit: event => { if (event.type === 'research_continue') continuing = true; emit(event); },
       ...(keywordsHeld ? { keywordsHeld } : {}),
       ...(profileLinksDeclined([...opened.history.filter(m => m.role === 'user').map(m => m.content), words], carriesAccountLink)
@@ -386,7 +383,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
 
     // 6. The organizer: the checklist patches of this turn, applied by turn_close. A failed organizer call never takes the
     // delivered reply back; its result is then empty (recorded as invalid_output, as the old path recorded a lost organizer).
-    let organized: unknown = null, captureInput: unknown;
+    let organized: unknown = null, captureInput: unknown, copyWarning = '';
     if (organizer) {
       const capture = mentorOrganizerInput(state, host, words, answered);
       captureInput = capture.value;
@@ -400,11 +397,16 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
           || error.code === 'STOP_LOSS_REACHED')) throw error;
         logSwallowed('turn_mentor_organizer_failed', error, { category: 'ai' });
       }
-      organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words, state.information);
+      organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words,
+        state.information, warning => { copyWarning = warning; });
+      if (copyWarning) {
+        const message = turn.message + '\n\n' + copyWarning;
+        turn = { ...turn, message, body: agentTurnBody(message, null), card: null };
+      }
     }
 
     // The organizer reads the coach's words before the host adds its fixed card.
-    const shown = turn.card ? null : fixedCardChoice({ chosen, later, reply: turn.message,
+    const shown = turn.card || copyWarning ? null : fixedCardChoice({ chosen, later, reply: turn.message,
       written: fieldId => Boolean(organizer) && organizerWrote(organized, input.stepId, fieldId) });
     if (shown) {
       const card = fixedQuestionCard(shown, turn.message);
