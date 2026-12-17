@@ -5,9 +5,10 @@ import { trpc } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
-import { ReportView } from "@/components/chat-display/report-view/report-view";
+import { createPortal } from "react-dom";
+import { ReportReader } from "@/components/chat-display/report-view/report-reader";
 import { ChatNoticeList, type ChatNotice } from "@/components/chat/ChatInlineNotice";
-import resultStyles from "@/components/opc/positioning-result.module.css";
+
 import { ExpertConsultCard } from "@/components/expert-consult/ExpertConsultCard";
 import { expertConsultPath } from "@/components/expert-consult/expertConsultCopy";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./report-document";
 
 type Props = {
+  actions?: HTMLElement | null;
   executionId: string;
   /** The generated text from `reportStatus`, shown until the document is read. */
   fallbackBody: string;
@@ -36,7 +38,7 @@ const REREAD = new Set(["REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "
  * The finished report (R5): read the current version, edit it as a manual version, and 定稿 it into the
  * official positioning version. Nothing here calls a model or charges; the server checks every step.
  */
-export function ReportDocumentPanel({ executionId, fallbackBody, generatedComplete, busy, onTopics, onUnsaved }: Props) {
+export function ReportDocumentPanel({ actions, executionId, fallbackBody, generatedComplete, busy, onTopics, onUnsaved }: Props) {
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
@@ -57,7 +59,7 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
   useEffect(() => () => onUnsaved?.(false), [onUnsaved]);
 
   if (!doc) return <>
-    <ReportView className="mt-4" body={fallbackBody} />
+    <ReportReader className="mt-4" body={fallbackBody} />
     {read.isError && <ChatNoticeList className="mt-4" notices={[{ id: "report-doc-load", tone: "warning", text: REPORT_DOC_TEXT.loadFailed }]} />}
   </>;
 
@@ -102,7 +104,7 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
         expectedBodyHash: bodyHash }) as ReportDocument;
       settle(next);
       setAsking(null);
-      if (next.next) onTopics();
+      // The user chooses the next step from the saved report.
     } catch (cause) { setAsking(null); await fail(cause); }
   };
 
@@ -114,9 +116,27 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
   if (!doc.finalized && !doc.candidate && generatedComplete && draft === null)
     notices.push({ id: "report-not-final", tone: "warning", text: REPORT_DOC_TEXT.notFinalizable });
   if (problem) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
+  const controls = <>
+      {askingNow ? <>
+        <p>{REPORT_DOC_TEXT.finalizeAsk}</p>
+        <Button disabled={busy || working} onClick={() => void submitFinalize()}>{REPORT_DOC_TEXT.finalizeConfirm}</Button>
+        <Button variant="outline" disabled={working} onClick={() => setAsking(null)}>{REPORT_DOC_TEXT.finalizeBack}</Button>
+      </> : draft !== null ? <>
+        <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
+        <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
+      </> : <>
+        <p><strong>看着没问题，就定稿</strong>定稿后，报告会成为正式定位，之后的选题都按它来。</p>
+        <Button disabled={busy || working || !canFinalize(doc, false)}
+          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
+          {REPORT_DOC_TEXT.finalize}</Button>
+        <Button variant="outline" disabled={busy || working}
+          onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
+          {REPORT_DOC_TEXT.edit}</Button>
+      </>}
+  </>;
   const length = draft === null ? 0 : reportLength(draft.text);
   return <>
-    {draft === null ? <ReportView className="mt-4" body={doc.body} data={doc.strategy?.data} editedFields={doc.strategy?.textEdited} />
+    {draft === null ? <ReportReader className="mt-4" body={doc.body} data={doc.strategy?.data} editedFields={doc.strategy?.textEdited} />
       : <div className="mt-4 space-y-1">
         <Textarea aria-label="报告正文" rows={18} value={draft.text} disabled={working} className="bg-white text-[#262626]"
           onChange={event => { const text = event.target.value; setDraft(old => old && { ...old, text }); }} />
@@ -129,22 +149,6 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
       </div>}
     <ChatNoticeList className="mt-4" notices={notices} />
     {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
-    {!doc.finalized && <div className={resultStyles.consentActions}>
-      {askingNow ? <>
-        <p>{REPORT_DOC_TEXT.finalizeAsk}</p>
-        <Button disabled={busy || working} onClick={() => void submitFinalize()}>{REPORT_DOC_TEXT.finalizeConfirm}</Button>
-        <Button variant="outline" disabled={working} onClick={() => setAsking(null)}>{REPORT_DOC_TEXT.finalizeBack}</Button>
-      </> : draft !== null ? <>
-        <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
-        <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
-      </> : <>
-        <Button disabled={busy || working || !canFinalize(doc, false)}
-          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
-          {REPORT_DOC_TEXT.finalize}</Button>
-        <Button variant="outline" disabled={busy || working}
-          onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
-          {REPORT_DOC_TEXT.edit}</Button>
-      </>}
-    </div>}
+    {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}
   </>;
 }

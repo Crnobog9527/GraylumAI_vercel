@@ -1,0 +1,25 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 20px 0; }
+.summary > div, .card[data-wide=true], .card:last-child:nth-child(even) { grid-column: 1/-1; }
+.summary strong { font-size: 19px; line-height: 1.45; font-weight: 600; }
+.summary p, .expand small { display: block; color: #666; margin: 3px 0; }
+.card { display: grid; gap: 12px; align-content: start; border: 1px solid #e7e7e7; border-radius: 16px;
+  padding: 18px; font-size: 14px; line-height: 1.65; color: #262626; overflow-wrap: anywhere; }
+.card > b { font-size: 15px; }
+.card ol { padding-left: 20px; list-style: decimal; }
+.card li + li { margin-top: 10px; }
+.row, .weeks { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.weeks > div { flex: 1 1 128px; background: #f7f7f7; border-radius: 10px; padding: 12px; }
+.copy { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: baseline; white-space: pre-wrap; }
+.copy button { text-decoration: underline; min-height: 44px; cursor: pointer; }
+.mix { display: flex; height: 12px; gap: 2px; overflow: hidden; border-radius: 8px; }
+.mix i { background: #efa723; }
+.mix i:nth-child(2) { background: #ffce6a; }
+.mix i:nth-child(3) { background: #444; }
+.expand { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 16px; text-align: left;
+  cursor: pointer; background: #f7f7f7; border-radius: 12px; padding: 16px; margin-bottom: 20px; }
+.expand span + span { flex-shrink: 0; font-size: 14px; }
+@media(max-width:680px) {
+  .summary { grid-template-columns: minmax(0,1fr); }
+  .weeks { display: grid; }
+}

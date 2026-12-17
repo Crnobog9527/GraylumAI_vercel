@@ -27,6 +27,7 @@ type Props = {
   /** The stored report body, data block included (it is never shown as text). */
   body: string;
   /** The text is still arriving. */
+  hideOverview?: boolean;
   streaming?: boolean;
   /** Data the server already checked (and filled with benchmark numbers); omitted: checked here from `body`. */
   data?: SanitizedReportData | null;
@@ -40,7 +41,7 @@ type Props = {
 /** Chapters that get a chart: while the data is still being written they say "整理中". */
 const CHART_FIELDS: ReportDataField[] = ["thisWeek", "audience", "benchmarks", "funnel", "plan30"];
 
-export function ReportView({ body, streaming = false, data, editedFields, notice, className }: Props) {
+export function ReportView({ body, hideOverview, streaming = false, data, editedFields, notice, className }: Props) {
   const parsed = useMemo(() => parseReportBody(body), [body]);
   const checked = data === undefined ? parsed.data : data;
   const { preamble, chapters } = useMemo(() => splitChapters(parsed.text), [parsed.text]);
@@ -60,7 +61,7 @@ export function ReportView({ body, streaming = false, data, editedFields, notice
   return (
     <div className={cn(styles.view, styles.tables, className)}>
       {notice && <p className={styles.note}>{notice}</p>}
-      <QuickLook data={values} />
+      {hideOverview ? values.summary && <p className={styles.summary}>{values.summary}</p> : <QuickLook data={values} />}
       {preamble && <MessageMarkdown text={withDisplayHeadings(preamble)} />}
       {chapters.map((chapter, index) => {
         const fields = byChapter.get(index) ?? [];

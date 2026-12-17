@@ -3,7 +3,8 @@
  * All rights reserved.
  * This code is proprietary and confidential.
  */
-import { existsSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
+import tailwind from '@tailwindcss/postcss';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, expect as ui, type Browser, type Page } from '@playwright/test';
@@ -11,8 +12,9 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 let browser: Browser;
 let code: string;
+let css: string;
 const id = '00000000-0000-4000-8000-000000000001';
-const warning = '今天已停止过 2 次，本次将按已生成部分扣费（不超过 500 积分）';
+const shots = process.env.REPORT_PROGRESS_SHOTS;
 
 beforeAll(async () => {
   const require = createRequire(import.meta.url);
@@ -44,6 +46,7 @@ beforeAll(async () => {
         if(window.fixture.defer)await new Promise(resolve=>release=resolve);
         return {state:request.confirmed?'stopping':'confirmation_required'};}};}`;
   const bundle = await build({
+    css: { postcss: { plugins: [tailwind({ base: fileURLToPath(new URL('../../../../../', import.meta.url)) })] } },
     configFile: false, logLevel: 'silent', define: { 'process.env': JSON.stringify({ NODE_ENV: 'development' }) },
     oxc: { jsx: { runtime: 'automatic' } },
     resolve: { alias: {
@@ -64,36 +67,44 @@ beforeAll(async () => {
         if (path === '\0report-stop-jury') return 'export const JuryEntry=()=>null;';
         if (path !== entry) return;
         return `import React from 'react';import {createRoot} from 'react-dom/client';
+          import '@/app/globals.css';
           import {ReportEntry} from ${JSON.stringify(directory + 'report-panel.tsx')};
-          function App(){return <ReportEntry draftId="draft" sessionId="session" projectId="project" roundId="round"
-            confirmed={true} busy={false} onTopics={()=>{}}/>;}
+          import {ReportReader} from '@/components/chat-display/report-view/report-reader';
+          import {SAMPLE_REPORT_BODY_WITH_DATA} from '@/components/chat-display/fixtures/report';
+          import footer from '@/components/opc/positioning-result.module.css';
+          function App(){return location.search === '?reader' ? <main style={{background:'white',color:'#262626',maxWidth:960,margin:'auto',padding:16}}>
+            <ReportReader body={SAMPLE_REPORT_BODY_WITH_DATA}/></main> : <div className={footer.panelFooter}><ReportEntry draftId="draft" sessionId="session" projectId="project" roundId="round"
+            confirmed={true} busy={false} onTopics={()=>{}}/></div>;}
           createRoot(document.getElementById('root')).render(<App/>);`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'ReportStopTest', formats: ['iife'] } },
   });
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  css = output.find((item: { type: string }) => item.type === 'asset' && (item as {fileName?:string}).fileName?.endsWith('.css'))?.source ?? '';
+  if (shots) mkdirSync(shots, { recursive: true });
+  browser = await chromium.launch({ headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(hold = false) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+async function open(hold = false, width = 1280, reader = false) {
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.stack ?? error.message));
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
-  await page.goto('http://report-stop.test/' + (hold ? '?hold' : ''));
+  await page.goto('http://report-stop.test/' + (reader ? '?reader' : hold ? '?hold' : ''));
   await page.addScriptTag({ content: 'window.process={env:{NODE_ENV:"development"},browser:true};' });
   await page.addScriptTag({ content: `Object.defineProperty(crypto,'randomUUID',{value:()=>${JSON.stringify(id)}});` });
+  await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: code });
+  if (reader) return page;
   try {
     // The report starts from the entry: open it, ask for the report, confirm the fixed price.
     await page.getByRole('button', { name: '生成完整报告（500 积分）', exact: true }).click();
     const report = page.getByRole('dialog', { name: '完整运营策略报告', exact: true });
     await report.getByRole('button', { name: '生成完整报告（500 积分）', exact: true }).click();
     await report.getByRole('button', { name: '确认并扣 500 积分', exact: true }).click();
-    if (!hold) await ui(page.getByText('起始正文', { exact: true })).toBeVisible();
+    await ui(report.getByText('正在准备', { exact: true })).toBeVisible();
   }
   catch (error) {
     const body = await page.locator('body').innerText();
@@ -107,81 +118,51 @@ const requests = (page: Page) => page.evaluate(() =>
 const append = (page: Page, text: string) => page.evaluate(text =>
   (window as unknown as { fixture: { append: (text: string) => void } }).fixture.append(text), text);
 
-it('third stop shows an in-page charge warning, then confirms once with the original stop request', async () => {
-  const page = await open();
-  try {
-    await page.getByRole('button', { name: '停止', exact: true }).click();
-    const dialog = page.getByRole('alertdialog');
-    await ui(dialog).toContainText(warning);
-    expect(await requests(page)).toEqual([{ executionId: id, stopAt: 4, source: 'final' }]);
-    await dialog.getByRole('button', { name: '确认停止', exact: true }).dblclick();
-    await ui(dialog).toHaveCount(0);
-    expect(await requests(page)).toEqual([
-      { executionId: id, stopAt: 4, source: 'final' },
-      { executionId: id, stopAt: 4, source: 'final', confirmed: true },
-    ]);
-    await ui(page.getByText('已停止，正在保存已显示的内容…', { exact: true })).toBeVisible();
-  } finally { await page.close(); }
-}, 20000);
-
-it('cancelling the third-stop warning keeps generating, restores buffered text and allows a fresh stop', async () => {
-  const page = await open();
-  try {
-    await page.getByRole('button', { name: '停止', exact: true }).click();
-    const dialog = page.getByRole('alertdialog');
-    await ui(dialog).toContainText(warning);
-    await append(page, '弹窗期间');
-    await dialog.getByRole('button', { name: '继续生成', exact: true }).click();
-    await ui(dialog).toHaveCount(0);
-    await ui(page.getByText('起始正文弹窗期间', { exact: true })).toBeVisible();
-    await append(page, '取消后');
-    await ui(page.getByText('起始正文弹窗期间取消后', { exact: true })).toBeVisible();
-    expect(await requests(page)).toHaveLength(1);
-    await page.getByRole('button', { name: '停止', exact: true }).click();
-    await ui(dialog).toContainText(warning);
-    expect((await requests(page))[1]).toEqual({ executionId: id, stopAt: 11, source: 'final' });
-    await page.keyboard.press('Escape');
-    await ui(dialog).toHaveCount(0);
-    expect(await requests(page)).toHaveLength(2);
-    await ui(page.getByRole('dialog', { name: '完整运营策略报告', exact: true })).toBeVisible();
-  } finally { await page.close(); }
-}, 20000);
-
-for (const close of ['button', 'Escape'] as const) {
-  it(`reopens the report when confirmation arrives after closing it with ${close}`, async () => {
-    const page = await open();
+// The report UI no longer offers stop. The controller and billing RPC retain their dedicated tests.
+for (const close of ['button', 'Escape', 'background'] as const) {
+  it(`keeps the original stream after closing with ${close}, without sending stop or opening a second order`, async () => {
+    const page = await open(false, close === 'background' ? 390 : 1280);
     try {
-      await page.evaluate(() => { (window as unknown as { fixture: { defer: boolean } }).fixture.defer = true; });
-      await page.getByRole('button', { name: '停止', exact: true }).click();
-      if (close === 'button') await page.getByRole('button', { name: '关闭完整运营策略报告', exact: true }).click();
-      else {
-        await page.getByRole('dialog', { name: '完整运营策略报告', exact: true }).focus();
-        await page.keyboard.press('Escape');
-      }
-      await ui(page.getByRole('dialog', { name: '完整运营策略报告', exact: true })).toHaveCount(0);
-      expect(await requests(page)).toHaveLength(1);
-      await page.evaluate(() => (window as unknown as { fixture: { release: () => void } }).fixture.release());
-      const dialog = page.getByRole('alertdialog');
-      await ui(dialog).toContainText(warning);
-      await dialog.getByRole('button', { name: '继续生成', exact: true }).click();
-      await ui(page.getByRole('dialog', { name: '完整运营策略报告', exact: true })).toBeVisible();
-      await ui(page.getByRole('button', { name: '停止', exact: true })).toBeVisible();
-      expect(await requests(page)).toHaveLength(1);
+      const modal = page.getByRole('dialog', { name: '完整运营策略报告', exact: true });
+      await ui(page.locator('#root [role=dialog]')).toHaveCount(0);
+      await ui(modal.getByRole('button', { name: '停止', exact: true })).toHaveCount(0);
+      await append(page, '\n## 一句话结论\n正文');
+      await ui(modal).toContainText('已写好 1 / 14 部分');
+      if (shots) await page.screenshot({path: `${shots}/writing-${page.viewportSize()!.width}.png`});
+      if (close === 'Escape') await page.keyboard.press('Escape');
+      else await modal.getByRole('button', { name: close === 'button' ? '关闭完整运营策略报告' : '在后台继续写' }).click();
+      await ui(modal).toHaveCount(0);
+      await append(page, '\n## 一、你的现状盘点\n正文');
+      const entry = page.getByRole('button', { name: '完整运营策略报告（生成中）' });
+      await ui(entry).toBeFocused();
+      await entry.click();
+      await ui(modal).toContainText('已写好 2 / 14 部分');
+      await ui(page.getByRole('alertdialog')).toHaveCount(0);
+      expect(await requests(page)).toEqual([]);
     } finally { await page.close(); }
   }, 20000);
 }
+for (const width of [1280,390]) it(`opens the full report from the overview at ${width}`, async () => {
+  const page = await open(false, width, true);
+  try {
+    await ui(page.getByLabel('30 秒看懂')).toBeVisible();
+    const expand = page.getByRole('button', {name:/展开完整报告/});
+    await ui(expand).toHaveAttribute('aria-expanded','false');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({path: `${shots}/overview-${width}.png`,fullPage:true});
+    await expand.click();
+    await ui(page.locator('h2').first()).toBeVisible();
+    await page.getByRole('button', { name: /完整报告.*收起/ }).click();
+    await ui(expand).toHaveAttribute('aria-expanded','false');
+  } finally { await page.close(); }
+}, 20000);
 
-it('before the first words the report shows one line, 正在写报告…, with 停止 beside it; once words flow there is no step list', async () => {
+it('before the first chapter it only announces preparation and never offers stop', async () => {
   const page = await open(true);
   try {
-    const list = page.locator('[data-turn-step-list]');
-    await ui(list).toHaveAttribute('data-turn-step-list', 'open');
-    await ui(list.getByText('正在写报告…', { exact: true })).toBeVisible();
-    await ui(page.getByText('正在思考…')).toHaveCount(0);
-    await ui(page.getByRole('button', { name: '停止', exact: true })).toBeVisible();
     await append(page, '起始正文');
-    await ui(page.getByText('起始正文', { exact: true })).toBeVisible();
-    await ui(list).toHaveCount(0);
-    await ui(page.getByText('正在写报告…', { exact: true })).toBeVisible();
+    await ui(page.getByText('正在准备', { exact: true })).toBeVisible();
+    await ui(page.getByRole('button', { name: '停止' })).toHaveCount(0);
+    expect(await requests(page)).toEqual([]);
   } finally { await page.close(); }
 }, 20000);

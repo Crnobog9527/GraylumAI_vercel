@@ -8,12 +8,15 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { CHAT_ACTION, ChatNoticeList, type ChatNotice } from "@/components/chat/ChatInlineNotice";
+import { ChatNoticeList, type ChatNotice } from "@/components/chat/ChatInlineNotice";
 import { profileTabHref } from "@/lib/profile-tabs";
 import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
-import resultStyles from "@/components/opc/positioning-result.module.css";
+import * as Dialog from "@radix-ui/react-dialog";
+import { lightPortalClass } from "@/components/design/light-portal";
+import { ReportProgress } from "./report-progress";
+import layout from "./report-dialog.module.css";
 import {
-  AUTO_OPEN_START, REPORT_ACTION, REPORT_ENTRY_RUNNING, REPORT_INTRO, REPORT_RUNNING_NOTICE, REPORT_TITLE, REPORT_WRITING_NOTICE,
+  AUTO_OPEN_START, REPORT_ACTION, REPORT_ENTRY_RUNNING, REPORT_INTRO, REPORT_TITLE,
   reportActionLabel, reportAutoOpen, reportFeeText, reportUnfinished, reportView,
 } from "./report-gen";
 import { ReportExport } from "./report-export-button";
@@ -21,18 +24,15 @@ import { ReportChargeAction } from "./report-charge-confirm";
 import { useReportGen } from "./use-report-gen";
 import { useDialogFocusReturn } from "./dialog-focus-return";
 import { useReportPaywallMemory } from "./report-paywall-memory";
-import { STOP_SAVING_NOTICE, STOP_UNCONFIRMED_NOTICE } from "./stop-reply";
-import { reportStopChargeNotice } from "./turn-report-stop";
 export { PublishFootnote, PublishNext, reportPublishes } from "./report-publish";
 import { ReportDocumentPanel } from "./report-document-panel";
 import { REPORT_DOC_TEXT } from "./report-document";
 import { JuryEntry } from "@/components/fusion-review/JuryEntry";
 import { SavedReportEditor } from "./saved-report-editor";
 import { useVersionMarks, VersionMark } from "@/components/fusion-review/VersionMark";
-import { REPORT_OUTLINE_MIN_CHAPTERS, ReportWithOutline } from "@/components/chat-display/report-outline";
+import { ReportWithOutline } from "@/components/chat-display/report-outline";
 import { useReportOutline } from "@/components/chat-display/use-report-outline";
-import { ReportView } from "@/components/chat-display/report-view/report-view";
-import { TurnStepList } from "@/components/chat-display/turn-step-list";
+import { ReportReader } from "@/components/chat-display/report-view/report-reader";
 import { REPORT_VIEW_TEXT } from "@/components/chat-display/report-view/report-text";
 import { savedFormalEditable, savedFormalReport, savedFormalStrategy, type FormalReport } from "./saved-report";
 import { ReportBenchmarkGate } from "./report-benchmark-gate";
@@ -70,19 +70,19 @@ function RoundReportEntry(props: Props) {
   const utils = trpc.useUtils();
   const report = useReportGen({ ...props, canGenerate: canGenerate, price: available.data?.priceCredits });
   const [open, setOpen] = useState(false);
-  // The user may close the report while the stop RPC is pending; its charge decision must stay visible.
-  useEffect(() => { if (report.stopConfirmation) setOpen(true); }, [report.stopConfirmation]);
   // A first start refused for membership opens the paywall (design v25 scene 1), also after leaving
   // and coming back in this tab. A saved report of this round keeps its own dialog.
   const paywall = useReportPaywallMemory({ draftId: props.draftId, roundId: props.roundId,
     refusedForMembership: Boolean(report.refusal?.membership), hasReport: Boolean(report.executionId || saved) });
-  // A reload while the report is written: open it again by itself, and show it when it is done (#716 2026-10-20).
   const autoOpen = useRef(AUTO_OPEN_START);
+  const [ready, setReady] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const next = reportAutoOpen(autoOpen.current, report.status);
     autoOpen.current = next.memory;
-    if (next.open) setOpen(true);
-  }, [report.status]);
+    if (next.open && !open && !reportUnfinished(report.status) && report.status?.candidate) setReady(true);
+    if (open || reportUnfinished(report.status)) setReady(false);
+  }, [report.status, open]);
   // The jury (FUSION-REVIEW) sits next to it: it reviews the report of the formal version, whatever this entry shows.
   const jury = <JuryEntry draftId={props.draftId} report={props.report} busy={props.busy} />;
   const benchmarkGate = <ReportBenchmarkGate value={preflight.isError || preflight.isFetching ? undefined : preflight.data}
@@ -98,20 +98,35 @@ function RoundReportEntry(props: Props) {
   if (!report.executionId && !saved && (!canGenerate || report.refusal?.hideEntry)) return jury;
   return (
     <>
-      <Button variant="outline" disabled={props.busy} onClick={() => setOpen(true)}>
-        {reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
+      {ready && <p role="status">你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。</p>}
+      <Button ref={opener} variant="outline" disabled={props.busy} onClick={() => setOpen(true)}>
+        {ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
           : report.executionId || saved ? REPORT_TITLE : reportActionLabel(REPORT_ACTION.start, available.data?.priceCredits)}
       </Button>
       {jury}
       {enabled && !canGenerate && report.status && !reportUnfinished(report.status) && benchmarkGate}
       {open && (paywall ? <ReportPaywallDialog onClose={() => setOpen(false)} />
-        : <ReportDialog report={report} savedBody={report.executionId ? null : saved}
+        : <Dialog.Root open>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40"/>
+            <Dialog.Content asChild aria-describedby={undefined} onEscapeKeyDown={event => event.preventDefault()}
+              onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus(); }}>
+              <div className={lightPortalClass} aria-label={REPORT_TITLE} onKeyDown={event => {
+                if (event.key === "Escape" && event.target === event.currentTarget)
+                  event.currentTarget.querySelector<HTMLButtonElement>("header button")?.click();
+              }}>
+                <Dialog.Title className="sr-only">{REPORT_TITLE}</Dialog.Title>
+                <ReportDialog report={report} savedBody={report.executionId ? null : saved}
           savedStrategy={report.executionId ? null : savedFormalStrategy(props.report)} busy={props.busy}
           markOf={props.published && props.report?.available && props.report.id ? { draftId: props.draftId, versionId: props.report.id } : undefined}
           edit={saved && !report.executionId && savedFormalEditable(props.report) && props.report?.id
             ? { draftId: props.draftId, projectId: props.projectId, versionId: props.report.id } : undefined}
           price={available.data?.priceCredits} onClose={() => setOpen(false)}
-          onTopics={() => { setOpen(false); props.onTopics(); }} />)}
+          onTopics={() => { setOpen(false); props.onTopics(); }} />
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>)}
     </>
   );
 }
@@ -128,6 +143,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
   const [trackUnsaved] = useState(() => (value: boolean) => { unsaved.current = value; });
   // The card scrolls; the chapter list beside the text follows it (Owner 2026-10-17: show the chapters on the left).
   const card = useRef<HTMLDivElement>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const outline = useReportOutline(card);
   // Closing with unsaved edits asks in the same light dialog as 停止 (DESIGN.md Dialog), never the browser's confirm box.
   const [confirmClose, setConfirmClose] = useState(false);
@@ -141,20 +157,14 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
   const working = report.streaming;
   const body = report.live?.text || (view && (view.kind === "report" || view.kind === "progress") ? view.body : null) || savedBody;
   const notices: ChatNotice[] = [];
-  if (report.stopConfirmation) notices.push({ id: "report-stop-confirming", tone: "status", busy: true, text: REPORT_WRITING_NOTICE });
-  else if (report.stopUnconfirmed) notices.push({ id: "report-stop-unconfirmed", tone: "warning", text: STOP_UNCONFIRMED_NOTICE,
-    actions: [{ label: CHAT_ACTION.stop, onClick: report.retryStop }] });
-  else if (report.live?.stopped) notices.push({ id: "report-stopping", tone: "status", busy: true, text: STOP_SAVING_NOTICE });
-  else if (report.live) notices.push({ id: "report-live", tone: "status", busy: true,
-    // Before the first words the step list above says 正在写报告…; the notice then only carries 停止.
-    text: report.live.text.trim() ? REPORT_WRITING_NOTICE : REPORT_RUNNING_NOTICE,
-    actions: [{ label: CHAT_ACTION.stop, onClick: report.stop }] });
-  else if (view?.kind === "progress") notices.push({ id: "report-progress", tone: "status", busy: true,
-    text: view.notice,
-    ...(report.canStopWithoutStream ? { actions: [{ label: CHAT_ACTION.stop, onClick: report.stop }] } : {}) });
+  const writing = Boolean(report.live || view?.kind === "progress" && status?.state !== "cost_pending");
+  if (!report.live && view?.kind === "progress" && !writing)
+    notices.push({ id: "report-progress", tone: "status", busy: true, text: view.notice });
   else if (view?.kind === "report") view.notices.forEach((text, index) => notices.push({ id: "report-note-" + index, tone: "warning", text }));
   else if (view?.kind === "empty") notices.push({ id: "report-empty", tone: "warning", text: view.notice });
   const charge = !report.live && !working ? reportFeeText(status?.fee) : null;
+  if (status?.fee?.state === "held" && !working && !report.live && (view?.kind === "empty" || view?.kind === "report" && !view.candidate))
+    notices.push({ id: "report-return", tone: "status", text: `正在退回 ${status.fee.credits} 积分` });
   if (charge) notices.push({ id: "report-fee", tone: "status", text: charge });
   // An existing report still being written already says so; the "opened" line would only repeat it.
   const repeats = report.refusal?.opened && (view?.kind === "progress" || Boolean(report.live));
@@ -163,33 +173,28 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
       onClick: () => void window.open(profileTabHref("subscription"), "_blank", "noopener") }] } : {}) });
   const first = !report.executionId && !savedBody;
   return (
-    <div ref={root} role="dialog" aria-modal="true" aria-label={REPORT_TITLE} tabIndex={-1}
-      onKeyDown={event => { if (event.key === "Escape" && !report.stopConfirmation && !confirmClose) close(); }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div ref={card} className={`${resultStyles.consentCard} ${outline.chapters.length >= REPORT_OUTLINE_MIN_CHAPTERS ? "!max-w-5xl" : "!max-w-3xl"}`}>
-        <header>
-          <h2>{REPORT_TITLE} <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>
-          <Button className={resultStyles.consentClose} variant="ghost" aria-label={"关闭" + REPORT_TITLE} onClick={close}>
-            <X size={18} aria-hidden="true" />
-          </Button>
-        </header>
+    <div ref={root} tabIndex={-1} className={layout.dialog}
+      onKeyDown={event => { if (event.key === "Escape" && !confirmClose) close(); }}>
+      <header>
+        <h2>{writing ? "正在写你的完整报告" : REPORT_TITLE} <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>
+        <Button variant="ghost" aria-label={"关闭" + REPORT_TITLE} onClick={close}><X size={18} aria-hidden="true" /></Button>
+      </header>
+      <div ref={card} className={layout.scroll}>
         {first && !working && <p>{REPORT_INTRO}</p>}
         <ReportWithOutline bodyRef={outline.bodyRef} chapters={outline.chapters} activeId={outline.activeId} onSelect={outline.select}>
           {/* A finished report (R5): its current version, editing and 定稿. While writing: the live text. */}
-          {view?.kind === "report" && !report.live && report.executionId
-            ? <ReportDocumentPanel key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
+          {writing ? <ReportProgress text={body ?? ""} onClose={close}/>
+            : view?.kind === "report" && report.executionId
+            ? <ReportDocumentPanel actions={actions} key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
               generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics} onUnsaved={trackUnsaved} />
             : body && (() => {
-              const shown = <ReportView className="mt-4" body={body} streaming={Boolean(report.live && !report.live.stopped)}
+              const shown = <ReportReader className="mt-4" body={body} streaming={Boolean(report.live && !report.live.stopped)}
                 {...(body === savedBody && savedStrategy ? { data: savedStrategy.data, editedFields: savedStrategy.textEdited,
                   notice: savedStrategy.fromSource ? REPORT_VIEW_TEXT.revisionKeepsData : undefined } : {})} />;
               return edit && savedBody && body === savedBody
                 ? <SavedReportEditor key={edit.versionId} {...edit} body={savedBody} view={shown} busy={busy || working} onUnsaved={trackUnsaved} />
                 : shown;
             })()}
-          {/* The report is one model call with no tools: before its first words the one line is 正在写报告…, then the text is the progress. */}
-          {report.live && !report.live.stopped && !report.stopConfirmation && (
-            <TurnStepList steps={[]} live hasText={Boolean(report.live.text.trim())} thinkLabel={REPORT_WRITING_NOTICE}/>)}
           <ChatNoticeList className="mt-4" notices={notices} />
           {/* 导出报告: a finished report (complete or not, its notes say which) or a saved formal version. */}
           {!working && !report.live && (view?.kind === "report" && report.executionId
@@ -202,18 +207,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
           )}
         </ReportWithOutline>
       </div>
-      <AlertDialog open={report.stopConfirmation} onOpenChange={open => { if (!open) report.cancelStop(); }}>
-        <AlertDialogContent tone="light">
-          <AlertDialogHeader>
-            <AlertDialogTitle>确认停止报告？</AlertDialogTitle>
-            <AlertDialogDescription>{reportStopChargeNotice(price)}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={report.cancelStop}>继续生成</AlertDialogCancel>
-            <AlertDialogAction onClick={report.confirmStop}>确认停止</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <div ref={setActions} className={layout.actions}/>
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent tone="light" onKeyDown={event => event.stopPropagation()} onCloseAutoFocus={closeFocus.onCloseAutoFocus}>
           <AlertDialogHeader>
