@@ -46,6 +46,7 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
   const { confirmation, pending, error, submit } = useCardConfirm(saved, onConfirm);
   const title = card.followUp ? "补选对标账号" : "对标候选账号";
   if (confirmation?.kind === "candidates") return <ConfirmedItems title={title} items={confirmation.items.map((item, i) => {
+    if (item.platform !== "youtube") return platformLabel(item.platform) + " · " + item.account;
     const option = card.options.find(o => o.id === item.id && o.platform === item.platform && o.account === item.account);
     return platformLabel(item.platform) + " · " + channel(option ?? { ...item, label: "" }, option ? card.options.indexOf(option) : i).name;
   })} />;
@@ -73,7 +74,9 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
                 <input type="checkbox" checked={checked} disabled={locked || (!checked && full)} onChange={() => toggle(option.id)} />
                 <span className={cardStyles.avatar} aria-hidden>{Array.from(profile.name)[0]}</span>
                 <strong>{profile.name}</strong>
-                <small>{platformLabel(option.platform)}{profile.activity && " · " + profile.activity}</small>
+                <small>{platformLabel(option.platform)}
+                  {option.platform !== "youtube" && option.account !== profile.name && " · " + option.account}
+                  {profile.activity && " · " + profile.activity}</small>
                 <Followers count={option.followers}/>
               </label>
               <Homepage {...profile} />
