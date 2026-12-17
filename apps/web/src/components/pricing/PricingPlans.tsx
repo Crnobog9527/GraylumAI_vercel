@@ -3,11 +3,12 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { trpc } from '@/trpc/client';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PaywallCompareTable } from '@/components/paywall/PaywallPlanPicker';
 import {
-  PLAN_FIT, formatUsd, monthlyCredits, paywallQuote, pickPaywallPlans, profileLimitLabel, yearlyBadge,
+  PLAN_FIT, fusionRowShown, formatUsd, monthlyCredits, paywallQuote, pickPaywallPlans, profileLimitLabel, yearlyBadge,
   type PaywallBilling, type PaywallPlan, type PaywallPlanSource,
 } from '@/components/paywall/paywallPlans';
 import { PRICING_COPY as COPY } from './pricingContent';
@@ -33,6 +34,7 @@ function PricingPlansInner({ plans: source, links, offers }: {
   plans: readonly PaywallPlanSource[]; links: PricingLinks; offers?: PricingOffers;
 }) {
   const plans = pickPaywallPlans(source);
+  const features = trpc.publishMonitor.features.useQuery(undefined, { retry: false, staleTime: 300_000 }).data;
   const [billing, setBilling] = useState<PaywallBilling>('monthly');
   const founderUsd = useFounderPrice(offers?.founder);
   const badge = yearlyBadge(plans, founderUsd);
@@ -71,7 +73,12 @@ function PricingPlansInner({ plans: source, links, offers }: {
             color: 'var(--text-primary)' }} href={links.signup} data-a7s-event="cta_clicked" data-a7s-prop-location="pricing_free">{COPY.freeCta}</Link>
         </section>
         {plans.map(plan => <PaidPlanCard key={plan.id} plan={plan} billing={billing} membershipHref={links.membership} offers={offers}
-          founderUsd={founderUsd} />)}
+          founderUsd={founderUsd}
+          strategy={[...(profileLimitLabel(plan) ? [profileLimitLabel(plan) + '定位档案'] : []),
+            ...(fusionRowShown(plans, 'review') && plan.allowFusionReview ? ['多模型专家评审团'] : [])]}
+          tools={[...(features?.ownData ? ['自有账号近 30 天作品数据'] : []),
+            ...(features?.weeklyReview && plan.level === 'gold' ? ['90 天趋势、对标账号监控、每周自动复盘'] : []),
+            ...(fusionRowShown(plans, 'compare') && plan.allowFusionCompare ? ['多模型对比'] : [])]} />)}
       </div>
 
       <div data-card="" className="rounded-[var(--pub-radius-card,18px)] border p-4" style={card}>
@@ -81,14 +88,19 @@ function PricingPlansInner({ plans: source, links, offers }: {
   );
 }
 
-function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd }: {
+function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd, strategy, tools }: {
+  strategy: string[]; tools: string[];
   plan: PaywallPlan; billing: PaywallBilling; membershipHref: string; offers?: PricingOffers; founderUsd: number | null;
 }) {
   const quote = paywallQuote(plan, billing, { goldFirstMonthUsd: offers?.goldFirstMonth, founderUsd });
   const ready = quote?.checkoutReady === true;
   return (
     <section data-testid={`pricing-plan-${plan.level}`} data-card="" className="grid content-start gap-3 rounded-[var(--pub-radius-card,18px)] border p-5"
-      style={{ ...card, borderColor: plan.level === 'gold' ? 'var(--plan-gold-border, var(--warning))' : card.borderColor }}>
+      style={plan.level === 'gold' ? {
+        background: 'radial-gradient(ellipse at top left,#493918,transparent 65%),#1b1a18', borderColor: '#493918', color: 'var(--text-primary)',
+        '--text-primary': '#fff', '--text-secondary': '#f7f2e8', '--text-tertiary': '#ded5c6',
+        '--success': '#f2c766', '--plan-cta-bg': '#fff', '--bg-primary': '#262626',
+      } as React.CSSProperties : card}>
       <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
         {LABEL[plan.level]}
         {plan.level === 'gold' ? <span className="rounded-full px-2 py-0.5 text-xs font-medium"
@@ -106,7 +118,10 @@ function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd }: {
           {quote.founder ? <PricingFounderSeats founder={offers?.founder} /> : null}
         </div>
       ) : <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>暂不提供年付</p>}
-      <PointList points={[`每月 ${monthlyCredits(plan).toLocaleString('en-US')} 积分`, '可以生成完整运营策略报告', '可以购买积分包，享会员折扣']} />
+      <h3 className="font-medium">策略与报告</h3>
+      <PointList points={[`每月 ${monthlyCredits(plan).toLocaleString('en-US')} 积分`, '可以生成完整运营策略报告', ...strategy]} />
+      <h3 className="font-medium">数据与工具</h3>
+      <PointList points={[...tools, '可以购买积分包，享会员折扣']} />
       {quote ? <p data-testid={`pricing-renewal-${plan.level}`} className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
         {quote.founder ? founderRenewal(quote.amount) : quote.renewal}</p> : null}
       {quote ? <p data-testid={`pricing-tax-${plan.level}`} className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
