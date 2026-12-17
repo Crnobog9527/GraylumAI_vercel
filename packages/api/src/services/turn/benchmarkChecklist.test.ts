@@ -22,3 +22,9 @@ it('reuses only confirmed user benchmark homepages from this round, never bare I
 it('warns at platform choice before the first search', () => {
   expect(FIXED_QUESTIONS.find(q => q.id === 'platform')?.descriptions?.['zh-Hans'][0]).toContain('暂不支持');
 });
+it('authorizes full Unicode YouTube handles, never a shorter ASCII channel or an unrelated bare handle', () => {
+  const copy = structuredClone(host);
+  copy.checklist[0]!.fields[0]!.value = 'youtube.com/@咖啡实验室、https://youtube.com/@coffee咖啡/videos 和 @unlinked';
+  const input = benchmarkInput(copy, '查询对标');
+  expect(youtubeHandlesIn(input).map(a => a.account)).toEqual(['@咖啡实验室', '@coffee咖啡']);
+});
