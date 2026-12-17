@@ -162,14 +162,16 @@ export async function researchBenchmarks(db: Db | null, actor: string, sessionId
   const youtube = items.filter(row => row.platform === 'youtube');
   for (let start = 0; start < youtube.length; start += 4) {
     await Promise.all(youtube.slice(start, start + 4).map(async row => {
-      const ref = row.refs.lastPublishedAt[0] ?? row.refs.followers[0];
-      if (!ref) return;
-      const [operation, index] = ref.split('#');
-      const result = await swallow('research_channel_name_read_failed',
-        rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }), null);
-      const parsed = details.safeParse(result);
-      const name = parsed.success && verifiedAuthor(row.account, parsed.data.result.items[Number(index) - 1]?.fields);
-      if (name) row.displayName = name;
+      // An account_posts timestamp cannot identify the author. Try the subscriber evidence as well.
+      for (const ref of new Set([row.refs.lastPublishedAt[0], row.refs.followers[0]])) {
+        if (!ref) continue;
+        const [operation, index] = ref.split('#');
+        const result = await swallow('research_channel_name_read_failed',
+          rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }), null);
+        const parsed = details.safeParse(result);
+        const name = parsed.success && verifiedAuthor(row.account, parsed.data.result.items[Number(index) - 1]?.fields);
+        if (name) { row.displayName = name; break; }
+      }
     }));
   }
   return { items };
