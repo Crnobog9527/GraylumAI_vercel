@@ -6,7 +6,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { ChatInlineNotice } from "@/components/chat/ChatInlineNotice";
 import styles from "./capture-checklist.module.css";
 import { EMPTY_VALUE, type ChecklistField, type ReviewProblem, type VisibleStep } from "./capture-state";
-import { PageSkeleton } from '@/components/ui/page-skeleton';
 
 export type StepReviewProps = {
   title: string;
@@ -64,7 +63,7 @@ export function StepReviewDialog(props: StepReviewProps) {
         <p>这一步的信息越丰富、越准确，最后的评估结果就越好。请逐项再看一遍，想一想每一项是否准确、有没有要补充或修改的，
           确认无误后再{props.stays ? "确认这一步" : "进入下一步"}。</p>
         <p>确认的是下面你看到的这一版内容。还没处理的“根据对话整理的更新”不会被确认，确认后仍可采用。</p>
-        {props.loading && <PageSkeleton compact rows={2} label="已保存的内容读取中"/>}
+        {props.loading && <span className="sr-only" role="status">正在核对最新内容</span>}
         {props.loadError && <ChatInlineNotice tone="warning" alert>
           读取未完成，暂时不能确认。请关闭核对页后重试，你的输入仍保留。
         </ChatInlineNotice>}

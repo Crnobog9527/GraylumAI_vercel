@@ -119,7 +119,6 @@ export function ComposerImages({ state, disabled = false }: { state: ChatImages;
         className="absolute -right-1.5 -top-1.5 rounded-full border border-[var(--border-primary)] bg-[var(--bg-primary)] p-0.5"><X size={12}/></button>
     </span>)}
     {state.busy && <span role="status">正在处理图片…</span>}
-    {state.images.length > 0 && !state.busy && <span>图片会跟着聊天记录保存，删除对话或注销时一起删除</span>}
     {state.error && <span role="alert" className="text-[var(--text-primary)]">{state.error}</span>}
   </div>;
 }

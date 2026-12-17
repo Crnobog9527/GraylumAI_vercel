@@ -150,6 +150,7 @@ it('takes several images dropped at once on the conversation, with a hint while 
   await ui(page.getByText('松开即可添加图片（一条消息最多 10 张）')).toHaveCount(0);
   await settled(page);
   await ui(thumbnails(page)).toHaveCount(3, { timeout: 60000 });
+  await ui(page.getByText(/图片会跟着聊天记录保存/)).toHaveCount(0);
   expect(await sendAndRead(page)).toHaveLength(3);
 }), 120000);
 

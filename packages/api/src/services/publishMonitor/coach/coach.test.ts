@@ -409,3 +409,11 @@ describe('stage trend (RC-2)', () => {
     expect(loose(stageSection({ ...base, facts: [], recent: [] }, NOW)).day7_views_trend).toBeNull();
   });
 });
+
+it('carries both precise endpoints of the eight-week range across midnight', () => {
+  const r = rows('B');
+  const date = (day: number) => '2026-10-' + day + 'T16:00:00Z';
+  r.recent = [22, 19, 20, 21].map(day => ({...r.facts[0]!, postId: String(day), postedAt: date(day)}));
+  r.facts = [];
+  expect(stageSection(r, NOW)).toMatchObject({ posts_8w: 4, first_post_at: date(19), last_post_at: date(22) });
+});

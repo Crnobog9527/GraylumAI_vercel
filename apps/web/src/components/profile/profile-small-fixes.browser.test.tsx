@@ -179,3 +179,14 @@ it('does not render a zero trend while records are pending', async () => {
     expect(await page.getByText('14日总计').count()).toBe(0);
   } finally { await page.close(); }
 });
+
+it('keeps selected text legible on the app surface', async () => {
+  const { page } = await open('records', 1024);
+  try {
+    const colors = await page.getByText('每日消耗趋势').evaluate(node => {
+      const selection = getComputedStyle(node, '::selection');
+      return [selection.color, selection.backgroundColor];
+    });
+    expect(colors).toEqual(['rgb(16, 24, 40)', 'rgb(184, 220, 255)']);
+  } finally { await page.close(); }
+});
