@@ -1,9 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
-import { trpc } from "@/trpc/client";
-import { toSessionCards, type StoredCard } from "../research/research-session-model";
-import { indexChannels, type ChannelIndex } from "./checklist-channels";
-import { FieldPreview, FieldChange, checklistTitle } from "./field-change";
+import { type RenderAccount, FieldPreview, FieldChange, checklistTitle } from "./field-change";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ChatInlineNotice, CHAT_ACTION } from "@/components/chat/ChatInlineNotice";
@@ -19,7 +16,7 @@ export type ConfirmationState = "none" | "running" | "valid" | "malformed";
 export type ResolveAction = "accept" | "ignore" | "dismiss";
 
 export type CaptureChecklistProps = {
-  sessionId?: string;
+  renderAccount?: RenderAccount;
   steps: readonly Step[];
   information: Record<string, StepInformation>;
   valid: Record<string, boolean>;
@@ -58,18 +55,17 @@ function stepStatus(props: CaptureChecklistProps, step: Step) {
   return captured ? `已从对话里记下 ${captured} 项` : "未开始";
 }
 
-type DisplayProps = CaptureChecklistProps & { channels?: ChannelIndex };
 const accountField = (id: string) => id === "benchmarks" || id === "benchmark";
 
 function SuggestionBox({ props, step, fieldId, current, suggestion }: {
-  props: DisplayProps; step: Step; fieldId: string; current: FieldValue; suggestion: CaptureSuggestion;
+  props: CaptureChecklistProps; step: Step; fieldId: string; current: FieldValue; suggestion: CaptureSuggestion;
 }) {
   const busy = props.locked || !props.editable || props.confirmation(step.id) !== "none" ||
     props.resolving === step.id + ":" + fieldId;
   return (
     <div className={styles.update} role="group" aria-label="根据对话整理的更新">
       <p className={styles.updateTitle}>根据对话整理的更新</p>
-      <FieldChange before={current.value} after={suggestion.value} accounts={accountField(fieldId)} channels={props.channels}/>
+      <FieldChange before={current.value} after={suggestion.value} accounts={accountField(fieldId)} renderAccount={props.renderAccount}/>
       <div className={styles.updateActions}>
         <Button disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "accept")}>采用</Button>
         <Button variant="outline" disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "ignore")}>忽略</Button>
@@ -83,7 +79,7 @@ function SuggestionBox({ props, step, fieldId, current, suggestion }: {
 
 /** The mentor withdrew a pending update after the user rejected it; the field's own content never changed. */
 function WithdrawnBox({ props, step, fieldId, withdrawn }: {
-  props: DisplayProps; step: Step; fieldId: string; withdrawn: CaptureSuggestion;
+  props: CaptureChecklistProps; step: Step; fieldId: string; withdrawn: CaptureSuggestion;
 }) {
   const busy = props.locked || !props.editable || props.resolving === step.id + ":" + fieldId;
   return (
@@ -98,7 +94,7 @@ function WithdrawnBox({ props, step, fieldId, withdrawn }: {
   );
 }
 
-function StepFields({ props, step }: { props: DisplayProps; step: Step }) {
+function StepFields({ props, step }: { props: CaptureChecklistProps; step: Step }) {
   const info = props.information[step.id];
   const edits = props.edits[step.id];
   const confirmation = props.confirmation(step.id);
@@ -134,7 +130,7 @@ function StepFields({ props, step }: { props: DisplayProps; step: Step }) {
               : "这是你自己的事实：请按真实情况填写，AI 教练不会替你编造。"}</p>}
             {props.manual || !props.editable ? input :
               <FieldPreview id={step.id + "-" + field.id} title={title} value={value.value}
-                channels={accountField(field.id) ? props.channels : undefined} disabled={disabled}>{input}</FieldPreview>}
+                renderAccount={accountField(field.id) ? props.renderAccount : undefined} disabled={disabled}>{input}</FieldPreview>}
             {meta.suggestion && <SuggestionBox props={props} step={step} fieldId={field.id} current={value} suggestion={meta.suggestion}/>}
             {!meta.suggestion && meta.withdrawn && <WithdrawnBox props={props} step={step} fieldId={field.id} withdrawn={meta.withdrawn}/>}
           </div>
@@ -179,18 +175,6 @@ export function saveLabel(state: CaptureChecklistProps["saveState"][string] | un
 
 /** The right panel: every step's checklist, filled from the conversation and confirmed once per step. */
 export function CaptureChecklist(props: CaptureChecklistProps) {
-  return props.sessionId && !props.manual && props.editable
-    ? <ResearchChecklist key={props.sessionId} {...props} sessionId={props.sessionId}/> : <Checklist {...props}/>;
-}
-
-// Reuse the selection panel's read cache. Never start a supplier refresh from a checklist render.
-function ResearchChecklist(props: CaptureChecklistProps & { sessionId: string }) {
-  const cards = trpc.research.cards.useQuery({ sessionId: props.sessionId }, { staleTime: 30_000 });
-  const channels = indexChannels(toSessionCards((cards.data?.items ?? []) as StoredCard[]));
-  return <Checklist {...props} channels={channels}/>;
-}
-
-function Checklist(props: DisplayProps) {
   return (
     <div className={styles.list} aria-label="定位清单">
       {props.steps.map((step, index) => {

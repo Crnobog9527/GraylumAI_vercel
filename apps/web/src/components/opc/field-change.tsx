@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { Pencil } from "lucide-react";
-import { channelText, type ChannelIndex } from "./checklist-channels";
+export type RenderAccount = (value: string) => React.ReactNode;
 import styles from "./field-change.module.css";
 
 const titles: Record<string, string> = {
@@ -11,8 +11,8 @@ export function checklistTitle(title: string) {
   return Object.hasOwn(titles, title) ? titles[title] : title;
 }
 
-export const FieldPreview = memo(function FieldPreview({ id, title, value, channels, disabled, children }: {
-  id: string; title: string; value: string; channels?: ChannelIndex; disabled: boolean; children: ReactElement;
+export const FieldPreview = memo(function FieldPreview({ id, title, value, renderAccount, disabled, children }: {
+  id: string; title: string; value: string; renderAccount?: RenderAccount; disabled: boolean; children: ReactElement;
 }) {
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
@@ -26,7 +26,7 @@ export const FieldPreview = memo(function FieldPreview({ id, title, value, chann
     return () => observer.disconnect();
   }, [value, editing, open, disabled]);
   return <div className={styles.entry}>
-    {editing && !disabled ? children : <p className={open ? undefined : styles.clamp} ref={ref}>{channelText(value, channels) || "还没聊到"}</p>}
+    {editing && !disabled ? children : <p className={open ? undefined : styles.clamp} ref={ref}>{(renderAccount?.(value) ?? value) || "还没聊到"}</p>}
     {(!editing || disabled) && (long || open) &&
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "收起" : "看全文"}</button>}
     {!disabled && (editing ? <button type="button" onClick={() => setEditing(false)}>完成编辑</button> :
@@ -69,7 +69,7 @@ export function compareWords(before: string, after: string) {
 
 const entries = (value: string) => value.split(/[\n、；;，]+/).map(s => s.trim()).filter(Boolean);
 
-export function FieldChange({ before, after, accounts, channels }: { before: string; after: string; accounts: boolean; channels?: ChannelIndex }) {
+export function FieldChange({ before, after, accounts, renderAccount }: { before: string; after: string; accounts: boolean; renderAccount?: RenderAccount }) {
   if (accounts) {
     const remaining = entries(before);
     const added: string[] = [];
@@ -80,8 +80,8 @@ export function FieldChange({ before, after, accounts, channels }: { before: str
       else { same++; remaining.splice(at, 1); }
     }
     return <div className={styles.change}>
-      {added.map((item, i) => <p key={i}><ins>新增　{channelText(item, channels)}</ins></p>)}
-      {remaining.map((item, i) => <p key={i}>去掉　<del>{channelText(item, channels)}</del></p>)}
+      {added.map((item, i) => <p key={i}><ins>新增　{renderAccount?.(item) ?? item}</ins></p>)}
+      {remaining.map((item, i) => <p key={i}>去掉　<del>{renderAccount?.(item) ?? item}</del></p>)}
       {same > 0 && <p>另有 {same} 个没变</p>}
     </div>;
   }

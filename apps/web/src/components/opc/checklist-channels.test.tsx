@@ -30,7 +30,7 @@ it("does not attach an ambiguous, unconfirmed, unrelated or mismatched profile",
   expect(show("@a", [{ ...a, confirmation: null }, selected("@a", "other#1")])).toBe("<p>@a</p>");
 });
 it("keeps hidden unchanged entries out of the comparison", () => {
-  const html = renderToStaticMarkup(<FieldChange before="@b、@a" after="@b、@new" accounts channels={indexChannels([a])}/>);
+  const html = renderToStaticMarkup(<FieldChange before="@b、@a" after="@b、@new" accounts renderAccount={value => channelText(value, indexChannels([a]))}/>);
   expect(html).toContain("去掉");
   expect(html).toContain("会计课堂");
   expect(html).toContain("另有 1 个没变");

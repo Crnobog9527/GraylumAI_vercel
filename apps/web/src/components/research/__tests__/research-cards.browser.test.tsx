@@ -31,7 +31,7 @@ beforeAll(async () => {
           import {ResearchCallList} from ${modules["../research-call-list.tsx"]};
           import {KeywordCardView} from ${modules["../keyword-card.tsx"]};
           import {FieldPreview} from ${modules["../../opc/field-change.tsx"]};
-          import {indexChannels} from ${modules["../../opc/checklist-channels.tsx"]};
+          import {channelText,indexChannels} from ${modules["../../opc/checklist-channels.tsx"]};
           import {CandidateCardView} from ${modules["../candidate-card.tsx"]};
           import {BenchmarkTable} from ${modules["../benchmark-table.tsx"]};
           import {SearchCharges} from ${modules["../search-charges.tsx"]};
@@ -55,7 +55,7 @@ beforeAll(async () => {
           function Checklist(){
             const [value,setValue]=React.useState("YouTube UC1234567890123456789012、极简内容只参考选题");
             return e("section",{"aria-label":"清单账号",style:{maxWidth:360,minWidth:0,padding:14,border:"1px solid #ddd",borderRadius:16}},
-              e("b",null,"对标账号"),e(FieldPreview,{id:"benchmarks",title:"对标账号",value,channels},
+              e("b",null,"对标账号"),e(FieldPreview,{id:"benchmarks",title:"对标账号",value,renderAccount:text=>channelText(text,channels)},
                 e("textarea",{"aria-label":"账号原文",id:"benchmarks",value,onChange:event=>setValue(event.target.value)})));
           }
           createRoot(document.getElementById('root')).render(e('main',{style:{maxWidth:760,margin:'0 auto',padding:16,display:'grid',gap:16}},
