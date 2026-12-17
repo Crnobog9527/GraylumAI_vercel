@@ -97,7 +97,7 @@ function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd, strat
   return (
     <section data-testid={`pricing-plan-${plan.level}`} data-card="" className="grid content-start gap-3 rounded-[var(--pub-radius-card,18px)] border p-5"
       style={plan.level === 'gold' ? {
-        background: 'radial-gradient(ellipse at top left,#493918,transparent 65%),#1b1a18', borderColor: '#493918',
+        background: 'radial-gradient(ellipse at top left,#493918,transparent 65%),#1b1a18', borderColor: '#493918', color: 'var(--text-primary)',
         '--text-primary': '#fff', '--text-secondary': '#f7f2e8', '--text-tertiary': '#ded5c6',
         '--success': '#f2c766', '--plan-cta-bg': '#fff', '--bg-primary': '#262626',
       } as React.CSSProperties : card}>

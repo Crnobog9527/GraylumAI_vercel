@@ -144,6 +144,10 @@ it('1280px: the comparison is the whole table, every plan side by side, with no 
   const { page, errors } = await open(1280);
   try {
     await ui(page.getByRole('tablist', { name: '选择要看的会员档' })).toBeHidden();
+    const goldHeadings = page.getByTestId('pricing-plan-gold').locator('h3');
+    expect(await goldHeadings.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color)))
+      .toEqual(['rgb(255, 255, 255)', 'rgb(255, 255, 255)']);
+    if (shots) await page.screenshot({ path: `${shots}/pricing-1280.png` });
     const all = await rows(page);
     expect(all[0]).toEqual(['多模型专家评审团（审阅运营策略报告）', '没有', '有']);
     expect(all[1]).toEqual(['每月积分', '3,480', '8,970']);
