@@ -563,6 +563,35 @@ it('RUNTIME: CORE-PATH-V2 V2-5: a checklist edited while the turn runs turns the
   expect(after.withdrawnSuggestion).toMatchObject({ value: 'Sell coffee to students' });
 });
 
+it('RUNTIME: a user-supplied bio survives a mentor turn, checklist confirmation and report rendering verbatim', async () => {
+  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套' }] });
+  const bio = '只用这段原文。\n\n' + '重复的  空格。'.repeat(37) + '\n- 留住结尾。';
+  const reply = transport((body, n) => body.model !== ORGANIZER ? prose('gen-reply-' + n, '收到。')
+    : organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', notes: [], patches: [],
+      finalCopy: [{ key: 'bio', start: '只用这段原文', end: '留住结尾。' }] })));
+  await turn(f, { text: '我重新写了。\n' + bio + '\n用这个版本做简介。', transport: reply.fn });
+  const read = async () => (await f.steps())['step-0'];
+  const captured = await read();
+  const value = captured.information.profile_kit.value;
+  expect(value).toBe('【简介定稿】' + bio + '【完】');
+  await opcService(f.user, f.admin).information({ draftId: f.draftId, requestId: randomUUID(), stepId: 'step-0',
+    expectedVersion: captured.version, values: { profile_kit: { value, status: 'confirmed', nature: 'decision' } } });
+  const ids = (await db.query('select project_id, round_id from opc_drafts where draft_id=$1', [f.draftId])).rows[0];
+  const target = { projectId: ids.project_id, roundId: ids.round_id, stepId: 'step-0' };
+  const workbench = workbenchService(f.user, f.admin);
+  const edited = await read();
+  await workbench.execute({ ...target, action: 'save', requestId: randomUUID(), expectedVersion: edited.version,
+    body: '账号三件套\n' + edited.information.profile_kit.value, evidenceIds: [] });
+  const ready = await read();
+  await workbench.execute({ ...target, action: 'confirm', requestId: randomUUID(), expectedVersion: ready.version,
+    expectedReviewVersion: ready.reviewVersion });
+  const confirmed = await read();
+  expect(confirmed.valid).toBe(true);
+  const rendered = applyConfirmedCopy('## 账号三件套\n建议。', JSON.stringify([{ body: confirmed.body }]));
+  expect(rendered.complete).toBe(true);
+  expect(parseReportBody(rendered.body).data?.data.accountKit?.bio).toBe(bio);
+});
+
 it('RUNTIME: CORE-PATH-V2 V2-12: a confirmation card from before a mentor turn changed the step is refused, and confirmed content stays after a later patch', async () => {
   const f = await setup(), service = opcService(f.user, f.admin), workbench = workbenchService(f.user, f.admin);
   const ids = (await db.query('select project_id, round_id from opc_drafts where draft_id=$1', [f.draftId])).rows[0] as { project_id: string; round_id: string };
@@ -1606,33 +1635,4 @@ it('RUNTIME: positioning coach images are refused before anything opens on a mod
   expect((await turn(g, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: t.fn, images: [screenshot()] })).events)
     .toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
   expect(t.bodies).toHaveLength(0);
-});
-
-it('RUNTIME: a user-supplied bio survives a mentor turn, checklist confirmation and report rendering verbatim', async () => {
-  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套' }] });
-  const bio = '只用这段原文。\n\n' + '重复的  空格。'.repeat(37) + '\n- 留住结尾。';
-  const reply = transport((body, n) => body.model !== ORGANIZER ? prose('gen-reply-' + n, '收到。')
-    : organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', notes: [], patches: [],
-      finalCopy: [{ key: 'bio', start: '只用这段原文', end: '留住结尾。' }] })));
-  await turn(f, { text: '我重新写了。\n' + bio + '\n用这个版本做简介。', transport: reply.fn });
-  const read = async () => (await f.steps())['step-0'];
-  const captured = await read();
-  const value = captured.information.profile_kit.value;
-  expect(value).toBe('【简介定稿】' + bio + '【完】');
-  await opcService(f.user, f.admin).information({ draftId: f.draftId, requestId: randomUUID(), stepId: 'step-0',
-    expectedVersion: captured.version, values: { profile_kit: { value, status: 'confirmed', nature: 'decision' } } });
-  const ids = (await db.query('select project_id, round_id from opc_drafts where draft_id=$1', [f.draftId])).rows[0];
-  const target = { projectId: ids.project_id, roundId: ids.round_id, stepId: 'step-0' };
-  const workbench = workbenchService(f.user, f.admin);
-  const edited = await read();
-  await workbench.execute({ ...target, action: 'save', requestId: randomUUID(), expectedVersion: edited.version,
-    body: '账号三件套\n' + edited.information.profile_kit.value, evidenceIds: [] });
-  const ready = await read();
-  await workbench.execute({ ...target, action: 'confirm', requestId: randomUUID(), expectedVersion: ready.version,
-    expectedReviewVersion: ready.reviewVersion });
-  const confirmed = await read();
-  expect(confirmed.valid).toBe(true);
-  const rendered = applyConfirmedCopy('## 账号三件套\n建议。', JSON.stringify([{ body: confirmed.body }]));
-  expect(rendered.complete).toBe(true);
-  expect(parseReportBody(rendered.body).data?.data.accountKit?.bio).toBe(bio);
 });
