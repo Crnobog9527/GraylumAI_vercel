@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { swallow } from '../../lib/swallow';
 import { PROFILE_INPUT_BYTES, PROFILE_MODEL } from './profileWriter';
 import { memberLevelDenied } from '../skills/memberOnly';
 import { resumeLimits, type ResumeRead } from './resume';
@@ -82,10 +83,11 @@ export async function mentorCatalog(admin: SupabaseClient,
     const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0, mentor.pricing), mentor.multiplier));
     // Server binding only. A missing or unusable optional model cannot take the mentor offline.
     const optional = input.profileWriterModelId && input.research && input.organize
-      ? await chatQuote(admin, { configuration: rows, modelId: input.profileWriterModelId, inputBytes: PROFILE_INPUT_BYTES,
+      ? await swallow('turn_profile_quote_unavailable', chatQuote(admin, {
+        configuration: rows, modelId: input.profileWriterModelId, inputBytes: PROFILE_INPUT_BYTES,
         key: await mentor.credential(), deps: input.pricing,
         use: { phase: 'ordinary', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive', outputCap: 1536 },
-      }).catch(() => null) : null;
+      }), null, { category: 'ai' }) : null;
     const writer = optional?.model === PROFILE_MODEL && optional.model !== mentor.model ? optional : undefined;
     return { config: config.data, mentor, writer, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
       startCredits, research, overdraftCredits: readOverdraftCredits(rows) };
