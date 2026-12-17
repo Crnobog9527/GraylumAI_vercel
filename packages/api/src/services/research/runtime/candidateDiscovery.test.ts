@@ -145,3 +145,12 @@ it('uses the priced channel videos header only and no unrelated data counts as d
   expect((await read({ id: account, description: bio })).items).toEqual([]);
   expect((await read({ id: 'another', avatar: avatarUrl })).items).toEqual([]);
 });
+
+it.each(['videos', 'contents'])('empty %s do not deliver a missing channel description', async key => {
+  const deps = { apiKey: 'test', now: FIXED_NOW, timeoutMs: 50,
+    fetchImpl: jsonFetch(200, { code: 200, data: { channel: { id: account, avatar: avatarUrl }, [key]: [] } }) };
+  const call = { platform: 'youtube' as const, kind: 'account_posts' as const, account };
+  expect(await callTikhub({ ...call, missingChannelFields: { avatar: false, bio: true } }, deps))
+    .toMatchObject({ outcome: 'failed', reason: 'EMPTY_OR_UNRECOGNIZED', items: [], supplierMayCharge: true });
+  expect(await callTikhub(call, deps)).toMatchObject({ outcome: 'ok', reason: 'NO_RESULTS' });
+});

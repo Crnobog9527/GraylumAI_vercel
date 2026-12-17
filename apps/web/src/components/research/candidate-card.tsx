@@ -4,7 +4,6 @@ import { channelAvatar } from "../../../../../packages/api/src/shared/channelPro
 import { formatCount } from "./benchmark-table-model";
 import cardStyles from "./candidate-card.module.css";
 import { DATA_SOURCE_NOTE, platformLabel } from "./research-model";
-import { ConfirmedItems } from "./keyword-card";
 import {
   buildCandidateSubmission, type CandidateCard, type CandidateOption, type CandidateSubmission, type CardConfirmation,
 } from "./selection-card-model";
@@ -55,11 +54,22 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
   const [selected, setSelected] = useState<string[]>([]);
   const { confirmation, pending, error, submit } = useCardConfirm(saved, onConfirm);
   const title = card.followUp ? "补选对标账号" : "对标候选账号";
-  if (confirmation?.kind === "candidates") return <ConfirmedItems title={title} items={confirmation.items.map((item, i) => {
-    if (item.platform !== "youtube") return platformLabel(item.platform) + " · " + item.account;
-    const option = card.options.find(o => o.id === item.id && o.platform === item.platform && o.account === item.account);
-    return platformLabel(item.platform) + " · " + channel(option ?? { ...item, label: "" }, option ? card.options.indexOf(option) : i).name;
-  })} />;
+  if (confirmation?.kind === "candidates") return (
+    <section aria-label={title} data-selection-card="confirmed" className={styles.card}>
+      <p className={styles.head}>已选好 {confirmation.items.length} 个对标账号 · 已确认</p>
+      <ul className={styles.echo}>
+        {confirmation.items.map((item, i) => {
+          const option = card.options.find(o => o.id === item.id && o.platform === item.platform && o.account === item.account);
+          const { name } = channel(option ?? item, option ? card.options.indexOf(option) : i);
+          return <li key={item.id} className={cardStyles.tag}>
+            {option && <Avatar option={option} name={name} />}
+            <span>{item.platform === "youtube" ? name : platformLabel(item.platform) + " · " + item.account}</span>
+            {option?.followers != null && <Followers count={option.followers} />}
+          </li>;
+        })}
+      </ul>
+    </section>
+  );
 
   const built = buildCandidateSubmission(card, selected);
   const locked = disabled || pending;

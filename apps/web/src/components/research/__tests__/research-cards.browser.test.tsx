@@ -43,14 +43,15 @@ beforeAll(async () => {
             return {cardId:card.cardId,confirmationId:'c-'+card.cardId,kind:card.kind,items};};
           window.keywordItems=(s,card)=>[...card.options.filter(o=>s.selected.includes(o.id)).map(o=>(s.edits||{})[o.id]??o.text),
             ...(s.additions||[])];
+          const channelCard={...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
+              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
+                bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
+                i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:o)};
           const e=React.createElement;
           createRoot(document.getElementById('root')).render(e('main',{style:{maxWidth:760,margin:'0 auto',padding:16,display:'grid',gap:16}},
             e(ResearchCallList,{calls:f.CALLS}),
             e(KeywordCardView,{card:f.KEYWORD_CARD,onConfirm:confirm(f.KEYWORD_CARD)}),
-            e(CandidateCardView,{card:{...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
-              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
-                bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
-                i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:o)},onConfirm:confirm(f.CANDIDATE_CARD)}),
+            e(CandidateCardView,{card:channelCard,onConfirm:confirm(channelCard)}),
             e(CandidateCardView,{card:f.FOLLOW_UP_CARD,onConfirm:confirm(f.FOLLOW_UP_CARD)}),
             e(BenchmarkTable,{rows:f.ROWS,now:f.NOW,onRefresh:async row=>{window.refreshes=(window.refreshes||0)+1;
               await new Promise(r=>setTimeout(r,50));if(row.account==='sample_3')throw new Error('RESEARCH_REFRESH_INVALID');}}),
@@ -123,7 +124,12 @@ for (const width of [1440, 375]) {
       await candidates.getByText("职场新人穿什么").click();
       await ui(confirmPick).toBeEnabled();
       await confirmPick.click();
-      await ui(page.getByRole("region", { name: "对标候选账号" })).toContainText("已确认");
+      await ui(candidates).toContainText("已确认");
+      await ui(candidates).toContainText("通勤衣橱研究所");
+      await ui(candidates).toContainText("1.93 万 粉丝");
+      await ui(candidates).not.toContainText("UC123");
+      await ui(candidates.locator("img")).toHaveCount(1);
+      await ui(candidates.getByRole("checkbox")).toHaveCount(0);
 
       const followUp = page.getByRole("region", { name: "补选对标账号" });
       await ui(followUp.getByText("至少选 1 个，最多 2 个", { exact: false })).toBeVisible();

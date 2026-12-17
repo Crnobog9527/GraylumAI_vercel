@@ -289,7 +289,7 @@ export async function callTikhub(call: TikhubCall, deps: VendorDeps): Promise<Re
   // A recognized empty post list is a real, billed "no results" answer. A missing profile or an
   // unrecognized payload is not a delivery and is never reported as a successful, billable result.
   const listKind = call.kind === 'keyword_posts' || call.kind === 'account_posts' || call.kind === 'account_search';
-  if (all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
+  if (!header && all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
     return { ...base, outcome: 'ok', reason: 'NO_RESULTS', httpStatus: 200, supplierMayCharge: true, usage: { unit: 'call', units: '1' } };
   }
   if (all.length === 0) {
