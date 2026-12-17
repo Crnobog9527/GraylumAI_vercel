@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import {
   CHECKOUT_COPY, methodCopy, renewalMethods, TERMS_LINKS, refundPolicyHref, type CheckoutMethod, type MethodPurchase,
@@ -30,6 +31,7 @@ type Props = {
   /** Extra rule shown under the renewal line (e.g. the founder renewal rule). */
   fineprint?: string | null;
   testIdPrefix: string;
+  footer?: HTMLElement | null;
 };
 
 const muted = { color: 'var(--text-tertiary)' };
@@ -76,11 +78,18 @@ export function MethodCheckoutForm(props: Props) {
     goldFirstIneligible: false, founderSoldOut: false, founderIneligible: false } : null);
   // After "recovery_required" (or an address we refused) the same order must not be bought again from here.
   const canPay = Boolean(purchase) && !props.blockedReason && accepted && !checkout.pending && outcome?.tone !== 'recovery' && !lockedMessage;
+  const action = (
+      <Button data-testid={`${id}-pay`} size="lg" className="h-auto flex-col gap-0.5 whitespace-normal py-3" disabled={!canPay}
+        onClick={() => { if (purchase && canPay) void checkout.start(purchase, method, acceptedVersion, props.onFounderSoldOut); }}>
+        <b>{checkout.pending ? '正在打开付款页面…' : props.cta}</b>
+        {props.ctaSub ? <span className="text-xs font-normal opacity-80">{props.ctaSub}</span> : null}
+      </Button>
+  );
   return (
     <div className="grid gap-3" data-testid={`${id}-checkout`}>
       <fieldset className="grid gap-2" disabled={checkout.pending}>
         <legend className="mb-1 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>付款方式</legend>
-        <div role="radiogroup" aria-label="付款方式" className="grid gap-2">
+        <div role="radiogroup" aria-label="付款方式" className={props.footer ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
           {methods.map(item => {
             const copy = methodCopy(item, checkout.entry?.purchaseChannel);
             return (
@@ -103,7 +112,7 @@ export function MethodCheckoutForm(props: Props) {
         <b className="text-base" style={{ color: 'var(--text-primary)' }}>{props.price}</b>
         <span data-testid={`${id}-tax`} style={{ color: 'var(--text-secondary)' }}>{methodCopy(method, checkout.entry?.purchaseChannel).tax}</span>
       </p>
-      <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>
+      {!props.footer && <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>}
       {fineprint ? <p className="text-xs" data-testid={`${id}-fineprint`} style={muted}>{fineprint}</p> : null}
       <p className="text-xs" data-testid={`${id}-refund`} style={muted}>{CHECKOUT_COPY.refundSummary}</p>
 
@@ -118,11 +127,9 @@ export function MethodCheckoutForm(props: Props) {
         </span>
       </label>
 
-      <Button data-testid={`${id}-pay`} size="lg" className="h-auto flex-col gap-0.5 whitespace-normal py-3" disabled={!canPay}
-        onClick={() => { if (purchase && canPay) void checkout.start(purchase, method, acceptedVersion, props.onFounderSoldOut); }}>
-        <b>{checkout.pending ? '正在打开付款页面…' : props.cta}</b>
-        {props.ctaSub ? <span className="text-xs font-normal opacity-80">{props.ctaSub}</span> : null}
-      </Button>
+      {props.footer ? createPortal(<>{action}
+        <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>
+      </>, props.footer) : action}
       {!accepted && purchase && !props.blockedReason ? <p className="text-xs" style={muted}>{CHECKOUT_COPY.termsRequired}</p> : null}
       {props.notice ? <p role="status" data-testid={`${id}-notice`} className="text-sm" style={{ color: 'var(--warning)' }}>
         {props.notice}</p> : null}

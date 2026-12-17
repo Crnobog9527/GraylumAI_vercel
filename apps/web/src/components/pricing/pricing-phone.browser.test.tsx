@@ -97,13 +97,13 @@ for (const width of [390, 360]) {
       // Pro first, as in the table's own order: a name and one value per row.
       await ui(tabs.getByRole('tab', { name: 'Pro' })).toHaveAttribute('aria-selected', 'true');
       const pro = await rows(page);
-      expect(pro).toEqual([['每月积分', '3,480'], ['定位档案数量', '3 个'], ['查看海外平台自有账号近 30 天作品数据', '有'],
-        ['对标账号监控、90 天趋势、每周自动复盘', '没有'], ['多模型专家评审团（审阅运营策略报告）', '没有'], ['多模型对比', '没有'],
+      expect(pro).toEqual([['多模型专家评审团（审阅运营策略报告）', '没有'], ['每月积分', '3,480'], ['定位档案数量', '3 个'], ['查看海外平台自有账号近 30 天作品数据', '有'],
+        ['对标账号监控、90 天趋势、每周自动复盘', '没有'], ['多模型对比', '没有'],
         ['积分包', '9.5 折'], ['客服回复', '24 小时内'], ['优先体验内测新功能', '没有']]);
       await tabs.getByRole('tab', { name: 'Gold' }).click();
       const gold = await rows(page);
       expect(gold.map(row => row[0])).toEqual(pro.map(row => row[0]));
-      expect(gold.map(row => row[1])).toEqual(['8,970', '6 个', '有', '有', '有', '有', '9 折', '工作时间内 2 小时', '有']);
+      expect(gold.map(row => row[1])).toEqual(['有', '8,970', '6 个', '有', '有', '有', '9 折', '工作时间内 2 小时', '有']);
       if (shots) await page.getByTestId('paywall-compare').screenshot({ path: `${shots}/compare-${width}.png` });
       // A short value sits on one line: nothing in the value column is broken over two.
       const heights = await page.getByTestId('paywall-compare').locator('tbody td:last-child').evaluateAll(cells =>
@@ -145,7 +145,8 @@ it('1280px: the comparison is the whole table, every plan side by side, with no 
   try {
     await ui(page.getByRole('tablist', { name: '选择要看的会员档' })).toBeHidden();
     const all = await rows(page);
-    expect(all[0]).toEqual(['每月积分', '3,480', '8,970']);
+    expect(all[0]).toEqual(['多模型专家评审团（审阅运营策略报告）', '没有', '有']);
+    expect(all[1]).toEqual(['每月积分', '3,480', '8,970']);
     expect(all.every(row => row.length === 3)).toBe(true);
     // The three plan cards stand in one row, as before.
     const tops = await Promise.all(['free', 'pro', 'gold'].map(async level =>

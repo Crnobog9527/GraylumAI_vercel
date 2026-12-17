@@ -99,7 +99,7 @@ beforeAll(async () => {
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.PAYWALL_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
@@ -110,7 +110,7 @@ const plan = (level: string, monthly: number, yearly: number, ready = true) => (
 const PLANS = [plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)];
 const ROUTES = { version: 7, card: { enabled: true }, card_cn: { enabled: true },
   wechat_pay: { enabled: false, annualVerified: false }, alipay: { enabled: false, annualVerified: false } };
-const ENTRY = { mode: 'test', routes: ROUTES, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: false,
+const ENTRY = { mode: 'test', routes: ROUTES, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: false, goldFirstMonthUsd: 49, founderUsd: 496,
   checkoutMethods: ['card', 'card_cn'],
   founder: { total: 50, sold: 50, reserved: 0, available: 0 }, memberships: [] };
 const WITH_SEATS = { ...ENTRY, founder: { total: 50, sold: 37, reserved: 0, available: 13 } };

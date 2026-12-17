@@ -46,7 +46,8 @@ it('a Skill that needs Gold sells only Gold and names only Gold; one that needs 
   const gold = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} scene="coach" memberLevel="free" minLevel="gold" />);
   expect(gold).toContain('value="gold"');
   expect(gold).not.toContain('value="pro"');
-  expect(gold).not.toContain('Pro 和 Gold');
+  expect(gold).toContain('Pro 和 Gold 对比');
+  expect(gold).not.toContain('Pro 和 Gold 专享');
   const pro = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} scene="coach" memberLevel="free" minLevel="pro" />);
   expect(pro).toContain('value="pro"');
   expect(pro).toContain('value="gold"');
