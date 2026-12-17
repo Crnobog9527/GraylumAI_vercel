@@ -34,6 +34,14 @@ function Followers({ count }: { count?: number | null }) {
   return <small>{typeof count === "number" && Number.isFinite(count) && count >= 0 ? formatCount(count, 2) + " 粉丝" : "粉丝数这次没查到"}</small>;
 }
 
+export function ChannelBadge({ option, name }: { option: CandidateOption; name: string }) {
+  return <span className={cardStyles.tag}>
+    <Avatar option={option} name={name}/>
+    <span>{name}</span>
+    <Followers count={option.followers}/>
+  </span>;
+}
+
 function Homepage({ href, name }: { href?: string; name: string }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={"看" + name + "主页"}>看主页 ↗</a> : null;
 }

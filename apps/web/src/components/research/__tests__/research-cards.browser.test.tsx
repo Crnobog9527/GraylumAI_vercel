@@ -17,7 +17,7 @@ const entry = here("./__research_cards_fixture__.js");
 beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve("vitest/package.json")).resolve("vite")).href);
-  const modules = Object.fromEntries(["../research-call-list.tsx", "../keyword-card.tsx", "../candidate-card.tsx",
+  const modules = Object.fromEntries(["../../opc/field-change.tsx", "../../opc/checklist-channels.tsx", "../research-call-list.tsx", "../keyword-card.tsx", "../candidate-card.tsx",
     "../benchmark-table.tsx", "../search-charges.tsx", "../evidence-list.tsx", "./fixtures.ts"].map(path => [path, JSON.stringify(here(path))]));
   const bundle = await build({ configFile: false, logLevel: "silent",
     define: { "process.env.NODE_ENV": JSON.stringify("development") },
@@ -30,6 +30,8 @@ beforeAll(async () => {
         return `import React from 'react'; import {createRoot} from 'react-dom/client';
           import {ResearchCallList} from ${modules["../research-call-list.tsx"]};
           import {KeywordCardView} from ${modules["../keyword-card.tsx"]};
+          import {FieldPreview} from ${modules["../../opc/field-change.tsx"]};
+          import {indexChannels} from ${modules["../../opc/checklist-channels.tsx"]};
           import {CandidateCardView} from ${modules["../candidate-card.tsx"]};
           import {BenchmarkTable} from ${modules["../benchmark-table.tsx"]};
           import {SearchCharges} from ${modules["../search-charges.tsx"]};
@@ -48,6 +50,14 @@ beforeAll(async () => {
                 bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
                 i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:o)};
           const e=React.createElement;
+          const channels=indexChannels([{card:channelCard,confirmation:{kind:"candidates",cardId:channelCard.cardId,
+            items:channelCard.options.slice(0,3)}}]);
+          function Checklist(){
+            const [value,setValue]=React.useState("YouTube UC1234567890123456789012、极简内容只参考选题");
+            return e("section",{"aria-label":"清单账号",style:{maxWidth:360,minWidth:0,padding:14,border:"1px solid #ddd",borderRadius:16}},
+              e("b",null,"对标账号"),e(FieldPreview,{id:"benchmarks",title:"对标账号",value,channels},
+                e("textarea",{"aria-label":"账号原文",id:"benchmarks",value,onChange:event=>setValue(event.target.value)})));
+          }
           createRoot(document.getElementById('root')).render(e('main',{style:{maxWidth:760,margin:'0 auto',padding:16,display:'grid',gap:16}},
             e(ResearchCallList,{calls:f.CALLS}),
             e(KeywordCardView,{card:f.KEYWORD_CARD,onConfirm:confirm(f.KEYWORD_CARD)}),
@@ -56,7 +66,7 @@ beforeAll(async () => {
             e(BenchmarkTable,{rows:f.ROWS,now:f.NOW,onRefresh:async row=>{window.refreshes=(window.refreshes||0)+1;
               await new Promise(r=>setTimeout(r,50));if(row.account==='sample_3')throw new Error('RESEARCH_REFRESH_INVALID');}}),
             e(SearchCharges,{charges:f.CHARGES}),
-            e(EvidenceList,{entries:f.EVIDENCE})));`;
+            e(EvidenceList,{entries:f.EVIDENCE}),e(Checklist)));`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: "ResearchCardsTest", formats: ["iife"] } },
   });
@@ -201,6 +211,23 @@ for (const width of [1280, 390]) {
       expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const dir = process.env.RESEARCH_SHOTS_DIR;
       if (dir) await region.screenshot({ path: join(dir, `candidates-${width}.png`) });
+      const checklist = page.getByRole("region", { name: "清单账号" });
+      await ui(checklist).toContainText("通勤衣橱研究所");
+      await ui(checklist).toContainText("1.93 万 粉丝");
+      await ui(checklist).toContainText("极简内容只参考选题");
+      await ui(checklist).not.toContainText("UC123");
+      await ui(checklist.locator("img")).toHaveCount(1);
+      await checklist.scrollIntoViewIfNeeded();
+      await ui(checklist.locator("img")).toHaveJSProperty("naturalWidth", 36);
+      expect(await checklist.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (dir) await checklist.screenshot({ path: join(dir, `checklist-${width}.png`) });
+      await checklist.getByRole("button", { name: "修改对标账号" }).click();
+      const input = checklist.getByLabel("账号原文");
+      await ui(input).toHaveValue("YouTube UC1234567890123456789012、极简内容只参考选题");
+      await input.fill("只保留原文");
+      await checklist.getByText("完成编辑").click();
+      await ui(checklist).toContainText("只保留原文");
+      await ui(checklist.locator("img")).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30000);
