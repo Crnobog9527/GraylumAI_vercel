@@ -59,16 +59,9 @@ export function projectMentorHistory(history: readonly HistoryItem[]): HistoryIt
   return history.map(m => m.role === 'assistant' ? { ...m, content: readAgentTurnBody(m.content).message || m.content } : m);
 }
 
-// The model judges intent. The host copies text directly from the user's message, even beyond the extraction target.
-const COPY_RULE = 'For explicit final copy supplied by the user in THIS message, also return top-level finalCopy: '
-  + '[{"key":"bio","start":"first exact words","end":"last exact words"}]. Keys: bio, name, statement (one-line positioning). '
-  + 'Use unique literal boundaries (for short strings, both the whole string), excluding instructions. No inferred or assistant copy. '
-  + 'For a decision leave only the other details (e.g. avatar, name) in the field patch. Do not generate 【定稿】 delimiters. '
-  + 'Do not mark questions, proposals or ambiguous approvals as final.';
-
 /** The organizer's instructions: the Skill's template (when the package declares one) under the host extraction contract. */
 export function organizerInstructions(template: string | undefined, opening: boolean): string {
-  const host = ORGANIZER_INSTRUCTIONS + '\n' + ANSWER_CARD_RULE + '\n' + COPY_RULE + (opening ? '\n' + OPENING_EXTRACTION_RULE : '');
+  const host = ORGANIZER_INSTRUCTIONS + '\n' + ANSWER_CARD_RULE + (opening ? '\n' + OPENING_EXTRACTION_RULE : '');
   return template === undefined ? host
     : 'Skill organization template:\n' + template + '\nHost extraction and write-safety contract (takes precedence):\n' + host;
 }

@@ -61,23 +61,24 @@ export function withConfirmedCopy(output: unknown, words: string, information: R
         warn?.('没能准确匹配你给的定稿，原清单未替换。请在定位清单中核对原文后再确认。');
         continue;
       }
-      if (!updates.length) continue;
+      if (!updates.length && (!patch || !Object.keys(copy).length)) continue;
       for (const k of updates) copy[k] = chosen[k];
       const exact = keys.flatMap(k => copy[k] ? [tag(k, copy[k]!)] : []).join('\n');
       const rest = (patch?.value ?? prior).replace(marked, '').trim();
       const value = rest ? exact + '\n' + rest : exact;
-      if (Array.from(exact).length > CAPTURE_VALUE_LIMIT) {
-        warn?.('定稿超出清单每项 400 字的限制，原清单未替换。请精简后再确认。');
+      if (Array.from(value).length > CAPTURE_VALUE_LIMIT) {
+        warn?.('定稿和其他内容合计超出清单每项 400 字的限制，原清单未替换。请精简后再确认。');
         continue;
       }
-      edits.push({ stepId, fieldId, value: Array.from(value).length <= CAPTURE_VALUE_LIMIT ? value : exact,
-        status: 'provisional', nature: 'decision', basis: 'user_statement' });
+      if (value === prior) continue;
+      edits.push(patch && !updates.length ? { ...patch, value } :
+        { stepId, fieldId, value, status: 'provisional', nature: 'decision', basis: 'user_statement' });
     }
   }
   if (!protectedFields.size) return output;
   const keep = (p: {stepId: string; fieldId: string}) => !protectedFields.has(p.stepId + '/' + p.fieldId);
   return { inputKind: parsed.inputKind, notes: (output as { notes: unknown[] }).notes,
-    patches: [...edits, ...patches.filter(keep)].slice(0, 12), withdrawals: parsed.withdrawals.filter(keep) };
+    patches: [...edits, ...patches.filter(keep)].slice(0, 12), withdrawals: parsed.withdrawals };
 }
 
 // Only the confirmed snapshot used by report admission, never live chat history. Keep the model's other strategy fields.

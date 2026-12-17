@@ -44,3 +44,19 @@ it('keeps the prior field and warns on a bad quotation or an overlong decision',
     expect(result).toMatchObject({ patches: [] });
   }
 });
+
+it('merges remaining profile changes while preserving the original, and allows rejecting a pending suggestion', () => {
+  const value = '【简介定稿】用户原文【完】\n头像用红色';
+  const pendingSuggestion = { value, nature: 'decision', basis: 'user_statement' };
+  const state = { s: { schema, meta: { profile_kit: { pendingSuggestion } } } };
+  const avatar = { ...patch, value: '【简介定稿】模型改写【完】\n头像用蓝色' };
+  const update = withConfirmedCopy({ ...summary, patches: [avatar] }, '头像换蓝色', state);
+  expect(update).toMatchObject({ patches: [{ ...avatar, value: '【简介定稿】用户原文【完】\n头像用蓝色' }] });
+  const withdrawals = [{ stepId: 's', fieldId: 'profile_kit' }];
+  const rejected = withConfirmedCopy({ ...summary, patches: [], withdrawals }, '撤回这条建议', state);
+  expect(rejected).toMatchObject({ patches: [], withdrawals });
+  const alerts: string[] = [];
+  const long = { ...summary, patches: [{ ...avatar, value: '颜'.repeat(400) }] };
+  expect(withConfirmedCopy(long, '头像换蓝色', state, msg => alerts.push(msg))).toMatchObject({ patches: [] });
+  expect(alerts[0]).toContain('未替换');
+});

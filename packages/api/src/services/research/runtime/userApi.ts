@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { swallow } from '../../../lib/swallow';
 import { verifiedAuthor } from './channelName';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
@@ -164,7 +165,8 @@ export async function researchBenchmarks(db: Db | null, actor: string, sessionId
       const ref = row.refs.lastPublishedAt[0] ?? row.refs.followers[0];
       if (!ref) return;
       const [operation, index] = ref.split('#');
-      const result = await rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }).catch(() => null);
+      const result = await swallow('research_channel_name_read_failed',
+        rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }), null);
       const parsed = details.safeParse(result);
       const name = parsed.success && verifiedAuthor(row.account, parsed.data.result.items[Number(index) - 1]?.fields);
       if (name) row.displayName = name;
