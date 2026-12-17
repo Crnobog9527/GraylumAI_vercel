@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
 import { TurnStop } from './call';
+import type { TurnReplay } from './resume';
 import type { RuntimeBudget } from './settings/budget';
 import type { HostTurnContext } from './agent/hostTurn';
 import type { RuntimeTool } from './agent/runner';
@@ -18,11 +19,16 @@ export function profileBudget(budget: RuntimeBudget): RuntimeBudget {
 }
 
 export function replayProfile(body: string | null): string {
-  if (!body) return '';
-  const completion = JSON.parse(body);
+  return body ? profileCopy(JSON.parse(body)) : '';
+}
+
+export function profileCopy(raw: unknown): string {
+  const completion = raw as { model?: unknown; choices?: Array<{ finish_reason?: string;
+    message?: { content?: unknown; refusal?: unknown; tool_calls?: unknown[] } }> } | null;
   const choice = completion?.choices?.[0];
-  return completion.model === PROFILE_MODEL && choice?.finish_reason === 'stop' && typeof choice.message?.content === 'string'
-    ? choice.message.content : '';
+  const text = choice?.message?.content;
+  return completion?.model === PROFILE_MODEL && completion.choices?.length === 1 && choice?.finish_reason === 'stop'
+    && !choice.message?.refusal && !choice.message?.tool_calls?.length && typeof text === 'string' && !unusable(text) ? text : '';
 }
 
 const parameters = z.object({
@@ -30,7 +36,7 @@ const parameters = z.object({
   fallback: z.string().min(1).max(1800),
 }).strict();
 const description = [
-  'Use this tool whenever drafting or revising an account name, avatar advice or profile bio,',
+  'Use this tool directly before any other tool when drafting or revising an account name, avatar advice or profile bio,',
   'including follow-ups such as "再改一版" after a profile draft. Ends your reply. Send no separate prose.',
   'Never use for analysis, confirmation, user-supplied final copy, topics, titles, scripts or image generation.',
   'If the user supplies final wording, keep it verbatim and answer directly.',
@@ -97,11 +103,14 @@ export function profileDraft() {
   };
   return {
     tool,
-    async answer(material: Material, write: (input: string) => Promise<string>, emit: (event: StepEvent) => void) {
+    async answer(material: Material, write: (input: string) => Promise<string>, emit: (event: StepEvent) => void,
+      available = true, replay?: TurnReplay) {
       if (!request || !canDraftProfile(material.host)) return null;
       const { brief, fallback } = request;
       request = undefined;
       const backup = unusable(fallback) ? null : fallback;
+      if (replay) return replayProfile(replay.model()) || backup;
+      if (!available) return backup;
       const input = writerInput(material, brief);
       if (Buffer.byteLength(input) > PROFILE_INPUT_BYTES - 4096) return backup;
       const progress = (state: 'running' | 'done') => emit({ type: 'step', id: 'profile', tool: 'other', reason: 'profile_writing', state });
@@ -112,7 +121,7 @@ export function profileDraft() {
       } catch (error) {
         // Provider failure only. Never turn an erasure, credit pause, stop-loss, gate or database error into a success.
         if (error instanceof TurnStop &&
-          ['TURN_CALL_UNKNOWN', 'TURN_PROVIDER_BUSY', 'TURN_PROVIDER_402', 'TURN_PROVIDER_LIMIT_UNAVAILABLE'].includes(error.code)) return backup;
+          ['TURN_PROVIDER_BUSY', 'TURN_PROVIDER_402', 'TURN_PROVIDER_LIMIT_UNAVAILABLE'].includes(error.code)) return backup;
         if (error instanceof Error && ['RUNTIME_EMPTY_RESULT', 'RUNTIME_EXECUTION_PENDING', 'RUNTIME_OUTPUT_TRUNCATED',
           'RUNTIME_COMPLETE_REQUEST_EXCEEDS_CAPACITY'].includes(error.message)) return backup;
         throw error;

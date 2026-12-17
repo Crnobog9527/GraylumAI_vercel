@@ -31,7 +31,7 @@ import { mentorHost, mentorOrganizerInput, mentorState, openingOrganizerOutput, 
 import { answeredText, askedInStep, confirmationAsked, mentorAnsweredCard, mentorReplyBody, mentorTurnInput, profileLinksDeclined, userHasSpoken,
   type MentorAnswer } from './mentorInput';
 import { auxiliaryText, callPolicy, runOrganizer } from './mentorAuxiliary';
-import { canDraftProfile, profileBudget, profileDraft, replayProfile, PROFILE_INSTRUCTIONS, PROFILE_TOOL, PROFILE_TOOL_BYTES } from './profileWriter';
+import { canDraftProfile, profileBudget, profileDraft, PROFILE_INSTRUCTIONS, PROFILE_TOOL, PROFILE_TOOL_BYTES } from './profileWriter';
 import { mentorSystem, mentorUserMessage, organizerInput, projectMentorHistory } from './mentorPrompt';
 import { loadMentorSkill, mentorSkillAvailable, mentorSkillFileTool, mentorSkillSource, prepareMentorFiles, skillFileReserveBytes } from './mentorSkill';
 import type { ChatQuote } from './quote';
@@ -56,7 +56,7 @@ import { imageStopCode, turnImages, turnPhotos } from './turnImages';
  * reads the draft, checklist and Skill identity: turn_mentor_context), three writes per model call and turn_close (which also
  * applies the organizer's checklist patches: turn_mentor_apply). A normal turn has at most three model calls (the reply, one
  * continuation after read_skill_file, the organizer): 1 + 9 + 1 = 11 round trips (plan 3.1). The Skill text and files come from
- * the process cache by content hash. A separately admitted profile draft adds one receipted model call when requested.
+ * the process cache by content hash. A profile draft shares the continuation slot with the file read.
  */
 export type MentorDeps = {
   admin: SupabaseClient; clients: TurnClients; slots: CounterStore; transport?: typeof fetch; pricing?: PricingDeps;
@@ -64,8 +64,6 @@ export type MentorDeps = {
   newWork: ChatDeps['newWork'];
   /** Tests and the load-test stub only; production reads the admin Vault and calls the real suppliers. */
   research?: BenchmarkDeps;
-  /** Server only. No HTTP binding until the profile-writing charge is decided. */
-  profileWriterModelId?: string;
 };
 export type MentorInput = { actorId: string; sessionId: string; requestId: string; moduleId: string; stepId: string; text: string;
   organizeAfter: boolean; /** V2-5b: an answer to the card of the latest mentor reply of this step. */ answer?: MentorAnswer;
@@ -100,7 +98,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   if (images === 'invalid' || (images && (opening || summary))) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   let catalog;
   try { catalog = await mentorCatalog(admin, { actorId: input.actorId, moduleId: input.moduleId, organize,
-    profileWriterModelId: deps.profileWriterModelId,
     research: !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
   catch (error) { return emit({ type: 'error', code: error instanceof MentorCatalogError ? error.code : 'TURN_QUOTE_UNAVAILABLE' }); }
   markStage('catalog');
@@ -275,7 +272,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
     // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
     // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
-    const writer = !extending && canDraftProfile(host) ? catalog.writer : undefined;
+    const eligible = !extending && canDraftProfile(host);
+    const writer = eligible ? catalog.writer : undefined;
     const toolBytes = extending ? skillFileToolBytes()
       : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
     const required = Buffer.byteLength(system.instructions) + Buffer.byteLength(userMessage) + toolBytes + MARKER_RESERVE_BYTES + 8192;
@@ -285,7 +283,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     if (research && !researchFits && (benchmarkStep || linkTurn || input.researchRefreshId))
       throw new TurnStop(benchmarkStep ? 'RESEARCH_TOOLS_CONTEXT_CAPACITY' : 'RESEARCH_TOOLS_LINK_CONTEXT_CAPACITY');
     const room = mentor.inputLimit - required - (researchFits ? researchBytes : 0);
-    const draft = writer && room >= PROFILE_TOOL_BYTES ? profileDraft() : null;
+    const draft = eligible && (writer || replay) && room >= PROFILE_TOOL_BYTES ? profileDraft() : null;
     const left = room - (draft ? PROFILE_TOOL_BYTES : 0);
     // The user's own words are kept longest: older coach replies are cut to their ending before any answer drops out (history.ts).
     // A continuation always sends the end of the cut reply it goes on from (cut to its ending when longer than the room).
@@ -385,17 +383,16 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // A neutral card keeps the coach's short prose before it; a comparison card with separate prose is refused (groundedCard.ts).
     let turn = groundedTurn(text, filtered && !toolCalled ? filtered : output, toolCalled, cardMessage);
     let drafted = false;
-    if (draft && writer) {
+    if (draft) {
+      // Share the first continuation slot, keeping the organizer and retry budget intact. Recovery only replays.
       const copy = await draft.answer({ host, information: state.information, projected, words }, async inputText => {
-        // A resumed turn can only reuse an already paid draft. Never dispatch twice on recovery.
-        if (replay) return replayProfile(replay.model());
-        if (budget.remainingWork() < 85_000) return '';
+        if (!writer) return '';
         const rule = replySettingInstructions(effectiveReplyLocale(opened.replyLanguage));
         return auxiliaryText({ catalog: writer, gate: callGate, input: inputText,
           deps: { ...callDeps(writer, profileBudget(budget)), onRetry: undefined },
           context: { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: [], network: 'deny', reasoning: writer.reasoning },
         }, PROFILE_INSTRUCTIONS + '\n' + rule, 'ordinary');
-      }, emit);
+      }, emit, seq === 1 && shownText.length <= 15_900 && budget.remainingWork() >= 105_000, replay);
       if (copy) {
         drafted = true;
         const delta = (shownText.trim() ? '\n\n' : '') + copy;

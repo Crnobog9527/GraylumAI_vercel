@@ -74,8 +74,8 @@ afterAll(async () => {
 // BILL-ACTUAL PR-4: no billing profile. The workspace's allowed providers (staging's three) admit each model's route.
 const PROVIDERS = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
 
-async function model(id: string, name: string, image = false) {
-  const { pricing } = pricingConfig(name, ROUTE, '0.000003', '0.000015');
+async function model(id: string, name: string, image = false, prices = { prompt: '0.000003', completion: '0.000015' }) {
+  const { pricing } = pricingConfig(name, ROUTE, prices.prompt, prices.completion);
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const off = { mode: 'off', wire: 'reasoning_effort' };
   // Owner 2026-12-15: the administrator admits images on a model by giving it LIB-2d's allowance (as chat.integration.ts).
@@ -90,7 +90,7 @@ async function model(id: string, name: string, image = false) {
   [id, 'Mentor fixture ' + name, name, JSON.stringify(config)]);
 }
 
-async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string }>; image?: boolean } = {}) {
+async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string; elicitation?: 'agent_proposal' }>; image?: boolean } = {}) {
   clearCatalogCache();
   const owner = randomUUID(), mentorId = randomUUID(), organizerId = randomUUID(), moduleId = randomUUID();
   const email = randomUUID() + '@example.test', password = 'Local-' + randomUUID() + '!';
@@ -182,7 +182,7 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string; transport: typeof fetch; moduleId?: string;
   organizeAfter?: boolean; newWork?: NewWork; answer?: { sourceSeq: number; optionIndex?: number }; research?: MentorDeps['research'];
   researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number;
-  images?: string[] }) {
+  images?: string[]; requestId?: string }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -197,7 +197,7 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
     newWork: input.newWork ?? { message: admit, calls: admit }, ...(input.research ? { research: input.research } : {}) };
   await withCatalogRequest(() => input.resumeOf ? runResumedTurn(deps, { actorId: f.actor, sessionId: f.session, requestId: randomUUID(),
     resumeOf: input.resumeOf }, e => events.push(e)) : runMentorTurn(deps,
-    { actorId: f.actor, sessionId: f.session, requestId: randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
+    { actorId: f.actor, sessionId: f.session, requestId: input.requestId ?? randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
       text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
       ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
       ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) },
@@ -1604,4 +1604,56 @@ it('RUNTIME: positioning coach images are refused before anything opens on a mod
   expect((await turn(g, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: t.fn, images: [screenshot()] })).events)
     .toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
   expect(t.bodies).toHaveLength(0);
+});
+
+it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and late failed receipts', async () => {
+  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套', elicitation: 'agent_proposal' }] });
+  const writerId = randomUUID(), modelName = 'google/gemini-4-neon';
+  // The snapshot stores per-million prices. Use a visible draft charge alongside the tiny coach/organizer fixtures.
+  await model(writerId, modelName, false, { prompt: '3', completion: '15' });
+  clearCatalogCache();
+  try {
+    let mode = 'success';
+    const t = transport(body => {
+      const id = 'gen-' + randomUUID();
+      if (body.model === MENTOR) return toolCall(id, 'draft_profile_kit', { brief: '只改简介', fallback: '教练备稿' });
+      if (body.model === ORGANIZER) return organized(id, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
+      if (mode === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+      return new Response(JSON.stringify({ id, model: body.model, object: 'chat.completion', created: 1,
+        choices: [{ index: 0, message: { role: 'assistant', content: '新简介' }, finish_reason: mode === 'success' ? 'stop' : 'length' }],
+        usage: { prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400, cost: 0.009 } }), { headers: { 'x-generation-id': id } });
+    });
+    const request = { text: '帮我写简介', transport: t.fn, requestId: randomUUID() };
+    const results = await Promise.all([turn(f, request), turn(f, request)]);
+    const delivered = results.find(r => r.events.at(-1)?.type === 'result');
+    expect(delivered?.events.at(-1), JSON.stringify(results.map(r => r.events))).toMatchObject({ type: 'result', chargedCredits: 6 });
+    expect(delivered!.calls.filter(c => /^rpc\/(turn_|mentor_turn_prepare)/.test(c)).length).toBeLessThanOrEqual(12);
+    await turn(f, request);
+    expect(t.bodies.map(b => b.model)).toEqual([MENTOR, modelName, ORGANIZER]);
+    expect(await credits(f.actor)).toBe(994);
+    for (mode of ['truncated', 'timeout']) {
+      const out = await turn(f, { text: '再改一版', transport: t.fn });
+      expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result', chargedCredits: 1 });
+      expect(out.events.filter(e => e.type === 'text')).toEqual([{ type: 'text', delta: '教练备稿' }]);
+      expect(t.bodies.at(-2)?.model).toBe(modelName);
+    }
+    const receipts = async () => (await db.query(`select turn_id,status,actual_usd::float cost,superseded_at is not null replaced
+      from turn_calls where actor_id=$1 and seq=2 order by turn_id`, [f.actor])).rows;
+    const rows = await receipts();
+    expect(rows).toMatchObject([{ status: 'ok', cost: 0.009 }, { status: 'unusable', cost: 0.009 }, { replaced: true }]);
+    await db.query("select turn_call_record($1,$2,2,'ok',0.009,0.009,'{}',null,$3,null)", [f.actor, rows[2].turn_id, 'a'.repeat(64)]);
+    expect((await receipts())[2]).toMatchObject({ cost: 0.009, replaced: true });
+    expect(await credits(f.actor)).toBe(992);
+    mode = 'success';
+    const retry = transport((body, n) => n === 2 ? new Response('{}', { status: 408 })
+      : t.fn('https://synthetic.invalid', { body: JSON.stringify(body) }));
+    const retried = await turn(f, { text: '再改一版', transport: retry.fn });
+    expect(retried.events.at(-1), JSON.stringify(retried.events)).toMatchObject({ type: 'result', chargedCredits: 6 });
+    expect(retry.bodies.map(b => b.model)).toEqual([MENTOR, modelName, modelName, ORGANIZER]);
+    expect((await receipts())[3]).toMatchObject({ replaced: true });
+    expect(await credits(f.actor)).toBe(986);
+  } finally {
+    await db.query("update ai_models set is_active='false' where id=$1", [writerId]);
+    clearCatalogCache();
+  }
 });

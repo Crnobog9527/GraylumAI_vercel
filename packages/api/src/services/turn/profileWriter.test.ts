@@ -14,6 +14,11 @@ import { openRouterBound } from './provider/openRouterPolicy';
 import { AGENT_TURN_REQUEST_FORMAT } from './provider/providerRequest';
 import type { ChatQuote } from './quote';
 import type { TurnDatabase } from './db';
+import { runMentorTurn } from './mentor';
+import * as moduleCatalog from './mentorCatalog';
+import * as skill from './mentorSkill';
+import * as db from './db';
+import { MENTOR, ORGANIZER, toolCall, organized } from './__tests__/mentorSynthetic';
 import { TurnReplay } from './resume';
 
 const information: Record<string, CaptureState> = {
@@ -42,12 +47,27 @@ describe('profile kit terminal tool', () => {
     for (const flag of [{ stepId: 'first' }, { opening: true }, { updatedFieldIds: ['profile_kit'] }])
       expect(canDraftProfile({ ...host, ...flag })).toBe(false);
   });
+  it('does not announce a new call when only the coach backup is available', async () => {
+    const emit = vi.fn(), send = vi.fn();
+    expect(await (await draftReady()).answer(material, send, emit, false)).toBe(args.fallback);
+    expect(emit).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
   it('replays only complete profile receipts, without accepting organizer or truncated responses', () => {
     const saved = (model: string, finish_reason: string) => JSON.stringify({ model, choices: [{ finish_reason, message: { content: '原稿' } }] });
     expect(replayProfile(saved(PROFILE_MODEL, 'stop'))).toBe('原稿');
     expect(replayProfile(saved(PROFILE_MODEL, 'length'))).toBe('');
     expect(replayProfile(saved('other', 'stop'))).toBe('');
     expect(replayProfile(null)).toBe('');
+  });
+  it('reuses a paid draft after a pause without announcing or sending another request', async () => {
+    const emit = vi.fn(), send = vi.fn();
+    const body = JSON.stringify({ model: PROFILE_MODEL, choices: [{ finish_reason: 'stop', message: { content: '暂停前的成稿' } }] });
+    const replay = new TurnReplay([{ seq: 2, callKind: 'model', toolName: null, status: 'ok', body }]);
+    expect(await (await draftReady()).answer(material, send, emit, false, replay)).toBe('暂停前的成稿');
+    expect(await (await draftReady()).answer(material, send, emit, false, new TurnReplay([]))).toBe(args.fallback);
+    expect(emit).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
   it('offers revisions of a proposal but never a protected, confirmed or verbatim profile', async () => {
     const copy = structuredClone(host);
@@ -109,14 +129,14 @@ const catalog = { ...identity, identity, modelId: '10000000-0000-4000-8000-00000
   concurrency: 4, reasoning: { parameter: 'none' }, pricing: { version: 'nominal-v1', pricingHash: 'a'.repeat(64), endpointTag: 'synthetic/exact',
     tiers: [{ minPromptTokens: 0, prompt: '3', completion: '15', request: '0' }], timeOfDay: [] } } as unknown as ChatQuote;
 
-async function writeWithTransport(transport: typeof fetch) {
+async function writeWithTransport(transport: typeof fetch, superseded = true) {
   const draft = await draftReady();
   let seq = 0;
   const db = {
     begin: vi.fn(async () => ({ state: 'running', status: 'dispatched', grantedOutput: 1536 })),
     identity: vi.fn(async () => ({ status: 'identified' })),
     record: vi.fn(async () => ({ status: 'ok', creditsLow: false })),
-    supersede: vi.fn(async () => ({ superseded: true })),
+    supersede: vi.fn(async () => ({ superseded })),
   };
   const deps = { db: db as unknown as TurnDatabase, actorId: 'a', turnId: 1, nextSeq: () => ++seq, sleep: async () => {}, actual: true,
     slots: { take: async () => 1, drop: async () => undefined },
@@ -136,7 +156,7 @@ it('retries HTTP 408 with a separate receipt and returns only the finished draft
   expect(transport).toHaveBeenCalledTimes(2);
   expect(db.begin).toHaveBeenCalledTimes(2);
   expect(db.supersede).toHaveBeenCalledTimes(1);
-  expect(db.record).toHaveBeenCalledWith(expect.objectContaining({ seq: 2, status: 'ok' }));
+  expect(db.record).toHaveBeenCalledWith(expect.objectContaining({ seq: 2, status: 'ok', actualUsd: '0.00063' }));
   expect(result).toBe('新版简介');
   const sent = JSON.parse(transport.mock.calls[0]![1].body);
   expect(sent.model).toBe(PROFILE_MODEL);
@@ -145,19 +165,32 @@ it('retries HTTP 408 with a separate receipt and returns only the finished draft
 
 it('returns coach copy when retries run out or transport timed out with unknown cost', async () => {
   const busy = vi.fn(async () => new Response('{}', { status: 503 }));
-  expect((await writeWithTransport(busy)).result).toBe(args.fallback);
-  expect(busy).toHaveBeenCalledTimes(3);
+  const failed = await writeWithTransport(busy);
+  expect(failed.db.supersede).toHaveBeenCalledTimes(2);
+  expect(failed.result).toBe(args.fallback);
+  expect(busy).toHaveBeenCalledTimes(2);
   const timed = vi.fn().mockRejectedValue(new DOMException('timeout', 'TimeoutError'));
-  expect((await writeWithTransport(timed)).result).toBe(args.fallback);
+  const timeout = await writeWithTransport(timed);
+  expect(timeout.db.supersede).toHaveBeenCalledTimes(1);
+  expect(timeout.result).toBe(args.fallback);
   expect(timed).toHaveBeenCalledTimes(1);
 });
 
+it.each([['length', '截断'], ['stop', 'Gemini 4 Neon']])('keeps the actual cost of an unusable draft off the user bill %#', async (reason, content) => {
+  const transport = vi.fn(async () => new Response(JSON.stringify({ id: 'gen-bad', model: PROFILE_MODEL, object: 'chat.completion', created: 1,
+    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: reason }],
+    usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, cost: '0.00063' } }), { headers: { 'x-generation-id': 'gen-bad' } }));
+  const { result, db } = await writeWithTransport(transport);
+  expect(result).toBe(args.fallback);
+  expect(db.record).toHaveBeenCalledWith(expect.objectContaining({ status: 'unusable', nominalUsd: '0', actualUsd: '0.00063' }));
+});
+
+it('does not close with a backup when the failed attempt could still charge the user', async () => {
+  const timed = vi.fn().mockRejectedValue(new DOMException('timeout', 'TimeoutError'));
+  await expect(writeWithTransport(timed, false)).rejects.toThrow('TURN_CALL_DENIED');
+});
+
 it('hands the exact reply to both the existing session close and the organizer, without another coach exchange', async () => {
-  const { runMentorTurn } = await import('./mentor');
-  const module = await import('./mentorCatalog');
-  const skill = await import('./mentorSkill');
-  const db = await import('./db');
-  const { MENTOR, ORGANIZER, toolCall, organized } = await import('./__tests__/mentorSynthetic');
   const id = '10000000-0000-4000-8000-000000000001';
   const quote = (model: string, modelId: string) => ({ ...catalog, model, modelId, q: '100', credential: async () => 'synthetic',
     inputLimit: 90000, identity: { ...catalog.identity, model } });
@@ -188,7 +221,7 @@ it('hands the exact reply to both the existing session close and the organizer, 
   const deps = { clients: { read: { rpc: async () => ({ data: {} }) } }, transport,
     slots: { take: async () => 1, drop: async () => undefined }, newWork: { calls: gate, message: gate } };
   try {
-    vi.spyOn(module, 'mentorCatalog').mockResolvedValue(cfg);
+    vi.spyOn(moduleCatalog, 'mentorCatalog').mockResolvedValue(cfg);
     vi.spyOn(db, 'turnDatabase').mockReturnValue({ open, close,
       begin: async () => ({ state: 'running', status: 'dispatched', grantedOutput: 1536 }),
       identity: async () => ({ status: 'identified' }), record: async () => ({ status: 'ok', creditsLow: false }),

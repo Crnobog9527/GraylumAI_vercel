@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { catalogRead } from './settings/catalogCache';
 import { swallow } from '../../lib/swallow';
 import { PROFILE_INPUT_BYTES, PROFILE_MODEL } from './profileWriter';
 import { memberLevelDenied } from '../skills/memberOnly';
@@ -47,7 +48,7 @@ export class MentorCatalogError extends Error {
 const KNOWN = /^[A-Z][A-Z0-9_]{2,63}$/;
 
 export async function mentorCatalog(admin: SupabaseClient,
-  input: { actorId: string; moduleId: string; profileWriterModelId?: string; organize: boolean; research: boolean; pricing?: PricingDeps;
+  input: { actorId: string; moduleId: string; organize: boolean; research: boolean; pricing?: PricingDeps;
     /** The message carries images (turnImages.ts): the coach's quote needs the route's image allowance. */ image?: boolean })
   : Promise<MentorCatalog> {
   // Every setting from the admission configuration rows (one cached query), as chat.ts.
@@ -56,8 +57,11 @@ export async function mentorCatalog(admin: SupabaseClient,
   const core = rowFor(rows, CORE_PATH_SETTING);
   const config = coreSetting.safeParse(core.error ? null : core.data?.value);
   if (!config.success || !config.data.enabled) throw new MentorCatalogError('TURN_CORE_DISABLED');
-  const [settings, budgets, module] = await Promise.all([readAdmissionSettings(admin, configuration),
-    readPurposeBudgets(admin, configuration), readAdmissionModule(admin, input.moduleId)]);
+  const [settings, budgets, module, profile] = await Promise.all([readAdmissionSettings(admin, configuration),
+    readPurposeBudgets(admin, configuration), readAdmissionModule(admin, input.moduleId),
+    input.organize ? swallow('turn_profile_catalog_unavailable', catalogRead(admin, 'models', 'mentor:' + PROFILE_MODEL,
+      () => admin.from('ai_models').select('id').eq('model_id', PROFILE_MODEL).eq('is_active', 'true').maybeSingle()),
+    null, { category: 'ai' }) : null]);
   if (module.error || module.data?.active !== true || typeof module.data.model_id !== 'string'
     || await memberLevelDenied(admin, input.actorId, module.data.required_member_level))
     throw new MentorCatalogError('TURN_MENTOR_DENIED');
@@ -82,9 +86,10 @@ export async function mentorCatalog(admin: SupabaseClient,
     // decides on its whole request.
     const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0, mentor.pricing), mentor.multiplier));
     // Server binding only. A missing or unusable optional model cannot take the mentor offline.
-    const optional = input.profileWriterModelId && input.research && input.organize
+    const profileId = profile && !profile.error ? profile.data?.id : null;
+    const optional = typeof profileId === 'string' && input.research && input.organize
       ? await swallow('turn_profile_quote_unavailable', chatQuote(admin, {
-        configuration: rows, modelId: input.profileWriterModelId, inputBytes: PROFILE_INPUT_BYTES,
+        configuration: rows, modelId: profileId, inputBytes: PROFILE_INPUT_BYTES,
         key: await mentor.credential(), deps: input.pricing,
         use: { phase: 'ordinary', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive', outputCap: 1536 },
       }), null, { category: 'ai' }) : null;
@@ -109,7 +114,7 @@ export function mentorPolicy(catalog: MentorCatalog,
   const freeTools = input.opening ? 0 : 1, paid = research ? mentorResearchBounds(research, mentor.multiplier) : [];
   const writer = input.opening || input.continueOf || input.left ? undefined : catalog.writer;
   const models = [mentor, ...(organizer ? [organizer] : []), ...(writer ? [writer] : [])];
-  const full = { model: 1 + (writer ? 1 : 0) + (research ? 1 : 0) + freeTools + (organizer ? 1 : 0), paidTools: research ? 1 : 0, freeTools, decisions: 0,
+  const full = { model: 1 + (research ? 1 : 0) + freeTools + (organizer ? 1 : 0), paidTools: research ? 1 : 0, freeTools, decisions: 0,
     ...(research ? { toolRows: BENCHMARK_ROWS } : {}) };
   // Paused at the organizer, the reply's calls are used up: the organizer is the turn's one model call left.
   const onlyOrganizer = Boolean(input.left && organizer && input.left.model <= 1);
@@ -124,7 +129,7 @@ export function mentorPolicy(catalog: MentorCatalog,
     limits: onlyOrganizer ? { model: 1, paidTools: 0, freeTools: 0, decisions: 0 }
       : left ? { ...left, ...(resumedRows ? { toolRows: resumedRows } : {}) } : full,
     paidToolUpperUsd: onlyOrganizer ? [] : left ? paid.slice(0, resumedRows) : paid,
-    otherCalls: (!onlyOrganizer && organizer ? 1 : 0) + (writer ? 1 : 0),
+    otherCalls: !onlyOrganizer && organizer ? 1 : 0,
     stopLoss: catalog.config.stopLoss, historyItems: HISTORY_ITEMS, inputBytes: mentor.inputLimit,
     frozen: { modelId: mentor.modelId, model: mentor.model, ...(organizer ? { organizerModelId: organizer.modelId } : {}) } }),
   // V2-8: recovery prices a call whose cost is unknown with the model and price table frozen here, per model id.

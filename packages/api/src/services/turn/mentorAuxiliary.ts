@@ -5,6 +5,7 @@ import { turnSession } from './history';
 import { modelCall, type CallDeps } from './call';
 import { openRouterRequestBody, type RequestContext } from './provider/providerRequest';
 import type { ChatQuote } from './quote';
+import { profileCopy } from './profileWriter';
 import { organizerInstructions } from './mentorPrompt';
 
 export const callPolicy = (q: ChatQuote) => ({ modelId: q.modelId, provider: 'openrouter', account: q.identity.account, model: q.model,
@@ -22,7 +23,7 @@ type AuxiliaryCall = {
 /** Single non-streamed exchange with its own frozen quote, no tools and no implicit session. */
 export async function auxiliaryText(input: AuxiliaryCall, instructions: string, phase: 'attached_organizer' | 'ordinary') {
   const { catalog } = input;
-  let failure: unknown, incomplete = false;
+  let failure: unknown, accepted = '';
   const keep = (error: unknown): never => { failure = error; throw error; };
   return runRuntime({ model: catalog.model, instructions, input: input.input, session: turnSession([]),
     maxOutputTokens: catalog.outputLimit, maxTurns: 1, reasoning: catalog.reasoning, tools: [], readSessionHistory: false,
@@ -32,10 +33,18 @@ export async function auxiliaryText(input: AuxiliaryCall, instructions: string, 
         phase, primaryDialogue: phase === 'ordinary' });
       assertRuntimeRequestCapacity(request, catalog.inputLimit);
       await input.gate().catch(keep);
-      const response = await modelCall(input.deps, catalog, request).catch(keep);
-      incomplete = phase === 'ordinary' && JSON.parse(response)?.choices?.[0]?.finish_reason !== 'stop';
+      const writing = phase === 'ordinary';
+      const response = await modelCall(input.deps, catalog, request, undefined,
+        writing ? { acceptDraft: completion => Boolean(profileCopy(completion)) } : {}).catch(keep);
+      // Only after a successful receipt (or a valid answer awaiting its final cost). An SDK formatting failure
+      // after this point must not replace an already charged draft with a different answer.
+      if (writing) accepted = profileCopy(JSON.parse(response));
       return response;
-    } }).then(text => incomplete ? '' : text).catch(error => { throw failure ?? error; });
+    } }).then(text => accepted || text).catch(error => {
+    if (failure) throw failure;
+    if (accepted) return accepted;
+    throw error;
+  });
 }
 
 export async function runOrganizer(input: AuxiliaryCall & { template: string | undefined; opening: boolean }): Promise<unknown> {
