@@ -4,7 +4,7 @@
 // covered the conversation. In a real browser, the real page and its CSS, built as phone-keyboard.browser.test.tsx builds it;
 // the frame is a stand-in with the geometry a conversation page has (the whole screen less a 48px row on top).
 // Second round (Owner's real-model run, 2026-11-27): at 1280x800 the list was still only about 190px and at 360x640 the card's
-// content scrolled away; the complete card is now one folded line until opened, the list keeps half the step on a desktop and
+// content scrolled away; the completion summary stays inside the log, the list keeps half the step on a desktop and
 // 180px on a phone.
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -176,9 +176,12 @@ for (const [width, height, floor] of SIZES) {
         if (state.values === missing) await moveOn(page);
         await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
         const minimum = floor === 'half' ? Math.floor(await stepHeight(page) / 2) : floor;
-        // The complete card is one line until it is opened.
-        if (state.values === ready) expect((await page.getByRole('region', { name: '本步确认' }).boundingBox())!.height,
-          'folded confirmation card').toBeLessThanOrEqual(56);
+        // The summary lives in the log. Even a long value has just one visible line.
+        if (state.values === ready) {
+          const values = page.getByRole('region', { name: '本步确认' }).locator('dd');
+          await ui(values).toHaveCount(fields.length);
+          expect(await values.evaluateAll(nodes => nodes.every(el => el.clientHeight <= 24 && el.scrollWidth > el.clientWidth))).toBe(true);
+        }
         if (state.withCard) await ui(page.getByRole('button', { name: '3 到 6 小时' })).toBeVisible();
         const room = await logRoom(page);
         // POSITIONING-LAYOUT: the question card is a message in the list, so the list alone keeps the room.
@@ -208,6 +211,12 @@ it('the confirmation card\'s buttons work: "去右侧补充" opens the checklist
     await ui(add).toBeEnabled();
     await add.click();
     await ui(page.locator('#s-f4')).toBeFocused();
+    await page.locator('#s-f4').click();
+    const field = page.getByRole('textbox', { name: '已有条件' });
+    await ui(field).toBeFocused();
+    await field.fill('每天 1 小时');
+    await page.getByRole('button', { name: '完成编辑' }).click();
+    await ui(page.getByText('每天 1 小时', { exact: true }).first()).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 60000);
@@ -227,19 +236,20 @@ it('the confirmation card\'s "暂时无法确定，写原因暂缓" opens the st
 
 // POSITIONING-FIX (Owner 2026-12-07): the step's information is no longer listed above the box (a narrow copy of the checklist); the
 // card points to the right checklist, whose "确认这一步" opens the one dialog that asks to check each item.
-for (const [width, height] of [[1280, 800], [360, 640]] as const) {
-  it(`${width}x${height}: a ready step points to the checklist instead of listing it; the checklist's confirmation opens one dialog`, async () => {
+for (const [width, height] of [[1280, 800], [390, 844], [360, 640]] as const) {
+  it(`${width}x${height}: a ready step summarizes the fields and opens one review without confirming`, async () => {
     const { page, errors } = await open(width, height, { values: ready, withCard: true });
     try {
       const region = page.getByRole('region', { name: '本步确认' });
-      await ui(region.getByText(/请到右侧定位清单逐项核对/)).toBeVisible();
-      for (const field of fields) await ui(region.getByText(long(field.title))).toHaveCount(0);
+      await ui(region.getByText(/聊完了/)).toBeVisible();
+      for (const field of fields) await ui(region.getByText(long(field.title))).toHaveCount(1);
       await ui(region.getByRole('button', { name: /没问题|展开核对/ })).toHaveCount(0);
-      await region.getByRole('button', { name: '去定位清单核对' }).click();
-      const confirm = page.getByRole('button', { name: '确认这一步', exact: true });
-      await confirm.scrollIntoViewIfNeeded();
-      expect(await reachable(confirm), 'the checklist\'s confirm button').toBe(true);
-      await confirm.click();
+      const review = region.getByRole('button', { name: '核对并进入下一步' });
+      await review.scrollIntoViewIfNeeded();
+      expect(await reachable(review)).toBe(true);
+      const dir = process.env.RESEARCH_SHOTS_DIR;
+      if (dir && (width === 390 || width === 1280)) await region.screenshot({ path: dir + '/completion-' + width + '.png' });
+      await review.click();
       const dialog = page.getByRole('dialog');
       await ui(dialog.getByText(/越丰富、越准确，最后的评估结果就越好/)).toBeVisible();
       await ui(dialog.getByRole('button', { name: '确认无误，进入下一步' })).toBeVisible();

@@ -116,11 +116,10 @@ const confirmedSteps = async (page: Page) =>
  * Done means one more step shows "✓" in the step strip: the page moves on to the next step by itself.
  */
 export async function confirmStepWhenReady(page: Page, timeoutMs = 120_000) {
-  const guide = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '去定位清单核对' });
+  const guide = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: /^核对并(进入下一步|确认这一步)$/ });
   await expect(guide).toBeVisible({ timeout: timeoutMs });
   const before = await confirmedSteps(page);
   await guide.click();
-  await page.getByRole('button', { name: '确认这一步', exact: true }).click();
   const confirm = page.getByRole('dialog').getByRole('button', { name: /^确认(无误，进入下一步|这一步)$/ });
   await expect(confirm).toBeEnabled({ timeout: 60_000 });
   await confirm.click();

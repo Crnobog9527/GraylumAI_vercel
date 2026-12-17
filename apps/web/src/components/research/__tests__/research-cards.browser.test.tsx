@@ -47,7 +47,8 @@ beforeAll(async () => {
           createRoot(document.getElementById('root')).render(e('main',{style:{maxWidth:760,margin:'0 auto',padding:16,display:'grid',gap:16}},
             e(ResearchCallList,{calls:f.CALLS}),
             e(KeywordCardView,{card:f.KEYWORD_CARD,onConfirm:confirm(f.KEYWORD_CARD)}),
-            e(CandidateCardView,{card:f.CANDIDATE_CARD,onConfirm:confirm(f.CANDIDATE_CARD)}),
+            e(CandidateCardView,{card:{...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
+              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300}:o)},onConfirm:confirm(f.CANDIDATE_CARD)}),
             e(CandidateCardView,{card:f.FOLLOW_UP_CARD,onConfirm:confirm(f.FOLLOW_UP_CARD)}),
             e(BenchmarkTable,{rows:f.ROWS,now:f.NOW,onRefresh:async row=>{window.refreshes=(window.refreshes||0)+1;
               await new Promise(r=>setTimeout(r,50));if(row.account==='sample_3')throw new Error('RESEARCH_REFRESH_INVALID');}}),
@@ -60,7 +61,7 @@ beforeAll(async () => {
   code = output.find(item => item.type === "chunk")!.code!;
   css = output.filter(item => item.fileName.endsWith(".css")).map(item => String(item.source)).join("\n");
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.GUIDE_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); });
 
@@ -158,5 +159,33 @@ for (const width of [1440, 375]) {
     } finally {
       await page.close();
     }
+  }, 30000);
+}
+
+for (const width of [1280, 390]) {
+  it(`displays YouTube candidates at ${width}px without selecting from a link`, async () => {
+    const { page, errors } = await open(width);
+    try {
+      const region = page.getByRole("region", { name: "对标候选账号" });
+      const group = region.getByRole("group", { name: "候选账号" });
+      const boxes = group.getByRole("checkbox");
+      const columns = await group.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      expect(columns).toBe(width === 390 ? 1 : 3);
+      await ui(group).not.toContainText("UC123");
+      await ui(group).toContainText("粉丝数这次没查到");
+      await ui(group).toContainText("1.93 万 粉丝");
+      const link = group.getByRole("link").first();
+      await ui(link).toHaveAttribute("href", "https://www.youtube.com/channel/UC1234567890123456789012");
+      const popup = page.waitForEvent("popup");
+      await link.click();
+      await (await popup).close();
+      await ui(boxes.first()).not.toBeChecked();
+      await boxes.first().check();
+      await ui(boxes.first()).toBeChecked();
+      expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const dir = process.env.RESEARCH_SHOTS_DIR;
+      if (dir) await region.screenshot({ path: join(dir, `candidates-${width}.png`) });
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
   }, 30000);
 }

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { checklistTitle } from "./field-change";
 import { Button } from "@/components/ui/button";
 import styles from "./capture-checklist.module.css";
 import { editedLocally, fieldMeta, fieldState, hasContent, needsLook, shownValue, stepProgress, type FieldValue, type StepInformation } from "./capture-state";
@@ -147,13 +148,15 @@ export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, 
     </section>
   );
   if (!resuming && onShowChecklist) {
-    const guide = `“${title}”的信息齐了，请到右侧定位清单逐项核对，再点“确认这一步”` +
-      (model.look.length ? `（${model.look.length} 项请特别看一眼）` : "");
-    // One line, like the folded card: the message list keeps its room.
+    if (!model.current || model.updates || !canConfirm || disabled || model.missing.length) return null;
     return (
-      <section className={`${styles.confirmCard} ${styles.confirmFolded}`} aria-label="本步确认" data-folded="" data-checklist-guide="">
-        <p title={guide}>{guide}</p>
-        <div><Button disabled={disabled} onClick={onShowChecklist}>去定位清单核对</Button></div>
+      <section className={styles.confirmCard} aria-label="本步确认" data-checklist-guide="">
+        <strong>“{title}”聊完了，{stays ? "可以核对了" : "可以进入下一步"}</strong>
+        <dl className={styles.summaryRows}>{model.rows.map(row => <div key={row.id}>
+          <dt>{checklistTitle(row.title)}</dt><dd>{row.text}</dd>
+        </div>)}</dl>
+        <div><Button onClick={onReview}>{stays ? "核对并确认这一步" : "核对并进入下一步"}</Button>
+          <button type="button" className={styles.linkButton} onClick={onShowChecklist}>查看清单</button></div>
       </section>
     );
   }

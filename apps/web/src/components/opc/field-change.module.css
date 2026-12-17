@@ -1,0 +1,10 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.entry,.change{font-size:14px;line-height:1.65;color:#343434;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.entry p,.change p{margin:0}
+.entry{position:relative;padding-right:32px}
+.entry button,.change summary{cursor:pointer;color:#335a81;font-size:13px;background:none;border:0;padding:5px 0}
+.entry button[aria-label]{position:absolute;top:-3px;right:0;padding:8px}
+.clamp{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.change ins{background:#def5e5;color:#175a33;text-decoration:none}
+.change del,.change span small{background:#ffe5e2;color:#912419}
+.change small{margin:0 3px;font-weight:600}

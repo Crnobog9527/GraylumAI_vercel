@@ -20,11 +20,10 @@ test.beforeEach(resetSim);
 const journey = test.fixme;
 
 const coachBox = (page: Page) => page.getByRole('textbox', { name: '给 AI 教练的回复' });
-// POSITIONING-FIX (2026-12-07): a ready step's card points to the right checklist; the step is confirmed there, through one dialog.
-const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '去定位清单核对' });
+// POSITIONING-FIX (2026-12-07): the ready card opens the review directly.
+const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: /^核对并(进入下一步|确认这一步)$/ });
 async function confirmThroughChecklist(page: Page) {
   await confirmButton(page).click();
-  await page.getByRole('button', { name: '确认这一步', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^确认(无误，进入下一步|这一步)$/ }).click();
 }
 const busy = (page: Page) =>

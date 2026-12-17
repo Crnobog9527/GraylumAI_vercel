@@ -239,3 +239,16 @@ describe("one click only after the content has been on screen (A5)", () => {
     expect(shownLongEnough({ changedAt: 1_000, visibleAt: 0, now: 1_300 })).toBe(false);
   });
 });
+
+it("shows the conversation summary only after reply, edits and pending suggestions settle, and opens review first", () => {
+  const p = props({ onShowChecklist: vi.fn(), canConfirm: true, disabled: false, info: info() });
+  const review = button(p, "核对并进入下一步");
+  review!.click();
+  expect(p.onReview).toHaveBeenCalledOnce();
+  expect(p.onConfirm).not.toHaveBeenCalled();
+  for (const patch of [{ disabled: true }, { canConfirm: false }, { signal: { stale: true } }, { edits: { goal: v("改了") } }])
+    expect(html({ ...p, ...patch })).not.toContain("聊完了");
+  const pending = info();
+  pending.meta!.goal = { suggestion: { value: "新目标", executionId: "e", hash: "h", status: "provisional", nature: "decision" } };
+  expect(html({ ...p, info: pending })).not.toContain("聊完了");
+});

@@ -1,0 +1,17 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tile{position:relative;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere;border:1px solid #ddd;border-radius:14px}
+.tile:focus-within{outline:2px solid #2563a8}
+.tile:has(:checked){border-color:#222;box-shadow:inset 0 0 0 1px #222;background:#fafafa}
+.tile label{display:grid;flex:1;align-content:start;gap:6px;padding:14px;cursor:pointer;font-size:14px}
+.tile label:has(:disabled){cursor:default;color:#686868}
+.tile input{position:absolute;top:12px;right:12px;width:18px;height:18px;accent-color:#222}
+.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#e2edea;color:#245549;font-weight:600}
+.tile:nth-child(3n+2) .avatar{background:#f6eadc;color:#80511b}
+.tile:nth-child(3n) .avatar{background:#ebe9fb;color:#584797}
+.tile small,.tag{color:#555;font-size:12px;line-height:1.6}
+.tile a,.tag a{color:#245493;font-size:13px;text-underline-offset:3px}
+.tile a{align-self:start;padding:4px 14px 12px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:12px;background:#f5f5f5;overflow-wrap:anywhere;min-width:0}
+@media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
