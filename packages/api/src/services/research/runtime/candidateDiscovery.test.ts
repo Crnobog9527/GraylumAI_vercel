@@ -2,7 +2,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { preparedResearch, turnResearchStore } from '../../turn/tools/benchmarkStore';
 import { normalizeTikhub } from '../vendors/tikhubShapes';
-import { tikhubRouteId } from '../vendors/tikhub';
+import { FIXED_NOW, jsonFetch } from '../vendors/__tests__/fetchDoubles';
+import { callTikhub, tikhubRouteId } from '../vendors/tikhub';
 import { runSubcall } from './subcall';
 import type { ResearchToolContext } from './toolContext';
 import { stableResearchId } from './toolContext';
@@ -18,7 +19,7 @@ const bio = '每周一次摄影课';
 const fields = { id: account, avatarUrl, bio };
 const option = { id: 'c0', platform: 'youtube', account, selectable: true, evidenceRef: id + '#1' };
 const row = { ...option, metrics: { followers: { value: 0 } } };
-const route = tikhubRouteId('youtube', 'account_profile')!;
+const route = tikhubRouteId('youtube', 'account_posts')!;
 const profileCall = { query: account, platform: 'youtube', dataKind: 'account_profile' };
 const profile = { fields, missing: [] };
 const op = stableResearchId(id, 'channel-profile', account);
@@ -38,7 +39,7 @@ function setup({ cached = false, prior = false, known = false, left = 2, attempt
   const write = vi.fn().mockResolvedValue(undefined);
   const ctx = { store: turn.store, now: () => new Date(), emit: vi.fn(),
     config: { enabled: true, benchmarkPlatforms: ['youtube'], vendors: { tikhub: { enabled: true } },
-      routes: configured ? [{ platform: 'youtube', kind: 'account_profile', vendor: 'tikhub', route }] : [] },
+      routes: configured ? [{ platform: 'youtube', kind: 'account_posts', vendor: 'tikhub', route }] : [] },
     profileCache: { read: async () => cached ? new Map([[account, { profile }]]) : new Map(), write },
     subcall: { policies: policy ? [{ model: 'tikhub:' + route, provider: 'tikhub' }] : [] } } as unknown as ResearchToolContext;
   const budget = { left, used: 0 };
@@ -85,7 +86,7 @@ it('charges only via the discovery subcall with stable identity and caches the a
   expect(send).toHaveBeenCalledTimes(1);
   const [context, request] = send.mock.calls[0]!;
   expect(context.newId()).toBe(op);
-  expect(request).toMatchObject({ route, call: { account, kind: 'account_profile' } });
+  expect(request).toMatchObject({ route, call: { account, kind: 'account_posts' } });
   expect(budget).toEqual({ left: 1, used: 1 });
   expect(write).toHaveBeenCalledOnce();
   await create();
@@ -125,4 +126,22 @@ it('uses the session-scoped reader for first and follow-up cards and never sends
   const denied = vi.fn(async () => ({ data: null, error: { code: '42501' } }));
   await expect(cardsWithProfiles({ rpc: denied }, id, id)).rejects.toThrow();
   expect(denied).toHaveBeenCalledOnce();
+});
+
+it('persists the selectable base card when the next paid batch cannot open, without swallowing the stop', async () => {
+  const { create, turn } = setup();
+  send.mockRejectedValueOnce(new Error('TURN_PAUSED_FOR_CREDITS'));
+  await expect(create()).rejects.toThrow('TURN_PAUSED_FOR_CREDITS');
+  expect(turn.journal()?.cards[0]?.payload.options).toEqual([option]);
+  expect(turn.journal()?.discoveries[0]?.state).toBe('completed');
+});
+
+it('uses the priced channel videos header only and no unrelated data counts as delivery', async () => {
+  const read = (channel: object) => callTikhub({ platform: 'youtube', kind: 'account_posts', account,
+    missingChannelFields: { avatar: true, bio: false } }, { apiKey: 'test', now: FIXED_NOW, timeoutMs: 50,
+    fetchImpl: jsonFetch(200, { code: 200, data: { channel, videos: [
+      { video_id: '123', title: 'unrelated video', description: 'video copy', view_count: 10 }] } }) });
+  expect((await read({ id: account, name: 'test', avatar: avatarUrl, description: bio })).items).toEqual([profile]);
+  expect((await read({ id: account, description: bio })).items).toEqual([]);
+  expect((await read({ id: 'another', avatar: avatarUrl })).items).toEqual([]);
 });

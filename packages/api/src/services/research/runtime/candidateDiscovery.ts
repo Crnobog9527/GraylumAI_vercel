@@ -77,8 +77,9 @@ async function supplement(ctx: ResearchToolContext, d: DiscoveryRecord, targets:
   const writes: Array<{ account: string } & CachedProfile> = [];
   for (const [account, row] of missing) {
     if (!(left > 0) || paid.budget.left <= 0 || !room(4096) || ctx.lookupTime?.() === false) break;
-    const request = socialRequest(ctx, 'youtube', 'account_profile', { account });
-    if (!request || !ctx.subcall.policies.some(p => p.model === 'tikhub:' + request.route && p.provider === 'tikhub')) break;
+    const request = socialRequest(ctx, 'youtube', 'account_posts', { account });
+    if (request?.vendor !== 'tikhub' || !ctx.subcall.policies.some(p => p.model === 'tikhub:' + request.route && p.provider === 'tikhub')) break;
+    request.call.missingChannelFields = { avatar: !row.avatarUrl, bio: !row.bio };
     left--;
     const op = stableResearchId(d.discoveryId, 'channel-profile', account);
     const result = await executeResearchCall(ctx, paid.budget, request, op, 'benchmark_discover', paid.args, d.discoveryId);
@@ -100,6 +101,9 @@ export function candidateContext(ctx: ResearchToolContext, evidence?: RoundEvide
     if (payload.kind !== 'candidates' || !payload.discoveryId) return ctx.store.createCard(id, payload);
     const d = await ctx.store.discoveryRead(payload.discoveryId);
     if (!d || d.state !== 'completed' || !Array.isArray(d.cursor.accounts)) return ctx.store.createCard(id, payload);
+    // The discovery is already completed. Its basic card must be in the turn journal even if a paid
+    // batch cannot open. Propagate the billing stop after saving all the fields obtained so far.
+    const card = await ctx.store.createCard(id, payload);
     const rows = (d.cursor.accounts as Fields[]).map(a => ({ ...a }));
     if (paid && !payload.followUp) {
       const profiles = collected(evidence(d.discoveryId), d.cursor.cachedProfiles);
@@ -119,12 +123,14 @@ export function candidateContext(ctx: ResearchToolContext, evidence?: RoundEvide
         if (row.platform === 'youtube' && typeof row.account === 'string' && canonicalAccount('youtube', row.account) === row.account
           && (!row.avatarUrl || !row.bio)) targets.set(row.account, row);
       }
-      await supplement(ctx, d, targets, paid, room);
-      // Preserve already collected profiles for free follow-up cards in the remaining space.
-      for (const row of rows) if (!selected.has(row)) attach(row);
-      if (room(0)) await ctx.store.discoverySave(d.discoveryId, cursor, 'completed');
+      try {
+        await supplement(ctx, d, targets, paid, room);
+      } finally {
+        // Preserve already collected profiles for free follow-up cards in the remaining space.
+        for (const row of rows) if (!selected.has(row)) attach(row);
+        if (room(0)) await ctx.store.discoverySave(d.discoveryId, cursor, 'completed');
+      }
     }
-    const card = await ctx.store.createCard(id, payload);
     return { ...card, options: displayOptions(card.options, rows) };
   } } };
 }
