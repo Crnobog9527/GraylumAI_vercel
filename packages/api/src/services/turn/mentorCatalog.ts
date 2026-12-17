@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { catalogRead } from './settings/catalogCache';
 import { swallow } from '../../lib/swallow';
+import { MIN_MAX_TOKENS_WITH_THINKING } from '../../shared/modelReasoning';
 import { PROFILE_INPUT_BYTES, PROFILE_MODEL } from './profileWriter';
 import { memberLevelDenied } from '../skills/memberOnly';
 import { resumeLimits, type ResumeRead } from './resume';
@@ -91,7 +92,7 @@ export async function mentorCatalog(admin: SupabaseClient,
       ? await swallow('turn_profile_quote_unavailable', chatQuote(admin, {
         configuration: rows, modelId: profileId, inputBytes: PROFILE_INPUT_BYTES,
         key: await mentor.credential(), deps: input.pricing,
-        use: { phase: 'ordinary', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive', outputCap: 1536 },
+        use: { phase: 'ordinary', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive', outputCap: MIN_MAX_TOKENS_WITH_THINKING },
       }), null, { category: 'ai' }) : null;
     const writer = optional?.model === PROFILE_MODEL && optional.model !== mentor.model ? optional : undefined;
     return { config: config.data, mentor, writer, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,

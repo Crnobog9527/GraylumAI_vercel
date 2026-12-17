@@ -78,10 +78,13 @@ async function model(id: string, name: string, image = false, prices = { prompt:
   const { pricing } = pricingConfig(name, ROUTE, prices.prompt, prices.completion);
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const off = { mode: 'off', wire: 'reasoning_effort' };
+  // Neon requires reasoning. A cap below the project's thinking minimum silently removes the optional tool.
+  const mandatory = name === 'google/gemini-4-neon';
+  const purposes = mandatory ? { interactive: { mode: 'effort', wire: 'reasoning', effort: 'low' } } : { interactive: off, organize: off };
   // Owner 2026-12-15: the administrator admits images on a model by giving it LIB-2d's allowance (as chat.integration.ts).
   const config = { pricing, ...(image ? { imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : {}),
-    reasoning: { route: ROUTE, purposes: { interactive: off, organize: off },
-    catalog: { fetchedAt: pricing.fetchedAt, model: name, reasoning: { mandatory: false, defaultEnabled: false, supportedEfforts: ['low', 'high'],
+    reasoning: { route: ROUTE, purposes,
+    catalog: { fetchedAt: pricing.fetchedAt, model: name, reasoning: { mandatory, defaultEnabled: mandatory, supportedEfforts: ['low', 'high'],
       defaultEffort: 'high', supportsMaxTokens: true },
     endpoints: [{ tag: ROUTE, providerName: 'Anthropic', supportedParameters: ['tools', 'reasoning', 'reasoning_effort'], contextLength: 1050000,
       maxCompletionTokens: 8192 }] } } };
@@ -1630,6 +1633,7 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
     expect(delivered!.calls.filter(c => /^rpc\/(turn_|mentor_turn_prepare)/.test(c)).length).toBeLessThanOrEqual(12);
     await turn(f, request);
     expect(t.bodies.map(b => b.model)).toEqual([MENTOR, modelName, ORGANIZER]);
+    expect(t.bodies[1]).toMatchObject({ max_tokens: 4096, reasoning: { effort: 'low' } });
     expect(await credits(f.actor)).toBe(994);
     for (mode of ['truncated', 'timeout']) {
       const out = await turn(f, { text: '再改一版', transport: t.fn });
