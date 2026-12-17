@@ -1,0 +1,36 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { expect, it } from 'vitest';
+import { parseReportBody, REPORT_DATA_FENCE } from '../../shared/reportData';
+import { readCaptureOutput } from '../../shared/conversationCapture';
+import { confirmedReportFacts } from '../report/contract';
+import type { ArtifactSnapshot } from '../artifacts/public';
+import { withConfirmedCopy, applyConfirmedCopy } from './confirmedCopy';
+
+const schema = [{ id: 'profile_kit' }, { id: 'positioning' }];
+const draft = { s: { schema } };
+const patch = { stepId: 's', fieldId: 'profile_kit', value: '模型旧稿', status: 'provisional', nature: 'decision', basis: 'agent_proposal' };
+const summary = { inputKind: 'answer', patches: [patch], notes: [] };
+it('keeps a multiline correction through organizer, confirmation and the saved report data', () => {
+  const bio = '我的文字，保留  空格。\n\n' + '第二行。'.repeat(72) + '\n- https://example.org/';
+  const capture = withConfirmedCopy(summary, '我修改优化了一下： \n' + bio + '\n用这个版本做简介。', draft);
+  const value = readCaptureOutput(JSON.stringify(capture), draft)!.patches[0]!.value;
+  expect(value).toContain(bio);
+  const later = { s: { schema, values: { profile_kit: { value } } } };
+  expect(withConfirmedCopy(summary, '下一步', later)).toMatchObject({ patches: [] });
+  const change = withConfirmedCopy(summary, '名称就用：小店', later);
+  const kit = readCaptureOutput(JSON.stringify(change), draft)!.patches[0]!.value;
+  const position = withConfirmedCopy(null, '一句话定位定为：只讲实操', draft);
+  const statement = readCaptureOutput(JSON.stringify(position), draft)!.patches[0]!.value;
+  const source = confirmedReportFacts({ workflow: { steps: [{ id: 's' }] },
+    steps: { s: { valid: true, confirmationId: 'confirmed', body: [kit,statement].join('\n') } } } as unknown as ArtifactSnapshot);
+  const old = { v: 1, field: 'accountKit', value: { name: '旧名', bio: '旧稿', avatar: '保留头像',
+    rejected: [], handle: '原账号', naming: '说明', hook: '特点', boundary: '范围' } };
+  const result = applyConfirmedCopy(['## 七', '正文', REPORT_DATA_FENCE, JSON.stringify(old), '```'].join('\n'), source.serialized);
+  expect(result.complete).toBe(true);
+  expect(parseReportBody(result.body).data?.data).toMatchObject({ accountKit: { name: '小店', bio, avatar: '保留头像' },
+    positioning: { statement: '只讲实操' } });
+  expect(result.body).not.toContain('旧稿');
+});
+it('does not turn an ambiguous reply into copy', () => {
+  expect(withConfirmedCopy(summary, '这版怎么样？', draft)).toBe(summary);
+});

@@ -42,6 +42,7 @@ import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCh
   SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   keywordCardHeld, organizerWrote } from './fixedQuestions';
+import { withConfirmedCopy } from './confirmedCopy';
 import { withBenchmarkAnswer } from './benchmarkAnswer';
 import { benchmarkReady, benchmarkToolBytes, turnBenchmarkTools, type BenchmarkDeps } from './tools/benchmark';
 import { preparedResearch, type PreparedResearch } from './tools/benchmarkStore';
@@ -399,13 +400,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
           || error.code === 'STOP_LOSS_REACHED')) throw error;
         logSwallowed('turn_mentor_organizer_failed', error, { category: 'ai' });
       }
-      // What the user answered on the benchmark card is written even when the organizer missed it (benchmarkAnswer.ts).
-      organized = withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId });
+      organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words, state.information);
     }
 
-    // The fixed question's card goes under the coach's words (or a later field's, when the coach asked exactly its question),
-    // unless the user answered its field in this turn (the organizer wrote it) or the coach answered with a comparison card the
-    // user asked for; the organizer read the words alone, as on any turn.
+    // The organizer reads the coach's words before the host adds its fixed card.
     const shown = turn.card ? null : fixedCardChoice({ chosen, later, reply: turn.message,
       written: fieldId => Boolean(organizer) && organizerWrote(organized, input.stepId, fieldId) });
     if (shown) {

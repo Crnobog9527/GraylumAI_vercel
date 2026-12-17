@@ -142,5 +142,9 @@ export function groundedTurn(text: string, output: string, toolCalled: boolean, 
     const raw = text.trim(), message = raw.slice(0, AGENT_TURN_MESSAGE_LIMIT), shown = {...card, message};
     return {body: agentTurnBody(message, shown), message, card: shown, truncated: raw.length > AGENT_TURN_MESSAGE_LIMIT};
   }
+  // A valid prose fallback contains the question and options without a recommendation. A lead-in alone is incomplete.
+  if (toolCalled && cardMessage && /[：:]\s*$/.test(text)) {
+    return agentTurnResult(text, '', true, text.trimEnd() + '\n\n' + cardMessage);
+  }
   return rejectSeparateCardProse(text, agentTurnResult(text, output, toolCalled, text.trim() ? undefined : cardMessage));
 }
