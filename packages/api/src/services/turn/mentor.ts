@@ -391,7 +391,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         return auxiliaryText({ catalog: writer, gate: callGate, input: inputText,
           deps: { ...callDeps(writer, profileBudget(budget)), onRetry: undefined },
           context: { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: [], network: 'deny', reasoning: writer.reasoning },
-        }, PROFILE_INSTRUCTIONS + '\n' + rule, 'ordinary');
+        }, PROFILE_INSTRUCTIONS + '\n' + rule, 'ordinary').catch(error => {
+          if (!(error instanceof TurnDatabaseError && error.code === 'TURN_MODEL_METERING_BLOCKED')) throw error;
+          // The blocked begin inserted no row. Leave that sequence for the organizer, and use coach copy.
+          seq--;
+          return '';
+        });
       }, emit, seq === 1 && shownText.length <= 15_900 && budget.remainingWork() >= 105_000, replay);
       if (copy) {
         drafted = true;

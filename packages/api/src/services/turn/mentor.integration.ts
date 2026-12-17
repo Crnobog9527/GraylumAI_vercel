@@ -1621,7 +1621,7 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
       if (mode === 'timeout') throw new DOMException('timeout', 'TimeoutError');
       return new Response(JSON.stringify({ id, model: body.model, object: 'chat.completion', created: 1,
         choices: [{ index: 0, message: { role: 'assistant', content: '新简介' }, finish_reason: mode === 'success' ? 'stop' : 'length' }],
-        usage: { prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400, cost: 0.009 } }), { headers: { 'x-generation-id': id } });
+        usage: { prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400, cost: mode === 'overrun' ? 1 : 0.009 } }), { headers: { 'x-generation-id': id } });
     });
     const request = { text: '帮我写简介', transport: t.fn, requestId: randomUUID() };
     const results = await Promise.all([turn(f, request), turn(f, request)]);
@@ -1640,7 +1640,7 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
     const receipts = async () => (await db.query(`select turn_id,status,actual_usd::float cost,superseded_at is not null replaced
       from turn_calls where actor_id=$1 and seq=2 order by turn_id`, [f.actor])).rows;
     const rows = await receipts();
-    expect(rows).toMatchObject([{ status: 'ok', cost: 0.009 }, { status: 'unusable', cost: 0.009 }, { replaced: true }]);
+    expect(rows).toMatchObject([{ status: 'ok', cost: 0.009 }, { status: 'ok', cost: 0.009, replaced: true }, { replaced: true }]);
     await db.query("select turn_call_record($1,$2,2,'ok',0.009,0.009,'{}',null,$3,null)", [f.actor, rows[2].turn_id, 'a'.repeat(64)]);
     expect((await receipts())[2]).toMatchObject({ cost: 0.009, replaced: true });
     expect(await credits(f.actor)).toBe(992);
@@ -1652,6 +1652,19 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
     expect(retry.bodies.map(b => b.model)).toEqual([MENTOR, modelName, modelName, ORGANIZER]);
     expect((await receipts())[3]).toMatchObject({ replaced: true });
     expect(await credits(f.actor)).toBe(986);
+
+    mode = 'overrun';
+    const excess = await turn(f, { text: '再改一版', transport: t.fn });
+    expect(excess.events.at(-1)).toMatchObject({ type: 'result', chargedCredits: 1 });
+    expect((await db.query(`select actual_usd::float cost, budget_conflict, superseded_at is not null replaced
+      from turn_calls where model_id=$1 order by turn_id desc,seq desc limit 1`, [writerId])).rows)
+      .toEqual([{ cost: 1, budget_conflict: true, replaced: true }]);
+    const count = t.bodies.length;
+    const blocked = await turn(f, { text: '再改一版', transport: t.fn });
+    expect(blocked.events.at(-1), JSON.stringify(blocked.events)).toMatchObject({ type: 'result', chargedCredits: 1 });
+    expect(blocked.events.filter(e => e.type === 'text')).toEqual([{ type: 'text', delta: '教练备稿' }]);
+    expect(t.bodies.slice(count).map(b => b.model)).toEqual([MENTOR, ORGANIZER]);
+    expect(await credits(f.actor)).toBe(984);
   } finally {
     await db.query("update ai_models set is_active='false' where id=$1", [writerId]);
     clearCatalogCache();

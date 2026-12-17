@@ -182,7 +182,8 @@ it.each([['length', '截断'], ['stop', 'Gemini 4 Neon']])('keeps the actual cos
     usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, cost: '0.00063' } }), { headers: { 'x-generation-id': 'gen-bad' } }));
   const { result, db } = await writeWithTransport(transport);
   expect(result).toBe(args.fallback);
-  expect(db.record).toHaveBeenCalledWith(expect.objectContaining({ status: 'unusable', nominalUsd: '0', actualUsd: '0.00063' }));
+  expect(db.supersede).toHaveBeenCalledBefore(db.record);
+  expect(db.record).toHaveBeenCalledWith(expect.objectContaining({ status: 'ok', nominalUsd: '0.00063', actualUsd: '0.00063' }));
 });
 
 it('does not close with a backup when the failed attempt could still charge the user', async () => {

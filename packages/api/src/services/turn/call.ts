@@ -332,12 +332,14 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     const receiptUsage = withByok(Object.fromEntries(Object.entries(usage).filter(([key]) => key !== 'sdkResponse')),
       'byok' in evidence ? evidence.byok : undefined);
     const unusable = options.acceptDraft && !options.acceptDraft(completion);
-    const recorded = await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq,
-      status: unusable ? 'unusable' : 'ok', nominalUsd: unusable ? '0' : nominal,
+    // A complete receipt still needs the normal model overrun check (only status 'ok' runs it). Exclude
+    // the attempt from user settlement first. If that fails, keep the receipt but fail/refund the turn.
+    const replaced = unusable && await supersede(deps, seq);
+    const recorded = await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'ok', nominalUsd: nominal,
       actualUsd: evidence.cost, usage: receiptUsage, providerId: evidence.providerId ?? null,
       payloadHash: evidence.sourceHash, raw: evidence.rawBody || null });
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
-    if (unusable) throw new TurnStop('TURN_PROVIDER_BUSY');
+    if (unusable) throw new TurnStop(replaced ? 'TURN_PROVIDER_BUSY' : 'TURN_CALL_DENIED');
     // BILL-ACTUAL (Owner 12-08: "只有一半的钱，那这个结果也只显示一半"): the provider stopped at the output the balance paid for. The
     // call is recorded and charged as any answered call; the turn ends here and the reply keeps what was shown (TURN_BALANCE_CUT).
     if (balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
