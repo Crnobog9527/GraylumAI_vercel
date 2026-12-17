@@ -72,7 +72,10 @@ async function fixture(run: (page: Page) => Promise<void>) {
 it('A5a: delayed fresh read replaces the cached dialog baseline before claiming freshness or allowing confirmation', async () => {
   await fixture(async page => {
     expect(await page.getByText(/已刷新为最新/).count()).toBe(0);
-    await ui(page.locator('[aria-busy="true"]').first()).toBeAttached(); // grey bars, no words
+    await ui(page.getByLabel('核对：受众')).toHaveValue('3公里');
+    await ui(page.getByLabel('核对：受众')).toBeDisabled();
+    await ui(page.getByRole('dialog').getByTestId('page-skeleton')).toHaveCount(0);
+    await ui(page.getByRole('status')).toHaveText('正在核对最新内容');
     await ui(page.getByText(/已刷新为最新/)).toHaveCount(0);
     await ui(page.getByRole('button', { name: CONFIRM, exact: true })).toBeDisabled();
     // The background query returns after the click; it must not be mistaken for a bound review read.
