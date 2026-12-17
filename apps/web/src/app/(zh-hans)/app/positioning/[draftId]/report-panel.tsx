@@ -150,7 +150,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
   // The card scrolls; the chapter list beside the text follows it (Owner 2026-10-17: show the chapters on the left).
   const card = useRef<HTMLDivElement>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const outline = useReportOutline(card);
+  const outline = useReportOutline(card, !published);
   // Closing with unsaved edits asks in the same light dialog as 停止 (DESIGN.md Dialog), never the browser's confirm box.
   const [confirmClose, setConfirmClose] = useState(false);
   const root = useRef<HTMLDivElement>(null);

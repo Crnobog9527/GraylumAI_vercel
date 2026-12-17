@@ -41,7 +41,8 @@ beforeAll(async () => {
       reportPreflight:{useQuery:()=>({data:{canGenerate:true},isFetching:false,isError:false})},
       reportDocument:query(doc),reportSave:{useMutation:()=>mutation},
       reportFinalize:{useMutation:()=>({isPending:false,mutateAsync:async req=>{
-        window.fixture.requests.push(req);return {...doc,finalized:true,destinationId:'channel',version:1,next:{draftId:'draft',sourceVersionId:'published'}};}})},
+        window.fixture.requests.push(req);return {...doc,body:doc.body+'\\n\\n## 选题规划\\n第一周',
+          finalized:true,destinationId:'channel',version:1,next:{draftId:'draft',sourceVersionId:'published'}};}})},
       resume:{useMutation:()=>mutation}},
       opc:{topicWorkspace:query({bound:params.has('topics')})},
       fusionReview:{available:query({enabled:!params.has('disabled')}),
@@ -217,6 +218,9 @@ for (const width of [1280, 390]) it('chooses or creates an account, then waits f
     await page.getByText('查看报告').click();
     await ui(page.getByText(/报告已定稿，成为正式定位/)).toBeVisible();
     await ui(ask).toHaveCount(0);
+    const chapter = page.getByRole('navigation', { name: '报告目录' }).getByRole('button', { name: '选题规划', exact: true });
+    await chapter.click({ timeout: 3500 });
+    await ui(chapter).toHaveAttribute('aria-current', 'location');
   } finally { await page.close(); }
 }, 20000);
 
