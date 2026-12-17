@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useState } from "react";
+import { channelAvatar } from "../../../../../packages/api/src/shared/channelProfile";
 import { formatCount } from "./benchmark-table-model";
 import cardStyles from "./candidate-card.module.css";
 import { DATA_SOURCE_NOTE, platformLabel } from "./research-model";
@@ -19,6 +20,15 @@ export function channel(option: Pick<CandidateOption, "account" | "platform" | "
   const [raw, activity] = (label || account).split(/ · (?=活跃度待核对$|可能停更$)/);
   const name = youtube && /UC[\w-]{10,}/.test(raw) ? "YouTube 频道 " + (index + 1) : raw;
   return { name, activity, href };
+}
+
+function Avatar({ option, name }: { option: CandidateOption; name: string }) {
+  const [failed, setFailed] = useState<string>();
+  const url = channelAvatar(option.avatarUrl);
+  return <span className={cardStyles.avatar} aria-hidden>
+    {url && url !== failed ? <img src={url} alt="" width={36} height={36} referrerPolicy="no-referrer"
+      loading="lazy" onError={() => setFailed(url)} /> : Array.from(name)[0]}
+  </span>;
 }
 
 function Followers({ count }: { count?: number | null }) {
@@ -72,12 +82,13 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
             <div key={option.id} className={cardStyles.tile}>
               <label>
                 <input type="checkbox" checked={checked} disabled={locked || (!checked && full)} onChange={() => toggle(option.id)} />
-                <span className={cardStyles.avatar} aria-hidden>{Array.from(profile.name)[0]}</span>
+                <Avatar option={option} name={profile.name} />
                 <strong>{profile.name}</strong>
                 <small>{platformLabel(option.platform)}
                   {option.platform !== "youtube" && option.account !== profile.name && " · " + option.account}
                   {profile.activity && " · " + profile.activity}</small>
                 <Followers count={option.followers}/>
+                {option.bio && <span className={cardStyles.bio}>{option.bio}</span>}
               </label>
               <Homepage {...profile} />
             </div>
@@ -92,6 +103,7 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
               const profile = channel(option, selectable.length + i);
               return <span className={cardStyles.tag} key={option.id}>
                 <input type="checkbox" disabled aria-label={profile.name + " 只作参考，不能选"} />
+                {option.avatarUrl && <Avatar option={option} name={profile.name} />}
                 {profile.name}{option.followers != null && <Followers count={option.followers}/>}<Homepage {...profile} />
               </span>;
             })}

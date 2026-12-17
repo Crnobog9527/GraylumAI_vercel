@@ -210,6 +210,13 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
   };
 
   return { store,
+    roundEvidence: (id: string) => {
+      // Prepared operations from earlier replies omit discoveryId. Their ids still name this round and slot.
+      const slots = Number(discoveries.get(id)?.cursor.attempted);
+      const ids = new Set<string>();
+      for (let i = 0; i < Math.min(slots, 256); i++) ids.add(stableResearchId(id, String(i)));
+      return [...known.values()].filter(o => o.discoveryId === id || (!o.discoveryId && ids.has(o.id))).map(o => o.result);
+    },
     /** The operations this batch settled, kept in its receipt so a crash does not lose paid results. */
     operations: () => [...fresh.values()],
     /** Whether these arguments name a round that finished: its operations were not read, so it must not run again. */

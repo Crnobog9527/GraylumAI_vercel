@@ -10,6 +10,7 @@ import { comingSoonResult } from '../../research/tools/comingSoon';
 import { selectRoute, type ResearchToolsConfig } from '../../research/vendors/config';
 import { parallelModeFor } from '../../research/vendors/parallel';
 import { benchmarkFetch } from '../../research/runtime/benchmarkFetch';
+import { candidateContext, type RoundEvidence } from '../../research/runtime/candidateDiscovery';
 import { discover, moreCandidates } from '../../research/runtime/discovery';
 import { executeResearchCall, stableResearchId, type ResearchToolContext } from '../../research/runtime/toolContext';
 import { requestIdentity, type SupplierRequest } from '../../research/runtime/subcall';
@@ -63,6 +64,7 @@ export const fastSearchOnly = (config: Pick<ResearchToolsConfig, 'routes'>) =>
   !config.routes.some(route => route.platform === 'web' && route.kind === 'web_search_pro');
 
 export interface ResearchToolOptions {
+  roundEvidence?: RoundEvidence;
   /** CHAT-AUTO-CONTEXT C: free chat descriptions, the per-reply call limit and the account sources of social_account. */
   freeChat?: { accounts: AccountSources };
   /** Subcalls this answer already made (saved before a pause or restart), so a resumed answer never gets a fresh round. */
@@ -112,9 +114,12 @@ export function researchRuntimeTools(ctx: ResearchToolContext, names: readonly R
           return toolEnvelope({ status: 'ok', items: [{ fields: { cardId: card.cardId }, missing: [] }] });
         }
         if (name === 'propose_more_candidates') {
-          return moreCandidates(ctx, runArgs.propose_more_candidates.parse(raw).discoveryId, callId);
+          return moreCandidates(candidateContext(ctx, options.roundEvidence), runArgs.propose_more_candidates.parse(raw).discoveryId, callId);
         }
-        if (name === 'benchmark_discover') return await discover(ctx, runArgs.benchmark_discover.parse(raw), budget);
+        if (name === 'benchmark_discover') {
+          const args = runArgs.benchmark_discover.parse(raw);
+          return await discover(candidateContext(ctx, options.roundEvidence, { budget, args }), args, budget);
+        }
         if (name === 'benchmark_fetch') return await benchmarkFetch(ctx, runArgs.benchmark_fetch.parse(raw), budget);
         if (name === 'social_search') return await socialSearch(ctx, runArgs.social_search.parse(raw), budget, callId, raw);
         if (name === 'social_account') {

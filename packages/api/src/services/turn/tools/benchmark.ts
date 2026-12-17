@@ -107,7 +107,8 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   };
   const held = async <T>(send: () => Promise<T>) => { try { return await send(); } finally { await release?.(); release = undefined; } };
   const real = input.deps?.vendors ?? REAL_VENDORS;
-  const vendors: VendorCalls = { tikhub: (...a) => held(() => real.tikhub(...a)), parallel: (...a) => held(() => real.parallel(...a)),
+  const vendors: VendorCalls = { tikhub: (call, deps) => held(() => real.tikhub(active.name === 'benchmark_discover'
+    ? { ...call, includeChannel: true } : call, deps)), parallel: (...a) => held(() => real.parallel(...a)),
     firecrawl: (...a) => held(() => real.firecrawl(...a)) };
   const readKey = input.deps?.readKey ?? platformSecretReader(input.admin);
   const keys = new Map<ResearchVendor, Promise<string | null>>();
@@ -152,7 +153,8 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     now: () => new Date(), lookupTime: () => left() >= MIN_SUPPLIER_MS + LOOKUP_MS, ...(profileCache ? { profileCache } : {}),
     ...(input.linksDeclined ? { linksDeclined: true } : {}) };
   let used = false;
-  const tools: RuntimeTool[] = researchRuntimeTools(ctx, names).map(tool => ({ ...tool, async execute(args, callId) {
+  const runtime = researchRuntimeTools(ctx, names, { roundEvidence: turnStore.roundEvidence });
+  const tools: RuntimeTool[] = runtime.map(tool => ({ ...tool, async execute(args, callId) {
     if (used) return toolEnvelope({ status: 'budget_exhausted', reason: 'REPLY_CALL_LIMIT' });
     used = true;
     if (tool.name === 'propose_keywords' && input.keywordsHeld) {

@@ -48,7 +48,9 @@ beforeAll(async () => {
             e(ResearchCallList,{calls:f.CALLS}),
             e(KeywordCardView,{card:f.KEYWORD_CARD,onConfirm:confirm(f.KEYWORD_CARD)}),
             e(CandidateCardView,{card:{...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
-              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300}:o)},onConfirm:confirm(f.CANDIDATE_CARD)}),
+              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
+                bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
+                i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:o)},onConfirm:confirm(f.CANDIDATE_CARD)}),
             e(CandidateCardView,{card:f.FOLLOW_UP_CARD,onConfirm:confirm(f.FOLLOW_UP_CARD)}),
             e(BenchmarkTable,{rows:f.ROWS,now:f.NOW,onRefresh:async row=>{window.refreshes=(window.refreshes||0)+1;
               await new Promise(r=>setTimeout(r,50));if(row.account==='sample_3')throw new Error('RESEARCH_REFRESH_INVALID');}}),
@@ -70,6 +72,9 @@ async function open(width: number): Promise<{ page: Page; errors: string[] }> {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }));
+  await page.route("https://yt3.ggpht.com/fixture", route => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><rect width="36" height="36" fill="#305e58"/>' +
+      '<path d="M11 9l-6 5 4 5 3-2v11h12V17l3 2 4-5-6-5h-4q-3 6-6 0Z" fill="#fff5dc"/></svg>' }));
   await page.goto("http://research.test/");
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: code });
@@ -174,6 +179,11 @@ for (const width of [1280, 390]) {
       await ui(group).not.toContainText("UC123");
       await ui(group).toContainText("粉丝数这次没查到");
       await ui(group).toContainText("1.93 万 粉丝");
+      await ui(group).toContainText("每周用一套衣服，搭出五天上班的穿法。");
+      await ui(group.locator("img")).toHaveCount(1);
+      await ui(group.locator("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+      await ui(group.locator("img")).toHaveJSProperty("naturalWidth", 36);
+      await ui(group.locator("label").nth(1).locator("[aria-hidden]")).toHaveText("小");
       const link = group.getByRole("link").first();
       await ui(link).toHaveAttribute("href", "https://www.youtube.com/channel/UC1234567890123456789012");
       const popup = page.waitForEvent("popup");

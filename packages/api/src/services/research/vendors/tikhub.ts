@@ -166,6 +166,7 @@ const ACCOUNT_PATTERNS: Record<AccountId, RegExp> = {
 };
 
 export interface TikhubCall {
+  includeChannel?: boolean;
   platform: SocialPlatform;
   kind: SocialKind;
   keyword?: string;
@@ -279,7 +280,7 @@ export async function callTikhub(call: TikhubCall, deps: VendorDeps): Promise<Re
     return { ...base, outcome: 'failed', reason: `UPSTREAM_${code ?? 'UNKNOWN'}`, httpStatus: 200,
       supplierMayCharge: true, usage: { unit: 'call', units: '1' }, ...(supplierNote ? { supplierNote } : {}) };
   }
-  const all = normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim());
+  const all = normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim(), call.includeChannel);
   // A recognized empty post list is a real, billed "no results" answer. A missing profile or an
   // unrecognized payload is not a delivery and is never reported as a successful, billable result.
   const listKind = call.kind === 'keyword_posts' || call.kind === 'account_posts' || call.kind === 'account_search';

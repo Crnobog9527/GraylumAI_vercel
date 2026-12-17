@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // TikHub passes each platform's own JSON through under `data` without a published schema, so items are
 // located by their characteristic keys (ported from the RESEARCH-0 comparison tooling).
-// Only whitelisted fields leave this module: no bios, contact details, avatars or commenter data.
+// Public profile copy and avatar links are for benchmark discovery only.
+import { withChannel } from './channelFields';
 import { SOCIAL_EARLIEST_MS, bool, clip, count, displayCount, findAll, first, has, idText, text, timestamp } from './fields';
 import { publicHttpUrl } from './http';
 import { normalizeAccountSearch } from './accountSearchShapes';
@@ -232,9 +233,9 @@ function usable(item: ResearchItem, kind: SocialKind): boolean {
 }
 
 /** Normalized items for a TikHub envelope; an unrecognized shape yields no items, never invented ones. */
-export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: SocialKind, account?: string): ResearchItem[] {
+export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: SocialKind, account?: string, includeChannel = false): ResearchItem[] {
   const data = (json as Raw | null)?.data;
-  if (kind === 'account_search') return normalizeAccountSearch(data, platform);
+  if (kind === 'account_search') return normalizeAccountSearch(data, platform, includeChannel);
   if (kind === 'channel_id') {
     const id = platform === 'youtube' && data && typeof data === 'object' ? (data as Record<string, unknown>).channel_id : undefined;
     return typeof id === 'string' && /^UC[A-Za-z0-9_-]{22}$/.test(id) ? [{ fields: { id }, missing: [] }] : [];
@@ -249,10 +250,11 @@ export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: S
     return usable(item, kind) ? [item] : [];
   }
   if (kind === 'account_profile') {
+    const decorate = (item: ResearchItem, raw: Raw) => includeChannel ? withChannel(item, raw, 'profile') : item;
     const candidates = platform === 'xiaohongshu'
-      ? findAll(data, object => has(object, 'red_id', 'userid') && has(object, 'nickname', 'fans', 'interactions'), 20).map(xhsProfile)
+      ? findAll(data, object => has(object, 'red_id', 'userid') && has(object, 'nickname', 'fans', 'interactions'), 20).map(o => decorate(xhsProfile(o), o))
       : findAll(data, object => has(object, ...PROFILE_KEYS), 20)
-        .map(object => platform === 'youtube' ? withYoutubeFollowers(profile(object), object, ['subscriber_count']) : profile(object));
+        .map(o => decorate(platform === 'youtube' ? withYoutubeFollowers(profile(o), o, ['subscriber_count']) : profile(o), o));
     const found = candidates.find(item => usable(item, kind));
     return found ? [found] : [];
   }
@@ -260,30 +262,32 @@ export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: S
     if (platform !== 'youtube') return [];
     const found = findAll(data, o => has(o, 'video_id') && has(o, 'channel_follower_count', 'subscriber_count_text', 'publish_date',
       'published_at'), 5)
-      .map(youtubeDetail).find(item => usable(item, kind));
+      .map(o => includeChannel ? withChannel(youtubeDetail(o), o, 'youtube') : youtubeDetail(o)).find(item => usable(item, kind));
     return found ? [found] : [];
   }
   if (platform === 'xiaohongshu' && kind === 'account_posts') {
     return findAll(data, o => has(o, 'note_id', 'id') && has(o, 'likes', 'liked_count') && has(o, 'display_title', 'title', 'desc'))
       .map(xhsPostedNote).filter(item => usable(item, kind));
   }
-  return rawPosts(data, platform, kind === 'account_posts' ? account : undefined).filter(item => usable(item, kind));
+  return rawPosts(data, platform, includeChannel, kind === 'account_posts' ? account : undefined).filter(item => usable(item, kind));
 }
 
-function rawPosts(data: unknown, platform: SocialPlatform, accountHandle?: string): ResearchItem[] {
+function rawPosts(data: unknown, platform: SocialPlatform, includeChannel: boolean, accountHandle?: string): ResearchItem[] {
   switch (platform) {
     case 'douyin':
     case 'tiktok':
-      return findAll(data, o => has(o, 'aweme_id') && has(o, 'statistics', 'create_time')).map(item => aweme(item, platform));
+      return findAll(data, o => has(o, 'aweme_id') && has(o, 'statistics', 'create_time'))
+        .map(o => includeChannel ? withChannel(aweme(o, platform), o, 'author') : aweme(o, platform));
     case 'xiaohongshu':
-      return findAll(data, o => has(o, 'liked_count') && has(o, 'id', 'note_id')).map(xhsNote);
+      return findAll(data, o => has(o, 'liked_count') && has(o, 'id', 'note_id')).map(o => includeChannel ? withChannel(xhsNote(o), o, 'user') : xhsNote(o));
     case 'weibo':
       return findAll(data, o => has(o, 'attitudes_count') && has(o, 'created_at')).map(weiboPost);
     case 'bilibili':
       return findAll(data, o => has(o, 'bvid') && has(o, 'created', 'pubdate') && has(o, 'play', 'comment', 'title')).map(bilibiliVideo);
     case 'youtube': {
       const channel = text(data, ['channel.name']);
-      return findAll(data, o => has(o, 'video_id', 'videoId') && has(o, 'title')).map(item => youtubeVideo(item, channel));
+      return findAll(data, o => has(o, 'video_id', 'videoId') && has(o, 'title')).map(o =>
+        includeChannel ? withChannel(youtubeVideo(o, channel), o, 'youtube') : youtubeVideo(o, channel));
     }
     case 'instagram': {
       // Some routes return the same posts twice (flat list and GraphQL edges). v3 posts have no
