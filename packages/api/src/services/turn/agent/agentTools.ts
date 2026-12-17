@@ -12,7 +12,8 @@ import {GENERAL_RESEARCH_TOOLS,POSITIONING_RESEARCH_TOOLS} from '../../research/
 export const READ_SKILL_FILE_TOOL='read_skill_file';
 export const READ_HISTORY_TOOL='read_history';
 /** RT-3b PR-3: the positioning research tools join only when a mentor turn froze them (`context.research`). */
-export const AGENT_TOOL_NAMES:ReadonlySet<string>=new Set([ASK_QUESTION_TOOL,READ_SKILL_FILE_TOOL,READ_HISTORY_TOOL,...POSITIONING_RESEARCH_TOOLS]);
+export const AGENT_TOOL_NAMES:ReadonlySet<string>=new Set([
+ ASK_QUESTION_TOOL,READ_SKILL_FILE_TOOL,READ_HISTORY_TOOL,'draft_profile_kit',...POSITIONING_RESEARCH_TOOLS]);
 /** The only tool of the older formats. */
 export const SOURCE_TOOL_NAMES:ReadonlySet<string>=new Set(['read_source']);
 /** CHAT-AUTO-CONTEXT C: a free chat (v6) offers read_source and, when admission froze them, the general research tools. */

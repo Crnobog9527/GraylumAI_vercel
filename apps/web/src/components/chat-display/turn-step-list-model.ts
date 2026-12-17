@@ -36,6 +36,7 @@ const PROVIDER_RETRYING: string = 'provider_retrying';
 /** The one line of a step. Neutral words: a step that did not work says what happens instead, not "error". */
 export function stepLine(step: ReplyStep): string {
   const { tool, state, detail, count } = step;
+  if (step.reason === 'profile_writing') return state === 'running' ? '正在调用专用写作模型工作' : '已完成写作';
   if (tool === 'think') return step.label || '正在思考…';
   const label = tool === 'load_skill' ? skillName(step.label) : step.label;
   // A model call being sent again after a busy or dropped provider (#2096 sse.ts retryStep): display only, never saved with the reply.
