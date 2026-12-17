@@ -28,13 +28,25 @@ beforeAll(async () => {
       offset+=Array.from(text).length;wake?.();wake=null;}};
     const mutation={isPending:false,mutateAsync:async()=>{}};
     const noop=async()=>{};
-    const utils={credits:{getBalance:{invalidate:noop}}};
+    const params=new URLSearchParams(location.search);
+    const existing={projectId:'channel',revision:2,uiRevision:1,platform:'youtube',name:'周末会计'};
+    const choices=params.has('failure')?undefined:params.has('new')?{accounts:[],taken:[]}:
+      {accounts:[existing],taken:['youtube'],bound:params.has('bound')?'channel':null};
+    const doc={body:'## 结论\\n完整报告正文',revision:1,bodyHash:'a'.repeat(64),candidate:true,choices};
+    const query=data=>({useQuery:()=>({data})});
+    const utils={runtime:{reportDocument:{setData:(_,value)=>Object.assign(doc,value)}},credits:{getBalance:{invalidate:noop}}};
     export const trpc={useUtils:()=>utils,runtime:{
       choices: { useQuery: () => ({ data: { corePathV2: true }, isSuccess: true, isError: false }) },
       reportAvailable:{useQuery:()=>({data:{enabled:true,priceCredits:500}})},
       reportPreflight:{useQuery:()=>({data:{canGenerate:true},isFetching:false,isError:false})},
+      reportDocument:query(doc),reportSave:{useMutation:()=>mutation},
+      reportFinalize:{useMutation:()=>({isPending:false,mutateAsync:async req=>{
+        window.fixture.requests.push(req);return {...doc,finalized:true,destinationId:'channel',version:1,next:{draftId:'draft',sourceVersionId:'published'}};}})},
       resume:{useMutation:()=>mutation}},
-      research:{chooseShortfall:{useMutation:()=>mutation}},user:{getEntitlements:{useQuery:()=>({})}}};
+      opc:{topicWorkspace:query({bound:params.has('topics')})},
+      fusionReview:{available:query({enabled:!params.has('disabled')}),
+        mine:query(params.has('review')?[{reviewId:'review',sourceVersionId:'published',state:params.get('review')}]:[])},
+      research:{chooseShortfall:{useMutation:()=>mutation}},user:{getEntitlements:query({allowFusionReview:params.has('gold')})}};
     async function* events(){if(!hold)yield {type:'textDelta',text:'起始正文',offset:0,rev:1,source:'final'};
       while(true){if(!queue.length)await new Promise(resolve=>wake=resolve);yield queue.shift();}}
     const none={data:null};
@@ -68,11 +80,15 @@ beforeAll(async () => {
         if (path !== entry) return;
         return `import React from 'react';import {createRoot} from 'react-dom/client';
           import '@/app/globals.css';
-          import {ReportEntry} from ${JSON.stringify(directory + 'report-panel.tsx')};
+          import {ReportEntry,ReportDialog} from ${JSON.stringify(directory + 'report-panel.tsx')};
           import {ReportReader} from '@/components/chat-display/report-view/report-reader';
           import {SAMPLE_REPORT_BODY_WITH_DATA} from '@/components/chat-display/fixtures/report';
           import footer from '@/components/opc/positioning-result.module.css';
-          function App(){return location.search === '?reader' ? <main style={{background:'white',color:'#262626',maxWidth:960,margin:'auto',padding:16}}>
+          function App(){
+            if(location.search.includes('account'))return <ReportDialog busy={false} report={{executionId:'execution',
+              status:{candidate:true,completeness:'complete',state:'completed',body:'完整报告正文'}}}
+              onClose={()=>document.body.dataset.close='yes'} onTopics={()=>document.body.dataset.topics='yes'}/>;
+            return location.search === '?reader' ? <main style={{background:'white',color:'#262626',maxWidth:960,margin:'auto',padding:16}}>
             <ReportReader body={SAMPLE_REPORT_BODY_WITH_DATA}/></main> : <div className={footer.panelFooter}><ReportEntry draftId="draft" sessionId="session" projectId="project" roundId="round"
             confirmed={true} busy={false} onTopics={()=>{}}/></div>;}
           createRoot(document.getElementById('root')).render(<App/>);`;
@@ -87,17 +103,17 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(hold = false, width = 1280, reader = false) {
+async function open(hold = false, width = 1280, reader = false, scenario = "") {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.stack ?? error.message));
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
-  await page.goto('http://report-stop.test/' + (reader ? '?reader' : hold ? '?hold' : ''));
+  await page.goto('http://report-stop.test/' + (scenario || (reader ? '?reader' : hold ? '?hold' : '')));
   await page.addScriptTag({ content: 'window.process={env:{NODE_ENV:"development"},browser:true};' });
   await page.addScriptTag({ content: `Object.defineProperty(crypto,'randomUUID',{value:()=>${JSON.stringify(id)}});` });
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: code });
-  if (reader) return page;
+  if (reader || scenario) return page;
   try {
     // The report starts from the entry: open it, ask for the report, confirm the fixed price.
     await page.getByRole('button', { name: '生成完整报告（500 积分）', exact: true }).click();
@@ -164,5 +180,61 @@ it('before the first chapter it only announces preparation and never offers stop
     await ui(page.getByText('正在准备', { exact: true })).toBeVisible();
     await ui(page.getByRole('button', { name: '停止' })).toHaveCount(0);
     expect(await requests(page)).toEqual([]);
+  } finally { await page.close(); }
+}, 20000);
+
+for (const width of [1280, 390]) it('chooses or creates an account, then waits for an explicit next step at ' + width, async () => {
+  const create = width === 390;
+  const page = await open(false, width, false, create ? '?account&new' : '?account&gold');
+  try {
+    const ask = page.getByRole('button', { name: '定稿', exact: true });
+    await ask.click({ timeout: 5000 });
+    const confirm = page.getByRole('dialog', { name: '定稿这份报告？' });
+    await ui(confirm).toBeVisible();
+    await page.keyboard.press('Escape');
+    await ui(confirm).toHaveCount(0);
+    await ui(ask).toBeVisible();
+    await ask.click();
+    const submit = confirm.getByRole('button', { name: '确定定稿' });
+    await ui(submit).toBeDisabled();
+    if (create) {
+      await confirm.getByLabel('账号名').fill('@wrong');
+      await ui(submit).toBeDisabled();
+      await confirm.getByLabel('账号名').fill('Weekend');
+    } else await confirm.getByLabel('存到哪个账号').selectOption('channel');
+    await ui(submit).toBeEnabled();
+    if (shots) await page.screenshot({ path: shots + '/confirm-' + width + '.png' });
+    await submit.click();
+    await ui(page.getByText('报告已存进资料库')).toBeVisible();
+    await ui(page.getByText(create ? /YouTube › weekend/ : /YouTube › 周末会计/)).toBeVisible();
+    expect((await requests(page)).map(r => r.target)).toEqual([create
+      ? { kind: 'new', account: 'weekend', platform: 'youtube' } : { kind: 'existing', projectId: 'channel', revision: 2, uiRevision: 1 }]);
+    expect(await page.locator('body').getAttribute('data-topics')).toBeNull();
+    await ui(page.getByRole('link', { name: '请评审团审阅报告', exact: true })).toHaveCount(create ? 0 : 1);
+    const topics = page.getByRole('button', { name: create ? '生成第一周选题' : '生成选题', exact: true });
+    await ui(topics).toBeEnabled();
+    if (shots) await page.screenshot({ path: shots + '/done-' + width + '.png' });
+    await page.getByText('查看报告').click();
+    await ui(page.getByText(/报告已定稿，成为正式定位/)).toBeVisible();
+    await ui(ask).toHaveCount(0);
+  } finally { await page.close(); }
+}, 20000);
+
+for (const state of ['running', 'completed', 'failure', 'disabled']) it('respects binding, feature and progress: ' + state, async () => {
+  const page = await open(false, 390, false, '?account&topics&bound&gold&' + state + '&review=' + state);
+  try {
+    await page.getByRole('button', { name: '定稿', exact: true }).click({ timeout: 5000 });
+    const confirm = page.getByRole('dialog', { name: '定稿这份报告？' });
+    await ui(confirm.getByRole('combobox')).toHaveCount(0);
+    const submit = confirm.getByRole('button', { name: '确定定稿' });
+    if (state === 'failure') {
+      await ui(submit).toBeDisabled();
+      await ui(confirm.getByText('重新读取')).toBeVisible();
+      return;
+    }
+    await submit.click();
+    await ui(page.getByText('打开选题对话')).toHaveAttribute('href', '/app/positioning/draft/topics');
+    if (state === 'disabled') await ui(page.getByText(/评审/)).toHaveCount(0);
+    else await ui(page.getByText(state === 'running' ? '看评审进度' : '看评审结果')).toHaveAttribute('href', '/app/positioning/draft/review/review');
   } finally { await page.close(); }
 }, 20000);

@@ -101,8 +101,14 @@ export async function expectThirteenChapters(page: Page) {
 export async function finalizeReport(page: Page) {
   const dialog = reportDialog(page);
   await dialog.getByRole('button', { name: '定稿', exact: true }).click();
-  await expect(dialog.getByText('定稿后这份报告成为正式定位版本，之后不能再修改。确定定稿吗？')).toBeVisible();
-  await dialog.getByRole('button', { name: '确定定稿' }).click();
+  const confirm = page.getByRole('dialog', { name: '定稿这份报告？' });
+  await expect(confirm).toBeVisible();
+  const choose = confirm.getByLabel('存到哪个账号');
+  if (await choose.count() && !(await choose.inputValue())) await choose.selectOption({ index: 1 });
+  if (await confirm.getByLabel('账号名').count()) await confirm.getByLabel('账号名').fill('test-' + Date.now());
+  await confirm.getByRole('button', { name: '确定定稿' }).click();
+  await expect(dialog.getByText('报告已存进资料库')).toBeVisible({ timeout: 90_000 });
+  await dialog.getByText('查看报告').click();
   await expect(dialog.getByText(/报告已定稿，成为正式定位/).first()).toBeVisible({ timeout: 90_000 });
   await expect(page.getByRole('heading', { name: /现在生成第一周选题吗/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '定稿', exact: true })).toHaveCount(0);

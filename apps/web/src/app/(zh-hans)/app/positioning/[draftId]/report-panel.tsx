@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { trpc } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,8 @@ import { profileTabHref } from "@/lib/profile-tabs";
 import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { lightPortalClass } from "@/components/design/light-portal";
+import { ReportNext, type PublishedReport } from "./report-next";
+import account from "./report-account.module.css";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
 import {
@@ -142,6 +144,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
     markOf?: { draftId: string; versionId: string };
     busy: boolean; price?: number | null; onClose: () => void; onTopics: () => void; onFinalized?: () => void }) {
   // Unsaved report edits live in the panel: closing asks first instead of dropping them silently.
+  const [published, setPublished] = useState<PublishedReport>();
   const unsaved = useRef(false);
   const [trackUnsaved] = useState(() => (value: boolean) => { unsaved.current = value; });
   // The card scrolls; the chapter list beside the text follows it (Owner 2026-10-17: show the chapters on the left).
@@ -175,6 +178,24 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
     ...(report.refusal.membership ? { actions: [{ label: REPORT_ACTION.membership,
       onClick: () => void window.open(profileTabHref("subscription"), "_blank", "noopener") }] } : {}) });
   const first = !report.executionId && !savedBody;
+  if (published) return (
+    <div className={layout.dialog + " " + account.success} onKeyDown={event => { if (event.key === "Escape") onClose(); }}>
+      <div className={layout.scroll}>
+        <button autoFocus className={account.close} aria-label={"关闭" + REPORT_TITLE} onClick={onClose}><X size={18}/></button>
+        <div className={account.done}>
+          <Check size={52} aria-hidden="true"/>
+          <h2 role="status">定稿了</h2>
+          <p>报告已存进资料库</p>
+          <span>资料库 › {published.path}</span>
+          <ReportNext draftId={published.draftId} sourceVersionId={published.sourceVersionId} busy={busy} onTopics={onTopics}/>
+          <div className={account.secondary}>
+            <button onClick={() => setPublished(undefined)}>查看报告</button>
+            <ReportExport executionId={published.executionId} notes={view?.kind === "report" ? view.notices : []}/>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <div ref={root} tabIndex={-1} className={layout.dialog}
       onKeyDown={event => { if (event.key === "Escape" && !confirmClose) close(); }}>
@@ -190,7 +211,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
             : view?.kind === "report" && report.executionId
             ? <ReportDocumentPanel actions={actions} key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
               generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics}
-              onFinalized={onFinalized} onUnsaved={trackUnsaved} />
+              onFinalized={value => { setPublished(value); onFinalized?.(); }} onUnsaved={trackUnsaved} />
             : body && (() => {
               const shown = <ReportReader className="mt-4" body={body} streaming={Boolean(report.live && !report.live.stopped)}
                 {...(body === savedBody && savedStrategy ? { data: savedStrategy.data, editedFields: savedStrategy.textEdited,

@@ -17,6 +17,10 @@ import {
   type PendingRequest, type ReportDocument,
 } from "./report-document";
 
+import { ReportAccountDialog } from "./report-account-dialog";
+import type { ReportTarget } from "./report-document";
+import type { PublishedReport } from "./report-next";
+
 type Props = {
   actions?: HTMLElement | null;
   executionId: string;
@@ -25,7 +29,7 @@ type Props = {
   /** `reportStatus` already said the generated report is complete (its own notices cover the other cases). */
   generatedComplete: boolean;
   busy: boolean;
-  onFinalized?: () => void;
+  onFinalized?: (published?: PublishedReport) => void;
   /** Only the explicit topics action opens its confirmation. */
   onTopics: () => void;
   /** Unsaved text or a save in flight: closing the dialog would lose it, so the dialog asks first. */
@@ -33,7 +37,8 @@ type Props = {
 };
 
 /** Codes after which the shown document is out of date: read it again, keep the user's text. */
-const REREAD = new Set(["REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "REPORT_SOURCE_CONFLICT", "REPORT_NOT_COMPLETE"]);
+const REREAD = new Set(["REPORT_ACCOUNT_CONFLICT", "PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT", "OPC_VERSION_CONFLICT",
+  "REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "REPORT_SOURCE_CONFLICT", "REPORT_NOT_COMPLETE"]);
 
 /**
  * The finished report (R5): read the current version, edit it as a manual version, and 定稿 it into the
@@ -96,16 +101,17 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
   };
   // The question is for the version on screen when it opened; a newer version closes it.
   const askingNow = askedVersion(asking, doc);
-  const submitFinalize = async () => {
+  const submitFinalize = async (target: ReportTarget, path: string) => {
     if (!askingNow || !canFinalize(doc, draft !== null) || working) return;
     const { revision, bodyHash } = askingNow;
-    const request = pending.current = requestFor(pending.current, [executionId, "finalize", revision, bodyHash], () => crypto.randomUUID());
+    const request = pending.current = requestFor(pending.current, [executionId, "finalize", revision, bodyHash, target], () => crypto.randomUUID());
     try {
       const next = await finalize.mutateAsync({ executionId, requestId: request.requestId, expectedRevision: revision,
-        expectedBodyHash: bodyHash }) as ReportDocument;
+        expectedBodyHash: bodyHash, target }) as ReportDocument;
       settle(next);
       setAsking(null);
-      if (next.finalized) onFinalized?.();
+      if (next.finalized) onFinalized?.(next.next && next.destinationId
+        ? { path, draftId: next.next.draftId, sourceVersionId: next.next.sourceVersionId, executionId } : undefined);
     } catch (cause) { setAsking(null); await fail(cause); }
   };
 
@@ -118,11 +124,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
     notices.push({ id: "report-not-final", tone: "warning", text: REPORT_DOC_TEXT.notFinalizable });
   if (problem) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
   const controls = <>
-      {askingNow ? <>
-        <p>{REPORT_DOC_TEXT.finalizeAsk}</p>
-        <Button disabled={busy || working} onClick={() => void submitFinalize()}>{REPORT_DOC_TEXT.finalizeConfirm}</Button>
-        <Button variant="outline" disabled={working} onClick={() => setAsking(null)}>{REPORT_DOC_TEXT.finalizeBack}</Button>
-      </> : draft !== null ? <>
+      {draft !== null ? <>
         <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
         <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
       </> : <>
@@ -148,6 +150,8 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
         {draft.rebased && doc.revision === draft.revision && <details>
           <summary className="text-xs">{REPORT_DOC_TEXT.showLatest}</summary><MessageMarkdown className="mt-2" text={editorText(doc.body)} /></details>}
       </div>}
+    {askingNow && <ReportAccountDialog choices={doc.choices} key={JSON.stringify(doc.choices)} busy={busy || working}
+      onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}/>}
     <ChatNoticeList className="mt-4" notices={notices} />
     {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
     {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}
