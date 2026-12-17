@@ -25,7 +25,8 @@ type Props = {
   /** `reportStatus` already said the generated report is complete (its own notices cover the other cases). */
   generatedComplete: boolean;
   busy: boolean;
-  /** 定稿 succeeded with a next step: the page asks, explicitly, whether to start the first-week topics. */
+  onFinalized?: () => void;
+  /** Only the explicit topics action opens its confirmation. */
   onTopics: () => void;
   /** Unsaved text or a save in flight: closing the dialog would lose it, so the dialog asks first. */
   onUnsaved?: (unsaved: boolean) => void;
@@ -38,7 +39,7 @@ const REREAD = new Set(["REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "
  * The finished report (R5): read the current version, edit it as a manual version, and 定稿 it into the
  * official positioning version. Nothing here calls a model or charges; the server checks every step.
  */
-export function ReportDocumentPanel({ actions, executionId, fallbackBody, generatedComplete, busy, onTopics, onUnsaved }: Props) {
+export function ReportDocumentPanel({ actions, executionId, fallbackBody, generatedComplete, busy, onTopics, onFinalized, onUnsaved }: Props) {
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
@@ -104,7 +105,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
         expectedBodyHash: bodyHash }) as ReportDocument;
       settle(next);
       setAsking(null);
-      // The user chooses the next step from the saved report.
+      if (next.finalized) onFinalized?.();
     } catch (cause) { setAsking(null); await fail(cause); }
   };
 

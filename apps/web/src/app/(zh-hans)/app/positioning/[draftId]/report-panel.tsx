@@ -16,8 +16,8 @@ import { lightPortalClass } from "@/components/design/light-portal";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
 import {
-  AUTO_OPEN_START, REPORT_ACTION, REPORT_ENTRY_RUNNING, REPORT_INTRO, REPORT_TITLE,
-  reportActionLabel, reportAutoOpen, reportFeeText, reportUnfinished, reportView,
+  REPORT_ACTION, REPORT_ENTRY_RUNNING, REPORT_INTRO, REPORT_TITLE,
+  reportActionLabel, reportReadyAfter, reportFeeText, reportUnfinished, reportView,
 } from "./report-gen";
 import { ReportExport } from "./report-export-button";
 import { ReportChargeAction } from "./report-charge-confirm";
@@ -74,15 +74,15 @@ function RoundReportEntry(props: Props) {
   // and coming back in this tab. A saved report of this round keeps its own dialog.
   const paywall = useReportPaywallMemory({ draftId: props.draftId, roundId: props.roundId,
     refusedForMembership: Boolean(report.refusal?.membership), hasReport: Boolean(report.executionId || saved) });
-  const autoOpen = useRef(AUTO_OPEN_START);
+  const observed = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const next = reportAutoOpen(autoOpen.current, report.status);
-    autoOpen.current = next.memory;
-    if (next.open && !open && !reportUnfinished(report.status) && report.status?.candidate) setReady(true);
-    if (open || reportUnfinished(report.status)) setReady(false);
-  }, [report.status, open]);
+    const next = reportReadyAfter(observed.current, report.live?.executionId, report.status);
+    observed.current = next.observed;
+    if (open || next.observed || !report.status?.candidate) setReady(false);
+    else if (next.ready) setReady(true);
+  }, [report.status, report.live?.executionId, open]);
   // The jury (FUSION-REVIEW) sits next to it: it reviews the report of the formal version, whatever this entry shows.
   const jury = <JuryEntry draftId={props.draftId} report={props.report} busy={props.busy} />;
   const benchmarkGate = <ReportBenchmarkGate value={preflight.isError || preflight.isFetching ? undefined : preflight.data}
@@ -116,7 +116,10 @@ function RoundReportEntry(props: Props) {
                   event.currentTarget.querySelector<HTMLButtonElement>("header button")?.click();
               }}>
                 <Dialog.Title className="sr-only">{REPORT_TITLE}</Dialog.Title>
-                <ReportDialog report={report} savedBody={report.executionId ? null : saved}
+                <ReportDialog report={report} onFinalized={() => {
+                  void utils.opc.read.invalidate({ draftId: props.draftId });
+                  void utils.opc.library.invalidate();
+                }} savedBody={report.executionId ? null : saved}
           savedStrategy={report.executionId ? null : savedFormalStrategy(props.report)} busy={props.busy}
           markOf={props.published && props.report?.available && props.report.id ? { draftId: props.draftId, versionId: props.report.id } : undefined}
           edit={saved && !report.executionId && savedFormalEditable(props.report) && props.report?.id
@@ -131,13 +134,13 @@ function RoundReportEntry(props: Props) {
   );
 }
 
-export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, busy, price, onClose, onTopics }:
+export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, busy, price, onClose, onTopics, onFinalized }:
   { report: ReturnType<typeof useReportGen>; savedBody?: string | null; savedStrategy?: ReturnType<typeof savedFormalStrategy>;
     /** A saved formal version with no generation behind it (a jury adoption): it can be edited and 定稿 again (R14). */
     edit?: { draftId: string; projectId: string; versionId: string };
     /** The published formal version the dialog shows, for its 已评审 / 衍生 mark next to the title (Owner 2026-10-20). */
     markOf?: { draftId: string; versionId: string };
-    busy: boolean; price?: number | null; onClose: () => void; onTopics: () => void }) {
+    busy: boolean; price?: number | null; onClose: () => void; onTopics: () => void; onFinalized?: () => void }) {
   // Unsaved report edits live in the panel: closing asks first instead of dropping them silently.
   const unsaved = useRef(false);
   const [trackUnsaved] = useState(() => (value: boolean) => { unsaved.current = value; });
@@ -186,7 +189,8 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
           {writing ? <ReportProgress text={body ?? ""} onClose={close}/>
             : view?.kind === "report" && report.executionId
             ? <ReportDocumentPanel actions={actions} key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
-              generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics} onUnsaved={trackUnsaved} />
+              generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics}
+              onFinalized={onFinalized} onUnsaved={trackUnsaved} />
             : body && (() => {
               const shown = <ReportReader className="mt-4" body={body} streaming={Boolean(report.live && !report.live.stopped)}
                 {...(body === savedBody && savedStrategy ? { data: savedStrategy.data, editedFields: savedStrategy.textEdited,
