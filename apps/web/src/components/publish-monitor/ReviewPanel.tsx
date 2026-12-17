@@ -154,11 +154,22 @@ function ReviewCard({ review, expanded, onToggle }: { review: Review; expanded: 
   );
 }
 
+/** Older readings can refer to a hidden model block. Only show dates from complete host data. */
+export function reviewReading(body: string, tables: unknown) {
+  const text = body.replace(/(?:[（(] *(?:详见|参见|见|查看) *`?coach_json`? *[）)]|(?:详见|参见|见|查看) *`?coach_json`?)/gi, '')
+    .replace(/[`]*coach_json[`]*/gi, '复盘数据').replace(/[`]*\bnot_run\b[`]*/gi, '没有执行');
+  const stage = (tables as { stage?: Record<string, unknown> } | null)?.stage;
+  const first = stage?.first_post_at, last = stage?.last_post_at;
+  if (typeof first !== 'string' || typeof last !== 'string' || typeof stage?.posts_8w !== 'number'
+    || !Number.isFinite(Date.parse(first)) || !Number.isFinite(Date.parse(last))) return text;
+  return `近八周共发布 ${stage.posts_8w} 条作品，发布日期为 ${formatDay(first)} 至 ${formatDay(last)}。\n\n${text}`;
+}
+
 function ReviewBody({ review, busy, onDownload }: { review: Review; busy: boolean; onDownload: () => void }) {
   const { rows, weeks, coach } = reviewTable(review.tables);
   return (
     <div className={styles.reviewBody}>
-      <div className={styles.reviewText}><MessageMarkdown text={review.body!} /></div>
+      <div className={styles.reviewText}><MessageMarkdown text={reviewReading(review.body!, review.tables)} /></div>
       <div className={styles.reviewData}>
         {weeks.length > 0 && (
           <ul className={styles.reviewWeeks}>

@@ -31,7 +31,8 @@ import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage
   MentorWelcome } from "@/components/chat-display/mentor-messages";
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
 import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
-import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
+import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn";
+import { benchmarkPlacement, TurnRefused } from "./mentor-turn-path";
 import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery"; import { ImageDropHint } from "@/components/opc/composer-image";
 import { ChatPhotoStrip } from "@/components/chat-display/runtime-messages";
 import { TURN_IMAGES_LOST, useTurnImages, withoutImages } from "@/components/opc/turn-images";
@@ -51,7 +52,8 @@ import { clearSavedFields, freeAnswerSource, isHostAction, noteSavedFields, nudg
 type Step = { id: string; title: string; dependsOn?: string[] };
 import { type Information, type StepEnvelope } from "./confirm-envelope";
 import { MentorTurnSteps } from "./mentor-turn-steps"; import { WorkspaceSkeleton } from "@/components/opc/workspace-skeleton";
-import { ResearchSessionPanel, useResearchCalls } from "@/components/research/research-session";
+import { researchRefreshInput } from "@/components/research/research-session-model";
+import { ResearchSessionBenchmarks, ResearchSessionPanel, useResearchCalls } from "@/components/research/research-session";
 /** The retained mentor request is either wrapped in `request` or legacy top-level. */
 export default function PositioningDraft({ params }: { params: Promise<{ draftId: string }> }) {
   const { draftId } = use(params);
@@ -140,7 +142,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     }).find(request=>request?.draftId===draftId&&request.input?.trim());
     setPendingBubble(retained??null);
   },[read.data,hydratedDraft,draftId]);
-
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({});
   const [informationConflicts, setInformationConflicts] = useState<Record<string, { current: Record<string, Information>; fields: string[] }>>({});
   const infoEditsRef = useRef(infoEdits);
@@ -444,7 +445,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     try{await run(async()=>{await flushInformation(step.id);clearSavedFields(sessionStorage,draftId);await resumeStepEnvelope(step,fixed);});}
     finally{mentorSendInFlight.current=false;}
   }
-
   function recoverPendingStep(step: Step, quiet = false) { setActiveStep(step.id); return recoverStep(step, quiet); } // Retry; also the automatic path.
   async function recoverStep(step: Step, quiet = false) {
     const key = "opc-step:" + draftId + ":" + step.id;
@@ -528,6 +528,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         .map((execution) => [execution.executionId, execution]),
     ).values(),
   );
+  const tableAt = benchmarkPlacement(mentorExecutions, turnPath.view?.calls ?? []);
   const settledTurns = mentorExecutions.filter(execution => executionSettled(history.data, execution.executionId)).length;
   const hasPendingConfirmation = steps.some(step => confirmation.envelopeState(step.id).kind === "valid");
   /** A streaming reply whose execution is not in history yet. */
@@ -627,8 +628,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           const sendLocked = busy || Boolean(history.data?.activeExecution) || openingSteps.includes(step.id) || Boolean(pendingMentor) ||
             hasPendingConfirmation || hasPendingStepRequest || free.busy, replying = sendLocked && !recoveryNeedsUser.length;
           const nudged = s.valid || infoEdits[step.id] ? [] : savedFields(sessionStorage, draftId, step.id, d.information[step.id].schema);
-          chatShown = true; // Its message list carries the page's notices.
-          // "这一步先到这里" sits at the foot of the right panel (v5).
+          chatShown = true;
+          const off = sendLocked || snap.state !== "draft" || mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id;
           if (snap.state === "draft" && !s.valid && offersStepSummary(mentorExecutions.filter(execution => {
             const turn = mentorTurns.get(execution.executionId);
             return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
@@ -662,13 +663,11 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                           : pendingBubble && { ...pendingBubble, roundId: d.roundId } });
                       const cardLocked = !status.onShownStep || execution.state !== "completed" || sendLocked || snap.state !== "draft";
                       const openCard = reply.card && !status.answered && !liveOnly ? reply.card : null;
-                      // An answer to the card above: the question, then "✓ the answer" (v5); a click on 这一步先到这里 or 清单 is not one.
                       const answered = asked && !isHostAction(execution.input) && askedCard?.stepId === turn?.stepId
                         ? askedCard?.card : null;
                       askedCard = reply.card && { card: reply.card, stepId: turn?.stepId };
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
-                          {/* The host opens the step itself: no fabricated user message. */}
                           {asked && (answered ? <><AnsweredQuestion card={answered} answer={execution.input ?? ""}/><ChatPhotoStrip photos={photos}/></>
                             : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"} photos={photos}/>)}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
@@ -678,7 +677,9 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                           {openCard && <div ref={cardView.ref} className={questionStyles.inChat}>
                             <QuestionCardView card={openCard} disabled={cardLocked} onOther={focusReply}
                               onAnswer={(input, optionIndex) => void ask(step, input, {executionId: execution.executionId, optionIndex})}/></div>}
-                          {/* Polling follows a running turn; the retry is for one that stopped advancing. */}
+                          {tableAt === execution.executionId && read.data?.sessionId && <ResearchSessionBenchmarks
+                            sessionId={read.data.sessionId} disabled={off}
+                            onRefresh={async grant => { await ask(step, researchRefreshInput(grant.platform, grant.account), undefined, grant.refreshId); }}/>}
                           <ChatNoticeList notices={[cut.under(execution, turn, sendLocked), mentorTurnNotice(execution.executionId, reply.notice,
                             !busy && execution.executionId === history.data?.activeExecution && turnNeedsRetry(execution, stale)
                             ? { onClick: () => void run(() => execute.mutateAsync({ executionId: execution.executionId })) } : null)]}/>
@@ -693,8 +694,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                   {liveOnly?.text&&<MentorLiveReply text={liveOnly.text}/>}
                   {liveOnly?.card && <div ref={cardView.ref} className={questionStyles.inChat}><QuestionCardView card={liveOnly.card} disabled/></div>}
                   {read.data?.sessionId && <ResearchSessionPanel sessionId={read.data.sessionId} settledTurns={settledTurns} {...research.panel}
-                    disabled={replying ? "busy" : sendLocked || snap.state !== "draft" ||
-                      mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id}
+                    tablePlaced={Boolean(tableAt)} disabled={replying ? "busy" : off}
                     onSend={(text, refreshId) => ask(step, text, undefined, refreshId)}/>}
                   {/* "请看一眼再确认" is a message in the conversation too (v5). */}
                   {snap.state === "draft" && !s.valid && <StepConfirmCard

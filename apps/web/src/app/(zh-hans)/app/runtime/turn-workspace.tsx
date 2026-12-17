@@ -36,8 +36,8 @@ import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 import { TURN_CONTINUE, TURN_PAUSED_NOTICE } from './turn-notices';
 import { workRowsOf } from './turn-work-rows';
 import { useStoredSendCleanup } from './use-stored-send-cleanup';
-import { useTurnChat } from './use-turn-chat';
-import { firstSendDone, useFirstSendWatch } from './first-send-watch';
+import { useTurnChat, visibleChatText, withCompletedReply } from './use-turn-chat';
+import { firstSendDone, markerMatches, useFirstSendWatch } from './first-send-watch';
 import workStyles from './runtime-work.module.css';
 import { READ_RETRY } from '@/trpc/read-retry';
 import { QueryNotice } from '@/components/opc/query-notice';
@@ -164,7 +164,10 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
   const chosenSkill = choices.data?.skills.find(skill => skill.moduleId === skillId);
   const compareSkill = { ready: Boolean(choices.data && (!skillId || chosenSkill)),
     skill: chosenSkill ? { kind: 'skill' as const, moduleId: chosenSkill.moduleId, revisionId: chosenSkill.revisionId } : undefined };
-  const messages = chat.view?.messages ?? [];
+  const messages = withCompletedReply(chat.view?.messages ?? [], chat.completed);
+  const liveText = visibleChatText(chat.live?.text ?? '', outgoing ?? '');
+  const starting = !messages.length && (handoff === 'reading' || (handoff === 'ready' && Boolean(input.trim()) && !outgoing
+    && typeof window !== 'undefined' && markerMatches(sessionStorage, sessionId, location.href)));
   const turns = messages.filter(m => m.role === 'assistant');
   // CONTENT-CONVERSATION-2 PR3b: the newest reply asked for the minutes (the user said so in the chat): start them once that reply
   // has closed, as the button would, with the request id of that turn (a reload or another tab finds it started).
@@ -211,7 +214,8 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
       actions: [{ label: TURN_CONTINUE, onClick: () => void chat.resume() }] }] : [];
   // A minutes turn holds the conversation too, but it writes no reply here: no pending reply for it.
   // A continuation sends no message of the user's: its reply is written right after the cut one.
-  const pendingText = outgoing ?? (chat.continuing || (chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes' && !paused) ? '' : null);
+  const pendingText = chat.completed ? null : (chat.sending ? outgoing : null) ??
+    (chat.continuing || (chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes' && !paused) ? '' : null);
   const cutNotice = chat.continuing ? null : cut.notice(chat.busy, turnId => void chat.continueCut(turnId, cut.refused));
   return <WorkspaceFrame area="chat" idleMenuReady={!!chat.view} revealRight={reveal} rightOpen={panelOpen}
     turnBusy={chat.creditsBusy}
@@ -228,11 +232,12 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
         disabled={chat.sending || Boolean(chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes') || !chat.view?.messages.length}
         onStarted={() => { setPanelOpen(true); setReveal(n => n + 1); }}/>}/>
       <div ref={scrollArea} className={workStyles.scrollArea} aria-label="对话记录">
-        {!messages.length && !outgoing && (chat.view ? <RuntimeEmptyState text="输入一条消息，发送后可刷新查看记录。"/> : <RuntimeLoadingState />)}
+        {!messages.length && pendingText === null &&
+          (chat.view && !starting ? <RuntimeEmptyState text="输入一条消息，发送后可刷新查看记录。"/> : <RuntimeLoadingState />)}
         <section className={workStyles.transcript}>
           {turns.map((reply, index) => { const steps = reply.turnId === null ? [] : chat.stepsByTurn.get(reply.turnId) ?? reply.steps ?? [];
             const cardsHere = placedCards.get(index);
-            return <Fragment key={reply.seq}>
+            return <Fragment key={reply.turnId == null ? reply.seq : "turn-" + reply.turnId}>
             {unansweredAt(index)}
             {cardsHere && <CompareThread cards={cardsHere} names={compare.names} onQuote={update}
               onAdopted={() => { void compare.refresh(); void chat.reload(); }}/>}
@@ -254,12 +259,12 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
           {placedCards.get(turns.length) && <CompareThread cards={placedCards.get(turns.length)!} names={compare.names} onQuote={update}
             onAdopted={() => { void compare.refresh(); void chat.reload(); }}/>}
           {pendingText !== null && <>
-            {pendingText && <RuntimePendingMessage text={pendingText} sending={chat.sending}/>}
+            {pendingText && <RuntimePendingMessage text={pendingText} sending={chat.sending} accepted={chat.accepted}/>}
             <RuntimeTurnView>
-              <TurnStepList steps={chat.live?.steps ?? []} live hasText={Boolean(chat.live?.text.trim())}/>
+              <TurnStepList steps={chat.live?.steps ?? []} live hasText={Boolean(liveText.trim())}/>
               <AgentWorkStatus items={chat.live?.rows ?? []}/>
               {chat.live?.trimmed.map(line => <ChatInlineNotice key={line} tone="status">{line}</ChatInlineNotice>)}
-              {chat.live?.text.trim() && <RuntimeReply text={chat.live.text} streaming/>}
+              {liveText.trim() && <RuntimeReply text={liveText} streaming/>}
             </RuntimeTurnView>
           </>}
           <ChatNoticeList notices={notices}/>

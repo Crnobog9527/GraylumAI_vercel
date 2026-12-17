@@ -34,7 +34,7 @@ export function ReportExport(props: Props) {
         source = { body: doc.body, strategy: doc.strategy, notes: [...(props.notes ?? []),
           ...(doc.finalized ? [finalizedNotice(doc.version)] : []), ...(doc.manuallyEdited ? [REPORT_DOC_TEXT.edited] : [])] };
       }
-      downloadReport(reportExportMarkdown(source));
+      downloadReport(reportExportMarkdown(source), source.strategy?.data.data.accountKit?.name);
       setNotice(T.done);
     } catch {
       setNotice(T.failed);

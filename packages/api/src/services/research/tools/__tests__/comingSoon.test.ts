@@ -38,7 +38,10 @@ describe('Xiaohongshu is listed but closed (Owner 2026-12-11)', () => {
       const out = parse(comingSoonResult(args)!);
       expect(out).toMatchObject({ status: 'not_supported', reason: PLATFORM_COMING_SOON });
       expect(out.message).toContain('小红书对标即将支持');
-      expect(out.message).toContain('没有扣积分');
+      for (const line of [out.message, out.nextStep]) {
+        expect(line).toContain('没收查询费');
+        expect(line).not.toContain('没有扣积分');
+      }
       expect(out.nextStep).toContain('抖音');
     }
     expect(comingSoonResult({ platform: 'douyin', keywords: ['露营'] })).toBeNull();
