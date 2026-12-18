@@ -109,6 +109,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       continue;
     }
     // Room for the account's own sub-calls plus any extra post pages its platform may need.
+    let channelHandle: string | undefined;
     const extraPages = BENCHMARK_EXTRA_POST_PAGES[account.platform] ?? 0;
     if (account.platform === 'youtube' && account.account.startsWith('@')) {
       const handle = account.account;
@@ -127,6 +128,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         partial = true;
         continue;
       }
+      channelHandle = handle;
       (ctx.channelNames ??= new Map()).set(channel.id, handle);
       account = { platform: 'youtube', account: channel.id };
     }
@@ -159,7 +161,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
     let dispatched = claim.resumed === true;
     let dispatchedHere = false;
     let supplierStarted = false;
-    const fetchContext = { ...ctx, subcall: { ...ctx.subcall,
+    const fetchContext = { ...ctx, channelHandle, subcall: { ...ctx.subcall,
       beforeSend: async () => {
         if (ctx.subcall.beforeSend && !await ctx.subcall.beforeSend()) return false;
         if (!dispatched) dispatched = dispatchedHere = await ctx.store.fetchDispatch(claim.fetchId, claim.attempt);

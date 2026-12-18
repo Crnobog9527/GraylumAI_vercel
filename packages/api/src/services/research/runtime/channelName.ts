@@ -6,5 +6,6 @@ export function channelName(value: unknown) {
 
 /** Details must belong to the channel whose ID the host requested. */
 export function verifiedAuthor(account: string, fields?: Record<string, unknown>) {
-  return fields?.authorId === account ? channelName(fields.author) : undefined;
+  const name = fields?.authorId === account ? channelName(fields.author) : undefined;
+  return name === account ? undefined : name;
 }

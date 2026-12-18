@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { swallow } from '../../../lib/swallow';
+import { youtubeHandle } from '../tools/accountLinks';
 import { verifiedAuthor } from './channelName';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
@@ -156,22 +157,36 @@ export async function researchBenchmarks(db: Db | null, actor: string, sessionId
   // Never expose the operation itself. Missing or deleted evidence leaves the original account id and metrics alone.
   const items: Array<z.infer<typeof benchmark> & { displayName?: string }> = rows;
   const details = z.object({ state: z.literal('succeeded'), result: z.object({
-    call: z.object({ platform: z.literal('youtube'), dataKind: z.literal('post_detail') }),
+    call: z.object({ platform: z.literal('youtube'), dataKind: z.enum(['post_detail', 'account_posts']), query: z.string().optional() }),
+    channelHandle: z.string().optional(),
     items: z.array(z.object({ fields: z.record(z.string(), z.unknown()) })),
   }) });
   const youtube = items.filter(row => row.platform === 'youtube');
   for (let start = 0; start < youtube.length; start += 4) {
     await Promise.all(youtube.slice(start, start + 4).map(async row => {
-      // An account_posts timestamp cannot identify the author. Try the subscriber evidence as well.
-      for (const ref of new Set([row.refs.lastPublishedAt[0], row.refs.followers[0]])) {
+      // A list date or view count can survive even when no detail backs the subscriber count.
+      // Read at most one cited operation per metric and prefer a verified detail over the list.
+      let listName: string | undefined, handle: string | undefined;
+      const refs = [row.refs.lastPublishedAt, row.refs.followers, row.refs.medianViews, row.refs.postsPerWeek, row.refs.engagementRate];
+      const seen = new Set<string>();
+      for (const [ref] of refs) {
         if (!ref) continue;
         const [operation, index] = ref.split('#');
+        if (!operation || seen.has(operation)) continue;
+        seen.add(operation);
         const result = await swallow('research_channel_name_read_failed',
           rpc(db, 'research_runtime_read', { a: actor, s: sessionId, e: null, p_kind: 'operation', p_id: operation }), null);
         const parsed = details.safeParse(result);
-        const name = parsed.success && verifiedAuthor(row.account, parsed.data.result.items[Number(index) - 1]?.fields);
-        if (name) { row.displayName = name; break; }
+        if (!parsed.success) continue;
+        const { call, items, channelHandle } = parsed.data.result;
+        if (call.query !== undefined && call.query !== row.account) continue;
+        const name = verifiedAuthor(row.account, items[Number(index) - 1]?.fields);
+        if (name && call.dataKind === 'post_detail' && !name.startsWith('@')) { row.displayName = name; return; }
+        if (name && !name.startsWith('@')) listName ??= name;
+        if (call.query === row.account && channelHandle) handle ??= youtubeHandle(channelHandle) ?? undefined;
+        if (name?.startsWith('@')) handle ??= name;
       }
+      if (listName || handle) row.displayName = listName ?? handle;
     }));
   }
   return { items };

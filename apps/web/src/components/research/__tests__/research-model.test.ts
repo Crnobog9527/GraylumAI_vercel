@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from "vitest";
 import {
-  cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
+  benchmarkLabel, cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
 } from "../benchmark-table-model";
 import { callCredits, creditAmount, DATA_SOURCE_NOTE, describeCall, MISSING_TEXT } from "../research-model";
 import {
@@ -129,6 +129,16 @@ describe("benchmark table", () => {
     // 20:30 UTC on 31 Oct is already 1 Nov east of UTC: the date is the UTC one whatever the viewer's zone.
     expect(formatLastUpdate("2026-10-31T20:30:00Z", NOW)).toContain("2026-10-31");
     expect(cellText(ROWS[1]!, "medianViews", NOW)).toBe(MISSING_TEXT);
+  });
+
+  it("never promotes a channel ID to the display name or the source label", () => {
+    const account = "UC" + "x".repeat(22);
+    const row = { ...ROWS[0]!, platform: "youtube" as const, account };
+    expect(benchmarkLabel(row, 0)).toBe("频道 1（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: account }, 1)).toBe("频道 2（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: "@craft手作" }, 0)).toBe("@craft手作");
+    expect(numberSources([row]).entries[0]?.account).toBe("YouTube 频道 1（未获取名称）");
+    expect(row.account).toBe(account);
   });
 
   it("numbers sources by evidence record in reading order; a missing cell cites nothing", () => {

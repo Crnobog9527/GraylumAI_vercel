@@ -58,7 +58,7 @@ export function SearchCharges({ charges }: { charges: SearchCharge[] }) {
           </li>
         ))}
       </ul>
-      <p className={styles.hint}>每项按两位小数显示；整次回复的费用合计后统一向上取整一次，所以各项相加可能和这条记录略有出入。</p>
+      <p className={styles.hint}>这里只列搜索费用。整次回复还包括模型等费用，合计后统一向上取整。</p>
     </section>
   );
 }
