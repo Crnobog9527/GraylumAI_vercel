@@ -19,6 +19,18 @@ export interface SearchCharge {
   userCredits: string | null;
 }
 
+/** Sum settled decimal strings before rounding for display, independent of the reply's ledger rounding. */
+export function searchSubtotal(charges: SearchCharge[]): string | null {
+  if (charges.some(c => c.settlement === null)) return null;
+  const amounts = charges.filter(c => c.settlement === "tool_usage").map(c => c.userCredits ?? "");
+  if (!amounts.length || amounts.some(value => creditAmount(value) === null)) return null;
+  const parts = amounts.map(value => value.split("."));
+  const scale = Math.max(1, ...parts.map(([, fraction]) => fraction?.length ?? 0));
+  const sum = parts.reduce((total, [whole, fraction = ""]) => total + BigInt(whole + fraction.padEnd(scale, "0")), BigInt(0));
+  const digits = String(sum).padStart(scale + 1, "0");
+  return creditAmount(digits.slice(0, -scale) + "." + digits.slice(-scale));
+}
+
 /** One line of outcome text per settlement. */
 export function chargeText(charge: SearchCharge): string {
   switch (charge.settlement) {
@@ -44,14 +56,15 @@ export function SearchCharges({ charges }: { charges: SearchCharge[] }) {
     return request ? [{ charge, request }] : [];
   });
   if (rows.length === 0) return null;
+  const subtotal = rows.length === charges.length ? searchSubtotal(charges) : null;
   return (
     <section aria-label="本次回复里的搜索" className={styles.charges}>
-      <p className={styles.head}>其中搜索 {rows.length} 次</p>
+      <p className={styles.head}>其中搜索 {rows.length} 次{subtotal && `，共 ${subtotal} 积分`}</p>
       <ul className={styles.chargeList}>
         {rows.map(({ charge, request }) => (
           <li key={charge.callId} className={styles.chargeRow}>
             <span className={styles.chargeWhat}>
-              <span>{request.query || "（未提供）"}</span>
+              <span>{request.line.startsWith("YouTube") && /^UC[\w-]{22}$/.test(request.query ?? "") && "频道 ID "}{request.query || "（未提供）"}</span>
               <span className={styles.callMeta}>{request.line}</span>
             </span>
             <span className={styles.chargeAmount} data-charged={charge.settlement === "tool_usage"}>{chargeText(charge)}</span>
