@@ -31,7 +31,7 @@ const trpcMock = `
     fusionReview: { available: { useQuery: () => q({ enabled: true, debate: true }) } },
     publishMonitor: { features: { useQuery: () => q({ publish: true, ownData: true, weeklyReview: true }) } },
     user: { getEntitlements: { useQuery: () => q({ level: window.__level ?? 'free' }) } },
-    settings: { getMembershipPlans: { useQuery: () => window.__failed ? { ...q(null), isError: true } : q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
+    settings: { getMembershipPlans: { useQuery: () => window.__failed === "loading" ? { isLoading: true } : window.__failed ? { ...q(null), isError: true } : q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
     payments: {
       getMembershipEligibilityMatrix: { useQuery: () => q({ entries: [] }) },
       methodMembership: { useQuery: () => q({ mode: 'test', routes, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: true, goldFirstMonthUsd: 49, founderUsd: 496,
@@ -93,7 +93,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(view: string, width: number, level = 'free', failed = false): Promise<{ page: Page; errors: string[] }> {
+async function open(view: string, width: number, level = 'free', failed: boolean | 'loading' = false): Promise<{ page: Page; errors: string[] }> {
   const page = await browser.newPage({ viewport: { width, height: 760 } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -329,3 +329,15 @@ for (const width of [390, 1440]) it('shows available founder seats and protects 
     } finally { await page.close(); }
   }
 }, 30000);
+
+for (const width of [390, 1440]) it('keeps close visible while plans load at ' + width, async () => {
+  const { page } = await open('jury', width, 'free', 'loading');
+  try {
+    await browserExpect(page.getByText('正在读取价格…')).toBeVisible();
+    const close = page.getByRole('button', { name: '关闭', exact: true });
+    await browserExpect(close).toHaveCSS('color', 'rgb(38, 38, 38)');
+    if (shots) await page.screenshot({ path: `${shots}/loading-${width}.png` });
+    await close.click();
+    expect(await page.evaluate(() => Reflect.get(window, '__closes'))).toBe(1);
+  } finally { await page.close(); }
+});
