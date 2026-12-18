@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { formatUsd, packDiscountLabel, pickPaywallPlans, type PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import { PRICING_COPY as COPY, pricingFaqItems } from './pricingContent';
@@ -65,7 +66,9 @@ export function PricingFaq() {
       {pricingFaqItems.map(item => (
         // On a phone the whole head of the card opens it (the padding belongs to the question), not only its line of words.
         <details key={item.question} data-card="" className="rounded-[var(--pub-radius-card,18px)] border p-4 max-sm:p-0" style={card}>
-          <summary className="cursor-pointer font-medium max-sm:p-4" style={{ color: 'var(--text-primary)' }}>{item.question}</summary>
+          <summary className="flex list-none cursor-pointer items-center justify-between gap-3 font-medium max-sm:p-4 [&::-webkit-details-marker]:hidden"
+            style={{ color: 'var(--text-primary)' }}>{item.question}
+            <ChevronDown aria-hidden size={18} className="shrink-0 in-open:rotate-180"/></summary>
           <p className="mt-3 text-sm leading-7 max-sm:mt-0 max-sm:px-4 max-sm:pb-4" style={{ color: 'var(--text-secondary)' }}>{item.answer}</p>
         </details>
       ))}

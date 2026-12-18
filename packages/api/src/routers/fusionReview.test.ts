@@ -59,12 +59,14 @@ it('mine rejects anonymous access and incomplete cursors', async () => {
 it('available tells a signed-in user whether the review is switched on, and fails closed', async () => {
   const settings = await import('../services/fusion/settings');
   const read = vi.spyOn(settings, 'readFusionSettings');
-  read.mockResolvedValueOnce({ review: { enabled: true } } as never);
-  expect(await mineFixture().caller.available()).toEqual({ enabled: true });
+  read.mockResolvedValueOnce({ review: { enabled: true, maxRounds: 2 } } as never);
+  expect(await mineFixture().caller.available()).toEqual({ enabled: true, debate: true });
+  read.mockResolvedValueOnce({ review: { enabled: true, maxRounds: 1 } } as never);
+  expect(await mineFixture().caller.available()).toEqual({ enabled: true, debate: false });
   read.mockResolvedValueOnce({ review: { enabled: false } } as never);
-  expect(await mineFixture().caller.available()).toEqual({ enabled: false });
+  expect(await mineFixture().caller.available()).toEqual({ enabled: false, debate: false });
   read.mockRejectedValueOnce(new Error('down'));
-  expect(await mineFixture().caller.available()).toEqual({ enabled: false });
+  expect(await mineFixture().caller.available()).toEqual({ enabled: false, debate: false });
   await expect(mineFixture(false).caller.available()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   read.mockRestore();
 });
