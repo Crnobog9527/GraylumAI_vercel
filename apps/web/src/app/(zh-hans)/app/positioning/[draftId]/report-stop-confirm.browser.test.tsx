@@ -33,6 +33,7 @@ beforeAll(async () => {
     const choices=params.has('failure')?undefined:params.has('new')?{accounts:[],taken:[]}:
       {accounts:[existing],taken:['youtube'],bound:params.has('bound')?'channel':null};
     const doc={body:'## 结论\\n完整报告正文',revision:1,bodyHash:'a'.repeat(64),candidate:true,choices};
+    export function useSample(body,data){doc.body=body;doc.strategy={data};}
     const query=data=>({useQuery:()=>({data})});
     const utils={runtime:{reportDocument:{setData:(_,value)=>Object.assign(doc,value)}},credits:{getBalance:{invalidate:noop}}};
     export const trpc={useUtils:()=>utils,runtime:{
@@ -85,12 +86,17 @@ beforeAll(async () => {
           import {ReportReader} from '@/components/chat-display/report-view/report-reader';
           import {SAMPLE_REPORT_BODY_WITH_DATA} from '@/components/chat-display/fixtures/report';
           import footer from '@/components/opc/positioning-result.module.css';
+          import {useSample} from '@/trpc/client';
+          import {parseReportBody} from '@repo/api/src/shared/reportData';
+          const data=parseReportBody(SAMPLE_REPORT_BODY_WITH_DATA).data;
+          data.data.benchmarks.accounts.forEach((a,i)=>a.metrics={followers:i?7500:18000});
+          if(location.search.includes('dialog')) useSample(SAMPLE_REPORT_BODY_WITH_DATA,data);
           function App(){
             if(location.search.includes('account'))return <ReportDialog busy={false} report={{executionId:'execution',
               status:{candidate:true,completeness:'complete',state:'completed',body:'完整报告正文'}}}
               onClose={()=>document.body.dataset.close='yes'} onTopics={()=>document.body.dataset.topics='yes'}/>;
             return location.search === '?reader' ? <main style={{background:'white',color:'#262626',maxWidth:960,margin:'auto',padding:16}}>
-            <ReportReader body={SAMPLE_REPORT_BODY_WITH_DATA}/></main> : <div className={footer.panelFooter}><ReportEntry draftId="draft" sessionId="session" projectId="project" roundId="round"
+            <ReportReader body={SAMPLE_REPORT_BODY_WITH_DATA} data={data}/></main> : <div className={footer.panelFooter}><ReportEntry draftId="draft" sessionId="session" projectId="project" roundId="round"
             confirmed={true} busy={false} onTopics={()=>{}}/></div>;}
           createRoot(document.getElementById('root')).render(<App/>);`;
       } }],
@@ -202,7 +208,13 @@ for (const width of [1280, 390]) it('chooses or creates an account, then waits f
       await confirm.getByLabel('账号名').fill('@wrong');
       await ui(submit).toBeDisabled();
       await confirm.getByLabel('账号名').fill('Weekend');
-    } else await confirm.getByLabel('存到哪个账号').selectOption('channel');
+    } else {
+      const choose = confirm.getByRole('button', { name: 'YouTube · 周末会计' });
+      await choose.click();
+      await confirm.getByText('换一个').click();
+      await ui(submit).toBeDisabled();
+      await choose.click();
+    }
     await ui(submit).toBeEnabled();
     if (shots) await page.screenshot({ path: shots + '/confirm-' + width + '.png' });
     await submit.click();
@@ -240,5 +252,21 @@ for (const state of ['running', 'completed', 'failure', 'disabled']) it('respect
     await ui(page.getByText('打开选题对话')).toHaveAttribute('href', '/app/positioning/draft/topics');
     if (state === 'disabled') await ui(page.getByText(/评审/)).toHaveCount(0);
     else await ui(page.getByText(state === 'running' ? '看评审进度' : '看评审结果')).toHaveAttribute('href', '/app/positioning/draft/review/review');
+  } finally { await page.close(); }
+}, 20000);
+
+for (const width of [390, 1280]) it('keeps the report header and dark final action in view at ' + width, async () => {
+  const page = await open(false, width, false, '?account&dialog');
+  try {
+    const finish = page.getByRole('button', { name: '定稿', exact: true });
+    await ui(finish).toHaveCSS('background-color', 'rgb(38, 38, 38)');
+    await ui(page.getByText(/1.8 万.*粉丝|1.8万.*粉丝|18,000 粉丝|18000 粉丝/)).toBeVisible();
+    if (shots) await page.screenshot({ path: shots + '/dialog-' + width + '.png' });
+    await page.getByRole('button', { name: /展开完整报告/ }).click();
+    await page.getByText('导出报告', { exact: true }).scrollIntoViewIfNeeded({ timeout: 5000 });
+    await ui(page.getByRole('button', { name: '关闭完整运营策略报告' })).toBeInViewport({ ratio: 1 });
+    await ui(finish).toBeInViewport({ ratio: 1 });
+    await ui(page.locator('td').last()).toHaveCSS('color', 'rgb(38, 38, 38)');
+    if (shots) await page.screenshot({ path: shots + '/bottom-' + width + '.png' });
   } finally { await page.close(); }
 }, 20000);

@@ -22,6 +22,7 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
   const platforms = ADD_PLATFORMS.filter(p => !platformComingSoon(p) && !choices?.taken.includes(p));
   const [selected, select] = useState(choices?.bound || (choices?.accounts.length ? "" : "new"));
   const [channel, setChannel] = useState<string>(platforms.includes("youtube") ? "youtube" : platforms[0]);
+  const [switching, setSwitching] = useState(false);
   const [value, setValue] = useState("");
   const account = value.trim().toLowerCase();
   const existing = choices?.accounts.find(a => a.projectId === selected);
@@ -50,15 +51,19 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
         <fieldset disabled={busy}>
           {!choices || (choices.bound ? !existing : !choices.accounts.length && !platforms.length)
             ? <p role="alert">暂时没有可用账号。<button type="button" onClick={onRetry}>重新读取</button></p>
-            : choices.bound && existing ? <div>存到哪个账号<b>{platformName(existing.platform)} · {existing.name}</b></div>
-            : <>
-              <label>存到哪个账号
-                <select value={selected} onChange={e => select(e.target.value)}>
-                  <option value="" disabled>选择账号</option>
-                  {choices.accounts.map(a => <option key={a.projectId} value={a.projectId}>{platformName(a.platform)} · {a.name}</option>)}
-                  {platforms.length > 0 && <option value="new">新建账号</option>}
-                </select>
-              </label>
+            : existing && !switching ? <div className={styles.destination}>
+              <span aria-hidden>{Array.from(existing.name)[0]}</span>
+              <div>存到哪个账号<b>{platformName(existing.platform)} · {existing.name}</b></div>
+              {!choices.bound && (choices.accounts.length > 1 || platforms.length > 0) &&
+                <button type="button" onClick={() => setSwitching(true)}>换一个</button>}
+            </div> : <>
+              {!choices.bound && !!choices.accounts.length && <div role="group" aria-label="存到哪个账号" className={styles.options}>
+                {choices.accounts.map(a => <button type="button" key={a.projectId} onClick={() => {
+                  select(a.projectId); setSwitching(false);
+                }}>{platformName(a.platform)} · {a.name}</button>)}
+                {platforms.length > 0 && <button type="button" onClick={() => { select("new"); setSwitching(false); }}>新建账号</button>}
+              </div>}
+              {!choices.accounts.length && <b>存到哪个账号 · 新建账号</b>}
               {create && <>
                 <label>平台<select value={channel} onChange={e => setChannel(e.target.value)}>
                   {platforms.map(p => <option value={p} key={p}>{platformName(p)}</option>)}
@@ -70,7 +75,7 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
         </fieldset>
         <footer>
           <Dialog.Close disabled={busy}>再看看</Dialog.Close>
-          <button className={styles.primary} disabled={busy || !(existing || (create && valid))} onClick={confirm}>确定定稿</button>
+          <button className={styles.primary} disabled={busy || switching || !(existing || (create && valid))} onClick={confirm}>确定定稿</button>
         </footer>
       </Dialog.Content>
     </Dialog.Portal>

@@ -129,12 +129,12 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
         <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
       </> : <>
         <p><strong>看着没问题，就定稿</strong>定稿后，报告会成为正式定位，之后的选题都按它来。</p>
-        <Button disabled={busy || working || !canFinalize(doc, false)}
-          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
-          {REPORT_DOC_TEXT.finalize}</Button>
         <Button variant="outline" disabled={busy || working}
           onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
           {REPORT_DOC_TEXT.edit}</Button>
+        <Button disabled={busy || working || !canFinalize(doc, false)}
+          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
+          {REPORT_DOC_TEXT.finalize}</Button>
       </>}
   </>;
   const length = draft === null ? 0 : reportLength(draft.text);

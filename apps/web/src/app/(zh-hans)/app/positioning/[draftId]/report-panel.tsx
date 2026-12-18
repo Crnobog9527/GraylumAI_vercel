@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Library, X } from "lucide-react";
 import { trpc } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -186,10 +186,11 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
           <Check size={52} aria-hidden="true"/>
           <h2 role="status">定稿了</h2>
           <p>报告已存进资料库</p>
-          <span>资料库 › {published.path}</span>
+          <span><Library size={15} aria-hidden className="inline"/> 资料库 › {published.path}</span>
           <ReportNext draftId={published.draftId} sourceVersionId={published.sourceVersionId} busy={busy} onTopics={onTopics}/>
           <div className={account.secondary}>
             <button onClick={() => setPublished(undefined)}>查看报告</button>
+            <a href="/app/library">去资料库看看</a>
             <ReportExport executionId={published.executionId} notes={view?.kind === "report" ? view.notices : []}/>
           </div>
         </div>
@@ -197,7 +198,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
     </div>
   );
   return (
-    <div ref={root} tabIndex={-1} className={layout.dialog}
+    <div ref={root} tabIndex={-1} className={layout.dialog} data-writing={writing}
       onKeyDown={event => { if (event.key === "Escape" && !confirmClose) close(); }}>
       <header>
         <h2>{writing ? "正在写你的完整报告" : REPORT_TITLE} <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>

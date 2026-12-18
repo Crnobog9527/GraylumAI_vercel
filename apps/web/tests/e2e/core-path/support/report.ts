@@ -103,8 +103,8 @@ export async function finalizeReport(page: Page) {
   await dialog.getByRole('button', { name: '定稿', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: '定稿这份报告？' });
   await expect(confirm).toBeVisible();
-  const choose = confirm.getByLabel('存到哪个账号');
-  if (await choose.count() && !(await choose.inputValue())) await choose.selectOption({ index: 1 });
+  const choose = confirm.getByRole('group', { name: '存到哪个账号' }).getByRole('button').first();
+  if (await choose.count()) await choose.click();
   if (await confirm.getByLabel('账号名').count()) await confirm.getByLabel('账号名').fill('test-' + Date.now());
   await confirm.getByRole('button', { name: '确定定稿' }).click();
   await expect(dialog.getByText('报告已存进资料库')).toBeVisible({ timeout: 90_000 });
