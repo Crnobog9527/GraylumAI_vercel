@@ -15,6 +15,7 @@
 .bio{font-size:13px;line-height:1.6;color:#424242;white-space:normal;overflow-wrap:anywhere}
 .tile:nth-child(3n+2) .avatar{background:#f6eadc;color:#80511b}
 .tile:nth-child(3n) .avatar{background:#ebe9fb;color:#584797}
+.tile .activity{color:#885a04;white-space:nowrap}
 .tile small,.tag{color:#555;font-size:12px;line-height:1.6}
 .tile a,.row a{color:#666;font-size:12px;text-decoration:none;white-space:nowrap}
 .row{display:flex;align-items:center;gap:6px;padding:6px 0;line-height:1.45;font-size:13px}

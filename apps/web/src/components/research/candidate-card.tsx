@@ -31,8 +31,9 @@ function Avatar({ option, name }: { option: CandidateOption; name: string }) {
   </span>;
 }
 
-function Followers({ count }: { count?: number | null }) {
-  return <small>{typeof count === "number" && Number.isFinite(count) && count >= 0 ? formatCount(count, 2) + " 粉丝" : "粉丝数这次没查到"}</small>;
+function Followers({ count, activity }: { count?: number | null; activity?: string }) {
+  return <small>{typeof count === "number" && Number.isFinite(count) && count >= 0 ? formatCount(count, 2) + " 粉丝" : "粉丝数这次没查到"}
+    {activity && <span className={cardStyles.activity}> · {activity}</span>}</small>;
 }
 
 export function ChannelBadge({ option, name }: { option: CandidateOption; name: string }) {
@@ -104,7 +105,7 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
                 <input type="checkbox" checked={checked} disabled={locked || (!checked && full)} onChange={() => toggle(option.id)} />
                 <Avatar option={option} name={profile.name} />
                 <strong>{profile.name}</strong>
-                <Followers count={option.followers}/>
+                <Followers count={option.followers} activity={profile.activity}/>
                 {option.bio && <span className={cardStyles.bio}>{option.bio}</span>}
               </label>
               <Homepage {...profile} />

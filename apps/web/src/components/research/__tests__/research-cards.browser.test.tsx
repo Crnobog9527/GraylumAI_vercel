@@ -47,8 +47,8 @@ beforeAll(async () => {
           window.keywordItems=(s,card)=>[...card.options.filter(o=>s.selected.includes(o.id)).map(o=>(s.edits||{})[o.id]??o.text),
             ...(s.additions||[])];
           const channelCard={...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
-              {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
-                bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
+              {...o,label:o.label+" · 活跃度待核对",platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
+                bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,label:o.label+" · 可能停更",avatarUrl:"https://yt3.ggpht.com/broken"}:
                 i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:{...o,followers:i*22500})};
           const e=React.createElement;
           const channels=indexChannels([{card:channelCard,confirmation:{kind:"candidates",cardId:channelCard.cardId,
@@ -194,6 +194,8 @@ for (const width of [1280, 390]) {
       const columns = await group.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
       expect(columns).toBe(width === 390 ? 1 : 3);
       await ui(group).not.toContainText("UC123");
+      await ui(group.locator("label").first()).toContainText("活跃度待核对");
+      await ui(group.locator("label").nth(1)).toContainText("可能停更");
       await ui(group).toContainText("粉丝数这次没查到");
       await ui(group).toContainText("1.93 万 粉丝");
       await ui(group).toContainText("每周用一套衣服，搭出五天上班的穿法。");
