@@ -84,6 +84,11 @@ export function PaywallPlanPicker({ plans, billing, selected, disabled, quoteOpt
               ) : <span style={{ color: 'var(--text-tertiary)' }}>暂不提供年付</span>}
               <span style={{ color: 'var(--text-secondary)' }}>每月 {monthlyCredits(plan).toLocaleString('en-US')} 积分
                 {profileLimitLabel(plan) && ` · ${profileLimitLabel(plan)}定位档案`}</span>
+              {plan.level === 'gold' && plan.allowFusionReview && plan.allowFusionCompare &&
+                fusionRowShown(plans, 'review') && fusionRowShown(plans, 'compare') &&
+                <span>含多模型专家评审团和多模型对比</span>}
+              {plan.level === 'pro' && !plan.allowFusionReview && fusionRowShown(plans, 'review') &&
+                <span>不含多模型专家评审团</span>}
             </label>
           );
         })}
@@ -141,15 +146,15 @@ export function PaywallCompareTable({ plans, highlight = 'jury', current }: {
             <button key={plan.id} type="button" role="tab" aria-selected={plan.level === shown} onClick={() => setPicked(plan.level)}
               className="min-h-11 rounded-md text-sm font-medium"
               style={plan.level === shown ? { background: 'var(--bg-secondary)', color: 'var(--text-primary)' }
-                : { color: 'var(--text-secondary)' }}>{LABEL[plan.level]}{current && plan.level === 'pro' && '（你现在）'}</button>
+                : { color: 'var(--text-secondary)' }}>{LABEL[plan.level]}{current && plan.level === 'pro' && ' · 你现在'}</button>
           ))}
         </div>
       </caption>
       <thead>
         <tr style={{ color: 'var(--text-tertiary)' }}>
           <th className="py-1.5 font-medium">Pro 和 Gold 对比</th>
-          {plans.map(plan => <th key={plan.id} className={cn('py-1.5 font-medium max-sm:w-[42%] max-sm:pl-3 max-sm:text-right',
-            otherPlan(plan))}>{LABEL[plan.level]}{current && plan.level === 'pro' && '（你现在）'}</th>)}
+          {plans.map(plan => <th key={plan.id} className={cn('whitespace-nowrap py-1.5 font-medium max-sm:w-[42%] max-sm:pl-3 max-sm:text-right',
+            otherPlan(plan))}>{LABEL[plan.level]}{current && plan.level === 'pro' && ' · 你现在'}</th>)}
         </tr>
       </thead>
       <tbody>

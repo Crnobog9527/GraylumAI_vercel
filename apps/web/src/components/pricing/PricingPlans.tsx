@@ -95,7 +95,8 @@ function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd, strat
   const quote = paywallQuote(plan, billing, { goldFirstMonthUsd: offers?.goldFirstMonth, founderUsd });
   const ready = quote?.checkoutReady === true;
   return (
-    <section data-testid={`pricing-plan-${plan.level}`} data-card="" className="grid content-start gap-3 rounded-[var(--pub-radius-card,18px)] border p-5"
+    <section data-testid={`pricing-plan-${plan.level}`} data-card=""
+      className={`grid content-start gap-3 rounded-[var(--pub-radius-card,18px)] border p-5 ${plan.level === 'gold' ? 'max-md:order-first' : ''}`}
       style={plan.level === 'gold' ? {
         background: 'radial-gradient(ellipse at top left,#493918,transparent 65%),#1b1a18', borderColor: '#493918', color: 'var(--text-primary)',
         '--text-primary': '#fff', '--text-secondary': '#f7f2e8', '--text-tertiary': '#ded5c6',
