@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
-  CATEGORY_LABELS, cellSourceNumbers, cellText, COLUMNS, numberSources, relevanceLabel, type BenchmarkRow,
+  benchmarkLabel, CATEGORY_LABELS, cellSourceNumbers, cellText, COLUMNS, numberSources, relevanceLabel, type BenchmarkRow,
 } from "./benchmark-table-model";
 import { DATA_SOURCE_NOTE, MISSING_TEXT, platformLabel } from "./research-model";
 import { RefreshButton } from "./refresh-button";
@@ -48,10 +48,10 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
           </tr>
         </thead>
         <tbody>
-          {rows.map(row => (
+          {rows.map((row, index) => (
             <tr key={`${row.platform}:${row.account}`} data-qualified={row.qualified}>
               <th scope="row" className={styles.account}>
-                <span className={styles.accountName} title={row.account}>{row.displayName ?? row.account}</span>
+                <span className={styles.accountName} title={row.account}>{benchmarkLabel(row, index)}</span>
                 <span className={styles.accountMeta}>
                   {platformLabel(row.platform)}
                   {row.category && <span className={styles.category}>{CATEGORY_LABELS[row.category]}</span>}
@@ -60,7 +60,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
                     {row.qualified ? "数据条件达标" : "只作参考"}
                   </span>
                 </span>
-                {onRefresh && <RefreshButton account={row.account} disabled={refreshDisabled} onRefresh={() => onRefresh(row)} />}
+                {onRefresh && <RefreshButton account={benchmarkLabel(row, index)} disabled={refreshDisabled} onRefresh={() => onRefresh(row)} />}
               </th>
               {COLUMNS.map(column => {
                 const value = cellText(row, column.key, now);

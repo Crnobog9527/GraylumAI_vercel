@@ -281,7 +281,7 @@ export async function discover(ctx: ResearchToolContext, args: ResearchToolArgs<
     // A video detail speaks for its own channel only: a different channel's numbers never screen this author.
     if (request.vendor === 'tikhub' && request.call.kind === 'post_detail' && item.fields.authorId !== authorId) return;
     const metrics = accountMetrics({ profile: { ...item, ref }, posts: authorPosts }, ctx.now());
-    const name = accountName(item.fields.name, label);
+    const name = accountName(item.fields.name, label, platform === 'youtube' ? item.fields.author : undefined);
     found.push({ key: `${platform}:${account}`, platform, account, ...(name ? { name } : {}), evidenceRef: ref, metrics,
       classification: classifyAccount(metrics, ctx.config.recentGrowth, ctx.now(), 'discovery') });
   };

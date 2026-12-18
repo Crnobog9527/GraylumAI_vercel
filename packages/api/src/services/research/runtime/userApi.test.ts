@@ -180,6 +180,23 @@ describe('research user API', () => {
       expect(reader.rpc).toHaveBeenCalledTimes(1);
     }
   });
+  it.each([
+    ['UCtest', 'UCtest', '手作笔记', undefined, '手作笔记'],
+    ['UCtest', 'UCtest', ' ', '@craft手作', '@craft手作'],
+    ['UCtest', 'UCtest', 'UCtest', '@craft手作', '@craft手作'],
+    ['UCtest', 'other', '错误作者', undefined, undefined],
+    ['other', 'UCtest', '错误来源', '@wrong', undefined],
+  ])('reads a saved channel list without subscriber evidence (%s, %s, %s)', async (query, authorId, author, channelHandle, expected) => {
+    const row = { platform: 'youtube', account: 'UCtest', followers: null, medianViews: null, engagementRate: null,
+      postsPerWeek: null, lastPublishedAt: '2026-10-13', postsAnalyzed: 1, category: null, qualified: false, excluded: null,
+      fetchedAt: '2026-10-15', refs: { followers: [], medianViews: [], engagementRate: [], postsPerWeek: [], lastPublishedAt: [id+'#1'] } };
+    const reader = { rpc: vi.fn(async (name: string) => ({ error: null, data: name === 'research_user_benchmarks' ? [row]
+      : { state: 'succeeded', result: { call: { platform: 'youtube', dataKind: 'account_posts', query }, channelHandle,
+        items: [{ fields: { authorId, author } }] } } })) };
+    const { items } = await researchBenchmarks(reader, actor, other);
+    expect(items[0]?.displayName).toBe(expected);
+    expect(items[0]).toMatchObject({ followers: null, qualified: false, account: 'UCtest' });
+  });
   it('reads the session benchmark table with its evidence refs, keeping missing numbers null', async () => {
     const ref = (n: number) => `${id}#${n}`;
     const row = { platform: 'douyin', account: 'alpha', followers: 38200, medianViews: null, engagementRate: 0.0634,

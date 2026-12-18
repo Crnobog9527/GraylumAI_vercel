@@ -24,6 +24,8 @@ export interface ResearchToolContext {
   profileCache?: ProfileCachePort;
   /** The user said they have or will send no profile links (Owner 2026-11-27): no next step offers sending one. */
   linksDeclined?: boolean;
+  /** Resolved by the handle lookup for this one fetch, never guessed from the list of submitted URLs. */
+  channelHandle?: string;
   channelNames?: Map<string, string>;
 }
 /** Stable across a resumed discovery; different users/discoveries never share evidence. */
@@ -53,16 +55,19 @@ export async function executeResearchCall(ctx: ResearchToolContext, budget: Tool
   budget.used += 1;
   const display = callDisplay(request);
   const channel = display.platform === 'youtube' && request.vendor === 'tikhub' ? request.call.account : undefined;
-  const label = () => channel && ctx.channelNames?.get(channel) || display.query;
+  const label = () => channel && ctx.channelNames?.get(channel)
+    || (channel && /^UC[\w-]{22}$/.test(channel) ? 'YouTube 频道' : display.query);
   ctx.emit({ type: 'research_call', callId: operationId, toolName, args, ...display, query: label(), state: 'running' });
   // Each subcall saves what it actually asked for, so charges and evidence rows describe it exactly.
   const outcome = await runSubcall({ ...ctx.subcall, newId: () => operationId,
-    evidence: ctx.store.evidence(discoveryId), metadata: { toolName, args, call: display } }, request);
+    evidence: ctx.store.evidence(discoveryId),
+    metadata: { toolName, args, call: display, ...(ctx.channelHandle && { channelHandle: ctx.channelHandle }) } }, request);
   // The user's own settled credits for this subcall; a read failure only hides the amount (null).
   const credits = outcome.sent ? await ctx.store.callCharge(outcome.callId).catch(() => null) : undefined;
   if (channel && outcome.sent) {
     const fields = outcome.result.items[0]?.fields;
-    const name = display.dataKind === 'account_posts' ? channelName(fields?.author) : verifiedAuthor(channel, fields);
+    const name = display.dataKind === 'account_posts' && !fields?.authorId
+      ? channelName(fields?.author) : verifiedAuthor(channel, fields);
     if (name) (ctx.channelNames ??= new Map()).set(channel, name);
   }
   ctx.emit({ type: 'research_call', callId: operationId, toolName, args, ...display, query: label(),
