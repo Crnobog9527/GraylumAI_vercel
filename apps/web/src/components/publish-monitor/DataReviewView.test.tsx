@@ -269,3 +269,14 @@ describe('reviews', () => {
     expect(state.reviewAsked).toEqual([false]);
   });
 });
+
+it('uses the same viewer dates as the post list and translates internal coach references', async () => {
+  const { reviewReading } = await import('./ReviewPanel');
+  const { formatDay } = await import('./labels');
+  const first = '2026-10-19T16:00:00Z', last = '2026-10-22T16:00:00Z';
+  const reading = reviewReading('归类（见 coach_json）。实验：not_run', {stage: {posts_8w:4, first_post_at:first,last_post_at:last}});
+  expect(reading).toContain(formatDay(first));
+  expect(reading).toContain(formatDay(last));
+  expect(reading).toContain('没有执行');
+  expect(reading).not.toMatch(/coach_json|not_run/);
+});

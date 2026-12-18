@@ -103,10 +103,10 @@ export function RuntimeProposal({ adopted, text }: { adopted: boolean; text: str
 }
 
 /** The user's message right after sending, before the server lists its turn. */
-export function RuntimePendingMessage({ text, sending }: { text: string; sending: boolean }) {
+export function RuntimePendingMessage({ text, sending, accepted }: { text: string; sending: boolean; accepted?: boolean }) {
   return (
     <article className={workStyles.turn} data-message-role="user"><p className={workStyles.userMessage}>{text}
-      <ChatPendingStatus sending={sending}/></p></article>
+      {!accepted && <ChatPendingStatus sending={sending}/>}</p></article>
   );
 }
 

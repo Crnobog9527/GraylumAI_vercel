@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from "vitest";
 import type { SanitizedReportData } from "@repo/api/src/shared/reportData";
-import { reportExportMarkdown } from "./report-export";
+import { reportExportMarkdown, reportFilename } from "./report-export";
 
 const body = [
   "## 一、结论（约 800 字）", "先做同城手冲咖啡。", "", "| 平台 | 角色 |", "| --- | --- |", "| 抖音 | 主平台 |",
@@ -54,4 +54,10 @@ describe("reportExportMarkdown", () => {
     const text = reportExportMarkdown({ body, notes: ["这份报告的结构不完整，不能作为正式报告。"] });
     expect(text).toContain("\n\n> 这份报告的结构不完整，不能作为正式报告。\n\n");
   });
+});
+
+it("uses the channel name without unsafe path characters and falls back for unnamed reports", () => {
+  expect(reportFilename("倪十三_Simon")).toBe("倪十三_Simon的完整运营策略报告.md");
+  expect(reportFilename("  咖啡/店:*?  ")).toBe("咖啡_店的完整运营策略报告.md");
+  for (const name of [undefined, "", " ../:*?"]) expect(reportFilename(name)).toBe("完整运营策略报告.md");
 });

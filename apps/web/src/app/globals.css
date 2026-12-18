@@ -397,8 +397,8 @@ pre {
 
 /* Selection */
 ::selection {
-  background-color: hsl(var(--primary));
-  color: hsl(var(--foreground));
+  background-color: #b8dcff;
+  color: #101828;
 }
 
 /* Focus styles */

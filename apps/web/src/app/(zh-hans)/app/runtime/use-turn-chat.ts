@@ -31,13 +31,28 @@ const READ_MS = 3000;
 export const STALL_MS = 10_000;
 /** Another conversation's turn may still hold its freeze when this one closes: the balance is read once more after this, and on return to the window. */
 const REREAD_MS = 8000;
+type CompletedReply = { turnId: number; question: string; body: string };
+/** Only a result event (after turn_close) can supply a saveable reply. Never cache this temporary projection. */
+export function withCompletedReply(messages: TurnView['messages'], done: CompletedReply | null): TurnView['messages'] {
+  if (!done || messages.some(m => m.turnId === done.turnId && m.role === 'assistant')) return messages;
+  const seq = messages.at(-1)?.seq ?? 0;
+  return [...messages, { role: 'user', turnId: done.turnId, content: done.question, seq: seq + 1 },
+    { role: 'assistant', turnId: done.turnId, content: done.body, seq: seq + 2 }];
+}
+
+/** A tool call can start with English working notes. The committed answer is always shown verbatim. */
+export function visibleChatText(text: string, question: string) {
+  return /\p{Script=Han}/u.test(question) && /[a-z]/i.test(text) && !/\p{Script=Han}/u.test(text) ? '' : text;
+}
 export type LiveTurn = { text: string; trimmed: string[]; rows: WorkItem[]; steps: ReplyStep[] };
 
 /** The live reply after a step or text event: a step event adds or updates that step (a running step becomes its end). The steps stay
  *  when the text starts: the list folds itself then, and a later tool call adds its step again. */
 export function liveAfter(old: LiveTurn | null, event: { type: 'text'; delta: string } | ({ type: 'step' } & Parameters<typeof mergeStep>[1])): LiveTurn {
   const base = { text: old?.text ?? '', trimmed: old?.trimmed ?? [], rows: old?.rows ?? [], steps: old?.steps ?? [] };
-  return event.type === 'text' ? { ...base, text: base.text + event.delta } : { ...base, steps: mergeStep(base.steps, event) };
+  return event.type === 'text' ? { ...base, text: base.text + event.delta } : {
+    ...base, text: event.state === 'running' && event.reason !== 'provider_retrying' ? '' : base.text,
+    steps: mergeStep(base.steps, event) };
 }
 
 /** A research call's row, replacing the row of the same call (running, then its end state). */
@@ -126,6 +141,8 @@ const browserFetch: typeof fetch = (...args) => globalThis.fetch(...args);
 export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: typeof fetch = browserFetch) {
   const [view, setView] = useState<TurnView | null>(null), [viewFailed, setViewFailed] = useState(false);
   const [live, setLive] = useState<LiveTurn | null>(null), [sending, setSending] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [completed, setCompleted] = useState<CompletedReply | null>(null);
   const [continuing, setContinuing] = useState(false);
   // A send whose stream is silent (STALL_MS): the last turn closed before it, and how to drop the stream once the read shows its turn closed.
   const [stalled, setStalled] = useState<{ before: number | null; paused: string | null; drop: AbortController } | null>(null);
@@ -163,7 +180,8 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     const next = await readTurnView(sessionId, fetcher);
     if (!alive.current) return null;
     setViewFailed(!next);
-    if (next) { setView(next); if (reader && reader === readSessionUserIdSync()) writeCachedChatView(reader, sessionId, next); }
+    if (next) { setCompleted(old => old && next.messages.some(m => m.turnId === old.turnId) ? null : old);
+      setView(next); if (reader && reader === readSessionUserIdSync()) writeCachedChatView(reader, sessionId, next); }
     return next;
   }, [sessionId, fetcher]);
   useEffect(() => { void read(); }, [read]);
@@ -206,7 +224,7 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
 
   /** `say`: words of this request's own for a refusal code (a continuation sends no message of the user's). */
   const run = useCallback(async (body: Record<string, unknown>, say?: (code: string) => string | null): Promise<SendAnswer> => {
-    setSending(true); setNotice(null); setLive({ text: '', trimmed: [], rows: [], steps: [] });
+    setAccepted(false); setCompleted(null); setSending(true); setNotice(null); setLive({ text: '', trimmed: [], rows: [], steps: [] });
     let tools: ToolAvailability | undefined, made: WorkItem[] = [], seen: ReplyStep[] = [];
     const refusal: { said: ReturnType<typeof refusalNotice> } = { said: null };
     const refusalOf = (code: string | null) => {
@@ -221,7 +239,11 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
       if (event.type === 'opened') { clearTimeout(silent); setStalled(null); }
       // A definite refusal is shown when its event arrives: nothing follows it but the end of the stream.
       if (event.type === 'error') { refusal.said = refusalOf(event.code); if (refusal.said) { setNotice(refusal.said); setLive(null); } }
-      if (event.type === 'opened') { tools = event.tools;
+      if (event.type === 'result' && body.kind === 'chat' && !body.workItem && typeof body.text === 'string' && event.body) {
+        setCompleted({ turnId: event.turnId, question: body.text, body: event.body });
+        if (seen.length) setStepsByTurn(old => new Map(old).set(event.turnId, seen));
+      }
+      if (event.type === 'opened') { setAccepted(true); tools = event.tools;
         setLive(old => ({ text: old?.text ?? '', trimmed: trimmedToolNotices(tools), rows: old?.rows ?? [], steps: old?.steps ?? [] })); }
       if (event.type === 'research_call') {
         made = withResearchRow(made, event);
@@ -244,6 +266,8 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
     let next: TurnView | null = null;
     if (said) { setNotice(said); void read(); } else next = await read();
     if (!alive.current) return 'unknown';
+    // The server read wins, including erasure or a change of account. A failed read keeps the result until recovery.
+    if (next) setCompleted(null);
     setSending(false); setLive(null); settle();
     if (outcome.state === 'lost') {
       // Dropped because the read showed the turn closed: a refusal it closed with is said and the words given back, as the stream would.
@@ -291,6 +315,6 @@ export function useTurnChat(sessionId: string, onSettled: () => void, fetcher: t
   const busy = sending || Boolean(view?.activeTurn), paused = view?.activeTurn?.pauseReason === 'waiting_credits';
   // What the sidebar balance is told: the conversation's own state, so every page on this hook keeps the turn's freeze out of the balance.
   const creditsBusy = turnBusyForCredits({ viewRead: view !== null, viewFailed, busy, paused });
-  return { view, viewFailed, live, stepsByTurn, sending, continuing, notice, send, resume, continueCut, paused, reload: read,
+  return { view, viewFailed, live, accepted, completed, stepsByTurn, sending, continuing, notice, send, resume, continueCut, paused, reload: read,
     busy, creditsBusy, clearNotice: () => setNotice(null) };
 }

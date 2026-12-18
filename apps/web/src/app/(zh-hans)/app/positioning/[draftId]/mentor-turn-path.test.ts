@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { STREAM_INTERRUPTED } from "./mentor-turn";
 import { envelopeWithExecution, isRefusedBeforeAdmission, parseStepEnvelope } from "./mentor-turn";
 import { envelopeExecution } from "./step-recovery";
-import { releaseResumedRequests, mentorContinueBody, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory, TurnRefused } from "./mentor-turn-path";
+import { benchmarkPlacement, releaseResumedRequests, mentorContinueBody, mentorTurnBody, mentorTurnEvents, readTurnView, stepOpened, turnHistory, TurnRefused } from "./mentor-turn-path";
 
 const view = (messages: unknown[], activeTurn: unknown = null) => ({ activeTurn, lastTurn: null, messages, calls: [] }) as never;
 const reply = (seq: number, turnId: number, stepId = "s1") => ({ seq, role: "assistant", turnId, content: JSON.stringify({ format: "agent-turn.v1", message: "好", card: null, stepId }) });
@@ -123,4 +123,12 @@ describe("mentor on the turn path", () => {
     const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(view(url.endsWith("afterSeq=0") ? page(1, 50) : page(51, 3)))));
     expect((await readTurnView("s", fetcher as never))?.messages).toHaveLength(53);
   });
+});
+
+it("keeps the table at its first completed account lookup across reloads and later replies", () => {
+  const turns = [4, 6, 7, 8].map(id => ({ executionId: "turn:" + id }));
+  const calls = [2, 6, 7].map(turnId => ({ turnId, toolName: "benchmark_fetch", status: "ok" }));
+  expect(benchmarkPlacement(turns, calls)).toBe("turn:6");
+  expect(benchmarkPlacement(turns, [{ ...calls[1]!, toolName: "benchmark_discover" }])).toBeUndefined();
+  expect(benchmarkPlacement(turns, [{ ...calls[1]!, status: "unusable" }])).toBeUndefined();
 });
