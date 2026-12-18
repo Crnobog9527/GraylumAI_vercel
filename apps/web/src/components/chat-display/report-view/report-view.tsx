@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { REPORT_DATA_CHAPTER, REPORT_DATA_FIELDS, type ReportDataField } from "@repo/api/src/shared/reportDataSpec";
 import { parseReportBody, type ReportData, type SanitizedReportData } from "@repo/api/src/shared/reportData";
+import { reportProse } from "@repo/api/src/shared/reportDataText";
 import { DisplayHeading } from "@/components/chat-display/display-heading";
 import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ type Props = {
   /** The stored report body, data block included (it is never shown as text). */
   body: string;
   /** The text is still arriving. */
+  hideOverview?: boolean;
   streaming?: boolean;
   /** Data the server already checked (and filled with benchmark numbers); omitted: checked here from `body`. */
   data?: SanitizedReportData | null;
@@ -40,14 +42,15 @@ type Props = {
 /** Chapters that get a chart: while the data is still being written they say "整理中". */
 const CHART_FIELDS: ReportDataField[] = ["thisWeek", "audience", "benchmarks", "funnel", "plan30"];
 
-export function ReportView({ body, streaming = false, data, editedFields, notice, className }: Props) {
+export function ReportView({ body, hideOverview, streaming = false, data, editedFields, notice, className }: Props) {
   const parsed = useMemo(() => parseReportBody(body), [body]);
   const checked = data === undefined ? parsed.data : data;
-  const { preamble, chapters } = useMemo(() => splitChapters(parsed.text), [parsed.text]);
+  const prose = useMemo(() => reportProse(parsed.text), [parsed.text]);
+  const { preamble, chapters } = useMemo(() => splitChapters(prose), [prose]);
   // A block that never closed (stopped or cut off) is not being prepared any more: the text alone, as before.
   const preparing = parsed.pending && streaming;
   if ((!checked && !preparing) || chapters.length === 0)
-    return <MessageMarkdown className={cn(className, styles.tables)} text={withDisplayHeadings(parsed.text)} streaming={streaming} />;
+    return <MessageMarkdown className={cn(className, styles.tables)} text={withDisplayHeadings(prose)} streaming={streaming} />;
 
   const values = checked?.data ?? {};
   const fallback = checked?.fallback ?? {};
@@ -60,7 +63,7 @@ export function ReportView({ body, streaming = false, data, editedFields, notice
   return (
     <div className={cn(styles.view, styles.tables, className)}>
       {notice && <p className={styles.note}>{notice}</p>}
-      <QuickLook data={values} />
+      {hideOverview ? values.summary && <p className={styles.summary}>{values.summary}</p> : <QuickLook data={values} />}
       {preamble && <MessageMarkdown text={withDisplayHeadings(preamble)} />}
       {chapters.map((chapter, index) => {
         const fields = byChapter.get(index) ?? [];

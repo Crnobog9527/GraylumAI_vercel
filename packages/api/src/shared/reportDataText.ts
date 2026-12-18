@@ -106,3 +106,16 @@ export function reportDataLines(data: ReportData, textEdited: readonly string[],
   }
   return lines;
 }
+
+/** Translate leaked schema keys only in reader-facing prose. Never rewrite stored bodies, links or the data fence. */
+export function reportProse(text: string) {
+  return text.replace(/https?:\/\/[^\s<>）]+|[\w.+-]+@[\w.-]+|\b[a-zA-Z][a-zA-Z0-9]*\b/g, (word, at: number) => {
+    if (!Object.hasOwn(REPORT_DATA_FIELDS, word)) return word;
+    const left = text[at - 1] ?? '', right = text[at + word.length] ?? '';
+    if (left === '@' || left === '/' || right === '/' || right === '.') return word;
+    // Keep ordinary English sentences intact. Chinese prose, marked keys and bare field lists are the common failure modes.
+    if (left !== '`' && right !== '`' && (/[a-zA-Z] $/.test(text.slice(Math.max(0, at - 2), at)) ||
+      /^ [a-zA-Z]/.test(text.slice(at + word.length, at + word.length + 2)))) return word;
+    return REPORT_DATA_FIELDS[word as ReportDataField].label;
+  });
+}

@@ -7,9 +7,9 @@ import {erase} from '../content-erasure/cases.mjs';
 const hash=body=>createHash('sha256').update(body).digest('hex');
 const original='## One\nOriginal confirmed facts.\n## Two\nKnown limitations.';
 const edited='## One\nR5_MANUAL_PRIVATE_BODY\n## Two\nManually retained limitations.';
-export async function seed(db,completeness='complete',evidenceCount=0,reportExtra={}) {
- const base=await fixture(db);
- const f=(await db.query('SELECT d7_test.artifacts($1) v',[base.actor])).rows[0].v;
+export async function seed(db,completeness='complete',evidenceCount=0,reportExtra={},existing=null) {
+ const base=existing?.base??await fixture(db);
+ const f=existing??(await db.query('SELECT d7_test.artifacts($1) v',[base.actor])).rows[0].v;
  const project=randomUUID(),round=randomUUID(),confirmation=randomUUID(),execution=randomUUID();  // execution: the report turn's request id
  const draft=await rpc(db,'bill2_create_draft',f.actor);
  const session=randomUUID();
@@ -48,6 +48,7 @@ const read=(db,f)=>rpc(db,'report_document',f.actor,f.execution,'read',null,null
 const save=(db,f,body=edited,revision=0,request=randomUUID())=>rpc(db,'report_document',f.actor,f.execution,'save',request,revision,body,null);
 const finalize=(db,f,body=original,revision=0,request=randomUUID())=>rpc(db,'report_document',f.actor,f.execution,'finalize',request,revision,null,hash(body));
 export async function runCases({db,Client,connectionString,report}) {
+ await accountCases(db,Client,connectionString,report);
  for(const role of ['anon','authenticated']) {
   await db.query('SET ROLE '+role);
   await assert.rejects(rpc(db,'report_document',randomUUID(),randomUUID(),'read',null,null,null,null),/permission denied/);
@@ -152,4 +153,47 @@ export async function runCases({db,Client,connectionString,report}) {
  assert.equal((await db.query('SELECT report FROM artifact_versions WHERE project_id=$1',[closed.project])).rows[0].report,null);
  await assert.rejects(read(db,closed),/ACTOR_DENIED|CONTENT_ERASED/);
  report.checks.push('account erasure scrubs all new text in existing content tables and denies future reads');
+}
+
+async function accountCases(db,Client,connectionString,report) {
+ const f=await seed(db);
+ const business=randomUUID();
+ await db.query("insert into opc_businesses(id,actor_id,name) values($1,$2,'Local business')",[business,f.actor]);
+ const bind=d=>db.query('insert into opc_draft_businesses(draft_id,business_id) values($1,$2)',[d.draft,business]);
+ await bind(f);
+ const add={kind:'new',platform:'youtube',account:'local-demo'};
+ const finish=(client,d,target,request=randomUUID())=>rpc(client,'report_account_finalize',d.actor,d.execution,request,0,hash(original),null,target);
+ await assert.rejects(finish(db,f,null),/REPORT_ACCOUNT_REQUIRED/);
+ await assert.rejects(finish(db,f,{...add,platform:'xiaohongshu'}),/REPORT_ACCOUNT_REQUIRED/);
+ const other=new Client({connectionString});await other.connect();
+ const req=randomUUID();
+ let first;
+ try {
+  const [a,b]=await Promise.all([finish(db,f,add,req),finish(other,f,add,req)]);
+  assert.equal(a.versionId,b.versionId);assert.equal(a.destinationId,b.destinationId);first=a;
+ } finally { await other.end(); }
+ assert.ok(first.finalized&&first.destinationId);
+ await assert.rejects(finish(db,f,{...add,account:'different'},req),/REPORT_REQUEST_CONFLICT/);
+ await assert.rejects(finish(db,f,{...add,platform:'x'}),/REPORT_ALREADY_FINALIZED/);
+ const library=async()=> (await rpc(db,'opc_library',f.actor)).businesses.find(b=>b.businessId===business).accounts;
+ const list=await library();assert.equal(list.length,1);
+ assert.equal(list[0].sourceVersionId,first.versionId);assert.equal(list[0].strategyDraftId,f.draft);
+ const next=await seed(db,'complete',0,{},f);await bind(next);
+ await assert.rejects(finish(db,next,{...add,account:'collision'}),/PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT/);
+ assert.equal((await db.query('select state from artifact_rounds where id=$1',[next.round])).rows[0].state,'draft');
+ const choices=await rpc(db,'report_account_choices',f.actor,next.draft);
+ assert.deepEqual(choices.taken,['youtube']);
+ const {projectId,revision,uiRevision}=choices.accounts[0];
+ const pick={kind:'existing',projectId,revision,uiRevision};
+ await assert.rejects(finish(db,next,{...pick,revision:revision+1}),/REPORT_ACCOUNT_CONFLICT/);
+ await assert.rejects(finish(db,next,{...pick,projectId:randomUUID()}),/REPORT_ACCOUNT_CONFLICT/);
+ const stranger=await seed(db);assert.equal(await rpc(db,'report_account_choices',stranger.actor,next.draft),null);
+ await assert.rejects(finish(db,next,{...pick,uiRevision:uiRevision+1}),/REPORT_ACCOUNT_CONFLICT/);
+ const second=await finish(db,next,pick);
+ const history=await rpc(db,'opc_account_strategy_history',f.actor,projectId);
+ assert.deepEqual(history.map(v=>v.id),[second.versionId,first.versionId]);
+ const account=(await library())[0];assert.equal(account.sourceVersion,2);assert.equal(account.sourceVersionId,second.versionId);
+ assert.equal(account.strategyDraftId,next.draft);
+ assert.equal((await rpc(db,'report_document',f.actor,f.execution,'read')).body,original);
+ report.checks.push('atomic account creation, concurrent replay, wrong account, revision conflict, rollback and two library versions');
 }

@@ -6,6 +6,12 @@
  */
 import { REPORT_DATA_FENCE, joinReportBody, splitReportBody, type SanitizedReportData } from "@repo/api/src/shared/reportData";
 
+import type { AppRouter } from "@repo/api/src/root";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
+
+export type ReportTarget = inferRouterInputs<AppRouter>["runtime"]["reportFinalize"]["target"];
+export type ReportAccounts = NonNullable<inferRouterOutputs<AppRouter>["runtime"]["reportDocument"]["choices"]>;
+
 export const REPORT_MAX_CHARACTERS = 12000;
 
 export const REPORT_DOC_TEXT = {
@@ -32,6 +38,8 @@ export const finalizedNotice = (version: number | null) =>
 
 /** Exactly `runtime.reportDocument` / `reportSave` / `reportFinalize`. */
 export type ReportDocument = {
+  choices?: ReportAccounts;
+  destinationId?: string;
   executionId: string;
   revision: number;
   body: string;
@@ -48,6 +56,11 @@ export type ReportDocument = {
 };
 
 const errors: Record<string, string> = {
+  REPORT_ACCOUNT_CONFLICT: "账号状态已变化，请重新选择账号。",
+  REPORT_ACCOUNT_REQUIRED: "请先选择或新建账号。",
+  PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT: "这个平台已经有账号，请选已有账号。",
+  PUBLISH_MONITOR_ACCOUNT_EXISTS_ELSEWHERE: "这个账号已用于其他定位，请换一个账号。",
+  OPC_VERSION_CONFLICT: "账号定位已经更新，请刷新后核对。",
   REPORT_AUTH_REQUIRED: "登录状态需要重新验证，请重新登录后再试。你的修改仍保留在编辑框里。",
   REPORT_EXECUTION_REQUIRED: "找不到这份报告，请关闭后重新打开。",
   REPORT_SOURCE_CONFLICT: "确认的信息或报告来源有变化，这份报告不能定稿。请刷新页面核对。",
