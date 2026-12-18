@@ -93,8 +93,10 @@ export const evidenceOf = (ref: string): string => ref.split("#")[0] ?? ref;
 export function benchmarkLabel(row: Pick<BenchmarkRow, "platform" | "account" | "displayName">, index: number) {
   const name = row.displayName?.trim();
   if (row.platform !== "youtube") return name || row.account;
-  if (name && !/^UC[\w-]{22}$/.test(name)) return name;
-  return row.account.startsWith("@") ? row.account : `频道 ${index + 1}（未获取名称）`;
+  if (name && !/^UC[\w-]{22}(?:$| · )/.test(name)) return name;
+  // A saved candidate can have an activity note appended to the missing name.
+  const note = name?.startsWith(row.account + " · ") ? name.slice(row.account.length) : "";
+  return row.account.startsWith("@") ? row.account : `频道 ${index + 1}（未获取名称）${note}`;
 }
 
 export interface SourceEntry { number: number; evidenceId: string; account: string }
