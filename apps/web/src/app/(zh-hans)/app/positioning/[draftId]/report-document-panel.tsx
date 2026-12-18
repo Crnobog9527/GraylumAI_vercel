@@ -2,6 +2,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/trpc/client";
+import { platformName } from "@/components/publish-monitor/labels";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
@@ -123,12 +124,13 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
   if (!doc.finalized && !doc.candidate && generatedComplete && draft === null)
     notices.push({ id: "report-not-final", tone: "warning", text: REPORT_DOC_TEXT.notFinalizable });
   if (problem) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
+  const platform = doc.choices?.accounts.find(a => a.projectId === doc.choices?.bound)?.platform;
   const controls = <>
       {draft !== null ? <>
         <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
         <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
       </> : <>
-        <p><strong>看着没问题，就定稿</strong>定稿后，报告会成为正式定位，之后的选题都按它来。</p>
+        <p><strong>看着没问题，就定稿</strong>报告会存进资料库里{platform ? `你的 ${platformName(platform)} 账号` : "你选的账号"}。</p>
         <Button variant="outline" disabled={busy || working}
           onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
           {REPORT_DOC_TEXT.edit}</Button>

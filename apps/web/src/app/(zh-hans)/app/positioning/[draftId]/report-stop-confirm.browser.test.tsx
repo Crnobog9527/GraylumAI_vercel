@@ -256,9 +256,10 @@ for (const state of ['running', 'completed', 'failure', 'disabled']) it('respect
 }, 20000);
 
 for (const width of [390, 1280]) it('keeps the report header and dark final action in view at ' + width, async () => {
-  const page = await open(false, width, false, '?account&dialog');
+  const page = await open(false, width, false, '?account&dialog&bound');
   try {
     const finish = page.getByRole('button', { name: '定稿', exact: true });
+    await ui(page.getByText(/报告会存进资料库里你的 YouTube 账号/)).toBeVisible();
     await ui(finish).toHaveCSS('background-color', 'rgb(38, 38, 38)');
     await ui(page.getByText(/1.8 万.*粉丝|1.8万.*粉丝|18,000 粉丝|18000 粉丝/)).toBeVisible();
     if (shots) await page.screenshot({ path: shots + '/dialog-' + width + '.png' });
@@ -267,6 +268,10 @@ for (const width of [390, 1280]) it('keeps the report header and dark final acti
     await ui(page.getByRole('button', { name: '关闭完整运营策略报告' })).toBeInViewport({ ratio: 1 });
     await ui(finish).toBeInViewport({ ratio: 1 });
     await ui(page.locator('td').last()).toHaveCSS('color', 'rgb(38, 38, 38)');
+    if (width === 390) {
+      const first = page.locator('td:first-child').last();
+      expect(await first.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(7);
+    }
     if (shots) await page.screenshot({ path: shots + '/bottom-' + width + '.png' });
   } finally { await page.close(); }
 }, 20000);

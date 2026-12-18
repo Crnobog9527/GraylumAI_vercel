@@ -20,6 +20,7 @@
 .actions p { flex: 1 1 260px; font-size: 13px; color: #666; }
 .actions strong { display: block; font-weight: 600; font-size: 15px; color: #262626; }
 @media(max-width:767px) {
+  .scroll table :is(th,td):first-child { min-width: 8em; }
   .dialog { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
   .scroll { padding: 14px 16px; }
   .actions { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
