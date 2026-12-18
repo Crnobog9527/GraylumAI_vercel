@@ -292,6 +292,8 @@ for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'rep
         const box = panel.getByTestId('report-paywall-terms');
         await browserExpect(box).toBeInViewport({ ratio: 1 });
         await browserExpect(box).toBeFocused();
+        await browserExpect(box).toHaveCSS('outline-style', 'solid');
+        await browserExpect(box.locator('xpath=ancestor::label')).toHaveCSS('outline-style', 'none');
         await browserExpect(panel.getByRole('alert')).toContainText('请先勾选同意');
         if (shots && view === 'report') await page.screenshot({ path: `${shots}/terms-${width}.png` });
         await box.check();
@@ -299,6 +301,19 @@ for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'rep
       } else {
         const rule = panel.getByText(/原来的 Pro 到本期结束后停止续费/);
         await rule.scrollIntoViewIfNeeded();
+        if (width === 1440) {
+          const header = panel.locator('section header').filter({ has: page.locator('h2') });
+          const content = header.locator('xpath=following-sibling::div[1]');
+          const bounds = (await header.boundingBox())!;
+          const top = (await content.boundingBox())!.y;
+          expect(top).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+          const close = (await panel.getByRole('button', { name: '关闭' }).boundingBox())!;
+          expect(top).toBeGreaterThan(close.y + close.height);
+          const headings = panel.getByTestId('paywall-compare').locator('thead th');
+          await browserExpect(headings.nth(1)).toHaveCSS('text-align', 'left');
+          await browserExpect(headings.nth(1)).toHaveCSS('padding-right', '22px');
+          await browserExpect(headings.nth(2)).toHaveCSS('text-align', 'left');
+        }
         if (shots) await page.screenshot({ path: `${shots}/upgrade-${width}.png` });
       }
       if (width === 390) await panel.locator('[data-story] button').click();

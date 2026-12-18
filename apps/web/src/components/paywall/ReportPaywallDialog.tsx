@@ -147,6 +147,7 @@ export function ReportPaywallView({ checkout: fullCheckout, debate = false, onCl
                 <h2 id="report-paywall-title">{COPY.title}</h2>
                 <p>{COPY.lede}</p>
               </header>
+              <div className={layout.options}>
               {failed ? <p role="alert" className="text-sm text-red-800">{COPY.catalogFailed}</p> : <>
                 {pro && <p className={layout.note}>你现在是 <b>Pro 会员</b>
                   {end && Number.isFinite(Date.parse(end)) && `，用到 ${new Date(end).toLocaleDateString('zh-CN', { dateStyle: 'long' })}`}。</p>}
@@ -183,6 +184,7 @@ export function ReportPaywallView({ checkout: fullCheckout, debate = false, onCl
                   <a data-testid="report-paywall-support-ticket" href={SUPPORT_TICKET_HREF} className="inline-flex min-h-11 items-center underline">提交工单</a>
                 </>}
               </>}
+              </div>
             </section>
           </div>
           <footer className={layout.till}>
