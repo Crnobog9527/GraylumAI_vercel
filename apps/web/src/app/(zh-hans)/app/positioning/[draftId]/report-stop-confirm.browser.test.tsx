@@ -110,9 +110,10 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(hold = false, width = 1280, reader = false, scenario = "") {
+async function open(hold = false, width = 1280, reader = false, scenario = "", duplicateKeys: string[] = []) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   const errors: string[] = [];
+  page.on('console', message => { if (message.text().includes('two children with the same key')) duplicateKeys.push(message.text()); });
   page.on('pageerror', error => errors.push(error.stack ?? error.message));
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.goto('http://report-stop.test/' + (scenario || (reader ? '?reader' : hold ? '?hold' : '')));
@@ -256,7 +257,8 @@ for (const state of ['running', 'completed', 'failure', 'disabled']) it('respect
 }, 20000);
 
 for (const width of [390, 1280]) it('keeps the report header and dark final action in view at ' + width, async () => {
-  const page = await open(false, width, false, '?account&dialog&bound');
+  const duplicateKeys: string[] = [];
+  const page = await open(false, width, false, '?account&dialog&bound', duplicateKeys);
   try {
     const finish = page.getByRole('button', { name: '定稿', exact: true });
     await ui(page.getByText(/报告会存进资料库里你的 YouTube 账号/)).toBeVisible();
@@ -267,6 +269,7 @@ for (const width of [390, 1280]) it('keeps the report header and dark final acti
     await page.getByText('导出报告', { exact: true }).scrollIntoViewIfNeeded({ timeout: 5000 });
     await ui(page.getByRole('button', { name: '关闭完整运营策略报告' })).toBeInViewport({ ratio: 1 });
     await ui(finish).toBeInViewport({ ratio: 1 });
+    expect(duplicateKeys).toEqual([]);
     await ui(page.locator('td').last()).toHaveCSS('color', 'rgb(38, 38, 38)');
     if (width === 390) {
       const first = page.locator('td:first-child').last();

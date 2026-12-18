@@ -224,7 +224,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
           <ChatNoticeList className="mt-4" notices={notices} />
           {/* 导出报告: a finished report (complete or not, its notes say which) or a saved formal version. */}
           {!working && !report.live && (view?.kind === "report" && report.executionId
-            ? <ReportExport key={report.executionId} executionId={report.executionId} notes={view.notices} />
+            ? <ReportExport key={"export:" + report.executionId} executionId={report.executionId} notes={view.notices} />
             : !report.executionId && savedBody
               ? <ReportExport saved={{ body: savedBody, strategy: savedStrategy }} /> : null)}
           {report.offer && !savedBody && !report.refusal?.hideEntry && (
