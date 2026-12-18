@@ -142,7 +142,7 @@ export function ReportPaywallView({ checkout: fullCheckout, debate = false, onCl
         </div> : <>
           <div className={layout.contents}>
             <PaywallStory scene={scene} copy={COPY} debate={debate}/>
-            <section className={layout.buy}>
+            <section className={cn(layout.buy, upgrade && layout.upgrade)}>
               <header>
                 <h2 id="report-paywall-title">{COPY.title}</h2>
                 <p>{COPY.lede}</p>

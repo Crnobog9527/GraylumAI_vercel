@@ -302,13 +302,21 @@ for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'rep
         const rule = panel.getByText(/原来的 Pro 到本期结束后停止续费/);
         await rule.scrollIntoViewIfNeeded();
         if (width === 1440) {
+          const card = panel.getByTestId('paywall-plan-gold');
           const header = panel.locator('section header').filter({ has: page.locator('h2') });
-          const content = header.locator('xpath=following-sibling::div[1]');
-          const bounds = (await header.boundingBox())!;
-          const top = (await content.boundingBox())!.y;
-          expect(top).toBeGreaterThanOrEqual(bounds.y + bounds.height);
-          const close = (await panel.getByRole('button', { name: '关闭' }).boundingBox())!;
-          expect(top).toBeGreaterThan(close.y + close.height);
+          const area = header.locator('..');
+          for (const height of [760, 844]) {
+            await page.setViewportSize({ width, height });
+            await area.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            expect(await area.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+            await browserExpect(card).toBeInViewport({ ratio: 1 });
+            await browserExpect(rule).toBeInViewport({ ratio: 1 });
+            const bounds = (await header.boundingBox())!;
+            const gold = (await card.boundingBox())!;
+            const close = (await panel.getByRole('button', { name: '关闭' }).boundingBox())!;
+            expect(gold.y).toBeGreaterThan(bounds.y + bounds.height);
+            expect(gold.x + gold.width).toBeLessThan(close.x);
+          }
           const headings = panel.getByTestId('paywall-compare').locator('thead th');
           await browserExpect(headings.nth(1)).toHaveCSS('text-align', 'left');
           await browserExpect(headings.nth(1)).toHaveCSS('padding-right', '22px');

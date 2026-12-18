@@ -24,6 +24,15 @@
 .anchor small { grid-column: span 2; font-size: 12px; }
 .till { grid-column: 2; text-align: center; padding: 12px 24px 4px; border-top: 1px solid #eee; background: white; }
 .buy input[type=checkbox]:focus { outline: 2px solid #575757; outline-offset: 2px; }
+@media(min-width:761px) {
+  /* Scroll the upgrade title with the plan. Keep the close button outside the content column. */
+  .upgrade { display: block; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .upgrade .options { overflow: visible; padding-right: 56px; }
+  .upgrade :is(th,td) { padding-block: 3px; }
+  .upgrade .note { padding: 8px 12px; }
+  .upgrade .options > * + * { margin-top: 10px; }
+  .upgrade fieldset label { row-gap: 4px; }
+}
 @media(max-width:760px) {
   .panel .close { background: white; }
   .panel { grid-template-columns: minmax(0,1fr); }
