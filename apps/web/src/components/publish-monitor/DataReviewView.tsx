@@ -1,10 +1,12 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import { ReportPaywallDialog } from '../paywall/ReportPaywallDialog';
+import { formatUsd, pickPaywallPlans } from '../paywall/paywallPlans';
+import { DataStory, DATA_COPY } from '../paywall/DataStory';
+import story from '../paywall/story.module.css';
 import { useSearchParams } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
-import { Sparkles } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { accountIndex, brandsFromLibrary } from './brands';
 import { ConnectionsPanel, type Connection, type RefreshState } from './ConnectionsPanel';
@@ -149,10 +151,30 @@ function Shell({ meta, loading = false, children }: { meta?: string; loading?: b
 }
 
 function Upgrade() {
+  const [open, setOpen] = useState(false);
+  const features = trpc.publishMonitor.features.useQuery(undefined, { retry: false, staleTime: 300_000 });
+  const catalog = trpc.settings.getMembershipPlans.useQuery(undefined, { staleTime: 60_000 });
+  const plans = pickPaywallPlans(catalog.isError ? undefined : catalog.data);
+  const from = plans.length ? Math.min(...plans.map(plan => plan.price.monthly)) : null;
   return (
-    <StateBlock icon={<Sparkles size={20} aria-hidden />} tag="会员功能" title="数据复盘需要会员"
-      text={dataErrorMessage('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED')}>
-      <Link className={styles.button} href="/app/profile?tab=subscription">查看会员</Link>
-    </StateBlock>
+    <div className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl border bg-white md:grid-cols-2">
+      <aside className={story.story}>
+        <div className={story.eb}><span>{DATA_COPY.eyebrow}</span><span>示例</span></div>
+        <h3>{DATA_COPY.dossierTitle}</h3>
+        <DataStory/>
+      </aside>
+      <section className="grid content-center gap-5 p-6 text-sm text-[#262626]">
+        <div><h2 className="text-xl font-semibold">{DATA_COPY.title}</h2><p className="mt-2">{DATA_COPY.lede}</p></div>
+        <ul className="grid gap-3">
+          {features.data?.ownData && <li>✓ Pro 和 Gold：海外平台自有账号近 30 天的作品数据</li>}
+          {features.data?.weeklyReview && <li>✓ Gold 另有：90 天趋势、对标账号监控、每周自动复盘</li>}
+          <li>✓ 积分永不过期，可随时取消续费</li>
+        </ul>
+        <button type="button" className="min-h-12 rounded-lg bg-[#262626] text-white" onClick={() => setOpen(true)}>
+          看会员方案{from && ` · ${formatUsd(from)}/月起`}
+        </button>
+      </section>
+      {open && <ReportPaywallDialog scene="data" onClose={() => setOpen(false)}/>}
+    </div>
   );
 }

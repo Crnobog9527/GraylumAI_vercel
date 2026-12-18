@@ -26,8 +26,8 @@ it('a Gold-only scene offers only Gold and its own words; the report scene is un
     expect(html).toContain(GOLD_SCENE_COPY[scene].title);
     expect(html).toContain('value="gold"');
     expect(html).not.toContain('value="pro"');
-    expect(html).not.toContain('运营策略报告');
-    expect(html).not.toContain('HawkSEM');
+    expect(html).not.toContain('生成你的完整运营策略报告');
+    expect(html).toContain('HawkSEM');
   }
   const report = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} />);
   expect(report).toContain('value="pro"');
@@ -43,7 +43,8 @@ it('Gold-scene copy follows the paywall copy rules: no predicted credit cost, no
 it('a Pro member (or an account not yet known) is sent to the subscription page to upgrade, never sold a plain new Gold order inline', () => {
   for (const memberLevel of ['pro', 'unknown', 'loading']) {
     const html = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} scene="compare" memberLevel={memberLevel} />);
-    expect(html).toContain('paywall-upgrade-via-subscription');
+    if (memberLevel !== 'loading') expect(html).toContain('paywall-upgrade-via-subscription');
+    else expect(html).toContain('会员方案读取中');
     expect(html).not.toContain('checkout-form');
     expect(html).not.toContain('name="paywall-plan"');
   }
@@ -61,14 +62,14 @@ it('names the plan that carries the tool, by the catalog', () => {
   const proToo = { ...checkout, plans: checkout.plans.map(item => ({ ...item, allowFusionCompare: true })) } as unknown as PaywallCheckout;
   expect(fusionPlanLevel(proToo.plans, 'compare')).toBe('pro');
   const html = renderToStaticMarkup(<ReportPaywallView checkout={proToo} onClose={() => {}} scene="compare" />);
-  expect(html).toContain('开通 Pro，使用多模型对比');
+  expect(html).toContain('升级 Pro，使用多模型对比');
   expect(html).toContain('多模型对比 · Pro 专享');
   // Every plan that carries the tool can be bought for it.
   expect(html).toContain('value="pro"');
   expect(html).toContain('value="gold"');
   // The jury is still Gold's alone in this catalog.
   const jury = renderToStaticMarkup(<ReportPaywallView checkout={proToo} onClose={() => {}} scene="jury" />);
-  expect(jury).toContain('开通 Gold，请评审团审阅报告');
+  expect(jury).toContain('升级 Gold，请多模型专家评审团帮你把关');
   expect(jury).not.toContain('value="pro"');
 });
 
@@ -84,7 +85,7 @@ it('a Pro member opening the jury paywall before the catalog arrives sees no "�
   }
   const html = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} scene="jury" memberLevel="pro" />);
   expect(html).toContain('评审团 · Gold 专享');
-  expect(html).toContain('去订阅页升级到 Gold');
+  expect(html).toContain('buy=gold&amp;cycle=monthly');
   expect(html).not.toContain('更高级别会员');
   // A catalog that could not be read keeps the words that name no plan.
   const failed = { ...checkout, plans: [], catalogFailed: true } as unknown as PaywallCheckout;
@@ -99,21 +100,22 @@ it('names no plan while the catalog does not say which one carries the tool', ()
     const copy = goldSceneCopy(scene, null);
     expect(JSON.stringify(copy)).not.toMatch(/Gold|Pro/);
     expect(copy.eyebrow).toContain('更高级别会员专享');
-    expect(copy.title).toContain('开通更高级别会员，');
+    expect(copy.title).toContain('升级更高级别会员，');
     const html = renderToStaticMarkup(<ReportPaywallView checkout={silent} onClose={() => {}} scene={scene} />);
     expect(html).toContain(copy.title);
-    expect(html).toContain(copy.dossierLede);
+    expect(html).toContain(copy.lede);
     const member = renderToStaticMarkup(<ReportPaywallView checkout={silent} onClose={() => {}} scene={scene} memberLevel="pro" />);
-    expect(member).toContain('升级到更高级别会员在订阅页完成');
+    expect(member).not.toContain('buy=gold');
     expect(member).toContain('去订阅页升级到更高级别会员');
   }
 });
 
 it('the three things the entry\'s paywall must say are all there: what it is, why upgrade, which plan', () => {
   const html = renderToStaticMarkup(<ReportPaywallView checkout={checkout} onClose={() => {}} scene="jury" memberLevel="free" />).replace(/<[^>]+>/g, ' ');
-  expect(html).toContain('让评审团帮你把报告再审一遍');
-  expect(html).toContain('开通后你可以');
-  for (const [title] of GOLD_SCENE_DELIVERABLES.jury) expect(html).toContain(title);
+  expect(html).toContain('重要的决定，别只听一个 AI 的');
+  expect(html).toContain('几位评审各自读完整份报告');
+  expect(html).toContain('逐条裁决，写出修订稿');
+  expect(html).not.toContain('再辩论一轮');
   expect(html).toContain('评审团 · Gold 专享');
-  expect(html).toContain('评审团是 Gold 会员功能');
+  expect(html).toContain('用不用修订稿，由你逐章决定');
 });

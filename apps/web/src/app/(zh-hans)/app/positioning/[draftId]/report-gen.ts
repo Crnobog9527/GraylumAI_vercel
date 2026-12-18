@@ -102,22 +102,13 @@ export function reportUnfinished(status: Pick<ReportStatus, "state"> | null | un
   return Boolean(status && (reportProgressing(status) || ["waiting_credits", "waiting_resume"].includes(status.state)));
 }
 
-/**
- * When the report dialog opens by itself (REPORT-GEN #716 2026-10-20: a reload during writing lost sight of the
- * report). Once when the page finds the round's report unfinished, and once when one it saw unfinished ends with
- * text, so a paid report is never left behind a closed dialog. Never twice for the same reason.
- */
-export type AutoOpen = { sawUnfinished: boolean; openedUnfinished: boolean; openedFinished: boolean };
-export const AUTO_OPEN_START: AutoOpen = { sawUnfinished: false, openedUnfinished: false, openedFinished: false };
-export function reportAutoOpen(memory: AutoOpen, status: ReportStatus | null | undefined): { memory: AutoOpen; open: boolean } {
-  if (!status) return { memory, open: false };
-  if (reportUnfinished(status)) {
-    const open = !memory.openedUnfinished;
-    return { memory: { ...memory, sawUnfinished: true, openedUnfinished: true }, open };
-  }
-  if (memory.sawUnfinished && !memory.openedFinished && reportView(status).kind === "report")
-    return { memory: { ...memory, openedFinished: true }, open: true };
-  return { memory, open: false };
+/** Recognize completion of this request even if the stream finishes before the first status poll. */
+export function reportReadyAfter(observed: string | null, liveId: string | undefined, status: ReportStatus | null | undefined) {
+  if (liveId) return { observed: liveId, ready: false };
+  if (!status) return { observed, ready: false };
+  if (reportUnfinished(status)) return { observed: status.executionId, ready: false };
+  if (status.executionId !== observed) return { observed, ready: false };
+  return { observed: null, ready: status.candidate && reportView(status).kind === "report" };
 }
 
 export type ReportView =

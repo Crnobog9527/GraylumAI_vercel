@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import { trpc } from '@/trpc/client';
-import { GOLD_FIRST_MONTH_USD, GOLD_FOUNDER_YEAR_USD, founderSeatsLeft, type MethodPurchase } from './methodCheckout';
+import { founderSeatsLeft, type MethodPurchase } from './methodCheckout';
 import { useMethodCheckout } from './useMethodCheckout';
 import { pickPaywallPlans, type PaywallBilling, type PaywallPlan, type PaywallQuoteOptions } from './paywallPlans';
 
@@ -28,21 +28,22 @@ export function usePaywallCheckout() {
   const plans: PaywallPlan[] = useMemo(() => pickPaywallPlans(plansQuery.data), [plansQuery.data]);
   // A failed catalog refetch keeps the old data; never sell from a price the server no longer confirms.
   const catalogFailed = plansQuery.isError || (!plansQuery.isLoading && plans.length === 0);
-  const goldFirstMonth = method.entry?.goldFirstMonthEligible === true && !firstMonthDeclined;
+  const goldFirstMonth = method.entry?.goldFirstMonthEligible && !firstMonthDeclined ? method.entry.goldFirstMonthUsd : null;
   const founderSeats = founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(method.entry);
-  const quoteOptions: PaywallQuoteOptions = { goldFirstMonthUsd: goldFirstMonth ? GOLD_FIRST_MONTH_USD : null,
-    founderUsd: founderSeats > 0 ? GOLD_FOUNDER_YEAR_USD : null };
+  const quoteOptions: PaywallQuoteOptions = { goldFirstMonthUsd: goldFirstMonth,
+    founderUsd: founderSeats > 0 ? method.entry?.founderUsd : null };
 
   function purchaseFor(plan: PaywallPlan, billing: PaywallBilling): MethodPurchase | null {
     if (catalogFailed || plan.checkoutReady?.[billing] !== true || method.methodsFor('membership_plan', billing).length === 0) return null;
     const gold = plan.level === 'gold';
     const offer = goldFirstMonth && gold && billing === 'monthly' ? 'gold_first30'
-      : founderSeats > 0 && gold && billing === 'yearly' ? 'founder' : 'standard';
+      : quoteOptions.founderUsd && gold && billing === 'yearly' ? 'founder' : 'standard';
     return { itemType: 'membership_plan', itemId: plan.id, billingCycle: billing, offer };
   }
 
   return {
-    plans, loading: plansQuery.isLoading, catalogFailed, method, unpaidSubscription, quoteOptions, purchaseFor, founderSeats, founderSoldOut,
+    plans, retryCatalog: plansQuery.refetch, loading: plansQuery.isLoading, catalogFailed, method, unpaidSubscription, quoteOptions,
+    purchaseFor, founderSeats, founderSoldOut,
     declineFirstMonth: () => setFirstMonthDeclined(true),
     markFounderSoldOut: () => setFounderSoldOut(true),
     declineFounder: () => setFounderDeclined(true),

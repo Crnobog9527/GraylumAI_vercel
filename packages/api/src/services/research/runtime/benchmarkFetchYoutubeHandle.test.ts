@@ -38,7 +38,7 @@ const answered = (kind: SocialKind, items: ResearchCallResult['items']): Researc
   usage: { unit: 'call', units: '1' }, items, truncated: false, fetchedAt: now.toISOString() });
 
 function fixture(options: { cache?: ProfileCachePort; prepared?: PreparedResearch; executionId?: string; lookup?: Response;
-  withoutHandleRoute?: boolean } = {}) {
+  detailAuthorId?: string; withoutHandleRoute?: boolean } = {}) {
   const kinds: SocialKind[] = options.withoutHandleRoute ? ['account_posts', 'post_detail'] : ['channel_id', 'account_posts', 'post_detail'];
   const vendor = { enabled: true, hardCapAttested: { by: user, at: now.toISOString() } };
   const config = researchToolsConfigSchema.parse({ ...DISABLED_RESEARCH_TOOLS, enabled: true,
@@ -58,7 +58,7 @@ function fixture(options: { cache?: ProfileCachePort; prepared?: PreparedResearc
     if (call.kind === 'channel_id') return callTikhub(call, { ...deps, fetchImpl: async () => (options.lookup
       ?? new Response(JSON.stringify({ code: 200, data: { channel_id: channel, source: 'page_parse' } }))).clone() });
     if (call.kind === 'account_posts') return answered(call.kind, [{ fields: { id: 'abcdefghijk', title: '第一条' }, missing: [] }]);
-    return answered(call.kind, [{ fields: { id: 'abcdefghijk', followers: 20_000, publishedAt: now.toISOString() }, missing: [] }]);
+    return answered(call.kind, [{ fields: { id: 'abcdefghijk', ...(options.detailAuthorId ? { authorId: options.detailAuthorId } : {}), followers: 20_000, publishedAt: now.toISOString() }, missing: [] }]);
   });
   const ctx: ResearchToolContext = { scope: { userId: user, sessionId: session }, executionId, config, store: turnStore.store,
     subcall: { policies, evidence: turnStore.store.evidence(), phase: 'question', secrets: async () => 'k', rateCounter: async () => true,
@@ -108,6 +108,17 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(result.items[0].fields).toMatchObject({ platform: 'youtube', account: channel });
     expect(f.turnStore.journal()?.fetches).toEqual([expect.objectContaining({ account: channel, state: 'succeeded', pasted: true })]);
   });
+
+  it.each([[channel, 20_000], [`UC${'b'.repeat(22)}`, null]] as const)(
+    'uses only the requested channel’s detail for subscribers and recency (author %s)', async (detailAuthorId, expected) => {
+      const f = fixture({ detailAuthorId });
+      const result = await f.run();
+      const { metrics } = JSON.parse(result.items[0].fields.evidence);
+      expect(metrics.followers.value).toBe(expected);
+      expect(metrics.lastPublishedAt.value).toBe(expected === null ? null : now.toISOString());
+      if (expected === null) expect(metrics.followers.refs).toEqual([]);
+      expect(f.sent()).toHaveLength(3);
+    });
 
   it('sent again, costs nothing: the id is cached and the account\'s evidence is already there', async () => {
     const cache = memoryCache();

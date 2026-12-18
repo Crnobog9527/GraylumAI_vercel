@@ -57,6 +57,8 @@ const GetTransactionsInput = z.object({
   endDate: z.string().datetime().optional(), // 结束日期
   // Owner 2026-10-25「只给用户看实际扣费」：个人中心积分记录不列调用前的预留和释放、0 积分的扣费行（数据不动）。
   actualOnly: z.boolean().optional(),
+  // Personal credit records only. The raw ledger and accounting totals remain unchanged.
+  byReply: z.boolean().optional(),
 });
 
 /**
@@ -84,6 +86,27 @@ export const ACTUAL_LEDGER_FILTERS = [
 // ============================================================================
 // 积分路由器
 // ============================================================================
+
+// Each freeze is settled separately, but research_user_tool_charges attaches all searches to the first spend.
+function groupReplySpends<T extends { idempotency_key?: string; ledger_type?: string; source_type?: string; amount: number }>(rows: T[]) {
+  const grouped: T[] = [];
+  const slots = new Map<string, number>();
+  for (const row of rows) {
+    const match = row.source_type === 'ai_task' && row.ledger_type === 'spend'
+      && /^turn:(\d+)(:part\d+)?:spend$/.exec(row.idempotency_key ?? '');
+    if (!match) { grouped.push(row); continue; }
+    const key = match[1]!;
+    const index = slots.get(key);
+    if (index === undefined) {
+      slots.set(key, grouped.length);
+      grouped.push(row);
+    } else {
+      const prior = grouped[index]!;
+      grouped[index] = { ...(match[2] ? prior : row), amount: Number(prior.amount) + Number(row.amount) };
+    }
+  }
+  return grouped;
+}
 
 export const creditsRouter = router({
   /**
@@ -116,6 +139,10 @@ export const creditsRouter = router({
     .input(GetTransactionsInput)
     .query(async ({ ctx, input }) => {
       const { limit, cursor, type, status: _status, startDate, endDate, actualOnly } = input;
+
+      if (input.byReply && (!actualOnly || type || startDate || endDate || _status)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '按回复汇总仅适用于完整的实际收支记录' });
+      }
 
       // 构建查询
       let query = ctx.supabase
@@ -158,8 +185,22 @@ export const creditsRouter = router({
       }
 
       // 处理分页
-      const hasNextPage = transactions && transactions.length > limit;
-      const rawItems = hasNextPage ? transactions.slice(0, limit) : transactions ?? [];
+      let hasNextPage = transactions && transactions.length > limit;
+      let rawItems = hasNextPage ? transactions.slice(0, limit) : transactions ?? [];
+      // turn_settle_holds writes all parts at the same transaction timestamp. Finish the boundary before
+      // grouping, otherwise the timestamp cursor would skip the rest and show a partial charge.
+      const boundary = rawItems.at(-1)?.created_at;
+      if (input.byReply && hasNextPage && boundary && transactions?.[limit]?.created_at === boundary) {
+        let peers = ctx.supabase.from('credit_transactions').select('*', { count: 'exact' })
+          .eq('user_id', ctx.profileId).eq('created_at', boundary);
+        for (const filter of ACTUAL_LEDGER_FILTERS) peers = peers.or(filter);
+        const tied = await peers;
+        if (tied.error || !tied.data?.length || tied.data.length !== tied.count) {
+          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: '无法读取完整的积分交易记录' });
+        }
+        rawItems = rawItems.filter(row => row.created_at !== boundary).concat(tied.data);
+        hasNextPage = count !== null && count > rawItems.length;
+      }
       // 只给用户看实际扣费时，隐藏的预留/释放行不在列表里，而账本的 balance_after 是含预留的真实余额：
       // 并发的几笔扣费各自带出“其余还没结算的冻结”，列出来的余额和起始余额、连续扣费都对不上，所以这个视图不带余额。
       const items = rawItems.map((transaction: any) => {
@@ -171,7 +212,7 @@ export const creditsRouter = router({
         : undefined;
 
       return {
-        items,
+        items: input.byReply ? groupReplySpends(items) : items,
         nextCursor,
         hasNextPage,
         totalCount: count ?? 0,

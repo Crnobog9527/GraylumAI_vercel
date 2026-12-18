@@ -89,11 +89,14 @@ export function stageSection(rows: PackRows, now: number) {
     if (a !== null && b) trend[platform] = { recent_4w_median: Math.round(a), previous_4w_median: Math.round(b),
       change: round(a / b - 1, 2), samples: [recentV.length, olderV.length] };
   }
+  // Preserve the instants for the reader's local dates. The scoring window remains in UTC.
+  const posts = uniquePosts(rows).filter(p => utcDay(p.postedAt) >= today - 56)
+    .sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
   return {
     accounts: rows.accounts.map(x => ({ platform: x.platform, stage: x.stage })),
     followers: rows.followers.map(f => ({ platform: f.platform, now: at(f.points, 0), weeks4_ago: at(f.points, 28),
       weeks8_ago: at(f.points, 56) })),
-    posts_8w: uniquePosts(rows).filter(p => utcDay(p.postedAt) >= today - 56).length,
+    posts_8w: posts.length, first_post_at: posts[0]?.postedAt, last_post_at: posts.at(-1)?.postedAt,
     day7_views_trend: Object.keys(trend).length ? trend : null,
   };
 }

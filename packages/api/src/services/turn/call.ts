@@ -79,7 +79,10 @@ export type CallDeps = {
 /** How a model call of a turn billed on its actual usage may end short (BILL-ACTUAL): cuttable, a chat or mentor reply that is
  * shown as it streams and may stop where the balance ends (TURN_BALANCE_CUT); otherwise the call starts only when its whole
  * output is paid for (a rewrite, the organizer). */
-export type CallOptions = { cuttable?: boolean };
+export type CallOptions = { cuttable?: boolean;
+  /** A profile draft replaces the coach's backup only if the returned completion is deliverable. */
+  acceptDraft?: (completion: unknown) => boolean;
+};
 const MAX_ATTEMPTS = 3, RETRY_DELAY_MS = 500, IDENTITY_ATTEMPTS = 3, IDENTITY_RETRY_MS = 200;
 /** A rate limit's waits before the 2nd and 3rd attempt, and the most one call waits for rate limits in all (a longer Retry-After
  *  is not worth holding the user's turn for). */
@@ -149,6 +152,13 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     try { measured = actualCallBound(quoted!, withOutputLimit(body, own), own, call.identity.imageInput, call.pricing); }
     catch (error) { throw new TurnStop(error instanceof ActualBoundError ? error.code : 'TURN_CALL_DENIED'); }
   }
+  // The last failed writing attempt is replaced by the coach's backup. Only after the database has recorded
+  // platform liability may a delivered fallback close the turn. Never pass an unresolved failed call to user settlement.
+  const unknown = async (seq: number): Promise<never> => {
+    if (!options.acceptDraft) throw new TurnStop('TURN_CALL_UNKNOWN');
+    if (!await supersede(deps, seq)) throw new TurnStop('TURN_CALL_DENIED');
+    throw new TurnStop('TURN_PROVIDER_BUSY');
+  };
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   let waited = 0, retried = false;
   /** The wait before the next attempt, or undefined when the turn should not wait that long. */
@@ -215,7 +225,8 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
     const identity = async () => { await writing; if (seenId && !saved) await writeIdentity(); };
     let observation: TransportObservation, output = false;
     const observe = (chunk: string) => { if (!output && frameCarriesOutput(chunk)) output = true; onChunk?.(chunk); };
-    const retryable = attempt < MAX_ATTEMPTS, retryTransient = retryable && deps.retryTransient !== false;
+    // Two supersessions per turn, including the final switch to the backup if both attempts fail.
+    const retryable = attempt < (options.acceptDraft ? 2 : MAX_ATTEMPTS), retryTransient = retryable && deps.retryTransient !== false;
     try {
       let send: () => Promise<TransportObservation>;
       try { send = await deps.adapter.prepareDispatch(input, callIdentity, observe, onIdentity); }
@@ -230,14 +241,14 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         if (consumeOpenRouterNotStarted(error, sentHash, send)) {
           await notSent();
           if (retryable) { await pause(RETRY_DELAY_MS); continue; }
-          throw new TurnStop('TURN_CALL_UNKNOWN');
+          throw new TurnStop(options.acceptDraft ? 'TURN_PROVIDER_BUSY' : 'TURN_CALL_UNKNOWN');
         }
         // Started and broke (disconnect, timeout): the outcome is unknown. Kept for recovery; sent again only when transient.
         await identity();
         const again = retryTransient && transientFailure({ error, stream: streaming(sent) }, output) && await supersede(deps, seq);
         logUnknown(deps, call, seq, { stage: 'send', code: errorCode(error), providerIdSeen: Boolean(seenId), ...(again ? { retry: attempt } : {}) });
         if (again) { await pause(RETRY_DELAY_MS * attempt); continue; }
-        throw new TurnStop('TURN_CALL_UNKNOWN');
+        return await unknown(seq);
       }
     } finally { await release(); }
     await identity();
@@ -302,6 +313,7 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
       // A reply the balance cut is cut whether or not its cost is final: the shown part is saved and continued after a top-up, and
       // its cost is settled by recovery from the receipt, as any answer delivered before its cost was known.
       if (completion && balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');
+      if (completion && options.acceptDraft && !options.acceptDraft(completion)) return unknown(seq);
       if (completion) return answered(completion);
       // A rate limit (429) waits for the provider's window, within the budget; another transient failure retries at once.
       const asked = openRouterRetryAfterMs(observation);
@@ -312,17 +324,22 @@ export async function modelCall(deps: CallDeps, call: ModelCall, body: string, o
         transportIssue: observation.transportIssue, observedBytes: observation.observedByteLength ?? observation.rawBody.length,
         providerIdSeen: Boolean(seenId), providerError: providerErrorSummary(observation), ...(again ? { retry: attempt } : {}) });
       if (again) { await pause(wait!); continue; }
-      throw new TurnStop('TURN_CALL_UNKNOWN');
+      return unknown(seq);
     }
     const nominal = ceil12(nominalUsd);
     // The usage row keeps the token counts; the completion itself is the raw body, stored once.
     // actual_usd is the platform's whole cost (a BYOK call's fee plus the vendor's charge, BILL-BYOK); the split stays in usage.
     const receiptUsage = withByok(Object.fromEntries(Object.entries(usage).filter(([key]) => key !== 'sdkResponse')),
       'byok' in evidence ? evidence.byok : undefined);
+    const unusable = options.acceptDraft && !options.acceptDraft(completion);
+    // A complete receipt still needs the normal model overrun check (only status 'ok' runs it). Exclude
+    // the attempt from user settlement first. If that fails, keep the receipt but fail/refund the turn.
+    const replaced = unusable && await supersede(deps, seq);
     const recorded = await deps.db.record({ actorId: deps.actorId, turnId: deps.turnId, seq, status: 'ok', nominalUsd: nominal,
       actualUsd: evidence.cost, usage: receiptUsage, providerId: evidence.providerId ?? null,
       payloadHash: evidence.sourceHash, raw: evidence.rawBody || null });
     if (tombstoned(recorded)) throw new TurnStop('TURN_TOMBSTONED');
+    if (unusable) throw new TurnStop(replaced ? 'TURN_PROVIDER_BUSY' : 'TURN_CALL_DENIED');
     // BILL-ACTUAL (Owner 12-08: "只有一半的钱，那这个结果也只显示一半"): the provider stopped at the output the balance paid for. The
     // call is recorded and charged as any answered call; the turn ends here and the reply keeps what was shown (TURN_BALANCE_CUT).
     if (balanceCut(completion)) throw new TurnStop('TURN_BALANCE_CUT');

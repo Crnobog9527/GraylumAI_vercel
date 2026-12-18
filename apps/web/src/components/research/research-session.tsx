@@ -189,8 +189,9 @@ export const SETTLE_REREAD_MS = [1500, 4000, 9000] as const;
  * `onSend` sends one mentor message on the page's behalf: after a card is confirmed, and for a refresh (with the
  * one-time grant the host issued).
  */
-export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, ...props }:
+export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, ...props }:
   Omit<Parameters<typeof ResearchSessionCards>[0], "onConfirmed"> & {
+  tablePlaced?: boolean;
   settledTurns: number;
   onSend: (text: string, researchRefreshId?: string) => void | Promise<void>;
   /** The host's latest "the discovery round goes on" signal (`useResearchCalls().continuation`). */
@@ -271,8 +272,8 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
       <ResearchSessionCards {...props} onConfirmed={confirmation => void onSend(researchConfirmedInput(confirmation))}/>
       <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
         onChosen={(choice, qualified) => void onSend(shortfallChoiceInput(choice, qualified))}/>
-      <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}
-        onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>
+      {!tablePlaced && <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}
+        onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>}
     </>
   );
 }

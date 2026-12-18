@@ -22,6 +22,8 @@ import { PROFILE_ARCHIVE_TEXT } from '@/components/opc/profile-archive/profile-a
 import { READ_RETRY } from '@/trpc/read-retry';
 import { OperationsCards } from './operations-cards';
 import { StrategyCards } from './strategy-cards';
+import { independentDrafts } from '@/components/opc/confirmed-drafts';
+import { useProfileBusinesses } from '@/components/opc/profile-archive/profile-archive-api';
 import { TopicsEmpty } from './topics-empty';
 // The data review's name table, as the rail uses it: a platform is stored by its code (xiaohongshu) and shown by its name (小红书).
 import { platformName } from '@/components/publish-monitor/labels';
@@ -132,7 +134,9 @@ export default function PositioningHome() {
     return strategy&&(strategy.state==='published'||(strategy.currentVersion??0)>0)?[{...account,strategyState:strategy.state}]:[];
   });
   // Known only once both reads answered: no account has a confirmed positioning. Unknown (loading, failed) is not "none".
-  const noPositioning=library.isSuccess&&list.isSuccess&&!library.error&&!list.error&&!topicAccounts.length;
+  const profiles = useProfileBusinesses();
+  const unlinked = independentDrafts(list.data?.drafts, profiles.businesses, accounts.map(a=>a.strategyDraftId));
+  const noPositioning=!!profiles.businesses&&!unlinked.length&&library.isSuccess&&list.isSuccess&&!library.error&&!list.error&&!topicAccounts.length;
   const toolsOpen=publishTools.data?.ownData===true;
   function chooseTopics(){setIntent('topics');setShowSource(true);if(!startInput.trim()){const value='请基于当前账号定位，帮我策划下一批选题。';setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}}
   function choosePosition(){setMethodDialog(true);setIntent('position');setShowSource(false);if(!startInput.trim()){const value='我想梳理一个账号的定位，请从需要确认的问题开始。';setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}}
@@ -169,7 +173,11 @@ export default function PositioningHome() {
       {showSource&&intent==='topics'&&(noPositioning
         ?<section className={styles.selection} aria-label="选择任务来源"><h2>先完成定位，再做选题</h2>
           <TopicsEmpty onStart={choosePosition}/></section>
-        :<section className={styles.selection} aria-label="选择任务来源"><h2>选择账号的定位策略</h2><p>查看账号与来源后进入对应选题对话；此步不会自动采用选题或生成内容。</p>{topicAccounts.filter(a=>!sourceAccount||a.projectId===sourceAccount).map(a=><Link key={a.projectId} href={'/app/positioning/'+a.strategyDraftId+'/topics'} onClick={()=>{if(startInput.trim())localStorage.setItem('opc-topic-input:'+a.strategyDraftId,startInput);}}>{platformName(a.platform)} · {a.account}<small>{a.businessName}{a.strategyState==='published'?' · 定位已确认':' · 定位修订中；可继续已绑定工作'}</small></Link>)}</section>)}
+        :<section className={styles.selection} aria-label="选择任务来源"><h2>选择账号的定位策略</h2><p>查看账号与来源后进入对应选题对话；此步不会自动采用选题或生成内容。</p>{topicAccounts.filter(a=>!sourceAccount||a.projectId===sourceAccount).map(a=><Link key={a.projectId} href={'/app/positioning/'+a.strategyDraftId+'/topics'} onClick={()=>{if(startInput.trim())localStorage.setItem('opc-topic-input:'+a.strategyDraftId,startInput);}}>{platformName(a.platform)} · {a.account}<small>{a.businessName}{a.strategyState==='published'?' · 定位已确认':' · 定位修订中；可继续已绑定工作'}</small></Link>)}
+          {profiles.error && <p role="alert">暂时读不到定位档案，请稍后重试。</p>}
+          {!sourceAccount && unlinked.map(d => <Link key={d.draftId} href={'/app/positioning/'+d.draftId+'/topics'}
+            onClick={() => { if(startInput.trim())localStorage.setItem('opc-topic-input:'+d.draftId,startInput); }}>
+            {d.name}<small>定位已确认 · 尚未关联账号</small></Link>)}</section>)}
       <section className={styles.discovery}><div className={styles.discoveryHead}><div className={styles.recommendTabs}>{([['all','为你推荐'],['strategy','策略'],['writing','写作'],['operations','运营']] as const).map(([id,label])=><button key={id} aria-pressed={recommendation===id} onClick={()=>setRecommendation(id)}>{label}</button>)}</div><Link href="/app/workbench/marketplace">浏览全部 →</Link></div><div className={styles.discoverGrid}>
         {(recommendation==='all'||recommendation==='strategy')&&<StrategyCards startHere={noPositioning} onTopics={chooseTopics} onPosition={choosePosition}/>}
         {(recommendation==='all'||recommendation==='writing')&&<><button onClick={()=>{setIntent('content');setShowSource(true);}}><span className={`${styles.moduleVisual} ${styles.artDraft}`}><span className={styles.big}>从一句，<br/>到一篇。</span><span className={styles.lines}><i/><i/><i/></span></span><strong>从选题写到成稿</strong><small>内容创作，把思路写清楚</small></button><Link href="/app/workbench/marketplace"><span className={`${styles.moduleVisual} ${styles.artRewrite}`}><span className={styles.wordPaper}><b>长文</b><small>ORIGINAL</small></span><span>→</span><span className={styles.wordPaper}><b>短句</b><small>RECRAFTED</small></span></span><strong>换个平台，继续表达</strong><small>跨平台改编，保留内容的核心</small></Link><Link href="/app/workbench/marketplace"><span className={`${styles.moduleVisual} ${styles.artTitle}`}><span className={styles.big}>值得<br/>被看见。</span><span className={styles.underline}/></span><strong>推敲一个好标题</strong><small>内容创作，标题讨论快捷起点</small></Link><Link href="/app/workbench/marketplace"><span className={`${styles.moduleVisual} ${styles.artOpening}`}><span className={styles.quote}>“</span><b>从一个真实<br/>的瞬间开始。</b></span><strong>让开头更具体</strong><small>内容创作，开头修改快捷起点</small></Link></>}

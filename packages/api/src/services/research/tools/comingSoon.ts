@@ -4,8 +4,8 @@
 import { PLATFORM_COMING_SOON, platformComingSoon } from '../../../shared/platformAvailability';
 import { toolEnvelope } from './envelope';
 
-export const COMING_SOON_MESSAGE = '小红书对标即将支持，这次没有查询，也没有扣积分。';
-export const COMING_SOON_NEXT_STEP = '如实告诉用户“小红书对标即将支持”，这次没有查询、没有扣积分；不要再用小红书重试，'
+export const COMING_SOON_MESSAGE = '小红书对标即将支持，这次没有查询，没收查询费。对话费用另计。';
+export const COMING_SOON_NEXT_STEP = '如实告诉用户“小红书对标即将支持”，这次没有查询、没收查询费，对话费用另计，不要说整轮免费；不要再用小红书重试，'
   + '可以建议改用其他平台（例如抖音）继续。';
 
 /** The platforms a research tool's arguments name: `platform`, `platforms` and `accounts[].platform`. */

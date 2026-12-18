@@ -84,7 +84,7 @@ describe('the start page itself', () => {
   });
 
   it('"unknown" is not "no positioning": the mark and the notice wait for both reads', () => {
-    expect(page).toContain('const noPositioning=library.isSuccess&&list.isSuccess&&!library.error&&!list.error&&!topicAccounts.length;');
+    expect(page).toContain('const noPositioning=!!profiles.businesses&&!unlinked.length&&library.isSuccess&&list.isSuccess&&!library.error&&!list.error&&!topicAccounts.length;');
     expect(page).toContain('<StrategyCards startHere={noPositioning}');
   });
 

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from "zod";
 import { reportBodyText, type ReportData } from "../../shared/reportData";
-import { reportDataLines } from "../../shared/reportDataText";
+import { reportDataLines, reportProse } from "../../shared/reportDataText";
 const uuid = z.string().uuid();
 export const publicWorkflowSchema = z.object({
   id: z.string(),
@@ -187,7 +187,7 @@ export function reportMarkdown(value: ArtifactReport): string {
       `# ${literalMarkdown(r.title)}`,
       `版本：${value.version}`,
       ...(r.generatedReport
-        ? [literalMarkdown(reportBodyText(r.generatedReport.body)), 'source' in r.generatedReport ? '评审修订稿（字段已同步）'
+        ? [literalMarkdown(reportProse(reportBodyText(r.generatedReport.body))), 'source' in r.generatedReport ? '评审修订稿（字段已同步）'
           : r.generatedReport.manuallyEdited ? '报告已手动修改' : '模型报告定稿', ...strategyMarkdown(r.generatedReport)]
         : r.sections.map(
         (s) =>

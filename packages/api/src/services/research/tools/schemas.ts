@@ -33,6 +33,8 @@ function toolArgs(form: ArgsForm) {
   const optional = <T extends z.ZodTypeAny>(schema: T) => form === 'offer' ? schema.nullable() : schema.optional();
   return {
     propose_keywords: z.object({
+      // Newly offered cards must name the target before collecting confirmation. Old stored tool calls had no platform.
+      ...(form === 'undeclared' ? {} : { platform: form === 'offer' ? platform : platform.optional() }),
       // BENCHMARK-COVERAGE (Owner 2026-10-23): 6–10 keywords, at least 3; research_card_create checks the same range.
       keywords: z.array(keyword).min(3).max(10).refine(items => uniqueBy(items, item => item.toLowerCase()), 'Duplicate keyword'),
     }).strict(),
@@ -85,7 +87,8 @@ export type ResearchToolArgs<T extends ResearchToolName> = z.infer<typeof resear
 
 const PRIVACY = 'Send only keywords, public links or public account names; never personal details or conversation text.';
 export const RESEARCH_TOOL_DESCRIPTIONS: Record<ResearchToolName, string> = {
-  propose_keywords: 'Show the user a keyword selection card (aim for 6-10, at least 3: the niche term, synonyms, related terms, '
+  propose_keywords: 'Name the user\'s chosen benchmark platform before showing a keyword selection card '
+    + '(aim for 6-10, at least 3: the niche term, synonyms, related terms, '
     + 'the target market\'s language) before any benchmark search. Free.',
   benchmark_discover: 'Find benchmark candidates for a keyword card the user confirmed (keywordConfirmationId from ' +
     `hostTurnContext.research.cards). To continue, call again with the same confirmation and platforms. ${PRIVACY}`,
@@ -93,7 +96,7 @@ export const RESEARCH_TOOL_DESCRIPTIONS: Record<ResearchToolName, string> = {
   propose_more_candidates: 'Show another candidate card from an earlier discovery (discoveryId from hostTurnContext.research.cards), ' +
     'excluding accounts already chosen. Free.',
   benchmark_fetch: 'Fetch profile and recent posts for benchmark accounts. source: {kind:"candidate",confirmationId} from ' +
-    'hostTurnContext.research.cards, or {kind:"user_message"} for profile links in the message you are answering. ' + PRIVACY,
+    'hostTurnContext.research.cards, or {kind:"user_message"} for current profile links or confirmed user benchmark links on the benchmark step. ' + PRIVACY,
   social_account: `Look up one public account and its recent posts (not saved as a benchmark). ${PRIVACY}`,
   web_search: `Search the web. ${PRIVACY}`,
   web_fetch: 'Read the main text of one public web page. Pass only a public http(s) link.',

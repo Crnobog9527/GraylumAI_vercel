@@ -17,8 +17,10 @@ export function channel(option: Pick<CandidateOption, "account" | "platform" | "
   const handle = /^@[\p{L}\p{N}._-]+$/u.test(account);
   const href = youtube && (id || handle) ? "https://www.youtube.com/" + (id ? "channel/" : "") + account : undefined;
   const [raw, activity] = (label || account).split(/ · (?=活跃度待核对$|可能停更$)/);
-  const name = !raw.trim() || raw === account || (youtube && /UC[\w-]{10,}/.test(raw))
-    ? (youtube ? "YouTube 频道 " : platformLabel(platform) + " 账号 ") + (index + 1) : raw;
+  // A verified @handle stands in for a missing YouTube name (#2182); a channel ID never does.
+  const name = youtube && handle && (!raw.trim() || raw === account) ? account
+    : !raw.trim() || raw === account || (youtube && /UC[\w-]{10,}/.test(raw))
+      ? (youtube ? "YouTube 频道 " : platformLabel(platform) + " 账号 ") + (index + 1) : raw;
   return { name, activity, href };
 }
 

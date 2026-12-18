@@ -31,4 +31,6 @@ it("keeps the channel ID out of the name and refuses unrelated links", () => {
   expect(channel({ platform: "youtube", account, label: account + " · 可能停更" }, 1)).toEqual({
     name: "YouTube 频道 2", activity: "可能停更", href: "https://www.youtube.com/channel/" + account });
   expect(channel({ platform: "youtube", account: "javascript:abc", label: "A" }, 0).href).toBeUndefined();
+  expect(channel({ platform: "youtube", account: "@craft手作", label: "" }, 0)).toEqual({
+    name: "@craft手作", activity: undefined, href: "https://www.youtube.com/@craft手作" });
 });

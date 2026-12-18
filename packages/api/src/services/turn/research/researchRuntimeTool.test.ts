@@ -914,6 +914,7 @@ describe('candidate card total option ceiling', () => {
 
 describe('Xiaohongshu is listed but closed (Owner 2026-12-11)', () => {
   it.each([
+    ['propose_keywords', { platform: 'xiaohongshu', keywords: ['one','two','three'] }],
     ['benchmark_discover', { keywordConfirmationId: id, platforms: ['xiaohongshu'] }],
     ['benchmark_discover', { keywordConfirmationId: id, platforms: ['tiktok', 'xiaohongshu'] }],
     ['benchmark_fetch', { accounts: [{ platform: 'xiaohongshu', account: '61b46d790000000010008153' }], source: fetchArgs.source }],
@@ -922,6 +923,7 @@ describe('Xiaohongshu is listed but closed (Owner 2026-12-11)', () => {
     const out = await f.execute(name, args);
     expect(out).toMatchObject({ status: 'not_supported', reason: 'PLATFORM_COMING_SOON' });
     expect(out.message).toContain('小红书对标即将支持');
+    expect(f.store.createCard).not.toHaveBeenCalled();
     expect(subcall).not.toHaveBeenCalled();
     expect(f.store.discoveryStart).not.toHaveBeenCalled();
     expect(f.store.fetchClaim).not.toHaveBeenCalled();

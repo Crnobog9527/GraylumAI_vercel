@@ -27,7 +27,7 @@ beforeAll(async () => {
       load(id: string) {
         if (id !== entry) return;
         return `import React from 'react'; import { createRoot } from 'react-dom/client';
-          import { useTurnChat } from ${JSON.stringify(hook)};
+          import { useTurnChat, withCompletedReply } from ${JSON.stringify(hook)};
           const frame = event => new TextEncoder().encode('event: ' + event.type + '\\ndata: ' + JSON.stringify(event) + '\\n\\n');
           const json = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
           let view = { activeTurn: null, lastTurn: { turnId: 6, kind: 'chat', closeKind: 'completed', failureCode: null,
@@ -44,7 +44,9 @@ beforeAll(async () => {
               { seq: 2, role: 'assistant', turnId: 7, content: '笔记正文', balanceCut: null }] };
           };
           const server = (url, init) => {
-            if (init?.method !== 'POST') { window.reads += 1; return Promise.resolve(json(view)); }
+            if (init?.method !== 'POST') { window.reads += 1;
+              if (window.holdRead) return new Promise(resolve => { window.release = () => resolve(json(view)); });
+              return Promise.resolve(json(view)); }
             view = { ...view, activeTurn: { turnId: 7, kind: 'chat', pauseReason: null } };
             if (window.speaks) return Promise.resolve(new Response(new ReadableStream({ start(controller) {
               controller.enqueue(frame({ type: 'opened', turnId: 7, reservedCredits: 0, replay: false }));
@@ -59,7 +61,7 @@ beforeAll(async () => {
           function Harness() {
             const chat = useTurnChat('11111111-1111-4111-8111-111111111111', () => {}, server);
             return React.createElement('div', null,
-              (chat.view?.messages ?? []).filter(m => m.role === 'assistant').map(m =>
+              withCompletedReply(chat.view?.messages ?? [], chat.completed).filter(m => m.role === 'assistant').map(m =>
                 React.createElement('p', { key: m.seq, 'data-testid': 'reply' }, m.content)),
               React.createElement('p', { 'data-testid': 'state' }, chat.sending ? 'sending' : 'idle'),
               React.createElement('p', { 'data-testid': 'notice' }, chat.notice?.text ?? ''),
@@ -160,6 +162,19 @@ it('leaves a stream that speaks alone, however long its turn takes', async () =>
     await browserExpect(page.getByTestId('state')).toHaveText('idle');
     await browserExpect.poll(() => page.evaluate('window.answer')).toBe('done');
     expect(await page.evaluate('window.dropped')).toBe(false);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('shows the confirmed reply before a slow history read and keeps only one after it', async () => {
+  const { page, errors } = await open(true);
+  try {
+    await page.evaluate('window.holdRead = true; window.finish()');
+    await browserExpect(page.getByTestId('reply')).toHaveText('笔记正文');
+    await browserExpect(page.getByTestId('state')).toHaveText('sending');
+    await page.evaluate('window.release()');
+    await browserExpect(page.getByTestId('state')).toHaveText('idle');
+    await browserExpect(page.getByTestId('reply')).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);

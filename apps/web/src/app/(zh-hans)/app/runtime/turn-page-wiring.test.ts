@@ -27,7 +27,10 @@ describe('every page on useTurnChat', () => {
   // "开始一段对话": a tester took a conversation that was only being read for one that had been lost.
   for (const page of pages)
     it(`${page.name}: says it is reading the conversation until the first read answers`, () => {
-      expect(page.source).toMatch(/!messages\.length && !outgoing && \(chat\.view \? <RuntimeEmptyState [^\n]* : <RuntimeLoadingState \/>\)/);
+      if (page.name === 'turn-workspace.tsx') {
+        expect(page.source).toMatch(/!messages\.length && pendingText === null &&\s+\(chat\.view && !starting \? <RuntimeEmptyState [^\n]* : <RuntimeLoadingState \/>\)/);
+        expect(page.source).toContain('markerMatches(sessionStorage, sessionId, location.href)');
+      } else expect(page.source).toMatch(/!messages\.length && !outgoing && \(chat\.view \? <RuntimeEmptyState [^\n]* : <RuntimeLoadingState \/>\)/);
     });
   // Owner 2026-11-13: a reply that only reports an image not made offers no save (offersSave, lib/session-results).
   for (const page of pages.filter(page => page.source.includes('<SaveReplyButton')))

@@ -86,3 +86,9 @@ it('shows the photos the user sent with their message; a message without photos 
   expect(html).toContain(`href="${src(0).replace(/&/g, '&amp;')}"`);
   expect(html.match(/aria-label="你发的图片"/g)).toHaveLength(1);
 });
+
+it('keeps the question without a pending label once admitted', () => {
+  const html = renderToStaticMarkup(<RuntimePendingMessage text="问一下" sending accepted/>);
+  expect(html).toContain('问一下');
+  expect(html).not.toContain('等待服务器确认');
+});

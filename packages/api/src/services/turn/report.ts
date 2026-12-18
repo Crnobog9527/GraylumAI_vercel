@@ -20,6 +20,7 @@ import { turnDatabase, TurnDatabaseError, type CloseKind } from './db';
 import { turnSession } from './history';
 import { callCredits, turnPolicy } from './policy';
 import { chatQuote, QuoteError } from './quote';
+import { applyConfirmedCopy } from './confirmedCopy';
 import { readReportSource, type ReportSource } from './reportSource';
 import { reportSkillText } from './reportSkill';
 import { redisReportStopSignal, type ReportStopSignal } from './reportStopSignal';
@@ -191,10 +192,10 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
           .catch(error => { if (error instanceof TurnStop) stopped = error; throw error; });
       },
     });
-    const body = output || text;
+    const { body, complete } = applyConfirmedCopy(output || text, source.facts);
     // 5. Close: a complete report (every heading, within the limit, finished by the model) pays the fixed price; one cut off
     // pays nothing and is kept to read. A stop recorded meanwhile makes it the stopped report (turn_close).
-    const delivered = completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
+    const delivered = complete && completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
     const closed = await close('completed', { body, delivered });
     if (closed.closeKind === 'erased') return emit({ type: 'error', code: 'TURN_TOMBSTONED', turnId });
     emit({ type: 'result', turnId, body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,

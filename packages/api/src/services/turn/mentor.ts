@@ -30,7 +30,9 @@ import { TurnReplay, type ResumeRead } from './resume';
 import { mentorHost, mentorOrganizerInput, mentorState, openingOrganizerOutput, resourcesOf } from './mentorContext';
 import { answeredText, askedInStep, confirmationAsked, mentorAnsweredCard, mentorReplyBody, mentorTurnInput, profileLinksDeclined, userHasSpoken,
   type MentorAnswer } from './mentorInput';
-import { mentorSystem, mentorUserMessage, organizerInput, organizerInstructions, projectMentorHistory } from './mentorPrompt';
+import { auxiliaryText, callPolicy, runOrganizer } from './mentorAuxiliary';
+import { canDraftProfile, profileBudget, profileDraft, PROFILE_INSTRUCTIONS, PROFILE_TOOL, PROFILE_TOOL_BYTES } from './profileWriter';
+import { mentorSystem, mentorUserMessage, organizerInput, projectMentorHistory } from './mentorPrompt';
 import { loadMentorSkill, mentorSkillAvailable, mentorSkillFileTool, mentorSkillSource, prepareMentorFiles, skillFileReserveBytes } from './mentorSkill';
 import type { ChatQuote } from './quote';
 import { retryStep, type StepEvent, type TurnEvent } from './sse';
@@ -42,6 +44,8 @@ import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCh
   SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   keywordCardHeld, organizerWrote } from './fixedQuestions';
+import { benchmarkInput } from './benchmarkChecklist';
+import { withConfirmedCopy } from './confirmedCopy';
 import { withBenchmarkAnswer } from './benchmarkAnswer';
 import { benchmarkReady, benchmarkToolBytes, turnBenchmarkTools, type BenchmarkDeps } from './tools/benchmark';
 import { preparedResearch, type PreparedResearch } from './tools/benchmarkStore';
@@ -54,8 +58,7 @@ import { imageStopCode, turnImages, turnPhotos } from './turnImages';
  * reads the draft, checklist and Skill identity: turn_mentor_context), three writes per model call and turn_close (which also
  * applies the organizer's checklist patches: turn_mentor_apply). A normal turn has at most three model calls (the reply, one
  * continuation after read_skill_file, the organizer): 1 + 9 + 1 = 11 round trips (plan 3.1). The Skill text and files come from
- * the process cache by content hash; nothing touches the database between model calls. Not in this kind yet (V2-5b): answered
- * cards, step summaries, checklist-updated events, research tools and the research shortfall card.
+ * the process cache by content hash. A profile draft shares the continuation slot with the file read.
  */
 export type MentorDeps = {
   admin: SupabaseClient; clients: TurnClients; slots: CounterStore; transport?: typeof fetch; pricing?: PricingDeps;
@@ -79,16 +82,10 @@ const sourceChecked = z.object({ allowed: z.boolean(), businessContext: z.unknow
 /** Conversations whose draft needs mentor_source_check: a hint per process, never a permission (turn_open enforces it). */
 const SOURCE_DRAFTS = new Set<string>(), SOURCE_DRAFTS_KEPT = 5000;
 
-const callPolicy = (q: ChatQuote) => ({ modelId: q.modelId, provider: 'openrouter', account: q.identity.account, model: q.model,
-  protocol: 'openrouter-chat-v1' as const, providerLimits: q.providerLimits, upperUsd: q.upperUsd, outputLimit: q.outputLimit,
-  inputLimit: q.inputLimit, automaticRetry: false, hiddenTools: false, lookupSupported: true });
-
 export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: (event: TurnEvent) => void): Promise<void> {
   const { admin } = deps, db = turnDatabase(deps.clients);
-  // The time this request has (settings/budget.ts): a model call never runs past it, so the turn ends here and not by the platform
-  // stopping the function (which could save nothing of what the user was shown).
+  // Leave enough time for the host to save the reply before the platform stops the function.
   const budget = createRuntimeBudget();
-  // The kind of turn: an opening, a step summary, a checklist-updated event, an answer to a card, or the user's words (V2-5b).
   let kind;
   try { kind = mentorTurnInput(input); } catch { return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' }); }
   const { opening, summary, organize } = kind;
@@ -185,9 +182,9 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   // again (TURN-STEPS, as a chat turn does). Every step event of this turn goes through emitStep.
   const stepLog = new Map<string, StepEvent>();
   const emitStep = (event: TurnEvent) => { if (event.type === 'step') stepLog.set(event.id, event); emit(event); };
-  const callDeps = (q: ChatQuote) => ({ db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq,
+  const callDeps = (q: ChatQuote, time = budget) => ({ db, slots: deps.slots, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq,
     // Not through emitStep: the retry line is display only and never saved with the reply.
-    onRetry: retryStep(emit), adapter: openRouterAdapter({ allowAgentTools: true, credential: q.credential, transport: deps.transport, budget }),
+    onRetry: retryStep(emit), adapter: openRouterAdapter({ allowAgentTools: true, credential: q.credential, transport: deps.transport, budget: time }),
     // BILL-ACTUAL (0554): every model call of the turn (reply and organizer) is priced on its own request.
     actual: true });
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
@@ -229,13 +226,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // Everything later steps may read, prepared now: no database read between model calls.
     const prepared = await prepareMentorFiles(source, binding, Boolean(organizer));
     const answered = input.answer ? mentorAnsweredCard(opened.history, input.stepId, input.answer, opened.turnId) : undefined;
-    // The user's words of this turn: a chosen option's text replaces the input, as the old path did.
     const words = extending ? CONTINUE_INSTRUCTION : answeredText(input.text, answered);
     /** The user's message a delivered close saves before the reply; a continuation saves its reply alone. */
     const said = extending ? [] : [{ role: 'user' as const, content: images ? images.mark(words) : words }];
     let host = mentorHost(state, input.stepId, { opening, summary, updatedFieldIds: kind.updatedFieldIds });
-    // The benchmark step cannot go on without its tools; nothing was sent, the whole turn is refunded. A continuation only finishes
-    // the cut reply and runs no tool (BILL-ACTUAL), so it needs none.
+    // Only a benchmark turn needs its tools. A continuation finishes the cut reply without tools.
     const benchmarkStep = !opening && !summary && !extending && requiresBenchmarkResearch(host);
     if (benchmarkStep && !benchmarkReady(research)) throw new TurnStop('RESEARCH_TOOLS_UNAVAILABLE');
     if (flow?.refresh && input.researchRefreshId) {
@@ -275,6 +270,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
     // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
     // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
+    const eligible = !extending && canDraftProfile(host);
+    const writer = eligible ? catalog.writer : undefined;
     const toolBytes = extending ? skillFileToolBytes()
       : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
     const required = Buffer.byteLength(system.instructions) + Buffer.byteLength(userMessage) + toolBytes + MARKER_RESERVE_BYTES + 8192;
@@ -283,7 +280,9 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const researchFits = research !== null && flow !== undefined && required + researchBytes <= mentor.inputLimit;
     if (research && !researchFits && (benchmarkStep || linkTurn || input.researchRefreshId))
       throw new TurnStop(benchmarkStep ? 'RESEARCH_TOOLS_CONTEXT_CAPACITY' : 'RESEARCH_TOOLS_LINK_CONTEXT_CAPACITY');
-    const left = mentor.inputLimit - required - (researchFits ? researchBytes : 0);
+    const room = mentor.inputLimit - required - (researchFits ? researchBytes : 0);
+    const draft = eligible && (writer || replay) && room >= PROFILE_TOOL_BYTES ? profileDraft() : null;
+    const left = room - (draft ? PROFILE_TOOL_BYTES : 0);
     // The user's own words are kept longest: older coach replies are cut to their ending before any answer drops out (history.ts).
     // A continuation always sends the end of the cut reply it goes on from (cut to its ending when longer than the room).
     const projected = projectHistory(projectMentorHistory(opened.history));
@@ -304,7 +303,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     benchmark = researchFits ? turnBenchmarkTools({ research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
-      requestId: input.requestId, text: words, deadline: Date.now() + MENTOR_RESEARCH_MS,
+      requestId: input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
       emit: event => { if (event.type === 'research_continue') continuing = true; emit(event); },
       ...(keywordsHeld ? { keywordsHeld } : {}),
       ...(profileLinksDeclined([...opened.history.filter(m => m.role === 'user').map(m => m.content), words], carriesAccountLink)
@@ -315,6 +314,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const cardTools = summary || extending ? [] : [groundedCardTool(() => sources, { opening, firstOpening })];
     const tools = withStepEvents([...cardTools, mentorSkillFileTool(prepared, binding), ...benchmark?.tools ?? []],
       emitStep, new Map(), undefined, methodName, METHOD_STEP_ID);
+    if (draft) tools.push(draft.tool);
     const context: RequestContext = { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: tools.map(t => t.name), network: 'deny',
       reasoning: mentor.reasoning, hostTurnContext: { opening, ...(extending ? { continuation: true } : {}) }, ...(promptCache ? { promptCache } : {}),
       ...(organizer ? { attachedOrganizer: { reasoning: organizer.reasoning } } : {}) };
@@ -343,7 +343,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const output = await runRuntime({
       model: mentor.model, instructions: system.instructions, input: userMessage, session: turnSession(history),
       maxOutputTokens: mentor.outputLimit, maxTurns: opening || extending ? 1 : benchmark ? 3 : 2, reasoning: mentor.reasoning, tools, stream: true,
-      allowEmptyResult: true, firstToolCallOnly: true, stopAtToolNames: [ASK_QUESTION_TOOL],
+      allowEmptyResult: true, firstToolCallOnly: true, stopAtToolNames: [ASK_QUESTION_TOOL, ...(draft ? [PROFILE_TOOL] : [])],
       selectHistory: async (items, incoming) => { sources = cardSources(words, items); return [...items, ...images ? images.attach(incoming) : incoming]; },
       onText: delta => { text += delta; const show = reminder.push(delta); shownText += show; if (show) emit({ type: 'text', delta: show }); },
       exchange: async (_sequence, body, onChunk) => {
@@ -380,12 +380,35 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     if (filtered) text = filtered;
     // A neutral card keeps the coach's short prose before it; a comparison card with separate prose is refused (groundedCard.ts).
     let turn = groundedTurn(text, filtered && !toolCalled ? filtered : output, toolCalled, cardMessage);
+    let drafted = false;
+    if (draft) {
+      // Share the first continuation slot, keeping the organizer and retry budget intact. Recovery only replays.
+      const copy = await draft.answer({ host, information: state.information, projected, words }, async inputText => {
+        if (!writer) return '';
+        const rule = replySettingInstructions(effectiveReplyLocale(opened.replyLanguage));
+        return auxiliaryText({ catalog: writer, gate: callGate, input: inputText,
+          deps: { ...callDeps(writer, profileBudget(budget)), onRetry: undefined },
+          context: { providerRequestFormat: AGENT_TURN_REQUEST_FORMAT, tools: [], network: 'deny', reasoning: writer.reasoning },
+        }, PROFILE_INSTRUCTIONS + '\n' + rule, 'ordinary').catch(error => {
+          if (!(error instanceof TurnDatabaseError && error.code === 'TURN_MODEL_METERING_BLOCKED')) throw error;
+          // The blocked begin inserted no row. Leave that sequence for the organizer, and use coach copy.
+          seq--;
+          return '';
+        });
+      }, emit, seq === 1 && shownText.length <= 15_900 && budget.remainingWork() >= 105_000, replay);
+      if (copy) {
+        drafted = true;
+        const delta = (shownText.trim() ? '\n\n' : '') + copy;
+        emit({ type: 'text', delta });
+        turn = agentTurnResult('', shownText + delta, false);
+      }
+    }
     // Nothing to show (no prose, no card): nothing was delivered, the user pays nothing.
     if (!turn.card && turn.message === INVALID_REPLY_NOTICE) throw new TurnStop('TURN_CALL_DENIED');
 
     // 6. The organizer: the checklist patches of this turn, applied by turn_close. A failed organizer call never takes the
     // delivered reply back; its result is then empty (recorded as invalid_output, as the old path recorded a lost organizer).
-    let organized: unknown = null, captureInput: unknown;
+    let organized: unknown = null, captureInput: unknown, copyWarning = '';
     if (organizer) {
       const capture = mentorOrganizerInput(state, host, words, answered);
       captureInput = capture.value;
@@ -399,16 +422,18 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
           || error.code === 'STOP_LOSS_REACHED')) throw error;
         logSwallowed('turn_mentor_organizer_failed', error, { category: 'ai' });
       }
-      // What the user answered on the benchmark card is written even when the organizer missed it (benchmarkAnswer.ts).
-      organized = withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId });
+      organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words,
+        state.information, warning => { copyWarning = warning; });
+      if (copyWarning) {
+        const message = turn.message + '\n\n' + copyWarning;
+        turn = { ...turn, message, body: agentTurnBody(message, null), card: null };
+      }
     }
 
-    // The fixed question's card goes under the coach's words (or a later field's, when the coach asked exactly its question),
-    // unless the user answered its field in this turn (the organizer wrote it) or the coach answered with a comparison card the
-    // user asked for; the organizer read the words alone, as on any turn.
-    const shown = turn.card ? null : fixedCardChoice({ chosen, later, reply: turn.message,
+    // The organizer reads the coach's words before the host adds its fixed card.
+    const shown = turn.card || copyWarning ? null : fixedCardChoice({ chosen, later, reply: turn.message,
       written: fieldId => Boolean(organizer) && organizerWrote(organized, input.stepId, fieldId) });
-    if (shown) {
+    if (shown && !drafted) {
       const card = fixedQuestionCard(shown, turn.message);
       turn = { ...turn, body: agentTurnBody(turn.message, card), card };
     }
@@ -472,29 +497,4 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     }
     emit({ type: 'error', code, turnId: opened.turnId });
   } finally { await photos.settle(messageKept); }
-}
-
-/** One organizer call (no tools, no history): its JSON object, or null when the reply is not one. */
-async function runOrganizer(input: { catalog: ChatQuote; context: RequestContext; deps: Parameters<typeof modelCall>[0];
-  gate: () => Promise<void>;
-  template: string | undefined; opening: boolean; input: string }): Promise<unknown> {
-  const { catalog } = input;
-  const instructions = organizerInstructions(input.template, input.opening);
-  // The SDK wraps what the exchange throws; the turn's own stop (a pause, a deletion) is kept and rethrown as itself.
-  let stopped: TurnStop | undefined;
-  const keep = (error: unknown) => { if (error instanceof TurnStop) stopped = error; throw error; };
-  const output = await runRuntime({ model: catalog.model, instructions, input: input.input, session: turnSession([]),
-    maxOutputTokens: catalog.outputLimit, maxTurns: 1, reasoning: catalog.reasoning, tools: [], readSessionHistory: false,
-    selectHistory: async (_items, incoming) => incoming,
-    exchange: async (_sequence, body) => {
-      const request = openRouterRequestBody(body, { context: input.context, policy: callPolicy(catalog) as never,
-        phase: 'attached_organizer', primaryDialogue: false });
-      assertRuntimeRequestCapacity(request, catalog.inputLimit);
-      await input.gate().catch(keep);
-      return modelCall(input.deps, catalog, request).catch(keep);
-    } }).catch(error => { throw stopped ?? error; });
-  try {
-    const value: unknown = JSON.parse(output);
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-  } catch { return null; }
 }

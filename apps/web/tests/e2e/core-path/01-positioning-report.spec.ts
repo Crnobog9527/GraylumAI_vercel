@@ -6,7 +6,9 @@ import { coreSql } from './support/db';
 import { resultsDirectory } from './support/config';
 import { expect, test } from './support/fixtures';
 import { buildReadyDraft, resumeReadyDraft, stopsInLast24h } from './support/positioning';
-import { expectBalanceBack, expectThirteenChapters, finalizeReport, REPORT_PRICE, reportDialog, startReport, stopButton, waitForReportDone } from './support/report';
+import {
+  expectBalanceBack, expectThirteenChapters, expandReport, finalizeReport, REPORT_PRICE, reportDialog, startReport, stopReport, waitForReportDone,
+} from './support/report';
 import { latestReportSettlement, readCredits } from './support/ui';
 
 /**
@@ -67,6 +69,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     test.skip(await published.isVisible(), 'the draft is already published: it has no report to stop');
     if (!(await startsHere.isVisible())) {
       await opens.click();
+      await expandReport(page);
       const regenerate = reportDialog(page).getByRole('button', { name: /^重新生成/ });
       const hasOutline = await reportDialog(page).getByRole('navigation', { name: '报告目录' }).waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
       test.skip(hasOutline && (await regenerate.count()) === 0, 'the draft already has a complete or finalized report: nothing to stop');
@@ -84,8 +87,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
       if (response.url().includes('runtime.reportStatus') && response.status() >= 400) badStatusReads.push(`${response.status()} ${response.url().slice(-60)}`);
     });
     for (let free = prior; free < 2; free += 1) {
-      await startReport(page);
-      await stopButton(page).click();
+      await stopReport(page, await startReport(page), 'free');
       await expect(reportDialog(page).getByText(/已停止/).first()).toBeVisible({ timeout: 60_000 });
       await expectBalanceBack(page, before);
       await expect.poll(async () => (await coreSql()<Array<{ stopped: boolean }>>`
@@ -99,20 +101,12 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
 
     // The settlement already in the ledger before this report starts: the one for this report must be a different one.
     const settledBefore = (await latestReportSettlement(page, gold.id))?.executionId ?? null;
-    // The next stop asks first. "继续生成" keeps the report going; "确认停止" charges the part already written.
+    // A legacy stop without confirmation must leave the turn running, even on replay.
     const balanceBeforePaid = await readCredits(page);
-    await startReport(page);
-    await stopButton(page).click();
-    const ask = page.getByRole('alertdialog', { name: '确认停止报告？' });
-    await expect(ask).toBeVisible({ timeout: 30_000 });
-    await expect(ask).toContainText('本次将按已生成部分扣费');
-    await ask.getByRole('button', { name: '继续生成' }).click();
-    await expect(ask).toBeHidden();
-    await expect(stopButton(page)).toBeVisible();
-
-    await stopButton(page).click();
-    await expect(ask).toBeVisible({ timeout: 30_000 });
-    await ask.getByRole('button', { name: '确认停止' }).click();
+    const current = await startReport(page);
+    await stopReport(page, current, 'ask');
+    await stopReport(page, current, 'ask');
+    await stopReport(page, current, 'confirm');
     await expect(reportDialog(page).getByText(/已停止/).first()).toBeVisible({ timeout: 60_000 });
     // The charge for the part already written, from the ledger: the 500 hold leaves the balance first and the refund comes back
     // later, so the balance alone would read a charge of about 500. (On staging the status line stayed at "已停止，正在保存已显示的内容…"
@@ -150,6 +144,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     let alreadyFinal = false;
     if (await entry.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)) {
       await entry.click();
+      await expandReport(page);
       // The dialog shows the written report (the outline) with a "定稿" button until it is finalized, and the start button when no
       // report exists yet. Once finalized it has the outline and neither button.
       const outline = reportDialog(page).getByRole('navigation', { name: '报告目录' });
