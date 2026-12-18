@@ -49,6 +49,7 @@ describe('YouTube benchmark routes on real response shapes', () => {
     const result = await callTikhub({ platform: 'youtube', kind: 'account_posts', account: CHANNEL },
       { ...deps, fetchImpl: jsonFetch(200, samples.channelVideos) });
     expect(result.items.map(item => item.fields.id)).toEqual(['vid00000000', 'vid00000001', 'vid00000002']);
+    expect(result.items[0]?.fields).toMatchObject({ authorId: CHANNEL, author: 'Test Channel' });
     for (const item of result.items) expect(item.missing).toContain('publishedAt');
     // "1.4K views" is rounded and stays missing; "711 views" is an exact count.
     expect(result.items.map(item => item.fields.views)).toEqual([undefined, undefined, 711]);

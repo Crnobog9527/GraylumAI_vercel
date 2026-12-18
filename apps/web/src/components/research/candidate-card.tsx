@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { DATA_SOURCE_NOTE, platformLabel } from "./research-model";
+import { benchmarkLabel } from "./benchmark-table-model";
 import { ConfirmedItems } from "./keyword-card";
 import {
   buildCandidateSubmission, type CandidateCard, type CandidateSubmission, type CardConfirmation,
@@ -9,7 +10,8 @@ import {
 import { useCardConfirm } from "./use-card-confirm";
 import styles from "./research.module.css";
 
-const accountText = (item: { platform: string; account: string }) => `${platformLabel(item.platform)} · ${item.account}`;
+const accountText = (item: { platform: string; account: string }) =>
+  `${platformLabel(item.platform)} · ${item.platform === "youtube" && /^UC[\w-]{22}$/.test(item.account) ? "频道 ID " : ""}${item.account}`;
 
 /**
  * Candidate selection card (plan §1.2 step 5), first card and follow-up cards alike: tick accounts only, no
@@ -27,7 +29,15 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
   const [selected, setSelected] = useState<string[]>([]);
   const { confirmation, pending, error, submit } = useCardConfirm(saved, onConfirm);
   const title = card.followUp ? "补选对标账号" : "对标候选账号";
-  if (confirmation?.kind === "candidates") return <ConfirmedItems title={title} items={confirmation.items.map(accountText)} />;
+  const label = (option: CandidateCard["options"][number]) =>
+    benchmarkLabel({ ...option, displayName: option.label }, card.options.indexOf(option));
+  if (confirmation?.kind === "candidates") {
+    const items = confirmation.items.map(item => {
+      const option = card.options.find(o => o.platform === item.platform && o.account === item.account);
+      return item.platform === "youtube" && option ? `${platformLabel(item.platform)} · ${label(option)}` : accountText(item);
+    });
+    return <ConfirmedItems title={title} items={items} />;
+  }
 
   const built = buildCandidateSubmission(card, selected);
   const locked = disabled || pending;
@@ -50,7 +60,7 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
               <input type="checkbox" className={styles.check} checked={checked} disabled={locked || (!checked && full)}
                 onChange={() => toggle(option.id)} />
               <span className={styles.pickText}>
-                <span className={styles.pickName}>{option.label || option.account}</span>
+                <span className={styles.pickName}>{label(option)}</span>
                 <span className={styles.pickMeta}>{accountText(option)}</span>
               </span>
             </label>
@@ -62,9 +72,9 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
           <p className={styles.subhead}>头部账号</p>
           {references.map(option => (
             <div key={option.id} className={cn(styles.row, styles.pick, styles.reference)} aria-disabled="true">
-              <input type="checkbox" className={styles.check} checked={false} disabled aria-label={`${option.account} 只作参考，不能选`} readOnly />
+              <input type="checkbox" className={styles.check} checked={false} disabled aria-label={`${label(option)} 只作参考，不能选`} readOnly />
               <span className={styles.pickText}>
-                <span className={styles.pickName}>{option.label || option.account}</span>
+                <span className={styles.pickName}>{label(option)}</span>
                 <span className={styles.pickMeta}>{accountText(option)}</span>
               </span>
               <span className={styles.refTag}>只作参考</span>

@@ -20,6 +20,8 @@ import { CORE_PATH_SETTING } from './chat';
 import { turnClients } from './db';
 import type { CounterStore } from './limiter';
 import { runResumedTurn } from './resumeTurn';
+import { applyConfirmedCopy } from './confirmedCopy';
+import { parseReportBody } from '../../shared/reportData';
 import { runMentorTurn, type MentorDeps } from './mentor';
 import type { VendorCalls } from '../research/runtime/subcall';
 import type { ResearchCallResult } from '../research/vendors/types';
@@ -498,7 +500,7 @@ it('RUNTIME: Owner 2026-11-28: no keyword card before the question which kind of
   const f = await setup({ benchmarkStep: true });
   await researchOn();
   const t = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['杭州皮具手作', '皮具体验课', '皮革DIY'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['杭州皮具手作', '皮具体验课', '皮革DIY'] })
       : prose('gen-reply-' + n, '先选想参考哪一类账号。'));
   const out = await turn(f, { text: '我没有对标账号，请按杭州本地皮具手作体验课的方向找。', transport: t.fn, research: tiktokVendors() });
   expect(out.events.at(-1)?.type, JSON.stringify(out.events)).toBe('result');
@@ -559,6 +561,35 @@ it('RUNTIME: CORE-PATH-V2 V2-5: a checklist edited while the turn runs turns the
   const after = (await f.steps())['step-0'].fieldMeta.goal;
   expect(after.suggestion).toBeUndefined();
   expect(after.withdrawnSuggestion).toMatchObject({ value: 'Sell coffee to students' });
+});
+
+it('RUNTIME: a user-supplied bio survives a mentor turn, checklist confirmation and report rendering verbatim', async () => {
+  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套' }] });
+  const bio = '只用这段原文。\n\n' + '重复的  空格。'.repeat(37) + '\n- 留住结尾。';
+  const reply = transport((body, n) => body.model !== ORGANIZER ? prose('gen-reply-' + n, '收到。')
+    : organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', notes: [], patches: [],
+      finalCopy: [{ key: 'bio', start: '只用这段原文', end: '留住结尾。' }] })));
+  await turn(f, { text: '我重新写了。\n' + bio + '\n用这个版本做简介。', transport: reply.fn });
+  const read = async () => (await f.steps())['step-0'];
+  const captured = await read();
+  const value = captured.information.profile_kit.value;
+  expect(value).toBe('【简介定稿】' + bio + '【完】');
+  await opcService(f.user, f.admin).information({ draftId: f.draftId, requestId: randomUUID(), stepId: 'step-0',
+    expectedVersion: captured.version, values: { profile_kit: { value, status: 'confirmed', nature: 'decision' } } });
+  const ids = (await db.query('select project_id, round_id from opc_drafts where draft_id=$1', [f.draftId])).rows[0];
+  const target = { projectId: ids.project_id, roundId: ids.round_id, stepId: 'step-0' };
+  const workbench = workbenchService(f.user, f.admin);
+  const edited = await read();
+  await workbench.execute({ ...target, action: 'save', requestId: randomUUID(), expectedVersion: edited.version,
+    body: '账号三件套\n' + edited.information.profile_kit.value, evidenceIds: [] });
+  const ready = await read();
+  await workbench.execute({ ...target, action: 'confirm', requestId: randomUUID(), expectedVersion: ready.version,
+    expectedReviewVersion: ready.reviewVersion });
+  const confirmed = await read();
+  expect(confirmed.valid).toBe(true);
+  const rendered = applyConfirmedCopy('## 账号三件套\n建议。', JSON.stringify([{ body: confirmed.body }]));
+  expect(rendered.complete).toBe(true);
+  expect(parseReportBody(rendered.body).data?.data.accountKit?.bio).toBe(bio);
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-12: a confirmation card from before a mentor turn changed the step is refused, and confirmed content stays after a later patch', async () => {
@@ -1045,7 +1076,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a keyword card is free, reaches the page at clo
   const f = await setup();
   await researchOn();
   const t = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick on the card.'));
   const out = await turn(f, { text: 'Find benchmarks', transport: t.fn, research: vendors(async () => webResult()) });
   expect(out.events.at(-1)?.type).toBe('result');
@@ -1065,7 +1096,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a confirmed keyword card reaches the next turn 
   await researchOn();
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const first = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick on the card.'));
   const out = await turn(f, { text: 'Find benchmarks', transport: first.fn, research: tiktokVendors() });
   const card = (out.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
@@ -1230,7 +1261,7 @@ it('RUNTIME: Owner 2026-11-28: a fetched candidate off the confirmed niche is sa
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const say = (name: string, args: unknown) => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', name, args) : prose('gen-reply-' + n, 'Done.'));
-  const first = await turn(f, { text: 'Find benchmarks', transport: say('propose_keywords', { keywords: ['leather wallet', 'leather craft class',
+  const first = await turn(f, { text: 'Find benchmarks', transport: say('propose_keywords', { platform: 'tiktok', keywords: ['leather wallet', 'leather craft class',
     'leather card holder'] }).fn, research: tiktokVendors() });
   const keywordCard = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
   const keywords = await rest().rpc('research_card_confirm', { a: f.actor, p_card: keywordCard, p: { selected: ['k0', 'k1', 'k2'] } });
@@ -1273,7 +1304,7 @@ async function stoppedRound(said: string) {
   await researchOn();
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const card = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick.'));
   const first = await turn(f, { text: 'Find benchmarks', transport: card.fn, research: tiktokVendors() });
   const cardId = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
@@ -1355,7 +1386,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a round that finishes makes its candidate card 
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const say = (args: [string, unknown]) => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', args[0], args[1]) : prose('gen-reply-' + n, 'Done.'));
-  const first = await turn(f, { text: 'Find benchmarks', transport: say(['propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] }]).fn,
+  const first = await turn(f, { text: 'Find benchmarks', transport: say(['propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] }]).fn,
     research: tiktokVendors() });
   const keywordCard = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
   const keywords = await rest().rpc('research_card_confirm', { a: f.actor, p_card: keywordCard, p: { selected: ['k0', 'k1', 'k2'] } });

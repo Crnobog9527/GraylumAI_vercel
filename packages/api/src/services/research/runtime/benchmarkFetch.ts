@@ -109,6 +109,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       continue;
     }
     // Room for the account's own sub-calls plus any extra post pages its platform may need.
+    let channelHandle: string | undefined;
     const extraPages = BENCHMARK_EXTRA_POST_PAGES[account.platform] ?? 0;
     if (account.platform === 'youtube' && account.account.startsWith('@')) {
       const handle = account.account;
@@ -127,6 +128,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         partial = true;
         continue;
       }
+      channelHandle = handle;
+      (ctx.channelNames ??= new Map()).set(channel.id, handle);
       account = { platform: 'youtube', account: channel.id };
     }
     // Two links of one channel are one account.
@@ -158,7 +161,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
     let dispatched = claim.resumed === true;
     let dispatchedHere = false;
     let supplierStarted = false;
-    const fetchContext = { ...ctx, subcall: { ...ctx.subcall,
+    const fetchContext = { ...ctx, channelHandle, subcall: { ...ctx.subcall,
       beforeSend: async () => {
         if (ctx.subcall.beforeSend && !await ctx.subcall.beforeSend()) return false;
         if (!dispatched) dispatched = dispatchedHere = await ctx.store.fetchDispatch(claim.fetchId, claim.attempt);
@@ -188,7 +191,12 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         charged ||= outcome.result.supplierMayCharge;
         unknown ||= outcome.result.outcome === 'unknown';
         if (!['ok', 'partial'].includes(outcome.result.outcome)) { failed = true; break; }
-        results[kind] = outcome.result.items.map((item, i) => ({ ...item, ref: `${outcome.operationId}#${i + 1}` }));
+        results[kind] = outcome.result.items.map((item, i) => {
+          // Keep the original receipt, but never count a different channel's subscribers or upload time.
+          const foreign = account.platform === 'youtube' && kind === 'post_detail'
+            && item.fields.authorId !== undefined && item.fields.authorId !== account.account;
+          return { ...item, fields: foreign ? {} : item.fields, ref: `${outcome.operationId}#${i + 1}` };
+        });
         // One page can fall short of the 20-post rule while the supplier has more: follow its cursor, each page a billed
         // sub-call with its own stable id (a resumed attempt reads saved pages instead of sending again).
         let cursor = kind === 'account_posts' ? outcome.result.nextCursor : undefined;
@@ -238,7 +246,9 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         fetchedAt: ctx.now().toISOString() };
       await ctx.store.fetchFinish(claim.fetchId, claim.attempt, 'succeeded', evidence);
       // What the coach judges the account by (pay4 2026-11-28, I): its name and newest post titles, for this reply only (not saved).
-      rows.push({ fields: { ...account, ...accountView(profile, posts), evidence: JSON.stringify(evidence) }, missing: metrics.missing });
+      rows.push({ fields: { ...account, ...accountView(profile, posts),
+        ...(account.platform === 'youtube' && fetchContext.channelNames?.has(account.account) ? { name: fetchContext.channelNames.get(account.account)! } : {}),
+        evidence: JSON.stringify(evidence) }, missing: metrics.missing });
     } catch (error) {
       // A failure after dispatch can conceal a supplier response. Never make this attempt retryable.
       // Keep an unsent prepared attempt recoverable (including its original refresh grant). A balance pause keeps the

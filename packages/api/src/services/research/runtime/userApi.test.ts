@@ -147,6 +147,56 @@ describe('research user API', () => {
     await expect(researchToolCharges(db([{ provider: 'private' }]), actor, other))
       .rejects.toMatchObject({ message: 'RESEARCH_UNAVAILABLE' });
   });
+  it('looks up only a matching saved author and never returns the raw result', async () => {
+    const row = { platform: 'youtube', account: 'UCtest', followers: null, medianViews: null, engagementRate: null,
+      postsPerWeek: null, lastPublishedAt: '2026-10-13', postsAnalyzed: 30, category: null, qualified: false, excluded: null,
+      fetchedAt: '2026-10-15', refs: { followers: [], medianViews: [], engagementRate: [], postsPerWeek: [], lastPublishedAt: [id+'#1'] } };
+    for (const authorId of ['UCtest','stranger']) {
+      const reader = { rpc: vi.fn(async (name: string) => ({ error: null, data: name === 'research_user_benchmarks' ? [row]
+        : { state: 'succeeded', result: { call: { platform: 'youtube', dataKind: 'post_detail' },
+          items: [{ fields: { authorId, author: '演示频道', secret: 'private' } }] } } })) };
+      const answer = await researchBenchmarks(reader, actor, other);
+      expect(reader.rpc).toHaveBeenCalledWith('research_runtime_read', { a: actor, s: other, e: null, p_kind: 'operation', p_id: id });
+      expect(answer.items[0]?.displayName).toBe(authorId === 'UCtest' ? '演示频道' : undefined);
+      expect(JSON.stringify(answer)).not.toContain('private');
+    }
+  });
+  it('falls back from a post list date to the matching subscriber detail without re-reading a shared source', async () => {
+    const row = { platform: 'youtube', account: 'UCtest', followers: 1200, medianViews: null, engagementRate: null,
+      postsPerWeek: null, lastPublishedAt: '2026-10-13', postsAnalyzed: 1, category: null, qualified: false, excluded: null,
+      fetchedAt: '2026-10-15', refs: { followers: [other+'#1'], medianViews: [], engagementRate: [], postsPerWeek: [], lastPublishedAt: [id+'#1'] } };
+    for (const authorId of ['UCtest', 'stranger']) {
+      const reader = { rpc: vi.fn(async (name: string, args: Record<string, unknown>) => ({ error: null,
+        data: name === 'research_user_benchmarks' ? [row] : { state: 'succeeded', result: {
+          call: { platform: 'youtube', dataKind: args.p_id === id ? 'account_posts' : 'post_detail' },
+          items: [{ fields: { authorId, author: '核对频道' } }] } } })) };
+      const answer = await researchBenchmarks(reader, actor, id);
+      expect(answer.items[0]?.displayName).toBe(authorId === 'UCtest' ? '核对频道' : undefined);
+      expect(reader.rpc.mock.calls.slice(1).map(([, args]) => args.p_id)).toEqual([id, other]);
+      reader.rpc.mockClear();
+      await researchBenchmarks({ rpc: async (name, args) => name === 'research_user_benchmarks'
+        ? { error: null, data: [{ ...row, refs: { ...row.refs, followers: [id+'#1'] } }] }
+        : reader.rpc(name, args) }, actor, id);
+      expect(reader.rpc).toHaveBeenCalledTimes(1);
+    }
+  });
+  it.each([
+    ['UCtest', 'UCtest', '手作笔记', undefined, '手作笔记'],
+    ['UCtest', 'UCtest', ' ', '@craft手作', '@craft手作'],
+    ['UCtest', 'UCtest', 'UCtest', '@craft手作', '@craft手作'],
+    ['UCtest', 'other', '错误作者', undefined, undefined],
+    ['other', 'UCtest', '错误来源', '@wrong', undefined],
+  ])('reads a saved channel list without subscriber evidence (%s, %s, %s)', async (query, authorId, author, channelHandle, expected) => {
+    const row = { platform: 'youtube', account: 'UCtest', followers: null, medianViews: null, engagementRate: null,
+      postsPerWeek: null, lastPublishedAt: '2026-10-13', postsAnalyzed: 1, category: null, qualified: false, excluded: null,
+      fetchedAt: '2026-10-15', refs: { followers: [], medianViews: [], engagementRate: [], postsPerWeek: [], lastPublishedAt: [id+'#1'] } };
+    const reader = { rpc: vi.fn(async (name: string) => ({ error: null, data: name === 'research_user_benchmarks' ? [row]
+      : { state: 'succeeded', result: { call: { platform: 'youtube', dataKind: 'account_posts', query }, channelHandle,
+        items: [{ fields: { authorId, author } }] } } })) };
+    const { items } = await researchBenchmarks(reader, actor, other);
+    expect(items[0]?.displayName).toBe(expected);
+    expect(items[0]).toMatchObject({ followers: null, qualified: false, account: 'UCtest' });
+  });
   it('reads the session benchmark table with its evidence refs, keeping missing numbers null', async () => {
     const ref = (n: number) => `${id}#${n}`;
     const row = { platform: 'douyin', account: 'alpha', followers: 38200, medianViews: null, engagementRate: 0.0634,

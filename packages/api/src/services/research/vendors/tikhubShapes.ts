@@ -118,12 +118,14 @@ function weiboPost(item: Raw) {
   }, POST_FIELDS, userId && blog ? `https://weibo.com/${userId}/${blog}` : undefined);
 }
 
-function youtubeVideo(item: Raw, channel: string | undefined) {
+function youtubeVideo(item: Raw, channel: string | undefined, channelId?: string) {
+  const authorId = text(item, ['channel_id', 'channelId']);
   const id = idText(item, ['video_id', 'videoId', 'id']);
   return toItem({
     id, title: clip(text(item, ['title']), TITLE_CHARS),
-    author: text(item, ['author', 'channel_name', 'channel.title']) ?? channel,
-    authorId: text(item, ['channel_id', 'channelId']),
+    author: text(item, ['author', 'channel_name', 'channel.title', 'channel_handle'])
+      ?? (authorId && channelId !== authorId ? undefined : channel),
+    authorId: authorId ?? channelId,
     // Only relative labels ("3 days ago") are documented; they are not a timestamp and stay missing.
     publishedAt: timestamp(item, ['published_at', 'publish_date', 'upload_date'], SOCIAL_EARLIEST_MS),
     views: displayCount(item, ['view_count', 'views']), likes: count(item, ['like_count']),
@@ -152,7 +154,7 @@ function youtubeDetail(item: Raw) {
   const id = idText(item, ['video_id', 'id']);
   return withYoutubeFollowers(toItem({
     id, title: clip(text(item, ['title']), TITLE_CHARS),
-    author: text(item, ['author', 'channel_name']), authorId: text(item, ['channel_id']),
+    author: text(item, ['author', 'channel_name', 'channel_handle']), authorId: text(item, ['channel_id']),
     publishedAt: timestamp(item, ['published_at', 'publish_date'], SOCIAL_EARLIEST_MS),
     views: count(item, ['view_count']), likes: count(item, ['like_count']), comments: count(item, ['comment_count']),
     shares: undefined, followers: count(item, ['channel_follower_count']),
@@ -267,10 +269,10 @@ export function normalizeTikhub(json: unknown, platform: SocialPlatform, kind: S
     return findAll(data, o => has(o, 'note_id', 'id') && has(o, 'likes', 'liked_count') && has(o, 'display_title', 'title', 'desc'))
       .map(xhsPostedNote).filter(item => usable(item, kind));
   }
-  return rawPosts(data, platform, kind === 'account_posts' ? account : undefined).filter(item => usable(item, kind));
+  return rawPosts(data, platform, kind, account).filter(item => usable(item, kind));
 }
 
-function rawPosts(data: unknown, platform: SocialPlatform, accountHandle?: string): ResearchItem[] {
+function rawPosts(data: unknown, platform: SocialPlatform, kind: SocialKind, accountHandle?: string): ResearchItem[] {
   switch (platform) {
     case 'douyin':
     case 'tiktok':
@@ -282,8 +284,9 @@ function rawPosts(data: unknown, platform: SocialPlatform, accountHandle?: strin
     case 'bilibili':
       return findAll(data, o => has(o, 'bvid') && has(o, 'created', 'pubdate') && has(o, 'play', 'comment', 'title')).map(bilibiliVideo);
     case 'youtube': {
-      const channel = text(data, ['channel.name']);
-      return findAll(data, o => has(o, 'video_id', 'videoId') && has(o, 'title')).map(item => youtubeVideo(item, channel));
+      const channel = kind === 'account_posts' ? text(data, ['channel.name', 'channel.handle']) : undefined;
+      const channelId = kind === 'account_posts' ? text(data, ['channel.id']) : undefined;
+      return findAll(data, o => has(o, 'video_id', 'videoId') && has(o, 'title')).map(item => youtubeVideo(item, channel, channelId));
     }
     case 'instagram': {
       // Some routes return the same posts twice (flat list and GraphQL edges). v3 posts have no
@@ -295,7 +298,8 @@ function rawPosts(data: unknown, platform: SocialPlatform, accountHandle?: strin
     }
     case 'x':
       // Tweets carry text and a creation time (directly or under `legacy`); user objects with rest_id do not.
-      return findAll(data, o => has(o, 'tweet_id', 'rest_id', 'id_str') && isTweet(o)).map(item => tweet(item, accountHandle));
+      return findAll(data, o => has(o, 'tweet_id', 'rest_id', 'id_str') && isTweet(o))
+        .map(item => tweet(item, kind === 'account_posts' ? accountHandle : undefined));
     default:
       return [];
   }

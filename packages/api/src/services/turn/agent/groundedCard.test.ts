@@ -150,3 +150,18 @@ it('malformed guarded card arguments keep the invalid notice',()=>{
   expect(groundedCardFallback(bad)).toBeNull();
  expect(agentTurnResult('',INVALID_CARD_RESULT,true,null,true,false).message).toBe(INVALID_REPLY_NOTICE);
 });
+
+it('keeps the question after a lead-in when a neutral tool is rendered as prose',()=>{
+ const fallback=groundedCardFallback(JSON.stringify(neutral));
+ const result=groundedTurn('还有一件事得先定下来：',INVALID_CARD_RESULT,true,fallback);
+ expect(result.message).toContain(neutral.question);
+ expect(readAgentTurnBody(result.body).message).toContain(neutral.options[0]!.text);
+ expect(result.card).toBeNull();
+});
+it('does not drop the comparison question after a colon or recommend an ungrounded choice',()=>{
+ const result=groundedTurn('接下来要定下来：',INVALID_CARD_RESULT,true,groundedCardFallback(JSON.stringify(choice)));
+ expect(result.card).toBeNull();
+ expect(result.message).toContain(choice.question);
+ expect(result.message).toContain(choice.options[1]!.text);
+ expect(result.message).not.toContain('建议选择');
+});

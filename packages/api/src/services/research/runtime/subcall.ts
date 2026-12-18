@@ -72,7 +72,7 @@ export interface SubcallContext {
   vendors?: VendorCalls;
   newId: () => string;
   now?: () => Date;
-  metadata?: { toolName: string; args: Record<string, unknown>; call?: ResearchCallDisplay };
+  metadata?: { toolName: string; args: Record<string, unknown>; call?: ResearchCallDisplay; channelHandle?: string };
   beforeSend?: () => Promise<boolean>;
   onSupplierDispatch?: () => void;
   /** The supplier request's timeout, read just before it is sent (ARCH-FIX C1: the round's time left); absent, 60s. */
