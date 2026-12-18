@@ -21,7 +21,7 @@ const journey = test.fixme;
 
 const coachBox = (page: Page) => page.getByRole('textbox', { name: '给 AI 教练的回复' });
 // POSITIONING-FIX (2026-12-07): the ready card opens the review directly.
-const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: /^核对并(进入下一步|确认这一步)$/ });
+const confirmButton = (page: Page) => page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: /^核对并(进入第 \d+ 步|确认这一步)$/ });
 async function confirmThroughChecklist(page: Page) {
   await confirmButton(page).click();
   await page.getByRole('dialog').getByRole('button', { name: /^确认(无误，进入下一步|这一步)$/ }).click();

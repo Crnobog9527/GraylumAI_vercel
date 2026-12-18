@@ -122,7 +122,8 @@ for (const width of [375, 1440]) {
       // Cards: the confirmed candidate card is a read-only echo; the open keyword card is answered once.
       const keywords = page.getByRole("region", { name: "关键词选择" });
       await ui(keywords).toBeVisible({ timeout: 5000 });
-      await ui(page.getByText("sample_3")).toBeVisible();
+      await ui(page.getByText("样例账号 3")).toBeVisible();
+      await ui(page.getByText("sample_3")).toHaveCount(0);
       await ui(page.getByRole("button", { name: "确认选择" })).toHaveCount(0);
       await keywords.getByRole("checkbox", { name: "使用关键词 通勤穿搭" }).uncheck();
       await keywords.getByRole("button", { name: "确认关键词" }).click();

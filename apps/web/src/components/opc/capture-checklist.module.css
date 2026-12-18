@@ -66,6 +66,24 @@
 .confirmFolded>div{flex:none}
 
 .summaryRows{display:grid;gap:6px;margin:10px 0;font-size:13px}
-.summaryRows>div{display:grid;grid-template-columns:minmax(72px,30%) 1fr;gap:8px}
+.summaryRows>div{display:grid;grid-template-columns:minmax(92px,24%) minmax(0,1fr);align-items:start;gap:8px}
 .summaryRows dt{color:#666}
-.summaryRows dd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+.summaryRows dd{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;line-height:1.55;margin:0}
+.confirmCard[data-checklist-guide]{border-color:#f2d397;background:#fff9ec;color:#262626;font-family:var(--font-primary)}
+.confirmCard[data-checklist-guide] strong{display:flex;align-items:center;gap:7px;font-size:15px}
+.confirmCard[data-checklist-guide] svg{color:#208257;flex:none}
+.confirmCard[data-checklist-guide] button{font-size:14px;min-height:44px;background:#262626;color:white;border:1px solid #262626}
+.confirmCard[data-checklist-guide] button+button{background:white;color:#262626;text-decoration:none;border-color:#ddd}
+.confirmCard[data-checklist-guide]>p{color:#666;font-size:12px}
+.dialog>footer button{background:white;color:#262626;border:1px solid #ddd;border-radius:9px;padding:10px 14px}
+.dialog>footer button:last-child{background:#262626;color:white;border-color:#262626}
+.guideFooter{display:grid;gap:8px}.guideFooter[role=status] p{font-size:13px;color:#555}.guideFooter[role=status] button{min-height:44px}
+.updateActions button{background:#262626;color:white;border:1px solid #262626}
+.updateActions button+button{background:white;color:#262626;border-color:#ddd}
+.dialog>header,.dialog>footer{position:sticky;z-index:1;background:white}
+.dialog>header{top:0}
+.dialog>footer{bottom:0;padding:10px 0 0}
+.dialog>footer button{min-height:44px}
+.dialog>footer p{flex-basis:100%;margin:0;font-size:12px;color:#666}
+.dialog>footer button:disabled{opacity:.55}
+.reviewField textarea{scroll-margin-block:84px 130px}

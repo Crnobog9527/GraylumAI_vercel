@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { positioningFont } from "../../../../tests/positioning-font";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -48,7 +49,7 @@ beforeAll(async () => {
           const channelCard={...f.CANDIDATE_CARD,options:f.CANDIDATE_CARD.options.map((o,i)=>i===0 ?
               {...o,platform:"youtube",account:"UC1234567890123456789012",followers:19300,avatarUrl:"https://yt3.ggpht.com/fixture",
                 bio:"每周用一套衣服，搭出五天上班的穿法。"}:i===1?{...o,avatarUrl:"https://yt3.ggpht.com/broken"}:
-                i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:o)};
+                i===2?{...o,avatarUrl:"https://invalid.example/avatar"}:{...o,followers:i*22500})};
           const e=React.createElement;
           const channels=indexChannels([{card:channelCard,confirmation:{kind:"candidates",cardId:channelCard.cardId,
             items:channelCard.options.slice(0,3)}}]);
@@ -88,6 +89,7 @@ async function open(width: number): Promise<{ page: Page; errors: string[] }> {
       '<path d="M11 9l-6 5 4 5 3-2v11h12V17l3 2 4-5-6-5h-4q-3 6-6 0Z" fill="#fff5dc"/></svg>' }));
   await page.goto("http://research.test/");
   await page.addStyleTag({ content: css });
+  await positioningFont(page);
   await page.addScriptTag({ content: code });
   await ui(page.getByRole("region", { name: "对标表" })).toBeVisible({ timeout: 5000 });
   return { page, errors };
@@ -122,9 +124,8 @@ for (const width of [1440, 375]) {
 
       const candidates = page.getByRole("region", { name: "对标候选账号" });
       await ui(candidates.getByRole("group", { name: "候选账号" }).getByRole("checkbox")).toHaveCount(10);
-      for (const box of await candidates.getByRole("group", { name: "头部账号" }).getByRole("checkbox").all()) {
-        await ui(box).toBeDisabled();
-      }
+      await ui(candidates.getByRole("group", { name: "头部账号" }).getByRole("checkbox")).toHaveCount(0);
+      await ui(candidates).not.toContainText("sample_");
       await ui(candidates.getByText("只作参考").first()).toBeVisible();
       await ui(candidates.getByText("AI 教练通过数据接口，直接抓取对标账号在社交媒体平台上的真实公开数据。")).toBeVisible();
       const confirmPick = candidates.getByRole("button", { name: "确认选择" });
@@ -210,6 +211,16 @@ for (const width of [1280, 390]) {
       await ui(boxes.first()).toBeChecked();
       expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const dir = process.env.RESEARCH_SHOTS_DIR;
+      await ui(boxes.first()).toHaveCSS("background-color", "rgb(38, 38, 38)");
+      await page.evaluate(() => document.fonts.ready);
+      if (width === 390) {
+        await region.evaluate(el => el.scrollIntoView({block:"start"}));
+        const confirm = region.getByRole("button", { name: "确认选择" });
+        await ui(confirm).toBeInViewport({ ratio: 1 });
+        if (dir) await page.screenshot({ path: join(dir, "selection-390.png") });
+        await page.mouse.wheel(0, 180);
+        await ui(confirm).toBeInViewport({ ratio: 1 });
+      }
       if (dir) await region.screenshot({ path: join(dir, `candidates-${width}.png`) });
       const checklist = page.getByRole("region", { name: "清单账号" });
       await ui(checklist).toContainText("通勤衣橱研究所");

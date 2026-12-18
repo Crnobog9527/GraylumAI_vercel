@@ -6,6 +6,8 @@
 // Second round (Owner's real-model run, 2026-11-27): at 1280x800 the list was still only about 190px and at 360x640 the card's
 // content scrolled away; the completion summary stays inside the log, the list keeps half the step on a desktop and
 // 180px on a phone.
+import { positioningFont } from '../../../../../../tests/positioning-font';
+import tailwind from '@tailwindcss/postcss';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, expect as ui, type Browser, type Page } from '@playwright/test';
@@ -45,6 +47,7 @@ beforeAll(async () => {
   const client = fileURLToPath(new URL('../../../../../trpc/client.ts', import.meta.url));
   const bundle = await build({ configFile: false, logLevel: 'silent',
     define: { 'process.env.NODE_ENV': JSON.stringify('development') },
+    css: { postcss: { plugins: [tailwind({ base: fileURLToPath(new URL('../../../../../', import.meta.url)) })] } },
     oxc: { jsx: { runtime: 'automatic' } },
     resolve: { alias: { '@': fileURLToPath(new URL('../../../../../', import.meta.url)) } },
     plugins: [{ name: 'room-fixture', enforce: 'pre',
@@ -55,7 +58,7 @@ beforeAll(async () => {
           export const usePathname=()=>'/app/positioning/draft'; export const useSearchParams=()=>new URLSearchParams();`;
         if (id === 'next/link') return `import React from 'react'; export default function Link(p){return React.createElement('a',p)}`;
         if (id.endsWith('/components/opc/workspace-frame')) return `import React from 'react';
-          const shell={height:'100dvh',display:'flex',flexDirection:'column',overflow:'hidden',background:'#fff'};
+          const shell={height:'100dvh',display:'flex',flexDirection:'column',overflow:'hidden',background:'#fff',color:'#262626'};
           const row={height:48,boxSizing:'border-box',flex:'none',borderBottom:'1px solid #f0f0f0',padding:'12px 10px'};
           const body={flex:1,minHeight:0,display:'flex'};
           const side={width:'min(380px,40vw)',flex:'none',overflow:'auto',borderLeft:'1px solid #eee'};
@@ -70,7 +73,7 @@ beforeAll(async () => {
         if (id.endsWith('/lib/supabase')) return `export const createClient=()=>({auth:{getSession:async()=>({data:{session:{user:{id:'u'}}},error:null}),
           onAuthStateChange:cb=>{cb('INITIAL_SESSION',{user:{id:'u'}});return {data:{subscription:{unsubscribe:()=>{}}}}}}});`;
         if (id !== entry) return;
-        return `import React from 'react'; import {createRoot} from 'react-dom/client';
+        return `import '@/app/globals.css'; import React from 'react'; import {createRoot} from 'react-dom/client';
           import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
           import {httpLink} from '@trpc/client'; import {trpc} from ${JSON.stringify(client)};
           import PositioningDraft from ${JSON.stringify(positioning)};
@@ -93,13 +96,34 @@ afterAll(async () => { await browser?.close(); }, 30000);
 /** A stand-in for the turn path: what POST /api/turn answers, and what GET /api/turn reads after it. */
 type TurnServer = { post: (body: Record<string, unknown>) => { status: number; body: string; sse?: boolean }; view?: () => Record<string, unknown> };
 async function open(width: number, height: number,
-  state: { values: Record<string, unknown>; withCard: boolean; card?: typeof card; turn?: TurnServer; messages?: object[] }) {
+  state: { second?: "ready" | "updates" | "missing"; values: Record<string, unknown>; withCard: boolean; card?: typeof card; turn?: TurnServer; messages?: object[] }) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const data = fixture(state.values);
+  const changes: string[] = [];
+  const profiles = ['陈税务师讲税','华人报税事务所','理财小算盘'].map((label, i) => ({
+    id: 'c' + i, account: '@sample' + i, evidenceRef: 'e' + i + '#1', platform: 'youtube', label, selectable: true, followers: 21500 + i * 3000,
+  }));
+  if (state.second) {
+    Object.assign(data.snapshot.workflow, { reportGeneration: true });
+    data.snapshot.workflow.steps.unshift({ id: 'intro', title: '了解你' });
+    Object.assign(data.snapshot.steps, { intro: { version: 1, reviewVersion: 1, valid: true } });
+    Object.assign(data.information, { intro: { schema: [], values: {}, meta: {} } });
+    data.information.t.schema[0].title = '账号名称';
+    data.snapshot.workflow.steps[1].title = '诊断与平台对标';
+    data.snapshot.workflow.steps[2].title = '定位与执行方案';
+    const schema = ['变现可行性判断', '平台建议', '对标结论'].map((title, i) => ({ id: ['income','platform','benchmarks'][i], title, required: true }));
+    const values = ['先从一对一咨询收第一笔钱。','YouTube 长视频，先做中文版，每周六更新。','陈税务师讲税、华人报税事务所、理财小算盘'];
+    const suggestion = (value: string) => ({ suggestion: { value, hash: 'hash', executionId: 'turn', nature: 'decision', status: 'provisional' } });
+    data.information.s = { schema, values: Object.fromEntries(schema.map(({id}, i) => [id,
+      { value: state.second === 'missing' && i === 2 ? '' : values[i], status: 'provisional', nature: 'fact' }])),
+      meta: state.second === 'updates' ? { platform: suggestion('YouTube 长视频，先做中文版，每两周更新。'),
+        benchmarks: suggestion('陈税务师讲税、华人报税事务所、税务答疑室') } : {} };
+  }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
+    if (path === '/graylum-logo.png') return route.fulfill({ path: 'public/graylum-logo.png' });
     if (path === '/') return route.fulfill({ contentType: 'text/html',
       body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><div id="root"></div>' });
     if (path === '/api/turn' && route.request().method() === 'POST' && state.turn) {
@@ -109,7 +133,19 @@ async function open(width: number, height: number,
     if (path === '/api/turn') return route.fulfill({ contentType: 'application/json',
       body: JSON.stringify({ activeTurn: null, lastTurn: null, messages: state.messages ?? messages(state.withCard, state.card), calls: [],
         ...state.turn?.view?.() }) });
-    const result = path.endsWith('/opc.read') ? data : path.endsWith('/runtime.choices') ? {}
+    if (state.second && path.endsWith('/opc.information')) {
+      changes.push('information');
+      data.information.s.values = route.request().postDataJSON().values;
+    }
+    if (state.second && path.endsWith('/workbench.execute')) {
+      const input = route.request().postDataJSON();
+      changes.push(input.action);
+      if (input.action === 'save') Object.assign(data.snapshot.steps.s, { body: input.body, version: 2 });
+      if (input.action === 'confirm') data.snapshot.steps.s.valid = true;
+    }
+    const result = state.second && state.second !== 'missing' && path.endsWith('/research.cards')
+      ? { items: [{ cardId: 'card', kind: 'candidates', confirmationId: 'confirmed', options: profiles, items: profiles }] }
+      : path.endsWith('/opc.read') ? data : path.endsWith('/runtime.choices') ? {}
       : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
         : path.endsWith('/opc.capturePending') ? { processed: [] } : {};
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
@@ -118,10 +154,11 @@ async function open(width: number, height: number,
   // http://room.test is not a secure context, so it has no crypto.randomUUID; a send needs one for its request id.
   await page.evaluate(() => { let n = 0; Object.assign(crypto, { randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}` }); });
   await page.addStyleTag({ content: css });
+  await positioningFont(page);
   await page.addScriptTag({ content: code });
   await page.getByRole('textbox', { name: '给 AI 教练的回复' }).waitFor();
-  await ui(page.getByText('第 6 段回复', { exact: false })).toBeVisible();
-  return { page, errors };
+  await ui(page.getByText(state.second ? '先用中文' : '第 6 段回复', { exact: false }).first()).toBeVisible();
+  return { page, errors, changes };
 }
 
 /** POST /api/turn refused before anything is stored (a fixed code, nothing kept): the click changes nothing on the server. */
@@ -129,14 +166,14 @@ const refused: TurnServer = { post: () => ({ status: 429, body: JSON.stringify({
 /** One SSE body: the events of one turn, as POST /api/turn streams them. */
 const sse = (...events: object[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
 /**
- * Owner 2026-12-07: the missing items are named only once the user tries to move on. "这一步先到这里" is that attempt; the server
+ * Owner 2026-12-07: the missing items are named only once the user tries to move on. "让教练接着问我" is that attempt; the server
  * refuses it here, so nothing else changes on the page.
  */
 async function moveOn(page: Page) {
   // POSITIONING-LAYOUT: the button is at the foot of the right "定位清单"; on a phone that is the sheet the 清单 button opens.
   const phone = await page.evaluate(() => innerWidth < 640);
   if (phone) await page.getByRole('button', { name: /^清单/ }).click();
-  await page.getByRole('button', { name: '这一步先到这里' }).click();
+  await page.getByRole('button', { name: '让教练接着问我' }).click();
   if (phone) await page.getByRole('button', { name: '收起成果面板' }).click();
   await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
 }
@@ -176,11 +213,11 @@ for (const [width, height, floor] of SIZES) {
         if (state.values === missing) await moveOn(page);
         await ui(page.getByRole('region', { name: '本步确认' })).toBeVisible();
         const minimum = floor === 'half' ? Math.floor(await stepHeight(page) / 2) : floor;
-        // The summary lives in the log. Even a long value has just one visible line.
+        // The summary lives in the log. Show the first sentence in at most two lines, preserving the full text in review.
         if (state.values === ready) {
           const values = page.getByRole('region', { name: '本步确认' }).locator('dd');
           await ui(values).toHaveCount(fields.length);
-          expect(await values.evaluateAll(nodes => nodes.every(el => el.clientHeight <= 24 && el.scrollWidth > el.clientWidth))).toBe(true);
+          expect(await values.evaluateAll(nodes => nodes.every(el => el.clientHeight <= 42 && el.scrollWidth <= el.clientWidth))).toBe(true);
         }
         if (state.withCard) await ui(page.getByRole('button', { name: '3 到 6 小时' })).toBeVisible();
         const room = await logRoom(page);
@@ -242,9 +279,10 @@ for (const [width, height] of [[1280, 800], [390, 844], [360, 640]] as const) {
     try {
       const region = page.getByRole('region', { name: '本步确认' });
       await ui(region.getByText(/聊完了/)).toBeVisible();
-      for (const field of fields) await ui(region.getByText(long(field.title))).toHaveCount(1);
+      await ui(region.locator('dd').first()).toHaveText('下班后二十分钟做好一顿家常晚餐，少洗碗，食材在楼下超市就能买齐。');
+      await ui(region).not.toContainText('目标：目标');
       await ui(region.getByRole('button', { name: /没问题|展开核对/ })).toHaveCount(0);
-      const review = region.getByRole('button', { name: '核对并进入下一步' });
+      const review = region.getByRole('button', { name: '核对并进入第 2 步' });
       await review.scrollIntoViewIfNeeded();
       expect(await reachable(review)).toBe(true);
       const dir = process.env.RESEARCH_SHOTS_DIR;
@@ -339,7 +377,7 @@ it('360x640, the goal card open: after "其他", typing with the keyboard up kee
 it('two fields missing, still chatting: no missing-items banner until the user tries to move on', async () => {
   const { page, errors } = await open(1280, 800, { values: missing, withCard: false, turn: refused });
   try {
-    await ui(page.getByRole('button', { name: '这一步先到这里' })).toBeVisible();
+    await ui(page.getByRole('button', { name: '让教练接着问我' })).toBeVisible();
     await ui(page.getByRole('region', { name: '本步确认' })).toHaveCount(0);
     await ui(page.getByRole('button', { name: '去右侧补充' })).toHaveCount(0);
     await moveOn(page);
@@ -480,7 +518,7 @@ it('1280x800: the title, the steps and the step actions are in the right column;
     await ui(right.getByText(/整体规划 · 第 1 步进行中 · 已记 4\/6/)).toBeVisible();
     await ui(right.getByRole('navigation', { name: '定位步骤' })).toBeVisible();
     await ui(right.getByRole('button', { name: '工作信息' })).toBeVisible();
-    await ui(right.getByRole('button', { name: '这一步先到这里' })).toBeVisible();
+    await ui(right.getByRole('button', { name: '让教练接着问我' })).toBeVisible();
     await ui(right.getByRole('button', { name: '导出已确认资料' })).toBeVisible();
     // The steps strip is thin and sits above the checklist.
     const strip = (await right.getByRole('navigation', { name: '定位步骤' }).boundingBox())!;
@@ -489,7 +527,7 @@ it('1280x800: the title, the steps and the step actions are in the right column;
     const main = page.locator('main');
     await ui(main.getByRole('navigation', { name: '定位步骤' })).toHaveCount(0);
     await ui(main.getByRole('button', { name: '导出已确认资料' })).toHaveCount(0);
-    await ui(main.getByRole('button', { name: '这一步先到这里' })).toHaveCount(0);
+    await ui(main.getByRole('button', { name: '让教练接着问我' })).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 60000);
@@ -512,3 +550,62 @@ it('390x844: one row above the conversation (title, step, 清单); the steps are
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 60000);
+
+for (const width of [1280, 390]) for (const second of ['ready', 'updates', 'missing'] as const) {
+  it(`step two ${second} at ${width}, the checklist uses the same review gate as the chat`, async () => {
+    const messagesForStep = [
+      { seq: 1, role: 'user', turnId: 1, content: '先从咨询做起，视频只做中文版。' },
+      { seq: 2, role: 'assistant', turnId: 1, content: reply('先用中文讲清一个报税问题，看看大家最想咨询什么。' +
+        (second === 'missing' ? '你想参考哪些账号？' : '我把这一步整理进清单了。'), null) },
+    ];
+    const { page, changes, errors } = await open(width, 844, { second, values: ready, withCard: false, turn: refused, messages: messagesForStep });
+    const dir = process.env.RESEARCH_SHOTS_DIR;
+    const snap = async (name: string) => {
+      await page.evaluate(() => document.fonts.ready);
+      if (dir) await page.screenshot({ path: dir + '/' + name + '-' + width + '.png', animations: 'disabled' });
+    };
+    try {
+      const card = page.getByRole('region', { name: '本步确认' });
+      const side = page.getByRole('complementary', { name: '当前成果' });
+      const go = side.getByRole('button', { name: '核对并进入第 3 步' });
+      if (second === 'ready') {
+        await ui(card).toContainText('第 2 步聊完了，可以进入第 3 步');
+        await card.scrollIntoViewIfNeeded();
+        await snap('step2');
+        await card.getByRole('button', { name: '查看清单' }).click();
+      } else {
+        await ui(card).toHaveCount(0);
+        if (width === 390) await page.getByRole('button', { name: /^清单/ }).click();
+      }
+      if (second === 'updates') {
+        await ui(go).toBeDisabled();
+        await ui(side.locator('ins').first()).toBeVisible();
+        await ui(side.locator('del').last()).toBeVisible();
+        await side.locator('ins').first().scrollIntoViewIfNeeded();
+        await snap('changes');
+        await side.locator('del').last().scrollIntoViewIfNeeded();
+      } else if (second === 'missing') await ui(side.getByRole('button', { name: '让教练接着问我' })).toBeEnabled();
+      else {
+        await ui(go).toBeEnabled();
+        await ui(side.locator('[data-channel-row]')).toHaveCount(3);
+        await ui(side.getByRole('link', { name: '看陈税务师讲税主页' })).toHaveAttribute('href', 'https://www.youtube.com/@sample0');
+      }
+      await snap('footer-' + second);
+      if (second === 'ready') {
+        await go.click();
+        const dialog = page.getByRole('dialog');
+        const finish = dialog.getByRole('button', { name: '确认无误，进入下一步' });
+        await ui(finish).toBeEnabled();
+        expect(changes).toEqual([]);
+        await ui(dialog.getByRole('heading')).toHaveText('核对第 2 步，然后进入第 3 步');
+        await ui(dialog.getByLabel('核对：在哪个平台做')).toBeEnabled();
+        await snap('review');
+        await finish.click();
+        await ui(side).toContainText('第 3 步进行中');
+        expect(changes).toEqual(['information','save','confirm']);
+        await snap('step3');
+      }
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 30000);
+}

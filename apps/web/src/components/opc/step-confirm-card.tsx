@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CircleCheck } from "lucide-react";
 import { checklistTitle } from "./field-change";
 import { Button } from "@/components/ui/button";
 import styles from "./capture-checklist.module.css";
@@ -95,6 +96,8 @@ export type StepConfirmCardProps = {
    * POSITIONING-FIX (Owner 2026-12-07): with this, a step whose information is complete no longer lists it above the message box
    * (a narrow copy of the right checklist); the card only points to the checklist, where each item is read and the step confirmed.
    */
+  stepNo?: number;
+  nextTitle?: string;
   onShowChecklist?: () => void;
 };
 
@@ -123,9 +126,23 @@ function useShownSince(content: string) {
   return () => shownLongEnough({ ...since.current, now: Date.now() });
 }
 
+// The dialog keeps the complete original. The conversation shows just its first sentence.
+export function summarySentence(title: string, text: string) {
+  for (const label of [title, checklistTitle(title)]) {
+    if (!text.startsWith(label)) continue;
+    const rest = text.slice(label.length).trimStart();
+    if (/^[:：]/.test(rest) && rest.slice(1).trim()) text = rest.slice(1).trim();
+  }
+  return text.match(/^[^。！？!?\n]+[。！？!?]?/u)?.[0] || text;
+}
+
+export function reviewLabel(stays: boolean, stepNo?: number) {
+  return stays ? "核对并确认这一步" : stepNo ? `核对并进入第 ${stepNo + 1} 步` : "核对并进入下一步";
+}
+
 /** The one confirmation card of a step, pinned above the message box until the step is confirmed. */
 export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, disabled, stays, canConfirm, onConfirm, onEdit, onReview,
-  startOpen = false, movingOn = false, onShowChecklist }: StepConfirmCardProps) {
+  startOpen = false, movingOn = false, stepNo, nextTitle, onShowChecklist }: StepConfirmCardProps) {
   const model = confirmCardModel(info, edits, readStepSignal(signal));
   const [open, setOpen] = useState<{ stepId: string; open: boolean }>({ stepId, open: startOpen });
   // Another step starts folded again.
@@ -149,14 +166,17 @@ export function StepConfirmCard({ stepId, title, info, edits, signal, resuming, 
   );
   if (!resuming && onShowChecklist) {
     if (!model.current || model.updates || !canConfirm || disabled || model.missing.length) return null;
+    const next = stepNo ? `第 ${stepNo + 1} 步` : "下一步";
     return (
       <section className={styles.confirmCard} aria-label="本步确认" data-checklist-guide="">
-        <strong>“{title}”聊完了，{stays ? "可以核对了" : "可以进入下一步"}</strong>
+        <strong><CircleCheck size={19} aria-hidden/>{stepNo ? `第 ${stepNo} 步` : title}聊完了，{stays ? "可以核对了" : "可以进入" + next}</strong>
         <dl className={styles.summaryRows}>{model.rows.map(row => <div key={row.id}>
-          <dt>{checklistTitle(row.title)}</dt><dd>{row.text}</dd>
+          <dt>{checklistTitle(row.title)}</dt><dd>{summarySentence(row.title, row.text)}</dd>
         </div>)}</dl>
-        <div><Button onClick={onReview}>{stays ? "核对并确认这一步" : "核对并进入下一步"}</Button>
-          <button type="button" className={styles.linkButton} onClick={onShowChecklist}>查看清单</button></div>
+        <div><Button onClick={onReview}>{reviewLabel(!!stays, stepNo)}</Button>
+          <Button variant="outline" onClick={onShowChecklist}>查看清单</Button></div>
+        <p>{!stays && nextTitle && (stepNo === 2 && /定位|执行/.test(nextTitle)
+          ? "第 3 步会定下你的账号名称、简介和第一个月怎么发。" : next + "会一起确定“" + nextTitle + "”。")}确认后还可以回来改。</p>
       </section>
     );
   }

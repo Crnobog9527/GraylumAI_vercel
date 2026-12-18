@@ -212,3 +212,6 @@
 @media(max-width:639px){.panelHead{padding:14px 60px 0 16px}.thinSteps .stepTab{min-height:32px;font-size:12px}.thinSteps .stepTab:not([data-near]){display:block}
  .panelActions{padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}.panelFooter button{min-height:44px}.panelExpand{display:none}}
 @media(max-width:639px){:root[data-keyboard] .conversationPage .cardPillRow{display:none}}
+.mentorChat:has([data-checklist-guide]) .cardPillRow:has(button){height:38px}
+.panelFooter [data-info-export]{justify-content:center;grid-column:1/-1}
+.panelFooter [data-info-export] button{font-size:12px;color:#666;border:0;background:none;box-shadow:none}

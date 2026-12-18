@@ -17,7 +17,8 @@ export function channel(option: Pick<CandidateOption, "account" | "platform" | "
   const handle = /^@[\p{L}\p{N}._-]+$/u.test(account);
   const href = youtube && (id || handle) ? "https://www.youtube.com/" + (id ? "channel/" : "") + account : undefined;
   const [raw, activity] = (label || account).split(/ · (?=活跃度待核对$|可能停更$)/);
-  const name = youtube && /UC[\w-]{10,}/.test(raw) ? "YouTube 频道 " + (index + 1) : raw;
+  const name = !raw.trim() || raw === account || (youtube && /UC[\w-]{10,}/.test(raw))
+    ? (youtube ? "YouTube 频道 " : platformLabel(platform) + " 账号 ") + (index + 1) : raw;
   return { name, activity, href };
 }
 
@@ -35,10 +36,11 @@ function Followers({ count }: { count?: number | null }) {
 }
 
 export function ChannelBadge({ option, name }: { option: CandidateOption; name: string }) {
-  return <span className={cardStyles.tag}>
+  return <span data-channel-row="" className={cardStyles.row}>
     <Avatar option={option} name={name}/>
     <span>{name}</span>
     <Followers count={option.followers}/>
+    <Homepage name={name} href={channel(option, 0).href}/>
   </span>;
 }
 
@@ -71,7 +73,7 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
           const { name } = channel(option ?? item, option ? card.options.indexOf(option) : i);
           return <li key={item.id} className={cardStyles.tag}>
             {option && <Avatar option={option} name={name} />}
-            <span>{item.platform === "youtube" ? name : platformLabel(item.platform) + " · " + item.account}</span>
+            <span>{name}</span>
             {option?.followers != null && <Followers count={option.followers} />}
           </li>;
         })}
@@ -102,9 +104,6 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
                 <input type="checkbox" checked={checked} disabled={locked || (!checked && full)} onChange={() => toggle(option.id)} />
                 <Avatar option={option} name={profile.name} />
                 <strong>{profile.name}</strong>
-                <small>{platformLabel(option.platform)}
-                  {option.platform !== "youtube" && option.account !== profile.name && " · " + option.account}
-                  {profile.activity && " · " + profile.activity}</small>
                 <Followers count={option.followers}/>
                 {option.bio && <span className={cardStyles.bio}>{option.bio}</span>}
               </label>
@@ -120,16 +119,15 @@ export function CandidateCardView({ card, confirmation: saved, disabled = false,
             {references.map((option, i) => {
               const profile = channel(option, selectable.length + i);
               return <span className={cardStyles.tag} key={option.id}>
-                <input type="checkbox" disabled aria-label={profile.name + " 只作参考，不能选"} />
-                {option.avatarUrl && <Avatar option={option} name={profile.name} />}
-                {profile.name}{option.followers != null && <Followers count={option.followers}/>}<Homepage {...profile} />
+                <Avatar option={option} name={profile.name} />
+                {profile.name}<Followers count={option.followers}/>
               </span>;
             })}
           </div>
         </div>
       )}
       <p className={styles.note}>{DATA_SOURCE_NOTE}</p>
-      <div className={styles.footer}>
+      <div className={styles.footer + " " + cardStyles.selection}>
         <span role="status" className={styles.count}>已选 {selected.length} 个
           {full ? "，选满了。想换的话，先点掉一个" : built.ok ? "，可以确认了" : "，还要再选 " + (card.minSelect - selected.length) + " 个"}</span>
         <button type="button" className={styles.primary} disabled={locked || !built.ok}

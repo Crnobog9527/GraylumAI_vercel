@@ -29,6 +29,7 @@ export type CaptureChecklistProps = {
   /** Something else is running; every action waits. */
   locked: boolean;
   /** The step may be confirmed now (its dependencies are confirmed). */
+  guided?: boolean;
   confirmable: (stepId: string) => boolean;
   confirmation: (stepId: string) => ConfirmationState;
   saveState: Record<string, "idle" | "saving" | "saved" | "error">;
@@ -155,7 +156,7 @@ function StepFields({ props, step }: { props: CaptureChecklistProps; step: Step 
           <p role="status">上次的确认还没完成。继续会复用原请求，不会重复执行或重复扣费。</p>
           <Button disabled={props.locked} onClick={() => props.onReview(step.id)}>继续完成确认</Button>
         </> : props.valid[step.id] ? <p role="status">这一步已确认。修改任何一项都会让它回到草稿，需要重新确认。</p>
-          : <>
+          : props.guided && props.selectedStepId === step.id ? null : <>
             <p role="status">{progress.ready ? "必需信息都有内容了，请核对后确认这一步。"
               : `还差 ${progress.missingRequired.length} 项必需信息：${progress.missingRequired.map(f => checklistTitle(f.title)).join("、")}`}</p>
             {progress.ready && props.confirmable(step.id) && <Button disabled={props.locked || confirmation !== "none"}

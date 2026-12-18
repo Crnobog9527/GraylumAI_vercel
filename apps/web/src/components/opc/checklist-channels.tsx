@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { Fragment } from "react";
 import { channel, ChannelBadge } from "../research/candidate-card";
 import { platformLabel } from "../research/research-model";
 import type { SessionCard } from "../research/research-session-model";
@@ -32,10 +31,14 @@ export function indexChannels(cards: readonly SessionCard[]): ChannelIndex {
 
 export function channelText(value: string, channels?: ChannelIndex) {
   if (!channels?.size || !value) return value;
-  return value.split(/([\n、；;，]+)/).map((part, i) => {
+  const parts = value.split(/([\n、；;，]+)/).map(part => {
     const item = part.trim();
     const key = /^https:\/\/(www\.)?youtube\.com\//.test(item) ? item.split(/[?#]/)[0].replace(/\/$/, "") : item;
-    const entry = channels.get(key);
-    return entry ? <Fragment key={i}><ChannelBadge {...entry}/></Fragment> : part;
+    return channels.get(key) ?? part;
+  });
+  return parts.map((part, i) => {
+    if (typeof part !== "string") return <ChannelBadge key={i} {...part}/>;
+    if (i % 2 && (typeof parts[i - 1] !== "string" || typeof parts[i + 1] !== "string")) return null;
+    return part;
   });
 }
