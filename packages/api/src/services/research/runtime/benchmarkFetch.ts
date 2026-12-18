@@ -189,7 +189,12 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         charged ||= outcome.result.supplierMayCharge;
         unknown ||= outcome.result.outcome === 'unknown';
         if (!['ok', 'partial'].includes(outcome.result.outcome)) { failed = true; break; }
-        results[kind] = outcome.result.items.map((item, i) => ({ ...item, ref: `${outcome.operationId}#${i + 1}` }));
+        results[kind] = outcome.result.items.map((item, i) => {
+          // Keep the original receipt, but never count a different channel's subscribers or upload time.
+          const foreign = account.platform === 'youtube' && kind === 'post_detail'
+            && item.fields.authorId !== undefined && item.fields.authorId !== account.account;
+          return { ...item, fields: foreign ? {} : item.fields, ref: `${outcome.operationId}#${i + 1}` };
+        });
         // One page can fall short of the 20-post rule while the supplier has more: follow its cursor, each page a billed
         // sub-call with its own stable id (a resumed attempt reads saved pages instead of sending again).
         let cursor = kind === 'account_posts' ? outcome.result.nextCursor : undefined;
