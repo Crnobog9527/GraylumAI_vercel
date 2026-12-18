@@ -77,7 +77,8 @@ export function PaywallStory({ scene, copy, debate }: {
   const [expanded, setExpanded] = useState(false);
   return <aside className={s.story} data-story="" aria-label="功能介绍">
     <div className={s.eb}><span>{copy.eyebrow}</span>{scene !== 'report' && <span>示例</span>}</div>
-    <h3>{copy.dossierTitle}</h3>
+    <h3>{scene === 'compare' ? copy.dossierTitle.split('，').map((phrase, i, phrases) =>
+      <span key={phrase} style={{ display: 'inline-block' }}>{phrase}{i < phrases.length - 1 ? '，' : ''}</span>) : copy.dossierTitle}</h3>
     <button type="button" className={s.more} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? '收起' : more[scene]} <ChevronDown size={16}/>
     </button>

@@ -31,7 +31,7 @@ const trpcMock = `
     fusionReview: { available: { useQuery: () => q({ enabled: true, debate: true }) } },
     publishMonitor: { features: { useQuery: () => q({ publish: true, ownData: true, weeklyReview: true }) } },
     user: { getEntitlements: { useQuery: () => q({ level: window.__level ?? 'free' }) } },
-    settings: { getMembershipPlans: { useQuery: () => q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
+    settings: { getMembershipPlans: { useQuery: () => window.__failed ? { ...q(null), isError: true } : q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
     payments: {
       getMembershipEligibilityMatrix: { useQuery: () => q({ entries: [] }) },
       methodMembership: { useQuery: () => q({ mode: 'test', routes, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: true, goldFirstMonthUsd: 49, founderUsd: 496,
@@ -93,7 +93,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(view: string, width: number, level = 'free'): Promise<{ page: Page; errors: string[] }> {
+async function open(view: string, width: number, level = 'free', failed = false): Promise<{ page: Page; errors: string[] }> {
   const page = await browser.newPage({ viewport: { width, height: 760 } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -101,7 +101,7 @@ async function open(view: string, width: number, level = 'free'): Promise<{ page
   // The dark root values (globals.css :root), as on a page outside the light workbench.
   await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>`
     + '</head><body><div id="root"></div></body></html>');
-  await page.evaluate(([name, member]) => Object.assign(window, { __view: name, __level: member }), [view, level]);
+  await page.evaluate(([name, member, error]) => Object.assign(window, { __view: name, __level: member, __failed: error }), [view, level, failed]);
   await page.addScriptTag({ content: code });
   return { page, errors };
 }
@@ -287,6 +287,20 @@ for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'rep
       if (shots) await page.screenshot({ path: `${shots}/${view}-full-${width}.png` });
       const cta = panel.locator('footer').locator('a,button').first();
       await browserExpect(cta).toBeInViewport({ ratio: 1 });
+      if (view !== 'compare-pro') {
+        await cta.click();
+        const box = panel.getByTestId('report-paywall-terms');
+        await browserExpect(box).toBeInViewport({ ratio: 1 });
+        await browserExpect(box).toBeFocused();
+        await browserExpect(panel.getByRole('alert')).toContainText('请先勾选同意');
+        if (shots && view === 'report') await page.screenshot({ path: `${shots}/terms-${width}.png` });
+        await box.check();
+        await browserExpect(panel.getByRole('alert')).toHaveCount(0);
+      } else {
+        const rule = panel.getByText(/原来的 Pro 到本期结束后停止续费/);
+        await rule.scrollIntoViewIfNeeded();
+        if (shots) await page.screenshot({ path: `${shots}/upgrade-${width}.png` });
+      }
       if (width === 390) await panel.locator('[data-story] button').click();
       if (view === 'jury') await browserExpect(panel.getByText('意见不一的地方，再辩论一轮')).toBeVisible();
       await panel.getByTestId('paywall-compare').scrollIntoViewIfNeeded();
@@ -296,3 +310,22 @@ for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'rep
     } finally { await page.close(); }
   }, 30000);
 }
+
+for (const width of [390, 1440]) it('shows available founder seats and protects against failed reads at ' + width, async () => {
+  for (const failed of [true, false]) {
+    const { page } = await open('report', width, 'free', failed);
+    try {
+      if (failed) {
+        await browserExpect(page.getByText('重新读取')).toBeVisible();
+        await browserExpect(page.getByTestId('report-paywall-pay')).toHaveCount(0);
+      } else {
+        await page.locator('label:has(input[value=yearly])').click({ timeout: 4000 });
+        await page.getByTestId('paywall-plan-gold').click();
+        const seats = page.getByTestId('paywall-founder-seats');
+        await browserExpect(seats).toContainText('还剩 13 个名额');
+        await seats.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      }
+      if (shots) await page.screenshot({ path: `${shots}/${failed ? 'failed' : 'founder'}-${width}.png` });
+    } finally { await page.close(); }
+  }
+}, 30000);

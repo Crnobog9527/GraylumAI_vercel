@@ -218,7 +218,10 @@ it('a membership refusal opens the paywall with server prices, monthly by defaul
 
     // Unticked terms: no purchase possible.
     await browserExpect(page.getByTestId('report-paywall-terms')).not.toBeChecked();
-    await browserExpect(page.getByTestId('report-paywall-pay')).toBeDisabled();
+    await page.getByTestId('report-paywall-pay').click();
+    await browserExpect(page.getByRole('alert')).toContainText('请先勾选同意《服务条款》和《退款政策》');
+    await browserExpect(page.getByTestId('report-paywall-terms')).toBeFocused();
+    expect(await checkouts(page)).toEqual([]);
     await page.getByTestId('report-paywall-terms').check();
 
     await page.evaluate(() => { Object.assign(window, { checkoutMode: 'hang' }); });

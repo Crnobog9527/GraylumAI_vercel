@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import {
@@ -50,6 +50,8 @@ export function MethodCheckoutForm(props: Props) {
   // Consent is to one terms version: if methodMembership refetches a newer one (e.g. after reading the terms in
   // another tab), the box clears and must be ticked again for that version.
   const [acceptedVersion, setAcceptedVersion] = useState<string | null>(null);
+  const termsBox = useRef<HTMLInputElement>(null);
+  const [prompt, setPrompt] = useState(false);
   const termsVersion = checkout.entry?.termsVersion ?? null;
   const accepted = acceptedVersion !== null && acceptedVersion === termsVersion;
   const method = methods.includes(picked) ? picked : methods[0];
@@ -77,10 +79,19 @@ export function MethodCheckoutForm(props: Props) {
   const outcome = checkout.outcome ?? (lockedMessage ? { tone: 'recovery' as const, message: lockedMessage,
     goldFirstIneligible: false, founderSoldOut: false, founderIneligible: false } : null);
   // After "recovery_required" (or an address we refused) the same order must not be bought again from here.
-  const canPay = Boolean(purchase) && !props.blockedReason && accepted && !checkout.pending && outcome?.tone !== 'recovery' && !lockedMessage;
+  const canPay = Boolean(purchase) && !props.blockedReason && Boolean(termsVersion) && !checkout.pending && outcome?.tone !== 'recovery' && !lockedMessage;
   const action = (
-      <Button data-testid={`${id}-pay`} size="lg" className="h-auto flex-col gap-0.5 whitespace-normal py-3" disabled={!canPay}
-        onClick={() => { if (purchase && canPay) void checkout.start(purchase, method, acceptedVersion, props.onFounderSoldOut); }}>
+      <Button data-testid={`${id}-pay`} size="lg" className="h-auto flex-col gap-0.5 whitespace-normal py-3" disabled={!canPay || (!props.footer && !accepted)}
+        onClick={() => {
+          if (!purchase || !canPay) return;
+          if (!accepted) {
+            setPrompt(true);
+            termsBox.current?.focus({ preventScroll: true });
+            termsBox.current?.scrollIntoView({ block: 'center' });
+            return;
+          }
+          void checkout.start(purchase, method, acceptedVersion, props.onFounderSoldOut);
+        }}>
         <b>{checkout.pending ? '正在打开付款页面…' : props.cta}</b>
         {props.ctaSub ? <span className="text-xs font-normal opacity-80">{props.ctaSub}</span> : null}
       </Button>
@@ -117,8 +128,9 @@ export function MethodCheckoutForm(props: Props) {
       <p className="text-xs" data-testid={`${id}-refund`} style={muted}>{CHECKOUT_COPY.refundSummary}</p>
 
       <label className="flex min-h-11 items-start gap-2 py-1 text-sm sm:min-h-0 sm:py-0" style={{ color: 'var(--text-secondary)' }}>
-        <input type="checkbox" data-testid={`${id}-terms`} className="mt-1" checked={accepted}
-          disabled={checkout.pending} onChange={event => setAcceptedVersion(event.target.checked ? termsVersion : null)} />
+        <input type="checkbox" ref={termsBox} aria-invalid={prompt && !accepted}
+          aria-describedby={prompt && !accepted ? id + "-hint" : undefined} data-testid={`${id}-terms`} className="mt-1" checked={accepted}
+          disabled={checkout.pending} onChange={event => { setPrompt(false); setAcceptedVersion(event.target.checked ? termsVersion : null); }} />
         <span>
           我已阅读并同意
           <a className="underline" href={TERMS_LINKS.terms} target="_blank" rel="noopener noreferrer">《服务条款》</a>和
@@ -130,7 +142,8 @@ export function MethodCheckoutForm(props: Props) {
       {props.footer ? createPortal(<>{action}
         <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>
       </>, props.footer) : action}
-      {!accepted && purchase && !props.blockedReason ? <p className="text-xs" style={muted}>{CHECKOUT_COPY.termsRequired}</p> : null}
+      {prompt && !accepted ? <p role="alert" id={id + "-hint"} className="text-sm text-red-800">
+        请先勾选同意《服务条款》和《退款政策》</p> : !accepted && purchase && !props.blockedReason ? <p className="text-xs" style={muted}>{CHECKOUT_COPY.termsRequired}</p> : null}
       {props.notice ? <p role="status" data-testid={`${id}-notice`} className="text-sm" style={{ color: 'var(--warning)' }}>
         {props.notice}</p> : null}
       {props.blockedReason ? <p role="status" className="text-sm" style={{ color: 'var(--warning)' }}>{props.blockedReason}</p> : null}
