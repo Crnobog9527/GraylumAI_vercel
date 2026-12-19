@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import type { ResearchCall } from '@/components/research/research-model';
-import { closedTurnSeen, droppedCode, liveAfter, stallEnded, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
+import { visibleChatText, withCompletedReply, closedTurnSeen, droppedCode, liveAfter, stallEnded, neverOpened, refusalNotice, unsavedCutText, withResearchRow } from './use-turn-chat';
 import { POSITIONING_REQUIRED_NOTICE } from './gate-notices';
 
 const call = (state: ResearchCall['state'], credits: string | null = null): ResearchCall => ({ callId: 'c1', toolName: 'social_search', args: {},
@@ -126,4 +126,19 @@ describe('stallEnded', () => {
     expect(stallEnded({ activeTurn: null, lastTurn: closed(7) }, { before: 7, paused: null })).toBe(false);
     expect(stallEnded(null, { before: 7, paused: null })).toBe(false);
   });
+});
+
+it('keeps tool preambles out of a Chinese chat and restores final English content', () => {
+  expect(visibleChatText("Two profiles share a name", "用哪个账号？")).toBe("");
+  expect(visibleChatText("YouTube 本周发布", "用哪个账号？")).toBe("YouTube 本周发布");
+  expect(visibleChatText("English answer", "What next?")).toBe("English answer");
+  expect(liveAfter({ text: "Two profiles", steps: [], rows: [], trimmed: [] },
+    { type: "step", id: "1", tool: "read_source", state: "running" }).text).toBe("");
+});
+it('uses the committed result while the history read is pending, once only', () => {
+  const done = { turnId: 8, body: 'final English answer', question: '用哪个账号？' };
+  const rows = withCompletedReply([], done);
+  expect(rows.map(m => m.content)).toEqual([done.question, done.body]);
+  expect(withCompletedReply(rows, done)).toBe(rows);
+  expect(withCompletedReply([], null)).toEqual([]);
 });

@@ -366,6 +366,26 @@ describe('积分记录只列实际变动（Owner 2026-10-25）', () => {
     expect((await caller.getCreditTransactions({ limit: 50 })).items[0].balance_after).toBe(6393);
   });
 
+  it('shows the complete spend for each reply under its search receipt, retaining raw ledger rows', async () => {
+    const spend = (turn: string, part: string, amount: number) => ({
+      id: turn + part, source_type: 'ai_task', source_id: turn, ledger_type: 'spend', amount,
+      idempotency_key: 'turn:' + turn + part + ':spend', created_at: '2026-12-18T06:51:31Z',
+    });
+    const rows = [spend('3', ':part4', -12), spend('3', '', -1), spend('3', ':part2', -30), spend('3', ':part3', -30),
+      spend('1', ':part2', -30), spend('1', ':part3', -24), spend('1', '', -1), { ...spend('1', '', 10), id: 'grant', ledger_type: 'grant' }];
+    const supabase = { from(table: string) {
+      return table === 'profiles' ? createProfileSupabase('user').from(table) : createCreditTransactionsSupabase(rows).from(table);
+    } };
+    const caller = createCreditsCaller({ role: 'user', supabase });
+    const result = await caller.getCreditTransactions({ actualOnly: true, byReply: true });
+    expect(result.items.map(row => [row.id, row.amount])).toEqual([['3', -73], ['1', -55], ['grant', 10]]);
+    expect((await caller.getCreditTransactions({ actualOnly: true })).items).toHaveLength(8);
+    const split = await caller.getCreditTransactions({ limit: 2, actualOnly: true, byReply: true });
+    expect(split.items).toEqual(result.items);
+    expect(split.hasNextPage).toBe(false);
+    expect(rows[1]?.amount).toBe(-1);
+  });
+
   it('filters in the database only when asked, so the page and its count are after filtering', async () => {
     const filters: string[] = [];
     const supabase = { from(table: string) {

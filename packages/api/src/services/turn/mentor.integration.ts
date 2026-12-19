@@ -20,6 +20,8 @@ import { CORE_PATH_SETTING } from './chat';
 import { turnClients } from './db';
 import type { CounterStore } from './limiter';
 import { runResumedTurn } from './resumeTurn';
+import { applyConfirmedCopy } from './confirmedCopy';
+import { parseReportBody } from '../../shared/reportData';
 import { runMentorTurn, type MentorDeps } from './mentor';
 import type { VendorCalls } from '../research/runtime/subcall';
 import type { ResearchCallResult } from '../research/vendors/types';
@@ -74,14 +76,17 @@ afterAll(async () => {
 // BILL-ACTUAL PR-4: no billing profile. The workspace's allowed providers (staging's three) admit each model's route.
 const PROVIDERS = { version: 1, allowedProviders: ['google-ai-studio', 'anthropic', 'openai'] };
 
-async function model(id: string, name: string, image = false) {
-  const { pricing } = pricingConfig(name, ROUTE, '0.000003', '0.000015');
+async function model(id: string, name: string, image = false, prices = { prompt: '0.000003', completion: '0.000015' }) {
+  const { pricing } = pricingConfig(name, ROUTE, prices.prompt, prices.completion);
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const off = { mode: 'off', wire: 'reasoning_effort' };
+  // Neon requires reasoning. A cap below the project's thinking minimum silently removes the optional tool.
+  const mandatory = name === 'google/gemini-4-neon';
+  const purposes = mandatory ? { interactive: { mode: 'effort', wire: 'reasoning', effort: 'low' } } : { interactive: off, organize: off };
   // Owner 2026-12-15: the administrator admits images on a model by giving it LIB-2d's allowance (as chat.integration.ts).
   const config = { pricing, ...(image ? { imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } } : {}),
-    reasoning: { route: ROUTE, purposes: { interactive: off, organize: off },
-    catalog: { fetchedAt: pricing.fetchedAt, model: name, reasoning: { mandatory: false, defaultEnabled: false, supportedEfforts: ['low', 'high'],
+    reasoning: { route: ROUTE, purposes,
+    catalog: { fetchedAt: pricing.fetchedAt, model: name, reasoning: { mandatory, defaultEnabled: mandatory, supportedEfforts: ['low', 'high'],
       defaultEffort: 'high', supportsMaxTokens: true },
     endpoints: [{ tag: ROUTE, providerName: 'Anthropic', supportedParameters: ['tools', 'reasoning', 'reasoning_effort'], contextLength: 1050000,
       maxCompletionTokens: 8192 }] } } };
@@ -90,7 +95,7 @@ async function model(id: string, name: string, image = false) {
   [id, 'Mentor fixture ' + name, name, JSON.stringify(config)]);
 }
 
-async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string }>; image?: boolean } = {}) {
+async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string; elicitation?: 'agent_proposal' }>; image?: boolean } = {}) {
   clearCatalogCache();
   const owner = randomUUID(), mentorId = randomUUID(), organizerId = randomUUID(), moduleId = randomUUID();
   const email = randomUUID() + '@example.test', password = 'Local-' + randomUUID() + '!';
@@ -182,7 +187,7 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string; transport: typeof fetch; moduleId?: string;
   organizeAfter?: boolean; newWork?: NewWork; answer?: { sourceSeq: number; optionIndex?: number }; research?: MentorDeps['research'];
   researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number;
-  images?: string[] }) {
+  images?: string[]; requestId?: string }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -197,7 +202,7 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
     newWork: input.newWork ?? { message: admit, calls: admit }, ...(input.research ? { research: input.research } : {}) };
   await withCatalogRequest(() => input.resumeOf ? runResumedTurn(deps, { actorId: f.actor, sessionId: f.session, requestId: randomUUID(),
     resumeOf: input.resumeOf }, e => events.push(e)) : runMentorTurn(deps,
-    { actorId: f.actor, sessionId: f.session, requestId: randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
+    { actorId: f.actor, sessionId: f.session, requestId: input.requestId ?? randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
       text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
       ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
       ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) },
@@ -498,7 +503,7 @@ it('RUNTIME: Owner 2026-11-28: no keyword card before the question which kind of
   const f = await setup({ benchmarkStep: true });
   await researchOn();
   const t = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['杭州皮具手作', '皮具体验课', '皮革DIY'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['杭州皮具手作', '皮具体验课', '皮革DIY'] })
       : prose('gen-reply-' + n, '先选想参考哪一类账号。'));
   const out = await turn(f, { text: '我没有对标账号，请按杭州本地皮具手作体验课的方向找。', transport: t.fn, research: tiktokVendors() });
   expect(out.events.at(-1)?.type, JSON.stringify(out.events)).toBe('result');
@@ -559,6 +564,35 @@ it('RUNTIME: CORE-PATH-V2 V2-5: a checklist edited while the turn runs turns the
   const after = (await f.steps())['step-0'].fieldMeta.goal;
   expect(after.suggestion).toBeUndefined();
   expect(after.withdrawnSuggestion).toMatchObject({ value: 'Sell coffee to students' });
+});
+
+it('RUNTIME: a user-supplied bio survives a mentor turn, checklist confirmation and report rendering verbatim', async () => {
+  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套' }] });
+  const bio = '只用这段原文。\n\n' + '重复的  空格。'.repeat(37) + '\n- 留住结尾。';
+  const reply = transport((body, n) => body.model !== ORGANIZER ? prose('gen-reply-' + n, '收到。')
+    : organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', notes: [], patches: [],
+      finalCopy: [{ key: 'bio', start: '只用这段原文', end: '留住结尾。' }] })));
+  await turn(f, { text: '我重新写了。\n' + bio + '\n用这个版本做简介。', transport: reply.fn });
+  const read = async () => (await f.steps())['step-0'];
+  const captured = await read();
+  const value = captured.information.profile_kit.value;
+  expect(value).toBe('【简介定稿】' + bio + '【完】');
+  await opcService(f.user, f.admin).information({ draftId: f.draftId, requestId: randomUUID(), stepId: 'step-0',
+    expectedVersion: captured.version, values: { profile_kit: { value, status: 'confirmed', nature: 'decision' } } });
+  const ids = (await db.query('select project_id, round_id from opc_drafts where draft_id=$1', [f.draftId])).rows[0];
+  const target = { projectId: ids.project_id, roundId: ids.round_id, stepId: 'step-0' };
+  const workbench = workbenchService(f.user, f.admin);
+  const edited = await read();
+  await workbench.execute({ ...target, action: 'save', requestId: randomUUID(), expectedVersion: edited.version,
+    body: '账号三件套\n' + edited.information.profile_kit.value, evidenceIds: [] });
+  const ready = await read();
+  await workbench.execute({ ...target, action: 'confirm', requestId: randomUUID(), expectedVersion: ready.version,
+    expectedReviewVersion: ready.reviewVersion });
+  const confirmed = await read();
+  expect(confirmed.valid).toBe(true);
+  const rendered = applyConfirmedCopy('## 账号三件套\n建议。', JSON.stringify([{ body: confirmed.body }]));
+  expect(rendered.complete).toBe(true);
+  expect(parseReportBody(rendered.body).data?.data.accountKit?.bio).toBe(bio);
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-12: a confirmation card from before a mentor turn changed the step is refused, and confirmed content stays after a later patch', async () => {
@@ -1045,7 +1079,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a keyword card is free, reaches the page at clo
   const f = await setup();
   await researchOn();
   const t = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }))
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick on the card.'));
   const out = await turn(f, { text: 'Find benchmarks', transport: t.fn, research: vendors(async () => webResult()) });
   expect(out.events.at(-1)?.type).toBe('result');
@@ -1065,7 +1099,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a confirmed keyword card reaches the next turn 
   await researchOn();
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const first = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick on the card.'));
   const out = await turn(f, { text: 'Find benchmarks', transport: first.fn, research: tiktokVendors() });
   const card = (out.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
@@ -1230,7 +1264,7 @@ it('RUNTIME: Owner 2026-11-28: a fetched candidate off the confirmed niche is sa
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const say = (name: string, args: unknown) => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', name, args) : prose('gen-reply-' + n, 'Done.'));
-  const first = await turn(f, { text: 'Find benchmarks', transport: say('propose_keywords', { keywords: ['leather wallet', 'leather craft class',
+  const first = await turn(f, { text: 'Find benchmarks', transport: say('propose_keywords', { platform: 'tiktok', keywords: ['leather wallet', 'leather craft class',
     'leather card holder'] }).fn, research: tiktokVendors() });
   const keywordCard = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
   const keywords = await rest().rpc('research_card_confirm', { a: f.actor, p_card: keywordCard, p: { selected: ['k0', 'k1', 'k2'] } });
@@ -1273,7 +1307,7 @@ async function stoppedRound(said: string) {
   await researchOn();
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const card = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
-    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
+    : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
       : prose('gen-reply-' + n, 'Please pick.'));
   const first = await turn(f, { text: 'Find benchmarks', transport: card.fn, research: tiktokVendors() });
   const cardId = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
@@ -1355,7 +1389,7 @@ it('RUNTIME: CORE-PATH-V2 V2-5c: a round that finishes makes its candidate card 
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const say = (args: [string, unknown]) => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', args[0], args[1]) : prose('gen-reply-' + n, 'Done.'));
-  const first = await turn(f, { text: 'Find benchmarks', transport: say(['propose_keywords', { keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] }]).fn,
+  const first = await turn(f, { text: 'Find benchmarks', transport: say(['propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] }]).fn,
     research: tiktokVendors() });
   const keywordCard = (first.events.find(e => e.type === 'research_card') as { card: { cardId: string } }).card.cardId;
   const keywords = await rest().rpc('research_card_confirm', { a: f.actor, p_card: keywordCard, p: { selected: ['k0', 'k1', 'k2'] } });
@@ -1604,4 +1638,70 @@ it('RUNTIME: positioning coach images are refused before anything opens on a mod
   expect((await turn(g, { text: 'HOST_OPEN_CURRENT_QUESTION', transport: t.fn, images: [screenshot()] })).events)
     .toEqual([{ type: 'error', code: 'TURN_IMAGE_INVALID' }]);
   expect(t.bodies).toHaveLength(0);
+});
+
+it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and late failed receipts', async () => {
+  const f = await setup({ fields: [{ id: 'profile_kit', title: '账号三件套', elicitation: 'agent_proposal' }] });
+  const writerId = randomUUID(), modelName = 'google/gemini-4-neon';
+  // The snapshot stores per-million prices. Use a visible draft charge alongside the tiny coach/organizer fixtures.
+  await model(writerId, modelName, false, { prompt: '3', completion: '15' });
+  clearCatalogCache();
+  try {
+    let mode = 'success';
+    const t = transport(body => {
+      const id = 'gen-' + randomUUID();
+      if (body.model === MENTOR) return toolCall(id, 'draft_profile_kit', { brief: '只改简介', fallback: '教练备稿' });
+      if (body.model === ORGANIZER) return organized(id, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
+      if (mode === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+      return new Response(JSON.stringify({ id, model: body.model, object: 'chat.completion', created: 1,
+        choices: [{ index: 0, message: { role: 'assistant', content: '新简介' }, finish_reason: mode === 'success' ? 'stop' : 'length' }],
+        usage: { prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400, cost: mode === 'overrun' ? 1 : 0.009 } }), { headers: { 'x-generation-id': id } });
+    });
+    const request = { text: '帮我写简介', transport: t.fn, requestId: randomUUID() };
+    const results = await Promise.all([turn(f, request), turn(f, request)]);
+    const delivered = results.find(r => r.events.at(-1)?.type === 'result');
+    expect(delivered?.events.at(-1), JSON.stringify(results.map(r => r.events))).toMatchObject({ type: 'result', chargedCredits: 6 });
+    expect(delivered!.calls.filter(c => /^rpc\/(turn_|mentor_turn_prepare)/.test(c)).length).toBeLessThanOrEqual(12);
+    await turn(f, request);
+    expect(t.bodies.map(b => b.model)).toEqual([MENTOR, modelName, ORGANIZER]);
+    expect(t.bodies[1]).toMatchObject({ max_tokens: 4096, reasoning: { effort: 'low' } });
+    expect(await credits(f.actor)).toBe(994);
+    for (mode of ['truncated', 'timeout']) {
+      const out = await turn(f, { text: '再改一版', transport: t.fn });
+      expect(out.events.at(-1), JSON.stringify(out.events)).toMatchObject({ type: 'result', chargedCredits: 1 });
+      expect(out.events.filter(e => e.type === 'text')).toEqual([{ type: 'text', delta: '教练备稿' }]);
+      expect(t.bodies.at(-2)?.model).toBe(modelName);
+    }
+    const receipts = async () => (await db.query(`select turn_id,status,actual_usd::float cost,superseded_at is not null replaced
+      from turn_calls where actor_id=$1 and seq=2 order by turn_id`, [f.actor])).rows;
+    const rows = await receipts();
+    expect(rows).toMatchObject([{ status: 'ok', cost: 0.009 }, { status: 'ok', cost: 0.009, replaced: true }, { replaced: true }]);
+    await db.query("select turn_call_record($1,$2,2,'ok',0.009,0.009,'{}',null,$3,null)", [f.actor, rows[2].turn_id, 'a'.repeat(64)]);
+    expect((await receipts())[2]).toMatchObject({ cost: 0.009, replaced: true });
+    expect(await credits(f.actor)).toBe(992);
+    mode = 'success';
+    const retry = transport((body, n) => n === 2 ? new Response('{}', { status: 408 })
+      : t.fn('https://synthetic.invalid', { body: JSON.stringify(body) }));
+    const retried = await turn(f, { text: '再改一版', transport: retry.fn });
+    expect(retried.events.at(-1), JSON.stringify(retried.events)).toMatchObject({ type: 'result', chargedCredits: 6 });
+    expect(retry.bodies.map(b => b.model)).toEqual([MENTOR, modelName, modelName, ORGANIZER]);
+    expect((await receipts())[3]).toMatchObject({ replaced: true });
+    expect(await credits(f.actor)).toBe(986);
+
+    mode = 'overrun';
+    const excess = await turn(f, { text: '再改一版', transport: t.fn });
+    expect(excess.events.at(-1)).toMatchObject({ type: 'result', chargedCredits: 1 });
+    expect((await db.query(`select actual_usd::float cost, budget_conflict, superseded_at is not null replaced
+      from turn_calls where model_id=$1 order by turn_id desc,seq desc limit 1`, [writerId])).rows)
+      .toEqual([{ cost: 1, budget_conflict: true, replaced: true }]);
+    const count = t.bodies.length;
+    const blocked = await turn(f, { text: '再改一版', transport: t.fn });
+    expect(blocked.events.at(-1), JSON.stringify(blocked.events)).toMatchObject({ type: 'result', chargedCredits: 1 });
+    expect(blocked.events.filter(e => e.type === 'text')).toEqual([{ type: 'text', delta: '教练备稿' }]);
+    expect(t.bodies.slice(count).map(b => b.model)).toEqual([MENTOR, ORGANIZER]);
+    expect(await credits(f.actor)).toBe(984);
+  } finally {
+    await db.query("update ai_models set is_active='false' where id=$1", [writerId]);
+    clearCatalogCache();
+  }
 });

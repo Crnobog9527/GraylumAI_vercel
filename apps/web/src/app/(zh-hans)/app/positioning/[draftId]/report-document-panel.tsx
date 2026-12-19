@@ -2,12 +2,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/trpc/client";
+import { platformName } from "@/components/publish-monitor/labels";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
-import { ReportView } from "@/components/chat-display/report-view/report-view";
+import { createPortal } from "react-dom";
+import { ReportReader } from "@/components/chat-display/report-view/report-reader";
 import { ChatNoticeList, type ChatNotice } from "@/components/chat/ChatInlineNotice";
-import resultStyles from "@/components/opc/positioning-result.module.css";
+
 import { ExpertConsultCard } from "@/components/expert-consult/ExpertConsultCard";
 import { expertConsultPath } from "@/components/expert-consult/expertConsultCopy";
 import {
@@ -16,27 +18,34 @@ import {
   type PendingRequest, type ReportDocument,
 } from "./report-document";
 
+import { ReportAccountDialog } from "./report-account-dialog";
+import type { ReportTarget } from "./report-document";
+import type { PublishedReport } from "./report-next";
+
 type Props = {
+  actions?: HTMLElement | null;
   executionId: string;
   /** The generated text from `reportStatus`, shown until the document is read. */
   fallbackBody: string;
   /** `reportStatus` already said the generated report is complete (its own notices cover the other cases). */
   generatedComplete: boolean;
   busy: boolean;
-  /** 定稿 succeeded with a next step: the page asks, explicitly, whether to start the first-week topics. */
+  onFinalized?: (published?: PublishedReport) => void;
+  /** Only the explicit topics action opens its confirmation. */
   onTopics: () => void;
   /** Unsaved text or a save in flight: closing the dialog would lose it, so the dialog asks first. */
   onUnsaved?: (unsaved: boolean) => void;
 };
 
 /** Codes after which the shown document is out of date: read it again, keep the user's text. */
-const REREAD = new Set(["REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "REPORT_SOURCE_CONFLICT", "REPORT_NOT_COMPLETE"]);
+const REREAD = new Set(["REPORT_ACCOUNT_CONFLICT", "PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT", "OPC_VERSION_CONFLICT",
+  "REPORT_VERSION_CONFLICT", "REPORT_ALREADY_FINALIZED", "REPORT_SOURCE_CONFLICT", "REPORT_NOT_COMPLETE"]);
 
 /**
  * The finished report (R5): read the current version, edit it as a manual version, and 定稿 it into the
  * official positioning version. Nothing here calls a model or charges; the server checks every step.
  */
-export function ReportDocumentPanel({ executionId, fallbackBody, generatedComplete, busy, onTopics, onUnsaved }: Props) {
+export function ReportDocumentPanel({ actions, executionId, fallbackBody, generatedComplete, busy, onTopics, onFinalized, onUnsaved }: Props) {
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
@@ -57,7 +66,7 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
   useEffect(() => () => onUnsaved?.(false), [onUnsaved]);
 
   if (!doc) return <>
-    <ReportView className="mt-4" body={fallbackBody} />
+    <ReportReader className="mt-4" body={fallbackBody} />
     {read.isError && <ChatNoticeList className="mt-4" notices={[{ id: "report-doc-load", tone: "warning", text: REPORT_DOC_TEXT.loadFailed }]} />}
   </>;
 
@@ -93,16 +102,17 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
   };
   // The question is for the version on screen when it opened; a newer version closes it.
   const askingNow = askedVersion(asking, doc);
-  const submitFinalize = async () => {
+  const submitFinalize = async (target: ReportTarget, path: string) => {
     if (!askingNow || !canFinalize(doc, draft !== null) || working) return;
     const { revision, bodyHash } = askingNow;
-    const request = pending.current = requestFor(pending.current, [executionId, "finalize", revision, bodyHash], () => crypto.randomUUID());
+    const request = pending.current = requestFor(pending.current, [executionId, "finalize", revision, bodyHash, target], () => crypto.randomUUID());
     try {
       const next = await finalize.mutateAsync({ executionId, requestId: request.requestId, expectedRevision: revision,
-        expectedBodyHash: bodyHash }) as ReportDocument;
+        expectedBodyHash: bodyHash, target }) as ReportDocument;
       settle(next);
       setAsking(null);
-      if (next.next) onTopics();
+      if (next.finalized) onFinalized?.(next.next && next.destinationId
+        ? { path, draftId: next.next.draftId, sourceVersionId: next.next.sourceVersionId, executionId } : undefined);
     } catch (cause) { setAsking(null); await fail(cause); }
   };
 
@@ -114,9 +124,24 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
   if (!doc.finalized && !doc.candidate && generatedComplete && draft === null)
     notices.push({ id: "report-not-final", tone: "warning", text: REPORT_DOC_TEXT.notFinalizable });
   if (problem) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
+  const platform = doc.choices?.accounts.find(a => a.projectId === doc.choices?.bound)?.platform;
+  const controls = <>
+      {draft !== null ? <>
+        <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
+        <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
+      </> : <>
+        <p><strong>看着没问题，就定稿</strong>报告会存进资料库里{platform ? `你的 ${platformName(platform)} 账号` : "你选的账号"}。</p>
+        <Button variant="outline" disabled={busy || working}
+          onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
+          {REPORT_DOC_TEXT.edit}</Button>
+        <Button disabled={busy || working || !canFinalize(doc, false)}
+          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
+          {REPORT_DOC_TEXT.finalize}</Button>
+      </>}
+  </>;
   const length = draft === null ? 0 : reportLength(draft.text);
   return <>
-    {draft === null ? <ReportView className="mt-4" body={doc.body} data={doc.strategy?.data} editedFields={doc.strategy?.textEdited} />
+    {draft === null ? <ReportReader className="mt-4" body={doc.body} data={doc.strategy?.data} editedFields={doc.strategy?.textEdited} />
       : <div className="mt-4 space-y-1">
         <Textarea aria-label="报告正文" rows={18} value={draft.text} disabled={working} className="bg-white text-[#262626]"
           onChange={event => { const text = event.target.value; setDraft(old => old && { ...old, text }); }} />
@@ -127,24 +152,10 @@ export function ReportDocumentPanel({ executionId, fallbackBody, generatedComple
         {draft.rebased && doc.revision === draft.revision && <details>
           <summary className="text-xs">{REPORT_DOC_TEXT.showLatest}</summary><MessageMarkdown className="mt-2" text={editorText(doc.body)} /></details>}
       </div>}
+    {askingNow && <ReportAccountDialog choices={doc.choices} key={JSON.stringify(doc.choices)} busy={busy || working}
+      onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}/>}
     <ChatNoticeList className="mt-4" notices={notices} />
     {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
-    {!doc.finalized && <div className={resultStyles.consentActions}>
-      {askingNow ? <>
-        <p>{REPORT_DOC_TEXT.finalizeAsk}</p>
-        <Button disabled={busy || working} onClick={() => void submitFinalize()}>{REPORT_DOC_TEXT.finalizeConfirm}</Button>
-        <Button variant="outline" disabled={working} onClick={() => setAsking(null)}>{REPORT_DOC_TEXT.finalizeBack}</Button>
-      </> : draft !== null ? <>
-        <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
-        <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
-      </> : <>
-        <Button disabled={busy || working || !canFinalize(doc, false)}
-          onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
-          {REPORT_DOC_TEXT.finalize}</Button>
-        <Button variant="outline" disabled={busy || working}
-          onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
-          {REPORT_DOC_TEXT.edit}</Button>
-      </>}
-    </div>}
+    {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}
   </>;
 }

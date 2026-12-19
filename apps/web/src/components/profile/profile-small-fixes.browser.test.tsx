@@ -27,7 +27,7 @@ const trpcMock = `
     credits: {
       getCreditsSummary: { useQuery: () => ok({ totalSpent: 1284 }) },
       // window.__trend: spending on three of the last 14 days (300 today, 150 yesterday, 30 three days ago), for the trend chart.
-      getCreditTransactions: { useQuery: () => ok({ items: window.__trend
+      getCreditTransactions: { useQuery: () => window.__trend === "waiting" ? { isLoading: true } : ok({ items: window.__trend
         ? [[0, 300], [1, 150], [3, 30]].map(([daysAgo, amount], index) => ({ ...record('d' + index, '对话'), amount: -amount,
           created_at: new Date(Date.now() - daysAgo * 86400000).toISOString() }))
         : [record('t1', ${JSON.stringify(LONG)}), record('t2', '对话')] }) },
@@ -76,7 +76,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(view: 'header' | 'records' | 'security', width: number, trend = false): Promise<{ page: Page; errors: string[] }> {
+async function open(view: 'header' | 'records' | 'security', width: number, trend: boolean | "waiting" = false): Promise<{ page: Page; errors: string[] }> {
   const page = await browser.newPage({ viewport: { width, height: 800 } });
   const errors: string[] = [];
   // A missing control fails with its own name within seconds instead of running into the test's time limit.
@@ -171,3 +171,22 @@ for (const width of [360, 1280]) {
     } finally { await page.close(); }
   }, 30000);
 }
+
+it('does not render a zero trend while records are pending', async () => {
+  const { page } = await open('records', 1024, 'waiting');
+  try {
+    await page.getByLabel('每日消耗趋势读取中').waitFor({ state: 'attached' });
+    expect(await page.getByText('14日总计').count()).toBe(0);
+  } finally { await page.close(); }
+});
+
+it('keeps selected text legible on the app surface', async () => {
+  const { page } = await open('records', 1024);
+  try {
+    const colors = await page.getByText('每日消耗趋势').evaluate(node => {
+      const selection = getComputedStyle(node, '::selection');
+      return [selection.color, selection.backgroundColor];
+    });
+    expect(colors).toEqual(['rgb(16, 24, 40)', 'rgb(184, 220, 255)']);
+  } finally { await page.close(); }
+});

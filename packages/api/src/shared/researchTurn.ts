@@ -9,6 +9,10 @@ import type { SocialKind, SocialPlatform } from '../services/research/vendors/ty
 export const SUPPLIER_UNAVAILABLE_REASON = 'SUPPLIER_UNAVAILABLE';
 export const supplierUnavailable = (reason: string | null | undefined) => typeof reason === 'string' && /^HTTP_(401|402|403|429|5\d\d)$/.test(reason);
 export interface ResearchCandidateOption {
+  /** Only from evidence already collected during discovery. Older cards have no count. */
+  followers?: number | null;
+  avatarUrl?: string;
+  bio?: string;
   id: string; platform: SocialPlatform; account: string; evidenceRef: string; label?: string; selectable: boolean;
 }
 export type ResearchSelectionCard = { cardId: string; minSelect: number; maxSelect: number } & (

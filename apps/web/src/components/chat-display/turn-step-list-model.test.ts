@@ -4,6 +4,14 @@ import { mergeStep, stepLine, stepsOpen, stepsSummary, THINKING_STEP, visibleSte
 const step = (tool: ReplyStep['tool'], state: ReplyStep['state'], extra: Partial<ReplyStep> = {}): ReplyStep => ({ id: `${tool}-${state}`, tool, state, ...extra });
 
 describe('the line of each step', () => {
+  it('shows only the profile writing status and closes it on the same row', () => {
+    const writing = { id: 'profile', tool: 'other', state: 'running', reason: 'profile_writing' } as const;
+    expect(stepLine(writing)).toBe('正在调用专用写作模型工作');
+    expect(stepsOpen([writing], true, true, null)).toBe(true);
+    const ended = mergeStep([writing], { ...writing, state: 'done' });
+    expect(ended.map(stepLine)).toEqual(['已完成写作']);
+    expect(stepsOpen(ended, true, true, null)).toBe(false);
+  });
   it('running: what is being done, with the Skill\'s public name or the search\'s first words', () => {
     expect(stepLine(step('think', 'running'))).toBe('正在思考…');
     expect(stepLine(step('load_skill', 'running', { label: '分镜脚本' }))).toBe('正在读取「分镜脚本」方法…');

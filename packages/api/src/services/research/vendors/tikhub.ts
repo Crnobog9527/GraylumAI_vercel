@@ -2,6 +2,7 @@
 // TikHub social-data adapter. Routes are limited to the endpoints RESEARCH-0 verified (#457, #465);
 // Douyin search v5 and Instagram posts v2 failed upstream and are deliberately absent. Responses
 // carry no cost: each successful call is one unit at the frozen official price (RT-2).
+import { channelHeader } from './channelFields';
 import { exchange } from './http';
 import { PLATFORM_COMING_SOON, platformComingSoon } from '../../../shared/platformAvailability';
 import { keywordCursorParams, keywordNextCursor, validKeywordCursor } from './keywordPaging';
@@ -166,6 +167,9 @@ const ACCOUNT_PATTERNS: Record<AccountId, RegExp> = {
 };
 
 export interface TikhubCall {
+  includeChannel?: boolean;
+  /** Restrict an explicitly requested YouTube channel-header lookup to new profile data. */
+  missingChannelFields?: { avatar: boolean; bio: boolean };
   platform: SocialPlatform;
   kind: SocialKind;
   keyword?: string;
@@ -279,11 +283,13 @@ export async function callTikhub(call: TikhubCall, deps: VendorDeps): Promise<Re
     return { ...base, outcome: 'failed', reason: `UPSTREAM_${code ?? 'UNKNOWN'}`, httpStatus: 200,
       supplierMayCharge: true, usage: { unit: 'call', units: '1' }, ...(supplierNote ? { supplierNote } : {}) };
   }
-  const all = normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim());
+  const header = call.platform === 'youtube' && call.kind === 'account_posts' ? call.missingChannelFields : undefined;
+  const all = header ? channelHeader(answer.json, call.account, header)
+    : normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim(), call.includeChannel);
   // A recognized empty post list is a real, billed "no results" answer. A missing profile or an
   // unrecognized payload is not a delivery and is never reported as a successful, billable result.
   const listKind = call.kind === 'keyword_posts' || call.kind === 'account_posts' || call.kind === 'account_search';
-  if (all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
+  if (!header && all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
     return { ...base, outcome: 'ok', reason: 'NO_RESULTS', httpStatus: 200, supplierMayCharge: true, usage: { unit: 'call', units: '1' } };
   }
   if (all.length === 0) {

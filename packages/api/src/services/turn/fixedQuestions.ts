@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { platformComingSoon } from '../../shared/platformAvailability';
 import { questionToolCardSchema, readAgentTurnBody, type QuestionCard } from '../../shared/agentTurn';
 import type { ReplyLocale } from '../../shared/replyLocales';
 import { linksIn } from '../research/tools/accountLinks';
@@ -40,6 +41,11 @@ export const FIXED_QUESTIONS: readonly FixedQuestion[] = [
       en: ['Some side income', 'Customers for my business', 'A full-time living', 'Selling courses or products', 'Just trying it out'] } },
   { id: 'platform', fieldId: 'platforms',
     question: { 'zh-Hans': '你打算先在哪个平台做？', 'zh-Hant': '你打算先在哪個平台做？', en: 'Which platform do you want to start on?' },
+    ...(platformComingSoon('xiaohongshu') ? { descriptions: {
+      'zh-Hans': ['暂不支持查对标，可先用抖音查', '可查对标', '按实际运营计划选择', '按实际运营计划选择'],
+      'zh-Hant': ['暫不支援查對標，可先用抖音查', '可查對標', '按實際營運計畫選擇', '按實際營運計畫選擇'],
+      en: ['Choose for your content', 'Choose for your content', 'Choose for your content', 'Benchmark search unavailable'],
+    } } : {}),
     options: { 'zh-Hans': ['小红书', '抖音', '视频号', 'B站'], 'zh-Hant': ['小紅書', '抖音', 'YouTube', 'Instagram'],
       en: ['TikTok', 'YouTube', 'Instagram', 'Xiaohongshu'] } },
   { id: 'benchmarks', fieldId: 'benchmarks',

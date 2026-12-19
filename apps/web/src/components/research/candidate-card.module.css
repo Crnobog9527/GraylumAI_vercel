@@ -1,0 +1,37 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tile{position:relative;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere;border:1px solid #ddd;border-radius:14px}
+.tile:has(input:focus-visible){outline:2px solid #885a04;outline-offset:2px}
+.tile:has(:checked){border-color:#222;box-shadow:inset 0 0 0 1px #222;background:var(--gl-surface-warm,#fffbf1)}
+.tile label{display:grid;flex:1;align-content:start;gap:6px;padding:14px;cursor:pointer;font-size:14px}
+.tile label:has(:disabled){cursor:default;color:#686868}
+.tile input{position:absolute;top:12px;right:12px;appearance:none;width:20px;height:20px;margin:0;outline:none;
+  border:1px solid #bbb;border-radius:6px;background:white;cursor:inherit;display:grid;place-items:center}
+.tile input:checked{background:#262626;border-color:#262626}
+.tile input:checked::after{content:"";width:5px;height:10px;border:solid white;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#e2edea;color:#245549;font-weight:600}
+.avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.row .avatar,.tag .avatar{width:22px;height:22px;flex-shrink:0}
+.bio{font-size:13px;line-height:1.6;color:#424242;white-space:normal;overflow-wrap:anywhere}
+.tile:nth-child(3n+2) .avatar{background:#f6eadc;color:#80511b}
+.tile:nth-child(3n) .avatar{background:#ebe9fb;color:#584797}
+.tile .activity{color:#885a04;white-space:nowrap}
+.tile small,.tag{color:#555;font-size:12px;line-height:1.6}
+.tile a,.row a{color:#666;font-size:12px;text-decoration:none;white-space:nowrap}
+.row{display:flex;align-items:center;gap:6px;padding:6px 0;line-height:1.45;font-size:13px}
+.row small{font-size:12px;color:#666;margin-left:auto;flex:none}
+.row span:nth-child(2){overflow-wrap:anywhere;min-width:0}
+.row a{padding:5px 0}
+.tile a:hover,.row a:hover{color:#222}
+.tile a{align-self:start;padding:4px 14px 12px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:12px;background:#f5f5f5;overflow-wrap:anywhere;min-width:0}
+@media(max-width:640px){
+  .grid{grid-template-columns:minmax(0,1fr);gap:7px}
+  .tile label{grid-template-columns:36px minmax(0,1fr);gap:2px 10px;padding:11px 40px 10px 11px}
+  .tile .avatar{grid-row:1/3}
+  .bio{grid-column:2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.45}
+  .tile a{padding:3px 12px 9px 57px;margin-top:-7px}
+  .selection.selection{position:sticky;bottom:0;background:white;z-index:1;padding:10px 0;border-top:1px solid #eee}
+  .selection button{flex:none;min-height:42px}
+}

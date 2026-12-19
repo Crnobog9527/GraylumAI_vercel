@@ -2,10 +2,8 @@
 import { type AgentTurnEvent, type AgentTurnOutcome } from "@repo/api/src/shared/agentTurn";
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useMemo, use, useEffect, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { trpc } from "@/trpc/client";
-import { Button } from "@/components/ui/button";
+import Link from "next/link"; import { useRouter } from "next/navigation";
+import { trpc } from "@/trpc/client"; import { Button } from "@/components/ui/button";
 import { WorkspaceFrame } from "@/components/opc/workspace-frame";
 import { X } from "lucide-react";
 import resultStyles from "@/components/opc/positioning-result.module.css";
@@ -17,9 +15,11 @@ import { readWorkflowMentorExecution } from "./mentor-response";
 import { focusReply, mentorReplyDisplay, showsTurnState } from "./agent-turn-display";
 import { AnsweredQuestion, OTHER_PLACEHOLDER, QuestionCardView } from "@/components/opc/question-card";
 import questionStyles from "@/components/opc/question-card.module.css"; import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
-import { CaptureChecklist } from "@/components/opc/capture-checklist";
+import { ResearchChecklist } from "@/components/opc/research-checklist";
+import { ChecklistAction, CONTINUE_QUESTION } from "@/components/opc/checklist-action";
 import { StepReviewDialog } from "@/components/opc/step-review-dialog";
 import { focusChecklistField, StepConfirmCard } from "@/components/opc/step-confirm-card";
+import { draftReadFailure, RETRY_DRAFT, copyUpdate } from './draft-read';
 import { cardStatus, editedValue, fieldMeta, focusField, type StepInformation } from "@/components/opc/capture-state";
 import { reviewedStep, useStepConfirmation } from "@/hooks/use-step-confirmation";
 import { useCaptureResolve } from "@/hooks/use-capture-resolve";
@@ -30,7 +30,8 @@ import { MentorChatHeading, MentorChatLog, MentorLiveReply, MentorPendingMessage
   MentorWelcome } from "@/components/chat-display/mentor-messages";
 import { useMentorLogScroll } from "./use-mentor-log-scroll";
 import { mentorTailNotices, mentorTurnNotice, RETRY_PENDING_NOTICE, RUN_FAILED_NOTICE, turnNeedsRetry, useOpeningFailureNotice } from "./mentor-notices";
-import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn"; import { TurnRefused } from "./mentor-turn-path";
+import { endedTurnNotice, restoreSentText, sentTurnState, TurnEnded } from "./failed-turn";
+import { benchmarkPlacement, TurnRefused } from "./mentor-turn-path";
 import { useAutoStepRecovery, useOpeningGate } from "./use-step-recovery"; import { ImageDropHint } from "@/components/opc/composer-image";
 import { ChatPhotoStrip } from "@/components/chat-display/runtime-messages";
 import { TURN_IMAGES_LOST, useTurnImages, withoutImages } from "@/components/opc/turn-images";
@@ -41,7 +42,7 @@ import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './reado
 import { InformationExport } from "./InformationExport";
 import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent";
 import { EXISTING_WELCOME } from "../start-entry";
-import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, STEP_SUMMARY_LABEL, stepSummaryRequest, summaryRefusal,
+import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, stepSummaryRequest, summaryRefusal,
   summaryShown } from "./step-summary";
 import { sameRequest, releaseRejectedAnswer, openingRequest, parseStepEnvelope, type MentorRequest,
   retainExecution, settleEnvelope, turnResultNotice, type MentorTurn, type MentorExecution } from "./mentor-turn";
@@ -50,7 +51,8 @@ import { clearSavedFields, freeAnswerSource, isHostAction, noteSavedFields, nudg
 type Step = { id: string; title: string; dependsOn?: string[] };
 import { type Information, type StepEnvelope } from "./confirm-envelope";
 import { MentorTurnSteps } from "./mentor-turn-steps"; import { WorkspaceSkeleton } from "@/components/opc/workspace-skeleton";
-import { ResearchSessionPanel, useResearchCalls } from "@/components/research/research-session";
+import { researchRefreshInput } from "@/components/research/research-session-model";
+import { ResearchSessionBenchmarks, ResearchSessionPanel, useResearchCalls } from "@/components/research/research-session";
 /** The retained mentor request is either wrapped in `request` or legacy top-level. */
 export default function PositioningDraft({ params }: { params: Promise<{ draftId: string }> }) {
   const { draftId } = use(params);
@@ -139,7 +141,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     }).find(request=>request?.draftId===draftId&&request.input?.trim());
     setPendingBubble(retained??null);
   },[read.data,hydratedDraft,draftId]);
-
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({});
   const [informationConflicts, setInformationConflicts] = useState<Record<string, { current: Record<string, Information>; fields: string[] }>>({});
   const infoEditsRef = useRef(infoEdits);
@@ -295,14 +296,11 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       flowSteps[Math.max(0, firstPending)];
     if (!step) return;
     const stepIndex = flowSteps.findIndex(candidate => candidate.id === step.id);
-    // Only the current pending step is opened; reviewing a confirmed step restores
-    // its content and never generates another turn.
     if (d.snapshot.steps[step.id].valid || stepIndex !== firstPending) return;
     const question = d.information[step.id].schema[0] as { id: string } | undefined;
     if (!question) return;
     const turns = (d.turns ?? []) as Array<{ stepId: string; roundId?: string | null; kind: string }>;
     if (turnPath.stepOpened(turns, step.id, d.roundId)) return gate.clear();
-    // A retained explicit mentor request already owns this step's next turn.
     if (sessionStorage.getItem("opc-step:" + draftId + ":" + step.id)) return;
     if (sessionStorage.getItem("opc-confirm-step:" + draftId + ":" + step.id)) return;
     const key = openingEntryKey(draftId, d.roundId, step.id, question.id);
@@ -390,13 +388,12 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         }
         throw summaryRefusal(request, cause);
       });
-    // Read the turn binding and its execution together while the retained
-    // envelope still blocks automatic opening. Clearing the envelope first
-    // lets that effect race an explicit first message on a manual draft.
+    // Read both before clearing the envelope so automatic opening cannot race an explicit request.
     const [draftRead, historyRead] = await Promise.all([read.refetch(), history.refetch()]);
     if (draftRead.error || !draftRead.data || historyRead.error || !historyRead.data)
       throw new Error('OPC_MENTOR_READBACK_UNAVAILABLE');
-    // A running execution keeps envelope and bubble until a resume sees a terminal result; a Q1 refusal refills the box.
+    const update = copyUpdate(d?.information, draftRead.data.information);
+    if (update) { setNotice(update); setResultOpen(true); setReveal(n => n + 1); }
     if (!settleEnvelope(sessionStorage, key, request.requestId, executionId, result)) return;
     setPendingBubble(old=>old?.requestId===request.requestId?null:old);
     live.clear(); // A turn that ended without a reply puts the words back (Owner 2026-12-07): one notice, nothing left to retry.
@@ -432,8 +429,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     const input=(inputOverride??mentorInput).trim();if(!input)return;
     const latest = mentorExecutions.at(-1), sourceTurn = latest && mentorTurns.get(latest.executionId);
     const summary = inputOverride === STEP_SUMMARY_INPUT; // R16: only the button, never typed text; no card, no field.
-    // Typing instead of choosing still answers the newest card of this step and round (a refresh answers none).
-    answerSource = freeAnswerSource({ answerSource, input, researchRefreshId, latest, sourceTurn, roundId: d.roundId, stepId: step.id });
+    if (inputOverride !== CONTINUE_QUESTION) answerSource = freeAnswerSource({ answerSource, input, researchRefreshId, latest, sourceTurn,
+      roundId: d.roundId, stepId: step.id });
     const questionId = focusField(d.information[step.id]);
     const fixed:StepEnvelope={request:summary?stepSummaryRequest(draftId,step.id,crypto.randomUUID()):{...(answerSource ? {answerSource} : {}),
       ...(researchRefreshId ? {researchRefreshId} : {}),
@@ -447,7 +444,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     try{await run(async()=>{await flushInformation(step.id);clearSavedFields(sessionStorage,draftId);await resumeStepEnvelope(step,fixed);});}
     finally{mentorSendInFlight.current=false;}
   }
-
   function recoverPendingStep(step: Step, quiet = false) { setActiveStep(step.id); return recoverStep(step, quiet); } // Retry; also the automatic path.
   async function recoverStep(step: Step, quiet = false) {
     const key = "opc-step:" + draftId + ":" + step.id;
@@ -500,12 +496,13 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     setInformationConflicts(old=>{const next={...old};delete next[stepId];return next;});
   }
   if (read.isLoading || hydratedDraft !== draftId) return <WorkspaceSkeleton area="chat" label="定位读取中" />;
-  if (read.error || !d) return <main className="p-6" role="alert">
-    {read.error?.data?.code==="NOT_FOUND"?"找不到这份定位，它可能已被删除。":"无法读取这份定位，请检查登录和访问权限。"}<Link href="/app/positioning">返回定位列表</Link></main>;
+  const denial = read.error && draftReadFailure(read.error.data?.code);
+  const retryRead = <button type="button" disabled={read.isFetching} onClick={() => void read.refetch()}>重试</button>;
+  if (denial || !d) return <main className="p-6" role="alert">{denial || RETRY_DRAFT}{!denial && retryRead}
+    <Link href="/app/positioning">返回定位列表</Link></main>;
   if (d.conversationDeleted) return <ReadonlyDraftView draftId={draftId} draft={d}/>; // Owner 2026-10-14: read-only after deletion.
   const steps: Step[] = snap.workflow.steps;
   const firstPending = steps.findIndex((step) => !snap.steps[step.id].valid);
-  /** 我已有定位 (R15): the same Agent workspace; only the wording differs. */
   const existingEntry = d.mode === "manual" && !d.accountRevision;
   const hasUnconfirmedRequired = steps.some(step =>
     (d.information[step.id]?.schema ?? []).some((field: { id: string; required: boolean }) =>
@@ -530,6 +527,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         .map((execution) => [execution.executionId, execution]),
     ).values(),
   );
+  const tableAt = benchmarkPlacement(mentorExecutions, turnPath.view?.calls ?? []);
   const settledTurns = mentorExecutions.filter(execution => executionSettled(history.data, execution.executionId)).length;
   const hasPendingConfirmation = steps.some(step => confirmation.envelopeState(step.id).kind === "valid");
   /** A streaming reply whose execution is not in history yet. */
@@ -565,7 +563,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       return { ...old, [stepId]: values };
     });
   }
-  /** A step can be confirmed once the steps it depends on are confirmed. */
   function confirmableStep(step: Step) { if (pendingMentor || awaitingReply || liveOnly) return false;
     if (steps.some(other => other.id !== step.id && confirmation.envelopeState(other.id).kind === "valid")) return false;
     return Boolean(d.accountRevision) || (step.dependsOn ? step.dependsOn.every(id => snap.steps[id]?.valid) : steps.indexOf(step) <= firstPending);
@@ -578,10 +575,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     const values = infoEditsRef.current[stepId];
     if (values) void autosave.enqueue(stepId).catch(() => setError("自动保存仍未成功。内容已保留，请稍后重试。"));
   }
-  function checklistProps(): Parameters<typeof CaptureChecklist>[0] {
+  function checklistProps(): Parameters<typeof ResearchChecklist>[0] {
     const locked = busy || hasPendingStepRequest || Boolean(pendingMentor);
     return {
-      steps, information: d.information, edits: infoEdits, selectedStepId: selectedStep.id, editable: snap.state === "draft",
+      guided: true, steps, information: d.information, edits: infoEdits, selectedStepId: selectedStep.id, editable: snap.state === "draft",
       valid: Object.fromEntries(steps.map(step => [step.id, Boolean(snap.steps[step.id].valid)])),
       manual: false, locked, saveState, highlight, conflicts: informationConflicts, resolving: updates.resolving,
       confirmable: stepId => confirmableStep(steps.find(step => step.id === stepId)!),
@@ -603,7 +600,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       return update && review.baseline.updates[field.id] === update.executionId + ":" + update.hash ? [[field.id, update.value]] : [];
     }));
     const reviewed = reviewedStep(review, infoEdits[review.stepId]);
-    return <StepReviewDialog title={step.title} schema={info.schema} reviewed={reviewed}
+    return <StepReviewDialog stepNo={steps.indexOf(step) + 1} title={step.title} schema={info.schema} reviewed={reviewed}
       updates={shown} deferred={review.deferred} problems={review.problems} changed={review.changed} onDefer={confirmation.setDeferred}
       onEdit={(fieldId, value) => { confirmation.noteEdit(fieldId, editedValue(reviewed.values[fieldId]!, value)); editField(review.stepId, fieldId, value); }}
       busy={busy || Boolean(pendingMentor) || awaitingReply || Boolean(liveOnly)} error={error} stays={!!d.accountRevision||steps.at(-1)?.id===review.stepId}
@@ -615,6 +612,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const recorded = recordedCount(d.information[selectedStep.id], infoEdits[selectedStep.id]);
   const center = (
     <main className={`${resultStyles.workspaceMain} ${resultStyles.conversationPage} h-full w-full overflow-y-auto text-[var(--text-primary)]`}><div className={resultStyles.workspaceContent}>
+      {read.error && <div role="status">{RETRY_DRAFT} {retryRead}</div>}
       {!resultOpen && <PositioningPanelExpand onExpand={()=>setResultOpen(true)}/>}
       {workInfoOpen&&<div className={resultStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setWorkInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={resultStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setWorkInfoOpen(false)}>×</button></header><p>当前工作：{existingEntry?'已有定位核对':'定位分析'}</p><p>状态：{snap.state==='published'?'定位已确认':'定位进行中'}</p><p>定位讨论、待确认修改与历史版本留在原工作；查看不会确认或保存。</p><footer><button type="button" onClick={()=>{void read.refetch();setWorkInfoOpen(false);}}>重新读取状态</button><Link href="/app/positioning">新任务与账号</Link></footer></section></div>}
       <>
@@ -629,12 +627,13 @@ function PositioningDraftContent({draftId}:{draftId:string}){
             hasPendingConfirmation || hasPendingStepRequest || free.busy, replying = sendLocked && !recoveryNeedsUser.length;
           const nudged = s.valid || infoEdits[step.id] ? [] : savedFields(sessionStorage, draftId, step.id, d.information[step.id].schema);
           chatShown = true; // Its message list carries the page's notices.
-          // "这一步先到这里" sits at the foot of the right panel (v5).
-          if (snap.state === "draft" && !s.valid && offersStepSummary(mentorExecutions.filter(execution => {
-            const turn = mentorTurns.get(execution.executionId);
-            return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
-          }))) stepActions = <Button variant="outline" className={resultStyles.quietAction} disabled={sendLocked}
-            onClick={() => { setMovingOn(step.id); void ask(step, STEP_SUMMARY_INPUT); }}>{STEP_SUMMARY_LABEL}</Button>;
+          const off = sendLocked || snap.state !== "draft" || mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id;
+          if (snap.state === "draft" && !s.valid && confirmation.displayState(step.id) === "none") stepActions =
+            <ChecklistAction stepNo={index + 1} stays={!!d.accountRevision || index === steps.length - 1} info={d.information[step.id]}
+              edits={infoEdits[step.id]} signal={d.stepConfirmation?.[step.id]} disabled={sendLocked || !confirmableStep(step)}
+              onReview={() => openReview(step.id)} onAsk={() => { setMovingOn(step.id); void ask(step, CONTINUE_QUESTION); }}
+              canAsk={offersStepSummary(mentorExecutions.filter(e => { const t = mentorTurns.get(e.executionId);
+                return t?.stepId === step.id && (!Object.hasOwn(t, "roundId") || t.roundId === d.roundId); }))}/>;
           return (
             <article key="positioning-workspace" className={`${resultStyles.stepArticle} space-y-3`}>
               <h2 className="text-lg">{index + 1}. {step.title} {s.valid ? "· 已确认" : "· 待确认"}</h2>
@@ -663,13 +662,11 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                           : pendingBubble && { ...pendingBubble, roundId: d.roundId } });
                       const cardLocked = !status.onShownStep || execution.state !== "completed" || sendLocked || snap.state !== "draft";
                       const openCard = reply.card && !status.answered && !liveOnly ? reply.card : null;
-                      // An answer to the card above: the question, then "✓ the answer" (v5); a click on 这一步先到这里 or 清单 is not one.
                       const answered = asked && !isHostAction(execution.input) && askedCard?.stepId === turn?.stepId
                         ? askedCard?.card : null;
                       askedCard = reply.card && { card: reply.card, stepId: turn?.stepId };
                       return (
                         <MentorTurnGroup key={execution.executionId} executionId={execution.executionId}>
-                          {/* The host opens the step itself: no fabricated user message. */}
                           {asked && (answered ? <><AnsweredQuestion card={answered} answer={execution.input ?? ""}/><ChatPhotoStrip photos={photos}/></>
                             : <MentorUserMessage stepLabel={turnLabel} text={shownInput(execution.input) ?? "内容暂不可用"} photos={photos}/>)}
                           <MentorTurnSteps live={live} reply={reply} execution={execution} calls={research.of(execution.executionId)} stale={stale}/>
@@ -679,7 +676,9 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                           {openCard && <div ref={cardView.ref} className={questionStyles.inChat}>
                             <QuestionCardView card={openCard} disabled={cardLocked} onOther={focusReply}
                               onAnswer={(input, optionIndex) => void ask(step, input, {executionId: execution.executionId, optionIndex})}/></div>}
-                          {/* Polling follows a running turn; the retry is for one that stopped advancing. */}
+                          {tableAt === execution.executionId && read.data?.sessionId && <ResearchSessionBenchmarks
+                            sessionId={read.data.sessionId} disabled={off}
+                            onRefresh={async grant => { await ask(step, researchRefreshInput(grant.platform, grant.account), undefined, grant.refreshId); }}/>}
                           <ChatNoticeList notices={[cut.under(execution, turn, sendLocked), mentorTurnNotice(execution.executionId, reply.notice,
                             !busy && execution.executionId === history.data?.activeExecution && turnNeedsRetry(execution, stale)
                             ? { onClick: () => void run(() => execute.mutateAsync({ executionId: execution.executionId })) } : null)]}/>
@@ -694,8 +693,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                   {liveOnly?.text&&<MentorLiveReply text={liveOnly.text}/>}
                   {liveOnly?.card && <div ref={cardView.ref} className={questionStyles.inChat}><QuestionCardView card={liveOnly.card} disabled/></div>}
                   {read.data?.sessionId && <ResearchSessionPanel sessionId={read.data.sessionId} settledTurns={settledTurns} {...research.panel}
-                    disabled={replying ? "busy" : sendLocked || snap.state !== "draft" ||
-                      mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id}
+                    tablePlaced={Boolean(tableAt)} disabled={replying ? "busy" : off}
                     onSend={(text, refreshId) => ask(step, text, undefined, refreshId)}/>}
                   {/* "请看一眼再确认" is a message in the conversation too (v5). */}
                   {snap.state === "draft" && !s.valid && <StepConfirmCard
@@ -703,12 +701,14 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     stepId={step.id} canConfirm={confirmableStep(step)} disabled={busy || hasPendingStepRequest} signal={d.stepConfirmation?.[step.id]}
                     onConfirm={settled => confirmation.confirmNow(step.id, d.information[step.id], infoEdits[step.id], snap.steps, settled)}
                     onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
+                    stepNo={index + 1} nextTitle={steps[index + 1]?.title}
                     movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
                     ...mentorTailNotices({ livePhase: live.phase, stop: live.stopAction,
                     saving: hasUnsavedInformation, error, notice, freeError: free.error,
-                    opening: gate.offer(step.id, openingSteps.length === 0 && !busy), replying: awaitingReply, lastTurnOpen: lastTurnNotice, lastTurnText,
+                    opening: gate.offer(step.id, openingSteps.length === 0 && !busy && !turnPath.view?.activeTurn), lastTurnText,
+                    last: turnPath.view?.lastTurn, replying: awaitingReply, lastTurnOpen: lastTurnNotice,
                     recovery: recoveryNeedsUser[0] && !busy
                       ? { readable: recoveryNeedsUser[0].readable, onClick: () => void recoverPendingStep(recoveryNeedsUser[0]!.step) } : null })]}/>
                   </MentorChatLog>
@@ -829,10 +829,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         onTopics={() => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
           .then(failure => { if (!failure) setConsentOpen(true); })} // Only with the finalized version read back.
         confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
-      </div>{stepActions && <p>“{STEP_SUMMARY_LABEL}”：让 AI 教练先整理这一步的小结，还缺什么会如实列出；确认仍由你来点。</p>}
-      <p><PublishFootnote workflow={snap.workflow}/></p>
+      </div>
+      {!stepActions && <p><PublishFootnote workflow={snap.workflow}/></p>}
       {topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
-      </footer>}><CaptureChecklist {...checklistProps()}/></PositioningResultPanel>}>
+      </footer>}><ResearchChecklist {...checklistProps()} sessionId={d.sessionId}/></PositioningResultPanel>}>
     {center}</WorkspaceFrame>
   );
 }

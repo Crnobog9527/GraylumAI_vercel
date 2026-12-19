@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { independentDrafts } from '@/components/opc/confirmed-drafts';
 import Link from 'next/link';
 import { trpc } from '@/trpc/client';
 import { READ_RETRY } from '@/trpc/read-retry';
@@ -76,9 +77,13 @@ export function JuryChooser({ onClose }: { onClose: () => void }) {
   const drafts = trpc.opc.list.useQuery();
   const reviews = trpc.fusionReview.mine.useQuery({ limit: 50 }, { staleTime: 30_000, ...READ_RETRY });
   const profiles = useProfileBusinesses();
-  const known = library.isSuccess && drafts.isSuccess;
+  const known = library.isSuccess && drafts.isSuccess && !!profiles.businesses;
   const choices = juryChoices(library.data?.businesses as Business[] | undefined, drafts.data?.drafts as Draft[] | undefined,
     Array.isArray(reviews.data) ? reviews.data : []);
+  const latest = latestByDraft(Array.isArray(reviews.data) ? reviews.data : []);
+  for (const draft of independentDrafts(drafts.data?.drafts, profiles.businesses, choices.map(c => c.draftId))) {
+    choices.push({ ...draft, business: '尚未关联账号', review: latest.get(draft.draftId) });
+  }
   const resume = resumableDraftId(splitProfiles(profiles.businesses, (drafts.data?.drafts ?? []) as ProfileDraft[]).active);
   return (
     <Dialog open onOpenChange={value => { if (!value) onClose(); }}>
@@ -87,7 +92,7 @@ export function JuryChooser({ onClose }: { onClose: () => void }) {
           <DialogTitle>请评审团审阅哪一份报告</DialogTitle>
           <DialogDescription>评审团审阅的是一份定位的运营策略报告。选一份，在它的报告页开始。</DialogDescription>
         </DialogHeader>
-        {library.error || drafts.error ? <p role="alert" className={styles.error}>暂时读不到你的定位，请稍后再试。</p>
+        {library.error || drafts.error || profiles.error ? <p role="alert" className={styles.error}>暂时读不到你的定位，请稍后再试。</p>
           : !known ? <div aria-busy="true" className={styles.chooserWait} />
             : choices.length === 0 ? <div className={styles.chooserEmpty}>
               <p>还没有确认过的定位。先完成定位、生成运营策略报告，再请评审团审阅。</p>

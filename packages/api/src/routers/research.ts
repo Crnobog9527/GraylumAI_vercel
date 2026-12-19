@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
 import {
   confirmationInput, refreshInput, evidenceInput, confirmResearchCard, createResearchRefresh,
-  researchToolCharges, researchEvidence, researchCards, researchBenchmarks, researchShortfall, chooseShortfall, shortfallChoiceInput,
+  researchToolCharges, researchEvidence, researchBenchmarks, researchShortfall, chooseShortfall, shortfallChoiceInput,
   researchUnfinishedRound,
 } from '../services/research/runtime/userApi';
+import { cardsWithProfiles } from '../services/research/runtime/candidateProfiles';
 
 export const researchRouter = router({
   cards: protectedProcedure.input(z.object({ sessionId: z.string().uuid() }).strict()).query(({ ctx, input }) =>
-    researchCards(ctx.supabaseAdmin, ctx.profileId, input.sessionId)),
+    cardsWithProfiles(ctx.supabaseAdmin, ctx.profileId, input.sessionId)),
   benchmarks: protectedProcedure.input(z.object({ sessionId: z.string().uuid() }).strict()).query(({ ctx, input }) =>
     researchBenchmarks(ctx.supabaseAdmin, ctx.profileId, input.sessionId)),
   shortfall: protectedProcedure.input(z.object({ sessionId: z.string().uuid() }).strict()).query(({ ctx, input }) =>

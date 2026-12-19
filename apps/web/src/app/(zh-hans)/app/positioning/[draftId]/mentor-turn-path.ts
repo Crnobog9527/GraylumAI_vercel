@@ -142,3 +142,11 @@ export async function readTurnView(sessionId: string, fetcher: typeof fetch): Pr
     afterSeq = page.messages.at(-1)!.seq;
   }
 }
+
+/** Use the saved lookup receipts, so a later question or refresh never moves the table to the end. */
+export function benchmarkPlacement(turns: readonly { executionId: string }[],
+  calls: readonly Pick<TurnView["calls"][number], "toolName" | "status" | "turnId">[]) {
+  const fetched = new Set(calls.filter(c => c.toolName === "benchmark_fetch" && c.status === "ok")
+    .map(c => turnExecutionId(c.turnId)));
+  return turns.find(t => fetched.has(t.executionId))?.executionId;
+}

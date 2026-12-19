@@ -33,6 +33,7 @@ export function mentorTailNotices(ctx: {
   recovery: (Action & { readable: boolean }) | null;
   /** A step the Agent has not opened yet: the user starts it (and pays for it) with this click. */
   opening?: Action | null;
+  last?: { kind: string; failureCode: string | null; chargedCredits: number | null } | null;
   error: string;
   notice: string;
   freeError: string;
@@ -49,8 +50,11 @@ export function mentorTailNotices(ctx: {
     notices.push({ id: "recovery", tone: "warning", label: "恢复提示",
       text: ctx.recovery.readable ? "上一条回复还没确认完成，原请求已保留，重试不会重复扣费。" : "上一条请求无法读取，原始记录已保留。",
       actions: [{ label: CHAT_ACTION.retry, onClick: ctx.recovery.onClick, disabled: ctx.recovery.disabled }] });
-  if (ctx.opening && !ctx.replying && !ctx.livePhase)
-    notices.push({ id: "opening-offer", tone: "status", text: OPENING_OFFER_NOTICE,
+  const interrupted = ctx.last?.kind === "mentor" && ctx.last.failureCode === "recovery_interrupted";
+  if (ctx.opening && !ctx.recovery && !ctx.replying && !ctx.livePhase)
+    notices.push({ id: "opening-offer", tone: "status", text: interrupted
+      ? "上一次回复中断，没有保存到对话和清单。" + (ctx.last?.chargedCredits === 0 ? "上次未扣积分。" : "") + "点“开始这一步”重新提问，会按新一轮计费。"
+      : OPENING_OFFER_NOTICE,
       actions: [{ label: "开始这一步", onClick: ctx.opening.onClick, disabled: ctx.opening.disabled }] });
   const shownByTurn = Boolean(ctx.error && ctx.lastTurnText?.split("\n").includes(ctx.error));
   // Under the retry of a retained request, an unspecific failure of the same send says nothing more (Owner 2026-12-07: two notices).

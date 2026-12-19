@@ -125,6 +125,13 @@ describe("StepReviewDialog", () => {
     expect(out).toContain("有一条根据对话整理的更新尚未处理：……，先试运营一个月。");
     expect(out).toContain("还没处理的“根据对话整理的更新”不会被确认");
   });
+  it("shows checklist values immediately but keeps confirmation locked during verification", () => {
+    const out = html(dialog({ loading: true }));
+    expect(out).toContain("正在核对最新内容");
+    expect(out).not.toContain("已保存的内容读取中");
+    expect(out).toContain("核对：");
+    expect(out).toMatch(/<button[^>]*disabled[^>]*>确认无误/);
+  });
   it("asks the user to look again after a change and names each problem", () => {
     const out = html(dialog({ changed: true, problems: [{ fieldId: "resource", reason: "required" }, { fieldId: "audience", reason: "non_answer" }] }));
     expect(out).toContain("内容刚刚有变化");

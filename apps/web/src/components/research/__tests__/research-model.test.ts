@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from "vitest";
 import {
-  cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
+  benchmarkLabel, cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
 } from "../benchmark-table-model";
 import { callCredits, creditAmount, DATA_SOURCE_NOTE, describeCall, MISSING_TEXT } from "../research-model";
 import {
@@ -10,7 +10,7 @@ import {
 import { formatEvidenceTime, publicLink } from "../evidence-list";
 import { describeRequest } from "../research-model";
 import { refreshErrorText } from "../refresh-button";
-import { chargeText } from "../search-charges";
+import { chargeText, searchSubtotal } from "../search-charges";
 import { toEvidenceEntries, toSearchCharges } from "../research-api";
 import { CALLS, CANDIDATE_CARD, CHARGES, FOLLOW_UP_CARD, KEYWORD_CARD, NOW, ROWS } from "./fixtures";
 
@@ -131,6 +131,17 @@ describe("benchmark table", () => {
     expect(cellText(ROWS[1]!, "medianViews", NOW)).toBe(MISSING_TEXT);
   });
 
+  it("never promotes a channel ID to the display name or the source label", () => {
+    const account = "UC" + "x".repeat(22);
+    const row = { ...ROWS[0]!, platform: "youtube" as const, account };
+    expect(benchmarkLabel(row, 0)).toBe("频道 1（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: account }, 1)).toBe("频道 2（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: "@craft手作" }, 0)).toBe("@craft手作");
+    expect(numberSources([row]).entries[0]?.account).toBe("YouTube 频道 1（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: account + " · 活跃度待核对" }, 2)).toBe("频道 3（未获取名称） · 活跃度待核对");
+    expect(row.account).toBe(account);
+  });
+
   it("numbers sources by evidence record in reading order; a missing cell cites nothing", () => {
     const { entries, numberOf } = numberSources(ROWS);
     expect(entries.slice(0, 3).map(entry => entry.evidenceId)).toEqual(["ev1", "ev2", "ev3"]);
@@ -218,4 +229,14 @@ describe("review round 2", () => {
     expect(describeRequest("benchmark_fetch", { accounts })?.query).toBe("选中的对标账号（共 2 个）");
     expect(describeRequest("benchmark_fetch", { accounts: accounts.slice(0, 1) })?.query).toBe("a");
   });
+});
+
+it("totals paid search amounts before rounding and waits for settlement", () => {
+  const paid = { ...CHARGES[0]!, settlement: "tool_usage" as const, userCredits: "6" };
+  expect(searchSubtotal(Array(9).fill(paid))).toBe("54");
+  expect(searchSubtotal(Array(12).fill(paid))).toBe("72");
+  expect(searchSubtotal(["0.004", "0.001"].map(userCredits => ({ ...paid, userCredits })))).toBe("0.01");
+  expect(searchSubtotal([paid, { ...paid, settlement: null }])).toBeNull();
+  expect(searchSubtotal([paid, { ...paid, userCredits: null }])).toBeNull();
+  expect(searchSubtotal([paid, { ...paid, settlement: "tool_failed_charged" }])).toBe("6");
 });

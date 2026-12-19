@@ -159,7 +159,7 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
 
   // 从 API 获取交易记录
   const records = trpc.credits.getCreditTransactions.useQuery(
-    { limit: 50, actualOnly: true }, CREDITS_SUMMARY_QUERY_OPTIONS);
+    { limit: 50, actualOnly: true, byReply: true }, CREDITS_SUMMARY_QUERY_OPTIONS);
   const { data: transactionsData, isLoading: isLoadingTx } = records;
 
   // 转换 API 数据为组件所需格式
@@ -275,7 +275,8 @@ export const CreditRecordsCard = memo(function CreditRecordsCard({ user }: { use
       </div>
 
       {/* 每日消耗趋势图 */}
-      <DailyUsageTrendChart transactions={transactions} />
+      {transactionsData?.items ? <DailyUsageTrendChart transactions={transactions} />
+        : !records.isError && <PageSkeleton compact label="每日消耗趋势读取中" />}
 
       {/* 交易记录列表 */}
       <div

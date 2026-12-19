@@ -120,6 +120,8 @@ describe('method membership read projection', () => {
   });
   it('tells the purchase entry the terms version and whether the Gold first-month offer applies (display only)', async () => {
     const first = await readMethodMembership(fixture().db, 'actor', 0, staging);
+    expect(first.goldFirstMonthUsd).toBe(49);
+    expect(first.founderUsd).toBe(first.founder.available ? 496 : null);
     expect([first.termsVersion, first.goldFirstMonthEligible]).toEqual(['terms-2026-10', true]);
     const f = fixture(undefined, null, [], [], [{ id: 'gold-order' }]);
     expect((await readMethodMembership(f.db, 'actor', 0, staging)).goldFirstMonthEligible).toBe(false);

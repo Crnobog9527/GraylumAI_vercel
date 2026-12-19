@@ -13,6 +13,7 @@ const mutation = vi.hoisted(() => () => ({ mutate: () => {}, mutateAsync: async 
   data: undefined }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(state.search) }));
 vi.mock('@/trpc/client', () => ({ trpc: {
+  settings: { getMembershipPlans: { useQuery: () => ({ data: [] }) } },
   useUtils: () => ({ publishMonitor: { connections: { invalidate: vi.fn() }, data: { invalidate: vi.fn() }, trend: { invalidate: vi.fn(), prefetch: vi.fn() },
     settings: { invalidate: vi.fn() }, review: { export: { fetch: vi.fn() }, pillars: { invalidate: vi.fn() } } } }),
   opc: { library: { useQuery: () => state.library } },
@@ -64,8 +65,10 @@ describe('data review page access follows the server', () => {
   it('shows the upgrade note to a free account (the server refused the data window)', () => {
     state.data = failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED');
     const html = renderToStaticMarkup(<DataReviewView />);
-    expect(text(html)).toContain('这项功能需要会员');
-    expect(html).toContain('/app/profile?tab=subscription');
+    expect(text(html)).toContain('开通会员，看你的账号数据');
+    expect(text(html)).toContain('示例');
+    expect(text(html)).toContain('看会员方案');
+    expect(text(html)).not.toContain('$29');
     expect(text(html)).not.toContain('作品数据（近');
   });
   it('a saved copy never outlives a refusal: once the re-read is refused, the upgrade note replaces the shown data', () => {
@@ -75,7 +78,7 @@ describe('data review page access follows the server', () => {
     state.data = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: saved };
     state.connections = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: [] };
     const html = renderToStaticMarkup(<DataReviewView />);
-    expect(text(html)).toContain('这项功能需要会员');
+    expect(text(html)).toContain('开通会员，看你的账号数据');
     expect(text(html)).not.toContain('合成作品');
     expect(text(html)).not.toContain('近 90 天数据');
   });
@@ -268,4 +271,15 @@ describe('reviews', () => {
     expect(text(renderToStaticMarkup(<ReviewPanel gold />))).toContain('每周复盘还没有开放。');
     expect(state.reviewAsked).toEqual([false]);
   });
+});
+
+it('uses the same viewer dates as the post list and translates internal coach references', async () => {
+  const { reviewReading } = await import('./ReviewPanel');
+  const { formatDay } = await import('./labels');
+  const first = '2026-10-19T16:00:00Z', last = '2026-10-22T16:00:00Z';
+  const reading = reviewReading('归类（见 coach_json）。实验：not_run', {stage: {posts_8w:4, first_post_at:first,last_post_at:last}});
+  expect(reading).toContain(formatDay(first));
+  expect(reading).toContain(formatDay(last));
+  expect(reading).toContain('没有执行');
+  expect(reading).not.toMatch(/coach_json|not_run/);
 });

@@ -24,16 +24,17 @@ const trpcMock = `
   const q = value => ({ data: value, isLoading: false, isError: false, isSuccess: true });
   const plan = (level, monthly, yearly) => ({ id: level + '-plan', name: level, level, price: { monthly, yearly },
     credits: { monthly: level === 'pro' ? 3480 : 8970, monthlyBonus: 0 }, discount: level === 'pro' ? 0.05 : 0.1,
-    checkoutReady: { monthly: true, yearly: true }, allowFusionReview: level === 'gold', allowFusionCompare: level === 'gold' });
+    checkoutReady: { monthly: true, yearly: true }, fusionReviewEnabled: true, fusionCompareEnabled: true, allowFusionReview: level === 'gold', allowFusionCompare: level === 'gold' });
   const routes = { version: 7, card: { enabled: true }, card_cn: { enabled: true }, wechat_pay: { enabled: true, annualVerified: true },
     alipay: { enabled: true, annualVerified: true } };
   export const trpc = {
+    fusionReview: { available: { useQuery: () => q({ enabled: true, debate: true }) } },
     publishMonitor: { features: { useQuery: () => q({ publish: true, ownData: true, weeklyReview: true }) } },
     user: { getEntitlements: { useQuery: () => q({ level: window.__level ?? 'free' }) } },
-    settings: { getMembershipPlans: { useQuery: () => q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
+    settings: { getMembershipPlans: { useQuery: () => window.__failed === "loading" ? { isLoading: true } : window.__failed ? { ...q(null), isError: true } : q([plan('free', 0, 0), plan('pro', 29, 279), plan('gold', 69, 621)]) } },
     payments: {
       getMembershipEligibilityMatrix: { useQuery: () => q({ entries: [] }) },
-      methodMembership: { useQuery: () => q({ mode: 'test', routes, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: false,
+      methodMembership: { useQuery: () => q({ mode: 'test', routes, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: true, goldFirstMonthUsd: 49, founderUsd: 496,
         checkoutMethods: ['card', 'card_cn', 'wechat_pay', 'alipay'], founder: { total: 50, sold: 37, reserved: 0, available: 13 }, memberships: [] }) },
       methodCheckout: { useMutation: () => ({ isPending: false, mutateAsync: async () => ({ orderId: 'o1', state: 'open', url: null }) }) },
     },
@@ -56,6 +57,8 @@ beforeAll(async () => {
       if (id === '\0paywall-light-trpc') return trpcMock;
       if (id === entry) return `import React from 'react'; import { createRoot } from 'react-dom/client';
         import ${JSON.stringify(styles)};
+        import footer from '@/components/opc/positioning-result.module.css';
+        document.getElementById('root').className = footer.panelFooter;
         import { ReportPaywallDialog } from ${JSON.stringify(src + 'components/paywall/ReportPaywallDialog.tsx')};
         import { MethodCheckoutDialog } from ${JSON.stringify(src + 'components/paywall/MethodCheckoutDialog.tsx')};
         import { useMethodCheckout } from ${JSON.stringify(src + 'components/paywall/useMethodCheckout.ts')};
@@ -85,12 +88,12 @@ beforeAll(async () => {
   code = output.find(item => item.type === 'chunk')?.code ?? '';
   css = String(output.find(item => item.fileName.endsWith('.css'))?.source ?? '');
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.PAYWALL_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
   if (shots) mkdirSync(shots, { recursive: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(view: string, width: number, level = 'free'): Promise<{ page: Page; errors: string[] }> {
+async function open(view: string, width: number, level = 'free', failed: boolean | 'loading' = false): Promise<{ page: Page; errors: string[] }> {
   const page = await browser.newPage({ viewport: { width, height: 760 } });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -98,7 +101,7 @@ async function open(view: string, width: number, level = 'free'): Promise<{ page
   // The dark root values (globals.css :root), as on a page outside the light workbench.
   await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>`
     + '</head><body><div id="root"></div></body></html>');
-  await page.evaluate(([name, member]) => Object.assign(window, { __view: name, __level: member }), [view, level]);
+  await page.evaluate(([name, member, error]) => Object.assign(window, { __view: name, __level: member, __failed: error }), [view, level, failed]);
   await page.addScriptTag({ content: code });
   return { page, errors };
 }
@@ -121,7 +124,7 @@ const measure = (page: Page, selector: string) => page.evaluate((target): Measur
   const dark = all.filter(element => {
     const [r, g, b, a = 1] = rgb(getComputedStyle(element).backgroundColor);
     // The one dark primary action per area (DESIGN.md "Button") is meant to be dark.
-    return a > 0.1 && lum([r, g, b]) < 0.5 && !element.closest('button, a');
+    return a > 0.1 && lum([r, g, b]) < 0.5 && !element.closest('button, a, [data-story]');
   }).map(name);
   // Each piece of text against the surface it sits on (the white panel, the #f7f7f7 aside, a dark button); disabled controls are exempt.
   const surface = (element: Element | null): number[] => {
@@ -156,7 +159,7 @@ const CASES: Array<[string, string, string, string]> = [
   ['report', 'free', '[data-testid="report-paywall"]', '你的运营策略报告，只差最后一步'],
   ['coach', 'free', '[data-testid="report-paywall"]', 'Pro'],
   ['jury', 'free', '[data-testid="report-paywall"]', 'Gold'],
-  ['compare-pro', 'pro', '[data-testid="report-paywall"]', '去订阅页升级到 Gold'],
+  ['compare-pro', 'pro', '[data-testid="report-paywall"]', '下一步：选付款方式'],
   ['checkout', 'free', '[data-testid="method-checkout-dialog"]', '开通 Pro 会员'],
 ];
 
@@ -255,4 +258,109 @@ describe('paywall dialogs are the light signed-in dialog on a phone', () => {
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30000);
+});
+
+it('isolates a Pro jury paywall from the positioning footer and carries the billing cycle', async () => {
+  const { page, errors } = await open('jury', 1280, 'pro');
+  try {
+    const panel = page.getByTestId('report-paywall');
+    const close = panel.getByRole('button', { name: '关闭' });
+    await browserExpect(close).toBeVisible();
+    expect(await close.evaluate(button => getComputedStyle(button).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+    expect(await page.locator('#root [role=dialog]').count()).toBe(0);
+    await browserExpect(panel.getByTestId('paywall-compare')).toBeVisible();
+    const link = panel.locator('a[href*="buy=gold"]');
+    await browserExpect(link).toHaveAttribute('href', '/app/profile?tab=subscription&buy=gold&cycle=monthly');
+    await panel.locator('label:has(input[value=yearly])').click();
+    await browserExpect(link).toHaveAttribute('href', '/app/profile?tab=subscription&buy=gold&cycle=yearly');
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+for (const width of [390, 1440]) for (const view of ['jury', 'compare-pro', 'report', 'coach']) {
+  it(`shows the ${view} story and anchored actions at ${width}`, async () => {
+    const { page, errors } = await open(view, width, view === 'compare-pro' ? 'pro' : 'free');
+    try {
+      const panel = page.getByTestId('report-paywall');
+      await browserExpect(panel).toBeVisible();
+      await panel.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
+      if (shots) await page.screenshot({ path: `${shots}/${view}-full-${width}.png` });
+      const cta = panel.locator('footer').locator('a,button').first();
+      await browserExpect(cta).toBeInViewport({ ratio: 1 });
+      if (view !== 'compare-pro') {
+        await cta.click();
+        const box = panel.getByTestId('report-paywall-terms');
+        await browserExpect(box).toBeInViewport({ ratio: 1 });
+        await browserExpect(box).toBeFocused();
+        await browserExpect(box).toHaveCSS('outline-style', 'solid');
+        await browserExpect(box.locator('xpath=ancestor::label')).toHaveCSS('outline-style', 'none');
+        await browserExpect(panel.getByRole('alert')).toContainText('请先勾选同意');
+        if (shots && view === 'report') await page.screenshot({ path: `${shots}/terms-${width}.png` });
+        await box.check();
+        await browserExpect(panel.getByRole('alert')).toHaveCount(0);
+      } else {
+        const rule = panel.getByText(/原来的 Pro 到本期结束后停止续费/);
+        await rule.scrollIntoViewIfNeeded();
+        if (width === 1440) {
+          const card = panel.getByTestId('paywall-plan-gold');
+          const header = panel.locator('section header').filter({ has: page.locator('h2') });
+          const area = header.locator('..');
+          for (const height of [760, 844]) {
+            await page.setViewportSize({ width, height });
+            await area.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            expect(await area.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+            await browserExpect(card).toBeInViewport({ ratio: 1 });
+            await browserExpect(rule).toBeInViewport({ ratio: 1 });
+            const bounds = (await header.boundingBox())!;
+            const gold = (await card.boundingBox())!;
+            const close = (await panel.getByRole('button', { name: '关闭' }).boundingBox())!;
+            expect(gold.y).toBeGreaterThan(bounds.y + bounds.height);
+            expect(gold.x + gold.width).toBeLessThan(close.x);
+          }
+          const headings = panel.getByTestId('paywall-compare').locator('thead th');
+          await browserExpect(headings.nth(1)).toHaveCSS('text-align', 'left');
+          await browserExpect(headings.nth(1)).toHaveCSS('padding-right', '22px');
+          await browserExpect(headings.nth(2)).toHaveCSS('text-align', 'left');
+        }
+        if (shots) await page.screenshot({ path: `${shots}/upgrade-${width}.png` });
+      }
+      if (width === 390) await panel.locator('[data-story] button').click();
+      if (view === 'jury') await browserExpect(panel.getByText('意见不一的地方，再辩论一轮')).toBeVisible();
+      await panel.getByTestId('paywall-compare').scrollIntoViewIfNeeded();
+      await browserExpect(cta).toBeInViewport({ ratio: 1 });
+      await browserExpect(panel.getByRole('button', { name: '关闭' })).toBeInViewport({ ratio: 1 });
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 30000);
+}
+
+for (const width of [390, 1440]) it('shows available founder seats and protects against failed reads at ' + width, async () => {
+  for (const failed of [true, false]) {
+    const { page } = await open('report', width, 'free', failed);
+    try {
+      if (failed) {
+        await browserExpect(page.getByText('重新读取')).toBeVisible();
+        await browserExpect(page.getByTestId('report-paywall-pay')).toHaveCount(0);
+      } else {
+        await page.locator('label:has(input[value=yearly])').click({ timeout: 4000 });
+        await page.getByTestId('paywall-plan-gold').click();
+        const seats = page.getByTestId('paywall-founder-seats');
+        await browserExpect(seats).toContainText('还剩 13 个名额');
+        await seats.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      }
+      if (shots) await page.screenshot({ path: `${shots}/${failed ? 'failed' : 'founder'}-${width}.png` });
+    } finally { await page.close(); }
+  }
+}, 30000);
+
+for (const width of [390, 1440]) it('keeps close visible while plans load at ' + width, async () => {
+  const { page } = await open('jury', width, 'free', 'loading');
+  try {
+    await browserExpect(page.getByText('正在读取价格…')).toBeVisible();
+    const close = page.getByRole('button', { name: '关闭', exact: true });
+    await browserExpect(close).toHaveCSS('color', 'rgb(38, 38, 38)');
+    if (shots) await page.screenshot({ path: `${shots}/loading-${width}.png` });
+    await close.click();
+    expect(await page.evaluate(() => Reflect.get(window, '__closes'))).toBe(1);
+  } finally { await page.close(); }
 });

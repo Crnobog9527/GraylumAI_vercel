@@ -1,4 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { catalogRead } from './settings/catalogCache';
+import { swallow } from '../../lib/swallow';
+import { MIN_MAX_TOKENS_WITH_THINKING } from '../../shared/modelReasoning';
+import { PROFILE_INPUT_BYTES, PROFILE_MODEL } from './profileWriter';
 import { memberLevelDenied } from '../skills/memberOnly';
 import { resumeLimits, type ResumeRead } from './resume';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -28,7 +32,7 @@ import { RESEARCH_INPUT_BYTES } from './tools/plan';
 export const MENTOR_INPUT_BYTES = 90000, ORGANIZER_INPUT_BYTES = 112000;
 export type MentorCatalog = {
   config: { enabled: boolean; stopLoss: Parameters<typeof actualPolicy>[0]['stopLoss'] };
-  mentor: ChatQuote; organizer: ChatQuote | null; brandIdentity: boolean;
+  mentor: ChatQuote; writer?: ChatQuote; organizer: ChatQuote | null; brandIdentity: boolean;
   /** The admission settings read once, for the new-work gate (the one-switch pause and the message limit). */
   settings: SettingsRead;
   /** What the open asks the balance to cover (BILL-ACTUAL minCredits): a sentence or two of the reply; no start threshold. */
@@ -54,8 +58,11 @@ export async function mentorCatalog(admin: SupabaseClient,
   const core = rowFor(rows, CORE_PATH_SETTING);
   const config = coreSetting.safeParse(core.error ? null : core.data?.value);
   if (!config.success || !config.data.enabled) throw new MentorCatalogError('TURN_CORE_DISABLED');
-  const [settings, budgets, module] = await Promise.all([readAdmissionSettings(admin, configuration),
-    readPurposeBudgets(admin, configuration), readAdmissionModule(admin, input.moduleId)]);
+  const [settings, budgets, module, profile] = await Promise.all([readAdmissionSettings(admin, configuration),
+    readPurposeBudgets(admin, configuration), readAdmissionModule(admin, input.moduleId),
+    input.organize ? swallow('turn_profile_catalog_unavailable', catalogRead(admin, 'models', 'mentor:' + PROFILE_MODEL,
+      () => admin.from('ai_models').select('id').eq('model_id', PROFILE_MODEL).eq('is_active', 'true').maybeSingle()),
+    null, { category: 'ai' }) : null]);
   if (module.error || module.data?.active !== true || typeof module.data.model_id !== 'string'
     || await memberLevelDenied(admin, input.actorId, module.data.required_member_level))
     throw new MentorCatalogError('TURN_MENTOR_DENIED');
@@ -79,7 +86,16 @@ export async function mentorCatalog(admin: SupabaseClient,
     // BILL-ACTUAL (Owner 12-08, 0554): no start threshold; the open asks for a sentence or two of the reply, and each call's begin
     // decides on its whole request.
     const startCredits = Math.max(1, callCredits(mentor.q, leastCallUsd(mentor.providerLimits, 0, mentor.pricing), mentor.multiplier));
-    return { config: config.data, mentor, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
+    // Server binding only. A missing or unusable optional model cannot take the mentor offline.
+    const profileId = profile && !profile.error ? profile.data?.id : null;
+    const optional = typeof profileId === 'string' && input.research && input.organize
+      ? await swallow('turn_profile_quote_unavailable', chatQuote(admin, {
+        configuration: rows, modelId: profileId, inputBytes: PROFILE_INPUT_BYTES,
+        key: await mentor.credential(), deps: input.pricing,
+        use: { phase: 'ordinary', requestFormat: AGENT_TURN_REQUEST_FORMAT, purpose: 'interactive', outputCap: MIN_MAX_TOKENS_WITH_THINKING },
+      }), null, { category: 'ai' }) : null;
+    const writer = optional?.model === PROFILE_MODEL && optional.model !== mentor.model ? optional : undefined;
+    return { config: config.data, mentor, writer, organizer, settings, brandIdentity: settings.ok ? settings.identityGuard ?? true : true,
       startCredits, research, overdraftCredits: readOverdraftCredits(rows) };
   } catch (error) {
     if (error instanceof QuoteError) throw new MentorCatalogError(error.code);
@@ -97,6 +113,8 @@ export function mentorPolicy(catalog: MentorCatalog,
   const { organizer, research } = catalog;
   const mentor = catalog.mentor;
   const freeTools = input.opening ? 0 : 1, paid = research ? mentorResearchBounds(research, mentor.multiplier) : [];
+  const writer = input.opening || input.continueOf || input.left ? undefined : catalog.writer;
+  const models = [mentor, ...(organizer ? [organizer] : []), ...(writer ? [writer] : [])];
   const full = { model: 1 + (research ? 1 : 0) + freeTools + (organizer ? 1 : 0), paidTools: research ? 1 : 0, freeTools, decisions: 0,
     ...(research ? { toolRows: BENCHMARK_ROWS } : {}) };
   // Paused at the organizer, the reply's calls are used up: the organizer is the turn's one model call left.
@@ -115,9 +133,9 @@ export function mentorPolicy(catalog: MentorCatalog,
     otherCalls: !onlyOrganizer && organizer ? 1 : 0,
     stopLoss: catalog.config.stopLoss, historyItems: HISTORY_ITEMS, inputBytes: mentor.inputLimit,
     frozen: { modelId: mentor.modelId, model: mentor.model, ...(organizer ? { organizerModelId: organizer.modelId } : {}) } }),
-  // V2-8: recovery prices a call whose cost is unknown with the model and price table frozen here, per model id (two models).
-  models: Object.fromEntries([mentor, ...(organizer ? [organizer] : [])].map(q => [q.modelId, q.model])),
-  pricings: Object.fromEntries([mentor, ...(organizer ? [organizer] : [])].map(q => [q.modelId, q.pricing])),
+  // V2-8: recovery prices a call whose cost is unknown with the model and price table frozen here, per model id.
+  models: Object.fromEntries(models.map(q => [q.modelId, q.model])),
+  pricings: Object.fromEntries(models.map(q => [q.modelId, q.pricing])),
   mentor: { moduleId: input.moduleId, stepId: input.stepId, sourceChecked: input.sourceChecked, sourceDrafts: input.sourceDrafts,
     ...(input.preparedAt ? { preparedAt: input.preparedAt } : {}) } };
 }

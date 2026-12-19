@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { platformComingSoon } from '../../shared/platformAvailability';
 import { readAgentTurnBody } from '../../shared/agentTurn';
 import { BRAND_IDENTITY_INSTRUCTIONS, withBrandIdentity } from '../modelIdentity/brandIdentity';
 import { ANSWER_CARD_RULE } from '../opc/answerCard';
@@ -36,7 +37,12 @@ export function mentorSystem(input: { skillText: string; skillEntryChars: number
   const skill = withBrandIdentity(input.skillText, input.brandIdentity);
   // A step summary is host-defined output, not a long answer the user asked for, so it does not take the long-answer rule.
   const instructions = skill + '\n' + positioningMentorInstructions(input.mode, input.host)
-    + (input.summary ? '\n' + STEP_SUMMARY_INSTRUCTIONS : FULL_REPLY_INSTRUCTIONS)
+    + (input.summary ? '\n' + STEP_SUMMARY_INSTRUCTIONS : FULL_REPLY_INSTRUCTIONS
+    + '\nWhen checking benchmarks use the confirmed user homepage links in benchmarks via benchmark_fetch source user_message. '
+    + 'Reuse matching rows and never request the links again. Never refresh without a refresh grant. '
+    + 'Copy marked user decisions verbatim, never rewrite or propose a replacement. Ask complete questions, never end on a lead-in.'
+    + (platformComingSoon('xiaohongshu') ? '\nBefore choosing a platform or keywords explain Xiaohongshu benchmark search is unavailable. '
+      + 'If relevant suggest Douyin and wait for a supported choice before proposing keywords.' : ''))
     + (input.skillFile ? SKILL_FILE_INSTRUCTIONS : '')
     + '\n' + input.replyRule;
   const brand = input.brandIdentity ? BRAND_IDENTITY_INSTRUCTIONS.length + 1 : 0;

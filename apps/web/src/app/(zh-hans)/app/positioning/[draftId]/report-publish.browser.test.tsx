@@ -56,7 +56,7 @@ beforeAll(async () => {
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.REPORT_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); });
 

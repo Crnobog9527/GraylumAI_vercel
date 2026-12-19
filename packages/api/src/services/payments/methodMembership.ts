@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { GOLD_FIRST_MONTH_CENTS, FOUNDER_PRICE_CENTS } from './publicOffers';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readPaymentMethodRoutes, newPurchaseChannel } from './methodRouting';
 import { methodCheckoutMethods, methodCheckoutReady } from './methodCheckoutGate';
@@ -168,5 +169,7 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
     memberships, founderRenewal, refundedRenewalNotice,
     termsVersion: typeof version === 'string' ? version : null,
     goldFirstMonthEligible: gold.data.length === 0,
+    goldFirstMonthUsd: gold.data.length === 0 ? GOLD_FIRST_MONTH_CENTS / 100 : null,
+    founderUsd: occupied < 50 ? FOUNDER_PRICE_CENTS / 100 : null,
   };
 }
