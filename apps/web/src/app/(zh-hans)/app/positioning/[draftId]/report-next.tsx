@@ -13,12 +13,20 @@ export function ReportNext({ draftId, sourceVersionId, busy, onTopics, startJury
   const available = trpc.fusionReview.available.useQuery(undefined, { staleTime: 60_000 });
   const plan = trpc.user.getEntitlements.useQuery(undefined, { enabled: available.data?.enabled === true });
   const jury = available.data?.enabled === true && plan.data?.allowFusionReview === true;
-  const mine = trpc.fusionReview.mine.useQuery({ draftId, limit: 1 }, { enabled: jury });
+  // Read whatever the plan is now: a review paid for before a downgrade stays reachable; only starting a new one needs the plan.
+  const mine = trpc.fusionReview.mine.useQuery({ draftId, limit: 1 }, { enabled: available.data?.enabled === true });
+  const paid = !jury && plan.data?.allowFusionReview === false ? mine.data?.[0] : undefined;
   const workspace = trpc.opc.topicWorkspace.useQuery({ draftId });
   const latest = mine.data?.[0]?.sourceVersionId === sourceVersionId ? mine.data[0] : undefined;
   const base = "/app/positioning/" + draftId;
   const opened = workspace.data?.bound;
   return <div className={styles.steps}>
+    {paid && <section>
+      <b>评审团</b>
+      <p>你之前请评审团审阅过这份定位，结果一直留着。</p>
+      <a href={reviewHref(draftId, paid.reviewId)}>{ACTIVE.has(paid.state) ? "看评审进度"
+        : paid.awaitingChoice ? "评审完成，去逐章选择" : "看评审结果"}</a>
+    </section>}
     {jury && <section>
       <b>先请评审团审阅报告<small>推荐 · Gold 专享</small></b>
       <p>几位评审各自挑毛病，再给你一份修订稿，用不用由你逐章决定。方向先把稳，再出选题。</p>
