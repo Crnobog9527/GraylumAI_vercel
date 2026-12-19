@@ -7,7 +7,7 @@ import { resultsDirectory } from './support/config';
 import { expect, test } from './support/fixtures';
 import { buildReadyDraft, resumeReadyDraft, stopsInLast24h } from './support/positioning';
 import {
-  expectBalanceBack, expectThirteenChapters, expandReport, finalizeReport, REPORT_PRICE, reportDialog, startReport, stopReport, waitForReportDone,
+  expectBalanceBack, expectReportStopped, expectThirteenChapters, expandReport, finalizeReport, REPORT_PRICE, reportDialog, startReport, stopReport, waitForReportDone,
 } from './support/report';
 import { latestReportSettlement, readCredits } from './support/ui';
 
@@ -63,8 +63,8 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     // there is nothing to stop. Look at the footer entry: "生成完整报告（N 积分）" starts one, "完整运营策略报告" opens an existing one.
     const startsHere = page.getByRole('button', { name: /^生成完整报告（[\d,]+ 积分）$/ });
     const opens = page.getByRole('button', { name: /^完整运营策略报告$/ });
-    // Once the positioning is published the footer has no report entry at all (it offers "修订定位，保留原版本" instead).
-    const published = page.getByRole('button', { name: '修订定位，保留原版本' });
+    // Once the positioning is published the footer only offers "下一步" and two small links (T-247 #28).
+    const published = page.getByRole('button', { name: '下一步', exact: true });
     await expect(startsHere.or(opens).or(published).first()).toBeVisible({ timeout: 60_000 });
     test.skip(await published.isVisible(), 'the draft is already published: it has no report to stop');
     if (!(await startsHere.isVisible())) {
@@ -88,7 +88,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     });
     for (let free = prior; free < 2; free += 1) {
       await stopReport(page, await startReport(page), 'free');
-      await expect(reportDialog(page).getByText(/已停止/).first()).toBeVisible({ timeout: 60_000 });
+      await expectReportStopped(page);
       await expectBalanceBack(page, before);
       await expect.poll(async () => (await coreSql()<Array<{ stopped: boolean }>>`
         select stopped_by_user as stopped from turns where actor_id = ${gold.id}::uuid and kind = 'report' order by id::bigint desc limit 1`)[0]?.stopped ?? false,
@@ -107,7 +107,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     await stopReport(page, current, 'ask');
     await stopReport(page, current, 'ask');
     await stopReport(page, current, 'confirm');
-    await expect(reportDialog(page).getByText(/已停止/).first()).toBeVisible({ timeout: 60_000 });
+    await expectReportStopped(page);
     // The charge for the part already written, from the ledger: the 500 hold leaves the balance first and the refund comes back
     // later, so the balance alone would read a charge of about 500. (On staging the status line stayed at "已停止，正在保存已显示的内容…"
     // for minutes while the ledger was already right; the notice text is noted, not asserted.)
@@ -138,7 +138,7 @@ test.describe.serial('journey 1 + 3: positioning to a finalized report, with sto
     const before = await readCredits(page);
     // A reused draft may already carry a complete report from an earlier run (CORE_E2E_DRAFT_URL): then it is only finalized.
     const entry = page.getByRole('button', { name: /^完整运营策略报告$/ });
-    test.skip(await page.getByRole('button', { name: '修订定位，保留原版本' }).waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false),
+    test.skip(await page.getByRole('button', { name: '下一步', exact: true }).waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false),
       'the draft is already published (and its review adopted): there is no report entry left to check');
     let written = false;
     let alreadyFinal = false;

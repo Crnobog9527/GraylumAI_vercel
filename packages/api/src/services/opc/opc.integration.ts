@@ -1729,13 +1729,15 @@ it("OPC: published revision stays immutable while its revised round owns reach a
     phase = "published page and explicit revise";
     page = await newPage();
     await page.goto(app + "/app/positioning/" + draftId);
-    const reviseButton = page.getByRole("button", { name: "修订定位，保留原版本", exact: true });
-    await reviseButton.waitFor({ state: "visible" });
+    // T-247 #28 (Owner 2026-12-17): a published page offers 下一步 and the library, no revise button; a revision starts from the
+    // library's 修改定位. The old question action is absent in that view.
+    await page.getByRole("button", { name: "下一步", exact: true }).waitFor({ state: "visible" });
     expect((await read()).snapshot.state).toBe("published");
-    // A published strategy exposes its read-only result until an explicit
-    // revision is requested. The old question action is absent in that view.
+    expect(await page.getByRole("button", { name: "修订定位，保留原版本", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("link", { name: "去资料库修改定位", exact: true }).getAttribute("href")).toBe("/app/library");
     expect(await page.getByRole("button", { name: /^(确认本题并继续|确认当前信息，继续)$/, exact: true }).count()).toBe(0);
-    await reviseButton.click();
+    // The explicit revision the page used to send, by the same authenticated service call.
+    await f.service.revise(draftId, randomUUID(), r1);
     await expect.poll(async () => (await read()).roundId, { timeout: 60000 }).not.toBe(r1);
     const revised = await read();
     const r2: unknown = revised.roundId;
@@ -2450,8 +2452,7 @@ it("OPC: U2 browser adopts only second topic, edits a server version and returns
   try{
     await page.setViewportSize({width:1600,height:900});
     await page.goto(process.env.V3_LOCAL_APP+'/app/positioning/'+f.d.draftId);
-    await page.getByRole('link',{name:'进入选题工作对话 →',exact:true}).click();
-    await page.waitForURL(url=>url.pathname===path);
+    await page.goto(process.env.V3_LOCAL_APP+path); // The published page's 下一步 card opens it after the consent (T-247 #28).
     await page.getByRole('button',{name:'开始选题工作对话',exact:true}).click();
     const second=page.getByRole('heading',{name:'2. 第二个账号选题',exact:true}).locator('..');
     await second.waitFor({timeout:60000});
@@ -3091,9 +3092,9 @@ it("OPC: account strategy edits stay draft-scoped and publish only for the chose
   expect((await sql.query('select current_source_version_id from opc_businesses where id=(select business_id from opc_accounts where project_id=$1)',[a.projectId])).rows[0].current_source_version_id).toBe(sharedBefore);
   const {browser:historicalBrowser,page:historicalPage}=await planBrowser(f);
   try{
+    // The page no longer offers a revision (T-247 #28); the refused revise is checked on the service above.
     await historicalPage.goto(process.env.V3_LOCAL_APP+'/app/positioning/'+saved.draftId);
-    await historicalPage.getByRole('button',{name:'修订定位，保留原版本',exact:true}).click();
-    await expect.poll(async()=>(await historicalPage.getByRole('alert').allTextContents()).join(' '),{timeout:15000}).toContain('版本已变化');
+    await historicalPage.getByRole('link',{name:'去资料库修改定位',exact:true}).waitFor({state:'visible'});
   }finally{await historicalBrowser.close();}
   const secondRead=await f.service.read(secondDraft.draftId);
   expect(secondRead.snapshot.workflow.steps[0].title).toBe(f.flow.steps[0].title);

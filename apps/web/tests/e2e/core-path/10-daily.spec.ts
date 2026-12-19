@@ -2,7 +2,7 @@ import { requireAccounts } from './support/accounts';
 import { expect, requireBudget, test } from './support/fixtures';
 import { startFreeChat, waitForRuntimeTurn } from './support/freeChat';
 import { PERSONA, startPositioning, stopsInLast24h } from './support/positioning';
-import { expectBalanceBack, reportDialog, startReport, stopReport } from './support/report';
+import { expectBalanceBack, expectReportStopped, startReport, stopReport } from './support/report';
 import { lastTurnId, settledTurnsAfter, turnsAfter } from './support/turns';
 import { readCredits, sendAndWait, settleOpening } from './support/ui';
 
@@ -99,7 +99,7 @@ test('daily: a report stopped at once is refunded in full @daily', async ({ open
   const mark = await lastTurnId(gold.id);
   await meter.precheck('report', 'daily: report start');
   await stopReport(page, await startReport(page), 'free');
-  await expect(reportDialog(page).getByText(/已停止/).first()).toBeVisible({ timeout: 60_000 });
+  await expectReportStopped(page);
   await expectBalanceBack(page, before, 120_000);
   const turns = (await settledTurnsAfter(gold.id, mark)).filter(turn => turn.kind === 'report');
   expect(turns).toHaveLength(1);

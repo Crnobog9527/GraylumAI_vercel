@@ -56,7 +56,7 @@ describe("UI-FINISH: the report page's entry to the topics window", () => {
   it("is what the page uses, not the report of the open round alone", () => {
     const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
     expect(page).toContain("topicsEntry = useTopicsEntry(draftId, read.data)");
-    expect(page).toContain("{topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>");
+    expect(page).toContain("{topicsEntry && snap.state !== \"published\" && <Link href={`/app/positioning/${draftId}/topics`}>");
     expect(page).not.toContain("{d.report?.available && <Link href={`/app/positioning/${draftId}/topics`}>");
   });
 });

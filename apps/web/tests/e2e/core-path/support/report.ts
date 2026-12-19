@@ -68,6 +68,16 @@ export async function stopReport(page: Page, start: Awaited<ReturnType<typeof st
   }
 }
 
+/**
+ * The page has seen the stop: the progress is gone and the dialog says the report ended. A stop at once (stopAt 0) keeps no text,
+ * so the closed report reads "这次没有生成报告。"; one with text keeps it under "已停止…". The money is checked by the caller.
+ */
+export async function expectReportStopped(page: Page, timeoutMs = 120_000) {
+  const dialog = reportDialog(page);
+  await expect(dialog.getByRole('progressbar', { name: '报告进度' })).toHaveCount(0, { timeout: timeoutMs });
+  await expect(dialog.getByText(/已停止|这次没有生成报告/).first()).toBeVisible({ timeout: timeoutMs });
+}
+
 export async function expandReport(page: Page) {
   const dialog = reportDialog(page);
   const expand = dialog.getByRole('button', { name: /展开完整报告/ });
