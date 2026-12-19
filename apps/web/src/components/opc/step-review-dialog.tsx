@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { checklistTitle } from "./field-change";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ChatInlineNotice } from "@/components/chat/ChatInlineNotice";
@@ -8,6 +9,7 @@ import styles from "./capture-checklist.module.css";
 import { EMPTY_VALUE, type ChecklistField, type ReviewProblem, type VisibleStep } from "./capture-state";
 
 export type StepReviewProps = {
+  stepNo?: number;
   title: string;
   schema: readonly ChecklistField[];
   /** Exactly what this confirmation compares and writes: the review baseline plus the user's edits. */
@@ -58,7 +60,7 @@ export function StepReviewDialog(props: StepReviewProps) {
       onMouseDown={event => { if (event.target === event.currentTarget && !props.busy) props.onClose(); }}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`核对并确认：${props.title}`}
         className={styles.dialog} onKeyDown={event => { if (event.key === "Escape" && !props.busy) props.onClose(); }}>
-        <header><h2>核对并确认：{props.title}</h2>
+        <header><h2>{props.stepNo && !props.stays ? `核对第 ${props.stepNo} 步，然后进入第 ${props.stepNo + 1} 步` : "核对并确认：" + props.title}</h2>
           <button type="button" aria-label="关闭核对" disabled={props.busy} onClick={props.onClose}>×</button></header>
         <p>这一步的信息越丰富、越准确，最后的评估结果就越好。请逐项再看一遍，想一想每一项是否准确、有没有要补充或修改的，
           确认无误后再{props.stays ? "确认这一步" : "进入下一步"}。</p>
@@ -77,8 +79,8 @@ export function StepReviewDialog(props: StepReviewProps) {
           const update = props.updates[field.id];
           return (
             <div key={field.id} className={styles.reviewField}>
-              <label htmlFor={`review-${field.id}`}>{field.title}{field.required ? "（必需）" : "（选填）"}</label>
-              <Textarea id={`review-${field.id}`} aria-label={`核对：${field.title}`} maxLength={400} disabled={Boolean(blocked)}
+              <label htmlFor={`review-${field.id}`}>{checklistTitle(field.title)}{field.required ? "（必需）" : "（选填）"}</label>
+              <Textarea id={`review-${field.id}`} aria-label={`核对：${checklistTitle(field.title)}`} maxLength={400} disabled={Boolean(blocked)}
                 placeholder={deferred ? "写下暂时无法确定的原因" : field.required ? "请补充这一项" : "选填，可以留空"}
                 value={value.value} onChange={event => props.onEdit(field.id, event.target.value)}/>
               <label className={styles.defer}>
@@ -94,6 +96,7 @@ export function StepReviewDialog(props: StepReviewProps) {
         {props.problems.length > 0 && <p className={styles.problem}>还有 {props.problems.length} 项需要处理，已在对应输入框下方标出。</p>}
         {tried && props.error && <ChatInlineNotice tone="warning" alert>{props.error}</ChatInlineNotice>}
         <footer>
+          <p>确认后还可以回来改，改了要重新确认。</p>
           <Button variant="outline" disabled={props.busy} onClick={props.onClose}>返回继续补充</Button>
           <Button disabled={Boolean(blocked)} onClick={() => { setTried(true); props.onConfirm(); }}>
             {props.stays ? "确认这一步" : "确认无误，进入下一步"}</Button>

@@ -3,6 +3,7 @@
 // 2026-10-23. Each result is a lead for the profile lookup, so its id is exactly what that platform's profile route
 // takes (TikTok handle, Douyin sec_user_id, Xiaohongshu user id). Followers are kept only as an exact count; the
 // Xiaohongshu label "Fans 77.9k" is not a count and stays missing (benchmark thresholds are judged after the profile).
+import { withChannel } from './channelFields';
 import { count, findAll, has, idText, text } from './fields';
 import type { ResearchItem, SocialPlatform } from './types';
 
@@ -48,18 +49,22 @@ function listedUsers(data: unknown): Raw[] {
 }
 
 /** Account leads in one search answer, in the supplier's order; duplicates keep their first position. */
-export function normalizeAccountSearch(data: unknown, platform: SocialPlatform): ResearchItem[] {
+export function normalizeAccountSearch(data: unknown, platform: SocialPlatform, includeChannel = false): ResearchItem[] {
+  const fromUser = (user: Raw, values: Record<string, string | number | undefined>) => {
+    const item = lead(platform, values);
+    return includeChannel && item ? withChannel(item, user, 'profile') : item;
+  };
   let users: Array<ResearchItem | null> = [];
   if (platform === 'tiktok') {
-    users = listedUsers(data).map(user => lead(platform, {
+    users = listedUsers(data).map(user => fromUser(user, {
       id: idText(user, ['unique_id']), name: text(user, ['nickname']), handle: text(user, ['unique_id']),
       followers: count(user, ['follower_count']), postsCount: count(user, ['aweme_count']) }));
   } else if (platform === 'douyin') {
-    users = listedUsers(data).map(user => lead(platform, {
+    users = listedUsers(data).map(user => fromUser(user, {
       id: idText(user, ['sec_uid']), name: text(user, ['nickname']), handle: text(user, ['unique_id']),
       followers: count(user, ['follower_count']), postsCount: count(user, ['aweme_count']) }));
   } else if (platform === 'xiaohongshu') {
-    users = findAll(data, o => has(o, 'red_id') && has(o, 'id') && has(o, 'name'), 50).map(user => lead(platform, {
+    users = findAll(data, o => has(o, 'red_id') && has(o, 'id') && has(o, 'name'), 50).map(user => fromUser(user, {
       id: idText(user, ['id']), name: text(user, ['name']), handle: text(user, ['red_id']),
       followers: undefined, postsCount: undefined }));
   }

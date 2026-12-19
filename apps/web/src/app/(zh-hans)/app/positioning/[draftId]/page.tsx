@@ -2,10 +2,8 @@
 import { type AgentTurnEvent, type AgentTurnOutcome } from "@repo/api/src/shared/agentTurn";
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useMemo, use, useEffect, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { trpc } from "@/trpc/client";
-import { Button } from "@/components/ui/button";
+import Link from "next/link"; import { useRouter } from "next/navigation";
+import { trpc } from "@/trpc/client"; import { Button } from "@/components/ui/button";
 import { WorkspaceFrame } from "@/components/opc/workspace-frame";
 import { X } from "lucide-react";
 import resultStyles from "@/components/opc/positioning-result.module.css";
@@ -17,7 +15,8 @@ import { readWorkflowMentorExecution } from "./mentor-response";
 import { focusReply, mentorReplyDisplay, showsTurnState } from "./agent-turn-display";
 import { AnsweredQuestion, OTHER_PLACEHOLDER, QuestionCardView } from "@/components/opc/question-card";
 import questionStyles from "@/components/opc/question-card.module.css"; import type { QuestionCard } from "@repo/api/src/shared/agentTurn";
-import { CaptureChecklist } from "@/components/opc/capture-checklist";
+import { ResearchChecklist } from "@/components/opc/research-checklist";
+import { ChecklistAction, CONTINUE_QUESTION } from "@/components/opc/checklist-action";
 import { StepReviewDialog } from "@/components/opc/step-review-dialog";
 import { focusChecklistField, StepConfirmCard } from "@/components/opc/step-confirm-card";
 import { draftReadFailure, RETRY_DRAFT, copyUpdate } from './draft-read';
@@ -43,7 +42,7 @@ import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './reado
 import { InformationExport } from "./InformationExport";
 import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent";
 import { EXISTING_WELCOME } from "../start-entry";
-import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, STEP_SUMMARY_LABEL, stepSummaryRequest, summaryRefusal,
+import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, stepSummaryRequest, summaryRefusal,
   summaryShown } from "./step-summary";
 import { sameRequest, releaseRejectedAnswer, openingRequest, parseStepEnvelope, type MentorRequest,
   retainExecution, settleEnvelope, turnResultNotice, type MentorTurn, type MentorExecution } from "./mentor-turn";
@@ -430,8 +429,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     const input=(inputOverride??mentorInput).trim();if(!input)return;
     const latest = mentorExecutions.at(-1), sourceTurn = latest && mentorTurns.get(latest.executionId);
     const summary = inputOverride === STEP_SUMMARY_INPUT; // R16: only the button, never typed text; no card, no field.
-    // Typing instead of choosing still answers the newest card of this step and round (a refresh answers none).
-    answerSource = freeAnswerSource({ answerSource, input, researchRefreshId, latest, sourceTurn, roundId: d.roundId, stepId: step.id });
+    if (inputOverride !== CONTINUE_QUESTION) answerSource = freeAnswerSource({ answerSource, input, researchRefreshId, latest, sourceTurn,
+      roundId: d.roundId, stepId: step.id });
     const questionId = focusField(d.information[step.id]);
     const fixed:StepEnvelope={request:summary?stepSummaryRequest(draftId,step.id,crypto.randomUUID()):{...(answerSource ? {answerSource} : {}),
       ...(researchRefreshId ? {researchRefreshId} : {}),
@@ -564,7 +563,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       return { ...old, [stepId]: values };
     });
   }
-  /** A step can be confirmed once the steps it depends on are confirmed. */
   function confirmableStep(step: Step) { if (pendingMentor || awaitingReply || liveOnly) return false;
     if (steps.some(other => other.id !== step.id && confirmation.envelopeState(other.id).kind === "valid")) return false;
     return Boolean(d.accountRevision) || (step.dependsOn ? step.dependsOn.every(id => snap.steps[id]?.valid) : steps.indexOf(step) <= firstPending);
@@ -577,10 +575,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
     const values = infoEditsRef.current[stepId];
     if (values) void autosave.enqueue(stepId).catch(() => setError("自动保存仍未成功。内容已保留，请稍后重试。"));
   }
-  function checklistProps(): Parameters<typeof CaptureChecklist>[0] {
+  function checklistProps(): Parameters<typeof ResearchChecklist>[0] {
     const locked = busy || hasPendingStepRequest || Boolean(pendingMentor);
     return {
-      steps, information: d.information, edits: infoEdits, selectedStepId: selectedStep.id, editable: snap.state === "draft",
+      guided: true, steps, information: d.information, edits: infoEdits, selectedStepId: selectedStep.id, editable: snap.state === "draft",
       valid: Object.fromEntries(steps.map(step => [step.id, Boolean(snap.steps[step.id].valid)])),
       manual: false, locked, saveState, highlight, conflicts: informationConflicts, resolving: updates.resolving,
       confirmable: stepId => confirmableStep(steps.find(step => step.id === stepId)!),
@@ -602,7 +600,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       return update && review.baseline.updates[field.id] === update.executionId + ":" + update.hash ? [[field.id, update.value]] : [];
     }));
     const reviewed = reviewedStep(review, infoEdits[review.stepId]);
-    return <StepReviewDialog title={step.title} schema={info.schema} reviewed={reviewed}
+    return <StepReviewDialog stepNo={steps.indexOf(step) + 1} title={step.title} schema={info.schema} reviewed={reviewed}
       updates={shown} deferred={review.deferred} problems={review.problems} changed={review.changed} onDefer={confirmation.setDeferred}
       onEdit={(fieldId, value) => { confirmation.noteEdit(fieldId, editedValue(reviewed.values[fieldId]!, value)); editField(review.stepId, fieldId, value); }}
       busy={busy || Boolean(pendingMentor) || awaitingReply || Boolean(liveOnly)} error={error} stays={!!d.accountRevision||steps.at(-1)?.id===review.stepId}
@@ -628,13 +626,14 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           const sendLocked = busy || Boolean(history.data?.activeExecution) || openingSteps.includes(step.id) || Boolean(pendingMentor) ||
             hasPendingConfirmation || hasPendingStepRequest || free.busy, replying = sendLocked && !recoveryNeedsUser.length;
           const nudged = s.valid || infoEdits[step.id] ? [] : savedFields(sessionStorage, draftId, step.id, d.information[step.id].schema);
-          chatShown = true;
+          chatShown = true; // Its message list carries the page's notices.
           const off = sendLocked || snap.state !== "draft" || mentorTurns.get(mentorExecutions.at(-1)?.executionId ?? "")?.stepId !== step.id;
-          if (snap.state === "draft" && !s.valid && offersStepSummary(mentorExecutions.filter(execution => {
-            const turn = mentorTurns.get(execution.executionId);
-            return turn?.stepId === step.id && (!Object.hasOwn(turn, "roundId") || turn.roundId === d.roundId);
-          }))) stepActions = <Button variant="outline" className={resultStyles.quietAction} disabled={sendLocked}
-            onClick={() => { setMovingOn(step.id); void ask(step, STEP_SUMMARY_INPUT); }}>{STEP_SUMMARY_LABEL}</Button>;
+          if (snap.state === "draft" && !s.valid && confirmation.displayState(step.id) === "none") stepActions =
+            <ChecklistAction stepNo={index + 1} stays={!!d.accountRevision || index === steps.length - 1} info={d.information[step.id]}
+              edits={infoEdits[step.id]} signal={d.stepConfirmation?.[step.id]} disabled={sendLocked || !confirmableStep(step)}
+              onReview={() => openReview(step.id)} onAsk={() => { setMovingOn(step.id); void ask(step, CONTINUE_QUESTION); }}
+              canAsk={offersStepSummary(mentorExecutions.filter(e => { const t = mentorTurns.get(e.executionId);
+                return t?.stepId === step.id && (!Object.hasOwn(t, "roundId") || t.roundId === d.roundId); }))}/>;
           return (
             <article key="positioning-workspace" className={`${resultStyles.stepArticle} space-y-3`}>
               <h2 className="text-lg">{index + 1}. {step.title} {s.valid ? "· 已确认" : "· 待确认"}</h2>
@@ -702,6 +701,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     stepId={step.id} canConfirm={confirmableStep(step)} disabled={busy || hasPendingStepRequest} signal={d.stepConfirmation?.[step.id]}
                     onConfirm={settled => confirmation.confirmNow(step.id, d.information[step.id], infoEdits[step.id], snap.steps, settled)}
                     onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
+                    stepNo={index + 1} nextTitle={steps[index + 1]?.title}
                     movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
@@ -829,10 +829,10 @@ function PositioningDraftContent({draftId}:{draftId:string}){
         onTopics={() => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
           .then(failure => { if (!failure) setConsentOpen(true); })} // Only with the finalized version read back.
         confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
-      </div>{stepActions && <p>“{STEP_SUMMARY_LABEL}”：让 AI 教练先整理这一步的小结，还缺什么会如实列出；确认仍由你来点。</p>}
-      <p><PublishFootnote workflow={snap.workflow}/></p>
+      </div>
+      {!stepActions && <p><PublishFootnote workflow={snap.workflow}/></p>}
       {topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
-      </footer>}><CaptureChecklist {...checklistProps()}/></PositioningResultPanel>}>
+      </footer>}><ResearchChecklist {...checklistProps()} sessionId={d.sessionId}/></PositioningResultPanel>}>
     {center}</WorkspaceFrame>
   );
 }

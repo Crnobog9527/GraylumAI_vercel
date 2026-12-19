@@ -55,7 +55,7 @@ export function InformationExport({ draftId, current }: { draftId: string; curre
     }
   }
 
-  return <div className="flex flex-wrap items-center gap-2">
+  return <div data-info-export="" className="flex flex-wrap items-center gap-2">
     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void exportNow()}>
       {busy ? '正在读取…' : '导出已确认资料'}
     </Button>

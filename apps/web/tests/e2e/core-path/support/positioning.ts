@@ -43,7 +43,7 @@ export async function startPositioning(page: Page): Promise<string> {
 
 /** Drives the coach until this step's confirm card is ready, then confirms it. Each extra turn is a paid call. */
 export async function completeStep(page: Page, meter: SpendMeter, label: string, firstMessage: string, maxTurns = 4) {
-  const ready = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: '去定位清单核对' });
+  const ready = page.getByRole('region', { name: '本步确认' }).getByRole('button', { name: /^核对并(进入第 \d+ 步|确认这一步)$/ });
   let message = firstMessage;
   for (let turn = 1; turn <= maxTurns; turn += 1) {
     if (await ready.isVisible()) break;
