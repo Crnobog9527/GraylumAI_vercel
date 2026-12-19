@@ -186,3 +186,32 @@ it('keeps a paid review reachable from the 下一步 card after a downgrade', as
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 20000);
+
+// T-247 #28 review: an ended review of this version (here a failed one) keeps a new start in the card, with its result beside it.
+it('offers a new review next to an ended one of the same version', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const versionId = '370a4dae-6ebd-4e45-8a27-dbb2db6b0e4f';
+  const published = { ...read('published', true), report: { available: true, version: 1, id: versionId } };
+  const review = { reviewId: '5d0f3c1e-1a2b-4c3d-8e4f-000000000002', state: 'revision_failed', awaitingChoice: false, sourceVersionId: versionId };
+  try {
+    await page.route('**/*', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
+      const result = path.endsWith('/opc.read') ? published : path.endsWith('/runtime.view') ? { executions: [] }
+        : path.endsWith('/fusionReview.available') ? { enabled: true } : path.endsWith('/user.getEntitlements') ? { allowFusionReview: true }
+          : path.endsWith('/fusionReview.mine') ? [review] : path.endsWith('/opc.topicWorkspace') ? { bound: false }
+            : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
+              : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : null;
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
+    });
+    await page.goto('http://report.test/');
+    await page.addScriptTag({ content: code });
+    const card = page.getByRole('region', { name: '下一步' });
+    await ui(card.getByRole('button', { name: '请评审团审阅报告' })).toBeVisible({ timeout: 5000 });
+    await ui(card.getByRole('link', { name: '查看上次评审 →' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 20000);

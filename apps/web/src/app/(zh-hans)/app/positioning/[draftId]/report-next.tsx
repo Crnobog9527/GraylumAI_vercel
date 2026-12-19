@@ -30,10 +30,13 @@ export function ReportNext({ draftId, sourceVersionId, busy, onTopics, startJury
     {jury && <section>
       <b>先请评审团审阅报告<small>推荐 · Gold 专享</small></b>
       <p>几位评审各自挑毛病，再给你一份修订稿，用不用由你逐章决定。方向先把稳，再出选题。</p>
-      {latest ? <a className={styles.primary} href={reviewHref(draftId, latest.reviewId)}>
-        {ACTIVE.has(latest.state) ? "看评审进度" : "看评审结果"}</a>
+      {/* Only a running review hides the start: an ended one (also failed or incomplete) can be reviewed again here, and JuryEntry
+          links its result beside the start. */}
+      {latest && ACTIVE.has(latest.state) ? <a className={styles.primary} href={reviewHref(draftId, latest.reviewId)}>看评审进度</a>
         : mine.isError ? <button onClick={() => void mine.refetch()}>重新读取评审进度</button>
-        : mine.data ? startJury ?? <a className={styles.primary} href={base + "?jury=1"}>请评审团审阅报告</a> : <span>正在读取评审进度…</span>}
+        : !mine.data ? <span>正在读取评审进度…</span> : startJury
+        ?? (latest ? <a className={styles.primary} href={reviewHref(draftId, latest.reviewId)}>看评审结果</a>
+          : <a className={styles.primary} href={base + "?jury=1"}>请评审团审阅报告</a>)}
     </section>}
     <section>
       <b>{opened ? "继续和教练聊选题" : jury ? "直接生成第一周选题" : "下一步：生成第一周选题"}</b>
