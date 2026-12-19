@@ -6,7 +6,9 @@ export const CANARY='PAYMENT_PRIVATE_CANARY';
 export const fresh=async db=>(await db.query('SELECT refund_test.fixture() f')).rows[0].f;
 export const row=async(db,table,id)=>(await db.query(`SELECT * FROM ${table} WHERE id=$1`,[id])).rows[0];
 export const scrub=(db,user,table,limit=100,after=null)=>rpc(db,'account_erasure_scrub_payment',user,table,limit,after);
-export const close=(db,f)=>closeAccount(db,{actor:f.user});
+// 0512 (Owner 2026-11-11): an open billing ticket or a refund approval in progress keeps the account open. The fixture's synthetic
+// billing ticket is settled first, as a support agent would before the account is erased.
+export const close=async(db,f)=>{await db.query("UPDATE tickets SET status='resolved' WHERE id=$1",[f.ticket]);return closeAccount(db,{actor:f.user});};
 const nonMetadata=r=>Object.fromEntries(Object.entries(r).filter(([k])=>!['metadata','metadata_scrubbed_at'].includes(k)));
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const orderSafe={grantedCredits:1100,paymentIntentId:'pi_synthetic',requoteRequired:false,
@@ -129,18 +131,22 @@ async function recovery(db,report){
   'synthetic-legal-reference',q.versionHash,'approve');
  await rpc(db,'pay_common_package_refund_claim',f.actor,f.order,intent.id,f.cash);
  await db.query("UPDATE payment_orders SET metadata=metadata||$2::jsonb WHERE id=$1",[f.order,{body:CANARY}]);
- const before=await row(db,'payment_orders',f.order),hash=digest(before.refund_approval);
- await close(db,f);await scrub(db,f.user,'payment_orders');
- const cleaned=await row(db,'payment_orders',f.order);
- assert.deepEqual(nonMetadata(cleaned),nonMetadata(before));assert.equal(digest(cleaned.refund_approval),hash);
+ // 0512 (Owner 2026-11-11): the account cannot be erased while this refund is in progress, even with its ticket settled.
+ await db.query("UPDATE tickets SET status='resolved' WHERE id=$1",[f.ticket]);
+ await assert.rejects(closeAccount(db,{actor:f.user}),/ACCOUNT_ERASURE_REFUND_PENDING/);
  const evidence={id:'re_'+intent.id,intentId:intent.id,orderId:f.order,paymentIntentId:f.cash.paymentIntentId,
   chargeId:f.cash.chargeId,currency:'usd',amount:intent.netMinor,mode:'test',merchant:'acct_fixture',status:'succeeded'};
  await assert.rejects(rpc(db,'pay_common_package_refund_result',f.order,intent.id,{...evidence,amount:null}),/PAY_REFUND_RESULT_MISMATCH/);
  await rpc(db,'pay_common_package_refund_result',f.order,intent.id,evidence);
+ assert.equal((await db.query('SELECT credits FROM profiles WHERE id=$1',[f.user])).rows[0].credits,400);
+ const before=await row(db,'payment_orders',f.order),hash=digest(before.refund_approval);
+ await close(db,f);await scrub(db,f.user,'payment_orders');
+ const cleaned=await row(db,'payment_orders',f.order);
+ assert.deepEqual(nonMetadata(cleaned),nonMetadata(before));assert.equal(digest(cleaned.refund_approval),hash);
+ // A late duplicate of the same result after erasure reconciles once: no new clawback, the approval unchanged.
  await rpc(db,'pay_common_package_refund_result',f.order,intent.id,evidence);
  const done=await row(db,'payment_orders',f.order);assert.equal(done.refund_approval.status,'succeeded');
- assert.equal(done.refund_approval.id,intent.id);
- assert.equal((await db.query('SELECT credits FROM profiles WHERE id=$1',[f.user])).rows[0].credits,400);
+ assert.equal(done.refund_approval.id,intent.id);assert.equal(digest(done.refund_approval),hash);
  assert.equal((await db.query("SELECT count(*)::int n FROM credit_transactions WHERE source_order_id=$1 AND ledger_type='refund_clawback'",[f.order])).rows[0].n,1);
- report.checks.push('real package refund approval hash/identity preserved; uncertain evidence denied; late synthetic result reconciles once without a new clawback');
+ report.checks.push('erasure refused while a package refund is in progress (0512); finished refund approval hash/identity preserved by the scrub; uncertain evidence denied; a late duplicate result reconciles once without a new clawback');
 }
