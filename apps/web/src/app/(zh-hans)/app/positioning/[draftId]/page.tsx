@@ -702,7 +702,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
                     stepNo={index + 1} nextTitle={steps[index + 1]?.title}
                     movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
-                  {snap.state === "published" && <PublishedNextCard draftId={draftId} sourceVersionId={d.report?.id ?? ""}
+                  {snap.state === "published" && <PublishedNextCard draftId={draftId} report={d.report}
                     busy={busy || hasUnsavedInformation || hasPendingStepRequest} onTopics={openTopics}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),

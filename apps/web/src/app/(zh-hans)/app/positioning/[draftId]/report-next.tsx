@@ -1,12 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import type { ReactNode } from "react";
 import { trpc } from "@/trpc/client";
 import { ACTIVE, reviewHref } from "@/components/fusion-review/review-adapter";
 import styles from "./report-account.module.css";
 
 export type PublishedReport = { path: string; sourceVersionId: string; draftId: string; executionId: string };
 
-export function ReportNext({ draftId, sourceVersionId, busy, onTopics }: { sourceVersionId: string; draftId: string; busy: boolean; onTopics: () => void }) {
+/** `startJury`: on the positioning page itself the jury is started in place (JuryEntry, which also answers ?jury=1). */
+export function ReportNext({ draftId, sourceVersionId, busy, onTopics, startJury }:
+  { sourceVersionId: string; draftId: string; busy: boolean; onTopics: () => void; startJury?: ReactNode }) {
   const available = trpc.fusionReview.available.useQuery(undefined, { staleTime: 60_000 });
   const plan = trpc.user.getEntitlements.useQuery(undefined, { enabled: available.data?.enabled === true });
   const jury = available.data?.enabled === true && plan.data?.allowFusionReview === true;
@@ -22,7 +25,7 @@ export function ReportNext({ draftId, sourceVersionId, busy, onTopics }: { sourc
       {latest ? <a className={styles.primary} href={reviewHref(draftId, latest.reviewId)}>
         {ACTIVE.has(latest.state) ? "看评审进度" : "看评审结果"}</a>
         : mine.isError ? <button onClick={() => void mine.refetch()}>重新读取评审进度</button>
-        : mine.data ? <a className={styles.primary} href={base + "?jury=1"}>请评审团审阅报告</a> : <span>正在读取评审进度…</span>}
+        : mine.data ? startJury ?? <a className={styles.primary} href={base + "?jury=1"}>请评审团审阅报告</a> : <span>正在读取评审进度…</span>}
     </section>}
     <section>
       <b>{opened ? "继续和教练聊选题" : jury ? "直接生成第一周选题" : "下一步：生成第一周选题"}</b>

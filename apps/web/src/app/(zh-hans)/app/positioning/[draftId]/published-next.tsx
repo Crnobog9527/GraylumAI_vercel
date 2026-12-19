@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { JuryEntry } from "@/components/fusion-review/JuryEntry";
 import { ReportNext } from "./report-next";
 import styles from "./report-account.module.css";
 
@@ -13,12 +14,14 @@ import styles from "./report-account.module.css";
  */
 export const NEXT_CARD_ID = "positioning-next-step";
 
-export function PublishedNextCard({ draftId, sourceVersionId, busy, onTopics }:
-  { draftId: string; sourceVersionId: string; busy: boolean; onTopics: () => void }) {
+export function PublishedNextCard({ draftId, report, busy, onTopics }:
+  { draftId: string; report: { available?: boolean; id?: string | null } | null | undefined; busy: boolean; onTopics: () => void }) {
   return <section id={NEXT_CARD_ID} tabIndex={-1} aria-label="下一步" className={styles.chatNext}>
     <h3>定位已定稿</h3>
     <p>报告已存进资料库。以后想改，去资料库点“修改定位”，会另存成新的一版，这一版保留。</p>
-    <ReportNext draftId={draftId} sourceVersionId={sourceVersionId} busy={busy} onTopics={onTopics}/>
+    {/* The jury starts here (its price confirmation and the rail's ?jury=1 arrival): the footer no longer carries JuryEntry. */}
+    <ReportNext draftId={draftId} sourceVersionId={report?.id ?? ""} busy={busy} onTopics={onTopics}
+      startJury={<JuryEntry draftId={draftId} report={report} busy={busy}/>}/>
   </section>;
 }
 
