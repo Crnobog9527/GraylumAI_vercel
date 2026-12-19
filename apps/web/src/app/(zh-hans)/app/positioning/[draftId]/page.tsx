@@ -819,13 +819,13 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           // step is the explicit "现在生成第一周选题吗？" ask.
           setConsentOpen(true);
         })}>确认正式定位</Button>}
-      {(() => { const entry = read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
+      {/* Two sibling slots, so 定稿 (draft → published) never remounts the report entry or the "定稿了" window it holds. */}
+      {snap.state === "published" && <PublishedFooter onNext={() => { setResultOpen(false); requestAnimationFrame(showNextCard); }}/>}
+      {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
         sessionId={read.data.sessionId} published={snap.state === "published"} compact={snap.state === "published"}
         projectId={d.projectId} roundId={d.roundId} report={d.report} busy={busy || hasUnsavedInformation || hasPendingStepRequest}
         onTopics={openTopics} onFinalized={() => setResultOpen(false)}
-        confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />;
-        return snap.state !== "published" ? entry
-          : <PublishedFooter report={entry} onNext={() => { setResultOpen(false); requestAnimationFrame(showNextCard); }}/>; })()}
+        confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
       </div>
       {!stepActions && snap.state !== "published" && <p><PublishFootnote workflow={snap.workflow}/></p>}
       {/* A revision in progress keeps the way back to the bound topics; once published the 下一步 card offers it (T-247 #28). */}

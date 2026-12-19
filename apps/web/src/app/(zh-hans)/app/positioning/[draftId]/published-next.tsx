@@ -1,6 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
-import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { JuryEntry } from "@/components/fusion-review/JuryEntry";
@@ -51,9 +50,10 @@ export function onReportOpenRequest(open: () => void) {
   return () => window.removeEventListener(OPEN_REPORT, take);
 }
 
-export function PublishedFooter({ onNext, report }: { onNext: () => void; report: ReactNode }) {
+/** The report entry's 查看报告 follows it as a sibling (page.tsx), so 定稿 does not remount the entry. */
+export function PublishedFooter({ onNext }: { onNext: () => void }) {
   return <div className={styles.footerNext}>
     <Button onClick={onNext}>下一步</Button>
-    <span>{report}<Link href="/app/library">去资料库修改定位</Link></span>
+    <span><Link href="/app/library">去资料库修改定位</Link></span>
   </div>;
 }
