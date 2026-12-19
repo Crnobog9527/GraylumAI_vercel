@@ -40,7 +40,7 @@ import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
 import { PublishFootnote, PublishNext, ReportEntry, reportPublishes } from "./report-panel";
 import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './readonly-draft-view';
 import { InformationExport } from "./InformationExport";
-import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent";
+import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent"; import { PublishedFooter, PublishedNextCard, showNextCard } from "./published-next";
 import { EXISTING_WELCOME } from "../start-entry";
 import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, stepSummaryRequest, summaryRefusal,
   summaryShown } from "./step-summary";
@@ -82,7 +82,6 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const [infoEdits, setInfoEdits] = useState<
     Record<string, Record<string, Information>>
   >({});
-  const revise = trpc.opc.revise.useMutation();
   const change = trpc.workbench.execute.useMutation();
   const [running, setRunning] = useState(false);
   const [resultOpen,setResultOpen]=useState(true), [highlight,setHighlight]=useState<{ stepId: string; fieldIds: string[] }>(), [reveal,setReveal]=useState(0);
@@ -216,9 +215,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   // user-initiated use of them runs inside `run()` (or a named flag), which is
   // what actually gates the controls.
   const busy = bindTopic.isPending ||
-    running || confirmation.confirming || Boolean(updates.resolving) ||
-    revise.isPending ||
-    change.isPending;
+    running || confirmation.confirming || Boolean(updates.resolving) || change.isPending;
   useEffect(() => {
     // Hydrate before persisting: initial/StrictMode effects must not overwrite
     // a saved buffer with the render's empty initial state.
@@ -606,6 +603,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
       busy={busy || Boolean(pendingMentor) || awaitingReply || Boolean(liveOnly)} error={error} stays={!!d.accountRevision||steps.at(-1)?.id===review.stepId}
       loading={review.loading} loadError={review.loadError} onConfirm={() => confirmation.submit(info)} onClose={confirmation.close}/>;
   }
+  const openTopics = () => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
+    .then(failure => { if (!failure) setConsentOpen(true); }); // Only with the finalized version read back.
   // POSITIONING-LAYOUT (Owner 2026-12-08, v5): the middle is the conversation only; the title, steps and step actions are on the right.
   const title = discussionAccount ? (discussionAccount.displayName??discussionAccount.account)+" · 定位策略"
     : existingEntry ? "核对已有定位" : "我的定位分析", stepNo = steps.indexOf(selectedStep) + 1;
@@ -703,6 +702,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
                     stepNo={index + 1} nextTitle={steps[index + 1]?.title}
                     movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
+                  {snap.state === "published" && <PublishedNextCard draftId={draftId} report={d.report} onViewReport={() => setResultOpen(true)}
+                    busy={busy || hasUnsavedInformation || hasPendingStepRequest} onTopics={openTopics}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
                     ...mentorTailNotices({ livePhase: live.phase, stop: live.stopAction,
@@ -725,7 +726,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                   <h3>本步骤进度已完成</h3>
                   <p>
                     {snap.state === "published"
-                      ? "定位版本已发布。你可以在定位清单底部进入第一周计划，或修订定位并保留原版本；历史版本与对话保持不变。"
+                      ? "定位已定稿，下一步见对话里的卡片。以后想改，去资料库点“修改定位”，会另存成新的一版；历史版本与对话保持不变。"
                       : hasUnconfirmedRequired
                         ? "暂缓内容已保留，但必需信息仍需回来确认，才能发布正式定位。"
                         : <PublishNext workflow={snap.workflow}/>}
@@ -799,10 +800,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
             (!d.accountRevision && firstPending >= 0 && index > firstPending && !snap.steps[step.id].valid),
         }))}/>}/>}
       actions={<footer className={resultStyles.panelFooter}><div>
-      {stepActions}<InformationExport draftId={draftId} current={d}/>
-      {snap.state === "published" && <Button variant="outline" disabled={busy}
-        onClick={() => run(async () => { await revise.mutateAsync({ draftId, requestId: crypto.randomUUID(), expectedRoundId: d.roundId }); })}>
-        修订定位，保留原版本</Button>}
+      {stepActions}{snap.state !== "published" && <InformationExport draftId={draftId} current={d}/>}
       {d.accountRevision && snap.state === "draft" && nextReviewStep && <div role="status">
         <p>“{nextReviewStep.title}”还有修改的信息待确认。只需确认修改项，未修改内容沿用原确认。</p>
         <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest}
@@ -821,17 +819,17 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           // step is the explicit "现在生成第一周选题吗？" ask.
           setConsentOpen(true);
         })}>确认正式定位</Button>}
-      {snap.state === "published" && <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingStepRequest}
-        onClick={() => setConsentOpen(true)}>继续生成第一周选题</Button>}
+      {/* Two sibling slots, so 定稿 (draft → published) never remounts the report entry or the "定稿了" window it holds. */}
+      {snap.state === "published" && <PublishedFooter onNext={() => { setResultOpen(false); requestAnimationFrame(showNextCard); }}/>}
       {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
-        sessionId={read.data.sessionId} published={snap.state === "published"}
+        sessionId={read.data.sessionId} published={snap.state === "published"} compact={snap.state === "published"}
         projectId={d.projectId} roundId={d.roundId} report={d.report} busy={busy || hasUnsavedInformation || hasPendingStepRequest}
-        onTopics={() => void run(async () => { if ((await read.refetch()).isError) throw new Error("OPC_UNAVAILABLE"); })
-          .then(failure => { if (!failure) setConsentOpen(true); })} // Only with the finalized version read back.
+        onTopics={openTopics} onFinalized={() => setResultOpen(false)}
         confirmed={!hasUnconfirmedRequired && !hasPendingConfirmation && !(d.accountRevision ? nextReviewStep : steps.some(x => !snap.steps[x.id].valid))} />}
       </div>
-      {!stepActions && <p><PublishFootnote workflow={snap.workflow}/></p>}
-      {topicsEntry && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
+      {!stepActions && snap.state !== "published" && <p><PublishFootnote workflow={snap.workflow}/></p>}
+      {/* A revision in progress keeps the way back to the bound topics; once published the 下一步 card offers it (T-247 #28). */}
+      {topicsEntry && snap.state !== "published" && <Link href={`/app/positioning/${draftId}/topics`}>进入选题工作对话 →</Link>}
       </footer>}><ResearchChecklist {...checklistProps()} sessionId={d.sessionId}/></PositioningResultPanel>}>
     {center}</WorkspaceFrame>
   );

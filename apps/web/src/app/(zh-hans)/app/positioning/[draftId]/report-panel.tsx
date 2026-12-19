@@ -14,6 +14,7 @@ import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { lightPortalClass } from "@/components/design/light-portal";
 import { ReportNext, type PublishedReport } from "./report-next";
+import { onReportOpenRequest } from "./published-next";
 import account from "./report-account.module.css";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
@@ -47,6 +48,11 @@ type Props = {
   published?: boolean;
   /** After 定稿: refresh the page and ask, explicitly, whether to start the first-week topics. */
   onTopics: () => void;
+  /** After 定稿 in this dialog, once the dialog closes: the page folds the checklist away (T-247 #28, design 2026-12-17). Not
+   * earlier: the checklist hosts this entry, and folding it while the "定稿了" window is open would unmount that window. */
+  onFinalized?: () => void;
+  /** A published footer: only a small "查看报告" link opens the report; the jury is offered by the next-step card instead. */
+  compact?: boolean;
 };
 
 /**
@@ -79,6 +85,10 @@ function RoundReportEntry(props: Props) {
   const observed = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const finalized = useRef(false);
+  const closeDialog = () => { setOpen(false); if (finalized.current) { finalized.current = false; props.onFinalized?.(); } };
+  // The next-step card's 查看报告 (published only): the checklist is opened again and this entry opens its dialog.
+  useEffect(() => props.compact ? onReportOpenRequest(() => setOpen(true)) : undefined, [props.compact]);
   useEffect(() => {
     const next = reportReadyAfter(observed.current, report.live?.executionId, report.status);
     observed.current = next.observed;
@@ -86,7 +96,7 @@ function RoundReportEntry(props: Props) {
     else if (next.ready) setReady(true);
   }, [report.status, report.live?.executionId, open]);
   // The jury (FUSION-REVIEW) sits next to it: it reviews the report of the formal version, whatever this entry shows.
-  const jury = <JuryEntry draftId={props.draftId} report={props.report} busy={props.busy} />;
+  const jury = props.compact ? null : <JuryEntry draftId={props.draftId} report={props.report} busy={props.busy} />;
   const benchmarkGate = <ReportBenchmarkGate value={preflight.isError || preflight.isFetching ? undefined : preflight.data}
       failed={preflight.isError && !preflight.isFetching}
       busy={props.busy || choose.isPending} onRetry={() => void preflight.refetch()} onChoose={async choice => {
@@ -100,9 +110,9 @@ function RoundReportEntry(props: Props) {
   if (!report.executionId && !saved && (!canGenerate || report.refusal?.hideEntry)) return jury;
   return (
     <>
-      {ready && <p role="status">你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。</p>}
-      <Button ref={opener} variant="outline" disabled={props.busy} onClick={() => setOpen(true)}>
-        {ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
+      {ready && !props.compact && <p role="status">你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。</p>}
+      <Button ref={opener} variant={props.compact ? "link" : "outline"} disabled={props.busy} onClick={() => setOpen(true)}>
+        {props.compact ? "查看报告" : ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
           : report.executionId || saved ? REPORT_TITLE : reportActionLabel(REPORT_ACTION.start, available.data?.priceCredits)}
       </Button>
       {jury}
@@ -121,13 +131,14 @@ function RoundReportEntry(props: Props) {
                 <ReportDialog report={report} onFinalized={() => {
                   void utils.opc.read.invalidate({ draftId: props.draftId });
                   void utils.opc.library.invalidate();
+                  finalized.current = true;
                 }} savedBody={report.executionId ? null : saved}
           savedStrategy={report.executionId ? null : savedFormalStrategy(props.report)} busy={props.busy}
           markOf={props.published && props.report?.available && props.report.id ? { draftId: props.draftId, versionId: props.report.id } : undefined}
           edit={saved && !report.executionId && savedFormalEditable(props.report) && props.report?.id
             ? { draftId: props.draftId, projectId: props.projectId, versionId: props.report.id } : undefined}
-          price={available.data?.priceCredits} onClose={() => setOpen(false)}
-          onTopics={() => { setOpen(false); props.onTopics(); }} />
+          price={available.data?.priceCredits} onClose={closeDialog}
+          onTopics={() => { closeDialog(); props.onTopics(); }} />
               </div>
             </Dialog.Content>
           </Dialog.Portal>
