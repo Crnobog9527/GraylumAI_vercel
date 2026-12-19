@@ -14,14 +14,20 @@ import styles from "./report-account.module.css";
  */
 export const NEXT_CARD_ID = "positioning-next-step";
 
-export function PublishedNextCard({ draftId, report, busy, onTopics }:
-  { draftId: string; report: { available?: boolean; id?: string | null } | null | undefined; busy: boolean; onTopics: () => void }) {
+/** `onViewReport` opens the checklist again; the report dialog is then asked for (requestReportOpen). */
+export function PublishedNextCard({ draftId, report, busy, onTopics, onViewReport }: { draftId: string; busy: boolean;
+  report: { available?: boolean; id?: string | null } | null | undefined; onTopics: () => void; onViewReport: () => void }) {
   return <section id={NEXT_CARD_ID} tabIndex={-1} aria-label="下一步" className={styles.chatNext}>
     <h3>定位已定稿</h3>
     <p>报告已存进资料库。以后想改，去资料库点“修改定位”，会另存成新的一版，这一版保留。</p>
     {/* The jury starts here (its price confirmation and the rail's ?jury=1 arrival): the footer no longer carries JuryEntry. */}
     <ReportNext draftId={draftId} sourceVersionId={report?.id ?? ""} busy={busy} onTopics={onTopics}
       startJury={<JuryEntry draftId={draftId} report={report} busy={busy}/>}/>
+    {/* The same two small links as the footer: the checklist (and the footer with it) is folded once the report is final. */}
+    <div className={styles.secondary}>
+      {report?.available && <button type="button" onClick={() => { onViewReport(); requestReportOpen(); }}>查看报告</button>}
+      <Link href="/app/library">去资料库修改定位</Link>
+    </div>
   </section>;
 }
 
@@ -30,6 +36,19 @@ export function showNextCard() {
   const card = document.getElementById(NEXT_CARD_ID);
   card?.scrollIntoView({ block: "center", behavior: "smooth" });
   card?.focus({ preventScroll: true });
+}
+
+/*
+ * 查看报告 from the card: the report dialog lives in the checklist's report entry, which is not mounted while the checklist is folded.
+ * The page opens the checklist and asks; the entry answers the ask once it is mounted (or at once when it already is).
+ */
+const OPEN_REPORT = "graylum:positioning-open-report";
+let openPending = false;
+export function requestReportOpen() { openPending = true; window.dispatchEvent(new Event(OPEN_REPORT)); }
+export function onReportOpenRequest(open: () => void) {
+  const take = () => { if (openPending) { openPending = false; open(); } };
+  take(); window.addEventListener(OPEN_REPORT, take);
+  return () => window.removeEventListener(OPEN_REPORT, take);
 }
 
 export function PublishedFooter({ onNext, report }: { onNext: () => void; report: ReactNode }) {

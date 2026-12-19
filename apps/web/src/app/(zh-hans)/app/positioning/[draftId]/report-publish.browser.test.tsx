@@ -36,7 +36,7 @@ beforeAll(async () => {
           export const usePathname=()=>'/app/positioning/draft'; export const useSearchParams=()=>new URLSearchParams();`;
         if (id === 'next/link') return `import React from 'react'; export default function Link(p){return React.createElement('a',p)}`;
         if (id.endsWith('/components/opc/workspace-frame')) return `import React from 'react';
-          export function WorkspaceFrame(p){return React.createElement('div',null,p.children,p.right)}`;
+          export function WorkspaceFrame(p){return React.createElement('div',null,p.children,p.rightOpen===false?null:p.right)}`;
         if (id.endsWith('/lib/supabase')) return `export const createClient=()=>({auth:{
           getSession:async()=>({data:{session:{user:{id:'synthetic-user'}}},error:null}),
           onAuthStateChange:cb=>{cb('INITIAL_SESSION',{user:{id:'synthetic-user'}});return {data:{subscription:{unsubscribe(){}}}}}}});`;
@@ -87,7 +87,9 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
       if (state === 'published') {
         await ui(page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })).toBeVisible();
         expect(await page.getByRole('button', { name: /修订定位|继续生成第一周选题|导出已确认资料/ }).count()).toBe(0);
-        expect(await page.getByRole('link', { name: '去资料库修改定位' }).getAttribute('href')).toBe('/app/library');
+        // In the card and in the footer, both to the library.
+        expect(await page.getByRole('link', { name: '去资料库修改定位' }).evaluateAll(links => links.map(link => link.getAttribute('href'))))
+          .toEqual(['/app/library', '/app/library']);
       }
       expect(errors).toEqual([]);
     } finally { await page.close(); }
@@ -113,7 +115,10 @@ it('opens the saved formal report of an adopted version with its chapter list, n
     });
     await page.goto('http://report.test/');
     await page.addScriptTag({ content: code });
-    await page.getByRole('button', { name: '查看报告' }).click({ timeout: 5000 });
+    // 下一步 folds the checklist (and its footer) away; the card's own 查看报告 opens it again and asks for the dialog (T-247 #28).
+    await page.getByRole('button', { name: '下一步', exact: true }).click({ timeout: 5000 });
+    await ui(page.getByRole('button', { name: '下一步', exact: true })).toHaveCount(0);
+    await page.getByRole('region', { name: '下一步' }).getByRole('button', { name: '查看报告' }).click();
     const dialog = page.getByRole('dialog', { name: '完整运营策略报告' });
     await ui(dialog.getByText('采用后的结论正文')).toBeVisible();
     await ui(dialog.getByRole('navigation')).toContainText('第二章 内容');

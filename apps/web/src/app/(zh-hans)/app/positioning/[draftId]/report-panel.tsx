@@ -14,6 +14,7 @@ import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { lightPortalClass } from "@/components/design/light-portal";
 import { ReportNext, type PublishedReport } from "./report-next";
+import { onReportOpenRequest } from "./published-next";
 import account from "./report-account.module.css";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
@@ -47,7 +48,8 @@ type Props = {
   published?: boolean;
   /** After 定稿: refresh the page and ask, explicitly, whether to start the first-week topics. */
   onTopics: () => void;
-  /** After 定稿 in this dialog: the page folds the checklist away (T-247 #28, design 2026-12-17). */
+  /** After 定稿 in this dialog, once the dialog closes: the page folds the checklist away (T-247 #28, design 2026-12-17). Not
+   * earlier: the checklist hosts this entry, and folding it while the "定稿了" window is open would unmount that window. */
   onFinalized?: () => void;
   /** A published footer: only a small "查看报告" link opens the report; the jury is offered by the next-step card instead. */
   compact?: boolean;
@@ -83,6 +85,10 @@ function RoundReportEntry(props: Props) {
   const observed = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const finalized = useRef(false);
+  const closeDialog = () => { setOpen(false); if (finalized.current) { finalized.current = false; props.onFinalized?.(); } };
+  // The next-step card's 查看报告 (published only): the checklist is opened again and this entry opens its dialog.
+  useEffect(() => props.compact ? onReportOpenRequest(() => setOpen(true)) : undefined, [props.compact]);
   useEffect(() => {
     const next = reportReadyAfter(observed.current, report.live?.executionId, report.status);
     observed.current = next.observed;
@@ -125,14 +131,14 @@ function RoundReportEntry(props: Props) {
                 <ReportDialog report={report} onFinalized={() => {
                   void utils.opc.read.invalidate({ draftId: props.draftId });
                   void utils.opc.library.invalidate();
-                  props.onFinalized?.();
+                  finalized.current = true;
                 }} savedBody={report.executionId ? null : saved}
           savedStrategy={report.executionId ? null : savedFormalStrategy(props.report)} busy={props.busy}
           markOf={props.published && props.report?.available && props.report.id ? { draftId: props.draftId, versionId: props.report.id } : undefined}
           edit={saved && !report.executionId && savedFormalEditable(props.report) && props.report?.id
             ? { draftId: props.draftId, projectId: props.projectId, versionId: props.report.id } : undefined}
-          price={available.data?.priceCredits} onClose={() => setOpen(false)}
-          onTopics={() => { setOpen(false); props.onTopics(); }} />
+          price={available.data?.priceCredits} onClose={closeDialog}
+          onTopics={() => { closeDialog(); props.onTopics(); }} />
               </div>
             </Dialog.Content>
           </Dialog.Portal>

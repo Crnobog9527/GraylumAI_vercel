@@ -1734,7 +1734,7 @@ it("OPC: published revision stays immutable while its revised round owns reach a
     await page.getByRole("button", { name: "下一步", exact: true }).waitFor({ state: "visible" });
     expect((await read()).snapshot.state).toBe("published");
     expect(await page.getByRole("button", { name: "修订定位，保留原版本", exact: true }).count()).toBe(0);
-    expect(await page.getByRole("link", { name: "去资料库修改定位", exact: true }).getAttribute("href")).toBe("/app/library");
+    expect(await page.getByRole("link", { name: "去资料库修改定位", exact: true }).first().getAttribute("href")).toBe("/app/library");
     expect(await page.getByRole("button", { name: /^(确认本题并继续|确认当前信息，继续)$/, exact: true }).count()).toBe(0);
     // The explicit revision the page used to send, by the same authenticated service call.
     await f.service.revise(draftId, randomUUID(), r1);
@@ -3094,7 +3094,7 @@ it("OPC: account strategy edits stay draft-scoped and publish only for the chose
   try{
     // The page no longer offers a revision (T-247 #28); the refused revise is checked on the service above.
     await historicalPage.goto(process.env.V3_LOCAL_APP+'/app/positioning/'+saved.draftId);
-    await historicalPage.getByRole('link',{name:'去资料库修改定位',exact:true}).waitFor({state:'visible'});
+    await historicalPage.getByRole('link',{name:'去资料库修改定位',exact:true}).first().waitFor({state:'visible'});
   }finally{await historicalBrowser.close();}
   const secondRead=await f.service.read(secondDraft.draftId);
   expect(secondRead.snapshot.workflow.steps[0].title).toBe(f.flow.steps[0].title);
