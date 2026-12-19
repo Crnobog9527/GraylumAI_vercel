@@ -4,23 +4,21 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { localDb, read, replayMigrationTail } from '../runtime-view-perf/local-db.mjs';
 import { founderErasureCases } from './erasure.mjs';
 import { orderFixtures } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0269_pay_founder_foundation.sql';
-const db = await localDb(), c = db.client;
+const db = await localDb({ replayCopy: true }), c = db.client;
 const report = { build: db.build, migration: '0269', checks: [] };
 const v = async (sql, args = [], client = c) => (await client.query(sql, args)).rows[0]?.v;
 const code = async (promise, expected) => assert.equal((await promise.then(() => null, e => e))?.code, expected);
 const ok = (name) => report.checks.push(name);
 try {
-  const fingerprint = read('packages/db/tests/baseline/fingerprint.sql');
-  const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
-  const before = await v(catalogSql);
-  await c.query(read(migrationPath));
-  assert.deepEqual(await v(catalogSql), before);
-  ok('reapplication after the full chain preserves the complete catalog');
+  // 0269 alone rewrites pay_founder_status back to its first body; 0530 (CHARGEBACK G1) later replaced it whole to end a founder on a confirmed
+  // lost dispute. So 0269 is re-applied together with every later migration, in order (as the other re-application suites do), in a copy.
+  await replayMigrationTail(db, { migrationPath, report, inCopy: true });
+  ok('reapplication with all later migrations preserves the complete catalog');
 
   const granted = ['pay_founder_status(uuid)', 'founder_member_state(uuid)', 'founder_wall_submit(uuid,jsonb,text)',
     'founder_wall_withdraw(uuid)', 'founder_wall_public()', 'founder_wall_review(uuid,uuid,text,timestamp with time zone)',

@@ -46,6 +46,17 @@ export function withoutDroppedPatchTargets(sql, dropped) {
 }
 
 /**
+ * The migration without the one `DO $patch$ ... END $patch$;` block that contains `needle` (exactly once). For a patch block whose target a later
+ * migration rewrote whole, so its anchor is gone on the final catalog; the caller proves that rewrite on the final catalog before leaving it out.
+ */
+export function withoutPatchBlock(sql, needle) {
+  assert.equal(sql.split(needle).length, 2, 'the patch block is named exactly once: ' + needle);
+  const at = sql.indexOf(needle), start = sql.lastIndexOf('DO $patch$', at), end = sql.indexOf('END $patch$;', at);
+  assert.ok(start >= 0 && end > at && !sql.slice(start, at).includes('END $patch$;'), 'one DO $patch$ block holds ' + needle);
+  return sql.slice(0, start) + sql.slice(end + 'END $patch$;'.length);
+}
+
+/**
  * Function EXECUTE rights (fnacl) are never excluded by function name. The one difference that is accepted is written out here, exactly: an
  * overload that the replay brings back and that a refused (not replayed) migration drops again, so it exists after the replay and not in the final
  * catalog (key -> the exact rights found after the replay). opc_work_check(uuid,uuid,boolean) was replaced by the four-argument function in 0452.
@@ -73,11 +84,15 @@ export function replayDrift({ after, finalCatalog, refusedText, acceptedLeftover
   return { explained, remaining: differing.filter(key => !explained.includes(key)) };
 }
 
+/** The error of an anchored patch that refuses because a later migration rewrote its anchor (named refusals only; see replayTail). */
+export const ANCHORED_REFUSAL = /ERROR:\s+(\w*(?:PATCH|SOURCE_MISMATCH|SPEED_MISMATCH)\w*|PAY_REFUNDED_REPURCHASE_GATE_MISMATCH|MAINT_P4_BASE_MISMATCH|DB_PERF_FREE_CONVERSATIONS_MISMATCH)\b/;
+
 /**
  * migrationPath: the migration being re-applied; first: its SQL to replay (the file text, or the text without a block
  * proven superseded). sql(text) runs on the database, ok(result) unwraps it, snapshot() reads the object catalog.
+ * rewritten: later migrations replayed from other text (file name -> SQL), each a file without a patch block the caller proved superseded.
  */
-export async function replayTail({root,read,sql,ok,snapshot,finalCatalog,report,migrationPath,first}) {
+export async function replayTail({root,read,sql,ok,snapshot,finalCatalog,report,migrationPath,first,rewritten={}}) {
  const base=migrationPath.split('/').at(-1);
  const tail=readdirSync(resolve(root,'packages/db/migrations')).filter(f=>/^\d{4}_.*\.sql$/.test(f)&&f>=base).sort()
   .map(name=>({name,sql:read('packages/db/migrations/'+name)}));
@@ -96,7 +111,8 @@ export async function replayTail({root,read,sql,ok,snapshot,finalCatalog,report,
   if(superseded.skip)console.log('skip superseded md5 patch '+superseded.reason);
   if(superseded.skip)report.skipped.push(superseded.reason);
   // The tail starts with the re-applied migration itself (its name sorts first).
-  const replay=tail[i].name===base?first:tail[i].sql;
+  const replay=tail[i].name===base?first:(rewritten[tail[i].name]??tail[i].sql);
+  assert.ok(!(superseded.skip&&rewritten[tail[i].name]),'one rewrite per replayed migration: '+tail[i].name);
   // 0283 reads the legacy ai_models.api_key column, which 0323 later drops. The column is put back (empty, as 0323 leaves
   // nothing in it) only for the historical replay of 0283; the replayed 0323 drops it again and the catalog comparison
   // below proves the final structure is unchanged.
@@ -115,11 +131,12 @@ export async function replayTail({root,read,sql,ok,snapshot,finalCatalog,report,
     END $stub$;`));
   const replayResult=sql(superseded.skip?superseded.rest:replay);
   // An anchored patch refuses (an error code containing PATCH, or SOURCE_MISMATCH, or 0328's own gate refusal) when a still
-  // later migration already rewrote the text it anchors on (0307 after 0338, 0328 after 0329/0330/0335, 0391 after any later rewrite of atomic_pre_deduct / bill2_payg_claim, CONTENT_ERASURE_SPEED_MISMATCH of the speed patch of content_erasure_scope after 0505 rewrote it). Only those named
+  // later migration already rewrote the text it anchors on (0307 after 0338, 0328 after 0329/0330/0335, 0391 after any later rewrite of atomic_pre_deduct / bill2_payg_claim, CONTENT_ERASURE_SPEED_MISMATCH of the speed patch of content_erasure_scope after 0505 rewrote it,
+  // DB_PERF_FREE_CONVERSATIONS_MISMATCH of 0365 after 0564 rewrote opc_free_conversations whole without 0365's marker; 0564 keeps the exclusions-first order). Only those named
   // refusals are tolerated, never for the re-applied migration
   // itself, each one is printed and recorded, and the catalog equality below must still hold.
   const refusal=replayResult.status!==0&&tail[i].name!==base
-   ?/ERROR:\s+(\w*(?:PATCH|SOURCE_MISMATCH|SPEED_MISMATCH)\w*|PAY_REFUNDED_REPURCHASE_GATE_MISMATCH|MAINT_P4_BASE_MISMATCH)\b/.exec(replayResult.stderr??''):null;
+   ?ANCHORED_REFUSAL.exec(replayResult.stderr??''):null;
   // A migration from before 0505 that patches an object 0505 later dropped (the old Runtime / BILL2 path) fails with "does not exist" naming it:
   // the target is gone from the final catalog and 0505, replayed later in this tail, drops anything such a migration would bring back.
   // The first ERROR line names the object: "function ... does not exist", "relation ...", "type ...", or a guard of the migration itself (such as
