@@ -83,7 +83,7 @@ const APP_TEMPLATES = [
 
 /** Address prefixes that carry a one-time key or personal data (auth callback, email verification, password
  * reset, a social-account connection return): no GA, Vercel Analytics or Speed Insights request while open. */
-export const SENSITIVE_PREFIXES = ['/auth', '/verify-email', '/reset-password', '/app/publish-monitor'];
+export const SENSITIVE_PREFIXES = ['/auth', '/verify-email', '/reset-password', '/app/publish-monitor', '/app/avatar-video'];
 
 export const ROUTE_TEMPLATES: readonly string[] = [...new Set([...PUBLIC_PAGES.map(page => page.path), ...APP_TEMPLATES])];
 

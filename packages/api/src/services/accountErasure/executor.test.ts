@@ -259,7 +259,7 @@ it('erases the profile avatar after the library, in the same storage pass that g
   const remove = vi.fn().mockResolvedValue({ data: [], error: null });
   // The chat photo bucket comes last and holds nothing for this account.
   const photos = { list: vi.fn().mockResolvedValue({ data: [], error: null }), remove: vi.fn() };
-  const from = vi.fn((bucket: string) => bucket === 'chat-photos' ? photos : { list, remove });
+  const from = vi.fn((bucket: string) => bucket === 'profile-avatars' ? { list, remove } : photos);
   await runAccountErasureExecutor({ ...database, fileStorage: { from } } as never);
   const storage = mocks.create.mock.calls[0]![0].additionalStorage;
   // The library is not done yet: the avatar bucket is not touched and the pass is not complete.
@@ -285,7 +285,7 @@ it('erases the chat photos after the avatar, in the same storage pass that gates
   const storage = mocks.create.mock.calls[0]![0].additionalStorage;
   mocks.library.mockResolvedValueOnce({ complete: true, remaining: 0, manualReview: 0 });
   expect(await storage.cleanSubject(actor)).toEqual({ complete: true, remaining: 0, manualReview: 0 });
-  expect(from.mock.calls.map(call => call[0])).toEqual(['profile-avatars', 'chat-photos']);
+  expect(from.mock.calls.map(call => call[0])).toEqual(['profile-avatars', 'chat-photos', 'avatar-video']);
   expect(photos.remove).toHaveBeenCalledWith([`${actor}/${photo}`]);
   // A photo that could not be deleted keeps the pass incomplete, so Auth is not deleted yet.
   photos.list.mockResolvedValue({ data: [{ name: photo, id: 'p1' }], error: null });
