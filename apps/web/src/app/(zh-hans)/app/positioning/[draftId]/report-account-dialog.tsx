@@ -8,6 +8,7 @@ import { platformComingSoon } from "@repo/api/src/shared/platformAvailability";
 import { ADD_PLATFORMS } from "@/components/publish-monitor/AddAccountForm";
 import { platformName } from "@/components/publish-monitor/labels";
 import { lightPortalClass } from "@/components/design/light-portal";
+import { autoAccount, reportPlatform } from "./auto-account";
 import styles from "./report-account.module.css";
 
 type Props = {
@@ -15,12 +16,28 @@ type Props = {
   busy: boolean;
   onCancel: () => void;
   onRetry: () => void;
-  onConfirm: (target: ReportTarget, path: string) => void;
+  onConfirm: (target: ReportTarget, path: string, displayName?: string | null) => void;
+  /** The report's data: its main platform and handle name the account made at 定稿 (auto-account.ts). */
+  data?: Parameters<typeof reportPlatform>[0];
 };
 
-export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfirm }: Props) {
+export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfirm, data }: Props) {
   const platforms = ADD_PLATFORMS.filter(p => !platformComingSoon(p) && !choices?.taken.includes(p));
-  const [selected, select] = useState(choices?.bound || (choices?.accounts.length ? "" : "new"));
+  // Owner 2026-12-20 (g-graylum#1193): nothing to pick — the report's platform, its account if this positioning has one there,
+  // else a new account named for it. "换一个" still opens the old choice.
+  const [auto] = useState(() => {
+    if (!choices || choices.bound) return null;
+    const named = reportPlatform(data, ADD_PLATFORMS);
+    const same = named ? choices.accounts.find(a => a.platform === named)
+      : choices.accounts.length === 1 ? choices.accounts[0] : undefined;
+    if (same) return { existing: same.projectId };
+    // A platform this positioning already has another account on, or several accounts and no named platform: the user picks.
+    const platform = named ? (platforms.find(p => p === named) ?? null)
+      : choices.accounts.length ? null : platforms.includes("youtube") ? "youtube" : platforms[0] ?? null;
+    return platform ? { platform, ...autoAccount(platform, data) } : null;
+  });
+  const [selected, select] = useState(choices?.bound || (auto && "existing" in auto ? auto.existing
+    : auto ? "auto" : choices?.accounts.length ? "" : "new"));
   const [channel, setChannel] = useState<string>(platforms.includes("youtube") ? "youtube" : platforms[0]);
   const [switching, setSwitching] = useState(false);
   const [value, setValue] = useState("");
@@ -29,8 +46,11 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
   const platform = platforms.find(p => p === channel);
   const create = choices && !choices.bound && selected === "new" && platform;
   const valid = /^[a-z0-9][a-z0-9._:-]{0,127}$/.test(account);
+  const automatic = selected === "auto" && auto && !("existing" in auto) ? auto : null;
   const confirm = () => {
     if (busy) return;
+    if (automatic) { onConfirm({ kind: "new", platform: automatic.platform as (typeof platforms)[number], account: automatic.account },
+      platformName(automatic.platform) + " › " + (automatic.displayName ?? automatic.account), automatic.displayName); return; }
     if (existing) {
       const { projectId, revision, uiRevision } = existing;
       onConfirm({ kind: "existing", projectId, revision, uiRevision }, platformName(existing.platform) + " › " + existing.name);
@@ -51,6 +71,12 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
         <fieldset disabled={busy}>
           {!choices || (choices.bound ? !existing : !choices.accounts.length && !platforms.length)
             ? <p role="alert">暂时没有可用账号。<button type="button" onClick={onRetry}>重新读取</button></p>
+            : automatic && !switching ? <div className={styles.destination}>
+              <span aria-hidden>{Array.from(platformName(automatic.platform))[0]}</span>
+              <div>存到哪个账号<b>{platformName(automatic.platform)} · {automatic.displayName ?? automatic.account}</b>
+                <small>按报告自动建好，之后可以在左侧改名</small></div>
+              <button type="button" onClick={() => { setSwitching(true); select(choices.accounts.length ? "" : "new"); }}>换一个</button>
+            </div>
             : existing && !switching ? <div className={styles.destination}>
               <span aria-hidden>{Array.from(existing.name)[0]}</span>
               <div>存到哪个账号<b>{platformName(existing.platform)} · {existing.name}</b></div>
@@ -75,7 +101,8 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
         </fieldset>
         <footer>
           <Dialog.Close disabled={busy}>再看看</Dialog.Close>
-          <button className={styles.primary} disabled={busy || switching || !(existing || (create && valid))} onClick={confirm}>确定定稿</button>
+          <button className={styles.primary} disabled={busy || switching || !(automatic || existing || (create && valid))}
+            onClick={confirm}>确定定稿</button>
         </footer>
       </Dialog.Content>
     </Dialog.Portal>

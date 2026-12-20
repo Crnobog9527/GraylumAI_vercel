@@ -17,6 +17,7 @@ import { DraftRow, type UnassignedDraft } from './draft-row';
 import { activeDraftOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
 import { accountHasContent, deletedDraftIds } from '@/lib/live-positioning';
 import { useDraftRename } from './use-draft-rename';
+import { shownBusinessName } from './positioning-name';
 import { useSidebarReviewMarks } from './use-sidebar-review-marks';
 import { useRailGoldTools } from './rail-gold-tools';
 import { useConversationRename } from '@/hooks/use-conversation-rename';
@@ -307,7 +308,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
        name:conversationRename.titleOf(conversation.sessionId,conversation.title)})} rename={conversationRename}/>)}</RailGroup>}
      {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><DraftRow key={draft.draftId} draft={draft} review={reviewMarks.label(draft.draftId)}
       active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
-       busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,draft.businessName??''),
+       busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,shownBusinessName(draft.businessName,draft.createdAt)),
        onSave:()=>void draftRename.save(draft.businessId!),onCancel:draftRename.cancel}:undefined}
       menuOpen={menuId==='draft:'+draft.draftId} menuPosition={menuPosition} onCloseMenu={()=>setMenuId('')}
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}

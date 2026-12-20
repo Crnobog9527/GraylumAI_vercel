@@ -1,0 +1,24 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { describe, expect, it } from "vitest";
+import { autoAccount, reportHandle, reportPlatform } from "./auto-account";
+
+const allowed = ["x", "youtube", "tiktok", "xiaohongshu"];
+
+describe("定稿自动建账号 (Owner 2026-12-20, g-graylum#1193)", () => {
+  it("takes the report's main platform by its name, else any platform it names, else none", () => {
+    expect(reportPlatform({ platforms: [{ platform: "X", role: "support" }, { platform: "YouTube", role: "main" }] }, allowed)).toBe("youtube");
+    expect(reportPlatform({ platforms: [{ platform: "小红书", role: "support" }] }, allowed)).toBe("xiaohongshu");
+    expect(reportPlatform({ platforms: [{ platform: "YouTube Shorts", role: "main" }] }, allowed)).toBe("youtube");
+    expect(reportPlatform({ platforms: [{ platform: "微博", role: "main" }] }, allowed)).toBeNull();
+    expect(reportPlatform(undefined, allowed)).toBeNull();
+  });
+  it("uses a plain handle, never a reminder sentence", () => {
+    expect(reportHandle({ accountKit: { handle: "@Weekend_Tax" } })).toBe("weekend_tax");
+    expect(reportHandle({ accountKit: { handle: "沿用现有 @handle，暂不改" } })).toBeNull();
+    expect(reportHandle({})).toBeNull();
+  });
+  it("names an account without a handle 我的 <平台> 账号, with a key of its own", () => {
+    expect(autoAccount("youtube", {}, () => "ab12cd34")).toEqual({ account: "youtube-ab12cd34", displayName: "我的 YouTube 账号" });
+    expect(autoAccount("youtube", { accountKit: { handle: "@chef.lee" } })).toEqual({ account: "chef.lee", displayName: null });
+  });
+});
