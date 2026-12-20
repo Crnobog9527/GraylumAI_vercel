@@ -15,7 +15,8 @@ function setup(names = ['a', 'b', 'c', 'd', 'e'], remotePageSize = 1000, bounded
       expect(body).toMatchObject({ with_delimiter: false });
       expect(body.limit).toBeGreaterThan(0);expect(body.limit).toBeLessThanOrEqual(1000);
       expect(body).not.toHaveProperty('offset');
-      const all = [...objects].filter(key => key.startsWith(body.prefix) && (!body.cursor || key > body.cursor.slice('opaque:'.length))).sort();
+      const after = body.startAfter ?? (body.cursor ? body.cursor.slice('opaque:'.length) : '');
+      const all = [...objects].filter(key => key.startsWith(body.prefix) && key > after).sort();
       // Synthetic server cursor: the client must pass it verbatim, never interpret it.
       const start = 0;
       const end = Math.min(start + Math.min(remotePageSize, body.limit), all.length);
@@ -220,9 +221,14 @@ it('production prefix resumes original provider boundaries after deletion and re
   const second = await f.transport.listPrefix({ ...prefixInput(), afterPath: first.nextAfterPath }) as { paths: string[] };
   expect(second.paths).toEqual(names(200).slice(100).map(path));
   const start = f.fetcher.mock.calls.length;
-  const later = await f.transport.listPrefix({ ...prefixInput(), afterPath: `${path('n04999')}|${encodeURIComponent('opaque:'+path('n04999'))}` });
+  // STORAGE-R2: a checkpoint resumes after its path; a provider token saved before the move (Supabase's) is not reused.
+  const later = await f.transport.listPrefix({ ...prefixInput(), afterPath: `${path('n04999')}|${encodeURIComponent('supabase-era-token')}` });
   expect(later).toEqual({ paths: [path('n05000')], nextAfterPath: null });
   expect(f.fetcher.mock.calls.length-start).toBe(1);
+  const asked = JSON.parse(String(f.fetcher.mock.calls.at(-1)![1]?.body));
+  expect(asked).toMatchObject({ startAfter: path('n04999') });
+  expect(asked).not.toHaveProperty('cursor');
+  expect(first.nextAfterPath).toBe(`${path('n00099')}|start-after`);
 });
 
 it.each(['full', 'basename'])('accepts name-only SDK objects (%s) for listing and exact absence proof', async mode => {

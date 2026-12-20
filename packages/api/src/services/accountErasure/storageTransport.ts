@@ -16,6 +16,8 @@ const listing = z.object({
   folders: z.array(z.unknown()), objects: z.array(z.object({ key: z.string().optional(), name: z.string().optional(), id: z.string().min(1) })),
 });
 const failure = () => new Error('ERASURE_STORAGE_UNKNOWN');
+/** The checkpoint's token part: the page resumes after its path (see listPrefix). */
+const RESUME_AFTER = 'start-after';
 function objectKey(row: { key?: string; name?: string }, prefix: string): string {
   const named = row.name === undefined ? undefined : row.name.includes('/') ? row.name
     : prefix.slice(0, prefix.lastIndexOf('/') + 1) + row.name;
@@ -99,9 +101,11 @@ export function createErasureStorageTransport(client: Client, options: { bounded
       if (options.boundedPrefix) {
         const previous = afterPath === null ? null : erasurePrefixCursor(afterPath);
         if (previous && !previous.cursor) throw failure();
+        // STORAGE-R2: a page resumes after the checkpoint's last path (S3 start-after), never from the provider token, so a
+        // checkpoint saved before the move (a Supabase continuation) resumes the same way.
         const result = await storageFor(client).from(bucket).listV2({
           prefix, limit, with_delimiter: false, sortBy: { column: 'name', order: 'asc' },
-          ...(previous ? { cursor: previous.cursor } : {}),
+          ...(previous ? { startAfter: previous.path } : {}),
         }, { signal, cache: 'no-store' });
         check(target, signal);
         if (result.error) throw failure();
@@ -110,9 +114,9 @@ export function createErasureStorageTransport(client: Client, options: { bounded
         if (data.folders.length || paths.length > limit || new Set(data.objects.map(row => row.id)).size !== paths.length
           || paths.some((path, index) => !path.startsWith(prefix) || !isCanonicalErasureAttachment(path)
             || index > 0 && path <= paths[index - 1] || previous !== null && path <= previous.path)
-          || data.hasNext && (!paths.length || !data.nextCursor || data.nextCursor === previous?.cursor)
+          || data.hasNext && (!paths.length || !data.nextCursor)
           || !data.hasNext && data.nextCursor) throw failure();
-        return { paths, nextAfterPath: data.hasNext ? `${paths.at(-1)}|${encodeURIComponent(data.nextCursor!)}` : null };
+        return { paths, nextAfterPath: data.hasNext ? `${paths.at(-1)}|${encodeURIComponent(RESUME_AFTER)}` : null };
       }
       const selected = await read(prefix, signal);
       const all = selected.filter(path => afterPath === null || path > afterPath);

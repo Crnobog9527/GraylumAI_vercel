@@ -17,7 +17,7 @@ export const FILE_KINDS = ['library-documents', 'chat-photos', 'profile-avatars'
 export type FileKind = typeof FILE_KINDS[number];
 
 type ListOptions = { limit?: number; offset?: number; sortBy?: { column: string; order: string }; search?: string };
-type ListV2Options = { prefix?: string; limit?: number; cursor?: string; with_delimiter?: boolean;
+type ListV2Options = { prefix?: string; limit?: number; cursor?: string; startAfter?: string; with_delimiter?: boolean;
   sortBy?: { column: string; order: string } };
 
 /** The Supabase-shaped API of one folder. Paths are relative to the folder, as Supabase paths were relative to a bucket. */
@@ -87,8 +87,9 @@ export function folder(client: R2Client, kind: string) {
         if (options.with_delimiter || options.sortBy && (options.sortBy.column !== 'name' || options.sortBy.order !== 'asc')) {
           throw new FileStoreError(400, 'FILE_STORE_LIST_UNSUPPORTED');
         }
+        // `startAfter` (an R2 extension; a relative path) resumes after a known name, whatever service issued the old cursor.
         const page = await client.list({ prefix: key(options.prefix ?? ''), maxKeys: options.limit ?? 1000,
-          token: options.cursor ?? null, signal: request.signal });
+          token: options.cursor ?? null, startAfter: options.startAfter ? key(options.startAfter) : undefined, signal: request.signal });
         if (page.prefixes.length) throw new FileStoreError(502, 'FILE_STORE_LIST_INVALID');
         return ok({ hasNext: page.truncated, nextCursor: page.nextToken, folders: [] as unknown[],
           objects: page.objects.map(o => ({ key: relative(o.key), name: relative(o.key), id: o.key, created_at: o.lastModified,

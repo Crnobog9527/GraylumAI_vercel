@@ -127,6 +127,7 @@ describe('a folder answers as the Supabase Storage SDK did', () => {
     expect(first).toMatchObject({ hasNext: true, folders: [], objects: [{ key: 'u/a.png', name: 'u/a.png' }, { key: 'u/b.png' }] });
     const second = (await b.listV2({ prefix: 'u/', limit: 2, cursor: first.nextCursor! })).data!;
     expect(second).toMatchObject({ hasNext: false, nextCursor: null, objects: [{ key: 'u/c.png' }] });
+    expect((await b.listV2({ prefix: 'u/', startAfter: 'u/a.png' })).data!.objects.map(o => o.key)).toEqual(['u/b.png', 'u/c.png']);
     expect((await b.listV2({ with_delimiter: true })).error).toBeTruthy();
   });
 
