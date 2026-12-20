@@ -217,6 +217,8 @@ for (const width of [1280, 390]) it('files the report under its own account with
       await confirm.getByText('换一个').click();
       await confirm.getByLabel('账号名').fill('@wrong');
       await ui(submit).toBeDisabled();
+      await confirm.getByLabel('账号名').fill('weekend');
+      await ui(submit).toBeEnabled();
       await page.keyboard.press('Escape');
       await ask.click();
       await ui(submit).toBeEnabled();

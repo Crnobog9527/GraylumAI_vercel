@@ -75,7 +75,9 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
               <span aria-hidden>{Array.from(platformName(automatic.platform))[0]}</span>
               <div>存到哪个账号<b>{platformName(automatic.platform)} · {automatic.displayName ?? automatic.account}</b>
                 <small>按报告自动建好，之后可以在左侧改名</small></div>
-              <button type="button" onClick={() => { setSwitching(true); select(choices.accounts.length ? "" : "new"); }}>换一个</button>
+              <button type="button" onClick={() => {
+                // With accounts, the list to pick from; without, the new-account form at once (nothing to pick, review of #2197).
+                if (choices.accounts.length) { setSwitching(true); select(""); } else select("new"); }}>换一个</button>
             </div>
             : existing && !switching ? <div className={styles.destination}>
               <span aria-hidden>{Array.from(existing.name)[0]}</span>
