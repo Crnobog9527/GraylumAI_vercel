@@ -10,6 +10,11 @@ describe("定稿自动建账号 (Owner 2026-12-20, g-graylum#1193)", () => {
     expect(reportPlatform({ platforms: [{ platform: "小红书", role: "support" }] }, allowed)).toBe("xiaohongshu");
     expect(reportPlatform({ platforms: [{ platform: "YouTube Shorts", role: "main" }] }, allowed)).toBe("youtube");
     expect(reportPlatform({ platforms: [{ platform: "微博", role: "main" }] }, allowed)).toBeNull();
+    // Review of #2197: an x inside another word is not the X platform; X by its own name or its old one is.
+    expect(reportPlatform({ platforms: [{ platform: "Xiaohongshu（小红书）", role: "main" }] }, allowed)).toBe("xiaohongshu");
+    expect(reportPlatform({ platforms: [{ platform: "Box 视频号", role: "main" }] }, allowed)).toBeNull();
+    expect(reportPlatform({ platforms: [{ platform: "X（原 Twitter）", role: "main" }] }, allowed)).toBe("x");
+    expect(reportPlatform({ platforms: [{ platform: "Twitter", role: "main" }] }, allowed)).toBe("x");
     expect(reportPlatform(undefined, allowed)).toBeNull();
   });
   it("uses a plain handle, never a reminder sentence", () => {

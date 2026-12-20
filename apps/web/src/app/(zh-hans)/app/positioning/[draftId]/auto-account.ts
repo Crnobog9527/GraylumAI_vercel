@@ -11,6 +11,12 @@ type Data = { platforms?: Platforms; accountKit?: { handle?: string } } | undefi
 
 const ACCOUNT_KEY = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
 
+const ALIASES: Record<string, string[]> = { x: ['twitter'] };
+const names = (code: string) => [(PLATFORM_NAMES[code] ?? code).toLowerCase(), code, ...(ALIASES[code] ?? [])];
+/** A Latin name counts only as a whole word ("x" is not every x in a sentence, review of #2197); a Chinese name anywhere. */
+const mentions = (text: string, name: string) => /[a-z0-9]/.test(name)
+  ? new RegExp(`(^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(text) : text.includes(name);
+
 /** The platform code of the report's main platform (then any platform it names), among those the user can add; else null. */
 export function reportPlatform(data: Data, allowed: readonly string[]): string | null {
   const named = [...(data?.platforms ?? [])].sort((a, b) => Number(b.role === "main") - Number(a.role === "main"));
@@ -18,7 +24,7 @@ export function reportPlatform(data: Data, allowed: readonly string[]): string |
     const text = (platform ?? "").trim().toLowerCase();
     if (!text) continue;
     const code = allowed.find(candidate => candidate === text || PLATFORM_NAMES[candidate]?.toLowerCase() === text)
-      ?? allowed.find(candidate => text.includes((PLATFORM_NAMES[candidate] ?? candidate).toLowerCase()));
+      ?? allowed.find(candidate => names(candidate).some(name => mentions(text, name)));
     if (code) return code;
   }
   return null;
