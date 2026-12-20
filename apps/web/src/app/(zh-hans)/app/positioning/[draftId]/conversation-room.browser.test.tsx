@@ -579,6 +579,9 @@ for (const width of [1280, 390]) for (const second of ['ready', 'updates', 'miss
       }
       if (second === 'updates') {
         await ui(go).toBeDisabled();
+        // The word marks wait behind 查看改动 (Owner 2026-12-20, g-graylum#1182); opened, they show as before.
+        await snap('updates-folded');
+        await side.locator('details:has(> summary:text-is("查看改动"))').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
         await ui(side.locator('ins').first()).toBeVisible();
         await ui(side.locator('del').last()).toBeVisible();
         await side.locator('ins').first().scrollIntoViewIfNeeded();

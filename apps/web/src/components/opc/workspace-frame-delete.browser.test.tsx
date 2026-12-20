@@ -39,12 +39,17 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
         items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',brief:null,day:'2026-10-13',revision:1}]}]}]}
+        // '#drafts-bound': X's account still bound to the deleted 书店 draft (g-graylum#1182), and 抖音's to the live one in progress.
+        :location.hash==='#drafts-bound'?{businesses:[{businessId:'b1',revision:3,accounts:[{projectId:'px',platform:'x',account:'crnobog2026',
+        strategyDraftId:'d-ro',items:[]},{projectId:'p1',platform:'抖音',account:'测试号',strategyDraftId:'d-live',items:[]}]}]}
+        :location.hash.startsWith('#drafts')?{businesses:[{businessId:'b-live',revision:4,accounts:[]}]}
         :{accounts:[]})},list:{useQuery:()=>q(location.hash.startsWith('#drafts')?{drafts:[
-        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessName:'咖啡店',state:'draft'},
+        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft'},
         {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'}]}:[])},
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
-        workUiChange:{useMutation:m},accountUiChange:{useMutation:m}},
+        workUiChange:{useMutation:m},accountUiChange:{useMutation:m},
+        editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})}},
       user:{getUserProfile:{useQuery:()=>{
         // '#drafts-late-profile': the account arrives after the lists (review of #2101), as on a slow first load.
         const late=location.hash==='#drafts-late-profile',[profile,setProfile]=React.useState(late?null:location.hash==='#drafts-on-screen'?{id:'u1'}:null);
@@ -496,7 +501,6 @@ it('待归类: the positioning on screen is marked and its folded group opens to
   const row = page.getByRole('link', { name: /咖啡店 · 定位分析/ });
   await ui(row).toHaveAttribute('aria-current', 'page');
   await ui(row).toBeVisible();
-  await ui(page.getByRole('link', { name: /书店 · 定位分析/ })).not.toHaveAttribute('aria-current', 'page');
   const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
   await ui(unassigned).toHaveAttribute('open', '');
 }, '#drafts-on-screen'));
@@ -509,19 +513,46 @@ it('待归类: the positioning on screen still opens when the account arrives af
     await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).toBeVisible();
   }, '#drafts-late-profile'));
 
-it('待归类: a read-only draft is labelled and offers deleting the whole draft through the work deletion', () => open(1280, async page => {
-  await ui(page.getByText('对话已删除 · 只读')).toBeVisible();
-  // Bring the row into view first: the sidebar closes an open menu when it scrolls.
-  const button = page.getByRole('button', { name: '书店 · 定位分析的更多操作' });
+// Owner 2026-12-20 (g-graylum#1182): a deleted positioning conversation leaves the rail (replacing the read-only row of 2026-10-14).
+it('待归类: a positioning whose conversation was deleted is not listed', () => open(1280, async page => {
+  await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).toBeVisible();
+  await ui(page.getByRole('link', { name: /书店 · 定位分析/ })).toHaveCount(0);
+  await ui(page.getByText('对话已删除 · 只读')).toHaveCount(0);
+}, '#drafts'));
+
+// g-graylum#1182: X still showed 定位策略 · 进行中 for a strategy whose conversation was deleted, with no way to remove it.
+it('drops a strategy whose conversation was deleted, and lets one in progress be deleted', () => open(1280, async page => {
+  await ui(page.getByText('crnobog2026')).toHaveCount(0);
+  const button = page.getByRole('button', { name: '定位策略的更多操作' });
+  await ui(button).toHaveCount(1);
   await button.scrollIntoViewIfNeeded();
   await page.waitForTimeout(150);
   await button.focus();
   await page.keyboard.press('Enter');
-  await ui(page.getByRole('menu')).toBeVisible();
-  await ui(page.getByRole('menuitem', { name: '删除对话' })).toHaveCount(0);
-  await page.getByRole('menuitem', { name: '永久删除稿件与成果' }).click();
-  expect(await page.evaluate(() => (window as unknown as Win).opened.at(-1))).toEqual({ kind: 'artifact', id: DRAFT_PROJECT });
-  expect(await page.evaluate(() => (window as unknown as { openedRelated: string[][] }).openedRelated.at(-1))).toEqual(['d-ro', 't-ro']);
+  await page.getByRole('menuitem', { name: '删除对话' }).click();
+  const dialog = page.getByRole('dialog');
+  await ui(dialog).toContainText('删除后无法恢复');
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION }]);
+}, '#drafts-bound'));
+
+it('待归类: renames a positioning through its business name', () => open(1280, async page => {
+  // The test page is plain http (not a secure context), where the browser has no crypto.randomUUID.
+  await page.evaluate(() => { const c = crypto as Crypto & { randomUUID?: () => string };
+    if (!c.randomUUID) Object.defineProperty(c, 'randomUUID', { value: () => '00000000-0000-4000-8000-000000000001' }); });
+  const button = page.getByRole('button', { name: '咖啡店 · 定位分析的更多操作' });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: '重命名' }).click();
+  const input = page.getByRole('textbox', { name: '定位分析的新名字' });
+  await ui(input).toHaveValue('咖啡店');
+  await input.fill('AI 餐饮摄影 · YouTube');
+  await input.press('Enter');
+  await ui.poll(() => page.evaluate(() => (window as unknown as Win).renames)).toEqual([expect.objectContaining({
+    target: 'business', targetId: 'b-live', expectedRevision: 4, patch: { name: 'AI 餐饮摄影 · YouTube' } })]);
+  await ui(input).toHaveCount(0);
 }, '#drafts'));
 
 it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, async page => {

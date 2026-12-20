@@ -40,7 +40,7 @@ import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
 import { PublishFootnote, PublishNext, ReportEntry, reportPublishes } from "./report-panel";
 import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './readonly-draft-view';
 import { InformationExport } from "./InformationExport";
-import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent"; import { PublishedFooter, PublishedNextCard, showNextCard } from "./published-next";
+import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent"; import { PublishedNextCard } from "./published-next";
 import { EXISTING_WELCOME } from "../start-entry";
 import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, stepSummaryRequest, summaryRefusal,
   summaryShown } from "./step-summary";
@@ -702,7 +702,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                     onEdit={highlightFields(step.id)} onReview={() => openReview(step.id)} stays={!!d.accountRevision || index === steps.length - 1}
                     stepNo={index + 1} nextTitle={steps[index + 1]?.title}
                     movingOn={movingOn === step.id} onShowChecklist={() => { setResultOpen(true); setReveal(n => n + 1); }}/>}
-                  {snap.state === "published" && <PublishedNextCard draftId={draftId} report={d.report} onViewReport={() => setResultOpen(true)}
+                  {snap.state === "published" && <PublishedNextCard draftId={draftId} report={d.report}
                     busy={busy || hasUnsavedInformation || hasPendingStepRequest} onTopics={openTopics}/>}
                   <ChatNoticeList notices={[...turnPath.notices(open => void run(() => streamTurn(open))),
                     nudgeNotice(nudged, () => void ask(step, checklistUpdatedInput(nudged)), sendLocked, hasPendingStepRequest),
@@ -733,7 +733,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
                   </p>
                 </div>
               )}
-              {s.valid && index < steps.length - 1 && (
+              {/* Owner 2026-12-20: once published this only switched the checklist's step and looked dead; the next step is the card. */}
+              {s.valid && index < steps.length - 1 && snap.state !== "published" && (
                 <div className={resultStyles.stepNavigation}>
                   <Button variant="outline" disabled={busy || hasUnsavedInformation || hasPendingStepRequest}
                     onClick={() => setActiveStep(steps[index + 1].id)}>继续下一步</Button>
@@ -819,8 +820,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           // step is the explicit "现在生成第一周选题吗？" ask.
           setConsentOpen(true);
         })}>确认正式定位</Button>}
-      {/* Two sibling slots, so 定稿 (draft → published) never remounts the report entry or the "定稿了" window it holds. */}
-      {snap.state === "published" && <PublishedFooter onNext={() => { setResultOpen(false); requestAnimationFrame(showNextCard); }}/>}
+      {/* Owner 2026-12-20: published, the footer holds only the entry's 查看完整报告; 定稿 never remounts the entry. */}
       {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
         sessionId={read.data.sessionId} published={snap.state === "published"} compact={snap.state === "published"}
         projectId={d.projectId} roundId={d.roundId} report={d.report} busy={busy || hasUnsavedInformation || hasPendingStepRequest}

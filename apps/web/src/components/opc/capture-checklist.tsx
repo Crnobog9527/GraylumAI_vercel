@@ -66,7 +66,15 @@ function SuggestionBox({ props, step, fieldId, current, suggestion }: {
   return (
     <div className={styles.update} role="group" aria-label="根据对话整理的更新">
       <p className={styles.updateTitle}>根据对话整理的更新</p>
-      <FieldChange before={current.value} after={suggestion.value} accounts={accountField(fieldId)} renderAccount={props.renderAccount}/>
+      {/* Owner 2026-12-20 (g-graylum#1182): the word-by-word marks could not be read. The new text reads whole; the marks wait
+          behind 查看改动. An account list keeps its short added/removed lines. */}
+      {accountField(fieldId)
+        ? <FieldChange before={current.value} after={suggestion.value} accounts renderAccount={props.renderAccount}/>
+        : <>
+          <p className={styles.updateValue}>{suggestion.value}</p>
+          <details className={styles.updateDiff}><summary>查看改动</summary>
+            <FieldChange before={current.value} after={suggestion.value} accounts={false}/></details>
+        </>}
       <div className={styles.updateActions}>
         <Button disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "accept")}>采用</Button>
         <Button variant="outline" disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "ignore")}>忽略</Button>
@@ -132,8 +140,9 @@ function StepFields({ props, step }: { props: CaptureChecklistProps; step: Step 
             {props.manual || !props.editable ? input :
               <FieldPreview id={step.id + "-" + field.id} title={title} value={value.value}
                 renderAccount={accountField(field.id) ? props.renderAccount : undefined} disabled={disabled}>{input}</FieldPreview>}
-            {meta.suggestion && <SuggestionBox props={props} step={step} fieldId={field.id} current={value} suggestion={meta.suggestion}/>}
-            {!meta.suggestion && meta.withdrawn && <WithdrawnBox props={props} step={step} fieldId={field.id} withdrawn={meta.withdrawn}/>}
+            {/* A published positioning changes only through the library's 修改定位: no update to adopt here (Owner 2026-12-20). */}
+            {props.editable && meta.suggestion && <SuggestionBox props={props} step={step} fieldId={field.id} current={value} suggestion={meta.suggestion}/>}
+            {props.editable && !meta.suggestion && meta.withdrawn && <WithdrawnBox props={props} step={step} fieldId={field.id} withdrawn={meta.withdrawn}/>}
           </div>
         );
       })}

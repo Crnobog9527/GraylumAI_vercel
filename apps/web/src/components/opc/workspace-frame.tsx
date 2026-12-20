@@ -15,7 +15,8 @@ import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
 import { activeDraftOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
-import { accountHasContent } from '@/lib/live-positioning';
+import { accountHasContent, deletedDraftIds } from '@/lib/live-positioning';
+import { useDraftRename } from './use-draft-rename';
 import { useSidebarReviewMarks } from './use-sidebar-review-marks';
 import { useRailGoldTools } from './rail-gold-tools';
 import { useConversationRename } from '@/hooks/use-conversation-rename';
@@ -197,12 +198,24 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  async function signOut(){if(loggingOut)return;setLoggingOut(true);if(!await signOutToHome())setLoggingOut(false);}
  const businesses=(library.data?.businesses??[]) as Business[];
  const platforms=new Map<string,Account[]>();
+ // Owner 2026-12-20 (g-graylum#1182): an account's binding can still name a strategy whose conversation was deleted; that strategy
+ // is gone for the user, so it is dropped before the account is shown (or left out when nothing else lives under it).
+ const deleted=deletedDraftIds(drafts),live=(id?:string|null)=>id&&!deleted.has(id)?id:null;
+ const liveAccounts=(accounts:Account[])=>accounts.map(account=>({...account,strategyDraftId:live(account.strategyDraftId),
+  pendingStrategyDraftId:live(account.pendingStrategyDraftId)}));
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
- for(const business of businesses)for(const account of business.accounts.filter(accountHasContent)){
+ for(const business of businesses)for(const account of liveAccounts(business.accounts).filter(accountHasContent)){
   const group=platforms.get(account.platform)??[];group.push(account);platforms.set(account.platform,group);
  }
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
- const unassigned=((drafts.data?.drafts??[]) as Draft[]).filter(draft=>!assigned.has(draft.draftId));
+ // A deleted positioning conversation leaves the rail (Owner 2026-12-20, replacing the read-only row of 2026-10-14).
+ const draftList=(drafts.data?.drafts??[]) as Draft[];
+ const unassigned=draftList.filter(draft=>!assigned.has(draft.draftId)&&!draft.conversationDeleted);
+ const draftRename=useDraftRename(businesses as Array<Business&{revision?:number}>,()=>Promise.all([library.refetch(),drafts.refetch()]));
+ function deleteStrategy(draftId:string,accountName:string){
+  const session=draftList.find(draft=>draft.draftId===draftId)?.sessionId;setMenuId('');
+  if(session)setDeletingConversation({id:session,name:accountName+' · 定位策略',related:[draftId]});
+ }
  // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
  const activeDraft=activeDraftOf(pathname);
  // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
@@ -278,7 +291,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           menuOpen={menuId==='strategy:'+account.projectId} menuPosition={menuPosition}
           onOpenMenu={event=>{menuTrigger.current=event.currentTarget;const rect=event.currentTarget.getBoundingClientRect();setMenuPosition({top:Math.max(8,Math.min(window.innerHeight-130,rect.bottom+4)),left:Math.max(8,Math.min(window.innerWidth-186,rect.right-178))});setMenuId(current=>current==='strategy:'+account.projectId?'':'strategy:'+account.projectId);}}
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
-          onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
+          onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
+          onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
          {shown.map(recordMenu)}
          {shown.length<items.length&&<RailOlder count={items.length-shown.length} onClick={()=>setExpanded(current=>[...current,account.projectId])}/>}
         </RailAccount>;
@@ -292,7 +306,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onDelete={()=>setDeletingConversation({id:conversation.sessionId,
        name:conversationRename.titleOf(conversation.sessionId,conversation.title)})} rename={conversationRename}/>)}</RailGroup>}
      {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><DraftRow key={draft.draftId} draft={draft} review={reviewMarks.label(draft.draftId)}
-      active={draft.draftId===activeDraft}
+      active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
+       busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,draft.businessName??''),
+       onSave:()=>void draftRename.save(draft.businessId!),onCancel:draftRename.cancel}:undefined}
       menuOpen={menuId==='draft:'+draft.draftId} menuPosition={menuPosition} onCloseMenu={()=>setMenuId('')}
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
@@ -301,7 +317,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
      {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!archiveView&&!platforms.size&&!unassigned.length||archiveView&&![...platforms.values()].flat().some(account=>account.items.some(item=>item.archived&&!item.deleted)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
     </RailHistory>
     <RailNotices items={[discussion.error&&{text:discussion.error,role:'alert' as const},uiError&&{text:uiError,role:'alert' as const},
-     conversationRename.error&&{text:conversationRename.error,role:'alert' as const},
+     conversationRename.error&&{text:conversationRename.error,role:'alert' as const},draftRename.error&&{text:draftRename.error,role:'alert' as const},
      conversationErasure.notice&&{text:conversationErasure.notice.text,role:conversationErasure.notice.tone==='error'?'alert' as const:'status' as const}].filter(Boolean) as Array<{text:string;role:'alert'|'status'}>}/>
     <RailBottom creditsLabel={shown.label} creditsOpen={bottomPanel==='credits'} profileOpen={bottomPanel==='profile'}
      avatar={(shownName??profile.data?.email??'我').slice(0,1)} avatarUrl={profile.data?.avatar_url} name={shownName??profile.data?.email??'个人中心'}
