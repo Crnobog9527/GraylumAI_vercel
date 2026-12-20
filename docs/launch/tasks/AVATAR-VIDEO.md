@@ -66,7 +66,7 @@
 | PR | 内容 | 复用 | 风险 |
 |---|---|---|---|
 | 1 | 本方案和 Owner 决定（只改文档） | — | 普通 |
-| 2 | 数据库：数字人表（种类、状态、供应商编号、同意记录）、生成任务表（口播稿来源、冻结价格、冻结单号、状态、视频存储路径）；录像素材和成片的存储位置（R2，依赖 STORAGE-R2 的存储层）；功能开关 `avatar_video_enabled` 默认关；会员权益列；任务函数（领取、下发、结果未知、收尾结算或退回、24 小时转人工）；全站每日花费上限要把这笔供应商费用算进去（一键发布目前没算，这里不能照抄）；注销登记 | `atomic_pre_deduct` / `atomic_settle` / `atomic_refund`；`publish_monitor_publish_*` 的状态机；`daily_spend`；DATA-ERASURE 附录 A 和覆盖检查 | 高（迁移、计费） |
+| 2 | 数据库：数字人表（种类、状态、供应商编号、同意记录）、生成任务表（口播稿来源、冻结价格、冻结单号、状态、视频存储路径）；录像素材和成片的存储位置（R2，用 STORAGE-R2 第一个 PR 建的存储模块）；功能开关 `avatar_video_enabled` 默认关；会员权益列；任务函数（领取、下发、结果未知、收尾结算或退回、24 小时转人工）；全站每日花费上限要把这笔供应商费用算进去（一键发布目前没算，这里不能照抄）；注销登记 | `atomic_pre_deduct` / `atomic_settle` / `atomic_refund`；`publish_monitor_publish_*` 的状态机；`daily_spend`；DATA-ERASURE 附录 A 和覆盖检查 | 高（迁移、计费） |
 | 3 | HeyGen 客户端（只用 v3）、密钥槽 `heygen` / `heygen_webhook`、带签名的回调接口、恢复定时任务；全部用模拟响应测试 | `platformSecrets`、`postforme/webhook` 路由、`cron/social-monitor` 路由模板、`scheduledJobRuns` | 高（新增供应商、计费路径） |
 | 4 | 建数字人：录像签名上传 → 照片版（取帧建形象 + 克隆声音）或数字分身（训练 + 授权链接 + 轮询）；删除数字人和注销时清理供应商那边的形象、声音、素材 | 资料库签名上传、`providerCleanup`、注销执行器的存储适配器链 | 高（个人生物特征数据、注销） |
 | 5 | 页面：建数字人向导（浏览器摄像头录制）、从资料库口播稿发起生成（显示要扣的积分）、生成进度、成片在资料库这条选题下查看和下载；没有权限时走现有付费墙弹窗 | `opc_content_versions`（`kind='script'`）读取、付费墙组件 | 普通（界面），需浏览器验收 |
