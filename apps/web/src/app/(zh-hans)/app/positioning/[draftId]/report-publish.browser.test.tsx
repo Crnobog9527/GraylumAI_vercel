@@ -73,7 +73,9 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
         if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
         const result = path.endsWith('/opc.read') ? read(state, reportGeneration) : path.endsWith('/runtime.view') ? { executions: [] }
           : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
-            : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : {};
+            : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 }
+              // Too few benchmarks for a new report: a draft offers 继续找对标, a published round never does (2188 validation).
+              : path.endsWith('/runtime.reportPreflight') ? { rounds: 1, qualified: 0, card: null, required: 3, canGenerate: false } : {};
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
       });
       await page.goto('http://report.test/');
@@ -86,7 +88,8 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
       expect(await page.getByRole('button', { name: '确认正式定位' }).count()).toBe(reportGeneration ? 0 : 1);
       if (state === 'published') {
         await ui(page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })).toBeVisible();
-        expect(await page.getByRole('button', { name: /修订定位|继续生成第一周选题|导出已确认资料/ }).count()).toBe(0);
+        await page.waitForLoadState('networkidle');
+        expect(await page.getByRole('button', { name: /修订定位|继续生成第一周选题|导出已确认资料|继续找对标/ }).count()).toBe(0);
         // In the card and in the footer, both to the library.
         expect(await page.getByRole('link', { name: '去资料库修改定位' }).evaluateAll(links => links.map(link => link.getAttribute('href'))))
           .toEqual(['/app/library', '/app/library']);

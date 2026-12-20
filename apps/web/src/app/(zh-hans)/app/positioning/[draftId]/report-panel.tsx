@@ -70,7 +70,10 @@ function RoundReportEntry(props: Props) {
   // A published round with a saved formal report (e.g. adopted from the jury) shows it; it never offers a new paid one.
   const saved = savedFormalReport(Boolean(props.published), props.report);
   // A new paid start needs the price on the button: without a readable price nothing is offered (and none would be accepted).
-  const enabled = props.confirmed && available.data?.enabled === true && typeof available.data.priceCredits === 'number' && !saved;
+  // A published round never starts a new paid report, so it never asks for more benchmarks either (T-247 #28: its footer is only
+  // 下一步 and two small links); a revision is a new, unpublished round.
+  const enabled = props.confirmed && available.data?.enabled === true && typeof available.data.priceCredits === 'number' && !saved
+    && !props.published;
   const locate = { sessionId: props.sessionId, projectId: props.projectId, roundId: props.roundId };
   const preflight = trpc.runtime.reportPreflight.useQuery(locate, { enabled, staleTime: 0, retry: 1 });
   const canGenerate = enabled && !preflight.isFetching && !preflight.isError && preflight.data?.canGenerate === true;
