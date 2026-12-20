@@ -103,6 +103,12 @@ export async function verifyTicketLimits(admin, service) {
   await refused(() => admit(h, MB + 1, 1, 49 * MB), 'UPLOAD_DAILY_BYTES');
   assert.equal((await admit(h, 4 * MB, 1, 45 * MB)).rows[0].v.admitted, true);
   await refused(() => admit(h, MB + 1, 1, 45 * MB), 'UPLOAD_DAILY_BYTES');
+  // The answer names the other admissions in flight (not this one), for the caller's recount after admission.
+  const m = await actor();
+  assert.deepEqual((await admit(m, 3)).rows[0].v, { admitted: true, others: { count: 0, bytes: 0, minute: 0 } });
+  assert.deepEqual((await admit(m, 5, 4, 400)).rows[0].v.others, { count: 1, bytes: 3, minute: 1 });
+  await admin.query("UPDATE ticket_upload_intents SET admitted_at=admitted_at-interval '2 minutes' WHERE profile_id=$1", [m]);
+  assert.deepEqual((await admit(m, 1)).rows[0].v.others, { count: 2, bytes: 8, minute: 0 });
   const k = await actor();
   await refused(() => admit(k, 1, 10, 10, 10), 'UPLOAD_RATE_LIMITED');
   for (let i = 0; i < 9; i++) await admit(k, 1, 1, 1, 1);

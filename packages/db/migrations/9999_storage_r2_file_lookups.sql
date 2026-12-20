@@ -9,6 +9,11 @@
 --     by the caller.
 --   * ticket_upload_admit: ticket_upload_begin (0381) with the account's stored attachments of the last 24 hours counted
 --     by the caller from R2 (count, bytes, and how many in the last minute), plus admissions still in flight as before.
+--     The R2 listing is read outside this lock, and ticket_upload_finish deletes an intent once its file is stored, so an
+--     upload finishing between that listing and this call would be counted nowhere. The answer therefore also returns the
+--     other admissions in flight at this moment ("others"); the caller lists R2 again after admission and refuses (and
+--     releases this admission) if that listing plus "others" plus this upload exceeds a limit. Of any two uploads, the one
+--     admitted later sees the earlier either as an admission here or, once finished, as a file in its later listing.
 -- Compatible: new functions only; the old ones stay and the code deployed before this migration keeps calling them.
 -- The code that calls the new functions is deployed after this migration is applied.
 -- Repeatable: CREATE OR REPLACE and grants only. No data change.
@@ -71,6 +76,7 @@ CREATE OR REPLACE FUNCTION public.ticket_upload_admit(p_profile_id uuid, p_uploa
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE p public.profiles; day_count bigint; day_bytes bigint; minute_count bigint;
+  open_count bigint; open_bytes bigint; open_minute bigint;
 BEGIN
   IF p_profile_id IS NULL OR p_upload_id IS NULL OR p_bytes IS NULL OR p_bytes NOT BETWEEN 1 AND 5242880
     OR p_stored_count IS NULL OR p_stored_count < 0 OR p_stored_bytes IS NULL OR p_stored_bytes < 0
@@ -84,16 +90,17 @@ BEGIN
   END IF;
   -- Stored objects of the last 24 hours (listed by the caller in R2) plus admissions not finished yet (an object can
   -- briefly count twice).
-  SELECT p_stored_count+count(*),p_stored_bytes+coalesce(sum(i.declared_bytes),0),
-    p_stored_minute+count(*) FILTER (WHERE i.admitted_at>clock_timestamp()-interval '1 minute')
-  INTO day_count,day_bytes,minute_count FROM ticket_upload_intents i
+  SELECT count(*),coalesce(sum(i.declared_bytes),0),count(*) FILTER (WHERE i.admitted_at>clock_timestamp()-interval '1 minute')
+  INTO open_count,open_bytes,open_minute FROM ticket_upload_intents i
   WHERE i.profile_id=p_profile_id AND i.admitted_at>clock_timestamp()-interval '24 hours';
+  day_count:=p_stored_count+open_count; day_bytes:=p_stored_bytes+open_bytes; minute_count:=p_stored_minute+open_minute;
   IF minute_count>=10 THEN RAISE EXCEPTION 'UPLOAD_RATE_LIMITED' USING ERRCODE='P0001'; END IF;
   IF day_count>=20 THEN RAISE EXCEPTION 'UPLOAD_DAILY_COUNT' USING ERRCODE='P0001'; END IF;
   IF day_bytes+p_bytes>52428800 THEN RAISE EXCEPTION 'UPLOAD_DAILY_BYTES' USING ERRCODE='P0001'; END IF;
   -- Never return a second dispatch grant for an existing identity, including an unknown outcome.
   INSERT INTO public.ticket_upload_intents(upload_id,profile_id,declared_bytes) VALUES(p_upload_id,p_profile_id,p_bytes);
-  RETURN jsonb_build_object('admitted',true);
+  RETURN jsonb_build_object('admitted',true,
+    'others',jsonb_build_object('count',open_count,'bytes',open_bytes,'minute',open_minute));
 END $function$;
 REVOKE ALL ON FUNCTION public.ticket_upload_admit(uuid,uuid,bigint,integer,bigint,integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ticket_upload_admit(uuid,uuid,bigint,integer,bigint,integer) TO service_role;

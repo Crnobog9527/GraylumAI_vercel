@@ -36,7 +36,17 @@ function storage(names: string[] = [], bytes: Uint8Array = JPEG) {
   const fresh = new Set<string>();
   const from = vi.fn(() => bucket);
   const rpc = vi.fn(async () => ({ data: [...store], error: null }));
-  return { client: { fileStorage: { from }, rpc } as unknown as ChatPhotoClient, store, bucket, from, rpc, removed, fresh };
+  /** scheduled_job_runs: the run record (insert, update) and the last finished run's summary (select). */
+  const runs: Array<Record<string, unknown>> = [];
+  const lastSummary = () => [...runs].reverse().find(row => 'summary' in row)?.summary ?? {};
+  const table = vi.fn(() => {
+    const query = { select: () => query, eq: () => query, not: () => query, order: () => query, limit: () => query,
+      maybeSingle: async () => ({ data: { summary: lastSummary() }, error: null }),
+      insert: (row: Record<string, unknown>) => { runs.push(row); return { select: () => ({ single: async () => ({ data: { id: 'run' }, error: null }) }) }; },
+      update: (row: Record<string, unknown>) => { runs.push(row); return { eq: async () => ({ error: null }) }; } };
+    return query;
+  });
+  return { client: { fileStorage: { from }, rpc, from: table } as unknown as ChatPhotoClient & { from: never }, store, bucket, from, rpc, removed, fresh, runs };
 }
 
 describe('photo names', () => {
@@ -161,6 +171,20 @@ describe('deletion: with the turn that saved nothing, with the conversation, wit
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 1 });
     s.bucket.listFrom.mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 1 });
+  });
+
+  it('each run goes on from where the last one stopped and records only counts and the position', async () => {
+    const names = Array.from({ length: 5 }, (_, n) => photo(ME, SESSION, n + 1));
+    const s = storage(names);
+    s.rpc.mockImplementation(async () => ({ data: [], error: null }));
+    await cleanOrphanPhotos(s.client, 2);
+    await cleanOrphanPhotos(s.client, 2);
+    await cleanOrphanPhotos(s.client, 2);
+    const asked = s.rpc.mock.calls.map(call => (call as unknown as [string, { p_names: string[] }])[1].p_names);
+    expect(asked.flat()).toEqual([...names].sort());
+    expect(s.runs.filter(row => 'summary' in row).map(row => (row.summary as { scanCursor: string }).scanCursor))
+      .toEqual([[...names].sort()[1], [...names].sort()[3], '']);
+    expect(s.runs.find(row => 'job_key' in row)).toMatchObject({ job_key: 'chat_photos_cleanup' });
   });
 
   it('nothing old enough: the database is not asked', async () => {

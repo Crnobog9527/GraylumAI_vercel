@@ -9,7 +9,7 @@ function setup(closed = false) {
   const events: string[] = [];
   const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
     events.push(name + (args.p_absent ? ':absent' : ''));
-    return { data: name === 'ticket_upload_admit' ? { admitted: true }
+    return { data: name === 'ticket_upload_admit' ? { admitted: true, others: { count: 0, bytes: 0, minute: 0 } }
       : { released: !closed || args.p_absent === true, closed }, error: null };
   });
   const bucket = {
@@ -24,14 +24,14 @@ function setup(closed = false) {
 describe('ticket upload intent', () => {
   it('admits before Storage and releases only after successful same-path upload', async () => {
     const f = setup(); expect(await uploadWithIntent(f.input)).toEqual({ status: 200, path });
-    expect(f.events).toEqual(['usage', 'ticket_upload_admit', 'upload', 'ticket_upload_finish']);
+    expect(f.events).toEqual(['usage', 'ticket_upload_admit', 'usage', 'upload', 'ticket_upload_finish']);
     expect(f.bucket.upload).toHaveBeenCalledExactlyOnceWith(path, f.input.body, { contentType: 'image/png', upsert: false });
     expect(f.rpc).toHaveBeenLastCalledWith('ticket_upload_finish', { p_profile_id: actor, p_upload_id: uploadId, p_absent: false });
     expect(f.bucket.remove).not.toHaveBeenCalled();
   });
   it('cleans a completed upload racing account closure before releasing its original intent', async () => {
     const f = setup(true); expect((await uploadWithIntent(f.input)).status).toBe(403);
-    expect(f.events).toEqual(['usage', 'ticket_upload_admit', 'upload', 'ticket_upload_finish', 'remove', 'list', 'ticket_upload_finish:absent']);
+    expect(f.events).toEqual(['usage', 'ticket_upload_admit', 'usage', 'upload', 'ticket_upload_finish', 'remove', 'list', 'ticket_upload_finish:absent']);
     expect(f.bucket.remove).toHaveBeenCalledExactlyOnceWith([path]);
     expect(f.bucket.list).toHaveBeenLastCalledWith(actor, { search: `${uploadId}.png`, limit: 2 });
   });
@@ -58,6 +58,38 @@ describe('ticket upload intent', () => {
       const f = setup(); f.bucket.list.mockResolvedValueOnce(listed as never);
       expect(await uploadWithIntent(f.input)).toEqual({ status: 503, error: '附件暂时无法上传，请稍后重试' });
       expect(f.rpc).not.toHaveBeenCalled(); expect(f.bucket.upload).not.toHaveBeenCalled();
+    }
+  });
+  it('lists again after admission: an upload that finished in between counts, and over a limit nothing is stored', async () => {
+    const f = setup();
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const row = (n: number) => ({ name: `${n}.png`, created_at: at, metadata: { size: 1 } });
+    // 18 stored when first listed; another upload of this account finishes before the admission (no intent left), then 19.
+    f.bucket.list.mockResolvedValueOnce({ data: Array.from({ length: 18 }, (_, n) => row(n)), error: null })
+      .mockResolvedValueOnce({ data: Array.from({ length: 19 }, (_, n) => row(n)), error: null });
+    f.rpc.mockImplementationOnce(async (name: string) => { f.events.push(name);
+      return { data: { admitted: true, others: { count: 1, bytes: 1, minute: 0 } }, error: null }; });
+    expect(await uploadWithIntent(f.input)).toEqual({ status: 429, error: '24 小时内最多上传 20 个附件，请明天再试' });
+    expect(f.bucket.upload).not.toHaveBeenCalled();
+    expect(f.rpc).toHaveBeenLastCalledWith('ticket_upload_finish', { p_profile_id: actor, p_upload_id: uploadId, p_absent: true });
+  });
+  it.each([
+    [{ count: 0, bytes: 50 * 1024 * 1024, minute: 0 }, '50MB'], [{ count: 0, bytes: 0, minute: 10 }, '一分钟'],
+  ])('the recount also holds the byte and minute limits: %j', async (others, text) => {
+    const f = setup();
+    f.rpc.mockImplementationOnce(async () => ({ data: { admitted: true, others }, error: null }));
+    const result = await uploadWithIntent(f.input);
+    expect(result.status).toBe(429); expect(JSON.stringify(result)).toContain(text);
+    expect(f.bucket.upload).not.toHaveBeenCalled();
+  });
+  it('an admission answer without the others in flight, or a failed recount, releases it and says try again', async () => {
+    for (const fail of ['shape', 'list']) {
+      const f = setup();
+      if (fail === 'shape') f.rpc.mockImplementationOnce(async () => ({ data: { admitted: true }, error: null }) as never);
+      else f.bucket.list.mockResolvedValueOnce({ data: [], error: null }).mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
+      expect(await uploadWithIntent(f.input)).toEqual({ status: 503, error: '附件暂时无法上传，请稍后重试' });
+      expect(f.bucket.upload).not.toHaveBeenCalled();
+      expect(f.rpc).toHaveBeenLastCalledWith('ticket_upload_finish', expect.objectContaining({ p_absent: true }));
     }
   });
   it.each([
@@ -106,7 +138,7 @@ describe('ticket upload intent', () => {
   it('ambiguous finish leaves the original intent untouched and does not delete blindly', async () => {
     const f = setup(true);
     f.rpc.mockImplementation(async name => {
-      if (name === 'ticket_upload_admit') return { data: { admitted: true }, error: null };
+      if (name === 'ticket_upload_admit') return { data: { admitted: true, others: { count: 0, bytes: 0, minute: 0 } }, error: null };
       throw new Error('finish committed but disconnected');
     });
     expect((await uploadWithIntent(f.input)).status).toBe(503); expect(f.bucket.remove).not.toHaveBeenCalled();

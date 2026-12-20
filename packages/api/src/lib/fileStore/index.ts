@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { randomBytes } from 'node:crypto';
 import { FileStoreError, r2Client, r2ConfigFromEnv, type R2Client } from './r2';
 
 /*
@@ -157,32 +156,26 @@ export function fileStoreOrigin(env: Record<string, string | undefined> = proces
   return r2ConfigFromEnv(env)?.endpoint ?? null;
 }
 
-type Sampled = { name: string; createdAt: string; size: number };
-/** For the orphan sweeps, which keep no cursor: up to `max` objects of a folder starting at a random point and wrapping
- * around to the start, so that over many runs every object is looked at. Throws on a failed listing. */
-type ListFrom = { listFrom(options: { startAfter: string; limit: number }): PromiseLike<{ data: { objects: Sampled[];
+type Scanned = { name: string; createdAt: string; size: number };
+type ListFrom = { listFrom(options: { startAfter: string; limit: number }): PromiseLike<{ data: { objects: Scanned[];
   truncated: boolean } | null; error: unknown }> };
-export async function sampleFolder(bucket: ListFrom, options: { max: number; start?: string }):
-  Promise<Sampled[]> {
-  const start = options.start ?? randomBytes(4).toString('hex');
-  const found: Sampled[] = [];
-  const read = async (from: string, stop: string | null) => {
-    let after = from;
-    while (found.length < options.max) {
-      const page = await bucket.listFrom({ startAfter: after, limit: Math.min(1000, options.max - found.length) });
-      if (page.error || !page.data) throw new Error('FILE_STORE_LIST_FAILED');
-      for (const object of page.data.objects) {
-        if (stop !== null && object.name > stop) return;
-        found.push(object);
-      }
-      const last = page.data.objects.at(-1);
-      if (!page.data.truncated || !last) return;
-      after = last.name;
-    }
-  };
-  await read(start, null);
-  if (start && found.length < options.max) await read('', start);
-  return found;
+/** For the orphan sweeps: up to `max` objects of a folder after `after` (a relative path; '' for the start), by name, and
+ * where the next run goes on (the last name, or '' once the end is reached, so the scan wraps around). The caller keeps
+ * `next` between runs, so every object, including deep inside one account's folder, is looked at in turn. Throws on a
+ * failed listing. */
+export async function scanFolder(bucket: ListFrom, options: { after: string; max: number }):
+  Promise<{ objects: Scanned[]; next: string }> {
+  const objects: Scanned[] = [];
+  let after = options.after;
+  while (objects.length < options.max) {
+    const page = await bucket.listFrom({ startAfter: after, limit: Math.min(1000, options.max - objects.length) });
+    if (page.error || !page.data) throw new Error('FILE_STORE_LIST_FAILED');
+    objects.push(...page.data.objects);
+    const last = page.data.objects.at(-1);
+    if (!page.data.truncated || !last) return { objects, next: '' };
+    after = last.name;
+  }
+  return { objects, next: objects.at(-1)?.name ?? '' };
 }
 
 /** The unsigned URL of a file in this environment's bucket (a presigned query is added by the caller), or null without R2. */

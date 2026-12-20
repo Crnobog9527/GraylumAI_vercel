@@ -18,10 +18,14 @@ function setup(stored: Record<string, string>, orphans = (asked: string[]) => as
     return { data: { objects: after.slice(0, options.limit).map(name => ({ name, createdAt: stored[name], size: 1 })),
       truncated: after.length > options.limit }, error: null };
   });
-  const from = vi.fn(() => ({
-    insert: (row: Record<string, unknown>) => { runs.push(row); return { select: () => ({ single: async () => ({ data: { id: 'run' }, error: null }) }) }; },
-    update: (row: Record<string, unknown>) => { runs.push(row); return { eq: async () => ({ error: null }) }; },
-  }));
+  const lastSummary = () => [...runs].reverse().find(row => 'summary' in row)?.summary ?? {};
+  const from = vi.fn(() => {
+    const query = { select: () => query, eq: () => query, not: () => query, order: () => query, limit: () => query,
+      maybeSingle: async () => ({ data: { summary: lastSummary() }, error: null }),
+      insert: (row: Record<string, unknown>) => { runs.push(row); return { select: () => ({ single: async () => ({ data: { id: 'run' }, error: null }) }) }; },
+      update: (row: Record<string, unknown>) => { runs.push(row); return { eq: async () => ({ error: null }) }; } };
+    return query;
+  });
   const client = { rpc, from, fileStorage: { from: vi.fn(() => ({ remove, listFrom })) } } as unknown as SupabaseClient;
   return { client, rpc, remove, listFrom, runs };
 }
@@ -35,7 +39,7 @@ describe('ticket attachment cleanup', () => {
     expect(f.rpc).toHaveBeenCalledExactlyOnceWith('ticket_attachments_orphaned_among', { p_names: names(2, 'a') });
     expect(f.remove).toHaveBeenCalledExactlyOnceWith(names(2, 'a'));
     expect(f.runs.at(-1)).toMatchObject({ status: 'success', summary: { removed: 2, failed: 0, more: false } });
-    expect(JSON.stringify(f.runs)).not.toContain('.png');
+    expect(f.runs.at(-1)!.summary).toMatchObject({ scanCursor: '' });
   });
   it('keeps what the database still needs (referenced, in flight, or of an account being erased)', async () => {
     const f = setup(all(names(3), OLD), asked => asked.slice(0, 1));
@@ -47,6 +51,14 @@ describe('ticket attachment cleanup', () => {
     expect(await runTicketAttachmentCleanup(f.client, 40_000, NOW)).toEqual({ removed: 1500, failed: 0, more: false });
     expect(f.rpc.mock.calls.map(call => (call[1] as { p_names: string[] }).p_names.length)).toEqual([1000, 500]);
     expect(f.remove).toHaveBeenCalledTimes(15);
+  });
+  it('goes on from where the last run stopped, and only counts reach the HTTP answer', async () => {
+    const f = setup(all(names(7000), OLD));
+    const first = await runTicketAttachmentCleanup(f.client, 40_000, NOW);
+    expect(first).toEqual({ removed: 5000, failed: 0, more: true });
+    expect(f.runs.at(-1)!.summary).toMatchObject({ scanCursor: names(7000)[4999] });
+    expect(await runTicketAttachmentCleanup(f.client, 40_000, NOW)).toEqual({ removed: 2000, failed: 0, more: false });
+    expect(f.runs.at(-1)!.summary).toMatchObject({ scanCursor: '' });
   });
   it('a failed deletion is counted and fails the run', async () => {
     const f = setup(all(names(3), OLD), undefined, () => ({ data: null, error: { message: 'down' } } as never));

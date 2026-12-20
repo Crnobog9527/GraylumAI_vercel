@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { FILE_KINDS, fileObjectUrl, fileStorage, folder, sampleFolder, storageFor } from './index';
+import { FILE_KINDS, fileObjectUrl, fileStorage, folder, scanFolder, storageFor } from './index';
 import { parseListing, r2Client, r2ConfigFromEnv } from './r2';
 
 const ENV = { R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef', R2_BUCKET: 'graylum-test', R2_ACCESS_KEY_ID: 'test-id',
@@ -130,16 +130,23 @@ describe('a folder answers as the Supabase Storage SDK did', () => {
     expect((await b.listV2({ with_delimiter: true })).error).toBeTruthy();
   });
 
-  it('listFrom and sampleFolder see every object once, wherever the random start falls', async () => {
+  it('scanFolder goes on from where it stopped, into one account\'s folder, and wraps around at the end', async () => {
     const r2 = fakeR2(3), b = r2.from('chat-photos');
-    const names = Array.from({ length: 10 }, (_, i) => `${i.toString(16)}0/x.jpg`);
+    // One account with many photos: a scan must reach the middle of its folder, not only its start.
+    const names = Array.from({ length: 10 }, (_, i) => `aaaa/${String(i).padStart(2, '0')}.jpg`);
     for (const name of names) await b.upload(name, new Uint8Array([1]));
-    for (const start of ['', '0', '4', '8', 'f', 'ff']) {
-      const seen = (await sampleFolder(b, { max: 100, start })).map(row => row.name);
-      expect([...seen].sort(), start).toEqual([...names].sort());
-      expect(new Set(seen).size).toBe(seen.length);
+    const seen: string[] = [];
+    let after = '';
+    for (let run = 0; run < 3; run++) {
+      const scan = await scanFolder(b, { after, max: 4 });
+      seen.push(...scan.objects.map(row => row.name));
+      after = scan.next;
     }
-    expect((await sampleFolder(b, { max: 4, start: '' })).map(row => row.name)).toEqual(names.slice(0, 4));
+    expect(seen).toEqual(names);
+    expect(after).toBe('');
+    expect((await scanFolder(b, { after: '', max: 100 })).next).toBe('');
+    r2.fetcher.mockResolvedValueOnce(new Response('<Error/>', { status: 500 }));
+    await expect(scanFolder(b, { after: '', max: 4 })).rejects.toThrow('FILE_STORE_LIST_FAILED');
   });
 
   it('presigned GET (with a download name) and create-once PUT, and a failed request is an error result', async () => {

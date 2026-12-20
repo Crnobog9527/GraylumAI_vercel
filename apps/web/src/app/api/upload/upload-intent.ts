@@ -48,6 +48,15 @@ async function storedRecently(bucket: UploadBucket, profileId: string, now: numb
   }
   return { p_stored_count: count, p_stored_bytes: bytes, p_stored_minute: minute };
 }
+/** The other admissions in flight when this one was admitted (ticket_upload_admit), or null when the answer lacks them. */
+function othersOf(data: object): { count: number; bytes: number; minute: number } | null {
+  const others = 'others' in data ? data.others : null;
+  if (!others || typeof others !== 'object') return null;
+  const values = ['count', 'bytes', 'minute'].map(key => (others as Record<string, unknown>)[key]);
+  if (!values.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) return null;
+  const [count, bytes, minute] = values as number[];
+  return { count: count!, bytes: bytes!, minute: minute! };
+}
 function finishShape(value: unknown): value is { released: boolean; closed: boolean } {
   return !!value && typeof value === 'object' && 'released' in value && 'closed' in value
     && typeof value.released === 'boolean' && typeof value.closed === 'boolean';
@@ -86,6 +95,20 @@ export async function uploadWithIntent(input: {
     if (limit) return { status: 429, error: LIMITS[limit] };
     if (begun.error || !begun.data || typeof begun.data !== 'object' || !('admitted' in begun.data)
       || begun.data.admitted !== true) return pending;
+    // The listing above was read before the admission's lock: an upload of this account that finished in between is in
+    // neither. Listing again now, with the other admissions in flight at admission, counts every earlier upload once at
+    // least (ticket_upload_admit, STORAGE-R2). Over a limit: nothing was stored, so this admission is released as absent.
+    const others = othersOf(begun.data);
+    const now = Date.now();
+    const recount = others && await bounded(() => storedRecently(bucket, input.profileId, now)).catch(() => null);
+    const over = !others || !recount ? 'UNAVAILABLE' : recount.p_stored_minute + others.minute >= 10 ? 'UPLOAD_RATE_LIMITED'
+      : recount.p_stored_count + others.count >= 20 ? 'UPLOAD_DAILY_COUNT'
+        : recount.p_stored_bytes + others.bytes + input.body.byteLength > 50 * 1024 * 1024 ? 'UPLOAD_DAILY_BYTES' : null;
+    if (over) {
+      const released = await bounded(() => input.client.rpc('ticket_upload_finish', { ...args, p_absent: true }));
+      if (released.error || !finishShape(released.data) || !released.data.released) return pending;
+      return over === 'UNAVAILABLE' ? { status: 503, error: '附件暂时无法上传，请稍后重试' } : { status: 429, error: LIMITS[over] };
+    }
     const uploaded = await bounded(() => bucket.upload(path, input.body, { contentType: input.mime, upsert: false }));
     // A rejected/timed-out request could still store bytes later. Do not release, delete, recreate the bucket or resend.
     if (uploaded.error || uploaded.data?.path !== path) return pending;

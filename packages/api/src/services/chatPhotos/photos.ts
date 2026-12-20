@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { randomUUID } from 'node:crypto';
-import { sampleFolder, storageFor, type FileStorage } from '../../lib/fileStore';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { scanFolder, storageFor, type FileStorage } from '../../lib/fileStore';
 import { logger } from '../../lib/logger';
+import { finishScheduledJobRun, readScanCursor, startScheduledJobRun } from '../scheduledJobRuns';
 import { swallow } from '../../lib/swallow';
 import type { ErasureStorageAdapter } from '../accountErasure/processor';
 import { cleanOwnPrefix, type ErasureBucket } from '../profileAvatar/erasure';
@@ -157,23 +159,40 @@ export async function removeSessionPhotos(client: ChatPhotoClient, profileId: st
 
 /** Photos younger than this are never swept: a turn stores its photos before its message is saved. */
 const ORPHAN_MIN_AGE_MS = 10 * 60_000;
-/** The cron's backstop: of a sample of stored photos (sampleFolder), deletes those whose conversation the database says is
- * deleted or gone. `failed` counts names that could not be read or deleted (a name the service never writes is not deleted
- * on a guess), so the run reports an error. */
-export async function cleanOrphanPhotos(client: ChatPhotoClient, limit = 1000, now = Date.now()): Promise<{ removed: number; failed: number }> {
-  let sampled: { name: string; createdAt: string }[];
-  try { sampled = await sampleFolder(photoBucket(client), { max: limit }); } catch {
+const ORPHAN_JOB = 'chat_photos_cleanup';
+/** The cron's backstop: of the next stored photos (scanFolder, resumed from where the last run stopped, wrapping around),
+ * deletes those whose conversation the database says is deleted or gone. `failed` counts names that could not be read or
+ * deleted (a name the service never writes is not deleted on a guess), so the run reports an error. Never throws. The run
+ * record keeps counts and the scan position only. */
+export async function cleanOrphanPhotos(client: ChatPhotoClient & Pick<SupabaseClient, 'from'>, limit = 1000, now = Date.now()):
+  Promise<{ removed: number; failed: number }> {
+  let runId: string;
+  try { runId = await startScheduledJobRun({ supabase: client, jobKey: ORPHAN_JOB, triggerSource: 'cron' }); } catch {
     logger.warn('system', 'chat_photo_orphans_failed', {});
     return { removed: 0, failed: 1 };
   }
-  const old = sampled.filter(row => now - Date.parse(row.createdAt) >= ORPHAN_MIN_AGE_MS).map(row => row.name);
-  if (!old.length) return { removed: 0, failed: 0 };
+  let after = '';
+  const finish = async (result: { removed: number; failed: number }, scanCursor: string) => {
+    await swallow('chat_photo_orphans_record_failed', finishScheduledJobRun({ supabase: client, runId,
+      status: result.failed ? 'error' : 'success', summary: { ...result, scanCursor } }), undefined);
+    return result;
+  };
+  let scan: Awaited<ReturnType<typeof scanFolder>>;
+  try {
+    after = await readScanCursor(client, ORPHAN_JOB);
+    scan = await scanFolder(photoBucket(client), { after, max: limit });
+  } catch {
+    logger.warn('system', 'chat_photo_orphans_failed', {});
+    return finish({ removed: 0, failed: 1 }, after);
+  }
+  const old = scan.objects.filter(row => now - Date.parse(row.createdAt) >= ORPHAN_MIN_AGE_MS).map(row => row.name);
+  if (!old.length) return finish({ removed: 0, failed: 0 }, scan.next);
   const listed = await swallow('chat_photo_orphans_failed', client.rpc('chat_photos_orphaned_among', { p_names: old }), null);
-  if (!listed || listed.error || !Array.isArray(listed.data)) return { removed: 0, failed: 1 };
+  if (!listed || listed.error || !Array.isArray(listed.data)) return finish({ removed: 0, failed: 1 }, after);
   const names = listed.data.filter((name): name is string => typeof name === 'string');
   const ours = names.filter(name => isChatPhotoPath(name));
   const result = await removePaths(client, ours, 'chat_photo_orphan_delete_failed');
-  return { removed: result.removed, failed: result.failed + names.length - ours.length };
+  return finish({ removed: result.removed, failed: result.failed + names.length - ours.length }, scan.next);
 }
 
 /** Account erasure: everything under `<profile id>/` in the chat photo folder, before Auth is deleted. */

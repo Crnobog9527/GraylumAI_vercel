@@ -37,7 +37,7 @@ function setup() {
   });
   const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
     events.push(name + (args.p_absent ? ':absent' : ''));
-    return { data: name === 'ticket_upload_admit' ? { admitted: true }
+    return { data: name === 'ticket_upload_admit' ? { admitted: true, others: { count: 0, bytes: 0, minute: 0 } }
       : { released: !state.closedAfterUpload || args.p_absent === true, closed: state.closedAfterUpload }, error: null };
   });
   const bucket = {
@@ -84,7 +84,7 @@ describe('POST /api/upload HTTP boundary', () => {
     expect(Object.keys(body)).toEqual(['path']);
     expect(body.path).toMatch(new RegExp(`^${actor}/[0-9a-f-]{36}\\.png$`));
     expect(body.path).not.toContain('private-original-name');
-    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'upload', 'ticket_upload_finish']);
+    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'usage', 'upload', 'ticket_upload_finish']);
     expect(f.storage.from).toHaveBeenCalledExactlyOnceWith('ticket-attachments');
     expect(f.bucket.upload).toHaveBeenCalledExactlyOnceWith(body.path, Buffer.from(bytes), { contentType: 'image/png', upsert: false });
     const uploadId = body.path.slice(actor.length + 1, -4);
@@ -132,7 +132,7 @@ describe('POST /api/upload HTTP boundary', () => {
     expect(response.status).toBe(403);
     const body = await response.json();
     expect(Object.keys(body)).toEqual(['error']); expect(body.path).toBeUndefined();
-    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'upload',
+    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'usage', 'upload',
       'ticket_upload_finish', 'remove', 'list', 'ticket_upload_finish:absent']);
     const path = f.bucket.upload.mock.calls[0][0];
     expect(f.bucket.remove).toHaveBeenCalledExactlyOnceWith([path]);
