@@ -14,6 +14,7 @@ const read = file => readFileSync(path.join(root, file), 'utf8');
 
 // Bucket -> how account erasure removes its objects.
 const ERASED_BUCKETS = {
+  'avatar-video': 'packages/api/src/services/avatarVideo/storage.ts',
   'ticket-attachments': 'packages/api/src/services/accountErasure/storage.ts',
   'library-documents': 'packages/api/src/services/library/erasure.ts',
   // PROFILE-AVATAR: everything under <profile id>/ is deleted after the library, before Auth deletion.
@@ -24,6 +25,7 @@ const ERASED_BUCKETS = {
 // Reviewed call sites -> argument passed to storage.from -> where that argument is defined.
 // A string literal needs no definition; an identifier must resolve to `const NAME = '<bucket>'` in that file.
 const CALL_SITES = {
+  'packages/api/src/services/avatarVideo/storage.ts': { bucket: 'packages/api/src/services/avatarVideo/storage.ts' },
   'apps/web/src/app/api/upload/upload-intent.ts': { "'ticket-attachments'": null },
   'packages/api/src/lib/ticketAttachments.ts': { TICKET_ATTACHMENT_BUCKET: 'packages/api/src/lib/ticketAttachments.ts' },
   'packages/api/src/services/accountErasure/storageTransport.ts': { bucket: 'packages/api/src/services/accountErasure/storageTransport.ts' },
@@ -65,6 +67,8 @@ test('every storage.from call opens a bucket that account erasure clears', () =>
   assert.match(read(ERASED_BUCKETS['ticket-attachments']), /'ticket-attachments'/);
   assert.match(read(ERASED_BUCKETS['library-documents']), /library_erasure_proof/);
   assert.match(read(ERASED_BUCKETS['profile-avatars']), /createAvatarErasureAdapter/);
+  assert.match(read(ERASED_BUCKETS['avatar-video']), /createVideoErasureAdapter/);
+  assert.match(read('packages/api/src/services/accountErasure/executor.ts'), /createVideoErasureAdapter\(client\)/);
   assert.match(read(ERASED_BUCKETS['chat-photos']), /createChatPhotoErasureAdapter/);
   assert.match(read('packages/api/src/services/accountErasure/executor.ts'), /createAvatarErasureAdapter\(client\)/);
   assert.match(read('packages/api/src/services/accountErasure/executor.ts'), /createChatPhotoErasureAdapter\(client\)/);

@@ -3,7 +3,7 @@ import { FileStoreError, r2Client, r2ConfigFromEnv, type R2Client } from './r2';
 
 /*
  * STORAGE-R2: every user file lives in this environment's one R2 bucket, one top folder per kind ("library-documents/",
- * "chat-photos/", "profile-avatars/", "ticket-attachments/", and later the digital-human files). `fileStorage().from(kind)`
+ * "chat-photos/", "profile-avatars/", "ticket-attachments/", and "avatar-video/"). `fileStorage().from(kind)`
  * answers with the same shapes the Supabase Storage SDK did ({ data, error }, never throws), so the callers and their
  * checks did not change. A test passes its own stand-in as `client.fileStorage`; a real client never has one.
  */
@@ -13,7 +13,7 @@ const fail = (error: unknown): Result<never> => ({ data: null,
   error: error instanceof Error ? error : new Error('FILE_STORE_FAILED') });
 
 /** The folders that exist. A new kind of file is added here and to account erasure (scripts/tests/erasure-storage-buckets). */
-export const FILE_KINDS = ['library-documents', 'chat-photos', 'profile-avatars', 'ticket-attachments'] as const;
+export const FILE_KINDS = ['library-documents', 'chat-photos', 'profile-avatars', 'ticket-attachments', 'avatar-video'] as const;
 export type FileKind = typeof FILE_KINDS[number];
 
 type ListOptions = { limit?: number; offset?: number; sortBy?: { column: string; order: string }; search?: string };

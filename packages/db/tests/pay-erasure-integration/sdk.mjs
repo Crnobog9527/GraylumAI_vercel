@@ -25,7 +25,7 @@ export function syntheticSdk(createClient,profileId){
    assert.equal(method,'POST');assert.equal(body.prefix,profileId);assert.equal(body.limit,100);return response([]);
   }
   // Chat photo erasure lists <profile id>/ in its bucket after the avatar; this account holds none.
-  if(target.pathname==='/storage/v1/object/list/chat-photos'){
+  if(['/storage/v1/object/list/chat-photos','/storage/v1/object/list/avatar-video'].includes(target.pathname)){
    assert.equal(method,'POST');assert.equal(body.prefix,profileId);assert.equal(body.limit,100);return response([]);
   }
   if(target.pathname==='/storage/v1/object/list-v2/ticket-attachments'){

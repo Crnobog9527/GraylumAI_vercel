@@ -80,7 +80,7 @@ describe('R2 configuration', () => {
   });
 
   it('only the known folders exist', () => {
-    expect(FILE_KINDS).toEqual(['library-documents', 'chat-photos', 'profile-avatars', 'ticket-attachments']);
+    expect(FILE_KINDS).toEqual(['library-documents', 'chat-photos', 'profile-avatars', 'ticket-attachments', 'avatar-video']);
     expect(() => fakeR2().from('other')).toThrow('FILE_STORE_KIND_UNKNOWN');
     expect(fileObjectUrl('other', 'x', ENV)).toBeNull();
     expect(fileObjectUrl('chat-photos', 'a/b.jpg', ENV)?.toString()).toBe(`${HOST}/graylum-test/chat-photos/a/b.jpg`);
