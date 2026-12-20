@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { storageFor } from './fileStore';
 import { logger } from './logger';
 
 export const TICKET_ATTACHMENT_BUCKET = 'ticket-attachments';
@@ -74,7 +75,7 @@ async function createSignedAttachmentUrlLookup(
     }
 
     const promise = (async () => {
-      const { data, error } = await supabaseAdmin.storage
+      const { data, error } = await storageFor(supabaseAdmin)
         .from(TICKET_ATTACHMENT_BUCKET)
         .createSignedUrl(attachment, SIGNED_URL_TTL_SECONDS);
 

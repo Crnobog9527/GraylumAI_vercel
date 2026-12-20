@@ -9,8 +9,8 @@ const bottom = (avatarUrl?: string | null) => renderToStaticMarkup(<RailBottom c
 
 describe('PROFILE-AVATAR: the account\'s picture in the rail and the top bar', () => {
   it('the rail button shows the uploaded avatar, and the initial circle without one', () => {
-    const shown = bottom('https://proj.supabase.co/storage/v1/object/public/profile-avatars/a/b.webp');
-    expect(shown).toContain('src="https://proj.supabase.co/storage/v1/object/public/profile-avatars/a/b.webp"');
+    const shown = bottom('/api/avatars/a/b.webp');
+    expect(shown).toContain('src="/api/avatars/a/b.webp"');
     expect(shown).toContain('referrerPolicy="no-referrer"');
     for (const none of [null, undefined, '']) {
       const html = bottom(none);

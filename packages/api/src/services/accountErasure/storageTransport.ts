@@ -1,9 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { storageFor } from '../../lib/fileStore';
 import { erasurePrefixCursor, isCanonicalErasureAttachment, type ErasureStorageTransport } from './storage';
 
-type Client = Pick<SupabaseClient, 'storage'>;
+/** STORAGE-R2: the files are in R2 (storageFor); a test passes its stand-in as `fileStorage`. */
+type Client = Partial<Pick<SupabaseClient, 'rpc'>> & { fileStorage?: unknown };
 const bucket = 'ticket-attachments';
 const pageSize = 1000;
 const maxPages = 10;
@@ -41,7 +43,7 @@ export function createErasureStorageTransport(client: Client, options: { bounded
     for (let page = 0; page < maxPages; page++) {
       if (Date.now() - started >= readTimeoutMs) throw failure();
       check(bucket, signal);
-      const result = await client.storage.from(bucket).listV2({
+      const result = await storageFor(client).from(bucket).listV2({
         prefix, limit: pageSize, with_delimiter: false, sortBy: { column: 'name', order: 'asc' },
         ...(cursor === undefined ? {} : { cursor }),
       }, { signal, cache: 'no-store' });
@@ -97,7 +99,7 @@ export function createErasureStorageTransport(client: Client, options: { bounded
       if (options.boundedPrefix) {
         const previous = afterPath === null ? null : erasurePrefixCursor(afterPath);
         if (previous && !previous.cursor) throw failure();
-        const result = await client.storage.from(bucket).listV2({
+        const result = await storageFor(client).from(bucket).listV2({
           prefix, limit, with_delimiter: false, sortBy: { column: 'name', order: 'asc' },
           ...(previous ? { cursor: previous.cursor } : {}),
         }, { signal, cache: 'no-store' });
@@ -132,7 +134,7 @@ export function createErasureStorageTransport(client: Client, options: { bounded
         || paths.some(path => !isCanonicalErasureAttachment(path))) throw failure();
       // SDK remove has no AbortSignal parameter. An outer timeout is uncertain and must
       // be resolved by reading the original paths; no retry is implemented here.
-      const result = await client.storage.from(bucket).remove(paths);
+      const result = await storageFor(client).from(bucket).remove(paths);
       check(target, signal);
       if (result.error) throw failure();
       return result.data;

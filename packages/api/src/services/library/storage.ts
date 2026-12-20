@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { storageFor } from '../../lib/fileStore';
 import { BUCKET, canonicalPath, MAX_BYTES } from './content';
 
 const failure = () => new Error('LIBRARY_STORAGE_UNAVAILABLE');
@@ -9,7 +10,7 @@ const listing = z.object({
   objects: z.array(z.object({ key: z.string().optional(), name: z.string().optional(), id: z.string().min(1) })),
 });
 export function libraryStorage(client: SupabaseClient) {
-  const bucket = client.storage.from(BUCKET);
+  const bucket = storageFor(client).from(BUCKET);
   const check = (path: string) => { if (!canonicalPath(path)) throw failure(); };
   const scan = async (prefix: string, cursor?: string) => {
     const result = await bucket.listV2({ prefix, limit: 100, with_delimiter: false,
@@ -40,15 +41,12 @@ export function libraryStorage(client: SupabaseClient) {
     },
     async signRead(path: string, download: string | false) {
       check(path);
-      const { data, error } = await bucket.createSignedUrl(path, 60);
+      // The saved name is signed into the URL (response-content-disposition, RFC 6266 filename*): never a header we assemble.
+      const filename = download === false ? undefined : download.replace(/[\x00-\x1f\x7f-\x9f/\\]/g, '_');
+      const { data, error } = await bucket.createSignedUrl(path, 60,
+        filename === undefined ? {} : { download: filename.trim() ? filename : 'download' });
       if (error || !data) throw failure();
-      if (download === false) return data.signedUrl;
-      // Add the filename once via URLSearchParams: the SDK double-encodes its download option.
-      // Never assemble a Content-Disposition header or concatenate untrusted URL parameters.
-      const filename = download.replace(/[\x00-\x1f\x7f-\x9f/\\]/g, '_');
-      const url = new URL(data.signedUrl);
-      url.searchParams.set('download', filename.trim() ? filename : 'download');
-      return url.toString();
+      return data.signedUrl;
     },
     async inspect(path: string, full: boolean, allowEmpty = false) {
       check(path);

@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createErasureStorageTransport } from './storageTransport';
 import { createErasureStorageAdapter } from './storage';
@@ -30,10 +29,25 @@ function setup(names = ['a', 'b', 'c', 'd', 'e'], remotePageSize = 1000, bounded
     }
     return new Response(JSON.stringify(value), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
-  const client = createClient('https://erasure.invalid', 'synthetic-key', {
-    global: { fetch: fetcher }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-  return { fetcher, objects, transport: createErasureStorageTransport(client, { boundedPrefix }) };
+  return { fetcher, objects, transport: createErasureStorageTransport({ fileStorage: wire(fetcher) }, { boundedPrefix }) };
+}
+
+/** The storage API as a JSON wire (the request and response shapes the Supabase Storage SDK used, which the R2 folder keeps,
+ * lib/fileStore), so these cases drive the transport through requests a synthetic server answers, failures included. */
+function wire(fetcher: typeof fetch) {
+  const call = async (url: string, init: RequestInit) => {
+    try {
+      const response = await fetcher(url, init);
+      if (!response.ok) return { data: null, error: new Error(`HTTP ${response.status}`) };
+      return { data: await response.json(), error: null };
+    } catch (error) { return { data: null, error: error as Error }; }
+  };
+  return { from: (bucket: string) => ({
+    listV2: (options: object, request: { signal?: AbortSignal } = {}) => call(
+      `https://erasure.invalid/storage/v1/object/list-v2/${bucket}`, { method: 'POST', body: JSON.stringify(options), signal: request.signal }),
+    remove: (paths: string[]) => call(`https://erasure.invalid/storage/v1/object/${bucket}`,
+      { method: 'DELETE', body: JSON.stringify({ prefixes: paths }) }),
+  }) } as never;
 }
 
 afterEach(() => vi.useRealTimers());

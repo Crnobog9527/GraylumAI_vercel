@@ -5,7 +5,6 @@ import { canonicalPath } from './content';
 import { libraryStorage, type LibraryStorage } from './storage';
 import { startScheduledJobRun, finishScheduledJobRun } from '../scheduledJobRuns';
 import { scheduleErasureManifestSync } from '../accountErasure/offdbManifest';
-import { logger } from '../../lib/logger';
 
 type Reservation = {
   actor_id: string; document_id: string; original_path: string; text_path: string | null;
@@ -102,11 +101,11 @@ export async function runLibraryCleanup(client: SupabaseClient) {
     const page = await storage.scan('', typeof cursor === 'string' ? cursor : undefined);
     const orphanResult = await cleanupOrphanPage(client, storage, page, started);
     const { orphans, unknownPaths, complete } = orphanResult;
-    // The upload write guard (0376) lives on Supabase's storage.objects; report it if a platform change removed it.
-    const storageGuard = await libraryRpc<boolean>(client, 'library_storage_guard_present', {});
-    if (storageGuard !== true) logger.error('system', 'library_storage_guard_missing');
-    const summary = { ...result, orphans, unknownPaths, storageGuard, scanCursor: complete ? page.cursor : (cursor ?? null) };
-    const bad = result.failed || unknownPaths || storageGuard !== true;
+    // STORAGE-R2: files are no longer rows of Supabase's storage.objects, so its write guard (0376) sees nothing. The same
+    // protection now comes from the upload URL itself: it can create the path once (If-None-Match, never overwrite a checked
+    // file) and expires after two hours, inside the reservation's guard window that cleanup and erasure wait out.
+    const summary = { ...result, orphans, unknownPaths, scanCursor: complete ? page.cursor : (cursor ?? null) };
+    const bad = result.failed || unknownPaths;
     await finishScheduledJobRun({ supabase: client, runId, status: bad ? 'error' : 'success', summary });
     return summary;
   } catch {

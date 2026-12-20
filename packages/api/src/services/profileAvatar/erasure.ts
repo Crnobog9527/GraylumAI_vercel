@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { storageFor } from '../../lib/fileStore';
 import type { ErasureStorageAdapter } from '../accountErasure/processor';
 import { AVATAR_BUCKET, isAvatarObjectPath } from './storage';
 
@@ -11,11 +12,12 @@ export type ErasureBucket = {
   remove(paths: string[]): PromiseLike<{ data: unknown; error: unknown }>;
 };
 type Bucket = ErasureBucket;
-export type AvatarErasureClient = { storage: { from(bucket: string): Bucket } };
+/** Any service client (the files are in R2); a test passes `fileStorage`. */
+export type AvatarErasureClient = object;
 
 type Cleaned = Awaited<ReturnType<ErasureStorageAdapter['cleanSubject']>>;
 
-/** Erasure of everything under `<profile id>/` in one service-only bucket: every object there is the subject's own (no
+/** Erasure of everything under `<profile id>/` in one service-only folder: every object there is the subject's own (no
  * references to classify). Complete only when a fresh listing after the deletes is empty; any failure is "not yet", never
  * "done", so Auth deletion waits for the next run. A folder or a name the service never writes is left for a person. Shared by
  * the avatar and the Shotviva photo buckets. */
@@ -41,9 +43,9 @@ export async function cleanOwnPrefix(bucket: Bucket, profileId: string, owns: (p
   } catch { return unknown; }
 }
 
-/** Erasure of everything under `<profile id>/` in the avatar bucket. */
+/** Erasure of everything under `<profile id>/` in the avatar folder. */
 export function createAvatarErasureAdapter(client: AvatarErasureClient): ErasureStorageAdapter {
-  return { cleanSubject: profileId => cleanOwnPrefix(client.storage.from(AVATAR_BUCKET), profileId,
+  return { cleanSubject: profileId => cleanOwnPrefix(storageFor(client).from(AVATAR_BUCKET), profileId,
     path => isAvatarObjectPath(path, profileId),
     { unknown: 'ERASURE_AVATAR_STORAGE_UNKNOWN', review: 'ERASURE_AVATAR_STORAGE_REVIEW' }) };
 }

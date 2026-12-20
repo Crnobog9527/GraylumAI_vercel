@@ -15,7 +15,7 @@ beforeEach(()=>{
  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://synthetic.supabase.co');
  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','synthetic-service-value');
  mocks.create.mockReturnValue({synthetic:true});
- mocks.cleanup.mockResolvedValue({checked:2,released:1,pending:1,failed:0,unknownPaths:0,storageGuard:true,scanCursor:'internal-cursor'});
+ mocks.cleanup.mockResolvedValue({checked:2,released:1,pending:1,failed:0,unknownPaths:0,scanCursor:'internal-cursor'});
  mocks.photos.mockResolvedValue({removed:3,failed:0});
 });
 it('denies unauthorized cron before any client or cleanup work',async()=>{
@@ -34,11 +34,6 @@ it('deletes the photos of deleted conversations on every run, and a photo it cou
  await GET(new Request('https://synthetic.test/api/cron/library-cleanup'));
  expect(mocks.photos).toHaveBeenCalledWith({synthetic:true});
  mocks.photos.mockResolvedValue({removed:0,failed:2});
- const response=await GET(new Request('https://synthetic.test/api/cron/library-cleanup'));
- expect(response.status).toBe(500);expect((await response.json()).success).toBe(false);
-});
-it('fails the run when the storage write guard is missing',async()=>{
- mocks.cleanup.mockResolvedValue({checked:0,released:0,pending:0,failed:0,unknownPaths:0,storageGuard:false});
  const response=await GET(new Request('https://synthetic.test/api/cron/library-cleanup'));
  expect(response.status).toBe(500);expect((await response.json()).success).toBe(false);
 });

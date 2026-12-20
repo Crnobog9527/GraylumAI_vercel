@@ -26,10 +26,17 @@ function storage(names: string[] = [], bytes: Uint8Array = JPEG) {
         .slice(options.offset, options.offset + options.limit) })),
     remove: vi.fn(async (paths: string[]) => { removed.push(paths); paths.forEach(path => store.delete(path)); return { data: [], error: null }; }),
     download: vi.fn(async (path: string) => store.has(path) ? { data: new Blob([bytes as BlobPart]), error: null } : { data: null, error: new Error('none') }),
+    // Stored an hour ago unless listed in `fresh`.
+    listFrom: vi.fn(async (options: { startAfter: string; limit: number }) => {
+      const after = [...store].sort().filter(name => name > options.startAfter);
+      return { error: null, data: { objects: after.slice(0, options.limit).map(name => ({ name, size: 3,
+        createdAt: new Date(fresh.has(name) ? Date.now() : Date.now() - 3_600_000).toISOString() })), truncated: after.length > options.limit } };
+    }),
   };
+  const fresh = new Set<string>();
   const from = vi.fn(() => bucket);
   const rpc = vi.fn(async () => ({ data: [...store], error: null }));
-  return { client: { storage: { from }, rpc } as unknown as ChatPhotoClient, store, bucket, from, rpc, removed };
+  return { client: { fileStorage: { from }, rpc } as unknown as ChatPhotoClient, store, bucket, from, rpc, removed, fresh };
 }
 
 describe('photo names', () => {
@@ -129,21 +136,38 @@ describe('deletion: with the turn that saved nothing, with the conversation, wit
     expect(await removeSessionPhotos({} as ChatPhotoClient, ME, SESSION)).toBe(0);
   });
 
-  it('the cron deletes what the database names as orphaned, in batches; a strange name or a failure fails the run', async () => {
+  it('the cron looks at stored photos at least ten minutes old and deletes those the database names as orphaned', async () => {
     const names = Array.from({ length: 150 }, (_, n) => photo(ME, SESSION, n + 1));
-    const s = storage();
+    const s = storage([...names, photo(ME, SESSION_2, 1)]);
+    s.fresh.add(photo(ME, SESSION_2, 1));
     s.rpc.mockResolvedValueOnce({ data: names, error: null });
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 150, failed: 0 });
-    expect(s.rpc).toHaveBeenCalledWith('chat_photos_orphaned', { p_limit: 500 });
+    const asked = (s.rpc.mock.calls[0] as unknown as [string, { p_names: string[] }]);
+    expect(asked[0]).toBe('chat_photos_orphaned_among');
+    expect([...asked[1].p_names].sort()).toEqual([...names].sort());
     expect(s.removed.map(batch => batch.length)).toEqual([100, 50]);
+  });
+
+  it('a strange name, a failed listing, lookup or deletion fails the run', async () => {
+    const s = storage([photo(ME, SESSION, 1)]);
     s.rpc.mockResolvedValueOnce({ data: [photo(ME, SESSION, 1), `${ME}/odd.jpg`], error: null });
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 1, failed: 1 });
     expect(s.removed.at(-1)).toEqual([photo(ME, SESSION, 1)]);
+    s.store.add(photo(ME, SESSION, 2));
     s.rpc.mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 1 });
-    s.rpc.mockResolvedValueOnce({ data: [photo(ME, SESSION, 1)], error: null });
+    s.rpc.mockResolvedValueOnce({ data: [photo(ME, SESSION, 2)], error: null });
     s.bucket.remove.mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
     expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 1 });
+    s.bucket.listFrom.mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
+    expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 1 });
+  });
+
+  it('nothing old enough: the database is not asked', async () => {
+    const s = storage([photo(ME, SESSION, 1)]);
+    s.fresh.add(photo(ME, SESSION, 1));
+    expect(await cleanOrphanPhotos(s.client)).toEqual({ removed: 0, failed: 0 });
+    expect(s.rpc).not.toHaveBeenCalled();
   });
 
   it('account erasure removes every photo of the account and is complete only when none is left', async () => {

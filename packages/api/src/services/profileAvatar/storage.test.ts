@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { AVATAR_MAX_BYTES, avatarPublicUrl, isAvatarObjectPath, ownedAvatarPath, replaceProfileAvatar, sniffAvatarType } from './storage';
+import { AVATAR_MAX_BYTES, AVATAR_SIGNED_SECONDS, avatarPublicUrl, avatarSignedUrl, isAvatarObjectPath, ownedAvatarPath, replaceProfileAvatar,
+  sniffAvatarType } from './storage';
 
 const SUPABASE = 'https://proj.supabase.co';
 const me = '00000000-0000-4000-8000-000000000001';
@@ -41,12 +42,12 @@ function fake(row: { avatar_url: string | null; status?: string; is_deleted?: st
         return chain;
       },
     }),
-    storage: { from: vi.fn(() => ({ upload, remove })) },
+    fileStorage: { from: vi.fn(() => ({ upload, remove })) },
   };
   return { client, state, objects, upload, remove };
 }
 const run = (f: ReturnType<typeof fake>, bytes: Uint8Array, n = 9) =>
-  replaceProfileAvatar({ client: f.client as never, supabaseUrl: SUPABASE, profileId: me, bytes, objectId: obj(n) });
+  replaceProfileAvatar({ client: f.client as never, profileId: me, bytes, objectId: obj(n) });
 
 describe('avatar rules', () => {
   it('reads the type from the bytes: JPEG, PNG, WebP only', () => {
@@ -57,31 +58,45 @@ describe('avatar rules', () => {
   });
 
   it('only this profile\'s own uploads count as its avatar file', () => {
-    const mine = avatarPublicUrl(SUPABASE, `${me}/${obj(1)}.webp`);
-    expect(mine).toBe(`${SUPABASE}/storage/v1/object/public/profile-avatars/${me}/${obj(1)}.webp`);
-    expect(ownedAvatarPath(SUPABASE, me, mine)).toBe(`${me}/${obj(1)}.webp`);
-    expect(ownedAvatarPath(SUPABASE, other, mine)).toBeNull();
-    for (const url of [null, '', 'https://lh3.googleusercontent.com/a/x', `${mine}?x=1`, mine.replace('/public/', '/sign/'),
-      `${SUPABASE}/storage/v1/object/public/profile-avatars/${me}/..%2F${other}/${obj(1)}.webp`,
-      `https://evil.test/storage/v1/object/public/profile-avatars/${me}/${obj(1)}.webp`]) {
-      expect(ownedAvatarPath(SUPABASE, me, url)).toBeNull();
+    const mine = avatarPublicUrl(`${me}/${obj(1)}.webp`);
+    expect(mine).toBe(`/api/avatars/${me}/${obj(1)}.webp`);
+    expect(ownedAvatarPath(me, mine)).toBe(`${me}/${obj(1)}.webp`);
+    expect(ownedAvatarPath(other, mine)).toBeNull();
+    for (const url of [null, '', 'https://lh3.googleusercontent.com/a/x', `${mine}?x=1`, `https://evil.test${mine}`,
+      // An avatar stored on Supabase before STORAGE-R2 is not this service's file any more.
+      `${SUPABASE}/storage/v1/object/public/profile-avatars/${me}/${obj(1)}.webp`,
+      `/api/avatars/${me}/..%2F${other}/${obj(1)}.webp`, `/api/avatars/${other}/${obj(1)}.webp`]) {
+      expect(ownedAvatarPath(me, url)).toBeNull();
     }
     expect(isAvatarObjectPath(`${me}/${obj(1)}.svg`)).toBe(false);
-    expect(() => avatarPublicUrl(SUPABASE, `${me}/../x.png`)).toThrow();
+    expect(() => avatarPublicUrl(`${me}/../x.png`)).toThrow();
+  });
+});
+
+describe('avatarSignedUrl (behind /api/avatars/)', () => {
+  it('signs only names the service writes, for an hour', async () => {
+    const createSignedUrl = vi.fn(async () => ({ data: { signedUrl: 'https://r2.test/signed' }, error: null }));
+    const storage = { from: vi.fn(() => ({ createSignedUrl })) } as never;
+    expect(await avatarSignedUrl(`${me}/${obj(1)}.png`, storage)).toBe('https://r2.test/signed');
+    expect(createSignedUrl).toHaveBeenCalledWith(`${me}/${obj(1)}.png`, AVATAR_SIGNED_SECONDS);
+    for (const path of [`${me}/../x.png`, `${me}/${obj(1)}.svg`, `${me}`, 'x/y.png']) expect(await avatarSignedUrl(path, storage)).toBeNull();
+    expect(createSignedUrl).toHaveBeenCalledTimes(1);
+    createSignedUrl.mockResolvedValueOnce({ data: null, error: new Error('down') } as never);
+    expect(await avatarSignedUrl(`${me}/${obj(1)}.png`, storage)).toBeNull();
   });
 });
 
 describe('replaceProfileAvatar', () => {
   it('stores the new avatar, points the profile at it and deletes the previous upload', async () => {
     const oldPath = `${me}/${obj(1)}.png`;
-    const f = fake({ avatar_url: avatarPublicUrl(SUPABASE, oldPath) });
+    const f = fake({ avatar_url: avatarPublicUrl(oldPath) });
     f.objects.add(oldPath);
     const result = await run(f, webp);
     const path = `${me}/${obj(9)}.webp`;
-    expect(result).toEqual({ status: 200, avatarUrl: avatarPublicUrl(SUPABASE, path) });
-    expect(f.state.avatar_url).toBe(avatarPublicUrl(SUPABASE, path));
+    expect(result).toEqual({ status: 200, avatarUrl: avatarPublicUrl(path) });
+    expect(f.state.avatar_url).toBe(avatarPublicUrl(path));
     expect([...f.objects]).toEqual([path]);
-    expect(f.client.storage.from).toHaveBeenCalledWith('profile-avatars');
+    expect(f.client.fileStorage.from).toHaveBeenCalledWith('profile-avatars');
     expect(f.upload).toHaveBeenCalledWith(path, webp, { contentType: 'image/webp', upsert: false, cacheControl: '3600' });
   });
 
@@ -121,7 +136,7 @@ describe('replaceProfileAvatar', () => {
 
   it('two uploads at once: one wins, the loser deletes its own file, the stored URL never points at a deleted file', async () => {
     const oldPath = `${me}/${obj(1)}.png`;
-    const f = fake({ avatar_url: avatarPublicUrl(SUPABASE, oldPath) });
+    const f = fake({ avatar_url: avatarPublicUrl(oldPath) });
     f.objects.add(oldPath);
     // The other upload commits first, right before this one's compare-and-set.
     const winner = `${me}/${obj(7)}.png`;
@@ -129,12 +144,12 @@ describe('replaceProfileAvatar', () => {
     f.client.from = ((original) => () => {
       const table = original();
       return { ...table, update: (values: { avatar_url: string }) => {
-        if (!raced && values.avatar_url.includes(obj(9))) { raced = true; f.objects.add(winner); f.state.avatar_url = avatarPublicUrl(SUPABASE, winner); }
+        if (!raced && values.avatar_url.includes(obj(9))) { raced = true; f.objects.add(winner); f.state.avatar_url = avatarPublicUrl(winner); }
         return table.update(values);
       } };
     })(f.client.from);
     expect(await run(f, png)).toEqual({ status: 409, error: '头像刚刚被更新过，请再试一次' });
-    expect(f.state.avatar_url).toBe(avatarPublicUrl(SUPABASE, winner));
+    expect(f.state.avatar_url).toBe(avatarPublicUrl(winner));
     expect(f.objects.has(winner)).toBe(true);
     expect(f.objects.has(`${me}/${obj(9)}.png`)).toBe(false);
   });
@@ -148,7 +163,7 @@ describe('replaceProfileAvatar', () => {
 
   it('an unclear write is read back: committed means success, not committed means the new file is discarded', async () => {
     const committed = fake({ avatar_url: null }, { writeError: true, beforeWrite: () => {
-      committed.state.avatar_url = avatarPublicUrl(SUPABASE, `${me}/${obj(9)}.png`);
+      committed.state.avatar_url = avatarPublicUrl(`${me}/${obj(9)}.png`);
     } });
     expect((await run(committed, png)).status).toBe(200);
     const lost = fake({ avatar_url: null }, { writeError: true });
@@ -158,7 +173,7 @@ describe('replaceProfileAvatar', () => {
 
   it('only the signed-in profile is written: another profile id is never looked up or changed', async () => {
     const f = fake({ avatar_url: null });
-    const result = await replaceProfileAvatar({ client: f.client as never, supabaseUrl: SUPABASE, profileId: other, bytes: png });
+    const result = await replaceProfileAvatar({ client: f.client as never, profileId: other, bytes: png });
     expect(result.status).toBe(503);
     expect(f.upload).not.toHaveBeenCalled();
     expect(f.state.avatar_url).toBeNull();

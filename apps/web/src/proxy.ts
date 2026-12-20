@@ -289,8 +289,9 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
 
   if (isPublicPricingEntryPath(pathname)) return createPublicPricingRedirect(request);
   // These handlers own session refresh after the IP/batch gates. The tRPC handler also enforces maintenance.
+  // Avatars (STORAGE-R2) are public: the route only redirects to a short-lived R2 URL and needs no session.
   const privateImage = request.method === 'GET'
-    && (pathname === '/api/chat-photos/view' || pathname === '/api/connectors/shotviva/image');
+    && (pathname === '/api/chat-photos/view' || pathname === '/api/connectors/shotviva/image' || pathname.startsWith('/api/avatars/'));
   if (privateImage || pathname.startsWith('/api/trpc/') ||
       (isPublicSitePath(pathname) && !pathname.startsWith('/api') && pathname !== '/maintenance')) {
     return NextResponse.next({ request });

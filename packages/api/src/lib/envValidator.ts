@@ -151,6 +151,14 @@ const envSchema = z.object({
   WAFFO_TEST_PRIVATE_KEY: optionalString,
   WAFFO_TEST_WEBHOOK_PUBLIC_KEY: optionalString,
 
+  // STORAGE-R2 (Owner 2026-12-20): this environment's Cloudflare R2 bucket for all user files. The access key is scoped to
+  // that one bucket (Object Read & Write) and entered by the Owner. R2_ENDPOINT only points a local run at a stand-in.
+  R2_ACCOUNT_ID: optionalString,
+  R2_BUCKET: optionalString,
+  R2_ACCESS_KEY_ID: optionalString,
+  R2_SECRET_ACCESS_KEY: optionalString,
+  R2_ENDPOINT: optionalString,
+
   // INTEGRATION-SHOTVIVA: the Shotviva origin the connector calls (https://shotviva.com in production). Unset: connector off.
   SHOTVIVA_BASE_URL: optionalString,
 

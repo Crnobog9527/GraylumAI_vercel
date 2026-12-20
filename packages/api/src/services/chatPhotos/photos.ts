@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { randomUUID } from 'node:crypto';
+import { sampleFolder, storageFor, type FileStorage } from '../../lib/fileStore';
 import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import type { ErasureStorageAdapter } from '../accountErasure/processor';
@@ -9,7 +10,8 @@ import { CHAT_MAX_IMAGES } from '../turn/provider/imageInput';
 /*
  * Chat photos (Owner 2026-11-13: "用户上传的照片在聊天记录里面，应该要做到常驻长期保存呀……" and "同意，用 Supabase"). The images a
  * user sends with a message are kept with that message, so the conversation shows them when it is read again and a later
- * message can still make an image from one (INTEGRATION-SHOTVIVA). Private bucket, service role only (migration chat_photos).
+ * message can still make an image from one (INTEGRATION-SHOTVIVA). Private folder of the R2 bucket, service only (STORAGE-R2,
+ * Owner 2026-12-20, replaces the Supabase bucket of migration chat_photos).
  * Only the owner sees them (the signed-in view route) and Shotviva reads one at a time through a few-minutes signed address
  * (grant.ts). No time or count limit. Deleted with the conversation (removeSessionPhotos right away, cleanOrphanPhotos as the
  * backstop in the 5-minute library-cleanup cron) and with the account (createChatPhotoErasureAdapter).
@@ -33,11 +35,15 @@ export type ChatPhotoBucket = ErasureBucket & {
   list(prefix: string, options: { limit: number; offset: number; sortBy: { column: string; order: string }; search?: string }):
     PromiseLike<Result<unknown>>;
   download(path: string): PromiseLike<Result<Blob | null>>;
+  listFrom(options: { startAfter: string; limit: number }):
+    PromiseLike<Result<{ objects: { name: string; createdAt: string; size: number }[]; truncated: boolean } | null>>;
 };
+/** The service's client: its rpc, and the file storage (R2; a test passes `fileStorage`). */
 export type ChatPhotoClient = {
-  storage: { from(bucket: string): ChatPhotoBucket };
-  rpc(name: 'chat_photos_orphaned', args: { p_limit: number }): PromiseLike<Result<unknown>>;
+  fileStorage?: { from(bucket: string): ChatPhotoBucket } | FileStorage;
+  rpc(name: 'chat_photos_orphaned_among', args: { p_names: string[] }): PromiseLike<Result<unknown>>;
 };
+const photoBucket = (client: object) => storageFor(client).from(CHAT_PHOTO_BUCKET) as ChatPhotoBucket;
 export type ChatPhoto = { path: string; turnId: number; index: number };
 
 /** `<profile id>/<session id>.<turn id>.<n>.<random uuid>.jpg`: the only names the service writes. */
@@ -73,7 +79,7 @@ export async function keepTurnPhotos(input: { client: ChatPhotoClient; profileId
     const path = `${input.profileId}/${input.sessionId}.${input.turnId}.${index}.${(input.objectId ?? randomUUID)()}.jpg`;
     if (!isChatPhotoPath(path, input.profileId, input.sessionId)) return;
     try {
-      const uploaded = await input.client.storage.from(CHAT_PHOTO_BUCKET)
+      const uploaded = await photoBucket(input.client)
         .upload(path, bytes, { contentType: 'image/jpeg', upsert: false, cacheControl: 'private, max-age=0' });
       if (uploaded.error || uploaded.data?.path !== path) throw new Error('upload');
       kept.push({ path, turnId: input.turnId, index });
@@ -89,7 +95,7 @@ const listedNames = (data: unknown): string[] => Array.isArray(data)
 /** Every photo of a conversation, by turn and position. Nothing on a failure (the page then shows the message without them). */
 export async function sessionPhotos(client: ChatPhotoClient, profileId: string, sessionId: string): Promise<ChatPhoto[]> {
   if (!ID.test(profileId) || !ID.test(sessionId)) return [];
-  const bucket = client.storage.from(CHAT_PHOTO_BUCKET);
+  const bucket = photoBucket(client);
   const photos: ChatPhoto[] = [];
   for (let offset = 0; offset < MAX_LISTED; offset += PAGE) {
     const listed = await swallow('chat_photo_list_failed', bucket.list(profileId,
@@ -110,7 +116,7 @@ export async function sessionPhotos(client: ChatPhotoClient, profileId: string, 
 export async function readOwnPhoto(client: ChatPhotoClient, profileId: string, path: string | null):
   Promise<{ ok: true; bytes: Uint8Array } | { ok: false; status: 404 }> {
   if (!path || !ID.test(profileId) || !isChatPhotoPath(path, profileId)) return { ok: false, status: 404 };
-  const downloaded = await swallow('chat_photo_read_failed', client.storage.from(CHAT_PHOTO_BUCKET).download(path), null);
+  const downloaded = await swallow('chat_photo_read_failed', photoBucket(client).download(path), null);
   if (!downloaded || downloaded.error || !downloaded.data) return { ok: false, status: 404 };
   const bytes = new Uint8Array(await downloaded.data.arrayBuffer());
   return isJpeg(bytes) && bytes.byteLength <= CHAT_PHOTO_MAX_BYTES ? { ok: true, bytes } : { ok: false, status: 404 };
@@ -122,7 +128,7 @@ async function removePaths(client: ChatPhotoClient, paths: string[], label: stri
   for (let index = 0; index < paths.length; index += PAGE) {
     const batch = paths.slice(index, index + PAGE);
     try {
-      const result = await client.storage.from(CHAT_PHOTO_BUCKET).remove(batch);
+      const result = await photoBucket(client).remove(batch);
       if (result.error) throw new Error('remove');
       removed += batch.length;
     } catch { failed += batch.length; }
@@ -149,10 +155,20 @@ export async function removeSessionPhotos(client: ChatPhotoClient, profileId: st
   }
 }
 
-/** The cron's backstop: deletes the photos whose conversation the database says is deleted or gone. `failed` counts names that
- * could not be read or deleted (a name the service never writes is not deleted on a guess), so the run reports an error. */
-export async function cleanOrphanPhotos(client: ChatPhotoClient, limit = 500): Promise<{ removed: number; failed: number }> {
-  const listed = await swallow('chat_photo_orphans_failed', client.rpc('chat_photos_orphaned', { p_limit: limit }), null);
+/** Photos younger than this are never swept: a turn stores its photos before its message is saved. */
+const ORPHAN_MIN_AGE_MS = 10 * 60_000;
+/** The cron's backstop: of a sample of stored photos (sampleFolder), deletes those whose conversation the database says is
+ * deleted or gone. `failed` counts names that could not be read or deleted (a name the service never writes is not deleted
+ * on a guess), so the run reports an error. */
+export async function cleanOrphanPhotos(client: ChatPhotoClient, limit = 1000, now = Date.now()): Promise<{ removed: number; failed: number }> {
+  let sampled: { name: string; createdAt: string }[];
+  try { sampled = await sampleFolder(photoBucket(client), { max: limit }); } catch {
+    logger.warn('system', 'chat_photo_orphans_failed', {});
+    return { removed: 0, failed: 1 };
+  }
+  const old = sampled.filter(row => now - Date.parse(row.createdAt) >= ORPHAN_MIN_AGE_MS).map(row => row.name);
+  if (!old.length) return { removed: 0, failed: 0 };
+  const listed = await swallow('chat_photo_orphans_failed', client.rpc('chat_photos_orphaned_among', { p_names: old }), null);
   if (!listed || listed.error || !Array.isArray(listed.data)) return { removed: 0, failed: 1 };
   const names = listed.data.filter((name): name is string => typeof name === 'string');
   const ours = names.filter(name => isChatPhotoPath(name));
@@ -160,8 +176,8 @@ export async function cleanOrphanPhotos(client: ChatPhotoClient, limit = 500): P
   return { removed: result.removed, failed: result.failed + names.length - ours.length };
 }
 
-/** Account erasure: everything under `<profile id>/` in the chat photo bucket, before Auth is deleted. */
-export function createChatPhotoErasureAdapter(client: Pick<ChatPhotoClient, 'storage'>): ErasureStorageAdapter {
-  return { cleanSubject: profileId => cleanOwnPrefix(client.storage.from(CHAT_PHOTO_BUCKET), profileId,
+/** Account erasure: everything under `<profile id>/` in the chat photo folder, before Auth is deleted. */
+export function createChatPhotoErasureAdapter(client: object): ErasureStorageAdapter {
+  return { cleanSubject: profileId => cleanOwnPrefix(photoBucket(client), profileId,
     path => isChatPhotoPath(path, profileId), { unknown: 'ERASURE_CHAT_PHOTO_UNKNOWN', review: 'ERASURE_CHAT_PHOTO_REVIEW' }) };
 }

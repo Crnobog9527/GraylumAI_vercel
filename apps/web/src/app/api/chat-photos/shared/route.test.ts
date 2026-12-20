@@ -11,15 +11,14 @@ const get = (query: string) => GET(new NextRequest(`https://auth-staging.graylum
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://proj.supabase.co');
   mocks.fetchPhoto.mockResolvedValue({ ok: true, bytes: new Uint8Array([0xff, 0xd8, 0xff]) });
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe('GET /api/chat-photos/shared (Shotviva fetches one chat photo)', () => {
-  it('passes the address\'s path and token to Storage\'s own check and returns the JPEG, never cached', async () => {
+  it('passes the address\'s path and token to R2\'s own check and returns the JPEG, never cached', async () => {
     const response = await get(`p=${encodeURIComponent(PATH)}&t=a.b.c`);
-    expect(mocks.fetchPhoto).toHaveBeenCalledWith({ supabaseUrl: 'https://proj.supabase.co', path: PATH, token: 'a.b.c' });
+    expect(mocks.fetchPhoto).toHaveBeenCalledWith({ path: PATH, token: 'a.b.c' });
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/jpeg');
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -35,9 +34,8 @@ describe('GET /api/chat-photos/shared (Shotviva fetches one chat photo)', () => 
     expect(await response.arrayBuffer()).toHaveProperty('byteLength', 0);
   });
 
-  it('without Storage configured it says unavailable and asks nothing', async () => {
-    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+  it('without R2 configured it says unavailable', async () => {
+    mocks.fetchPhoto.mockResolvedValueOnce({ ok: false, status: 503 });
     expect((await get('p=x&t=y')).status).toBe(503);
-    expect(mocks.fetchPhoto).not.toHaveBeenCalled();
   });
 });

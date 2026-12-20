@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     // of the deletion. It never throws, so it runs next to the library cleanup and a failure of either still lets the other finish.
     const [result, photos] = await Promise.all([runLibraryCleanup(client), cleanOrphanPhotos(client)]);
     // Cursor is operational metadata, not returned to HTTP clients.
-    const success = result.failed === 0 && result.unknownPaths === 0 && result.storageGuard === true && photos.failed === 0;
+    const success = result.failed === 0 && result.unknownPaths === 0 && photos.failed === 0;
     return NextResponse.json({ success, checked: result.checked, released: result.released, pending: result.pending,
       photosRemoved: photos.removed }, { status: success ? 200 : 500 });
   } catch { return NextResponse.json({ error: 'Library cleanup failed' }, { status: 500 }); } finally { await flushAlerts(); }

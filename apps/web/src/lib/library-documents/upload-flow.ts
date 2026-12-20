@@ -145,7 +145,8 @@ export async function runLibraryUpload(api: UploadApi, input: Input): Promise<{ 
   return { documentId: grant.documentId };
 }
 
-/** Direct PUT to the storage signed-upload URL, with progress. The body is the file itself. */
+/** Direct PUT to the presigned R2 URL, with progress. The body is the file itself. `If-None-Match: *` is signed into the
+ * URL: the upload can create the object once and never replace it. */
 export function putSignedUpload(
   url: string, file: Blob, contentType: UploadContentType, onProgress: (fraction: number) => void,
 ): Promise<void> {
@@ -157,7 +158,7 @@ export function putSignedUpload(
     const request = new XMLHttpRequest();
     request.open('PUT', url);
     request.setRequestHeader('content-type', contentType);
-    request.setRequestHeader('x-upsert', 'false');
+    request.setRequestHeader('if-none-match', '*');
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(Math.min(1, event.loaded / event.total));
     };

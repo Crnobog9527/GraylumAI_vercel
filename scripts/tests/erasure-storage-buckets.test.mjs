@@ -1,6 +1,8 @@
-// DATA-ERASURE T01: every place that opens a Storage bucket opens a bucket account erasure already clears.
-// Each storage.from(...) call is checked by its argument: a new call site, or a call in a reviewed file that
-// opens anything else, fails here until its erasure path is reviewed and listed.
+// DATA-ERASURE T01: every place that opens a file folder opens one account erasure already clears.
+// Each storage.from(...) / storageFor(...).from(...) call is checked by its argument: a new call site, or a call in a
+// reviewed file that opens anything else, fails here until its erasure path is reviewed and listed.
+// STORAGE-R2 (Owner 2026-12-20): the folders are the top folders of the R2 bucket (FILE_KINDS in lib/fileStore), each the
+// former Supabase bucket of the same name.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -36,7 +38,8 @@ const CALL_SITES = {
 
 const sources = () => execFileSync('git', ['ls-files', '--', ':(glob)apps/*/src/**', ':(glob)packages/*/src/**'], { cwd: root, encoding: 'utf8' })
   .split('\n').filter(file => /\.(ts|tsx|mjs|js)$/.test(file) && !/(\.test\.|\.integration\.|__tests__\/)/.test(file));
-const storageCalls = source => [...source.matchAll(/storage\s*\.\s*from\s*\(\s*([^)]*?)\s*\)/g)].map(match => match[1]);
+const storageCalls = source => [...source.matchAll(/(?:\bstorage|\bstorageFor\([^()]*\))\s*\.\s*from\s*\(\s*([^)]*?)\s*\)/g)]
+  .map(match => match[1]);
 function resolveBucket(argument, definedIn) {
   const literal = /^'([a-z0-9-]+)'$/.exec(argument);
   if (literal) return definedIn === null ? literal[1] : undefined;
@@ -73,6 +76,17 @@ test('a call in a reviewed file that opens another bucket is caught', () => {
   assert.deepEqual(storageCalls(source).filter(argument => !Object.hasOwn(CALL_SITES[file], argument)), ["'unhandled-private-files'"]);
   assert.equal(resolveBucket('BUCKET', null), undefined);
   assert.equal(resolveBucket("'library-documents'", 'packages/api/src/services/library/content.ts'), undefined);
+});
+
+test('every folder of the file store is one account erasure clears, and no other', () => {
+  const kinds = /export const FILE_KINDS = \[([^\]]*)\]/.exec(read('packages/api/src/lib/fileStore/index.ts'))?.[1];
+  assert.ok(kinds, 'FILE_KINDS is declared');
+  assert.deepEqual([...kinds.matchAll(/'([a-z0-9-]+)'/g)].map(m => m[1]).sort(), Object.keys(ERASED_BUCKETS).sort());
+});
+
+test('the R2 form of a call is recognized', () => {
+  assert.deepEqual(storageCalls("storageFor(input.client)\n  .from(CHAT_PHOTO_BUCKET); client.storage.from('x')"),
+    ['CHAT_PHOTO_BUCKET', "'x'"]);
 });
 
 test('no code creates a bucket on its own', () => {
