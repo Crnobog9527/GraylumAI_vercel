@@ -108,7 +108,12 @@
 
 - 价格（1080p）：Turbo 每秒 15 积分、标准版每秒 30 积分，用户自己选；先不开放 2K。只有 Pro 和 Gold 能用，免费用户弹现有付费墙。数字分身创建费按实际成本乘现有倍率收积分。
 - HeyGen 接口账号由 Owner 开通，密钥由 Owner 自己填进 staging 后台；本条不授权 AI 新增或修改密钥。
-- 存储：Owner 提出考虑改用 Cloudflare 存储桶，范围和是否占资料库容量待确认；这一点不取代 2026-11-13 "照片存在 Supabase Storage 私有桶、不新增 R2" 的决定，确认后再写明取代关系。
+- 存储：Owner 提出考虑改用 Cloudflare 存储桶，又问整站从 Vercel 搬到 Cloudflare 部署会不会更好（g-graylum#1060、#1066）。评估后（g-graylum#1071：Cloudflare 对 Next.js 16 的支持仍不成熟、评审团等功能依赖回复后继续执行超过 30 秒、数据库在单一地区、预览环境更弱，每月只省几十美元），Owner 选（g-graylum#1073）：
+
+> 网站部署和文件存储怎么定：网站留 Vercel，文件全搬 R2（推荐）
+
+- 网站继续部署在 Vercel，不搬。全站用户文件（资料库上传、聊天图片、头像、工单附件，以及新的数字人录像和成片）都放 Cloudflare R2，只维护一套文件存储；作为单独任务 STORAGE-R2 做，和 AVATAR-VIDEO 并行。取代 2026-11-13 "照片存在 Supabase Storage 的私有桶里，不新增 R2"中"存在 Supabase、不新增 R2"这一部分（只有本人能看、给出几分钟有效的临时地址不变）。
+- Cloudflare 账号、存储桶和访问密钥由 Owner 开通并自己填进 staging 后台；本条不授权 AI 新增密钥，也不授权改动正式环境。已经验收过的四处上传功能，搬完后要重新验收。数字人视频是否占资料库容量，随 STORAGE-R2 方案另定。
 
 **2026-12-17：定位流程的付费墙、报告到定稿、清单引导按新界面稿改（PAYWALL、POSITIONING-FIX；取代定稿后自动弹选题窗口、定稿后底栏的"修订定位，保留原版本"入口，以及付费墙 v25 的评审团示例和只显示一句话的 Pro 界面）**
 
@@ -4973,6 +4978,7 @@ node scripts/plan-progress.mjs --ref origin/staging
 | | IMAGE-GEN | **已关闭（2026-11-14，Owner 决定不做）**。图片生成（Owner 2026-10-27 列为上线后立即开发的核心功能；2026-11-03 选 A：11-15 照常上线，上线后第一个大版本，目标 11-25 左右）：Agent 对话生图、教练环节封面生成、左侧导航"图片创作"模板模块、一键做同款。方案与模型对比见 [IMAGE-GEN-PLAN](tasks/IMAGE-GEN-PLAN.md)（[#1687](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1687)）及 Master Plan 第 2.1 节 2026-11-03 逐条决定。**2026-11-05 Owner 改方向：图片生成交给 Shotviva，作为连接器嵌入 Graylum、不做内部结算（第 2.1 节 2026-11-05）；拟归入 INTEGRATION-BASE 连接器框架，这一点是总控的理解、Owner 未确认，所以下面“依赖”列暂不改；** 上线前只出方案，不占开发人力；方案不授权对正式环境开启、合并 main、花钱或新增密钥 | CORE-PATH-V2、REL-1 | 高 | 大 / 多个 | 关闭：Owner 2026-11-14 决定不做（第 2.1 节） |
 | | EXPERT-CONSULT | 真人专家诊断的预约入口（**2026-11-04 Owner 选 A：推迟到上线后**，第 2.1 节 2026-11-04；#1060 已合并的代码保留；第 2.1 节第 51 项，[记录 L](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5972732100)、[记录 Q](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5980762284)、[记录 R](https://github.com/Crnobog9527/GraylumAI_vercel/pull/618#issuecomment-5980780017)）：放在报告末尾、价格页和工作室版联系入口；只面向已有数据基础的账号，卡片写"预约咨询，免费询价"，不写价格；用户填写需求和联系方式，提交后通知 Owner，由 Owner 线下跟进。不做"同意专家查看报告"的授权开关，资料由用户自己导出后发来；授权查看功能上线时不做。咨询费不进产品结账流程（Stripe 或线下收款，税务由 Owner 处理）。联系方式按个人数据处理，接入账号注销和数据保留规则 | PAYWALL（入口位置）、DATA-ERASURE | 高 | 小 / 1–2 | — |
 | | AVATAR-VIDEO | 数字人口播视频（Owner 2026-12-20，第 2.1 节）：用户用照片或训练视频建自己的数字人、克隆声音，选资料库里的口播稿生成本人出镜的口播视频，按积分计费；供应商首选 HeyGen 官方接口（Avatar 6）。方案见 [AVATAR-VIDEO](tasks/AVATAR-VIDEO.md)；价格、会员档、供应商账号和密钥待 Owner 决定，没有实测预算前只用模拟响应开发 | BILL-PAYG、DATA-ERASURE | 高 | 大 / 5–6 | — |
+| | STORAGE-R2 | 全站用户文件从 Supabase Storage 搬到 Cloudflare R2（Owner 2026-12-20，第 2.1 节）：资料库上传、聊天图片、头像、工单附件和数字人文件共用一套存储层；容量统计、孤儿文件清理、注销删除改为不依赖 `storage.objects`；staging 测试文件按需复制或重建；搬完四处上传功能重新验收。Cloudflare 账号和密钥由 Owner 开通填写 | DATA-ERASURE | 高 | 中 / 2–3 | — |
 
 **已应用到 staging 的迁移**（总控记录，2026-10-16）：0263（version 20261016094713）、0264（20261016110732）、0265（20261016141209）、0266（20261016145300，邀请码下线，按"先部署代码、再应用迁移"的顺序做，记录在 [#988](https://github.com/Crnobog9527/GraylumAI_vercel/pull/988) 评论里）、0267（20261016153437）。正式环境一律另获批准。
 
