@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { ChevronLeft, ChevronRight, LogOut, MessageSquareText, Shield } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, MessageSquareText, Shield, Plug } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { profileTabHref, type ProfileTab } from '@/lib/profile-tabs';
 import { PROFILE_MENU_ITEMS, useProfileLogout } from './profile-menu';
@@ -52,6 +52,8 @@ export function ProfileMobileHub({ name, initial, avatarUrl, membership, credits
 
       <p className={styles.caption}>其他</p>
       <ul className={styles.rows}>
+        <li><a className={styles.row} href="/app/integrations">
+          <Plug size={19} strokeWidth={1.7} aria-hidden="true" /><span>集成</span><ChevronRight size={18} aria-hidden="true" /></a></li>
         <li><button type="button" className={styles.row} onClick={onFeedback}>
           <MessageSquareText size={19} strokeWidth={1.7} aria-hidden="true" /><span>在线反馈</span>
           <ChevronRight size={18} aria-hidden="true" /></button></li>

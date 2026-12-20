@@ -33,7 +33,10 @@
 .global a{text-decoration:none;color:#262626}
 .brand{display:flex;align-items:center;gap:9px;font-size:20px;font-weight:600;letter-spacing:-.03em}
 .brand img{width:28px;height:28px;border-radius:7px;object-fit:contain;background:#222}
-.global nav{display:flex;align-items:center;gap:8px;height:100%}
+.global nav{display:flex;align-items:center;gap:8px;height:100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+.global nav::-webkit-scrollbar{display:none}
+.global nav a{flex:none}
+@media(max-width:639px){.global nav a.wideOnly{display:none}}
 .global nav a{display:flex;align-items:center;height:100%;padding:0 13px;color:#666;font-size:14px}
 .global nav a[aria-current=page]{border-bottom:1px solid #555;color:#262626;font-weight:500}
 .globalEnd{display:flex;align-items:center;margin-left:auto;color:#444}.globalEnd button{border:1px solid #e8e8e8;background:#fff}

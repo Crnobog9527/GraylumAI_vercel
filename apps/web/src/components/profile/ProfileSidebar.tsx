@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import Link from 'next/link';
-import { LogOut, Shield } from 'lucide-react';
+import { LogOut, Shield, Plug } from 'lucide-react';
 import { FounderBadge } from '@/components/founder/FounderBadge';
 import type { ProfileTab } from '@/lib/profile-tabs';
 import { PROFILE_MENU_ITEMS as menuItems, useProfileLogout } from './profile-menu';
@@ -66,6 +66,11 @@ const ProfileSidebar = memo(function ProfileSidebar({
               </button>
             );
           })}
+          {/* 集成 moved here from the workspace rail (Owner 2026-12-20, g-graylum#1208): its own page, reached from 个人中心. */}
+          <Link prefetch={false} href="/app/integrations"
+            className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)', border: '1px solid transparent' }}>
+            <Plug className="h-4 w-4" />集成</Link>
         </nav>
       </div>
 

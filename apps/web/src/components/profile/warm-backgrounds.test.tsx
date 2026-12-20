@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/opc/rail-view', () => ({ GlobalHeader: () => <header data-global-header="" /> }));
 vi.mock('@/components/layout/LanguageSwitch', () => ({ LanguageSwitch: () => null }));
+vi.mock('@/components/opc/use-data-review-on', () => ({ useDataReviewOn: () => false }));
 
 import { ProfileShell } from './ProfileShell';
 
