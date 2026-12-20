@@ -87,6 +87,7 @@ export async function cleanupOrphanPage(client: SupabaseClient, storage: Library
 // REL-1 core 7 (6) drill (#1420): the batch, not the 35 s budget, bounds throughput. Staging took about 9 s per 50 rows,
 // so 100 (the most library_cleanup_candidates allows) keeps the budget's margin and doubles what clears within 24 hours.
 export const LIBRARY_CRON_BATCH = 100;
+const R2_CURSOR = 'r2:';
 export async function runLibraryCleanup(client: SupabaseClient) {
   const started = Date.now();
   const runId = await startScheduledJobRun({ supabase: client, jobKey: 'library_cleanup', triggerSource: 'cron' });
@@ -96,15 +97,18 @@ export async function runLibraryCleanup(client: SupabaseClient) {
     const previous = await client.from('scheduled_job_runs').select('summary').eq('job_key', 'library_cleanup')
       .neq('id', runId).not('finished_at', 'is', null).order('started_at', { ascending: false }).limit(1).maybeSingle();
     if (previous.error) throw new Error('LIBRARY_UNAVAILABLE');
-    const cursor = previous.data?.summary?.scanCursor;
+    // STORAGE-R2: R2 continuation tokens are stored as `r2:<token>`; an older Supabase cursor is not R2's and starts over.
+    const saved = previous.data?.summary?.scanCursor;
+    const cursor = typeof saved === 'string' && saved.startsWith(R2_CURSOR) ? saved.slice(R2_CURSOR.length) : undefined;
     const storage = libraryStorage(client);
-    const page = await storage.scan('', typeof cursor === 'string' ? cursor : undefined);
+    const page = await storage.scan('', cursor);
     const orphanResult = await cleanupOrphanPage(client, storage, page, started);
     const { orphans, unknownPaths, complete } = orphanResult;
     // STORAGE-R2: files are no longer rows of Supabase's storage.objects, so its write guard (0376) sees nothing. The same
     // protection now comes from the upload URL itself: it can create the path once (If-None-Match, never overwrite a checked
     // file) and expires after two hours, inside the reservation's guard window that cleanup and erasure wait out.
-    const summary = { ...result, orphans, unknownPaths, scanCursor: complete ? page.cursor : (cursor ?? null) };
+    const next = complete ? page.cursor : (cursor ?? null);
+    const summary = { ...result, orphans, unknownPaths, scanCursor: next === null ? null : R2_CURSOR + next };
     const bad = result.failed || unknownPaths;
     await finishScheduledJobRun({ supabase: client, runId, status: bad ? 'error' : 'success', summary });
     return summary;
