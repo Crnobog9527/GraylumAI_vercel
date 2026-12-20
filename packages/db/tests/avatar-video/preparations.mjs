@@ -48,10 +48,14 @@ export async function checkPreparations(db, actor, other, report) {
   const gold = [actor, randomUUID(), art.workItem, newer, 'standard'];
   assert.deepEqual(await value(sql,gold), { created: true, seconds: 1, rate: 30, estimatedCredits: 30 });
   assert.equal(await credits(),before);
+  assert.equal(await count(),2);
+  const independent = await value('SELECT d7_test.artifacts($1) v', [other]);
+  const kept = [other, randomUUID(), independent.workItem, independent.content, 'turbo'];
+  assert.equal((await value(sql,kept)).created,true);
+  // content_erasure_scope erases all versions of this work item's script together.
   await erase(c, {actor}, 'content', art.content);
-  assert.equal(await count(),1);
-  assert.equal((await value(sql,gold)).created,false);
-  await erase(c, {actor}, 'content', newer);
   assert.equal(await count(),0);
+  await assert.rejects(value(sql,gold), /AVATAR_SCRIPT_CHANGED/);
+  assert.equal((await value(sql,kept)).created,false);
   report.checks.push('preparation defaults off, service only, actor and latest final, duplicate/race, conflicts, no debit, content erasure');
 }
