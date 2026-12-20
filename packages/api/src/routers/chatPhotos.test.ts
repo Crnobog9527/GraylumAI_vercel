@@ -14,7 +14,7 @@ function caller(names: string[], admin = true) {
     data: names.filter(item => item.startsWith(options.search ?? '')).map(item => ({ name: item, id: item })) }));
   const call = chatPhotosRouter.createCaller({ headers: new Headers(), user: { id: ME, email: 'u@example.com', app_metadata: {}, user_metadata: {} },
     profileId: ME, isEmailVerified: true, authProvider: 'email', supabase: scoped, supabaseAuth: scoped, supabasePublic: {},
-    supabaseAdmin: { ...scoped, storage: { from: () => ({ list }) } }, hasSupabaseAdminPrivileges: admin } as never);
+    supabaseAdmin: { ...scoped, fileStorage: { from: () => ({ list }) } }, hasSupabaseAdminPrivileges: admin } as never);
   return { call, list };
 }
 

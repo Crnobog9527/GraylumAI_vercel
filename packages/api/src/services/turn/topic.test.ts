@@ -234,7 +234,7 @@ describe('a topic turn with images (Owner 2026-12-15: every conversation takes t
   it('quotes for images, gives them to the model after the marked words, saves the marked words and keeps the photos', async () => {
     h.chatQuote.mockResolvedValue({ ...quote, imageInput: { maxDataUrlBytes: 819_223, maxEdge: 2048 } });
     const t = harness(), uploads: string[] = [];
-    (t.deps as unknown as { admin: unknown }).admin = { storage: { from: () => ({
+    (t.deps as unknown as { admin: unknown }).admin = { fileStorage: { from: () => ({
       upload: async (path: string) => { uploads.push(path); return { data: { path }, error: null }; } }) } };
     let selected: unknown[] = [];
     h.call.mockResolvedValue('{}');

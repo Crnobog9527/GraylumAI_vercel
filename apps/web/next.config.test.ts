@@ -41,6 +41,7 @@ describe('security response headers', () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain('https://*.supabase.co');
     expect(csp).toContain('wss://*.supabase.co');
+    expect(csp).toMatch(/connect-src [^;]*https:\/\/\*\.r2\.cloudflarestorage\.com/);
     expect(csp).not.toContain('hcaptcha'); // BOT-GUARD: no captcha script, frame or call
     // VOICE-2 PR-7 (Owner 2026-11-14 "同意放开"): only the Google picker's named hosts, never a wildcard; still report-only.
     expect(csp).toContain("frame-src 'self' https://docs.google.com https://accounts.google.com;");

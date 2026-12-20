@@ -33,7 +33,7 @@
       ],
       "regex": "process\\.env\\.",
       "count": "files",
-      "max": 56
+      "max": 55
     },
     {
       "id": "web-error-code-includes",

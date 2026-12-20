@@ -85,28 +85,21 @@ async function setup(credits = 1000, options: { image?: boolean } = {}) {
 }
 
 /** A Supabase client that counts its Postgres round trips by REST path. */
-/** The chat photo bucket as Storage answers it (the local stack has no Storage): what was uploaded and what was removed. */
 const photoStore = { uploads: [] as Array<{ path: string; bytes: Buffer }>, removed: [] as string[] };
-const PHOTO_OBJECT = '/storage/v1/object/chat-photos';
+/** STORAGE-R2: the chat photo folder as the file store answers it (the local stack has no R2): what was uploaded and removed. */
+const photoFiles = { from: () => ({
+  upload: async (path: string, body: Uint8Array) => { photoStore.uploads.push({ path, bytes: Buffer.from(body) }); return { data: { path }, error: null }; },
+  remove: async (paths: string[]) => { photoStore.removed.push(...paths); return { data: paths.map(name => ({ name })), error: null }; },
+}) };
 function countingAdmin() {
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
     if (path.startsWith('/rest/v1/')) calls.push(path.slice('/rest/v1/'.length));
-    if (path.startsWith(`${PHOTO_OBJECT}/`) && init?.method === 'POST') {
-      const key = decodeURIComponent(path.slice(PHOTO_OBJECT.length + 1));
-      photoStore.uploads.push({ path: key, bytes: Buffer.from(await new Response(init.body).arrayBuffer()) });
-      return Response.json({ Key: `chat-photos/${key}`, Id: randomUUID() });
-    }
-    if (path === PHOTO_OBJECT && init?.method === 'DELETE') {
-      const prefixes = (JSON.parse(String(init.body)) as { prefixes: string[] }).prefixes;
-      photoStore.removed.push(...prefixes);
-      return Response.json(prefixes.map(name => ({ name })));
-    }
     return fetch(input, init);
   };
-  const admin = createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false },
-    global: { fetch: fetcher } });
+  const admin = Object.assign(createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false },
+    global: { fetch: fetcher } }), { fileStorage: photoFiles });
   return { admin, calls };
 }
 

@@ -37,7 +37,7 @@ function setup() {
   });
   const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
     events.push(name + (args.p_absent ? ':absent' : ''));
-    return { data: name === 'ticket_upload_begin' ? { admitted: true }
+    return { data: name === 'ticket_upload_admit' ? { admitted: true, others: { count: 0, bytes: 0, minute: 0 } }
       : { released: !state.closedAfterUpload || args.p_absent === true, closed: state.closedAfterUpload }, error: null };
   });
   const bucket = {
@@ -46,13 +46,13 @@ function setup() {
       events.push('upload'); return { data: { path }, error: null };
     }),
     remove: vi.fn(async (_paths: string[]) => { void _paths; events.push('remove'); return { data: [], error: null }; }),
-    list: vi.fn(async (_prefix: string, _options: { search: string; limit: number }) => {
-      void _prefix; void _options;
-      events.push('list'); return { data: [], error: null };
+    list: vi.fn(async (_prefix: string, options: { search?: string; limit: number }) => {
+      void _prefix;
+      events.push(options.search ? 'list' : 'usage'); return { data: [], error: null };
     }),
   };
   const storage = { from: vi.fn(() => bucket) };
-  const auth = { auth: { getUser } }, admin = { from, rpc, storage };
+  const auth = { auth: { getUser } }, admin = { from, rpc, fileStorage: storage };
   mocks.createClient.mockImplementation((_url: string, key: string) => {
     if (key === 'synthetic-anon') return auth;
     if (key === 'synthetic-service') return admin;
@@ -84,12 +84,12 @@ describe('POST /api/upload HTTP boundary', () => {
     expect(Object.keys(body)).toEqual(['path']);
     expect(body.path).toMatch(new RegExp(`^${actor}/[0-9a-f-]{36}\\.png$`));
     expect(body.path).not.toContain('private-original-name');
-    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'ticket_upload_begin', 'upload', 'ticket_upload_finish']);
+    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'usage', 'upload', 'ticket_upload_finish']);
     expect(f.storage.from).toHaveBeenCalledExactlyOnceWith('ticket-attachments');
     expect(f.bucket.upload).toHaveBeenCalledExactlyOnceWith(body.path, Buffer.from(bytes), { contentType: 'image/png', upsert: false });
     const uploadId = body.path.slice(actor.length + 1, -4);
-    expect(f.rpc).toHaveBeenNthCalledWith(1, 'ticket_upload_begin',
-      { p_profile_id: actor, p_upload_id: uploadId, p_bytes: expect.any(Number) });
+    expect(f.rpc).toHaveBeenNthCalledWith(1, 'ticket_upload_admit', { p_profile_id: actor, p_upload_id: uploadId,
+      p_bytes: expect.any(Number), p_stored_count: 0, p_stored_bytes: 0, p_stored_minute: 0 });
     expect(f.rpc).toHaveBeenNthCalledWith(2, 'ticket_upload_finish', { p_profile_id: actor, p_upload_id: uploadId, p_absent: false });
   });
   it.each(['deleted', 'suspended'])('denies %s profile before intent or Storage', async status => {
@@ -132,7 +132,7 @@ describe('POST /api/upload HTTP boundary', () => {
     expect(response.status).toBe(403);
     const body = await response.json();
     expect(Object.keys(body)).toEqual(['error']); expect(body.path).toBeUndefined();
-    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'ticket_upload_begin', 'upload',
+    expect(f.events).toEqual(['auth', 'profiles', 'system_settings', 'usage', 'ticket_upload_admit', 'usage', 'upload',
       'ticket_upload_finish', 'remove', 'list', 'ticket_upload_finish:absent']);
     const path = f.bucket.upload.mock.calls[0][0];
     expect(f.bucket.remove).toHaveBeenCalledExactlyOnceWith([path]);

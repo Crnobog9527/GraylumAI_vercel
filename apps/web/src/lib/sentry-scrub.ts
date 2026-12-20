@@ -31,6 +31,7 @@ export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility',
   'chats', 'cleanup', 'compare', 'estimate', 'tools',
   'connectors', 'shotviva', 'integrations', 'image', // INTEGRATION-SHOTVIVA
   'chat-photos', 'view', 'shared', // chat photos (Owner 2026-11-13)
+  'avatars', // avatar reads through the site (STORAGE-R2)
   'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
   'library', 'library-cleanup', 'login', 'maintenance', 'marketplace', 'models', 'orders', 'packages', 'payment-notices', 'performance',
   'plan', 'positioning', 'postforme', 'preview', 'publish', 'publish-monitor', 'publish-schedule', 'pricing', 'privacy', 'profile', 'prompts',

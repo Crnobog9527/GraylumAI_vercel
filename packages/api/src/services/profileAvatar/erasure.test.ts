@@ -9,7 +9,7 @@ function bucket(pages: unknown[], removed: { error: unknown } = { error: null })
   for (const page of pages) list.mockResolvedValueOnce(page instanceof Error ? { data: null, error: page } : { data: page, error: null });
   const remove = vi.fn().mockResolvedValue({ data: [], error: removed.error });
   const from = vi.fn().mockReturnValue({ list, remove });
-  return { client: { storage: { from } }, list, remove, from };
+  return { client: { fileStorage: { from } }, list, remove, from };
 }
 
 describe('avatar erasure', () => {
