@@ -94,3 +94,16 @@ it('erases only known files and blocks account deletion until a clean rescan', a
   expect(remove).toHaveBeenCalledWith([owner + '/' + job + '-voice.wav']);
   expect(await adapter.cleanSubject(owner)).toMatchObject({ complete: true });
 });
+
+it('recovers a lost storage acknowledgement only for byte-identical media, without overwriting', async () => {
+  const data = new Blob(['same'], { type: 'video/mp4' });
+  const upload = vi.fn().mockResolvedValue({ error: new Error('timeout') });
+  const info = vi.fn().mockResolvedValue({ data: { size: 4, contentType: 'video/mp4' } });
+  const download = vi.fn().mockResolvedValue({ data });
+  const store = media({ fileStorage: { from: () => ({ upload, info, download }) } }, owner, job);
+  await expect(store.save('result.mp4', data)).resolves.toBe(owner + '/' + job + '-result.mp4');
+  const changed = new Blob(['diff'], { type: 'video/mp4' });
+  await expect(store.save('result.mp4', changed)).rejects.toThrow('AVATAR_STORE_CONFLICT');
+  expect(upload).toHaveBeenCalledTimes(2);
+  for (const call of upload.mock.calls) expect(call[2]?.upsert).not.toBe(true);
+});
