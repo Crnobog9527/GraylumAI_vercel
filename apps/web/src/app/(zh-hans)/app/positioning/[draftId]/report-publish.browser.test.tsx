@@ -80,8 +80,8 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
       });
       await page.goto('http://report.test/');
       await page.addScriptTag({ content: code });
-      // T-247 #28: a published page keeps one main 下一步 in the footer, and the 下一步 card in the conversation.
-      const footer = state === 'published' ? page.getByRole('button', { name: '下一步', exact: true })
+      // Owner 2026-12-20 (g-graylum#1182): a published page keeps the 下一步 card in the conversation; the footer no longer repeats it.
+      const footer = state === 'published' ? page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })
         : page.getByText(reportGeneration ? '所有步骤确认后生成完整报告' : '确认后保存为正式定位；生成选题将在下一步单独确认。');
       await ui(footer).toBeVisible({ timeout: 5000 });
       await page.waitForLoadState('networkidle');
@@ -90,9 +90,10 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
         await ui(page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })).toBeVisible();
         await page.waitForLoadState('networkidle');
         expect(await page.getByRole('button', { name: /修订定位|继续生成第一周选题|导出已确认资料|继续找对标/ }).count()).toBe(0);
-        // In the card and in the footer, both to the library.
+        // Only the card leads to the library; neither 下一步 nor 继续下一步 nor the card's old 查看报告 is left (g-graylum#1182).
         expect(await page.getByRole('link', { name: '去资料库修改定位' }).evaluateAll(links => links.map(link => link.getAttribute('href'))))
-          .toEqual(['/app/library', '/app/library']);
+          .toEqual(['/app/library']);
+        expect(await page.getByRole('button', { name: /^(下一步|继续下一步|查看报告)$/ }).count()).toBe(0);
       }
       expect(errors).toEqual([]);
     } finally { await page.close(); }
@@ -118,10 +119,8 @@ it('opens the saved formal report of an adopted version with its chapter list, n
     });
     await page.goto('http://report.test/');
     await page.addScriptTag({ content: code });
-    // 下一步 folds the checklist (and its footer) away; the card's own 查看报告 opens it again and asks for the dialog (T-247 #28).
-    await page.getByRole('button', { name: '下一步', exact: true }).click({ timeout: 5000 });
-    await ui(page.getByRole('button', { name: '下一步', exact: true })).toHaveCount(0);
-    await page.getByRole('region', { name: '下一步' }).getByRole('button', { name: '查看报告' }).click();
+    // The footer's single 查看完整报告 opens the saved report (Owner 2026-12-20, g-graylum#1182).
+    await page.getByRole('button', { name: '查看完整报告', exact: true }).click({ timeout: 5000 });
     const dialog = page.getByRole('dialog', { name: '完整运营策略报告' });
     await ui(dialog.getByText('采用后的结论正文')).toBeVisible();
     await ui(dialog.getByRole('navigation')).toContainText('第二章 内容');

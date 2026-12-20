@@ -14,7 +14,6 @@ import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { lightPortalClass } from "@/components/design/light-portal";
 import { ReportNext, type PublishedReport } from "./report-next";
-import { onReportOpenRequest } from "./published-next";
 import account from "./report-account.module.css";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
@@ -51,7 +50,7 @@ type Props = {
   /** After 定稿 in this dialog, once the dialog closes: the page folds the checklist away (T-247 #28, design 2026-12-17). Not
    * earlier: the checklist hosts this entry, and folding it while the "定稿了" window is open would unmount that window. */
   onFinalized?: () => void;
-  /** A published footer: only a small "查看报告" link opens the report; the jury is offered by the next-step card instead. */
+  /** A published footer: its one "查看完整报告" button opens the report; the jury is offered by the next-step card instead. */
   compact?: boolean;
 };
 
@@ -90,8 +89,6 @@ function RoundReportEntry(props: Props) {
   const opener = useRef<HTMLButtonElement>(null);
   const finalized = useRef(false);
   const closeDialog = () => { setOpen(false); if (finalized.current) { finalized.current = false; props.onFinalized?.(); } };
-  // The next-step card's 查看报告 (published only): the checklist is opened again and this entry opens its dialog.
-  useEffect(() => props.compact ? onReportOpenRequest(() => setOpen(true)) : undefined, [props.compact]);
   useEffect(() => {
     const next = reportReadyAfter(observed.current, report.live?.executionId, report.status);
     observed.current = next.observed;
@@ -114,8 +111,8 @@ function RoundReportEntry(props: Props) {
   return (
     <>
       {ready && !props.compact && <p role="status">你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。</p>}
-      <Button ref={opener} variant={props.compact ? "link" : "outline"} disabled={props.busy} onClick={() => setOpen(true)}>
-        {props.compact ? "查看报告" : ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
+      <Button ref={opener} variant={props.compact ? "default" : "outline"} disabled={props.busy} onClick={() => setOpen(true)}>
+        {props.compact ? "查看完整报告" : ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
           : report.executionId || saved ? REPORT_TITLE : reportActionLabel(REPORT_ACTION.start, available.data?.priceCredits)}
       </Button>
       {jury}

@@ -42,13 +42,25 @@
 .options { display: grid; gap: 8px; }
 .options button { border: 1px solid #ddd; background: #fff; border-radius: 10px; min-height: 44px; padding: 8px; }
 .secondary a { color: #616161; font-size: 13px; }
-/* T-247 #28: the next-step card in the conversation and the published footer (published-next.tsx). */
-.chatNext { margin-top: 8px; padding: 14px 16px; border: 1px solid #e5e5e5; border-radius: 12px; background: #fff; color: #262626;
-  font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-.chatNext h3 { font-size: 16px; font-weight: 650; }
-.chatNext > p { margin: 4px 0 0; color: #666; }
-.chatNext b { display: block; font-size: 15px; color: #262626; }
-.chatNext .steps { margin: 12px 0 0; }
-.footerNext { display: grid; gap: 6px; width: 100%; }
-.footerNext > span { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; font-size: 13px; }
-.footerNext > span a, .footerNext > span button { color: #616161; font-size: 13px; padding: 0; height: auto; }
+/* T-247 #28 + Owner 2026-12-20 (g-graylum#1182): the next-step card in the conversation (published-next.tsx). The chat log styles
+   every button small and white (.mentorChat [role=log] button); the card's own rules are doubled to stay above them. */
+.chatNext { margin-top: 8px; padding: 18px; border: 1px solid #e7e2d6; border-radius: 16px; background: #fff; color: #262626;
+  font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; box-shadow: 0 1px 2px #0000000a; }
+.chatNextHead { display: flex; gap: 10px; align-items: flex-start; }
+.chatNextHead > span { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-top: 1px; border-radius: 50%;
+  background: #e4f5ea; color: #237449; }
+.chatNextHead h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 24px; }
+.chatNextHead p { margin: 2px 0 0; color: #6b6b6b; font-size: 13px; }
+.chatNext .steps { margin: 16px 0 0; gap: 10px; }
+.chatNext .steps section { padding: 16px; border-radius: 12px; border: 1px solid #ececec; background: #fafafa; }
+.chatNext .steps section:first-child { border-color: #ead8ac; background: #fffbf3; }
+.chatNext .steps b { display: block; font-size: 15px; font-weight: 650; color: #262626; }
+.chatNext .steps p { margin: 4px 0 12px; color: #555; font-size: 13px; }
+.chatNext.chatNext .steps button, .chatNext.chatNext .steps a { display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 44px; padding: 10px 18px; border: 1px solid #d9d9d9; border-radius: 10px; background: #fff; color: #262626;
+  font-size: 14px; font-weight: 600; line-height: 20px; text-decoration: none; }
+.chatNext.chatNext .steps .primary { border-color: #262626; background: #262626; color: #fff; }
+.chatNext.chatNext .steps .primary:hover:not(:disabled) { background: #3b3b3b; color: #fff; }
+.chatNext.chatNext .steps button:disabled { background: #f2f2f2; border-color: #e5e5e5; color: #8a8a8a; }
+.chatNextFoot { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid #f0f0f0; color: #6b6b6b; font-size: 12px; }
+.chatNextFoot a { color: #262626; text-decoration: underline; text-underline-offset: 2px; }

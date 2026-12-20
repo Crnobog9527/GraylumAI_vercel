@@ -163,10 +163,12 @@ export function RailAccount({ name, open, onToggle, renaming, renameValue, onRen
  * the others link to the unfinished positioning draft ("进行中").
  */
 export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, reviewNote = '', onOpen, menuOpen, menuPosition, onOpenMenu, onView,
-  opening = false, onBackToDiscussion, active = false }: {
+  opening = false, onBackToDiscussion, active = false, onDelete }: {
   draftId: string; accountName: string; confirmed: boolean; statusLabel?: string; reviewNote?: string; onOpen?: () => void;
   /** The positioning on screen (rail-active-draft.ts). */ active?: boolean;
   menuOpen: boolean; menuPosition: CSSProperties; onOpenMenu?: Click; onView?: () => void; opening?: boolean; onBackToDiscussion?: () => void;
+  /** A strategy still in progress can be deleted with its conversation (Owner 2026-12-20, g-graylum#1182). */
+  onDelete?: () => void;
 }) {
   const draftHref = '/app/positioning/' + draftId;
   const current = active ? 'page' as const : undefined;
@@ -182,6 +184,7 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
       {confirmed
         ?<button role="menuitem" disabled={opening} onClick={onBackToDiscussion}>{opening?'正在打开…':'回到策略讨论'}</button>
         :<Link prefetch={false} role="menuitem" href={draftHref}>回到策略讨论</Link>}
+      {!confirmed&&onDelete&&<button role="menuitem" className={styles.danger} onClick={onDelete}>删除对话</button>}
     </div>}</div>;
 }
 
