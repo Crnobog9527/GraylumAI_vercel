@@ -68,7 +68,7 @@ const ProfileSidebar = memo(function ProfileSidebar({
           })}
           {/* 集成 moved here from the workspace rail (Owner 2026-12-20, g-graylum#1208): its own page, reached from 个人中心. */}
           <Link prefetch={false} href="/app/integrations"
-            className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg hover:bg-[var(--bg-hover)]"
+            className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg hover:bg-[var(--gl-surface-warm,#faf9f5)]"
             style={{ color: 'var(--text-secondary)', border: '1px solid transparent' }}>
             <Plug className="h-4 w-4" />集成</Link>
         </nav>
