@@ -173,6 +173,18 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
     </div>}</div>;
 }
 
+/**
+ * A positioning's 第一周选题 conversation, its own row under the account (or under 待归类 next to the positioning): it is not the
+ * positioning conversation (Owner 2026-12-20, g-graylum#1182).
+ */
+export function RailTopicsRow({ draftId, name = '第一周选题', note, active = false }: {
+  draftId: string; name?: string; note: string; active?: boolean;
+}) {
+  return <div className={styles.threadRow} data-active-draft={active || undefined}>
+    <Link prefetch={false} className={styles.thread} aria-current={active ? 'page' : undefined}
+      href={'/app/positioning/' + draftId + '/topics'}><span>{name}</span><small>{note}</small></Link></div>;
+}
+
 /** A small grey line in the list, e.g. "定位策略待建立". */
 export function RailEmpty({ children }: { children: ReactNode }) {
   return <p className={styles.empty}>{children}</p>;

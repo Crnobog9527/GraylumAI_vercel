@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { activeDraftOf, groupsHolding } from './rail-active-draft';
+import { activeDraftOf, activeTopicsOf, groupsHolding } from './rail-active-draft';
 
 describe('the positioning on screen, in the rail (POSITIONING-FIX, Owner 2026-12-07)', () => {
   it('is the draft of a positioning page or its topics, and nothing elsewhere', () => {
@@ -15,5 +15,15 @@ describe('the positioning on screen, in the rail (POSITIONING-FIX, Owner 2026-12
     expect(groupsHolding('d1', [{ draftId: 'd1' }], platforms)).toEqual(['unassigned']);
     expect(groupsHolding('d2', [{ draftId: 'd1' }], platforms)).toEqual(['platform:x', 'account:p1']);
     expect(groupsHolding('d9', [{ draftId: 'd1' }], platforms)).toEqual([]);
+  });
+});
+
+// g-graylum#1182: the topics page is the 第一周选题 conversation's own row.
+describe('activeTopicsOf', () => {
+  it('names the positioning only on its topics page', () => {
+    expect(activeTopicsOf('/app/positioning/d1/topics')).toBe('d1');
+    expect(activeTopicsOf('/app/positioning/d1/topics?x=1')).toBe('d1');
+    expect(activeTopicsOf('/app/positioning/d1')).toBeNull();
+    expect(activeTopicsOf('/app/runtime')).toBeNull();
   });
 });
