@@ -544,8 +544,9 @@ test.describe('Authenticated Security', () => {
       expect(createdTicket).toBeTruthy();
       createdTicketId = createdTicket?.id ?? null;
 
-      expect(createdTicket?.attachments?.[0]).toContain('/storage/v1/object/sign/ticket-attachments/');
-      expect(createdTicket?.attachments?.[0]).not.toContain('/storage/v1/object/public/ticket-attachments/');
+      // STORAGE-R2: a presigned R2 read of the attachment, never a public address.
+      expect(createdTicket?.attachments?.[0]).toMatch(/\/ticket-attachments\/[^?]+\?.*X-Amz-Signature=[0-9a-f]{64}/);
+      expect(createdTicket?.attachments?.[0]).not.toContain('/storage/v1/object/public/');
 
       await expectDenied(
         adminClient.ticket.getTicketById.query({

@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { swallow } from '../swallow';
 import { presignUrl, rfc3986, signRequest, type Credentials } from './sigv4';
 
 /*
@@ -77,7 +78,9 @@ export function r2Client(config: R2Config, deps: { fetch?: typeof fetch; now?: (
     return send(url, { method, headers, body: init.body as BodyInit | undefined, redirect: 'error', cache: 'no-store',
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
   };
-  const drop = async (response: Response) => { await response.body?.cancel().catch(() => undefined); };
+  const drop = async (response: Response) => {
+    if (response.body) await swallow('file_store_body_cancel_failed', response.body.cancel(), undefined);
+  };
   return {
     config,
     async put(key: string, body: Uint8Array, options: { contentType: string; cacheControl?: string; ifNoneMatch?: boolean }) {
