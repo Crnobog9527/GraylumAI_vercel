@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { heygen, type Render, type Identity } from './heygen';
 import { cleanup, collect, train, type Receipt } from './workflow';
+import { estimate, previewOutcome } from './estimate';
 import { media } from './storage';
 
 // Run the adapter against isolated in-memory fixtures. No user recording, Vault, bucket, network or credit operations.
@@ -15,7 +16,8 @@ export async function simulate(input: Render & { kind: Identity['kind'] }) {
     },
   }) } }, crypto.randomUUID(), job);
   const assets = new Map<string, { size_bytes: number; mime_type: string }>();
-  const seconds = Math.max(1, Math.ceil(Array.from(input.script).length / 4));
+  const quote = estimate(input);
+  const { seconds } = quote;
   const ok = (data: unknown) => Response.json({ data });
   const send: typeof fetch = async (url, options) => {
     const path = String(url).split('/v3/')[1];
@@ -55,5 +57,7 @@ export async function simulate(input: Render & { kind: Identity['kind'] }) {
   const result = await collect(api, id, store, send);
   if (result.status !== 'completed' || !blobs.has(result.path)) throw new Error('INCOMPLETE_SIMULATION');
   await cleanup(api, receipts);
-  return { seconds: result.seconds, credits: result.seconds * (input.quality === 'turbo' ? 15 : 30) };
+  const preview = previewOutcome(quote, result, 0);
+  if (preview.action !== 'settle') throw new Error('INCOMPLETE_SIMULATION');
+  return { seconds: result.seconds, credits: preview.credits };
 }
