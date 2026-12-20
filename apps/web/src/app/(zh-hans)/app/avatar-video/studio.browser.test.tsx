@@ -27,9 +27,17 @@ beforeAll(async () => {
           import {useState} from 'react';
           const topics = ['甲','乙'].map((account, i) => ({business:'品牌',platform:'视频号',account,topic:'同名选题',title:'标题'+account,
             versionId:'v'+i,workItemId:'t'+i,version:i+1,script:account+'的定稿'}));
-          export const trpc={avatarVideo:{topics:{useQuery:()=>({data:{member:true,topics}})},simulate:{useMutation:()=>{
+          export const trpc={avatarVideo:{topics:{useQuery:()=>{
+            const [rows, update]=useState(window.empty ? [] : topics);
+            return {data:{member:true,topics:rows},refetch:()=>update([{...topics[0],version:3,versionId:'new',script:'甲的新定稿'}])};
+          }},simulate:{useMutation:()=>{
             const [data,set]=useState(null);
-            return {reset:()=>set(null),data,mutate:input=>{window.submitted=input;set({seconds:1})}};
+            const [error,fail]=useState(null);
+            return {reset:()=>{set(null);fail(null)},data,error,isError:!!error,mutate:input=>{
+              window.submitted=input;
+              if(window.stale && input.versionId!=='new') fail({data:{code:'CONFLICT'}});
+              else set({seconds:1});
+            }};
           }}}};`;
         if (id === '\0next/link') return "import {createElement} from 'react'; export default function Link({href,children}){return createElement('a',{href},children)}";
         if (id === entry) return `import {createRoot} from 'react-dom/client';import {Studio} from './studio';createRoot(document.getElementById('root')).render(<Studio/>);`;
@@ -59,5 +67,28 @@ it.each([360, 1280])('imports a final by account, replaces it and submits only i
     await tab.getByText(/模拟完成/).waitFor();
     expect(await tab.evaluate('window.submitted')).toEqual({ workItemId: 't1', versionId: 'v1', ratio: '9:16', kind: 'digital_twin', quality: 'standard' });
     expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  } finally { await tab.close(); }
+}, 15000);
+
+it.each(['empty', 'stale'])('requires choosing a fresh final after %s', async scenario => {
+  const tab = await browser.newPage();
+  try {
+    await tab.setContent(html.replace('window.process=', 'window.' + scenario + '=true;window.process='));
+    const generate = tab.getByRole('button', { name: '模拟生成口播视频' });
+    if (scenario === 'empty') {
+      await tab.getByText('还没有已定稿的口播稿').waitFor();
+    } else {
+      await tab.getByRole('button', { name: /甲/ }).click();
+      await generate.click();
+      await tab.getByRole('alert').filter({ hasText: '定稿已变更' }).waitFor();
+      expect(await tab.getByText(/模拟完成/).count()).toBe(0);
+    }
+    expect(await generate.count()).toBe(0);
+    await tab.getByRole('button', { name: /刷新选题|重新读取/ }).click();
+    await tab.getByRole('button', { name: /第 3 版/ }).click();
+    await tab.getByText('甲的新定稿').waitFor();
+    await generate.click();
+    await tab.getByText(/模拟完成/).waitFor();
+    expect(await tab.evaluate('window.submitted')).toMatchObject({ workItemId: 't0', versionId: 'new' });
   } finally { await tab.close(); }
 }, 15000);
