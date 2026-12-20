@@ -34,7 +34,7 @@ export function shownBusinessName(name: string | undefined, createdAt?: string) 
   return '新的定位分析' + (day && !Number.isNaN(day.getTime()) ? ` · ${day.getMonth() + 1}/${day.getDate()}` : '');
 }
 
-/** Names the draft's business once its 赛道与内容 is confirmed, while it still has no name of its own. Once per draft and tab. */
+/** Names the draft's business once its 赛道与内容 is confirmed, while it still has no name of its own: once per mount, until saved. */
 export function useAutoPositioningName(draftId: string, information: Info | undefined) {
   const drafts = trpc.opc.list.useQuery(), library = trpc.opc.library.useQuery({ search: '', from: null, to: null });
   const edit = trpc.opc.editLibrary.useMutation(), utils = trpc.useUtils(), tried = useRef(false);
@@ -45,11 +45,12 @@ export function useAutoPositioningName(draftId: string, information: Info | unde
     ?.find(entry => entry.businessId === draft?.businessId);
   useEffect(() => {
     if (!name || !draft?.businessId || draft.businessName !== UNNAMED_BUSINESS || !business?.revision || tried.current) return;
-    const key = 'opc-auto-name:' + draftId;
-    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch { /* Still at most once per mount. */ }
+    const key = 'opc-auto-name:' + draftId, remember = () => { try { sessionStorage.setItem(key, '1'); } catch { /* Mount only. */ } };
+    try { if (sessionStorage.getItem(key)) return; } catch { /* At most once per mount still holds. */ }
     tried.current = true;
+    // Remembered only once it is saved: a failed try (a network error) is tried again on the next visit (review of #2197).
     void edit.mutateAsync({ requestId: crypto.randomUUID(), target: 'business', targetId: draft.businessId,
       expectedRevision: business.revision, patch: { name } })
-      .then(() => Promise.all([utils.opc.list.invalidate(), utils.opc.library.invalidate()]), () => undefined);
+      .then(() => { remember(); return Promise.all([utils.opc.list.invalidate(), utils.opc.library.invalidate()]); }, () => undefined);
   }, [name, draft?.businessId, draft?.businessName, business?.revision, draftId, edit, utils]);
 }
