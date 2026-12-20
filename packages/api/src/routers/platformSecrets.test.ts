@@ -160,3 +160,22 @@ it.each(['error', 'throw'] as const)('keeps successful writes when operator look
   await expect(f.caller.status()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
   expect(JSON.stringify([saved, cleared, logged])).not.toContain(CANARY);
 });
+
+it('keeps the two HeyGen keys separate and never returns or logs their values', async () => {
+  const f = harness('admin');
+  for (const slot of ['heygen', 'heygen_webhook'] as const) {
+    const last4 = slot === 'heygen' ? 'a123' : 'w456';
+    const after = await f.caller.set({ slot, value: 'sample-' + CANARY + last4, expectedRevision: 0 });
+    expect(after.slots.find(s => s.slot === slot)).toMatchObject({ configured: true, last4 });
+    expect(JSON.stringify(after)).not.toContain(CANARY);
+  }
+  expect(logged.join('')).not.toContain(CANARY);
+});
+
+it('accepts exactly the old slot set before migration and refuses a partial upgrade', async () => {
+  const { platformSecretsView } = await import('../services/platformSecrets/admin');
+  const rows = PLATFORM_SECRET_SLOTS.map(slot => ({ slot, configured: false, last4: null, revision: 0, updatedAt: null, updatedBy: null }));
+  const db = harness('admin').db as never;
+  expect((await platformSecretsView(db, rows.slice(0, -2))).slots).toHaveLength(8);
+  await expect(platformSecretsView(db, rows.slice(0, -1))).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+});
