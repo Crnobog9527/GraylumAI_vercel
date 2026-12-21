@@ -110,7 +110,8 @@ export const opcRouter = router({
   list: readProcedure.query(({ ctx }) => ctx.opc.list()),
   // TOPIC-MULTI: a finalized positioning under 待归类 gets an account (draftAttach.ts).
   attachDraftAccount: procedure.input(draftAttachInput)
-    .mutation(({ ctx, input }) => attachDraftAccount(() => ctx.opc.list(), ctx.supabaseAdmin, ctx.profileId, input)),
+    .mutation(({ ctx, input }) => attachDraftAccount({ list: () => ctx.opc.list(), read: draftId => ctx.opc.read(draftId),
+      library: () => ctx.opc.library({ search: '', from: null, to: null }) }, ctx.supabaseAdmin, ctx.profileId, input)),
   // DB-PERF step 2: the home page's first screen (accounts' positioning drafts and the draft list) in one database call.
   home: readProcedure.query(({ ctx }) => ctx.opc.home()),
   conversations: readProcedure.query(async ({ ctx }) => {

@@ -17,14 +17,29 @@ type Draft = { draftId?: string; businessId?: string; state?: string; conversati
 
 export const attachAccountKey = (platform: string, draftId: string) => `${platform}-${draftId.replace(/-/g, '').slice(0, 8)}`;
 
-export async function attachDraftAccount(list: () => Promise<unknown>, admin: Pick<SupabaseClient, 'rpc'>, profileId: string,
+export type DraftAttachReads = {
+  list: () => Promise<unknown>;
+  /** The library: each business's current confirmed version (`sourceVersionId`). */
+  library: () => Promise<unknown>;
+  /** The draft's own read: its formal version is `report.id`. */
+  read: (draftId: string) => Promise<unknown>;
+};
+
+export async function attachDraftAccount(reads: DraftAttachReads, admin: Pick<SupabaseClient, 'rpc'>, profileId: string,
   raw: z.input<typeof draftAttachInput>) {
   const input = draftAttachInput.parse(raw);
-  const drafts = ((await list()) as { drafts?: Draft[] } | null)?.drafts ?? [];
+  const drafts = ((await reads.list()) as { drafts?: Draft[] } | null)?.drafts ?? [];
   const draft = drafts.find(entry => entry.draftId === input.draftId);
   // Only the user's own finalized positioning, its conversation still there; the database checks the business again.
   if (!draft?.businessId || draft.state !== 'published' || draft.conversationDeleted)
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'OPC_DRAFT_NOT_ATTACHABLE' });
+  // The account takes the business's current confirmed positioning (publish_monitor_account_add): only when that is this
+  // positioning's own formal version, else an older one would be filed under a newer one (review of #2208).
+  const [library, own] = await Promise.all([reads.library(), reads.read(input.draftId)]);
+  const current = ((library as { businesses?: { businessId?: string; sourceVersionId?: string | null }[] } | null)?.businesses ?? [])
+    .find(business => business.businessId === draft.businessId)?.sourceVersionId;
+  const formal = (own as { report?: { id?: string | null } | null } | null)?.report?.id;
+  if (!current || current !== formal) throw new TRPCError({ code: 'CONFLICT', message: 'OPC_DRAFT_NOT_CURRENT' });
   try {
     return await addBrandAccount(admin, profileId, { businessId: draft.businessId, platform: input.platform,
       account: attachAccountKey(input.platform, input.draftId) });

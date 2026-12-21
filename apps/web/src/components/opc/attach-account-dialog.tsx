@@ -18,6 +18,7 @@ const ghostStyle = { background: 'transparent', borderColor: 'var(--gl-border-co
 const REFUSALS: Record<string, string> = {
   PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT: '这份定位在这个平台已经有账号了，换一个平台。',
   OPC_DRAFT_NOT_ATTACHABLE: '这份定位还没定稿或已删除，不能归到账号。',
+  OPC_DRAFT_NOT_CURRENT: '这份定位已经有更新的版本了，请在新版本上归到账号。',
 };
 
 /**
