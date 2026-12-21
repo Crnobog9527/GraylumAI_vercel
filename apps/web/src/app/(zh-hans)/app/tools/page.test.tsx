@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ open: false as boolean | undefined, compare: true, jury: true, area: '' }));
+const state = vi.hoisted(() => ({ studio: false, open: false as boolean | undefined, compare: true, jury: true, area: '' }));
+vi.mock('@/components/opc/use-avatar-video-nav', () => ({ useAvatarVideoNav: () => state.studio }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/trpc/client', () => ({ trpc: { publishMonitor: { features: { useQuery: () => ({ data: state.open === undefined ? undefined : { ownData: state.open } }) } } } }));
 vi.mock('@/components/opc/workspace-frame', () => ({
@@ -16,7 +17,7 @@ vi.mock('@/components/opc/rail-gold-tools', () => ({
 }));
 import ToolsPage from './page';
 
-beforeEach(() => { state.open = false; state.compare = true; state.jury = true; });
+beforeEach(() => { state.studio = false; state.open = false; state.compare = true; state.jury = true; });
 const tiles = (html: string) => [...html.matchAll(/<li>(<a [^>]*href="([^"]+)"|<button type="button"|<div aria-disabled="true")[^>]*>.*?<b>([^<]+)(<small>([^<]+)<\/small>)?<\/b>/g)]
   .map(tile => [tile[3], tile[2] ?? (tile[1].startsWith('<button') ? 'button' : 'waiting'), tile[5] ?? '']);
 
@@ -33,6 +34,13 @@ it('lists the rail\'s own entries; 发布排期 and 数据复盘 wait until thei
   expect(html).toContain('data-dialogs');
   // 集成 links to its page (INTEGRATION-SHOTVIVA PR C), and only once.
   expect(html.match(/href="\/app\/integrations"/g)).toHaveLength(1);
+});
+
+it('puts 数字分身 between 资料库 and 发布排期 on the studio host even with publishing off', () => {
+  state.studio = true;
+  expect(tiles(renderToStaticMarkup(<ToolsPage />)).slice(1, 4)).toEqual([
+    ['资料库', '/app/library', ''], ['数字分身', '/app/avatar-video', ''], ['发布排期', 'waiting', '待接入'],
+  ]);
 });
 
 it('once the publishing switch is on, 发布排期 and 数据复盘 are links, as in the rail', () => {

@@ -3,7 +3,9 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, Columns3, LayoutGrid, MessageSquareText, Plug, Scale, Search } from 'lucide-react';
+import { BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, Columns3, Film,
+  LayoutGrid, MessageSquareText, Plug, Scale, Search } from 'lucide-react';
+import { useAvatarVideoNav } from '@/components/opc/use-avatar-video-nav';
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import { useRailGoldTools } from '@/components/opc/rail-gold-tools';
 import { trpc } from '@/trpc/client';
@@ -24,9 +26,11 @@ export default function ToolsPage() {
   const router = useRouter();
   const open = trpc.publishMonitor.features.useQuery(undefined, { staleTime: 300_000, ...READ_RETRY }).data?.ownData === true;
   const gold = useRailGoldTools({ navigate: href => router.push(href) });
+  const studio = useAvatarVideoNav();
   const tiles: Tile[] = [
     { name: '功能广场', note: '探索工具与方法', icon: <LayoutGrid />, tint: 'warm', href: '/app/workbench/marketplace' },
     { name: '资料库', note: '选题与稿件 · 我的文档 · 我的文风', icon: <BookOpen />, tint: 'lilac', href: '/app/library' },
+    ...(studio ? [{ name: '数字分身', icon: <Film />, tint: 'warm' as const, href: '/app/avatar-video' }] : []),
     { name: '发布排期', icon: <CalendarDays />, tint: 'peach', ...(open ? { href: '/app/publish-schedule' } : { waiting: true }) },
     { name: '数据复盘', note: '数据趋势 · 作品数据 · 每周复盘', icon: <ChartNoAxesColumnIncreasing />, tint: 'green',
       ...(open ? { href: '/app/publish-monitor' } : { waiting: true }) },
