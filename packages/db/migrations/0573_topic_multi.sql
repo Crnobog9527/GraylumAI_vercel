@@ -4,6 +4,7 @@
 -- On failure roll back this transaction. After commit roll back the app only, retain all
 -- sessions and correct forward. Never collapse multiple conversations to the old draft PK.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 DO $migration$
 BEGIN
