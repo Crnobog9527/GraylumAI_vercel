@@ -29,7 +29,8 @@ try {
   await c.query(read(migrationPath));
   // A later migration that redefines this one's erasure functions (INTEGRATION-SHOTVIVA adds its column to them) is applied
   // again after it, as on a database built in order: the catalog must be the one the whole chain built.
-  const redefines = /FUNCTION public\.account_erasure_local_(cleanup|remaining)\(/;
+  // Replaying Shotviva also reinstalls the eight-slot secret functions. Replay later slot changes too.
+  const redefines = /FUNCTION public\.(?:account_erasure_local_(?:cleanup|remaining)|platform_secret_status)\(/;
   for (const later of readdirSync(new URL('../../migrations/', import.meta.url)).filter(name => name > migration).sort()) {
     if (redefines.test(read(`packages/db/migrations/${later}`))) await c.query(read(`packages/db/migrations/${later}`));
   }
