@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.opc_topic_bind(p_actor_id uuid, p_draft_id uui
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE d opc_drafts;ap artifact_projects;r artifact_rounds;v artifact_versions;w opc_topic_workspaces;s runtime_sessions;m runtime_scope_material;binding jsonb;mat jsonb;
+DECLARE d opc_drafts;ap artifact_projects;r artifact_rounds;v artifact_versions;w opc_topic_workspaces;s runtime_sessions;m runtime_scope_material;sc jsonb;binding jsonb;mat jsonb;
 BEGIN
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
@@ -19,13 +19,13 @@ BEGIN
  SELECT * INTO d FROM opc_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
  IF d.draft_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(d.draft_id::text,113));
- SELECT * INTO w FROM opc_topic_workspaces WHERE draft_id=d.draft_id;
+ SELECT * INTO w FROM opc_topic_workspaces WHERE draft_id=d.draft_id AND actor_id=p_actor_id AND request_id=p_request_id;
  IF w.draft_id IS NOT NULL THEN
-  IF w.request_id IS DISTINCT FROM p_request_id THEN RAISE EXCEPTION 'OPC_TOPIC_BOUND';END IF;
+  IF w.erased_at IS NOT NULL THEN RAISE EXCEPTION 'OPC_TOPIC_BOUND';END IF;
   IF w.source_version_id IS DISTINCT FROM p_source_version_id THEN RAISE EXCEPTION 'OPC_TOPIC_SOURCE_CHANGED';END IF;
   RETURN jsonb_build_object('bound',true,'sessionId',w.session_id,'sourceVersionId',w.source_version_id,'moduleId',w.module_id,'revisionId',w.revision_id,'materialRevision',w.material_revision);
  END IF;
- SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id;
+ SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id FOR SHARE;
  SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id AND project_id=d.project_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p_source_version_id AND project_id=d.project_id;
  IF ap.id IS NULL OR r.id IS NULL OR r.state<>'published' OR v.id IS NULL OR v.version<>ap.current_version
@@ -33,11 +33,10 @@ BEGIN
  -- The pinned method revision is the only authority for the topic resources.
  IF r.workflow->'planResources' IS NULL OR jsonb_typeof(r.workflow->'planResources') IS DISTINCT FROM 'array'
   OR jsonb_array_length(r.workflow->'planResources')=0 THEN RAISE EXCEPTION 'OPC_TOPIC_SKILL_MISSING';END IF;
- SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','positioning_topic','draftId',d.draft_id);
- IF s.id IS NULL THEN
-  binding:=runtime_start(p_actor_id,p_request_id,jsonb_build_object('scope',jsonb_build_object('kind','positioning_topic','draftId',d.draft_id)));
-  s.id:=(binding->>'sessionId')::uuid;
- END IF;
+ sc:=jsonb_build_object('kind','positioning_topic','draftId',d.draft_id,'topicId',p_request_id);
+ PERFORM set_config('graylum.topic_create',sc::text,true);
+ binding:=runtime_start(p_actor_id,p_request_id,jsonb_build_object('scope',sc));
+ s.id:=(binding->>'sessionId')::uuid;
  SELECT * INTO m FROM runtime_scope_material WHERE session_id=s.id ORDER BY revision DESC LIMIT 1;
  IF m.session_id IS NULL THEN
   -- The concise confirmed positioning content is assembled server-side from the
@@ -47,9 +46,7 @@ BEGIN
  ELSIF m.request_id IS DISTINCT FROM p_request_id THEN RAISE EXCEPTION 'OPC_TOPIC_BOUND';
  END IF;
  INSERT INTO opc_topic_workspaces(draft_id,actor_id,request_id,source_version_id,source_hash,module_id,skill_id,revision_id,package_hash,session_id,material_revision)
- VALUES(d.draft_id,p_actor_id,p_request_id,v.id,coalesce(v.report_hash,''),ap.module_id,ap.skill_id,r.revision_id,r.package_hash,s.id,m.revision)
- ON CONFLICT(draft_id) DO NOTHING RETURNING * INTO w;
- IF w.draft_id IS NULL THEN SELECT * INTO w FROM opc_topic_workspaces WHERE draft_id=d.draft_id;END IF;
- IF w.request_id IS DISTINCT FROM p_request_id OR w.source_version_id IS DISTINCT FROM p_source_version_id THEN RAISE EXCEPTION 'OPC_TOPIC_BOUND';END IF;
+ VALUES(d.draft_id,p_actor_id,p_request_id,v.id,coalesce(v.report_hash,''),ap.module_id,ap.skill_id,r.revision_id,r.package_hash,s.id,m.revision) RETURNING * INTO w;
+ PERFORM set_config('graylum.topic_create','',true);
  RETURN jsonb_build_object('bound',true,'sessionId',w.session_id,'sourceVersionId',w.source_version_id,'moduleId',w.module_id,'revisionId',w.revision_id,'materialRevision',w.material_revision);
 END $function$;

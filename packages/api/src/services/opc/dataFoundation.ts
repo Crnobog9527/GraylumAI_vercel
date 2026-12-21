@@ -64,7 +64,8 @@ export function dataFoundationService<T>(rpc: ActorRpc<T>) {
   return {
     topicDraft(value: unknown) {
       const v = opcTopicDraft.parse(value);
-      return topicRpc('opc_topic_draft_from_execution', {
+      return topicRpc(v.sessionId ? 'opc_topic_draft_from_execution_session' : 'opc_topic_draft_from_execution', {
+        ...(v.sessionId ? { p_session_id: v.sessionId } : {}),
         p_draft_id: v.draftId,
         p_request_id: v.requestId,
         p_expected_version: v.expectedVersion,
@@ -75,7 +76,8 @@ export function dataFoundationService<T>(rpc: ActorRpc<T>) {
     },
     adoptTopics(value: unknown) {
       const v = topicAdoptionWithSource.parse(value);
-      return topicRpc('opc_adopt_topics_with_source', {
+      return topicRpc(v.sessionId ? 'opc_adopt_topics_with_source_session' : 'opc_adopt_topics_with_source', {
+        ...(v.sessionId ? { p_session_id: v.sessionId } : {}),
         p_draft_id: v.draftId,
         p_request_id: v.requestId,
         p_expected_version: v.expectedVersion,

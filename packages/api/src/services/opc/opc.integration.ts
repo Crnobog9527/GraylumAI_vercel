@@ -1213,6 +1213,7 @@ it("OPC: Stage C1 the final positioning confirmation asks first and spends nothi
     ).toBe(f.d.roundId);
     expect(bound.topic_scope).toEqual({
       kind: "positioning_topic",
+      topicId: bound.bind_request,
       draftId: f.d.draftId,
     });
     expect(await page.evaluate((k) => sessionStorage.getItem(k), envelopeKey)).toBeNull();
@@ -2200,7 +2201,7 @@ it("OPC: topic consent concurrency and source mismatch preserve the accepted int
   expect(await topicIdentity(f.actor)).toEqual({ binds: 1, turns: 0, topicExecutions: 0, topicRuns: 0, reserves: 0 });
   // Schema may be reapplied to populated records without losing consent.
   const { readFile } = await import('node:fs/promises');
-  const migration = await readFile(new URL('../../../../db/migrations/0114_opc_topic_consent.sql', import.meta.url), 'utf8');
+  const migration = await readFile(new URL('../../../../db/migrations/0573_topic_multi.sql', import.meta.url), 'utf8');
   await sql.query(migration);
   expect(await f.service.topicRead(f.d.draftId)).toEqual(accepted[0]);
 }, 120000);

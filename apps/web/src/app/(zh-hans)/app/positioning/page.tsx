@@ -172,10 +172,10 @@ export default function PositioningHome() {
       {showSource&&intent==='topics'&&(noPositioning
         ?<section className={styles.selection} aria-label="选择任务来源"><h2>先完成定位，再做选题</h2>
           <TopicsEmpty onStart={choosePosition}/></section>
-        :<section className={styles.selection} aria-label="选择任务来源"><h2>选择账号的定位策略</h2><p>查看账号与来源后进入对应选题对话；此步不会自动采用选题或生成内容。</p>{topicAccounts.filter(a=>!sourceAccount||a.projectId===sourceAccount).map(a=><Link key={a.projectId} href={'/app/positioning/'+a.strategyDraftId+'/topics'} onClick={()=>{if(startInput.trim())localStorage.setItem('opc-topic-input:'+a.strategyDraftId,startInput);}}>{platformName(a.platform)} · {a.account}<small>{a.businessName}{a.strategyState==='published'?' · 定位已确认':' · 定位修订中；可继续已绑定工作'}</small></Link>)}
+        :<section className={styles.selection} aria-label="选择任务来源"><h2>选择账号的定位策略</h2><p>查看账号与来源后进入对应选题对话；此步不会自动采用选题或生成内容。</p>{topicAccounts.filter(a=>!sourceAccount||a.projectId===sourceAccount).map(a=><Link key={a.projectId} href={'/app/positioning/'+a.strategyDraftId+'/topics'} onClick={()=>{if(startInput.trim())sessionStorage.setItem('opc-topic-start:'+a.strategyDraftId,startInput);}}>{platformName(a.platform)} · {a.account}<small>{a.businessName}{a.strategyState==='published'?' · 定位已确认':' · 定位修订中；可继续已绑定工作'}</small></Link>)}
           {profiles.error && <p role="alert">暂时读不到定位档案，请稍后重试。</p>}
           {!sourceAccount && unlinked.map(d => <Link key={d.draftId} href={'/app/positioning/'+d.draftId+'/topics'}
-            onClick={() => { if(startInput.trim())localStorage.setItem('opc-topic-input:'+d.draftId,startInput); }}>
+            onClick={() => { if(startInput.trim())sessionStorage.setItem('opc-topic-start:'+d.draftId,startInput); }}>
             {d.name}<small>定位已确认 · 尚未关联账号</small></Link>)}</section>)}
       <section className={styles.discovery}><div className={styles.discoveryHead}><div className={styles.recommendTabs}>{([['all','为你推荐'],['strategy','策略'],['writing','写作'],['operations','运营']] as const).map(([id,label])=><button key={id} aria-pressed={recommendation===id} onClick={()=>setRecommendation(id)}>{label}</button>)}</div><Link href="/app/workbench/marketplace">浏览全部 →</Link></div><div className={styles.discoverGrid}>
         {(recommendation==='all'||recommendation==='strategy')&&<StrategyCards startHere={noPositioning} onTopics={chooseTopics} onPosition={choosePosition}/>}

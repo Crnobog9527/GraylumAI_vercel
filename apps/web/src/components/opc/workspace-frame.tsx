@@ -47,17 +47,17 @@ const StrategyOverviewDialog = dynamic(() => import('./strategy-overview-dialog'
 type Item = {workItemId:string;sessionId:string;title:string;chatName?:string;uiRevision?:number;pinned?:boolean;archived?:boolean;deleted?:boolean;brief:string|null;day:string;revision:number;contentType?:string;lastActivityAt?:string};
 type Account = {projectId:string;platform:string;account:string;displayName?:string;uiRevision?:number;strategyDraftId?:string|null;pendingStrategyDraftId?:string|null;sourceVersionId?:string|null;sourceVersion?:number|null;profile?:Record<string,{label?:string;value?:string;status?:string}>|null;items:Item[]};
 type Business = {businessId:string;accounts:Account[]};
-type Draft = UnassignedDraft&{createdAt?:string;currentVersion?:number};
+type Draft = UnassignedDraft&{topicSessions?:Array<{sessionId:string;number:number}>;createdAt?:string;currentVersion?:number};
 
 /** The accepted U0/U1 shell, with real owned OPC projections instead of demo state. */
-export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,area='chat',notice,revealRight,
+export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,activeWorkItemId,activeTopicId,area='chat',notice,revealRight,
  turnBusy=false,idleMenuReady=false,phoneBar}:{
  children:ReactNode;
  /** A conversation turn is running: the sidebar does not show the balance its freeze leaves (credits-label.ts). */
  idleMenuReady?:boolean;turnBusy?:boolean;right?:ReactNode;rightOpen?:boolean;onToggleRight?:()=>void;
  /** Changes to a new number when the page wants the right panel shown, also on a phone (where it is an overlay). */
  revealRight?:number;
- activeWorkItemId?:string;area?:RailArea;notice?:string;
+ activeTopicId?:string;activeWorkItemId?:string;area?:RailArea;notice?:string;
  /** A phone's row above the conversation after the way back (the positioning page's title and 清单 button); it then opens the
   *  right panel itself, so the frame's own button is not drawn. */
  phoneBar?:ReactNode;
@@ -88,9 +88,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  // Leave a page whose conversation or work was just deleted, here or in another tab.
  const leaveErased=useCallback((target:ContentErasureTarget)=>{
   const session=new URL(location.href).searchParams.get('session');
-  const current=target.kind==='session'?session===target.id:target.kind==='artifact'&&activeWorkItemId===target.id;
+  const current=target.kind==='session'?(activeTopicId??session)===target.id:target.kind==='artifact'&&activeWorkItemId===target.id;
   if(current)router.replace('/app/positioning');
- },[activeWorkItemId,router]);
+ },[activeWorkItemId,activeTopicId,router]);
  useContentErasureSync(leaveErased);
  const leaveConversation=useCallback((id:string)=>leaveErased({kind:'session',id}),[leaveErased]);
  const conversationErasure=useConversationErasure(leaveConversation);
@@ -130,7 +130,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   if(/^\/app\/(runtime|positioning\/[^/?]+)(\/topics)?(?:[?]|$)/.test(current)){
    sessionStorage.setItem('opc-work-return',current);setWorkReturn(current);
   }else setWorkReturn(sessionStorage.getItem('opc-work-return')??'');
- },[pathname,activeWorkItemId]);
+ },[pathname,activeWorkItemId,activeTopicId]);
  const returnParam=workReturn?'?returnTo='+encodeURIComponent(workReturn):'';
  const library=trpc.opc.library.useQuery({search:'',from:null,to:null});
  const drafts=trpc.opc.list.useQuery();
@@ -224,7 +224,17 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
  // A positioning's 第一周选题 page marks its own row, not the positioning's (g-graylum#1182); both reveal the same groups.
  const shownDraft=activeDraftOf(pathname),activeTopics=activeTopicsOf(pathname),activeDraft=activeTopics?null:shownDraft;
- const topicsOf=(draftId?:string|null)=>draftId?draftList.find(draft=>draft.draftId===draftId)?.topicSessionId:null;
+ function topicsOf(draft:Draft|undefined,note:string){
+  if(!draft||draft.conversationDeleted)return null;
+  const {draftId,topicSessionId,topicSessions}=draft;
+  if(!topicSessions)return topicSessionId&&<RailTopicsRow draftId={draftId} note={note} active={activeTopics===draftId}/>;
+  return topicSessions.filter(t=>!conversationErasure.hidden.has(t.sessionId)).map(({sessionId,number})=>{
+   const name=number===1?'第一周选题':'选题对话 '+number;
+   return <RailTopicsRow key={sessionId} draftId={draftId} sessionId={sessionId} name={name} note={note}
+    active={draftId===activeTopics&&(activeTopicId??topicSessionId)===sessionId}
+    onDelete={()=>setDeletingConversation({id:sessionId,name})}/>;
+  });
+ }
  // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
  useRevealActiveDraft({draftId:shownDraft,groups:shownDraft?groupsHolding(shownDraft,unassigned,platforms):[],
   ready:library.isSuccess&&drafts.isSuccess&&conversations.isSuccess&&Boolean(sidebarActor)&&restoredActor===sidebarActor&&!archiveView,
@@ -299,8 +309,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
           onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
           onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
-         {showStrategy&&topicsOf(account.strategyDraftId)&&<RailTopicsRow draftId={account.strategyDraftId!} note={accountName+' · 选题'}
-          active={account.strategyDraftId===activeTopics}/>}
+         {showStrategy&&account.sourceVersionId&&account.strategyDraftId&&!account.pendingStrategyDraftId&&
+          <Link prefetch={false} className={styles.thread} href={'/app/positioning/'+account.strategyDraftId+'/topics?new=1'}>＋ 新建选题对话</Link>}
+         {showStrategy&&topicsOf(draftList.find(d=>d.draftId===account.strategyDraftId),accountName+' · 选题')}
          {shown.map(recordMenu)}
          {shown.length<items.length&&<RailOlder count={items.length-shown.length} onClick={()=>setExpanded(current=>[...current,account.projectId])}/>}
         </RailAccount>;
@@ -321,9 +332,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}
       onAttach={()=>setAttaching({draftId:draft.draftId,name:shownBusinessName(draft.businessName,draft.createdAt)+' · 定位分析'})}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
-      onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',[draft.draftId,...(draft.topicSessionId?[draft.topicSessionId]:[])])}/>
-      {draft.topicSessionId&&!draft.conversationDeleted&&<RailTopicsRow draftId={draft.draftId} note="选题"
-       active={draft.draftId===activeTopics}/>}</Fragment>)}</RailGroup>}
+      onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',
+       [draft.draftId,...(draft.topicSessions?.map(t=>t.sessionId)??(draft.topicSessionId?[draft.topicSessionId]:[]))])}/>
+      {topicsOf(draft,'选题')}</Fragment>)}</RailGroup>}
      <QueryNotice error={library.error||drafts.error} loading={library.isPending||drafts.isPending} label="账号与资料" retry={()=>Promise.all([library.refetch(),drafts.refetch()])}/>
      {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!archiveView&&!platforms.size&&!unassigned.length||archiveView&&![...platforms.values()].flat().some(account=>account.items.some(item=>item.archived&&!item.deleted)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
     </RailHistory>

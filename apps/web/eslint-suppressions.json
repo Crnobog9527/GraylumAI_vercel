@@ -32,11 +32,6 @@
       "count": 2
     }
   },
-  "src/app/(zh-hans)/app/positioning/[draftId]/topics/page.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
   "src/app/(zh-hans)/app/positioning/page.tsx": {
     "react-hooks/exhaustive-deps": {
       "count": 1

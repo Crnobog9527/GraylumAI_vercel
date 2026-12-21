@@ -90,7 +90,7 @@ export function useTopicTurnPath(sessionId: string) {
   const send = async (request: { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number },
     candidate?: unknown) => {
     if (candidate) localStorage.setItem(`opc-topic-adoption-context:${sessionId}:${request.requestId}`, JSON.stringify(candidate));
-    const outcome = await runTurn(turnRequestBody(request), () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
+    const outcome = await runTurn({ ...turnRequestBody(request), sessionId }, () => undefined, { fetch: fetcher, url: TOPIC_TURN_URL });
     const next = await refetch();
     void utils.credits.getBalance.invalidate(); // the turn is settled: the sidebar balance moved (opening, chat, adoption turns alike)
     const told = topicSendOutcome(outcome), seen = topicRequestSeen(next, request.requestId);

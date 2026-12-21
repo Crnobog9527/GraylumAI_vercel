@@ -19,7 +19,14 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  IF p_draft_id IS NULL THEN
   RETURN jsonb_build_object('drafts',(SELECT coalesce(jsonb_agg(jsonb_build_object('draftId',draft_id,'sessionId',session_id,'projectId',project_id,'roundId',round_id,'mode',mode,'conversationDeleted',opc_draft_readonly(p_actor_id,draft_id),
-   'topicSessionId',(SELECT t.session_id FROM opc_topic_workspaces t WHERE t.draft_id=opc_drafts.draft_id AND t.actor_id=p_actor_id))),'[]') FROM opc_drafts
+   'topicSessionId',opc_topic_session(p_actor_id,draft_id,NULL),
+   'topicSessions',(SELECT coalesce(jsonb_agg(jsonb_build_object('sessionId',q.session_id,'number',q.num)
+      ORDER BY q.activity DESC,q.session_id),'[]') FROM (
+    SELECT t.session_id,t.erased_at,row_number() OVER (ORDER BY t.created_at,t.session_id) AS num,
+     greatest(t.created_at,(SELECT max(greatest(r.opened_at,r.closed_at)) FROM turns r
+       WHERE r.actor_id=p_actor_id AND r.session_id=t.session_id)) AS activity
+    FROM opc_topic_workspaces t WHERE t.draft_id=opc_drafts.draft_id AND t.actor_id=p_actor_id
+   ) q WHERE q.erased_at IS NULL))),'[]') FROM opc_drafts
    WHERE actor_id=p_actor_id AND (NOT EXISTS(SELECT 1 FROM bill2_drafts b WHERE b.id=opc_drafts.draft_id AND b.revoked)
     OR (opc_draft_readonly(p_actor_id,draft_id) AND opc_draft_has_confirmed(draft_id)))),
    'accounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('projectId',ac.project_id,'platform',platform,'account',account_key,'revision',revision,'sourceVersionId',ac.source_version_id,'profile',CASE WHEN opc_source_allowed(p_actor_id,ac.source_version_id) THEN opc_profile(ac.source_version_id) ELSE NULL END,
@@ -32,6 +39,6 @@ BEGIN
  RETURN jsonb_build_object('conversationDeleted',opc_draft_readonly(p_actor_id,d.draft_id),'draftId',d.draft_id,'sessionId',d.session_id,'projectId',d.project_id,'roundId',d.round_id,'mode',d.mode,'snapshot',result,'information',(SELECT jsonb_object_agg(x->>'id',jsonb_build_object('schema',x->'information','values',r.steps->(x->>'id')->'information','reached',opc_historical_reach(p_actor_id,d.draft_id,x->>'id'))) FROM artifact_rounds r,jsonb_array_elements(r.workflow->'steps') x WHERE r.id=d.round_id),
  'turns','[]'::jsonb,
  'report',artifact_transition(p_actor_id,(SELECT module_id FROM artifact_projects WHERE id=d.project_id),(SELECT skill_id FROM artifact_projects WHERE id=d.project_id),'report',d.project_id,d.round_id),
- 'plans',(SELECT coalesce(jsonb_agg(jsonb_build_object('planId',id,'version',version,'sourceVersionId',source_version_id,'body',CASE WHEN opc_source_allowed(p_actor_id,source_version_id) THEN body ELSE NULL END) ORDER BY version DESC),'[]') FROM opc_plans WHERE draft_id=d.draft_id),
- 'handoffs',(SELECT coalesce(jsonb_agg(jsonb_build_object('requestId',request_id,'result',h.result)),'[]') FROM opc_handoffs h WHERE draft_id=d.draft_id));
+ 'plans',(SELECT coalesce(jsonb_agg(jsonb_build_object('planId',id,'topicSessionId',opc_adoption_topic(p_actor_id,request_id),'version',version,'sourceVersionId',source_version_id,'body',CASE WHEN opc_source_allowed(p_actor_id,source_version_id) THEN body ELSE NULL END) ORDER BY version DESC),'[]') FROM opc_plans WHERE draft_id=d.draft_id),
+ 'handoffs',(SELECT coalesce(jsonb_agg(jsonb_build_object('requestId',request_id,'topicSessionId',opc_adoption_topic(p_actor_id,h.request_id),'result',h.result)),'[]') FROM opc_handoffs h WHERE draft_id=d.draft_id));
 END $function$;
