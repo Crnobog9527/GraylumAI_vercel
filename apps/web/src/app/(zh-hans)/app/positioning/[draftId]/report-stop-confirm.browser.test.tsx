@@ -35,7 +35,8 @@ beforeAll(async () => {
     const doc={body:'## 结论\\n完整报告正文',revision:1,bodyHash:'a'.repeat(64),candidate:true,choices};
     export function useSample(body,data){doc.body=body;doc.strategy={data};}
     const query=data=>({useQuery:()=>({data})});
-    const utils={runtime:{reportDocument:{setData:(_,value)=>Object.assign(doc,value)}},credits:{getBalance:{invalidate:noop}}};
+    const utils={runtime:{reportDocument:{setData:(_,value)=>Object.assign(doc,value)}},credits:{getBalance:{invalidate:noop}},
+      opc:{library:{invalidate:noop}}};
     export const trpc={useUtils:()=>utils,runtime:{
       choices: { useQuery: () => ({ data: { corePathV2: true }, isSuccess: true, isError: false }) },
       reportAvailable:{useQuery:()=>({data:{enabled:true,priceCredits:500}})},
@@ -45,7 +46,8 @@ beforeAll(async () => {
         window.fixture.requests.push(req);return {...doc,body:doc.body+'\\n\\n## 选题规划\\n第一周',
           finalized:true,destinationId:'channel',version:1,next:{draftId:'draft',sourceVersionId:'published'}};}})},
       resume:{useMutation:()=>mutation}},
-      opc:{topicWorkspace:query({bound:params.has('topics')})},
+      opc:{topicWorkspace:query({bound:params.has('topics')}),accountUiChange:{useMutation:()=>({isPending:false,mutateAsync:async req=>{
+        window.fixture.requests.push({named:req});return {};}})},library:{invalidate:noop}},
       fusionReview:{available:query({enabled:!params.has('disabled')}),
         mine:query(params.has('review')?[{reviewId:'review',sourceVersionId:'published',state:params.get('review')}]:[])},
       research:{chooseShortfall:{useMutation:()=>mutation}},user:{getEntitlements:query({allowFusionReview:params.has('gold')})}};
@@ -191,7 +193,10 @@ it('before the first chapter it only announces preparation and never offers stop
   } finally { await page.close(); }
 }, 20000);
 
-for (const width of [1280, 390]) it('chooses or creates an account, then waits for an explicit next step at ' + width, async () => {
+// Owner 2026-12-20 (g-graylum#1193): 定稿 picks the account itself — this positioning's account on the report's platform, else a
+// new one named 我的 <平台> 账号 — and asks only to confirm; "换一个" still opens the choice.
+for (const width of [1280, 390]) it('files the report under its own account without asking to pick, then waits for an explicit next step at ' + width,
+  async () => {
   const create = width === 390;
   const page = await open(false, width, false, create ? '?account&new' : '?account&gold');
   try {
@@ -204,25 +209,30 @@ for (const width of [1280, 390]) it('chooses or creates an account, then waits f
     await ui(ask).toBeVisible();
     await ask.click();
     const submit = confirm.getByRole('button', { name: '确定定稿' });
-    await ui(submit).toBeDisabled();
+    await ui(confirm.getByText(create ? 'YouTube · 我的 YouTube 账号' : 'YouTube · 周末会计')).toBeVisible();
+    await ui(confirm.getByLabel('账号名')).toHaveCount(0);
+    await ui(submit).toBeEnabled();
     if (create) {
+      // 换一个 opens the old choice: a typed account name must be a valid handle.
+      await confirm.getByText('换一个').click();
       await confirm.getByLabel('账号名').fill('@wrong');
       await ui(submit).toBeDisabled();
-      await confirm.getByLabel('账号名').fill('Weekend');
-    } else {
-      const choose = confirm.getByRole('button', { name: 'YouTube · 周末会计' });
-      await choose.click();
-      await confirm.getByText('换一个').click();
-      await ui(submit).toBeDisabled();
-      await choose.click();
+      await confirm.getByLabel('账号名').fill('weekend');
+      await ui(submit).toBeEnabled();
+      await page.keyboard.press('Escape');
+      await ask.click();
+      await ui(submit).toBeEnabled();
     }
-    await ui(submit).toBeEnabled();
     if (shots) await page.screenshot({ path: shots + '/confirm-' + width + '.png' });
     await submit.click();
     await ui(page.getByText('报告已存进资料库')).toBeVisible();
-    await ui(page.getByText(create ? /YouTube › weekend/ : /YouTube › 周末会计/)).toBeVisible();
-    expect((await requests(page)).map(r => r.target)).toEqual([create
-      ? { kind: 'new', account: 'weekend', platform: 'youtube' } : { kind: 'existing', projectId: 'channel', revision: 2, uiRevision: 1 }]);
+    await ui(page.getByText(create ? /YouTube › 我的 YouTube 账号/ : /YouTube › 周末会计/)).toBeVisible();
+    const sent = await requests(page) as { target?: { kind: string; account?: string }; named?: { name: string } }[];
+    if (create) {
+      expect(sent[0].target).toMatchObject({ kind: 'new', platform: 'youtube' });
+      expect(sent[0].target!.account).toMatch(/^youtube-[0-9a-z]{1,8}$/);
+      expect(sent[1].named).toMatchObject({ accountProjectId: 'channel', expectedRevision: 1, name: '我的 YouTube 账号' });
+    } else expect(sent.map(r => r.target)).toEqual([{ kind: 'existing', projectId: 'channel', revision: 2, uiRevision: 1 }]);
     expect(await page.locator('body').getAttribute('data-topics')).toBeNull();
     await ui(page.getByRole('link', { name: '请评审团审阅报告', exact: true })).toHaveCount(create ? 0 : 1);
     const topics = page.getByRole('button', { name: create ? '生成第一周选题' : '生成选题', exact: true });

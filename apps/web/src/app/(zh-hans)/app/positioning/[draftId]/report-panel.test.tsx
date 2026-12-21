@@ -24,6 +24,7 @@ vi.mock("@/trpc/client", () => {
       reportSave: { useMutation: mutation }, reportFinalize: { useMutation: mutation },
     },
     fusionReview: { versionMarks: { useQuery: () => ({ data: undefined }) } },
+    opc: { accountUiChange: { useMutation: mutation } },
     research: { chooseShortfall: { useMutation: mutation } },
   } };
 });
