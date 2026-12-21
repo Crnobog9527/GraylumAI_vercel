@@ -18,6 +18,14 @@
 
 独立 Vercel 项目 `graylumai-staging` 使用 Vercel 的 `Production` 环境服务 staging 分支，域名为 `auth-staging.graylum.com`（旧 Vercel 域名已于 2026-10-01 删除）。平台环境标签不等于主站生产；操作前同时核对项目、分支和域名。
 
+## 测试站按批部署
+
+1. 主窗口核对本批 PR 和最终提交。需要浏览器验收时，从当前 staging 建临时集成分支，合入本批待验版本，记录每个 PR 对应的提交。仅在 `graylumai-staging` 的 Deployments → Create Deployment 选择该分支并核对提交和 Preview 目标。确认预览使用测试资源，再交付同一预览地址逐项验收。
+2. 验收结束、各项合并条件满足后，集中合入 staging。核对最终内容与已验批次一致，检查上次成功部署以来的全部变化。纯文档等不影响站点的批次无需部署。
+3. 在同一个测试项目的 Create Deployment 选择最终 staging 提交，核对目标为该测试项目的 Production，只触发一次。记录部署 ID、提交、Ready 状态并核对测试域名指向。超时或跳过先查实际状态，不重复提交，也不把旧站记为已更新。
+
+[自动部署开关](../apps/web/vercel.json)随 Git 版本生效。旧分支继续开发前先同步已合入此配置的 staging，避免沿用旧配置。正式站另按[正式发布手册](runbooks/PRODUCTION_RELEASE.md)执行。
+
 ## 关键环境变量
 
 ### 非支付发布准备
