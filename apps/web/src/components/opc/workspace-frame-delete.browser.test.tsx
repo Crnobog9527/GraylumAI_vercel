@@ -691,3 +691,31 @@ it.each([
   await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
   expect(await held(page)).toEqual([]);
 },'#drafts-report'));
+
+it('keeps the only local copy of an interrupted send until explicitly discarded',()=>open(1280,async page=>{
+  await page.evaluate(id=>localStorage.setItem('opc-runtime-pending:'+id,JSON.stringify({
+    requestId:'test',input:'待确认原文',text:'待确认原文',at:Date.now(),
+  })),SESSION);
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText('本机草稿无法自动入库');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(0);
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  await dialog.getByRole('button',{name:'取消'}).click();
+  expect(await held(page)).toEqual([]);
+  expect(await page.evaluate(id=>localStorage.getItem('opc-runtime-pending:'+id),SESSION)).toContain('待确认原文');
+},'#unsaved'));
+
+it.each(['保存后删除','放弃并删除'])('断网后恢复被拒绝的操作并要求重新确认 %s',action=>open(1280,async page=>{
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:action}).click();
+  await answer(page,false,'Failed to fetch');
+  await ui.poll(()=>held(page)).toHaveLength(2);
+  expect((await held(page))[1]).toEqual({sessionId:SESSION});
+  await answer(page,false,'CONTENT_ERASURE_PREVIEW_CHANGED');
+  await ui(page.getByRole('alert')).toContainText('请重新检查内容并确认');
+  await ui(more(page)).toBeAttached();
+  expect(await page.evaluate(()=> (window as unknown as Win).cleanups)).toEqual([]);
+},'#unsaved'));

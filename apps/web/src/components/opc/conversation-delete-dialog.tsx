@@ -29,7 +29,9 @@ function positioningEdits(key:string){
 }
 function localEdits(id:string,related:string[]){
   try{
-    return Boolean(localStorage.getItem('opc-runtime-input:'+id)?.trim()||localStorage.getItem('opc-topic-input:'+id)?.trim()
+    // An interrupted send clears the editor before storage has been confirmed.
+    return Boolean(localStorage.getItem('opc-runtime-pending:'+id)
+      ||localStorage.getItem('opc-runtime-input:'+id)?.trim()||localStorage.getItem('opc-topic-input:'+id)?.trim()
       ||related.some(positioningEdits));
   }catch{return true;}
 }
