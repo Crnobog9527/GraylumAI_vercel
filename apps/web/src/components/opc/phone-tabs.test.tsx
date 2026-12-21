@@ -67,10 +67,10 @@ describe('a phone\'s bottom bar', () => {
     expect(frame).toContain('{phoneTab&&<PhoneTabs on={phoneTab}/>}');
   });
 
-  it('where it shows, the shell ends above it, the drawer\'s button and the top bar\'s three links go, and the 对话 page is the rail\'s own list', () => {
+  it('where it shows, the shell ends above it, only the drawer button goes, and the 对话 page is the rail\'s own list', () => {
     const css = bare(read('workspace-frame.module.css'));
     const phone = block(css, '(max-width:639px)');
-    expect(phone).toContain('.workspace[data-tabs] .mobileGlobalMenu,.workspace[data-tabs] .global nav{display:none}');
+    expect(phone).toContain('.workspace[data-tabs] .mobileGlobalMenu{display:none}');
     expect(phone).toMatch(/\.workspace\[data-tabs\] \.shell,\.workspace\[data-tabs\] \.shell\.withRight\{height:calc\(100dvh - 96px - 56px - env\(safe-area-inset-bottom, 0px\) - var\(--consent-bar-space, 0px\)\)\}/);
     expect(phone).toMatch(/\.workspace\[data-area=history\] \.rail\{display:flex;position:static/);
     // The list page keeps the drawer's own scrolling (overflow-y:auto) and its list's 120px floor: a short screen never squeezes the list away.
@@ -92,6 +92,6 @@ describe('a phone\'s bottom bar', () => {
     expect(read('workspace-frame.tsx')).toContain("window.matchMedia('(max-width:639px)')");
     const home = bare(readFileSync(join(__dirname, '../../app/(zh-hans)/app/home.module.css'), 'utf8'));
     expect(home).not.toMatch(/700px/);
-    expect(home).toMatch(/@media\(max-width:639px\)\{[^@]*\.home header nav\{display:none\}/);
+    expect(block(home, '(max-width:639px)')).toMatch(/\.home header nav\s*\{/);
   });
 });

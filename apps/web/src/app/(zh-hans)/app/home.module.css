@@ -79,6 +79,10 @@
  * otherwise push them a long way off. The page's parts keep their order in the document; only where they sit changes.
  */
 @media (max-width: 639px) {
+  /* Give navigation its own row so the balance and language switch stay visible on narrow phones. */
+  .home header { height: auto; flex-wrap: wrap; gap: 0 8px; padding-top: 10px; }
+  .home header nav { order: 1; flex-basis: 100%; height: 44px; }
+  .home header nav a { flex: 1; justify-content: center; }
   .page { display: flex; flex-direction: column; }
   .page > section[aria-label] { order: 1; margin-top: 36px; }
   .capabilities { order: 2; }
@@ -86,5 +90,4 @@
   .entry { margin-top: 0; }
   .entry > div > a { flex: 1 1 0; padding: 0 12px; white-space: nowrap; }
 }
-/* A phone: the bottom bar (PhoneTabs) is the way round, so the top bar keeps the logo and what stands at its right; the page ends above the bar. */
-@media(max-width:639px){.home header{gap:8px}.home header>a:first-child{font-size:0;gap:0}.home header nav{display:none}.headerEnd{gap:8px}.headerEnd>a:first-of-type{padding:5px 9px;font-size:12px;white-space:nowrap}.avatar{width:28px;height:28px}.page{padding:24px 16px calc(56px + env(safe-area-inset-bottom, 0px) + 40px)}}
+@media(max-width:639px){.headerEnd{gap:8px}.headerEnd>a:first-of-type{padding:5px 9px;font-size:12px;white-space:nowrap}.avatar{width:28px;height:28px}.page{padding:24px 16px calc(56px + env(safe-area-inset-bottom, 0px) + 40px)}}
