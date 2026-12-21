@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser } from '@playwright/test';
@@ -48,8 +47,8 @@ beforeAll(async () => {
   const code = output.find((v: { type: string }) => v.type === 'chunk').code;
   const css = output.filter((v: { type: string }) => v.type === 'asset').map((v: { source: string }) => v.source).join('\n');
   html = `<!doctype html><style>*{box-sizing:border-box}body{margin:0}${css}</style><div id="root"></div><script>window.process={env:{NODE_ENV:'development'}};</script><script>${code}</script>`;
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  // Match CI's Playwright headless shell. Desktop Chrome can leave a network helper blocking teardown.
+  browser = await chromium.launch({ headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 it.each([360, 1280])('imports a final by account, replaces it and submits only its ids at %ipx', async width => {

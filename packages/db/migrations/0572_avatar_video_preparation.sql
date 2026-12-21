@@ -1,5 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 -- AVATAR-VIDEO. Deploy the dual-shape reader first. Do not roll back by dropping Vault data.
+-- Compatible with the deployed #2196 reader. Repeat without changing existing rows.
+-- Recovery: leave new records and both Vault slots intact, keep dispatch disconnected,
+-- and reapply this transaction for definitions/grants. Do not roll back to an eight-slot reader.
+-- On error the transaction rolls back. Never send this preparation directly to the provider.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.platform_secrets DROP CONSTRAINT IF EXISTS platform_secrets_slot_check;
@@ -62,9 +66,6 @@ REVOKE ALL ON FUNCTION public.platform_secret_check(text,uuid,bigint) FROM PUBLI
 REVOKE ALL ON FUNCTION public.platform_secret_status(),public.platform_secret_read(text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_secret_status(),public.platform_secret_read(text) TO service_role;
 
--- Compatible with the deployed #2196 reader. Repeat without changing existing rows.
--- Recovery: leave new records and both Vault slots intact, keep dispatch disconnected,
--- and reapply this transaction for definitions/grants. Do not roll back to an eight-slot reader.
 INSERT INTO public.system_settings(key,value) VALUES('avatar_video_enabled','false'::jsonb)
 ON CONFLICT(key) DO NOTHING;
 

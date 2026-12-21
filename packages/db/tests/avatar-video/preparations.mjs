@@ -25,6 +25,11 @@ export async function checkPreparations(db, actor, other, report) {
   await c.query("UPDATE profiles SET membership_level='pro' WHERE id IN ($1,$2)", [actor, other]);
   await assert.rejects(value(sql,[other,...args.slice(1)]), /AVATAR_SCRIPT_CHANGED/);
   await assert.rejects(value(sql,[...args.slice(0,4),'bad']), e => e.code === '23514');
+  await c.query('INSERT INTO opc_work_ui(actor_id,work_item_id,archived) VALUES($1,$2,true)', [actor,art.workItem]);
+  await assert.rejects(value(sql,args), /AVATAR_SCRIPT_CHANGED/);
+  await c.query('UPDATE opc_work_ui SET archived=false,deleted=true WHERE actor_id=$1 AND work_item_id=$2', [actor,art.workItem]);
+  await assert.rejects(value(sql,args), /AVATAR_SCRIPT_CHANGED/);
+  await c.query('UPDATE opc_work_ui SET deleted=false WHERE actor_id=$1 AND work_item_id=$2', [actor,art.workItem]);
   const concurrent = new c.constructor({ connectionString: 'postgres://postgres@' + db.address + '/' + c.database });
   await concurrent.connect();
   try {
