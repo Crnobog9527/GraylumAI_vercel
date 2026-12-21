@@ -36,7 +36,7 @@ function LegacyConversation(){
 function RuntimePath({routeSession}:{routeSession:string}){
  const router=useRouter();
  const view=trpc.runtime.view.useQuery({sessionId:routeSession},{refetchOnMount:'always'});
- const binding=view.data?.scope.kind==='positioning_draft'?view.data.scope:undefined;
+ const binding=view.data?.scope?.kind==='positioning_draft'?view.data.scope:undefined;
  const draft=binding?.topicDraftId;
  useEffect(()=>{if(draft)router.replace('/app/positioning/'+draft+'/topics?session='+routeSession);},[draft,router,routeSession]);
  // A deleted conversation (here, in another tab, or just before a reload) never stays open: start a new one.
@@ -49,7 +49,7 @@ function RuntimePath({routeSession}:{routeSession:string}){
  if(path==='loading')return <WorkspaceFrame area="chat"><PageSkeleton composer/></WorkspaceFrame>;
  if(draft)return <WorkspaceSkeleton area="chat" label="正在打开对话"/>;
  if(path==='turn')return <TurnWorkspace sessionId={routeSession} accountId={binding?.chatAccountId}
-  accountName={view.data?.scope.kind==='positioning_draft'?view.data.scope.chatAccountName:undefined}/>;
+  accountName={binding?.chatAccountName}/>;
  if(path==='legacy')return <LegacyConversation/>;
  const scope=view.data?.scope;
  if(path==='work'&&scope?.kind==='work_item')return <WorkItemWorkspace sessionId={routeSession} workItemId={scope.workItemId}/>;

@@ -243,6 +243,15 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
  const accountRows=new Map([...platforms.values()].flat().map(a=>[a.projectId,
   chats.account(a,draftList.find(d=>d.draftId===a.strategyDraftId)).filter(inView)]));
+ const archivedStrategy=(id:string,name:string)=>{
+  const row=chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'');
+  return row?.archived&&<div className={styles.threadRow} key={id}>
+   <Link className={styles.thread} href={'/app/positioning/'+id}>{name} · 定位策略</Link>
+   <button className="shrink-0 px-2 text-xs" onClick={()=>void flag.change(row,'archived')}>恢复</button>
+  </div>;
+ };
+ const archivedDrafts=unassigned.filter(d=>strategyArchived(d.draftId));
+ const hasArchivedStrategy=draftList.some(d=>!d.conversationDeleted&&strategyArchived(d.draftId));
  const unfiled=unassigned.flatMap(d=>chats.topics(d)).filter(inView);
  // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
  useRevealActiveDraft({draftId:shownDraft,groups:shownDraft?groupsHolding(shownDraft,unassigned,platforms):[],
@@ -308,7 +317,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
          renaming={renaming} renameValue={renameAccountValue} onRenameValue={setRenameAccountValue}
          onStartRename={()=>{setRenameAccountId(account.projectId);setRenameAccountValue(accountName);}}
          onSaveRename={()=>void renameAccount(account)} onCancelRename={()=>setRenameAccountId('')}>
-         {showStrategy&&account.strategyDraftId?<RailStrategyRow draftId={account.strategyDraftId} accountName={accountName}
+         {showStrategy&&account.strategyDraftId?archiveView?archivedStrategy(account.strategyDraftId,accountName):
+          <RailStrategyRow draftId={account.strategyDraftId} accountName={accountName}
           active={account.strategyDraftId===activeDraft}
           confirmed={Boolean(account.sourceVersionId)} statusLabel={account.sourceVersion?`当前 v${account.sourceVersion}`:'已确认'}
           reviewNote={reviewNote(account.strategyDraftId)} onOpen={()=>setStrategyAccount(account)}
@@ -329,7 +339,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onToggle={next=>setGroupOpen(current=>current.conversations===next?current:{...current,conversations:next})}>
       {loose.slice(0,6).map(chatRow)}{allLink('unlinked')}
      </RailGroup>}
-     {archiveView&&unfiled.length>0&&<RailGroup title="待归类" open={true}>{unfiled.slice(0,6).map(chatRow)}{allLink('unlinked')}</RailGroup>}
+     {archiveView&&(unfiled.length>0||archivedDrafts.length>0)&&<RailGroup title="待归类" open={true}>
+      {archivedDrafts.map(d=>archivedStrategy(d.draftId,shownBusinessName(d.businessName,d.createdAt)))}
+      {unfiled.slice(0,6).map(chatRow)}{allLink('unlinked')}</RailGroup>}
      {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><Fragment key={draft.draftId}>{!strategyArchived(draft.draftId)&&<DraftRow draft={draft} review={reviewMarks.label(draft.draftId)}
       active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
        busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,shownBusinessName(draft.businessName,draft.createdAt)),
@@ -345,7 +357,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       {chats.topics(draft).filter(inView).length>6&&allLink('unlinked')}</Fragment>)}</RailGroup>}
      <QueryNotice error={library.error||drafts.error} loading={library.isPending||drafts.isPending} label="账号与资料" retry={()=>Promise.all([library.refetch(),drafts.refetch()])}/>
      {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!loose.length&&conversations.isSuccess&&
-      (!archiveView&&!platforms.size&&!unassigned.length||archiveView&&!unfiled.length&&![...accountRows.values()].some(rows=>rows.length)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
+      (!archiveView&&!platforms.size&&!unassigned.length||
+       archiveView&&!hasArchivedStrategy&&!unfiled.length&&![...accountRows.values()].some(rows=>rows.length)))&&
+      <p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
     </RailHistory>
     <RailNotices items={[flag.error&&{text:flag.error,role:'alert' as const},discussion.error&&{text:discussion.error,role:'alert' as const},uiError&&{text:uiError,role:'alert' as const},
      conversationRename.error&&{text:conversationRename.error,role:'alert' as const},draftRename.error&&{text:draftRename.error,role:'alert' as const},
@@ -369,7 +383,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   {(bottomPanel==='credits'||bottomPanel==='profile')&&<><button type="button" className={styles.popoverDismiss} aria-label="关闭侧栏弹出层" onClick={()=>setBottomPanel(null)}/><section role="dialog" aria-label={bottomPanel==='credits'?'积分详情':'个人资料与账户'} className={styles.bottomPopover} style={{left:popoverPosition.left,bottom:popoverPosition.bottom,maxHeight:popoverPosition.maxHeight}}>{bottomPanel==='credits'?<><div className={styles.creditSummary}><span className={styles.planBadge}><Sparkles size={14} aria-hidden="true"/>{membershipText(profile,'基础套餐','会员账户')}</span><div className={styles.creditBalance}><div><p>剩余积分</p><strong>{credits.status==='ready'?credits.credits:credits.status==='loading'?<span className="skeleton" role="status" aria-busy="true" aria-label="积分读取中" style={{display:'inline-block',width:48,height:18,verticalAlign:'middle'}}/>:'暂不可用'}{credits.status==='ready'&&<span className={styles.creditUnit}>积分</span>}</strong></div><span className={styles.balanceIcon} aria-hidden="true"><img src="/opc-reference/wallet-color.svg" alt=""/></span></div><small>积分明细与套餐信息可在账户查看。</small></div><div className={styles.popoverFoot}><p>需要更多积分？</p><Link href="/app/profile?tab=subscription" onClick={()=>setBottomPanel(null)}>查看套餐 →</Link></div></>:<><div className={styles.profileHead}><AccountAvatar className={styles.avatar} url={profile.data?.avatar_url} initial={(shownName??profile.data?.email??'我').slice(0,1)}/><span><strong>{shownName??profile.data?.email??'个人中心'}</strong><small>{profile.data?.email??''}</small></span></div><div className={styles.membership}><Link href="/app/profile" onClick={()=>setBottomPanel(null)}><span>{membershipText(profile)}</span><span className={styles.membershipLink}><span>账户与积分</span><span aria-hidden="true">→</span></span></Link></div><Link href="/app/profile" onClick={()=>setBottomPanel(null)}><UserRound size={17}/>个人中心</Link><Link href="/app" onClick={()=>setBottomPanel(null)}><Grid2X2 size={17}/>返回首页</Link><button type="button" disabled={loggingOut} onClick={signOut}><LogOut size={17}/>{loggingOut?'退出中…':'退出登录'}</button></>}</section></>}
   {bottomPanel==='feedback'&&<div className={styles.feedbackBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget&&!createTicket.isPending)setBottomPanel(null);}}><section role="dialog" aria-modal="true" aria-label="在线反馈" className={styles.feedbackDialog}><header><h2>在线反馈</h2><button type="button" aria-label="关闭在线反馈" onClick={()=>setBottomPanel(null)}><X size={18}/></button></header>{feedbackSent?<div className={styles.feedbackBody}><p role="status">反馈已提交。你可以在我的工单查看后续进度。</p><Link href="/app/profile?tab=tickets">查看我的工单 →</Link></div>:<div className={styles.feedbackBody}><p>提交问题或建议，后续可在我的工单查看。</p><label>问题类型<select aria-label="问题类型" value={feedbackDraft.category} onChange={event=>updateFeedback({category:event.target.value})}><option value="technical_support">技术支持</option><option value="feature_request">功能建议</option><option value="bug_report">Bug 反馈</option><option value="account_issue">账户问题</option><option value="other">其他</option></select></label><label>工单标题<input aria-label="工单标题" maxLength={80} value={feedbackDraft.title} onChange={event=>updateFeedback({title:event.target.value})}/></label><label>问题描述<textarea aria-label="问题描述" maxLength={2000} value={feedbackDraft.description} onChange={event=>updateFeedback({description:event.target.value})}/></label>{feedbackError&&<p role="alert" className={styles.feedbackError}>{feedbackError}</p>}<footer><Link href="/app/profile?tab=tickets">我的工单</Link><button type="button" disabled={createTicket.isPending} onClick={submitFeedback}>{createTicket.isPending?'提交中…':'提交反馈'}</button></footer></div>}</section></div>}
   {strategyAccount?.strategyDraftId&&strategyAccount.sourceVersionId&&<StrategyOverviewDialog account={{projectId:strategyAccount.projectId,platform:strategyAccount.platform,account:strategyAccount.displayName??strategyAccount.account,strategyDraftId:strategyAccount.strategyDraftId,pendingStrategyDraftId:strategyAccount.pendingStrategyDraftId,sourceVersionId:strategyAccount.sourceVersionId,currentVersion:strategyAccount.sourceVersion??undefined,profile:strategyAccount.profile}} onSaved={async()=>{const fresh=await library.refetch();const updated=((fresh.data?.businesses??[]) as Business[]).flatMap(business=>business.accounts).find(account=>account.projectId===strategyAccount.projectId);if(updated)setStrategyAccount(updated);}} onClose={()=>setStrategyAccount(null)}/>}
- {deletingConversation&&<ConversationDeleteDialog key={deletingConversation.id} sessionId={deletingConversation.id} name={deletingConversation.name}
+ {deletingConversation&&<ConversationDeleteDialog key={deletingConversation.id} sessionId={deletingConversation.id}
+  related={deletingConversation.related} name={deletingConversation.name}
   onArchive={()=>{
    const {id,work}=deletingConversation;setDeletingConversation(null);
    if(work){if(!work.archived)void changeRecord(work,'archive');return;}

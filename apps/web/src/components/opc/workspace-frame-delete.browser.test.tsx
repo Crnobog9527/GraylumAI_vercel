@@ -52,10 +52,12 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
          state:'published'}]}:[])},
         conversations:{useQuery:()=>{
+          const [draftArchived,setDraftArchived]=React.useState(location.hash==='#drafts-archived');
           const [archived,setArchived]=React.useState(false);
-          React.useEffect(()=>{const listener=e=>{if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
+          React.useEffect(()=>{const listener=e=>{if(e.detail.sessionId==='${DRAFT_SESSION}')setDraftArchived(e.detail.value);if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
            window.addEventListener('flag',listener);return()=>window.removeEventListener('flag',listener);},[]);
           return q([{archived,sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
+          ...(draftArchived?[{category:'strategy',sessionId:'${DRAFT_SESSION}',archived:true,title:'咖啡店',lastActivityAt:'2026-12-21T00:00:00Z'}]:[]),
           ...(location.hash==='#strategy'?[{category:'topic',sessionId:'${OTHER}',title:'',lastActivityAt:'2026-10-11T00:00:00Z'},
            {category:'topic',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
           ...(location.hash==='#work'?[{category:'work',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
@@ -499,9 +501,11 @@ it('待归类: a live positioning draft deletes its conversation in one click', 
   await page.getByRole('menuitem', { name: '删除对话' }).click();
   const dialog = page.getByRole('dialog');
   await ui(dialog).toContainText('删除后无法恢复');
-  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await ui(dialog).toContainText('本机草稿无法自动入库');
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  await dialog.getByRole('button', { name: '放弃并删除', exact: true }).click();
   await ui(page.getByRole('dialog')).toHaveCount(0, { timeout: 1000 });
-  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION }]);
+  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION,choice:{decision:'discard',revision:'a'.repeat(64)} }]);
   // Unsaved edits of this draft are kept under its draft ID; they go once the deletion succeeds.
   expect(await page.evaluate(() => sessionStorage.getItem('opc-edit:d-live'))).toBe('UNSAVED_DRAFT_EDIT');
   await answer(page, true);
@@ -656,3 +660,14 @@ it.each([390,1280])('protects unsaved content and restores the conversation when
   await ui(page.getByRole('alert')).toContainText('对话没有删除');
   await ui(more(page)).toBeAttached();
 },'#unsaved'),30000);
+
+it('待归类定位可从归档直接恢复',()=>open(1280,async page=>{
+  await page.getByText('查看归档').click();
+  const row=page.getByRole('link',{name:'咖啡店 · 定位策略'});
+  await ui(row).toBeVisible();
+  await ui(page.getByText('暂无归档记录。')).toHaveCount(0);
+  await page.getByRole('button',{name:'恢复',exact:true}).click();
+  await ui(row).toHaveCount(0);
+  await page.getByText('返回最近工作').click();
+  await ui(page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'})).toBeVisible();
+},'#drafts-archived'));

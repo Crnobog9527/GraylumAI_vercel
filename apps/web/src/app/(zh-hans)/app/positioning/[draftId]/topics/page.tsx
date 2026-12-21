@@ -22,7 +22,7 @@ import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorks
 import { useTopicRestart } from './use-topic-restart';
 import { StaleWorkspaceNotice } from './stale-workspace-notice';
 import { PreviousChatNotes } from '@/components/opc/previous-chat-notes';
-import { wantsScript } from '@/components/opc/chat-intent';
+import { offer } from '@/components/opc/chat-intent';
 import { WriteTopicDialog } from '@/components/opc/write-topic-dialog';
 import { NewTopic } from './new-topic';
 import { originalTopic, useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
@@ -47,7 +47,7 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   // The user's message, shown at once until the server records its turn.
   const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string; photos?: string[] } | null>(null);
-  const [writing,setWriting]=useState(false);
+  const [writing,setWriting]=useState<{input:string;id:string}|null>(null);
   const [pending, setPending] = useState<Operation | null>(null);
   const operationBusy = useRef(false);
   const [working, setWorking] = useState(false);
@@ -247,15 +247,13 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
     finally { operationBusy.current = false; setWorking(false); }
   }
 
-  async function send(discuss=false) {
+  async function send() {
     if (!sessionId || !input.trim() || pending || !turnPath.decided || stale || operationBusy.current) return;
     const visible = candidate ?? (topicDraft.data?.body?.length
       ? { body: topicDraft.data.body as PlanItem[], requestId: topicDraft.data.draftVersionId ?? '' } : null);
-    if(!discuss&&!topicImages.images.images.length&&wantsScript(input)&&writingItems.length){setWriting(true);return;}
     const request = await topicImages.attach({ draftId, requestId: crypto.randomUUID(), input: input.trim() }); if (!request) return;
     await perform({ kind: 'chat', request, candidateAtSend:visible?structuredClone(visible):null }, true);
   }
-
   const opening = workspace.data?.opening as (ChatRequest & { executionId?: string | null }) | null | undefined;
   const refusedOpening = useTopicOpening({ opening, storageKey, executions: view.data?.executions,
     ready: Boolean(!stale && sessionId && turnPath.decided && view.data && !busy && !pending && workspace.data?.sourceAllowed),
@@ -379,7 +377,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
   ];
   const savedHere = plans.filter(plan => plan.topicSessionId === sessionId).flatMap(plan => plan.body ?? []);
   const options=candidate?.body??(topicDraft.data?.body as PlanItem[]|undefined)??[];
-  const writingItems=[...new Map([...options,...savedHere.filter(x=>adoptedItemIds.has(x.id))].map(x=>[x.id,x])).values()];
   const adoptedTopics = [...new Map([...savedHere, ...(candidate?.body ?? [])]
     .filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
 
@@ -392,9 +389,8 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
         {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
-      {writing&&<WriteTopicDialog items={writingItems} adopted={handoffItems} input={input} notice={error} busy={busy||!!pending}
-        clear={()=>updateInput('')} close={()=>setWriting(false)} adopt={id=>void adoptCurrent([id])}
-        ordinary={()=>{setWriting(false);void send(true);}}/>}
+      {writing&&<WriteTopicDialog items={options} saved={adoptedTopics} adopted={handoffItems} input={writing.input} suggested={writing.id} notice={error}
+        busy={busy||!!pending||stale} close={()=>setWriting(null)} adopt={id=>void adoptCurrent([id])}/>}
       <header className={topicStyles.top}>
         <h1>{selected ? '对话' : '第一批选题'}</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
@@ -448,6 +444,10 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
                       <ChatNoticeList notices={[turnRunningNotice(e)]} />
                       {e.state === 'completed' &&
                         (() => {
+                          const action=offer(e.body??e.primaryBody);
+                          if(action?.kind==='write'&&e===executions.at(-1)&&e.input&&(options.length||adoptedTopics.length))
+                            return <button className={topicStyles.action}
+                            disabled={busy||!!pending||stale} onClick={()=>setWriting({input:e.input!,id:action.id})}>确认写稿要求</button>;
                           const body = parseCandidate(e.body ?? e.primaryBody);
                           if (!body) return null;
                           const current=topicDraft.data?.requestId===e.executionId;

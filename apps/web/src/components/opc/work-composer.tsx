@@ -16,7 +16,6 @@ import { HANDOFF_IMAGES_KEY, keepHandoffImages } from '@/lib/chat-image-handoff'
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { useGoldTools } from './gold-tools-context';
 import dynamic from 'next/dynamic';
-import { wantsPlan } from './chat-intent';
 import { PlanChatDialog, type PlanContext } from './plan-chat-dialog';
 
 const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPaywallDialog').then(m => m.ReportPaywallDialog));
@@ -62,10 +61,7 @@ export function WorkComposer({planning,value,onChange,onSend,disabled=false,send
  }
  // The box stays enabled while a turn runs, so focus is kept after Enter; a click on send returns it.
  const [confirmPlan,setConfirmPlan]=useState(false);
- function submit(){
-  if(planning&&value.trim().length<=8000&&!selected&&!images.images.length&&!referenceList?.length&&wantsPlan(value)){setConfirmPlan(true);return;}
-  onSend(selected);
- }
+ function submit(){onSend(selected);}
  const sendAndFocus=()=>sendKeepingFocus(submit,box.current);
  // A pasted screenshot (Ctrl/⌘+V) joins the message's images instead of the text.
  useEffect(()=>{
@@ -110,7 +106,9 @@ export function WorkComposer({planning,value,onChange,onSend,disabled=false,send
  return <>{confirmPlan&&planning&&<PlanChatDialog context={planning} input={value} close={()=>setConfirmPlan(false)}
   ordinary={()=>{setConfirmPlan(false);onSend(selected);}} clear={()=>onChange('')}/>}
  {paywall&&<ReportPaywallDialog scene="coach" minLevel={paywall} onClose={()=>setPaywall(null)}/>}
- <ComposerView rootRef={root} attachment={attached} referenceMenu={referencePicker.menu} menu={menu} disabled={disabled} reading={reading} tools={tools}
+ <ComposerView rootRef={root} attachment={attached} referenceMenu={referencePicker.menu} menu={menu} disabled={disabled} reading={reading} tools={<>{tools}
+  {planning&&value.trim().length>0&&value.trim().length<=8000&&!selected&&!images?.images.length&&!referenceList?.length&&
+   <button type="button" disabled={cannotSend} className="whitespace-nowrap text-xs" onClick={()=>setConfirmPlan(true)}>策划选题</button>}</>}
   onCompare={pick(gold.onCompare)} onJury={pick(gold.onJury)}
   editor={<ComposerEditor ref={box} label={label} placeholder={placeholder} value={value} maxLength={maxLength}
    disabled={disabled||reading} onChange={onChange} onEscape={()=>setMenu(null)}

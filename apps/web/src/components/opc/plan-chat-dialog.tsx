@@ -10,7 +10,7 @@ type Account={projectId:string;platform:string;displayName?:string;account:strin
  sourceVersionId?:string;strategyDraftId?:string;pendingStrategyDraftId?:string};
 export type PlanContext={sessionId?:string;accountId?:string};
 export function PlanChatDialog({context,input,close,ordinary,clear}:{
- context:PlanContext;input:string;close:()=>void;ordinary:()=>void;clear:()=>void;
+ context:PlanContext;input:string;close:()=>void;ordinary?:()=>void;clear:()=>void;
 }){
  const library=trpc.opc.library.useQuery({search:'',from:null,to:null});
  const accounts=(library.data?.businesses??[]).flatMap((b:{accounts:Account[]})=>b.accounts) as Account[];
@@ -49,8 +49,8 @@ export function PlanChatDialog({context,input,close,ordinary,clear}:{
      (picked||!accounts.length)?<p role="status">请先完成并确认账号定位。</p>:null}
    {error&&<p role="alert">{error}</p>}
    <Button disabled={!ready||plan.isPending} onClick={()=>void start()}>开始策划</Button>
-   <Button variant="outline" disabled={plan.isPending} onClick={ordinary}>仅作为普通消息发送</Button>
-   <Button variant="ghost" disabled={plan.isPending} onClick={close}>返回编辑</Button>
+   {ordinary&&<Button variant="outline" disabled={plan.isPending} onClick={ordinary}>仅作为普通消息发送</Button>}
+   <Button variant="ghost" disabled={plan.isPending} onClick={close}>{ordinary?'返回编辑':'取消'}</Button>
   </DialogContent>
  </Dialog>;
 }

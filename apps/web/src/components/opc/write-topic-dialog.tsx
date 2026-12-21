@@ -3,15 +3,15 @@
 import {useState} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
-import {writingTarget} from './chat-intent';
 import {readPending} from '@/app/(zh-hans)/app/runtime/send-input';
 
 type Item={id:string;title:string;account:string};
-export function WriteTopicDialog({items,adopted,input,close,adopt,ordinary,busy,notice,clear}:{
- items:Item[];adopted:Array<{itemId:string;sessionId:string}>;input:string;busy:boolean;notice:string;
- close:()=>void;adopt:(id:string)=>void;ordinary:()=>void;clear:()=>void;
+export function WriteTopicDialog({items:options,saved,adopted,input,close,adopt,suggested,busy,notice}:{
+ items:Item[];saved:Item[];adopted:Array<{itemId:string;sessionId:string}>;input:string;busy:boolean;notice:string;
+ close:()=>void;adopt:(id:string)=>void;suggested:string;
 }){
- const [id,setId]=useState(()=>writingTarget(input,items)??'');
+ const items=[...new Map([...options,...saved].map(x=>[x.id,x])).values()];
+ const [id,setId]=useState(()=>items.find(x=>x.id===suggested)?.id??'');
  const [error,setError]=useState('');
  const sid=adopted.find(x=>x.itemId===id)?.sessionId;
  const selected=items.find(x=>x.id===id);
@@ -24,7 +24,6 @@ export function WriteTopicDialog({items,adopted,input,close,adopt,ordinary,busy,
    }
    const token=crypto.randomUUID();
    sessionStorage.setItem('opc-write:'+sid,JSON.stringify({token,input}));
-   clear();
    location.assign('/app/runtime?session='+sid+'&write='+token);
   }catch{setError('浏览器暂时不能保存写稿要求，请保留原消息。');}
  }
@@ -42,8 +41,7 @@ export function WriteTopicDialog({items,adopted,input,close,adopt,ordinary,busy,
    {notice&&<p role="alert">{notice}</p>}
    {error&&<p role="alert">{error} {sid&&<a className="underline" href={'/app/runtime?session='+sid}>打开原稿</a>}</p>}
    <Button disabled={!selected||busy} onClick={proceed}>{sid?'开始写稿':'采用这个选题'}</Button>
-   <Button disabled={busy} variant="outline" onClick={ordinary}>继续讨论选题</Button>
-   <Button disabled={busy} variant="ghost" onClick={close}>返回编辑</Button>
+   <Button disabled={busy} variant="ghost" onClick={close}>继续讨论选题</Button>
   </DialogContent>
  </Dialog>;
 }

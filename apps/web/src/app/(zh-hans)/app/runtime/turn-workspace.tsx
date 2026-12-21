@@ -10,6 +10,8 @@ import {
 } from '@/components/chat-display/runtime-messages';
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
 import { useBalanceCut } from '@/hooks/use-balance-cut';
+import { offer } from '@/components/opc/chat-intent';
+import { PlanChatDialog } from '@/components/opc/plan-chat-dialog';
 import { WorkComposer } from '@/components/opc/work-composer';
 import { ImageDropHint, useChatImages, useImageDrop } from '@/components/opc/composer-image';
 import { forgetHandoffImages, HANDOFF_IMAGES_KEY, readHandoffImages } from '@/lib/chat-image-handoff';
@@ -60,6 +62,7 @@ export function TurnWorkspace({ sessionId, accountName, accountId }: { sessionId
   const choices = trpc.runtime.choices.useQuery({ sessionId }, { staleTime: RUNTIME_CHOICES_STALE_MS });
   const chat = useTurnChat(sessionId, () => { void utils.credits.getBalance.invalidate(); void utils.opc.conversations.invalidate(); });
   const cut = useBalanceCut(chat.view);
+  const [plan,setPlan]=useState('');
   const [input, setInput] = useState(''), [outgoing, setOutgoing] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true), [reveal, setReveal] = useState(0);
   // CONTENT-CONVERSATION-2: "整理纪要", only when pressed; its panel shows once there are minutes (or one is being written).
@@ -245,6 +248,9 @@ export function TurnWorkspace({ sessionId, accountName, accountId }: { sessionId
             {reply.turnId !== null && <TurnStepList steps={steps}/>}
             {reply.turnId !== null && <AgentWorkStatus items={workRows.get(reply.turnId) ?? []}/>}
             <RuntimeReply text={reply.content}/>
+            {index===turns.length-1&&reply.turnId!==null&&offer(reply.content)?.kind==='plan'&&asked(reply.turnId)&&
+              <button className="rounded-full border px-4 py-2 text-sm" disabled={chat.busy||!!input.trim()||!!images.images.length}
+                onClick={()=>setPlan(asked(reply.turnId)??'')}>确认策划要求</button>}
             {cutNotice && reply.turnId === cut.turnId && <ChatNoticeList notices={[cutNotice]}/>}
             {results.data && reply.turnId !== null && offersSave(reply.content, steps) && <SaveReplyButton sessionId={sessionId}
               turnId={reply.turnId} reply={reply.content}
@@ -278,6 +284,7 @@ export function TurnWorkspace({ sessionId, accountName, accountId }: { sessionId
             : images.images.length || images.busy ? '附了图片的消息暂时不能多模型对比，请移除图片后再试。' : undefined}
           onStarted={compareId => { update(''); compare.add(compareId); void compare.refresh(); }}
           onMaybeStarted={() => void compare.refresh()}/>
+        {plan&&<PlanChatDialog context={{accountId,sessionId}} input={plan} close={()=>setPlan('')} clear={()=>setPlan('')}/>}
         <WorkComposer planning={{accountId,sessionId}}
           value={input} onChange={update} onSend={() => void send()} sendDisabled={chat.busy || handoff === 'reading'} sessionId={sessionId}
           skillId={skillId} onSkillChange={chooseSkill} referenceList={references} onReferencesChange={updateReferences}
