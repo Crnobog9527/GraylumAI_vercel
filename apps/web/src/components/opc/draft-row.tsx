@@ -4,10 +4,11 @@ import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { Ellipsis } from 'lucide-react';
 import styles from './workspace-frame.module.css';
+import { shownBusinessName } from './positioning-name';
 
 export type UnassignedDraft = {
   draftId: string; sessionId?: string; projectId?: string; businessName?: string; state?: string;
-  conversationDeleted?: boolean; topicSessionId?: string | null; businessId?: string;
+  conversationDeleted?: boolean; topicSessionId?: string | null; businessId?: string; createdAt?: string;
 };
 
 /** The rename box of a row (use-draft-rename.ts). */
@@ -34,7 +35,7 @@ export function DraftRow({ draft, review, active = false, menuOpen, menuPosition
   onDeleteDraft: (projectId: string, name: string) => void;
   rename?: DraftRename;
 }) {
-  const name = (draft.businessName ?? '新账号') + ' · 定位分析';
+  const name = shownBusinessName(draft.businessName, draft.createdAt) + ' · 定位分析';
   const status = (draft.conversationDeleted ? '对话已删除 · 只读' : draft.state === 'published' ? '已确认' : '进行中')
     + (review ? ' · ' + review : '');
   const canDelete = draft.conversationDeleted ? Boolean(draft.projectId) : Boolean(draft.sessionId);

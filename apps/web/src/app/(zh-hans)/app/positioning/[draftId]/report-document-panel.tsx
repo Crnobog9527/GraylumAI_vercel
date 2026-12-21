@@ -49,7 +49,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
-  const finalize = trpc.runtime.reportFinalize.useMutation();
+  const finalize = trpc.runtime.reportFinalize.useMutation(), nameAccount = trpc.opc.accountUiChange.useMutation();
   /**
    * The text being edited and the revision it is based on, frozen when editing starts: a background re-read
    * must never turn a stale edit into a save over another tab's version. Null while reading; kept on failure.
@@ -102,7 +102,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
   };
   // The question is for the version on screen when it opened; a newer version closes it.
   const askingNow = askedVersion(asking, doc);
-  const submitFinalize = async (target: ReportTarget, path: string) => {
+  const submitFinalize = async (target: ReportTarget, path: string, displayName?: string | null) => {
     if (!askingNow || !canFinalize(doc, draft !== null) || working) return;
     const { revision, bodyHash } = askingNow;
     const request = pending.current = requestFor(pending.current, [executionId, "finalize", revision, bodyHash, target], () => crypto.randomUUID());
@@ -111,6 +111,10 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
         expectedBodyHash: bodyHash, target }) as ReportDocument;
       settle(next);
       setAsking(null);
+      // An account made at 定稿 without a handle shows "我的 <平台> 账号" (auto-account.ts); a failure leaves its key, renamable.
+      if (next.finalized && displayName && target.kind === "new" && next.destinationId)
+        await nameAccount.mutateAsync({ accountProjectId: next.destinationId, requestId: crypto.randomUUID(), expectedRevision: 1,
+          name: displayName }).then(() => utils.opc.library.invalidate(), () => undefined);
       if (next.finalized) onFinalized?.(next.next && next.destinationId
         ? { path, draftId: next.next.draftId, sourceVersionId: next.next.sourceVersionId, executionId } : undefined);
     } catch (cause) { setAsking(null); await fail(cause); }
@@ -153,7 +157,8 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
           <summary className="text-xs">{REPORT_DOC_TEXT.showLatest}</summary><MessageMarkdown className="mt-2" text={editorText(doc.body)} /></details>}
       </div>}
     {askingNow && <ReportAccountDialog choices={doc.choices} key={JSON.stringify(doc.choices)} busy={busy || working}
-      onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}/>}
+      onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}
+      data={doc.strategy?.data?.data} seed={executionId}/>}
     <ChatNoticeList className="mt-4" notices={notices} />
     {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
     {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}

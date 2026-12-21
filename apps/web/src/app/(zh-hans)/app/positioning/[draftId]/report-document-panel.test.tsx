@@ -8,6 +8,7 @@ vi.mock("@/trpc/client", () => {
     useUtils: () => ({ runtime: { reportDocument: { setData: vi.fn() } } }),
     runtime: { reportDocument: { useQuery: () => ({ ...state.read, refetch: vi.fn() }) },
       reportSave: { useMutation: mutation }, reportFinalize: { useMutation: mutation } },
+    opc: { accountUiChange: { useMutation: mutation } },
   } };
 });
 import { ReportDocumentPanel } from "./report-document-panel";
