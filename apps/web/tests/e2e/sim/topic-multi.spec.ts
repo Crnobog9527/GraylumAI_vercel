@@ -94,7 +94,7 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
   await deleteSecond();
-  await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'放弃并删除',exact:true}).click();
   await expect.poll(async () => (await sql`select count(*)::int as n from opc_topic_workspaces
     where actor_id=${actor} and draft_id=${src.draft} and erased_at is null`)[0].n).toBe(1);
   await page.reload();
@@ -108,4 +108,37 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await page.goto(path+'?session='+second);
   await expect(page.getByRole('alert').filter({hasText:'当前工作空间不可用'})).toBeVisible({timeout:30000});
   expect(sent).toEqual([second]);
+  // A normal account conversation can enter planning without a separate first-week request.
+  await page.goto('/app/chats/'+src.account.slice('topic-'.length));
+  const plan='帮我规划下周的七个选题';
+  await box.fill(plan);
+  await box.press('Enter');
+  const modal=page.getByRole('dialog');
+  await expect(modal).toContainText(src.account);
+  expect(sent).toEqual([second]);
+  await modal.getByRole('button',{name:'开始策划'}).click();
+  await expect(adopt).toBeEnabled({timeout:45000});
+  await expect(page.locator('main')).toContainText(plan);
+  const next=new URL(page.url()).searchParams.get('session');
+  expect(sent).toEqual([second,next]);
+  await page.goto('/app/runtime?session='+next);
+  await expect(page).toHaveURL(path+'?session='+next);
+  await expect(adopt).toBeEnabled({timeout:30000});
+  expect(sent).toEqual([second,next]);
+  await box.fill('帮我把第一条写成口播稿');
+  await box.press('Enter');
+  await modal.getByRole('button',{name:'采用这个选题'}).click();
+  await expect(modal.getByRole('button',{name:'开始写稿'})).toBeEnabled({timeout:30000});
+  const writing:string[]=[];
+  await page.route('**/api/turn',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    writing.push(route.request().postData()??'');
+    await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({type:'error',code:'TURN_OPEN_FAILED'})+'\n\n'});
+  });
+  await modal.getByRole('button',{name:'开始写稿'}).click();
+  await expect.poll(()=>writing.length,{timeout:30000}).toBe(1);
+  expect(writing[0]).toContain('帮我把第一条写成口播稿');
+  await page.reload();
+  await expect(box).toBeVisible();
+  expect(writing).toHaveLength(1);
 });

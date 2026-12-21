@@ -163,6 +163,25 @@ export function WorkItemWorkspace({ sessionId, workItemId }: { sessionId: string
     void save({ turnId: op.turnId, requestId: op.requestId }, op.kind, op);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workItem?.workItemId, chat.view, saving]);
+  // Only an explicit confirmation in this tab can start a writing turn. Never replace a draft or send from a URL alone.
+  useEffect(()=>{
+    if(!workItem||!chat.view||!choices.data||busy||guideAttempt.current)return;
+    const url=new URL(location.href),token=url.searchParams.get('write');
+    if(!token)return;
+    const key='opc-write:'+sessionId;
+    const raw=sessionStorage.getItem(key);
+    if(!raw)return;
+    const saved=JSON.parse(raw);
+    if(saved?.token!==token||typeof saved.input!=='string'||!saved.input.trim())return;
+    guideAttempt.current=true;
+    if(localStorage.getItem(inputKey)?.trim()||readPending(localStorage,sessionId)||localStorage.getItem(saveKey)){
+      setError('原稿仍有未完成的操作，写稿要求未发送。请先处理原稿。');return;
+    }
+    sessionStorage.removeItem(key);url.searchParams.delete('write');url.searchParams.set('request',token);
+    history.replaceState(null,'',url);
+    void send(saved.input,saved.input);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[workItem,chat.view,choices.data,busy,sessionId]);
   // ?continue is one start of the guide; consumed before sending, so a refused or reloaded guide never sends itself again.
   useEffect(() => {
     if (

@@ -31,7 +31,7 @@ function AccountChat({account}:{account:Account}){
   {account.strategyDraftId&&account.sourceVersionId&&!account.pendingStrategyDraftId&&
    <Link className="w-fit rounded-full border px-4 py-2 text-sm" href={'/app/positioning/'+account.strategyDraftId+'/topics?new=1'}>
     第一周选题</Link>}
-  <WorkComposer value={text} onChange={edit} onSend={()=>void chat.send(text,skill,images.images)}
+  <WorkComposer planning={{accountId:account.projectId}} value={text} onChange={edit} onSend={()=>void chat.send(text,skill,images.images)}
    disabled={chat.busy} images={images} skillId={skill} onSkillChange={setSkill}
    referenceList={chat.references} onReferencesChange={chat.setReferences}
    placeholder="想聊点什么？" note="对话保存在这个账号下。使用「第一周选题」可按已确认的定位策划选题。"/>

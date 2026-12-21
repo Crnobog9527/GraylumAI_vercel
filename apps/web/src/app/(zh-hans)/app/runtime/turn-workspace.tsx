@@ -50,7 +50,7 @@ const HANDOFF_LOST = '首页附的图片没能带进对话，这条消息还没�
  * (session_messages) is one turn of the transcript. A conversation with old-path history never gets here (page.tsx). An ordinary conversation has no
  * stop: a turn runs to its close (Owner 10-28).
  */
-export function TurnWorkspace({ sessionId, accountName }: { sessionId: string; accountName?: string }) {
+export function TurnWorkspace({ sessionId, accountName, accountId }: { sessionId: string; accountName?: string; accountId?: string }) {
   const utils = trpc.useUtils();
   // A failed read asks again twice; if it still fails the page says so (below), so the save button never just goes missing.
   const results = trpc.opc.sessionResults.useQuery({ sessionId }, READ_RETRY);
@@ -278,7 +278,8 @@ export function TurnWorkspace({ sessionId, accountName }: { sessionId: string; a
             : images.images.length || images.busy ? '附了图片的消息暂时不能多模型对比，请移除图片后再试。' : undefined}
           onStarted={compareId => { update(''); compare.add(compareId); void compare.refresh(); }}
           onMaybeStarted={() => void compare.refresh()}/>
-        <WorkComposer value={input} onChange={update} onSend={() => void send()} sendDisabled={chat.busy || handoff === 'reading'} sessionId={sessionId}
+        <WorkComposer planning={{accountId,sessionId}}
+          value={input} onChange={update} onSend={() => void send()} sendDisabled={chat.busy || handoff === 'reading'} sessionId={sessionId}
           skillId={skillId} onSkillChange={chooseSkill} referenceList={references} onReferencesChange={updateReferences}
           images={images}/>
       </div></footer>

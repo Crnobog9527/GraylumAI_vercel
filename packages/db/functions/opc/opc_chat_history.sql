@@ -21,7 +21,7 @@ BEGIN
   LEFT JOIN runtime_session_names n ON n.session_id=s.id AND n.actor_id=p_actor_id
   WHERE s.actor_id=p_actor_id AND s.content_deleted_at IS NULL AND s.erased_at IS NULL
    AND (s.scope->>'kind' IN ('work_item','positioning_draft') OR (s.scope->>'kind'='positioning_topic' AND t.session_id IS NOT NULL))
-   AND (p_search IS NOT NULL OR d.session_id IS NULL)
+   AND (p_search IS NOT NULL OR d.session_id IS NULL OR s.chat_archived)
    AND (s.chat_account_id IS NULL OR EXISTS(SELECT 1 FROM opc_accounts a
      WHERE a.actor_id=p_actor_id AND a.project_id=s.chat_account_id AND a.erased_at IS NULL))
    AND bill2_scope_allowed(p_actor_id,s.scope)

@@ -19,9 +19,9 @@ BEGIN
  IF s.id IS NULL OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
  -- The display label is read from this actor's live account, never from the URL or the model.
  IF s.chat_account_id IS NOT NULL THEN
-  s.scope:=s.scope||coalesce((SELECT jsonb_build_object('chatAccountName',coalesce(u.display_name,a.account_key))
+  s.scope:=s.scope||jsonb_strip_nulls(coalesce((SELECT jsonb_build_object('chatAccountId',a.project_id,'topicDraftId',(SELECT t.draft_id FROM opc_topic_workspaces t WHERE t.session_id=s.id AND t.actor_id=p_actor_id AND t.erased_at IS NULL),'chatAccountName',coalesce(u.display_name,a.account_key))
    FROM opc_accounts a LEFT JOIN opc_account_ui u ON u.account_project_id=a.project_id AND u.actor_id=p_actor_id
-   WHERE a.project_id=s.chat_account_id AND a.actor_id=p_actor_id AND a.erased_at IS NULL),'{}'::jsonb);
+   WHERE a.project_id=s.chat_account_id AND a.actor_id=p_actor_id AND a.erased_at IS NULL),'{}'::jsonb));
  END IF;
  RETURN jsonb_build_object('sessionId',s.id,'scope',s.scope,
   'legacy',NOT EXISTS(SELECT 1 FROM turns t WHERE t.actor_id=p_actor_id AND t.session_id=s.id)

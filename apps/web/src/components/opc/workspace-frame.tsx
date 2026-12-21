@@ -96,7 +96,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const leaveConversation=useCallback((id:string)=>leaveErased({kind:'session',id}),[leaveErased]);
  const conversationErasure=useConversationErasure(leaveConversation);
  const conversationRename=useConversationRename();
- const [deletingConversation,setDeletingConversation]=useState<{id:string;name:string;related?:string[]}|null>(null);
+ const [deletingConversation,setDeletingConversation]=useState<{id:string;name:string;related?:string[];work?:Item}|null>(null);
  const [attaching,setAttaching]=useState<{draftId:string;name:string}|null>(null);
  function startErasure(kind:ContentErasureTarget['kind'],id:string,name:string,related?:string[]){setMenuId('');setErasing({target:{kind,id},name,related});}
  /** The row's "⋯" menu opens below its button, kept inside the window (ChatGPT/Claude style). */
@@ -218,6 +218,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
  // A deleted positioning conversation leaves the rail (Owner 2026-12-20, replacing the read-only row of 2026-10-14).
  const draftList=(drafts.data?.drafts??[]) as Draft[];
+ const strategyArchived=(id?:string|null)=>Boolean(chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'')?.archived);
  const unassigned=draftList.filter(draft=>!assigned.has(draft.draftId)&&!draft.conversationDeleted);
  const draftRename=useDraftRename(businesses as Array<Business&{revision?:number}>,()=>Promise.all([library.refetch(),drafts.refetch()]));
  function deleteStrategy(draftId:string,accountName:string){
@@ -279,7 +280,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
    onPin={()=>void changeRecord(item,item.pinned?'unpin':'pin')} onArchive={()=>void changeRecord(item,'archive')}
    onRestore={()=>void changeRecord(item,'restore')}
    onRemove={()=>{if(confirmDelete===item.workItemId)void changeRecord(item,'delete');else setConfirmDelete(item.workItemId);}}
-   onDeleteConversation={()=>{setMenuId('');setDeletingConversation({id:item.sessionId,name:name+' · 对话记录'});}}
+   onDeleteConversation={()=>{setMenuId('');setDeletingConversation({id:item.sessionId,name:name+' · 对话记录',work:item});}}
    onDeleteArtifact={()=>startErasure('artifact',item.workItemId,item.title+' · 稿件与成果')}/>;
  }
 
@@ -293,9 +294,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
      onScroll={()=>{setMenuId('');if(!restoringScroll.current&&pendingScroll.current===null)saveSidebar();}}>
      {[...platforms].map(([platform,accounts])=>{
       const visible=accounts.map(account=>{
-       const showStrategy=Boolean(account.strategyDraftId);
-       return {account,showStrategy:!archiveView&&showStrategy,items:accountRows.get(account.projectId)??[]};})
-       .filter(row=>archiveView?row.items.length:true);
+       const showStrategy=Boolean(account.strategyDraftId)&&strategyArchived(account.strategyDraftId)===archiveView;
+       return {account,showStrategy,items:accountRows.get(account.projectId)??[]};})
+       .filter(row=>archiveView?row.showStrategy||row.items.length:true);
       if(!visible.length)return null;
       return <RailGroup key={platform} title={platformName(platform)} open={groupOpen['platform:'+platform]??true}
        onToggle={next=>setGroupOpen(current=>current['platform:'+platform]===next?current:{...current,['platform:'+platform]:next})}>
@@ -329,7 +330,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       {loose.slice(0,6).map(chatRow)}{allLink('unlinked')}
      </RailGroup>}
      {archiveView&&unfiled.length>0&&<RailGroup title="待归类" open={true}>{unfiled.slice(0,6).map(chatRow)}{allLink('unlinked')}</RailGroup>}
-     {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><Fragment key={draft.draftId}><DraftRow draft={draft} review={reviewMarks.label(draft.draftId)}
+     {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><Fragment key={draft.draftId}>{!strategyArchived(draft.draftId)&&<DraftRow draft={draft} review={reviewMarks.label(draft.draftId)}
       active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
        busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,shownBusinessName(draft.businessName,draft.createdAt)),
        onSave:()=>void draftRename.save(draft.businessId!),onCancel:draftRename.cancel}:undefined}
@@ -338,7 +339,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onAttach={()=>setAttaching({draftId:draft.draftId,name:shownBusinessName(draft.businessName,draft.createdAt)+' · 定位分析'})}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
       onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',
-       [draft.draftId,...(draft.topicSessions?.map(t=>t.sessionId)??(draft.topicSessionId?[draft.topicSessionId]:[]))])}/>
+       [draft.draftId,...(draft.topicSessions?.map(t=>t.sessionId)??(draft.topicSessionId?[draft.topicSessionId]:[]))])}/>}
       {!draft.topicSessions&&draft.topicSessionId&&<RailTopicsRow draftId={draft.draftId} note="对话" active={activeTopics===draft.draftId}/>}
       {chats.topics(draft).filter(inView).slice(0,6).map(chatRow)}
       {chats.topics(draft).filter(inView).length>6&&allLink('unlinked')}</Fragment>)}</RailGroup>}
@@ -368,9 +369,14 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   {(bottomPanel==='credits'||bottomPanel==='profile')&&<><button type="button" className={styles.popoverDismiss} aria-label="关闭侧栏弹出层" onClick={()=>setBottomPanel(null)}/><section role="dialog" aria-label={bottomPanel==='credits'?'积分详情':'个人资料与账户'} className={styles.bottomPopover} style={{left:popoverPosition.left,bottom:popoverPosition.bottom,maxHeight:popoverPosition.maxHeight}}>{bottomPanel==='credits'?<><div className={styles.creditSummary}><span className={styles.planBadge}><Sparkles size={14} aria-hidden="true"/>{membershipText(profile,'基础套餐','会员账户')}</span><div className={styles.creditBalance}><div><p>剩余积分</p><strong>{credits.status==='ready'?credits.credits:credits.status==='loading'?<span className="skeleton" role="status" aria-busy="true" aria-label="积分读取中" style={{display:'inline-block',width:48,height:18,verticalAlign:'middle'}}/>:'暂不可用'}{credits.status==='ready'&&<span className={styles.creditUnit}>积分</span>}</strong></div><span className={styles.balanceIcon} aria-hidden="true"><img src="/opc-reference/wallet-color.svg" alt=""/></span></div><small>积分明细与套餐信息可在账户查看。</small></div><div className={styles.popoverFoot}><p>需要更多积分？</p><Link href="/app/profile?tab=subscription" onClick={()=>setBottomPanel(null)}>查看套餐 →</Link></div></>:<><div className={styles.profileHead}><AccountAvatar className={styles.avatar} url={profile.data?.avatar_url} initial={(shownName??profile.data?.email??'我').slice(0,1)}/><span><strong>{shownName??profile.data?.email??'个人中心'}</strong><small>{profile.data?.email??''}</small></span></div><div className={styles.membership}><Link href="/app/profile" onClick={()=>setBottomPanel(null)}><span>{membershipText(profile)}</span><span className={styles.membershipLink}><span>账户与积分</span><span aria-hidden="true">→</span></span></Link></div><Link href="/app/profile" onClick={()=>setBottomPanel(null)}><UserRound size={17}/>个人中心</Link><Link href="/app" onClick={()=>setBottomPanel(null)}><Grid2X2 size={17}/>返回首页</Link><button type="button" disabled={loggingOut} onClick={signOut}><LogOut size={17}/>{loggingOut?'退出中…':'退出登录'}</button></>}</section></>}
   {bottomPanel==='feedback'&&<div className={styles.feedbackBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget&&!createTicket.isPending)setBottomPanel(null);}}><section role="dialog" aria-modal="true" aria-label="在线反馈" className={styles.feedbackDialog}><header><h2>在线反馈</h2><button type="button" aria-label="关闭在线反馈" onClick={()=>setBottomPanel(null)}><X size={18}/></button></header>{feedbackSent?<div className={styles.feedbackBody}><p role="status">反馈已提交。你可以在我的工单查看后续进度。</p><Link href="/app/profile?tab=tickets">查看我的工单 →</Link></div>:<div className={styles.feedbackBody}><p>提交问题或建议，后续可在我的工单查看。</p><label>问题类型<select aria-label="问题类型" value={feedbackDraft.category} onChange={event=>updateFeedback({category:event.target.value})}><option value="technical_support">技术支持</option><option value="feature_request">功能建议</option><option value="bug_report">Bug 反馈</option><option value="account_issue">账户问题</option><option value="other">其他</option></select></label><label>工单标题<input aria-label="工单标题" maxLength={80} value={feedbackDraft.title} onChange={event=>updateFeedback({title:event.target.value})}/></label><label>问题描述<textarea aria-label="问题描述" maxLength={2000} value={feedbackDraft.description} onChange={event=>updateFeedback({description:event.target.value})}/></label>{feedbackError&&<p role="alert" className={styles.feedbackError}>{feedbackError}</p>}<footer><Link href="/app/profile?tab=tickets">我的工单</Link><button type="button" disabled={createTicket.isPending} onClick={submitFeedback}>{createTicket.isPending?'提交中…':'提交反馈'}</button></footer></div>}</section></div>}
   {strategyAccount?.strategyDraftId&&strategyAccount.sourceVersionId&&<StrategyOverviewDialog account={{projectId:strategyAccount.projectId,platform:strategyAccount.platform,account:strategyAccount.displayName??strategyAccount.account,strategyDraftId:strategyAccount.strategyDraftId,pendingStrategyDraftId:strategyAccount.pendingStrategyDraftId,sourceVersionId:strategyAccount.sourceVersionId,currentVersion:strategyAccount.sourceVersion??undefined,profile:strategyAccount.profile}} onSaved={async()=>{const fresh=await library.refetch();const updated=((fresh.data?.businesses??[]) as Business[]).flatMap(business=>business.accounts).find(account=>account.projectId===strategyAccount.projectId);if(updated)setStrategyAccount(updated);}} onClose={()=>setStrategyAccount(null)}/>}
- {deletingConversation&&<ConversationDeleteDialog name={deletingConversation.name}
+ {deletingConversation&&<ConversationDeleteDialog key={deletingConversation.id} sessionId={deletingConversation.id} name={deletingConversation.name}
+  onArchive={()=>{
+   const {id,work}=deletingConversation;setDeletingConversation(null);
+   if(work){if(!work.archived)void changeRecord(work,'archive');return;}
+   void flag.archive(id);
+  }}
   onCancel={()=>setDeletingConversation(null)}
-  onConfirm={()=>{const {id,related}=deletingConversation;setDeletingConversation(null);void conversationErasure.erase(id,related);}}/>}
+  onConfirm={choice=>{const {id,related}=deletingConversation;setDeletingConversation(null);void conversationErasure.erase(id,related,choice);}}/>}
  {attaching&&<AttachAccountDialog draftId={attaching.draftId} name={attaching.name} onCancel={()=>setAttaching(null)}
   onDone={()=>{setAttaching(null);void Promise.all([library.refetch(),drafts.refetch()]);}}/>}
  {erasing&&<ContentErasureDialog target={erasing.target} name={erasing.name} relatedIds={erasing.related}

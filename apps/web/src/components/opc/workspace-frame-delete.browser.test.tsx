@@ -35,6 +35,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         if(location.hash==='#rename-slow')await new Promise(resolve=>{window.releaseRename=resolve;});
         return {sessionId:input.sessionId,name:input.name};}}}};
     export const trpc={useUtils:()=>new Proxy({},{get:(_,key)=>key==='client'?client:deep()}),
+      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
       opc:{library:{useQuery:()=>q(location.hash==='#strategy'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
@@ -639,3 +640,19 @@ for(const width of [390,1280]) it('archives and restores an ordinary conversatio
  await ui(link).toBeVisible();
  expect(await held(page)).toEqual([]);
 }));
+
+it.each([390,1280])('protects unsaved content and restores the conversation when saving fails (%ipx)',width=>open(width,async page=>{
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText('2 条消息');
+  await ui(dialog.getByRole('button',{name:'删除',exact:true})).toHaveCount(0);
+  await ui(dialog.getByRole('button',{name:'放弃并删除'})).toBeVisible();
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  expect(await held(page)).toEqual([]);
+  await dialog.getByRole('button',{name:'保存后删除'}).click();
+  expect(await held(page)).toEqual([{sessionId:SESSION,choice:{decision:'save',revision:'a'.repeat(64)}}]);
+  await answer(page,false,'CHAT_SAVE_FAILED');
+  await ui(page.getByRole('alert')).toContainText('对话没有删除');
+  await ui(more(page)).toBeAttached();
+},'#unsaved'),30000);

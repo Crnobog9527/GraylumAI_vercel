@@ -55,7 +55,7 @@ describe('one-click conversation deletion (Owner 2026-10-13: no impact list, 023
     manifest.schedule.mockClear();
     const rpc = vi.fn().mockResolvedValueOnce(deleted);
     await expect(caller(rpc).conversationErasure({ sessionId: id })).resolves.toEqual(deleted.data);
-    expect(rpc.mock.calls).toEqual([['content_erasure_mark_session', { a: 'user-1', target: id }]]);
+    expect(rpc.mock.calls).toEqual([['opc_chat_delete', { a: 'user-1', sid:id, decision:'empty', expected:null }]]);
     // The marker's outbox row is pushed off-database right away (backup-restore replay).
     expect(manifest.schedule).toHaveBeenCalledTimes(1);
   });
@@ -69,6 +69,12 @@ describe('one-click conversation deletion (Owner 2026-10-13: no impact list, 023
       .rejects.toMatchObject({ code: 'NOT_FOUND', message: 'CONTENT_NOT_FOUND' });    expect(manifest.schedule).not.toHaveBeenCalled();
   });
 
+  it('binds the choice to a fresh revision and refuses alternate session deletion', async () => {
+    const rpc = vi.fn().mockResolvedValue({error:{message:'CHAT_SAVE_FAILED'}});
+    await expect(caller(rpc).contentErasureConfirm({kind:'session',id,previewHash:hash,acknowledged:true})).rejects.toThrow('CONTENT_ERASURE_PREVIEW_CHANGED');
+    await expect(caller(rpc).conversationErasure({sessionId:id,choice:{decision:'save',revision:hash}})).rejects.toThrow('CHAT_SAVE_FAILED');
+    expect(rpc.mock.calls).toEqual([['opc_chat_delete',{a:'user-1',sid:id,decision:'save',expected:hash}]]);
+  });
   it('accepts only a session id: no kind, no client hash', async () => {
     const rpc = vi.fn();
     for (const call of [caller(rpc).conversationErasure, caller(rpc).conversationErasureCleanup]) {

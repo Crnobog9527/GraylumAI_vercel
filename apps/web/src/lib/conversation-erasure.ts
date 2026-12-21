@@ -6,6 +6,7 @@ import { outcomeUnknown } from '@/lib/request-outcome';
 /** Owner 2026-10-13: the only warning before deleting a whole conversation. */
 export const CONVERSATION_ERASURE_WARNING = '删除后无法恢复。';
 
+export type DeletionChoice={decision:'save'|'discard';revision:string};
 export type ConversationNotice = { tone: 'error' | 'notice'; text: string };
 
 /** Content is gone; only money records on the deleted conversation are still being checked. */
@@ -34,6 +35,7 @@ export type ConversationErasureDeps = {
 };
 
 const FAILURES: Array<[string, string]> = [
+  ['CHAT_SAVE_FAILED','未能存入资料库，对话没有删除。请检查资料库空间，或改为归档。'],
   ['CONTENT_ERASURE_BUSY', '这个对话正在使用中（例如回复还在生成），没有删除，已放回列表。请稍后再试。'],
   ['CONTENT_NOT_FOUND', '找不到这个对话，或你没有权限删除它，没有删除任何内容。'],
   ['CONTENT_ERASURE_PREVIEW_CHANGED', '这个对话刚刚有新内容写入，没有删除，已放回列表。请稍后再试。'],

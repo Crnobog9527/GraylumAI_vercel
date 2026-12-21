@@ -21,6 +21,9 @@ import { useTopicOpening } from './use-topic-opening';
 import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorkspaceStale } from './topic-notices';
 import { useTopicRestart } from './use-topic-restart';
 import { StaleWorkspaceNotice } from './stale-workspace-notice';
+import { PreviousChatNotes } from '@/components/opc/previous-chat-notes';
+import { wantsScript } from '@/components/opc/chat-intent';
+import { WriteTopicDialog } from '@/components/opc/write-topic-dialog';
 import { NewTopic } from './new-topic';
 import { originalTopic, useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
 import { TURN_IMAGES_LOST, turnRequestBody, useTurnImages, withoutImages } from '@/components/opc/turn-images';
@@ -44,6 +47,7 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   // The user's message, shown at once until the server records its turn.
   const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string; photos?: string[] } | null>(null);
+  const [writing,setWriting]=useState(false);
   const [pending, setPending] = useState<Operation | null>(null);
   const operationBusy = useRef(false);
   const [working, setWorking] = useState(false);
@@ -243,10 +247,11 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
     finally { operationBusy.current = false; setWorking(false); }
   }
 
-  async function send() {
+  async function send(discuss=false) {
     if (!sessionId || !input.trim() || pending || !turnPath.decided || stale || operationBusy.current) return;
     const visible = candidate ?? (topicDraft.data?.body?.length
       ? { body: topicDraft.data.body as PlanItem[], requestId: topicDraft.data.draftVersionId ?? '' } : null);
+    if(!discuss&&!topicImages.images.images.length&&wantsScript(input)&&writingItems.length){setWriting(true);return;}
     const request = await topicImages.attach({ draftId, requestId: crypto.randomUUID(), input: input.trim() }); if (!request) return;
     await perform({ kind: 'chat', request, candidateAtSend:visible?structuredClone(visible):null }, true);
   }
@@ -373,17 +378,23 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
     ...(free.error ? [{ id: 'free', tone: 'error' as const, text: free.error }] : []),
   ];
   const savedHere = plans.filter(plan => plan.topicSessionId === sessionId).flatMap(plan => plan.body ?? []);
+  const options=candidate?.body??(topicDraft.data?.body as PlanItem[]|undefined)??[];
+  const writingItems=[...new Map([...options,...savedHere.filter(x=>adoptedItemIds.has(x.id))].map(x=>[x.id,x])).values()];
   const adoptedTopics = [...new Map([...savedHere, ...(candidate?.body ?? [])]
     .filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
 
   return (
     <WorkspaceFrame area="topics" activeTopicId={sessionId} rightOpen={panelOpen} onToggleRight={()=>setPanelOpen(value=>!value)}
      right={<div className={topicStyles.resultPanel}>
+      {sessionId&&<PreviousChatNotes sessionId={sessionId}/>}
       <header><h2>已采用选题</h2><p>整体规划 · 已采用 {adoptedItemIds.size} 项 · 已创建 {handoffItems.length} 项工作</p></header>
       <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
         {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
+      {writing&&<WriteTopicDialog items={writingItems} adopted={handoffItems} input={input} notice={error} busy={busy||!!pending}
+        clear={()=>updateInput('')} close={()=>setWriting(false)} adopt={id=>void adoptCurrent([id])}
+        ordinary={()=>{setWriting(false);void send(true);}}/>}
       <header className={topicStyles.top}>
         <h1>{selected ? '对话' : '第一批选题'}</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
