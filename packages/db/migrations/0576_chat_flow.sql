@@ -221,20 +221,24 @@ BEGIN
    WHERE d.actor_id=a AND d.draft_id=topic FOR UPDATE OF p;
  END IF;
  SELECT count(*) FILTER(WHERE part=1), count(*) FILTER(WHERE part=2), count(*) FILTER(WHERE part=3),
-  count(*) FILTER(WHERE part=4),count(*) FILTER(WHERE part=5),string_agg(label||E'\n'||body,E'\n\n' ORDER BY part,ord)
+  count(*) FILTER(WHERE part IN (4,6)),count(*) FILTER(WHERE part=5),string_agg(label||E'\n'||body,E'\n\n' ORDER BY part,ord)
  INTO messages,notes,drafts,results,compare_count,transcript FROM (
   SELECT 1 part,m.seq ord,
    CASE WHEN m.role='user' THEN '我' ELSE '助手' END label,m.content body
    FROM session_messages m LEFT JOIN turns t ON t.actor_id=a AND t.session_id=sid AND t.id=m.turn_id
    WHERE m.session_id=sid AND m.deleted_at IS NULL AND m.role IN ('user','assistant')
     AND m.visible AND t.kind IS DISTINCT FROM 'minutes'
+  -- Reports are hidden from chat history but readable in the positioning panel.
+  -- Resolve each version through the canonical reader, including unpublished or stopped reports.
+  UNION ALL SELECT 6,t.id,'定位报告',turn_report_read(a,sid,NULL,t.id)->>'body'
+   FROM turns t WHERE t.actor_id=a AND t.session_id=sid AND t.kind='report'
   UNION ALL SELECT 3,version,'选题草稿 · 第 '||version||' 版',body::text FROM opc_topic_draft_versions
    WHERE actor_id=a AND session_id=sid AND erased_at IS NULL AND body IS NOT NULL AND opc_source_allowed(a,source_version_id)
   UNION ALL SELECT (x->>'kind')::int,idx,'',x->>'text'
    FROM jsonb_array_elements(opc_chat_extras(a,sid)) WITH ORDINALITY items(x,idx)
   UNION ALL SELECT 1,0,'待发送的选题请求',o.input FROM opc_topic_openings o WHERE o.session_id=sid AND o.erased_at IS NULL
    AND NOT EXISTS(SELECT FROM turns t WHERE t.actor_id=a AND t.session_id=sid AND t.request_id=o.request_id)
- ) parts;
+ ) parts WHERE body IS NOT NULL;
  token:=encode(sha256(convert_to(jsonb_build_array(a,sid,transcript,compare_count)::text,'UTF8')),'hex');
  IF decision='preview' THEN
   RETURN jsonb_build_object('revision',token,'messages',messages,'notes',notes,'drafts',drafts,'results',results,'comparisons',compare_count);

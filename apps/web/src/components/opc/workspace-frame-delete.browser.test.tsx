@@ -35,7 +35,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         if(location.hash==='#rename-slow')await new Promise(resolve=>{window.releaseRename=resolve;});
         return {sessionId:input.sessionId,name:input.name};}}}};
     export const trpc={useUtils:()=>new Proxy({},{get:(_,key)=>key==='client'?client:deep()}),
-      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
+      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
       opc:{library:{useQuery:()=>q(location.hash==='#strategy'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
@@ -671,3 +671,23 @@ it('待归类定位可从归档直接恢复',()=>open(1280,async page=>{
   await page.getByText('返回最近工作').click();
   await ui(page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'})).toBeVisible();
 },'#drafts-archived'));
+
+it.each([
+  {infoEdits:{},activeStep:'start',mentorInput:'  ',protect:false},
+  {infoEdits:{start:{industry:{value:''}}},activeStep:'start',mentorInput:'',protect:true},
+  {infoEdits:{},activeStep:'start',mentorInput:'有待发送的消息',protect:true},
+  {infoEdits:{},activeStep:'start',mentorInputs:{start:'旧草稿'},protect:true},
+])('定位报告删除保护区分缓存和实际改动 %#',({protect,...data})=>open(1280,async page=>{
+  await page.evaluate(value=>sessionStorage.setItem('opc-edit:d-live',JSON.stringify(value)),data);
+  const more=page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'});
+  await more.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText(protect?'本机草稿无法自动入库':'1 份定位报告或对话成果');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(protect?0:1);
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  expect(await held(page)).toEqual([]);
+},'#drafts-report'));

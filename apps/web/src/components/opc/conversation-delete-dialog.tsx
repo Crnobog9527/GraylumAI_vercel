@@ -17,10 +17,20 @@ const panelStyle = {
 const ghostStyle = { background: 'transparent', borderColor: 'var(--gl-border-control)', color: 'var(--gl-text-body)' };
 const dangerStyle = { background: '#dc2626', color: '#fff' };
 
+function positioningEdits(key:string){
+  const raw=sessionStorage.getItem('opc-edit:'+key);
+  if(!raw)return false;
+  // Just visiting stores activeStep, even with no edits. Older tabs kept one input per step.
+  const draft=JSON.parse(raw);
+  if(!draft||typeof draft!=='object'||Array.isArray(draft))return true;
+  return Boolean(draft.mentorInput?.trim()
+    ||Object.values(draft.mentorInputs??{}).some(value=>typeof value==='string'&&value.trim())
+    ||Object.values(draft.infoEdits??{}).some(fields=>fields&&Object.keys(fields).length));
+}
 function localEdits(id:string,related:string[]){
   try{
     return Boolean(localStorage.getItem('opc-runtime-input:'+id)?.trim()||localStorage.getItem('opc-topic-input:'+id)?.trim()
-      ||related.some(key=>sessionStorage.getItem('opc-edit:'+key)?.trim()));
+      ||related.some(positioningEdits));
   }catch{return true;}
 }
 export function ConversationDeleteDialog({ sessionId, related=[], name, onConfirm, onCancel, onArchive }: {
@@ -46,7 +56,7 @@ export function ConversationDeleteDialog({ sessionId, related=[], name, onConfir
       {pending?<p role="status">正在检查未入库内容…</p>:preview.error||!data?
         <p role="alert">暂时无法核对内容。请等对话结束后重试。</p>:unsaved&&!local&&
         <div className="space-y-2 text-sm">
-          <p>对话中有 {data.messages} 条消息、{data.drafts} 版选题草稿、{data.results} 版对话成果、{data.notes} 条纪要、{data.comparisons} 次对比。已入库的成果会保留。</p>
+          <p>对话中有 {data.messages} 条消息、{data.drafts} 版选题草稿、{data.results} 份定位报告或对话成果、{data.notes} 条纪要、{data.comparisons} 次对比。已入库的成果会保留。</p>
 
            <p>保存后删除会将上述文字存为资料库参考文档，不含图片、仅在本机修改的内容和未发送的输入。要保留完整对话，请改为归档。</p>
         </div>}
