@@ -1,12 +1,12 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { Film, ArrowUpRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { Button } from '@/components/ui/button';
 import { ReportPaywallDialog } from '@/components/paywall/ReportPaywallDialog';
-import { Rehearsal } from './rehearsal';
+import { Creation } from './creation';
 import s from './studio.module.css';
 
 // Only the staging studio document and isolated browser tests opt in.
@@ -17,6 +17,8 @@ export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean })
   const [quality, setQuality] = useState<'standard' | 'turbo'>('turbo');
   const [ratio, setRatio] = useState<'9:16' | '16:9' | '1:1'>('9:16');
   const [kind, setKind] = useState<'photo' | 'digital_twin'>('digital_twin');
+  const [look, setLook] = useState('');
+  const scriptArea = useRef<HTMLHeadingElement>(null);
   const run = trpc.avatarVideo.simulate.useMutation({ retry: false });
   const topics = query.data?.topics ?? [];
   const selected = topics.find(topic => topic.versionId === version);
@@ -34,7 +36,15 @@ export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean })
       <Link href="/app/library">资料库 <ArrowUpRight aria-hidden size={16} /></Link>
     </header>
     <p className={s.note}>模拟体验 · 使用示例分身，不上传人像和声音，不扣积分，不生成真实视频。</p>
-    {allowRehearsal && query.data?.member && !query.isError && <Rehearsal />}
+    {allowRehearsal && query.data?.member && !query.isError && <>
+      <Creation onSelect={(photo, name) => {
+        setKind(photo ? 'photo' : 'digital_twin');
+        setLook(name);
+        run.reset();
+        scriptArea.current?.focus();
+      }} />
+      <h2 ref={scriptArea} tabIndex={-1}>口播视频{look && <small> · 示例外观：{look}</small>}</h2>
+    </>}
     {query.isError ? <div role="alert">选题暂时无法读取。<Button variant="outline" onClick={refresh}>重试</Button></div>
       : !query.data ? <p role="status">正在读取定稿…</p>
       : !query.data.member ? <>
@@ -65,7 +75,7 @@ export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean })
             <Link href={'/app/library?item=' + selected.workItemId}>查看原稿 · 第 {selected.version} 版 <ArrowUpRight size={15} /></Link>
             <div className={s.script}>{selected.script}</div>
             <fieldset disabled={run.isPending} onChange={() => run.reset()}>
-              <label>示例分身<select value={kind} onChange={e => setKind(e.target.value === 'photo' ? 'photo' : 'digital_twin')}>
+              <label>示例分身<select value={kind} onChange={e => { setLook(''); setKind(e.target.value === 'photo' ? 'photo' : 'digital_twin'); }}>
                 <option value="digital_twin">视频训练版</option><option value="photo">照片版</option>
               </select></label>
               <label>画面比例<select value={ratio} onChange={e => setRatio(e.target.value as typeof ratio)}>
@@ -79,7 +89,7 @@ export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean })
             <Button disabled={run.isPending || query.isFetching} onClick={() => run.mutate({
               workItemId: selected.workItemId, versionId: selected.versionId, kind, ratio, quality,
             })}>{run.isPending ? '模拟生成中…' : '模拟生成口播视频'}</Button>
-            {run.data && <p role="status">模拟完成 · {run.data.seconds} 秒 · 本次扣除 0 积分</p>}
+            {run.data && <p role="status">模拟完成 · {run.data.seconds} 秒 · 本次扣除 0 积分{look && <span> · {look}</span>}</p>}
             {run.isError && <p role="alert">模拟未完成，请刷新选题后再试。</p>}
           </>}
         </section>

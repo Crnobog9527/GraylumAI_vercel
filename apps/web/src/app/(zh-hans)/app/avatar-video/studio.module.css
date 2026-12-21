@@ -12,7 +12,7 @@
 .page h2 { font-size: 18px; font-weight: 600; }
 .list { display: grid; gap: 8px; max-height: 60dvh; overflow: auto; }
 .list button, .script, .page select {
-  padding: 14px; border: 1px solid var(--border, #8885); border-radius: 12px; background: var(--bg-secondary);
+  padding: 14px; border: 1px solid var(--border-primary, #8885); border-radius: 12px; background: var(--bg-secondary);
 }
 .list button { text-align: left; display: grid; gap: 6px; cursor: pointer; }
 .list button:hover { border-color: currentColor; }
@@ -26,7 +26,3 @@
   .list { max-height: 27dvh; }
   .page { padding-bottom: 100px; }
 }
-.rehearsal { padding: 16px; border: 1px solid var(--border, #8885); border-radius: 12px; }
-.rehearsal video { width: min(100%, 480px); max-height: 42dvh; align-self: center; border-radius: 12px; background: #141414; }
-.rehearsal > button { align-self: flex-start; max-width: 100%; white-space: normal; }
-.page .agree { display: flex; align-items: center; min-width: min(100%, 230px); line-height: 1.6; }
