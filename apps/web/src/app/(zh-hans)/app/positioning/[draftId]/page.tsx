@@ -482,8 +482,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   async function consentPlan() {
     if (!d || hasUnsavedInformation) return;
     // The server checks the displayed source under the same lock as binding/consent; no cached read permits a jump.
-    const outcome = await enterTopicWorkspace({ draftId, sourceVersionId: d.report?.id, bind: input => bindTopic.mutateAsync(input),
-      push: path => router.push(path) });
+    const outcome = await enterTopicWorkspace({ draftId, sourceVersionId: d.report?.id, bind: input => bindTopic.mutateAsync(input)
+      .finally(() => void utils.opc.list.invalidate()), push: path => router.push(path) }); // The rail's 第一周选题 row (review #2198).
     setConsentOpen(false);
     if (!outcome.entered) setNotice(outcome.notice);
   }

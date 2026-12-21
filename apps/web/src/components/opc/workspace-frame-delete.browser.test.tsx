@@ -44,7 +44,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         strategyDraftId:'d-ro',items:[]},{projectId:'p1',platform:'抖音',account:'测试号',strategyDraftId:'d-live',items:[]}]}]}
         :location.hash.startsWith('#drafts')?{businesses:[{businessId:'b-live',revision:4,accounts:[]}]}
         :{accounts:[]})},list:{useQuery:()=>q(location.hash.startsWith('#drafts')?{drafts:[
-        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft'},
+        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft',topicSessionId:'t-live'},
         {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'}]}:[])},
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
@@ -118,6 +118,8 @@ async function open(width: number, run: (page: Page) => Promise<void>, hash = ''
       ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
     await page.goto('http://frame.test/' + hash);
     // On a positioning page whose 待归类 group the user had folded (the rail keeps that per tab).
+    if (hash === '#drafts-topics') await page.evaluate(() => {
+      (window as unknown as { testPath: string }).testPath = '/app/positioning/d-live/topics'; });
     if (hash === '#drafts-on-screen' || hash === '#drafts-late-profile') await page.evaluate(() => {
       (window as unknown as { testPath: string }).testPath = '/app/positioning/d-live';
       sessionStorage.setItem('opc-sidebar-view:u1', JSON.stringify({ groupOpen: { unassigned: false } }));
@@ -504,6 +506,14 @@ it('待归类: the positioning on screen is marked and its folded group opens to
   const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
   await ui(unassigned).toHaveAttribute('open', '');
 }, '#drafts-on-screen'));
+
+// g-graylum#1182: the 第一周选题 conversation is a row of its own, marked on its page instead of the positioning's row.
+it('待归类: a positioning\'s 第一周选题 is its own row, marked on the topics page', () => open(1280, async page => {
+  const topics = page.getByRole('link', { name: /第一周选题/ });
+  await ui(topics).toHaveAttribute('href', '/app/positioning/d-live/topics');
+  await ui(topics).toHaveAttribute('aria-current', 'page');
+  await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).not.toHaveAttribute('aria-current', 'page');
+}, '#drafts-topics'));
 
 it('待归类: the positioning on screen still opens when the account arrives after the lists and restores a folded group', () =>
   open(1280, async page => {

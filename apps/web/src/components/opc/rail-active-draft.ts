@@ -11,6 +11,11 @@ export function activeDraftOf(pathname: string | null | undefined): string | nul
   return /^\/app\/positioning\/([^/?#]+)(?:\/|$)/.exec(pathname ?? '')?.[1] ?? null;
 }
 
+/** The positioning whose 第一周选题 conversation the page shows (/app/positioning/<draftId>/topics), or null. */
+export function activeTopicsOf(pathname: string | null | undefined): string | null {
+  return /^\/app\/positioning\/([^/?#]+)\/topics(?:[/?#]|$)/.exec(pathname ?? '')?.[1] ?? null;
+}
+
 /** The rail groups to open so the draft's row shows: "待归类", or the platform and account whose strategy it is. */
 export function groupsHolding(draftId: string, unassigned: readonly { draftId: string }[],
   platforms: ReadonlyMap<string, readonly { projectId: string; strategyDraftId?: string | null }[]>): string[] {
