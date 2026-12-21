@@ -6,11 +6,13 @@ import { Ellipsis } from 'lucide-react';
 import type { useConversationRename } from '@/hooks/use-conversation-rename';
 import styles from './workspace-frame.module.css';
 
-type Conversation = { sessionId: string; title: string; lastActivityAt: string };
+import { chatHref, type ChatRow } from './chat-history';
 
 /** One ordinary conversation in the sidebar: link or inline rename, and its "⋯" menu (rename, delete). */
-export function ConversationRow({ conversation, menuOpen, menuPosition, onOpenMenu, onCloseMenu, onDelete, rename }: {
-  conversation: Conversation;
+export function ConversationRow({ conversation, menuOpen, menuPosition, onOpenMenu, onCloseMenu, onDelete, rename, active, onFlag }: {
+  conversation: ChatRow;
+  active?: boolean;
+  onFlag: (flag:'archived'|'pinned')=>void;
   menuOpen: boolean;
   menuPosition: CSSProperties;
   onOpenMenu: (event: { currentTarget: HTMLElement }) => void;
@@ -20,7 +22,7 @@ export function ConversationRow({ conversation, menuOpen, menuPosition, onOpenMe
 }) {
   const editing = rename.editingId === conversation.sessionId;
   const title = rename.titleOf(conversation.sessionId, conversation.title);
-  return <div className={styles.threadRow}>
+  return <div className={styles.threadRow} data-active-draft={active || undefined}>
     {editing ? <div className={styles.renameThread}>
       <input className={styles.inlineRename} autoFocus aria-label="重命名对话" maxLength={80} value={rename.value}
         onChange={(event) => rename.setValue(event.target.value)}
@@ -31,15 +33,17 @@ export function ConversationRow({ conversation, menuOpen, menuPosition, onOpenMe
           if (event.key === 'Escape') { event.stopPropagation(); rename.cancel(); }
           if (event.key === 'Enter') event.currentTarget.blur();
         }}/>
-    </div> : <Link prefetch={false} className={styles.thread} href={'/app/runtime?session=' + conversation.sessionId}>
+    </div> : <Link prefetch={false} className={styles.thread} href={chatHref(conversation)} aria-current={active?'page':undefined}>
       <span>{title}</span>
-      <small>{new Date(conversation.lastActivityAt).toLocaleDateString('zh-CN')} · 对话</small>
+      <small>{new Date(conversation.lastActivityAt).toLocaleDateString('zh-CN')}{conversation.pinned?' · 已置顶':' · 对话'}</small>
     </Link>}
     {!editing && <button type="button" className={styles.more} aria-label={title + '的更多操作'}
       aria-expanded={menuOpen} onClick={onOpenMenu}><Ellipsis size={17}/></button>}
     {menuOpen && <div className={styles.workMenu} style={menuPosition} role="menu">
       <button role="menuitem" onClick={() => { onCloseMenu(); rename.start(conversation.sessionId, title); }}>
         重命名</button>
+      <button role="menuitem" onClick={()=>{onCloseMenu();onFlag('pinned');}}>{conversation.pinned?'取消置顶':'置顶'}</button>
+      <button role="menuitem" onClick={()=>{onCloseMenu();onFlag('archived');}}>{conversation.archived?'恢复':'归档'}</button>
       <button role="menuitem" className={styles.danger} onClick={() => { onCloseMenu(); onDelete(); }}>删除对话</button>
     </div>}
   </div>;

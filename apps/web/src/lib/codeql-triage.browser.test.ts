@@ -22,7 +22,7 @@ it('checks return links, maintenance recovery and escaped ticket previews in Chr
       library: { recognitionEnabled: endpoint(false), download: mutation,
         saveRecognizedPage: mutation, failRecognizedPage: mutation },
       // A user with a positioning: the library's link is 返回当前工作 (a new user's would offer to start one, live-positioning.ts).
-      opc: { library: endpoint({businesses: []}), list: endpoint({drafts: [{draftId: 'd-1', state: 'published'}]}),
+      opc: { chatSearch: endpoint([]), library: endpoint({businesses: []}), list: endpoint({drafts: [{draftId: 'd-1', state: 'published'}]}),
         editLibrary: mutation, saveContentManual: mutation, publicationUiChange: mutation,
         workUiChange: mutation },
       fusionReview: { versionMarks: endpoint({}) },
@@ -35,6 +35,7 @@ it('checks return links, maintenance recovery and escaped ticket previews in Chr
   `;
   const mocks: Record<string, string> = {
     '@/trpc/client': mock,
+    'next/navigation': 'export const useRouter = () => ({push(){}}); export const useSearchParams = () => new URLSearchParams(location.search);',
     '@/lib/supabase': `export const createClient = () => ({auth: {getSession: async () =>
       ({data: {session: {access_token: 'synthetic-local-only'}}})}});`,
     '@/components/opc/workspace-frame': 'export const WorkspaceFrame = ({children}) => children;',

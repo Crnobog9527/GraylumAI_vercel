@@ -19,6 +19,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 const items = Array.from({ length: 14 }, (_, i) => ({ workItemId: uuid(100 + i), sessionId: uuid(200 + i),
   title: `一个比较长的工作标题，用来确认它在手机上不会把页面撑宽 ${i + 1}`, brief: null, archived: i === 1, uiRevision: 1 }));
 const ANSWERS: Record<string, unknown> = {
+  'opc.chatSearch': [],
   'opc.library': { businesses: [{ businessId: uuid(1), name: '测试品牌', accounts: [
     { projectId: uuid(2), platform: 'xiaohongshu', account: 'demo_account', displayName: '示例账号', strategyDraftId: uuid(3), items }] }] },
   'opc.list': { drafts: [{ draftId: uuid(3), businessName: '测试品牌', state: 'published' }] },
@@ -73,7 +74,7 @@ beforeAll(async () => {
 }, 90000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(width: number, height: number) {
+async function open(width: number, height: number, history = false) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -82,6 +83,14 @@ async function open(width: number, height: number) {
     if (!url.pathname.startsWith('/api/trpc/')) {
       return route.fulfill({ contentType: 'text/html', body: '<html data-first-paint="light"><body style="margin:0">'
         + '<span data-first-paint="light" hidden></span><div id="root"></div></body></html>' });
+    }
+    if(history && url.pathname.endsWith('/opc.chatSearch')){
+      const rows = Array.from({length:105},(_,n)=>({
+        category:'free',sessionId:uuid(500+n),title:'对话 '+n,accountId:n===1?undefined:uuid(2),
+        lastActivityAt:new Date(Date.UTC(2026,11,18,0,n)).toISOString(),archived:n===0,pinned:false,
+        hit:n===0&&url.searchParams.get('input')?.includes('needle'),
+      }));
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({result:{data:rows}})});
     }
     const data = ANSWERS[url.pathname.replace('/api/trpc/', '')] ?? {};
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data } }) });
@@ -108,7 +117,7 @@ for (const [width, height] of [[390, 844], [360, 740]] as const) {
       expect(Math.min(...rows)).toBeGreaterThanOrEqual(56);
       expect((await page.getByRole('button', { name: '恢复' }).boundingBox())!.height).toBeGreaterThanOrEqual(40);
       // The platform reads 小红书, never its code.
-      await ui(page.getByText('小红书 · 示例账号').first()).toBeVisible();
+      await ui(page.locator('main a').getByText('小红书 · 示例账号').first()).toBeVisible();
       expect(await page.locator('main').innerText()).not.toContain('xiaohongshu');
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/search-${width}.png` });
       // Scrolled down the results, the box is still at the top of the panel.
@@ -144,3 +153,22 @@ it('a computer keeps its layout: the box is not pinned, keeps its label and its 
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 45000);
+
+for(const width of [390,1280]) it('finds an older archived conversation by message and narrows it to its own account at '+width,async()=>{
+ const {page,errors}=await open(width,844,true);
+ try{
+  const old=page.locator('a[href="/app/runtime?session='+uuid(500)+'"]');
+  await ui(page.getByText('加载更多对话')).toBeVisible();
+  await ui(old).toHaveCount(0);
+  await page.getByRole('searchbox').fill('needle');
+  await ui(old).toBeVisible();
+  await page.getByRole('combobox',{name:'账号'}).selectOption('unlinked');
+  await ui(old).toHaveCount(0);
+  await page.getByRole('combobox',{name:'账号'}).selectOption(uuid(2));
+  await page.getByRole('combobox',{name:'归档状态'}).selectOption('archived');
+  await ui(old).toContainText('已归档');
+  await page.getByLabel('起始日期').fill('2026-12-21');
+  await ui(old).toHaveCount(0);
+  expect(errors).toEqual([]);
+ }finally{await page.close();}
+});

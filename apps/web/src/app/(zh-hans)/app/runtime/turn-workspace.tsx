@@ -50,7 +50,7 @@ const HANDOFF_LOST = '首页附的图片没能带进对话，这条消息还没�
  * (session_messages) is one turn of the transcript. A conversation with old-path history never gets here (page.tsx). An ordinary conversation has no
  * stop: a turn runs to its close (Owner 10-28).
  */
-export function TurnWorkspace({ sessionId }: { sessionId: string }) {
+export function TurnWorkspace({ sessionId, accountName }: { sessionId: string; accountName?: string }) {
   const utils = trpc.useUtils();
   // A failed read asks again twice; if it still fails the page says so (below), so the save button never just goes missing.
   const results = trpc.opc.sessionResults.useQuery({ sessionId }, READ_RETRY);
@@ -227,7 +227,7 @@ export function TurnWorkspace({ sessionId }: { sessionId: string }) {
       // PUBLISH-MONITOR B2: screenshots dropped anywhere on the conversation join the next message.
       {...drop.props}>
       <ImageDropHint show={drop.dragging}/>
-      <RuntimeHeader title="工作对话" action={<MinutesButton minutes={minutes} label="整理纪要"
+      <RuntimeHeader title={accountName??"工作对话"} action={<MinutesButton minutes={minutes} label="整理纪要"
         disabled={chat.sending || Boolean(chat.view?.activeTurn && chat.view.activeTurn.kind !== 'minutes') || !chat.view?.messages.length}
         onStarted={() => { setPanelOpen(true); setReveal(n => n + 1); }}/>}/>
       <div ref={scrollArea} className={workStyles.scrollArea} aria-label="对话记录">

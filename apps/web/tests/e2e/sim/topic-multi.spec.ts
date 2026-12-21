@@ -37,11 +37,15 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await page.goto(path+'?session='+src.topicSession);
   const box = page.getByRole('textbox',{name:'消息'});
   await expect(box).toHaveText('原来的草稿',{timeout:60000});
+  const accountChat = page.locator('a[href="/app/chats/' + src.account.slice('topic-'.length) + '"]');
+  await expect(accountChat).toContainText('新对话',{timeout:60000});
+  await accountChat.click();
+  await expect(page.locator('main')).toContainText(src.account,{timeout:60000});
   const create = page.locator('a[href="' + path + '?new=1"]');
   await expect(create).toBeVisible({timeout:60000});
   await create.click();
   await expect(page).toHaveURL(path+'?new=1');
-  const start = page.getByRole('button',{name:'开始选题对话'});
+  const start = page.getByRole('button',{name:'开始策划'});
   await expect(start).toBeEnabled({timeout:20000});
   expect(sent).toEqual([]);
   await start.click();
@@ -67,25 +71,38 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await expect(box).toHaveText('原来的草稿');
   await page.setViewportSize({ width:390, height:844 });
   await page.goto('/app/chats');
+  await expect(accountChat).toBeVisible();
+  await accountChat.click();
   await expect(create).toBeVisible();
+  await page.goto('/app/chats');
   const secondLink = page.locator('a[href="' + path + '?session=' + second + '"]');
-  await expect(secondLink).toContainText('选题对话 2');
+  await expect(secondLink).toContainText('对话 2');
   await secondLink.click();
   await expect(box).toHaveText('第二条的草稿');
   await page.goto('/app/chats');
   await page.getByRole('link',{name:/第一周选题/}).first().click();
   await expect(box).toHaveText('原来的草稿');
   await page.goto('/app/chats');
-  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  async function deleteSecond(){
+    // The rail closes menus on scroll. Bring the trigger fully into view before opening it.
+    const trigger=page.getByRole('button',{name:'对话 2的更多操作'});
+    await trigger.evaluate(node=>node.scrollIntoView({block:'center'}));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await trigger.click();
+    await page.getByRole('menuitem',{name:'删除对话',exact:true}).click();
+  }
+  await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
   await expect.poll(async () => (await sql`select count(*)::int as n from opc_topic_workspaces
     where actor_id=${actor} and draft_id=${src.draft} and erased_at is null`)[0].n).toBe(1);
   await page.reload();
   await expect(page.getByRole('link',{name:/第一周选题/}).first()).toBeVisible();
-  await expect(page.getByRole('link',{name:/选题对话 2/})).toHaveCount(0);
-  await expect(page.getByText('如何在雨天拍街景',{exact:true}).first()).toBeVisible();
+  await expect(page.getByRole('link',{name:/对话 2/})).toHaveCount(0);
+  await expect(page.getByText('如何在雨天拍街景',{exact:true})).toHaveCount(0);
+  await page.goto('/app/library');
+  await expect(page.locator('main').getByText('如何在雨天拍街景',{exact:true}).first()).toBeVisible({timeout:60000});
   await page.goto(path);
   await expect(box).toHaveText('原来的草稿');
   await page.goto(path+'?session='+second);

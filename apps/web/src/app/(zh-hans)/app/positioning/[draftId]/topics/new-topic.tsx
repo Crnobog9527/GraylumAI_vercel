@@ -38,13 +38,13 @@ export function NewTopic({ draftId }: { draftId: string }) {
   }
   return <WorkspaceFrame area="topics" activeTopicId="">
     <main className="mx-auto w-full max-w-xl p-6">
-      <h1 className="text-lg font-semibold">新建选题对话</h1>
+      <h1 className="text-lg font-semibold">第一周选题</h1>
       <p className="mt-3">沿用这份正式定位和选题方法，单独讨论一组选题。其他对话和已采用的内容都会保留。</p>
       <p className="mt-3 text-sm">点击开始后，AI 会生成首轮选题，按实际用量扣积分。</p>
       {!read.isLoading && !report?.available && <p role="status">请先确认正式定位。</p>}
       {error && <p role="alert">{error}</p>}
       <div className="mt-5 flex items-center gap-4">
-        <Button disabled={!report?.available || bind.isPending} onClick={start}>开始选题对话</Button>
+        <Button disabled={!report?.available || bind.isPending} onClick={start}>开始策划</Button>
         <Link href={'/app/positioning/' + draftId}>返回定位</Link>
       </div>
     </main>

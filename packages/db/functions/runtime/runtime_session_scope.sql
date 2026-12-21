@@ -17,6 +17,12 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  SELECT * INTO s FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
  IF s.id IS NULL OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
+ -- The display label is read from this actor's live account, never from the URL or the model.
+ IF s.chat_account_id IS NOT NULL THEN
+  s.scope:=s.scope||coalesce((SELECT jsonb_build_object('chatAccountName',coalesce(u.display_name,a.account_key))
+   FROM opc_accounts a LEFT JOIN opc_account_ui u ON u.account_project_id=a.project_id AND u.actor_id=p_actor_id
+   WHERE a.project_id=s.chat_account_id AND a.actor_id=p_actor_id AND a.erased_at IS NULL),'{}'::jsonb);
+ END IF;
  RETURN jsonb_build_object('sessionId',s.id,'scope',s.scope,
   'legacy',NOT EXISTS(SELECT 1 FROM turns t WHERE t.actor_id=p_actor_id AND t.session_id=s.id)
     AND s.created_at < coalesce((SELECT min(opened_at) FROM turns),s.created_at) - interval '1 hour');

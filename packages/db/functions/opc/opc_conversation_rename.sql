@@ -19,10 +19,13 @@ BEGIN
  IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN
   RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501';
  END IF;
- IF s.scope->>'kind' IS DISTINCT FROM 'positioning_draft'
+ IF coalesce(s.scope->>'kind','') NOT IN ('positioning_draft','positioning_topic')
   OR EXISTS(SELECT 1 FROM opc_drafts draft WHERE draft.session_id=s.id)
-  OR EXISTS(SELECT 1 FROM opc_topic_workspaces topics WHERE topics.session_id=s.id) THEN
+  OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN
   RAISE EXCEPTION 'CONVERSATION_NOT_FOUND' USING ERRCODE='42501';
+ END IF;
+ IF s.chat_account_id IS NOT NULL THEN
+  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('projectId',s.chat_account_id));
  END IF;
  IF char_length(clean)>80 OR clean ~ '[[:cntrl:]]' THEN
   RAISE EXCEPTION 'CONVERSATION_NAME_INVALID' USING ERRCODE='22023';

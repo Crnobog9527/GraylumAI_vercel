@@ -33,6 +33,22 @@ function helpers({c,one,open,begin,identity,record,close,policy}){
 export async function topicCases(t){
  const {c,one,refusal,report,balance,account,open,close,peer}=t;
  const {source,read,pol,item,topicTurn,save,adopt,events,accounts}=helpers(t);
+ // Account-bound chat activity blocks profile archival, and a completed archive blocks paid turns.
+ {
+  const a=await account(1000),src=await source(a);
+  const accountId=await one('select project_id v from opc_accounts where actor_id=$1 and account_key=$2',[a.actor,src.account]);
+  const {sessionId:session}=await one('select opc_account_chat_start($1,$2,$3) v',[a.actor,randomUUID(),accountId]);
+  const archive=()=>one('select opc_business_archive($1,$2) v',[a.actor,src.business]);
+  const turn=await open(a,{session});
+  assert.match(await refusal(archive()),/OPC_BUSINESS_BUSY/);
+  await close(a,turn.turnId);
+  await archive();
+  const credits=await balance(a);
+  assert.match(await refusal(open(a,{session})),/OPC_BUSINESS_ARCHIVED/);
+  assert.equal(await balance(a),credits);
+  assert.equal((await one('select turn_session_view($1,$2) v',[a.actor,session])).messages.length,2);
+  report.checks.push('account chat: busy archive refused, archived messages readable, new turn refused before charging');
+ }
  // TOPIC-MULTI: a pre-migration session and two simultaneous new conversations on the same draft.
  {
   const a=await account(1000),src=await source(a),first=src.topicSession;
@@ -46,6 +62,15 @@ export async function topicCases(t){
   const list=async()=> (await one('select opc_query($1) v',[a.actor])).drafts.find(x=>x.draftId===src.draft);
   assert.equal((await list()).topicSessionId,first);
   assert.equal((await list()).topicSessions.length,3);
+  const history=()=>one('select opc_chat_history($1,null) v',[a.actor]);
+  assert.equal((await history()).filter(r=>r.category==='topic').length,3);
+  const mark=(id,value)=>one("select opc_chat_flag($1,$2,'archived',$3) v",[a.actor,id,value]);
+  await one('select opc_conversation_rename($1,$2,$3) v',[a.actor,b.sessionId,'新讨论']);
+  await mark(b.sessionId,true);
+  assert.deepEqual((await history()).filter(r=>r.archived).map(r=>[r.sessionId,r.title]),[[b.sessionId,'新讨论']]);
+  await mark(b.sessionId,false);
+  assert.equal((await history()).some(r=>r.archived),false);
+  assert.equal(await balance(a),1000);
   const load=(actor,sid)=>one('select topic_turn_source_session($1,$2,$3,$4) v',[actor,src.draft,randomUUID(),sid]);
   assert.equal((await load(a.actor,b.sessionId)).sessionId,b.sessionId);
   assert.match(await refusal(load((await account(1000)).actor,b.sessionId)),/OPC_TOPIC_UNBOUND/);

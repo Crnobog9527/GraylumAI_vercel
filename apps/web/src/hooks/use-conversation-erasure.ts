@@ -9,7 +9,7 @@ import {
 import { announceErasure, forgetLocalCopies, forgetWorkReturn, refreshAfterErasure } from '@/lib/content-erasure';
 import { PENDING_AT_LOAD, useConversationErasureStore } from '@/stores/conversation-erasure';
 
-type Row = { sessionId: string; title: string; lastActivityAt: string };
+import type { ChatMeta as Row } from '@/components/opc/chat-history';
 /** Rows taken out of the cached list, so a failure can put them back where they were. */
 const removed = new Map<string, { row: Row; index: number }>();
 /** Other IDs whose local copies go with a conversation being deleted (e.g. a positioning draft). */
@@ -78,7 +78,7 @@ export function useConversationErasure(leave: (sessionId: string) => void) {
           if (result.reviewRequired) store.setNotice(laterNotice(useConversationErasureStore.getState().notice, REVIEW_NOTICE));
         }, () => undefined);
       },
-      resync: () => { void utils.opc.conversations.invalidate(); },
+      resync: () => { void utils.opc.conversations.invalidate(); void utils.opc.chatSearch.invalidate(); },
       notify: store.setNotice,
     };
   }, [utils]);

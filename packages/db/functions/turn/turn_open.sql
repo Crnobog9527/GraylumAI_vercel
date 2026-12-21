@@ -12,7 +12,7 @@ DECLARE
   s runtime_sessions; t turns; prof profiles; existing turns;
   v_day date := (now() AT TIME ZONE 'UTC')::date; v_bucket smallint; total numeric; band numeric;
   u_turn numeric; g integer; h integer; available integer; hold uuid; frozen jsonb; history jsonb;
-  carried integer := 0;
+  carried integer := 0; account_archived boolean;
 BEGIN
   IF p_kind NOT IN ('chat','mentor','report','plan','compare','jury','jury_adopt','review','voice','minutes') THEN
     RAISE EXCEPTION 'TURN_KIND_INVALID' USING ERRCODE='22023';
@@ -93,6 +93,16 @@ BEGIN
     IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_SESSION_ERASED' USING ERRCODE='42501'; END IF;
     IF EXISTS (SELECT 1 FROM account_erasure_requests WHERE profile_id = p_actor_id) THEN
       RAISE EXCEPTION 'TURN_ACCOUNT_ERASING' USING ERRCODE='42501';
+    END IF;
+    -- Account chats retain their ordinary billing scope. The profile lock serializes admission
+    -- with opc_business_archive. Guard every new turn (including resume) before any reserve.
+    IF s.chat_account_id IS NOT NULL THEN
+      SELECT b.archived_at IS NOT NULL INTO account_archived
+        FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+        WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id
+          AND ac.erased_at IS NULL AND b.erased_at IS NULL;
+      IF NOT FOUND THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+      IF account_archived THEN RAISE EXCEPTION 'OPC_BUSINESS_ARCHIVED'; END IF;
     END IF;
     IF p_resume_of IS NULL THEN
       -- A jury (or its adoption) runs on the report's draft conversation without occupying it (V2-7b): the conversation stays

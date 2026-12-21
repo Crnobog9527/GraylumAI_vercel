@@ -15,7 +15,7 @@
   "apps/web/src/app/(zh-hans)/app/positioning/page.tsx": {"longLines":18},
   "apps/web/src/app/(zh-hans)/app/workbench/agent-first-preview/agent-first-workspace-sample.tsx": {"lines":537,"longLines":21},
   "apps/web/src/app/(zh-hans)/app/workbench/marketplace/page.tsx": {"longLines":4},
-  "apps/web/src/app/(zh-hans)/app/workbench/search/page.tsx": {"longLines":9},
+  "apps/web/src/app/(zh-hans)/app/workbench/search/page.tsx": {"longLines":5},
   "apps/web/src/components/admin/AdminSidebar.tsx": {"longLines":2},
   "apps/web/src/components/admin/StatsCard.tsx": {"longLines":1},
   "apps/web/src/components/layout/GlobalBanner.tsx": {"longLines":1},

@@ -385,7 +385,7 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       <header className={topicStyles.top}>
-        <h1>{selected ? '选题对话' : '第一批选题'}</h1>
+        <h1>{selected ? '对话' : '第一批选题'}</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
       </header>
 
