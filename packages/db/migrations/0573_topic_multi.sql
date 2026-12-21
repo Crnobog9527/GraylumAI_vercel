@@ -117,7 +117,7 @@ BEGIN
   IF w.source_version_id IS DISTINCT FROM p_source_version_id THEN RAISE EXCEPTION 'OPC_TOPIC_SOURCE_CHANGED';END IF;
   RETURN jsonb_build_object('bound',true,'sessionId',w.session_id,'sourceVersionId',w.source_version_id,'moduleId',w.module_id,'revisionId',w.revision_id,'materialRevision',w.material_revision);
  END IF;
- SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id;
+ SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id FOR SHARE;
  SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id AND project_id=d.project_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p_source_version_id AND project_id=d.project_id;
  IF ap.id IS NULL OR r.id IS NULL OR r.state<>'published' OR v.id IS NULL OR v.version<>ap.current_version
@@ -566,6 +566,63 @@ BEGIN
  RETURN opc_topic_draft_from_execution_session(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_execution_id,p_body,NULL);
 END $function$;
 
+-- An AI may reuse an item UUID in two independent conversations. The source turn, not
+-- that UUID, determines which adoption to display and which duplicate to refuse.
+CREATE OR REPLACE FUNCTION public.opc_adoption_topic(a uuid,r uuid) RETURNS uuid
+ LANGUAGE sql STABLE SET search_path TO 'public','pg_temp' AS $function$
+ SELECT t.session_id FROM opc_data_events e JOIN turns t ON t.id=e.turn_id AND t.actor_id=e.turn_actor_id
+ WHERE e.actor_id=a AND t.actor_id=a AND e.request_id=r AND e.action='topic_adoption' LIMIT 1
+$function$;
+REVOKE ALL ON FUNCTION public.opc_adoption_topic(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.opc_adopt_topics_session(p_actor_id uuid, p_draft_id uuid, p_request_id uuid, p_expected_version bigint, p_source_version_id uuid, p_body jsonb, p_accounts jsonb, p_session_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE d opc_drafts;business uuid;plan jsonb;result jsonb;target jsonb;ac opc_accounts;replay boolean;
+BEGIN
+ -- 0324 archived business guard
+ IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
+
+ IF opc_draft_readonly(p_actor_id,p_draft_id) THEN RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501'; END IF; -- 0249 read-only
+ PERFORM bill2_actor(p_actor_id);
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text,107));
+ SELECT * INTO d FROM opc_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
+ IF d.draft_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
+ SELECT EXISTS(SELECT 1 FROM opc_plans WHERE draft_id=p_draft_id AND request_id=p_request_id) INTO replay;
+ SELECT business_id INTO business FROM opc_draft_businesses WHERE draft_id=d.draft_id;
+ IF business IS NULL THEN RAISE EXCEPTION 'OPC_BUSINESS_DENIED';END IF;
+ IF NOT replay AND EXISTS(
+  SELECT 1 FROM jsonb_array_elements(p_body) proposed(value)
+  JOIN opc_items adopted ON adopted.item_key=(proposed.value->>'id')::uuid
+  JOIN opc_plans prior ON prior.id=adopted.plan_id
+  WHERE prior.draft_id=p_draft_id AND (p_session_id IS NULL OR
+   opc_adoption_topic(p_actor_id,prior.request_id) IS NOT DISTINCT FROM p_session_id)
+ ) THEN RAISE EXCEPTION 'OPC_TOPIC_ALREADY_ADOPTED';END IF;
+ FOR target IN SELECT value FROM jsonb_array_elements(p_accounts) LOOP
+  SELECT * INTO ac FROM opc_accounts WHERE actor_id=p_actor_id AND platform=target->>'platform' AND account_key=target->>'account';
+  IF ac.project_id IS NOT NULL AND ac.business_id IS NOT NULL AND ac.business_id IS DISTINCT FROM business THEN RAISE EXCEPTION 'OPC_BUSINESS_CONFLICT';END IF;
+ END LOOP;
+ plan:=opc_save_plan(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body);
+ result:=opc_handoff_b1(p_actor_id,p_draft_id,p_request_id,(plan->>'planId')::uuid,p_accounts);
+ -- Publishing alone selects the business's current formal positioning. Using
+ -- a historical draft later must not roll that source backwards.
+ RETURN jsonb_build_object('planId',plan->>'planId','version',(plan->>'version')::bigint,'items',result);
+END $function$;
+REVOKE ALL ON FUNCTION public.opc_adopt_topics_session(uuid,uuid,uuid,bigint,uuid,jsonb,jsonb,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.opc_adopt_topics(p_actor_id uuid, p_draft_id uuid, p_request_id uuid, p_expected_version bigint, p_source_version_id uuid, p_body jsonb, p_accounts jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+ RETURN opc_adopt_topics_session(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body,p_accounts,NULL);
+END $function$;
+
 CREATE OR REPLACE FUNCTION public.opc_adopt_topics_with_source_session(p_actor_id uuid, p_draft_id uuid, p_request_id uuid, p_expected_version bigint, p_source_version_id uuid, p_body jsonb, p_accounts jsonb, p_sources jsonb, p_source_draft_version_id uuid, p_session_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -620,7 +677,8 @@ BEGIN
   THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;
   bound:=bound||jsonb_build_array(jsonb_build_object('executionId',eid,'turnId',opc_data_source_turn(p_actor_id,eid),'original',original,'adopted',item));
  END LOOP;
- result:=opc_adopt_topics(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body,p_accounts);
+ result:=opc_adopt_topics_session(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body,p_accounts,
+  opc_topic_session(p_actor_id,p_draft_id,p_session_id));
  FOR item IN SELECT value FROM jsonb_array_elements(bound) LOOP
   INSERT INTO opc_data_events(actor_id,request_id,item_key,action,execution_id,turn_actor_id,turn_id,project_id,target_project_id,
    source_version_id,original,adopted)
@@ -685,8 +743,8 @@ BEGIN
  RETURN jsonb_build_object('conversationDeleted',opc_draft_readonly(p_actor_id,d.draft_id),'draftId',d.draft_id,'sessionId',d.session_id,'projectId',d.project_id,'roundId',d.round_id,'mode',d.mode,'snapshot',result,'information',(SELECT jsonb_object_agg(x->>'id',jsonb_build_object('schema',x->'information','values',r.steps->(x->>'id')->'information','reached',opc_historical_reach(p_actor_id,d.draft_id,x->>'id'))) FROM artifact_rounds r,jsonb_array_elements(r.workflow->'steps') x WHERE r.id=d.round_id),
  'turns','[]'::jsonb,
  'report',artifact_transition(p_actor_id,(SELECT module_id FROM artifact_projects WHERE id=d.project_id),(SELECT skill_id FROM artifact_projects WHERE id=d.project_id),'report',d.project_id,d.round_id),
- 'plans',(SELECT coalesce(jsonb_agg(jsonb_build_object('planId',id,'version',version,'sourceVersionId',source_version_id,'body',CASE WHEN opc_source_allowed(p_actor_id,source_version_id) THEN body ELSE NULL END) ORDER BY version DESC),'[]') FROM opc_plans WHERE draft_id=d.draft_id),
- 'handoffs',(SELECT coalesce(jsonb_agg(jsonb_build_object('requestId',request_id,'result',h.result)),'[]') FROM opc_handoffs h WHERE draft_id=d.draft_id));
+ 'plans',(SELECT coalesce(jsonb_agg(jsonb_build_object('planId',id,'topicSessionId',opc_adoption_topic(p_actor_id,request_id),'version',version,'sourceVersionId',source_version_id,'body',CASE WHEN opc_source_allowed(p_actor_id,source_version_id) THEN body ELSE NULL END) ORDER BY version DESC),'[]') FROM opc_plans WHERE draft_id=d.draft_id),
+ 'handoffs',(SELECT coalesce(jsonb_agg(jsonb_build_object('requestId',request_id,'topicSessionId',opc_adoption_topic(p_actor_id,h.request_id),'result',h.result)),'[]') FROM opc_handoffs h WHERE draft_id=d.draft_id));
 END $function$;
 
 CREATE OR REPLACE FUNCTION public.content_erasure_scope(a uuid, k text, target uuid)

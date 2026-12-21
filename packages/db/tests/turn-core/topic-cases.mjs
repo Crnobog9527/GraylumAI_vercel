@@ -70,6 +70,16 @@ export async function topicCases(t){
    [a.actor,src.draft,randomUUID(),src.version,JSON.stringify([proposal]),JSON.stringify(ac),saved.draftVersionId,sid]);
   assert.match(await refusal(adoptIn(first)),/OPC_TOPIC_SOURCE_REQUIRED/);
   assert.ok((await adoptIn(b.sessionId)).planId);
+  // Same model-supplied id on the original thread: a different proposal, not a replay of B.
+  const again={...proposal,title:'OTHER TOPIC'};
+  const legacyTurn=await topicTurn(a,src,JSON.stringify([again]));
+  const legacyDraft=await save(a,src,legacyTurn.request,[again]);
+  const firstAc=await accounts(a,src);
+  const sameId=await adopt(a,src,[again],firstAc,{expected:1,draftVersion:legacyDraft.draftVersionId});
+  assert.ok(sameId.planId);
+  assert.match(await refusal(adopt(a,src,[again],firstAc,{expected:2,draftVersion:legacyDraft.draftVersionId})),/ALREADY_ADOPTED/);
+  const projection=await one('select opc_query($1,$2) v',[a.actor,src.draft]);
+  assert.deepEqual(new Set(projection.handoffs.map(h=>h.topicSessionId)),new Set([first,b.sessionId]));
   await one('select content_erasure_mark_session($1,$2) v',[a.actor,b.sessionId]);
   assert.match(await refusal(load(a.actor,b.sessionId)),/OPC_TOPIC_UNBOUND/);
   assert.match(await refusal(create(c,key)),/OPC_TOPIC_BOUND|CONTENT_ERASED/);
@@ -83,6 +93,13 @@ export async function topicCases(t){
   await one("select content_erasure_confirm($1,'artifact',$2,$3) v",[a.actor,src.project,preview.previewHash]);
   assert.equal(await one('select count(*)::int v from opc_topic_workspaces where draft_id=$1 and erased_at is null',[src.draft]),0);
   assert.equal(await one('select count(*)::int v from opc_topic_openings where draft_id=$1 and input is not null',[src.draft]),0);
+  // An unparameterized bookmark selects the oldest surviving conversation. Numbering must not migrate the erased one's input.
+  const next=await source(a);
+  const remaining=await one('select opc_topic_consent_session($1,$2,$3,null,$4) v',[a.actor,next.draft,next.version,randomUUID()]);
+  await one('select content_erasure_mark_session($1,$2) v',[a.actor,next.topicSession]);
+  assert.equal((await read(a,next)).sessionId,remaining.sessionId);
+  const after=(await one('select opc_query($1) v',[a.actor])).drafts.find(x=>x.draftId===next.draft);
+  assert.deepEqual(after.topicSessions,[{sessionId:remaining.sessionId,number:2}]);
   report.checks.push('TOPIC-MULTI: concurrent bindings, opening replay and refund, draft/adoption provenance and isolated erasure');
  }
  // 1. topic_turn_source: what the old prepareTopicTurn checked, refused before anything is frozen.

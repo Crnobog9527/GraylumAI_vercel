@@ -24,13 +24,21 @@ export function readPutBack(storage: Pick<Storage, 'getItem'>, key: string): Set
  * the pending operation (with its request id) keeps the text. If the server does not store it, the text comes back
  * in front of anything typed since; if a later retry stores it after all, only that put-back copy is taken out.
  */
-export function useTopicInput(inputKey: string, legacyDraft?: string) {
+export function useTopicInput(inputKey: string, legacyDraft?: string, launcherDraft?: string) {
   const [input, setInput] = useState('');
   const putBackKey = inputKey ? inputKey + ':put-back' : '';
   const putBackIds = useRef(new Set<string>());
   useEffect(() => {
     if (!inputKey) return;
-    // The positioning launcher and pre-migration clients leave an unsent message under the draft.
+    // The launcher's new text is for this tab's default destination only.
+    if (launcherDraft) {
+      const key = 'opc-topic-start:' + launcherDraft, text = sessionStorage.getItem(key);
+      if (text) {
+        const saved = localStorage.getItem(inputKey);
+        localStorage.setItem(inputKey, saved && saved !== text ? text + '\n\n' + saved : text);
+        sessionStorage.removeItem(key);
+      }
+    }
     if (legacyDraft) {
       for (const suffix of ['', ':put-back']) {
         const old = 'opc-topic-input:' + legacyDraft + suffix, value = localStorage.getItem(old);
@@ -42,7 +50,7 @@ export function useTopicInput(inputKey: string, legacyDraft?: string) {
     }
     setInput(localStorage.getItem(inputKey) ?? '');
     putBackIds.current = readPutBack(localStorage, putBackKey);
-  }, [inputKey, putBackKey, legacyDraft]);
+  }, [inputKey, putBackKey, legacyDraft, launcherDraft]);
   // Another tab on the same draft may have put text back or taken it out since; always act on the saved list.
   const reread = () => {
     if (putBackKey) putBackIds.current = readPutBack(localStorage, putBackKey);
@@ -97,4 +105,9 @@ export function useTopicInput(inputKey: string, legacyDraft?: string) {
       });
     },
   };
+}
+
+// Creation numbers include erased rows. The first remaining row can belong to another conversation.
+export function originalTopic(rows: { sessionId: string; number: number }[] | undefined, sessionId: string) {
+  return Boolean(sessionId && rows?.some(row => row.number === 1 && row.sessionId === sessionId));
 }

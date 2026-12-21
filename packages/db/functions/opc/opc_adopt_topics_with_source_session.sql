@@ -56,7 +56,8 @@ BEGIN
   THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;
   bound:=bound||jsonb_build_array(jsonb_build_object('executionId',eid,'turnId',opc_data_source_turn(p_actor_id,eid),'original',original,'adopted',item));
  END LOOP;
- result:=opc_adopt_topics(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body,p_accounts);
+ result:=opc_adopt_topics_session(p_actor_id,p_draft_id,p_request_id,p_expected_version,p_source_version_id,p_body,p_accounts,
+  opc_topic_session(p_actor_id,p_draft_id,p_session_id));
  FOR item IN SELECT value FROM jsonb_array_elements(bound) LOOP
   INSERT INTO opc_data_events(actor_id,request_id,item_key,action,execution_id,turn_actor_id,turn_id,project_id,target_project_id,
    source_version_id,original,adopted)

@@ -25,7 +25,7 @@ BEGIN
   IF w.source_version_id IS DISTINCT FROM p_source_version_id THEN RAISE EXCEPTION 'OPC_TOPIC_SOURCE_CHANGED';END IF;
   RETURN jsonb_build_object('bound',true,'sessionId',w.session_id,'sourceVersionId',w.source_version_id,'moduleId',w.module_id,'revisionId',w.revision_id,'materialRevision',w.material_revision);
  END IF;
- SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id;
+ SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id FOR SHARE;
  SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id AND project_id=d.project_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p_source_version_id AND project_id=d.project_id;
  IF ap.id IS NULL OR r.id IS NULL OR r.state<>'published' OR v.id IS NULL OR v.version<>ap.current_version
