@@ -71,3 +71,15 @@ test('missing read evidence cannot grant a pass even when the known sample is ab
   assert.equal(summary.verdicts[0].pass, false);
   assert.match(render(summary), /缺少数据/);
 });
+
+test('guards provider token casts and refuses malformed read evidence', () => {
+  for (const field of ['inputTokens', 'cachedTokens', 'cacheCreationTokens']) {
+    assert.ok(auditSql().includes(`case when (c.usage->>'${field}') ~ '^[0-9]{1,15}$' then (c.usage->>'${field}')::bigint end`));
+  }
+  for (const value of ['broken', true, '9999999999999999999999', -1, 1.5]) {
+    const row = { phase: 'ordinary', model: 'anthropic/sample', input_tokens: 2, cached_tokens: value, calls: 1 };
+    const summary = summarize(parseSnapshot(JSON.stringify([row])));
+    assert.equal(summary.verdicts[1].readShare, null);
+    assert.equal(summary.verdicts[1].pass, false);
+  }
+});

@@ -16,13 +16,16 @@ export const TARGET_PHASES = ['skill', 'ordinary'];
 
 export function auditSql(days = 3) {
   const window = Number.isSafeInteger(Number(days)) && Number(days) > 0 ? Number(days) : 3;
+  // Receipt evidence can retain malformed provider fields. Reject non-integers before casting,
+  // including out-of-range digit strings. A missing value makes the group's corresponding total unknown.
+  const tokens = key => `case when (c.usage->>'${key}') ~ '^[0-9]{1,15}$' then (c.usage->>'${key}')::bigint end`;
   // 0505 retired bill2_receipts. Match turn_admin_usage_days model attribution and preserve unknown counters.
   return `with settled as (
   select coalesce(t.policy->'models'->>(c.model_id::text), t.policy->>'model', 'unknown') as model,
     case t.kind when 'mentor' then 'skill' when 'chat' then 'ordinary' else t.kind end as phase,
     (c.provider_id like 'gen-load-%' or c.provider_id like 'gen-sim-%') as loadtest,
-    (c.usage->>'inputTokens')::bigint as inputs, (c.usage->>'cachedTokens')::bigint as reads,
-    (c.usage->>'cacheCreationTokens')::bigint as writes, c.actual_usd
+    ${tokens('inputTokens')} as inputs, ${tokens('cachedTokens')} as reads,
+    ${tokens('cacheCreationTokens')} as writes, c.actual_usd
   from public.turn_calls c join public.turns t on t.id = c.turn_id and t.actor_id = c.actor_id
   where c.dispatched_at > now() - interval '${window} days' and c.status in ('ok','unusable')
     and c.call_kind = 'model' and not c.cost_pending and c.provider_id is not null
@@ -41,6 +44,10 @@ function counter(value) {
   if (!['number', 'string'].includes(typeof value) || !String(value).trim()) return null;
   return Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
+function tokensFromSnapshot(value) {
+  const n = counter(value);
+  return Number.isSafeInteger(n) ? n : null;
+}
 const total = values => values.includes(null) ? null : values.reduce((a, b) => a + b, 0);
 
 export function parseSnapshot(text) {
@@ -54,8 +61,8 @@ export function parseSnapshot(text) {
   return rows.map((row) => ({
     model: String(row.model ?? ''), phase: String(row.phase ?? ''),
     loadtest: row.loadtest === true || row.loadtest === 'true' || row.loadtest === 't',
-    calls: counter(row.calls), inputTokens: counter(row.input_tokens),
-    cachedTokens: counter(row.cached_tokens), cacheWriteTokens: counter(row.cache_write_tokens),
+    calls: counter(row.calls), inputTokens: tokensFromSnapshot(row.input_tokens),
+    cachedTokens: tokensFromSnapshot(row.cached_tokens), cacheWriteTokens: tokensFromSnapshot(row.cache_write_tokens),
     costUsd: counter(row.cost_usd), callsWithoutCache: counter(row.calls_without_cache),
   }));
 }
