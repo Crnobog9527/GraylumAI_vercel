@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { CSSProperties, KeyboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
 import Link from 'next/link';
-import { ArrowRight, ChevronDown, Ellipsis, Grid2X2, Pencil, Pin, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Ellipsis, Grid2X2, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react';
 import { ANNOUNCEMENT } from '@/lib/announcement';
 import { HoverPrefetchLink } from './hover-prefetch-link';
 import styles from './workspace-frame.module.css';
@@ -177,12 +177,15 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
  * A positioning's 第一周选题 conversation, its own row under the account (or under 待归类 next to the positioning): it is not the
  * positioning conversation (Owner 2026-12-20, g-graylum#1182).
  */
-export function RailTopicsRow({ draftId, name = '第一周选题', note, active = false }: {
-  draftId: string; name?: string; note: string; active?: boolean;
+export function RailTopicsRow({ draftId, sessionId, onDelete, name = '第一周选题', note, active = false }: {
+  draftId: string; sessionId?: string; onDelete?: () => void; name?: string; note: string; active?: boolean;
 }) {
   return <div className={styles.threadRow} data-active-draft={active || undefined}>
     <Link prefetch={false} className={styles.thread} aria-current={active ? 'page' : undefined}
-      href={'/app/positioning/' + draftId + '/topics'}><span>{name}</span><small>{note}</small></Link></div>;
+      href={'/app/positioning/' + draftId + '/topics' + (sessionId ? '?session=' + sessionId : '')}>
+      <span>{name}</span><small>{note}</small></Link>
+    {onDelete && <button type="button" className={styles.topicDelete} aria-label={'删除' + name} onClick={onDelete}><Trash2 size={15}/></button>}
+  </div>;
 }
 
 /** A small grey line in the list, e.g. "定位策略待建立". */

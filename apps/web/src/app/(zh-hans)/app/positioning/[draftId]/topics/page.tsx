@@ -1,19 +1,8 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-/**
- * The bound topic workspace of one positioning draft.
- *
- * After the user explicitly agrees to continue past the confirmed positioning,
- * this page hosts a normal multi-turn Agent conversation. Everything that
- * matters is server-side: the confirmed positioning version the workspace is
- * bound to, the pinned method revision and its declared topic resources, the
- * dedicated Runtime Session, and the turn identity that authorizes spending.
- * A proposal only becomes a plan version through the existing save/adopt
- * transactions, so nothing here creates accounts, publishes content or spends
- * without an explicit user action. A draft whose conversation was deleted is read-only (Owner 2026-10-14). */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button'; import { WorkspaceSkeleton } from '@/components/opc/workspace-skeleton';
 import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { CHAT_ACTION, ChatNoticeList, ChatPendingStatus, type ChatNotice } from '@/components/chat/ChatInlineNotice';
@@ -26,25 +15,16 @@ import { ReadonlyDraftView, RouteDraftArchiveGate, retryUnlessMissing } from '..
 import { trpc } from '@/trpc/client';
 import { opcPlan, opcHandoff, opcTopicTurn, opcTopicDraft, opcAdoptTopics } from '@repo/api/src/shared/opcRequests';
 import { consentedForCandidate } from './adoption-consent';
-import { lastReplyAdoptionNotice, parseAdoption, parseCandidate } from './topic-candidate';
+import { lastReplyAdoptionNotice, parseAdoption, parseCandidate, type PlanItem } from './topic-candidate';
 import { refuseTopic, turnRunningNotice, useTopicTurnPath } from './use-topic-turn-path';
 import { useTopicOpening } from './use-topic-opening';
 import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorkspaceStale } from './topic-notices';
 import { useTopicRestart } from './use-topic-restart';
 import { StaleWorkspaceNotice } from './stale-workspace-notice';
-import { useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
+import { NewTopic } from './new-topic';
+import { originalTopic, useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
 import { TURN_IMAGES_LOST, turnRequestBody, useTurnImages, withoutImages } from '@/components/opc/turn-images';
 import { ImageDropHint } from '@/components/opc/composer-image'; import { TopicUserMessage } from './topic-user-message';
-type PlanItem = {
-  id: string;
-  platform: string;
-  account: string;
-  title: string;
-  brief: string;
-  day: string;
-  contentType?: 'article'|'image_text'|'video'|'unknown';
-};
-
 type ChatRequest = { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number };
 type CandidateSnapshot = { body: PlanItem[]; requestId: string };
 type SaveRequest = { draftId: string; requestId: string; expectedVersion: number; sourceVersionId: string; body: PlanItem[] };
@@ -56,14 +36,11 @@ type Operation = { kind: 'chat'; request: ChatRequest; candidateAtSend?: Candida
 // and identity conflicts retain the whole original envelope, never just its ID.
 const definiteRejections = new Set(['OPC_BUSINESS_CONFLICT', 'OPC_BUSINESS_DENIED', 'OPC_VERSION_CONFLICT', 'OPC_ACCOUNT_CONFLICT', 'OPC_ACCOUNTS_INVALID', 'OPC_PLAN_INVALID', 'OPC_DUPLICATE_ITEM', 'OPC_TOPIC_ALREADY_ADOPTED', 'OPC_SOURCE_DENIED', 'OPC_DENIED', 'OPC_TOPIC_SOURCE_REVOKED', 'OPC_TOPIC_UNBOUND', 'OPC_TOPIC_SKILL_MISSING']);
 
-function TopicWorkspaceContent() {
-  const params = useParams<{ draftId: string }>();
-  const draftId = params?.draftId ?? '';
+function TopicWorkspaceContent({ selected }: { selected?: string }) {
+  const { draftId } = useParams<{ draftId: string }>();
   const profile=trpc.user.getUserProfile.useQuery();
   const [panelOpen,setPanelOpen]=useState(true), [infoOpen,setInfoOpen]=useState(false);
   const free=useFreeConversation();
-  const inputKey=draftId?'opc-topic-input:'+draftId:'';
-  const { input, updateInput, clearForSend, putBack, stored } = useTopicInput(inputKey);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   // The user's message, shown at once until the server records its turn.
   const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string; photos?: string[] } | null>(null);
@@ -74,24 +51,37 @@ function TopicWorkspaceContent() {
   const [adopted, setAdopted] = useState<
     Array<{ projectId: string; workItemId: string; sessionId: string; itemId: string }>
   >([]);
-  const scrollArea=useRef<HTMLDivElement>(null);
-  const scrollState=useRef({key:'',follow:true,signature:''});
-  const scrollKey=profile.data?.id&&draftId?'opc-topic-scroll:'+profile.data.id+':'+draftId:'';
-  function rememberScroll(){const node=scrollArea.current;if(!node||!scrollKey||scrollState.current.key!==scrollKey)return;scrollState.current.follow=node.scrollHeight-node.clientHeight-node.scrollTop<80;try{sessionStorage.setItem(scrollKey,String(node.scrollTop));}catch{/* Optional presentation state. */}}
+  const scrollArea=useRef<HTMLDivElement>(null), scrollState=useRef({key:'',follow:true,signature:''});
   const persistedExecution = useRef('');
   const adoptedExecution = useRef('');
 
   const read = trpc.opc.read.useQuery({ draftId }, { enabled: Boolean(draftId), retry: retryUnlessMissing, refetchOnWindowFocus: 'always' });
   // Read-only draft (conversation deleted): no topic workspace, conversation, polling or write starts.
-  const workspace = trpc.opc.topicWorkspace.useQuery({ draftId },
+  // Never switch a mounted conversation's pending edits or replies if the oldest session is deleted elsewhere.
+  const [pinned, setPinned] = useState(selected);
+  const workspace = trpc.opc.topicWorkspace.useQuery({ draftId, sessionId: pinned },
     { enabled: Boolean(draftId && read.data && !read.data.conversationDeleted), refetchInterval: 30000 });
   const sessionId = read.data && !read.data.conversationDeleted && workspace.data?.bound ? workspace.data.sessionId : '';
+  const queryUtils = trpc.useUtils();
+  useEffect(() => {
+    if (sessionId && pinned === undefined) {
+      queryUtils.opc.topicWorkspace.setData({ draftId, sessionId }, workspace.data);
+      setPinned(sessionId);
+    }
+  }, [draftId, sessionId, pinned, queryUtils, workspace.data]);
+  const accountList = trpc.opc.list.useQuery();
+  const sessions = accountList.data?.drafts?.find((d:{draftId:string}) => d.draftId === draftId)?.topicSessions;
+  const inputKey=sessionId?'opc-topic-input:'+sessionId:'';
+  const { input, updateInput, clearForSend, putBack, stored } = useTopicInput(inputKey,
+    originalTopic(sessions, sessionId) ? draftId : undefined, selected === undefined ? draftId : undefined);
+  const scrollKey=profile.data?.id&&sessionId?'opc-topic-scroll:'+profile.data.id+':'+sessionId:'';
+  function rememberScroll(){const node=scrollArea.current;if(!node||!scrollKey||scrollState.current.key!==scrollKey)return;scrollState.current.follow=node.scrollHeight-node.clientHeight-node.scrollTop<80;try{sessionStorage.setItem(scrollKey,String(node.scrollTop));}catch{/* Optional presentation state. */}}
   const stale = topicWorkspaceStale(workspace.data?.sourceVersionId, read.data?.report?.id), turnPath = useTopicTurnPath(sessionId);
   const view = { data: turnPath.data, refetch: turnPath.refetch };
   const bind = trpc.opc.consentTopicWorkspace.useMutation();
   const savePlan = trpc.opc.savePlan.useMutation(), handoff = trpc.opc.handoff.useMutation();
-  const saveDraft = trpc.opc.saveTopicDraft.useMutation(), adoptTopics = trpc.opc.adoptTopics.useMutation(), queryUtils = trpc.useUtils();
-  const topicDraft = trpc.opc.topicDraft.useQuery({ draftId }, { enabled: Boolean(draftId && sessionId) });
+  const saveDraft = trpc.opc.saveTopicDraft.useMutation(), adoptTopics = trpc.opc.adoptTopics.useMutation();
+  const topicDraft = trpc.opc.topicDraft.useQuery({ draftId, sessionId }, { enabled: Boolean(draftId && sessionId) });
 
   const busy = working || bind.isPending || savePlan.isPending || handoff.isPending || saveDraft.isPending || adoptTopics.isPending;
   const storageKey = sessionId ? 'opc-topic-operation:' + sessionId : '';
@@ -140,24 +130,15 @@ function TopicWorkspaceContent() {
 
   }, [topicDraft.data?.draftVersionId, topicDraft.data?.body, candidateKey]);
 
-  const plans = (read.data?.plans ?? []) as Array<{
-    planId: string;
-    version: number;
-    sourceVersionId: string;
-    body: PlanItem[] | null;
-  }>;
-  const nextVersion = useMemo(
-    () => plans.reduce((max, plan) => Math.max(max, plan.version), 0),
-    [plans],
-  );
-  const adoptedItemIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const handoff of (read.data?.handoffs ?? []) as Array<{ result?: Array<{ itemId?: string }> }>)
-      for (const item of handoff.result ?? []) if (item.itemId) ids.add(item.itemId);
-    for (const item of adopted) ids.add(item.itemId);
-    return ids;
-  }, [read.data?.handoffs, adopted]);
-  const handoffItems = [...new Map([...((read.data?.handoffs??[]).flatMap((h:{result?:Array<{itemId:string;workItemId:string;sessionId:string}>})=>h.result??[])),...adopted].map(item=>[item.itemId,item])).values()];
+  const plans = (read.data?.plans ?? []) as Array<{ version: number; topicSessionId?: string; body: PlanItem[] | null }>;
+  // Plan revisions remain shared by the positioning. Only this conversation's adoptions belong in its panel.
+  const nextVersion = plans.reduce((max, plan) => Math.max(max, plan.version), 0);
+  const handoffItems = useMemo(() => {
+    const rows = (read.data?.handoffs ?? []) as Array<{ topicSessionId?: string; result?: typeof adopted }>;
+    const saved = rows.filter(row => row.topicSessionId === sessionId).flatMap(row => row.result ?? []);
+    return [...new Map([...saved,...adopted].map(item => [item.itemId,item])).values()];
+  }, [read.data?.handoffs, sessionId, adopted]);
+  const adoptedItemIds = new Set(handoffItems.map(item => item.itemId));
   function topicLink(item:PlanItem){const saved=handoffItems.find((h:{itemId:string;sessionId:string})=>h.itemId===item.id);return saved?'/app/runtime?session='+saved.sessionId+'&continue=1':undefined;}
   /**
    * Account identities come from the owned account list, not from the draft
@@ -165,7 +146,6 @@ function TopicWorkspaceContent() {
    * from there silently produced a null expected revision for every existing
    * account. The list carries the authoritative current revision.
    */
-  const accountList = trpc.opc.list.useQuery();
   const accounts = (accountList.data?.accounts ?? []) as Array<{ platform: string; account: string; revision: number }>;
 
   const executions = view.data?.executions as Array<{ executionId: string; state: string; input: string | null; body: string | null;
@@ -236,10 +216,10 @@ function TopicWorkspaceContent() {
             setAdopted(result as typeof adopted);
             setNotice('已采用所选内容并保存到资料库。');
           } else if (op.kind === 'draft') {
-            const result = await saveDraft.mutateAsync(op.request);
+            const result = await saveDraft.mutateAsync({ ...op.request, sessionId });
             editCandidate({ body: result.body as PlanItem[], requestId: result.draftVersionId });
           } else {
-            const result = await adoptTopics.mutateAsync(op.request);
+            const result = await adoptTopics.mutateAsync({ ...op.request, sessionId });
             await queryUtils.opc.library.invalidate();
             setAdopted(result.items as typeof adopted);
             setNotice('已采用所选内容并保存到资料库。可从下方进入对应内容工作。');
@@ -366,7 +346,7 @@ function TopicWorkspaceContent() {
 
   if (read.isLoading || workspace.isLoading) return <WorkspaceSkeleton area="topics" label="选题工作空间读取中"/>;
   if (read.data?.conversationDeleted) return <ReadonlyDraftView draftId={draftId} draft={read.data}/>;
-  if (read.error || workspace.error)
+  if (read.error || workspace.error || (pinned !== undefined && sessionId !== pinned))
     return (
       <main className="p-6">
         <p role="alert">当前工作空间不可用，或你无权访问此定位草稿。</p>
@@ -392,17 +372,20 @@ function TopicWorkspaceContent() {
     ...(stuckAdoption && !busy && !pending ? [{ id: 'adoption', tone: 'warning' as const, text: stuckAdoption }] : []),
     ...(free.error ? [{ id: 'free', tone: 'error' as const, text: free.error }] : []),
   ];
-  const adoptedTopics = [...new Map([...plans.flatMap(plan => plan.body ?? []), ...(candidate?.body ?? [])].filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
+  const savedHere = plans.filter(plan => plan.topicSessionId === sessionId).flatMap(plan => plan.body ?? []);
+  const adoptedTopics = [...new Map([...savedHere, ...(candidate?.body ?? [])]
+    .filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
 
   return (
-    <WorkspaceFrame area="topics" rightOpen={panelOpen} onToggleRight={()=>setPanelOpen(value=>!value)} right={<div className={topicStyles.resultPanel}>
+    <WorkspaceFrame area="topics" activeTopicId={sessionId} rightOpen={panelOpen} onToggleRight={()=>setPanelOpen(value=>!value)}
+     right={<div className={topicStyles.resultPanel}>
       <header><h2>已采用选题</h2><p>整体规划 · 已采用 {adoptedItemIds.size} 项 · 已创建 {handoffItems.length} 项工作</p></header>
       <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
         {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       <header className={topicStyles.top}>
-        <h1>第一批选题</h1>
+        <h1>{selected ? '选题对话' : '第一批选题'}</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
       </header>
 
@@ -494,7 +477,13 @@ function TopicWorkspaceContent() {
       )}
 
       {!(bound && sourceAvailable) && <ChatNoticeList className="mx-auto w-full max-w-2xl shrink-0 px-6 pb-4" notices={tailNotices} />}
-    </main>{infoOpen&&<div className={topicStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={topicStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setInfoOpen(false)}>×</button></header><p>本工作绑定正式定位 v{workspace.data?.sourceVersion??'—'} 与原选题方法修订。查看不会生成或采用。</p><div><Link href={`/app/positioning/${draftId}`}>查看原定位</Link><Link href={'/app/library?returnTo='+encodeURIComponent('/app/positioning/'+draftId+'/topics')}>打开资料库</Link></div></section></div>}</WorkspaceFrame>
+    </main>{infoOpen&&<div className={topicStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={topicStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setInfoOpen(false)}>×</button></header><p>本工作绑定正式定位 v{workspace.data?.sourceVersion??'—'} 与原选题方法修订。查看不会生成或采用。</p><div><Link href={`/app/positioning/${draftId}`}>查看原定位</Link><Link href={'/app/library?returnTo='+encodeURIComponent('/app/positioning/'+draftId+'/topics?session='+sessionId)}>打开资料库</Link></div></section></div>}</WorkspaceFrame>
   );
 }
-export default function TopicWorkspacePage() { return <RouteDraftArchiveGate><TopicWorkspaceContent/></RouteDraftArchiveGate>; }
+export default function TopicWorkspacePage() {
+  const query = useSearchParams(), selected = query.get('session') ?? undefined;
+  const { draftId } = useParams<{draftId:string}>();
+  return <RouteDraftArchiveGate>{query.get('new') === '1' && selected === undefined
+    ? <NewTopic key={draftId} draftId={draftId}/>
+    : <TopicWorkspaceContent key={draftId+':'+selected} selected={selected}/>}</RouteDraftArchiveGate>;
+}

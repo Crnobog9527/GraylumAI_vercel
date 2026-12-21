@@ -34,5 +34,5 @@ export async function startWithPositioningProfileLimit<T>(
   }, auth.data.user.id);
 }
 export const opcTopicBind = z
-  .object({ draftId: uuid, requestId: uuid, sourceVersionId: uuid })
+  .object({ draftId: uuid, requestId: uuid, sourceVersionId: uuid, sessionId: uuid.optional(), createId: uuid.optional() })
   .strict();

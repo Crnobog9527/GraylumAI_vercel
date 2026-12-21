@@ -21,11 +21,13 @@ BEGIN
    RAISE EXCEPTION 'AVATAR_SIMULATION_INVALID' USING ERRCODE='22023';
  END IF;
  PERFORM 1 FROM profiles WHERE id=p_actor AND status='active' AND is_deleted::text='false'
-   AND membership_level IN ('pro','gold') FOR SHARE;
+   FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'AVATAR_DENIED' USING ERRCODE='42501'; END IF;
  SELECT * INTO job FROM avatar_video_preparations WHERE actor_id=p_actor AND request_id=p_request;
  IF NOT FOUND THEN RAISE EXCEPTION 'AVATAR_SIMULATION_MISSING' USING ERRCODE='PT404'; END IF;
  IF p_action='claim' AND job.simulation_state='idle' THEN
+   -- The prepare RPC locks the active profile and requires Pro/Gold only at admission.
+   -- Completing an existing job must remain possible after a membership downgrade.
    PERFORM avatar_video_prepare(p_actor,p_request,job.work_item_id,job.version_id,job.avatar_kind,job.quality,job.aspect);
  END IF;
  SELECT * INTO job FROM avatar_video_preparations WHERE actor_id=p_actor AND request_id=p_request FOR UPDATE;

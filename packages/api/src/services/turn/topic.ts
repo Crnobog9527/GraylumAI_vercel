@@ -36,7 +36,7 @@ import { imageStopCode, turnImages, turnPhotos } from './turnImages';
  * checks for a chat: a source revoked or a business archived in between (milliseconds) still yields one reply the user pays for, which
  * cannot be repeated to Graylum's loss (AGENTS 5), and saving it from there is refused by opc_topic_original.
  */
-export type TopicInput = { actorId: string; draftId: string; requestId: string; text: string;
+export type TopicInput = { actorId: string; draftId: string; sessionId?: string; requestId: string; text: string;
   /** Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts). */ images?: string[] };
 
 const MAX_INPUT_BYTES = 90000;
@@ -59,11 +59,13 @@ export async function runTopicTurn(deps: ChatDeps, input: TopicInput, emit: (eve
   if (!admitted.ok) return emit({ type: 'error', code: GATE_CODES[admitted.reason] });
 
   // 1. The workspace, on the read client; refused here, nothing was charged.
-  const { data, error } = await deps.clients.read.rpc('topic_turn_source', { p_actor_id: input.actorId, p_draft_id: input.draftId,
-    p_request_id: input.requestId });
+  const rpc = input.sessionId ? 'topic_turn_source_session' : 'topic_turn_source';
+  const args = { p_actor_id: input.actorId, p_draft_id: input.draftId, p_request_id: input.requestId,
+    ...(input.sessionId ? { p_session_id: input.sessionId } : {}) };
+  const { data, error } = await deps.clients.read.rpc(rpc, args);
   if (error) return emit({ type: 'error', code: CODE.exec(error.message ?? '')?.[1] ?? 'TURN_OPEN_FAILED' });
   const workspace = source.safeParse(data);
-  if (!workspace.success) return emit({ type: 'error', code: 'TURN_OPEN_FAILED' });
+  if (!workspace.success || (input.sessionId && workspace.data.sessionId !== input.sessionId)) return emit({ type: 'error', code: 'TURN_OPEN_FAILED' });
   const { sessionId, moduleId, skillId, revisionId, packageHash, resources, material, historyFloor } = workspace.data;
 
   // 2. The quote of the workspace's module, before anything is frozen.
@@ -112,9 +114,9 @@ export async function runTopicTurn(deps: ChatDeps, input: TopicInput, emit: (eve
   try {
     // 3b. The open set the conversation's active turn, which a re-bind to a newer positioning refuses to pass: read the workspace once more,
     // on the write client, and give the turn up if the positioning was re-bound between the first read and the open (nothing was sent).
-    const again = await deps.clients.write.rpc('topic_turn_source', { p_actor_id: input.actorId, p_draft_id: input.draftId, p_request_id: input.requestId });
+    const again = await deps.clients.write.rpc(rpc, args);
     const now = source.safeParse(again.data);
-    if (again.error || !now.success || now.data.sourceVersionId !== workspace.data.sourceVersionId
+    if (again.error || !now.success || now.data.sessionId !== sessionId || now.data.sourceVersionId !== workspace.data.sourceVersionId
       || JSON.stringify(now.data.material) !== JSON.stringify(material)) {
       await swallow('turn_close_failed', close('failed', { refundAll: true, failureCode: 'opc_topic_source_changed' }), undefined, { category: 'ai' });
       return emit({ type: 'error', code: 'OPC_TOPIC_SOURCE_CHANGED', turnId });

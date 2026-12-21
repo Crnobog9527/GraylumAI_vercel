@@ -12,10 +12,19 @@ export async function compareScopePlans(client, actor, other, live, bothVersions
     VALUES ($1,gen_random_uuid(),'document','pdf','reference','fixture.pdf','ready') RETURNING id`, [actor]);
   const all = [true,true,true,true];
   const none = [false,false,false,false];
+  // 0573 requires a real workspace, even for an old scope without topicId.
+  const topic = {kind:'positioning_topic', draftId};
+  assert.equal((await client.query('SELECT bill2_scope_allowed_before_library($1,$2) AS ok', [actor,topic])).rows[0].ok, false);
+  const sid = await id(`INSERT INTO runtime_sessions(actor_id,scope,start_request_id,start_payload)
+    VALUES ($1,$2,gen_random_uuid(),'{}') RETURNING id`, [actor,topic]);
+  await client.query(`INSERT INTO opc_topic_workspaces(draft_id,actor_id,request_id,source_version_id,source_hash,
+      module_id,skill_id,revision_id,package_hash,session_id,material_revision)
+    VALUES ($1,$2,gen_random_uuid(),$3,repeat('e',64),$4,$5,$6,repeat('b',64),$7,1)`,
+    [draftId,actor,live.version,live.module,live.skill,live.revision,sid]);
   const cases = [
     [{kind:'positioning_draft', draftId}, all],
     [{kind:'work_item', projectId, workItemId}, all],
-    [{kind:'positioning_topic', draftId}, [false,false,true,true]],
+    [topic, [false,false,true,true]],
     [{kind:'library_document', documentId}, [false,false,false,true]],
   ];
   await bothVersions(async () => {

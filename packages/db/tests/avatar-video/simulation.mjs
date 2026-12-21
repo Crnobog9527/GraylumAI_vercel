@@ -36,14 +36,19 @@ export async function checkSimulation(db, actor, other, args, report) {
   }
   await c.query(migration);
   assert.equal((await run('read')).seconds, 5);
-  for (const action of ['recover', 'failed']) {
+  for (const action of ['recover', 'failed', 'completed']) {
     const id = randomUUID();
     await c.query("SELECT avatar_video_prepare($1,$2,$3,$4,'photo',$5,'9:16')", [actor,id,...args.slice(2)]);
-    const act = name => run(name, null, c, actor, id);
+    const act = name => run(name, name === 'completed' ? 4 : null, c, actor, id);
+    await c.query("UPDATE profiles SET membership_level='free' WHERE id=$1", [actor]);
+    await assert.rejects(act('claim'), /AVATAR_DENIED/);
+    await c.query("UPDATE profiles SET membership_level='gold' WHERE id=$1", [actor]);
     assert.equal((await act('claim')).claimed, true);
+    await c.query("UPDATE profiles SET membership_level='free' WHERE id=$1", [actor]);
     await c.query("UPDATE avatar_video_preparations SET simulation_started_at=now()-interval '24 hours' WHERE request_id=$1", [id]);
-    assert.equal((await act(action)).state, action === 'recover' ? 'manual' : 'failed');
+    assert.equal((await act(action)).state, action === 'recover' ? 'manual' : action);
     assert.equal((await act('claim')).claimed, false);
+    await c.query("UPDATE profiles SET membership_level='gold' WHERE id=$1", [actor]);
   }
   report.checks.push('simulation only: service role, isolated owner, exclusive claim, replay, terminal result, timeout without retry');
 }

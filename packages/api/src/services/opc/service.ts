@@ -86,7 +86,8 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
      * version and which pinned method revision it is bound to. It is read from
      * the server, never inferred from client storage.
      */
-    topicRead: (draftId: string) =>
+    topicRead: (draftId: string, sessionId?: string) => sessionId ?
+      rpc("opc_topic_read_session", { p_draft_id: uuid.parse(draftId), p_session_id: uuid.parse(sessionId) }) :
       rpc("opc_topic_read", { p_draft_id: uuid.parse(draftId) }),
     /**
      * One explicit, idempotent bind of the draft's topic workspace. The server
@@ -95,12 +96,17 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
      */
     topicConsent: (value: unknown) => {
       const v = opcTopicBind.omit({ requestId: true }).parse(value);
+      if (v.sessionId || v.createId) return rpc("opc_topic_consent_session", {
+        p_draft_id: v.draftId, p_source_version_id: v.sourceVersionId, p_session_id: v.sessionId ?? null, p_create_id: v.createId ?? null,
+      });
       return rpc("opc_topic_consent", { p_draft_id: v.draftId, p_source_version_id: v.sourceVersionId });
     },
     read: async (draftId: string) => ({...await draftReadWithModule(await rpc("opc_query", {p_draft_id: uuid.parse(draftId)}), rpc, sessionActor, admin),
       runtimeMode:real?(real.mode==="production"?"production":"staging_test"):"isolated"}),
     start: (value: unknown) => startWithPositioningProfileLimit(value,user,admin,rpc),
-    topicDraftRead: (draftId: string) => rpc("opc_topic_draft_read", { p_draft_id: uuid.parse(draftId) }),
+    topicDraftRead: (draftId: string, sessionId?: string) => sessionId ?
+      rpc("opc_topic_draft_read_session", { p_draft_id: uuid.parse(draftId), p_session_id: uuid.parse(sessionId) }) :
+      rpc("opc_topic_draft_read", { p_draft_id: uuid.parse(draftId) }),
     library: (value: unknown) => {
       const v = z.object({
         search: z.string().max(160).default(""),

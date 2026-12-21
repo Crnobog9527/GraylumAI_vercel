@@ -19,8 +19,14 @@ BEGIN
   s->>'kind'='positioning_topic' AND (s?'draftId') AND NOT(s?'projectId') AND NOT(s?'workItemId') AND NOT(s?'account')
   AND EXISTS(
    SELECT 1 FROM opc_drafts d WHERE d.draft_id=(s->>'draftId')::uuid AND d.actor_id=a
-   AND (NOT EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.draft_id=d.draft_id)
-    OR EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.draft_id=d.draft_id AND t.actor_id=a AND opc_source_allowed(a,t.source_version_id))))) ) AND NOT EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts binding ON binding.draft_id=d.draft_id
+   AND (
+    -- Only the validated binding transaction may open an as-yet unbound scope.
+    coalesce(current_setting('graylum.topic_create',true)=s::text,false)
+    OR EXISTS(SELECT 1 FROM opc_topic_workspaces t JOIN runtime_sessions rs ON rs.id=t.session_id
+     WHERE t.draft_id=d.draft_id AND t.actor_id=a AND rs.actor_id=a AND rs.scope=s
+      AND t.erased_at IS NULL AND rs.content_deleted_at IS NULL AND rs.erased_at IS NULL
+      AND opc_source_allowed(a,t.source_version_id))
+   ))) ) AND NOT EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts binding ON binding.draft_id=d.draft_id
   WHERE s->>'kind'='positioning_draft' AND d.draft_id::text=s->>'draftId' AND d.actor_id=a
    AND (NOT opc_source_allowed(a,binding.base_source_version_id) OR NOT artifact_evidence_allowed(d.project_id,'[]')))
  );

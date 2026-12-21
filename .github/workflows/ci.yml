@@ -410,7 +410,7 @@ jobs:
           - part: journeys-a
             args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 01-free-chat.spec.ts 02-failures.spec.ts 03-compare-and-tabs.spec.ts 04-mentor.spec.ts 05-read-retry.spec.ts 06-login-hydration.spec.ts 07-auth-forms-hydration.spec.ts"
           - part: journeys-b
-            args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 07-refresh-cache.spec.ts 08-no-loading-words.spec.ts 11-light-first-paint.spec.ts"
+            args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 07-refresh-cache.spec.ts 08-no-loading-words.spec.ts 11-light-first-paint.spec.ts topic-multi.spec.ts"
           - part: journeys-c
             args: "--grep-invert 'provider timeout after its headers|provider silent until the deadline' 00-warmup.spec.ts 07-chat-image.spec.ts 09-pillars-two-tabs.spec.ts 10-steps.spec.ts 12-consent-bar.spec.ts"
           - part: provider-deadline-headers

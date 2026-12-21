@@ -44,7 +44,7 @@ function harness(over: { source?: { data?: unknown; error?: { message: string } 
   const rpc: Array<[string, Record<string, unknown>]> = [];
   const respond = async (name: string, args: Record<string, unknown>) => {
     rpc.push([name, args]);
-    if (name === 'topic_turn_source') return { data: over.source?.data ?? (over.source?.error ? null : workspace), error: over.source?.error ?? null };
+    if (name === 'topic_turn_source' || name === 'topic_turn_source_session') return { data: over.source?.data ?? (over.source?.error ? null : workspace), error: over.source?.error ?? null };
     if (name === 'turn_open' && over.openError) return { data: null, error: { code: 'P0001', message: over.openError, details: null } };
     if (name === 'turn_open') return { data: over.open?.() ?? { turnId: 9, state: 'running', replay: false, reservedCredits: 30, reservedUsd: 0.3,
       history: [], positioning: { positioned: true, refusals24h: 0 } }, error: null };
@@ -66,6 +66,19 @@ const runs = (text: string) => { h.call.mockResolvedValue('{}'); h.runtime.mockI
 describe('a topic turn on kind=chat (CORE-PATH-V2 V2-10b)', () => {
   beforeEach(() => { h.call.mockReset(); h.runtime.mockReset(); h.chatQuote.mockReset(); h.chatQuote.mockResolvedValue(quote); h.module.mockReset();
     h.module.mockResolvedValue({ error: null, data: { id: workspace.moduleId, active: true, model_id: uuid(20) } }); });
+
+  it('pins both reads and billing to the selected topic and refuses a different session before spending', async () => {
+    const t = harness(); runs('Topics');
+    await runTopicTurn(t.deps, { ...input, sessionId: workspace.sessionId }, t.emit);
+    const reads = t.rpc.filter(([name]) => name === 'topic_turn_source_session');
+    expect(reads).toHaveLength(2);
+    for (const [, args] of reads) expect(args.p_session_id).toBe(workspace.sessionId);
+    expect(t.args('turn_open').p_session_id).toBe(workspace.sessionId);
+    const wrong = harness();
+    await runTopicTurn(wrong.deps, { ...input, sessionId: uuid(9) }, wrong.emit);
+    expect(wrong.names()).toEqual(['topic_turn_source_session']);
+    expect(wrong.events.at(-1)?.type).toBe('error');
+  });
 
   it('reads the workspace first, opens a metered chat turn in its conversation and saves both messages', async () => {
     const t = harness(); runs('Topics');
