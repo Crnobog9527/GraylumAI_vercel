@@ -22,3 +22,6 @@
  .workRow button{min-height:40px;padding:0 16px;border-radius:999px;font-size:14px}
  .more{display:inline-flex;align-items:center;min-height:44px;font-size:14px}
 }
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0;color:#555;font-size:13px}
+.filters select,.filters input{max-width:100%;border:1px solid #e5e5e5;border-radius:8px;background:white;padding:6px;min-height:36px}
+@media(max-width:639px){.filters select,.filters input{font-size:16px;min-height:44px}.filters select:first-child{flex:1;min-width:130px}}

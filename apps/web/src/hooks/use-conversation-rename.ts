@@ -87,6 +87,7 @@ export function useConversationRename() {
           rows?.map((row) => row.sessionId === sessionId ? { ...row, title: name } : row));
       }
       const refreshed = utils.opc.conversations.invalidate();
+      void utils.opc.chatSearch.invalidate();
       if (refused === null) await Promise.resolve(refreshed).catch(() => undefined);
       // A saved name stays on screen until the refreshed list carries it (no flicker back to the old
       // title); a refused one gives way to the server's title at once. Only the latest edit of this

@@ -17,6 +17,8 @@ describe('runtime.start (a conversation opens for the verified user)', () => {
     const a = admin({ data: { sessionId: actor } });
     await expect(runtimeStart(user(), a.client, request, { kind: 'positioning_draft' })).resolves.toEqual({ sessionId: actor });
     expect(a.rpc).toHaveBeenCalledWith('runtime_start', { p_request_id: request, p_payload: { scope: { kind: 'positioning_draft' } }, p_actor_id: actor });
+    await runtimeStart(user(), a.client, request, { kind: 'positioning_draft', chatAccount: request });
+    expect(a.rpc).toHaveBeenLastCalledWith('opc_account_chat_start', { p_request_id: request, p_account_id: request, p_actor_id: actor });
     const work = { kind: 'work_item', projectId: request, workItemId: request };
     await runtimeStart(user(), a.client, request, work);
     expect(a.rpc).toHaveBeenLastCalledWith('runtime_start', { p_request_id: request, p_payload: { scope: work }, p_actor_id: actor });

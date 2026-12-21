@@ -42,7 +42,7 @@ function shell(dataReview: boolean) {
           </RailAccount>)}
         </RailGroup>)}
         <RailGroup title="对话" open>
-          <ConversationRow conversation={R.SAMPLE_RAIL_CONVERSATION} menuOpen={false} menuPosition={menuPosition} onOpenMenu={() => undefined}
+          <ConversationRow conversation={{...R.SAMPLE_RAIL_CONVERSATION,category:'free',archived:false,pinned:false,hit:false}} onFlag={()=>undefined} menuOpen={false} menuPosition={menuPosition} onOpenMenu={() => undefined}
             onCloseMenu={() => undefined} onDelete={() => undefined} rename={R.SAMPLE_RAIL_RENAME}/>
         </RailGroup>
         <RailGroup title="待归类" open>

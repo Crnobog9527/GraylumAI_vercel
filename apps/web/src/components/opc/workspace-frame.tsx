@@ -13,6 +13,8 @@ import dynamic from 'next/dynamic';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { AttachAccountDialog } from './attach-account-dialog';
+import { indexChats, type ChatRow } from './chat-history';
+import { useChatFlag } from './use-chat-flag';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
 import { activeDraftOf, activeTopicsOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
@@ -28,7 +30,7 @@ import { useContentErasureSync } from '@/hooks/use-content-erasure';
 import type { ContentErasureTarget } from '@/lib/content-erasure';
 import { QueryNotice } from './query-notice';
 import {
- AnnouncementBar, GlobalHeader, RailAccount, RailBottom, RailEmpty, RailGroup, RailHistory, RailNotices, RailOlder, RailStrategyRow, RailView,
+ AnnouncementBar, GlobalHeader, RailAccount, RailBottom, RailEmpty, RailGroup, RailHistory, RailNotices, RailStrategyRow, RailView,
  RailTopicsRow, RailWorkThread, type RailArea,
 } from './rail-view';
 import { PhoneTabs, type PhoneTab } from './phone-tabs';
@@ -73,7 +75,6 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const [archiveView,setArchiveView]=useState(false),[menuId,setMenuId]=useState(''),[menuPosition,setMenuPosition]=useState({top:0,left:0});
  const [renameId,setRenameId]=useState(''),[renameValue,setRenameValue]=useState(''),[confirmDelete,setConfirmDelete]=useState(''),[uiError,setUiError]=useState('');
  const [renameAccountId,setRenameAccountId]=useState(''),[renameAccountValue,setRenameAccountValue]=useState('');
- const [expanded,setExpanded]=useState<string[]>([]);
  const [strategyAccount,setStrategyAccount]=useState<Account|null>(null);
  // The announcement under the top bar: closing it is remembered in the browser (use-announcement.ts), not for this visit only.
  const [noticeOpen,closeNotice]=useAnnouncementOpen();
@@ -136,6 +137,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const drafts=trpc.opc.list.useQuery();
  const conversations=trpc.opc.conversations.useQuery(undefined,{staleTime:0});
  const visibleConversations=(conversations.data??[]).filter(row=>!conversationErasure.hidden.has(row.sessionId));
+ const chats=indexChats(visibleConversations),flag=useChatFlag();
+ const inView=(row:ChatRow)=>Boolean(row.archived)===archiveView;
+ const loose=(chats.free.get('')??[]).filter(inView);
  const profile=trpc.user.getUserProfile.useQuery();
  const shownName=accountDisplayName(profile);
  // PUBLISH-MONITOR PR-7: 数据复盘 becomes a link once its admin switch is on (public booleans, no user data).
@@ -152,8 +156,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const restoringScroll=useRef(false);
  const sidebarTouched=useRef(false);
  const previousSidebarActor=useRef<string|undefined>(undefined);
- const sidebarSnapshot=useRef({groupOpen,expanded,archiveView});
- sidebarSnapshot.current={groupOpen,expanded,archiveView};
+ const sidebarSnapshot=useRef({groupOpen,archiveView});
+ sidebarSnapshot.current={groupOpen,archiveView};
  const saveSidebar=useCallback(()=>{
   if(!sidebarActor||restoredActor!==sidebarActor)return;
   try{sessionStorage.setItem('opc-sidebar-view:'+sidebarActor,JSON.stringify({...sidebarSnapshot.current,scrollTop:pendingScroll.current??historyRef.current?.scrollTop??0}));}catch{/* View preferences must not block navigation. */}
@@ -166,7 +170,6 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   let saved:Record<string,unknown>={};
   try{const value=JSON.parse(sessionStorage.getItem('opc-sidebar-view:'+sidebarActor)??'null');if(value&&typeof value==='object')saved=value;}catch{/* Ignore invalid view preferences. */}
   setGroupOpen(saved.groupOpen&&typeof saved.groupOpen==='object'?Object.fromEntries(Object.entries(saved.groupOpen).filter(([,value])=>typeof value==='boolean')):{});
-  setExpanded(Array.isArray(saved.expanded)?saved.expanded.filter((value):value is string=>typeof value==='string'):[]);
   setArchiveView(saved.archiveView===true);
   pendingScroll.current=sidebarTouched.current?null:typeof saved.scrollTop==='number'&&Number.isFinite(saved.scrollTop)?Math.max(0,saved.scrollTop):0;
   restoringScroll.current=pendingScroll.current!==null;setRestoredActor(sidebarActor);
@@ -180,8 +183,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   restore();
   frame=requestAnimationFrame(()=>{restore();frame=requestAnimationFrame(()=>{if(pendingScroll.current!==null){restore();pendingScroll.current=null;restoringScroll.current=false;saveSidebar();}});});
   return()=>cancelAnimationFrame(frame);
- },[sidebarActor,restoredActor,library.isSuccess,drafts.isSuccess,conversations.isSuccess,library.data,drafts.data,conversations.data,groupOpen,expanded,archiveView,saveSidebar]);
- useEffect(()=>{saveSidebar();},[groupOpen,expanded,archiveView,saveSidebar]);
+ },[sidebarActor,restoredActor,library.isSuccess,drafts.isSuccess,conversations.isSuccess,library.data,drafts.data,conversations.data,groupOpen,archiveView,saveSidebar]);
+ useEffect(()=>{saveSidebar();},[groupOpen,archiveView,saveSidebar]);
  const credits=useCreditsBalance();
  const idleCredits=useRef<number|null>(null);
  const shown=sidebarCreditsLabel({status:credits.status,credits:credits.credits,busy:turnBusy,lastIdle:idleCredits.current});
@@ -209,7 +212,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const liveAccounts=(accounts:Account[])=>accounts.map(account=>({...account,strategyDraftId:live(account.strategyDraftId),
   pendingStrategyDraftId:live(account.pendingStrategyDraftId)}));
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
- for(const business of businesses)for(const account of liveAccounts(business.accounts).filter(accountHasContent)){
+ for(const business of businesses)for(const account of liveAccounts(business.accounts).filter(a=>accountHasContent(a)||chats.free.has(a.projectId))){
   const group=platforms.get(account.platform)??[];group.push(account);platforms.set(account.platform,group);
  }
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
@@ -224,17 +227,22 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
  // A positioning's 第一周选题 page marks its own row, not the positioning's (g-graylum#1182); both reveal the same groups.
  const shownDraft=activeDraftOf(pathname),activeTopics=activeTopicsOf(pathname),activeDraft=activeTopics?null:shownDraft;
- function topicsOf(draft:Draft|undefined,note:string){
-  if(!draft||draft.conversationDeleted)return null;
-  const {draftId,topicSessionId,topicSessions}=draft;
-  if(!topicSessions)return topicSessionId&&<RailTopicsRow draftId={draftId} note={note} active={activeTopics===draftId}/>;
-  return topicSessions.filter(t=>!conversationErasure.hidden.has(t.sessionId)).map(({sessionId,number})=>{
-   const name=number===1?'第一周选题':'选题对话 '+number;
-   return <RailTopicsRow key={sessionId} draftId={draftId} sessionId={sessionId} name={name} note={note}
-    active={draftId===activeTopics&&(activeTopicId??topicSessionId)===sessionId}
-    onDelete={()=>setDeletingConversation({id:sessionId,name})}/>;
-  });
+ function chatRow(row:ChatRow<Item>){
+  if(row.work)return recordMenu(row.work);
+  const id='conversation:'+row.sessionId;
+  return <ConversationRow key={id} conversation={row} menuOpen={menuId===id} menuPosition={menuPosition}
+   active={!!row.draftId&&row.draftId===activeTopics&&row.sessionId===(activeTopicId??draftList.find(d=>d.draftId===row.draftId)?.topicSessionId)}
+   onOpenMenu={event=>openRowMenu(event,id)} onCloseMenu={()=>setMenuId('')} onFlag={key=>void flag.change(row,key)}
+   onDelete={()=>setDeletingConversation({id:row.sessionId,name:conversationRename.titleOf(row.sessionId,row.title)})} rename={conversationRename}/>;
  }
+ function allLink(account:string){
+  const params=new URLSearchParams({account,state:archiveView?'archived':'all'});
+  if(workReturn)params.set('returnTo',workReturn);
+  return <Link className={styles.older} href={'/app/workbench/search?'+params}>查看全部对话 →</Link>;
+ }
+ const accountRows=new Map([...platforms.values()].flat().map(a=>[a.projectId,
+  chats.account(a,draftList.find(d=>d.draftId===a.strategyDraftId)).filter(inView)]));
+ const unfiled=unassigned.flatMap(d=>chats.topics(d)).filter(inView);
  // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
  useRevealActiveDraft({draftId:shownDraft,groups:shownDraft?groupsHolding(shownDraft,unassigned,platforms):[],
   ready:library.isSuccess&&drafts.isSuccess&&conversations.isSuccess&&Boolean(sidebarActor)&&restoredActor===sidebarActor&&!archiveView,
@@ -286,14 +294,13 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
      {[...platforms].map(([platform,accounts])=>{
       const visible=accounts.map(account=>{
        const showStrategy=Boolean(account.strategyDraftId);
-       return {account,showStrategy:archiveView?false:showStrategy,items:account.items.filter(item=>!item.deleted&&Boolean(item.archived)===archiveView)
-        .sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||(b.lastActivityAt??'').localeCompare(a.lastActivityAt??''))};})
+       return {account,showStrategy:!archiveView&&showStrategy,items:accountRows.get(account.projectId)??[]};})
        .filter(row=>archiveView?row.items.length:true);
       if(!visible.length)return null;
       return <RailGroup key={platform} title={platformName(platform)} open={groupOpen['platform:'+platform]??true}
        onToggle={next=>setGroupOpen(current=>current['platform:'+platform]===next?current:{...current,['platform:'+platform]:next})}>
        {visible.map(({account,items,showStrategy})=>{
-        const shown=expanded.includes(account.projectId)?items:items.slice(0,6);
+        const shown=items.slice(0,6);
         const accountName=account.displayName??account.account,renaming=renameAccountId===account.projectId;
         return <RailAccount key={account.projectId} name={accountName} open={groupOpen['account:'+account.projectId]??true}
          onToggle={next=>setGroupOpen(current=>current['account:'+account.projectId]===next?current:{...current,['account:'+account.projectId]:next})}
@@ -309,21 +316,19 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
           onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
           onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
-         {showStrategy&&account.sourceVersionId&&account.strategyDraftId&&!account.pendingStrategyDraftId&&
-          <Link prefetch={false} className={styles.thread} href={'/app/positioning/'+account.strategyDraftId+'/topics?new=1'}>＋ 新建选题对话</Link>}
-         {showStrategy&&topicsOf(draftList.find(d=>d.draftId===account.strategyDraftId),accountName+' · 选题')}
-         {shown.map(recordMenu)}
-         {shown.length<items.length&&<RailOlder count={items.length-shown.length} onClick={()=>setExpanded(current=>[...current,account.projectId])}/>}
+         {!archiveView&&<Link prefetch={false} className={styles.thread} href={'/app/chats/'+account.projectId}>＋ 新对话</Link>}
+         {shown.map(chatRow)}
+         {allLink(account.projectId)}
         </RailAccount>;
        })}
       </RailGroup>;
      })}
-     {!archiveView&&<QueryNotice error={conversations.error} loading={conversations.isPending} label="对话记录" retry={()=>conversations.refetch()}/>}
-     {!archiveView&&visibleConversations.length>0&&<RailGroup title="对话" open={groupOpen.conversations??true} onToggle={next=>setGroupOpen(current=>current.conversations===next?current:{...current,conversations:next})}>{visibleConversations.map(conversation=><ConversationRow key={conversation.sessionId}
-      conversation={conversation} menuOpen={menuId==='conversation:'+conversation.sessionId} menuPosition={menuPosition}
-      onOpenMenu={event=>openRowMenu(event,'conversation:'+conversation.sessionId)} onCloseMenu={()=>setMenuId('')}
-      onDelete={()=>setDeletingConversation({id:conversation.sessionId,
-       name:conversationRename.titleOf(conversation.sessionId,conversation.title)})} rename={conversationRename}/>)}</RailGroup>}
+     <QueryNotice error={conversations.error} loading={conversations.isPending} label="对话记录" retry={()=>conversations.refetch()}/>
+     {loose.length>0&&<RailGroup title="未关联账号的对话" open={groupOpen.conversations??true}
+      onToggle={next=>setGroupOpen(current=>current.conversations===next?current:{...current,conversations:next})}>
+      {loose.slice(0,6).map(chatRow)}{allLink('unlinked')}
+     </RailGroup>}
+     {archiveView&&unfiled.length>0&&<RailGroup title="待归类" open={true}>{unfiled.slice(0,6).map(chatRow)}{allLink('unlinked')}</RailGroup>}
      {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><Fragment key={draft.draftId}><DraftRow draft={draft} review={reviewMarks.label(draft.draftId)}
       active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
        busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,shownBusinessName(draft.businessName,draft.createdAt)),
@@ -334,11 +339,14 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
       onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',
        [draft.draftId,...(draft.topicSessions?.map(t=>t.sessionId)??(draft.topicSessionId?[draft.topicSessionId]:[]))])}/>
-      {topicsOf(draft,'选题')}</Fragment>)}</RailGroup>}
+      {!draft.topicSessions&&draft.topicSessionId&&<RailTopicsRow draftId={draft.draftId} note="对话" active={activeTopics===draft.draftId}/>}
+      {chats.topics(draft).filter(inView).slice(0,6).map(chatRow)}
+      {chats.topics(draft).filter(inView).length>6&&allLink('unlinked')}</Fragment>)}</RailGroup>}
      <QueryNotice error={library.error||drafts.error} loading={library.isPending||drafts.isPending} label="账号与资料" retry={()=>Promise.all([library.refetch(),drafts.refetch()])}/>
-     {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!archiveView&&!platforms.size&&!unassigned.length||archiveView&&![...platforms.values()].flat().some(account=>account.items.some(item=>item.archived&&!item.deleted)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
+     {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!loose.length&&conversations.isSuccess&&
+      (!archiveView&&!platforms.size&&!unassigned.length||archiveView&&!unfiled.length&&![...accountRows.values()].some(rows=>rows.length)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
     </RailHistory>
-    <RailNotices items={[discussion.error&&{text:discussion.error,role:'alert' as const},uiError&&{text:uiError,role:'alert' as const},
+    <RailNotices items={[flag.error&&{text:flag.error,role:'alert' as const},discussion.error&&{text:discussion.error,role:'alert' as const},uiError&&{text:uiError,role:'alert' as const},
      conversationRename.error&&{text:conversationRename.error,role:'alert' as const},draftRename.error&&{text:draftRename.error,role:'alert' as const},
      conversationErasure.notice&&{text:conversationErasure.notice.text,role:conversationErasure.notice.tone==='error'?'alert' as const:'status' as const}].filter(Boolean) as Array<{text:string;role:'alert'|'status'}>}/>
     <RailBottom creditsLabel={shown.label} creditsOpen={bottomPanel==='credits'} profileOpen={bottomPanel==='profile'}

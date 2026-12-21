@@ -38,7 +38,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
       opc:{library:{useQuery:()=>q(location.hash==='#strategy'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
-        items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',brief:null,day:'2026-10-13',revision:1}]}]}]}
+        items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',content:[{kind:'script'}],brief:null,day:'2026-10-13',revision:1}]}]}]}
         // '#drafts-bound': X's account still bound to the deleted 书店 draft (g-graylum#1182), and 抖音's to the live one in progress.
         :location.hash==='#drafts-bound'?{businesses:[{businessId:'b1',revision:3,accounts:[{projectId:'px',platform:'x',account:'crnobog2026',
         strategyDraftId:'d-ro',items:[]},{projectId:'p1',platform:'抖音',account:'测试号',strategyDraftId:'d-live',items:[]}]}]}
@@ -51,6 +51,9 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
          state:'published'}]}:[])},
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
+          ...(location.hash==='#strategy'?[{category:'topic',sessionId:'${OTHER}',title:'',lastActivityAt:'2026-10-11T00:00:00Z'},
+           {category:'topic',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
+          ...(location.hash==='#work'?[{category:'work',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
         workUiChange:{useMutation:m},accountUiChange:{useMutation:m},
         editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})},
@@ -603,12 +606,15 @@ it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, a
 }));
 
 for (const width of [390,1280]) it('opens distinct topic links and deletes just the selected conversation at '+width, () => open(width, async page => {
-  await ui(page.getByRole('link',{name:/新建选题对话/})).toHaveAttribute('href','/app/positioning/d1/topics?new=1');
+  await ui(page.getByRole('link',{name:/新建选题对话/})).toHaveCount(0);
+  await ui(page.locator('a[href="/app/chats/p1"]')).toContainText('新对话');
   const topics = page.locator('a[href*="/topics?session="]');
   await ui(topics).toHaveCount(2);
   await ui(topics.first()).toHaveAttribute('href','/app/positioning/d1/topics?session='+WORK_SESSION);
   await ui(topics.last()).toHaveAttribute('href','/app/positioning/d1/topics?session='+OTHER);
-  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await page.getByRole('button',{name:'对话 2的更多操作'}).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
   await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
   expect(await held(page)).toEqual([{sessionId:WORK_SESSION}]);
   await ui(topics).toHaveCount(1);

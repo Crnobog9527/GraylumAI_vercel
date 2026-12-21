@@ -43,6 +43,27 @@ export async function runRename({db,report}){
  // Deny: another account, and a conversation that is not a free conversation.
  const other=await fixture(db);
  await assert.rejects(rename(db,{...f,actor:other.actor},'偷改'),/CONVERSATION_NOT_FOUND/);
+ const history=(actor,search)=>rpc(db,'opc_chat_history',actor,search);
+ const flag=(actor,key,value)=>rpc(db,'opc_chat_flag',actor,f.session,key,value);
+ await assert.rejects(flag(other.actor,'archived',true),/CONVERSATION_NOT_FOUND/);
+ await assert.rejects(rpc(db,'opc_account_chat_start',owner.actor,randomUUID(),randomUUID()),/RUNTIME_SCOPE_DENIED/);
+ await db.query('SET ROLE authenticated');
+ await assert.rejects(history(owner.actor,''),/permission denied/);
+ await assert.rejects(flag(owner.actor,'pinned',true),/permission denied/);
+ await db.query('RESET ROLE');
+ await db.query('SET ROLE service_role');
+ assert.equal(await flag(owner.actor,'archived',true),true);
+ assert.equal(await flag(owner.actor,'archived',true),true);
+ assert.equal(await flag(owner.actor,'pinned',true),true);
+ const archived=(await history(owner.actor,'原始')).find(x=>x.sessionId===f.session);
+ assert.ok(archived.archived&&archived.pinned&&archived.hit);
+ assert.equal((await history(other.actor,'原始')).some(x=>x.sessionId===f.session),false);
+ assert.equal(await flag(owner.actor,'archived',false),false);
+ assert.equal(await flag(owner.actor,'pinned',false),false);
+ assert.equal((await history(owner.actor,null)).find(x=>x.sessionId===f.session).archived,false);
+ await db.query('RESET ROLE');
+ assert.equal((await listed(db,f)).title,'原始问题','the pre-migration API still reads the conversation');
+ report.checks.push('conversation history: search, archive, restore, pin, ownership and old client');
  const work=await conversation(db,owner.actor);
  await db.query(`UPDATE runtime_sessions SET scope=scope||'{"kind":"positioning_topic"}' WHERE id=$1`,[work.session]);
  await assert.rejects(rename(db,work,'工作'),/CONVERSATION_NOT_FOUND/);

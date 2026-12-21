@@ -156,8 +156,10 @@ const NEW_TASK_REFERENCES='opc-new-task-references';
  * `withReferences` (UI-B, the new-task page only): the box's library references are kept with its draft in this tab
  * and handed to the new session's draft, which /runtime sends with the text. Other pages never pick them up.
  */
-export function useFreeConversation(options:{withReferences?:boolean}={}){
+export function useFreeConversation(options:{withReferences?:boolean;chatAccount?:string}={}){
  // With the composer switch off nothing could show or remove stored references, so none are kept.
+ const suffix=options.chatAccount?':'+options.chatAccount:'';
+ const inputKey='opc-new-task-input'+suffix,refsKey=NEW_TASK_REFERENCES+suffix;
  const withReferences=Boolean(options.withReferences)&&COMPOSER_REFERENCES_ENABLED;
  const start=trpc.runtime.start.useMutation();
  const request=useRef('');
@@ -165,26 +167,26 @@ export function useFreeConversation(options:{withReferences?:boolean}={}){
  const [references,setStoredReferences]=useState<LibraryReference[]>([]);
  useEffect(()=>{
   try{
-   if(!withReferences){sessionStorage.removeItem(NEW_TASK_REFERENCES);return;}
-   const text=sessionStorage.getItem('opc-new-task-input')??'';
-   setStoredReferences(referencesNamedIn(text,parseReferences(JSON.parse(sessionStorage.getItem(NEW_TASK_REFERENCES)??'[]'))));
+   if(!withReferences){sessionStorage.removeItem(refsKey);return;}
+   const text=sessionStorage.getItem(inputKey)??'';
+   setStoredReferences(referencesNamedIn(text,parseReferences(JSON.parse(sessionStorage.getItem(refsKey)??'[]'))));
   }catch{/* No saved references. */}
- },[withReferences]);
+ },[withReferences,inputKey,refsKey]);
  function setReferences(next:LibraryReference[]){setStoredReferences(next);
-  try{if(next.length)sessionStorage.setItem(NEW_TASK_REFERENCES,JSON.stringify(next));else sessionStorage.removeItem(NEW_TASK_REFERENCES);}
+  try{if(next.length)sessionStorage.setItem(refsKey,JSON.stringify(next));else sessionStorage.removeItem(refsKey);}
   catch{/* The box still holds them for this send. */}}
  // First-message compare (FUSION-COMPARE): the same idempotent start `send` makes, without sending. Its request id is the one `send` uses,
  // so comparing and then sending on this page is one conversation, never two.
  async function ensureSession():Promise<string>{
   request.current ||= crypto.randomUUID();
-  const result=await start.mutateAsync({requestId:request.current,scope:{kind:'positioning_draft'}});
+  const result=await start.mutateAsync({requestId:request.current,
+   scope:{kind:'positioning_draft',...(options.chatAccount?{chatAccount:options.chatAccount}:{})}});
   return result.sessionId as string;
  }
  async function send(input:string,moduleId='',images:readonly ChatImage[]=[]){
   if(!input.trim()||start.isPending)return;setError('');
-  request.current ||= crypto.randomUUID();
   try{
-   const result=await start.mutateAsync({requestId:request.current,scope:{kind:'positioning_draft'}});
+   const result={sessionId:await ensureSession()};
    // The first message's images wait for the conversation page in this browser (chat-image-handoff.ts); none kept, none sent.
    if(images.length)try{await keepHandoffImages(result.sessionId as string,images);}
    catch{setError('图片没能暂存到这台浏览器，请移除图片后发送，或进入对话后再添加。输入已保留。');return;}
@@ -195,7 +197,7 @@ export function useFreeConversation(options:{withReferences?:boolean}={}){
    if(withReferences&&named.length)localStorage.setItem('opc-runtime-references:'+result.sessionId,JSON.stringify(named));
    if(moduleId)localStorage.setItem('opc-runtime-skill:'+result.sessionId,moduleId);
    sessionStorage.setItem('opc-runtime-send:'+result.sessionId,sendId);
-   sessionStorage.removeItem('opc-new-task-input');sessionStorage.removeItem(NEW_TASK_REFERENCES);
+   sessionStorage.removeItem(inputKey);sessionStorage.removeItem(refsKey);
    location.assign('/app/runtime?session='+result.sessionId+'&request='+sendId);
   }catch(cause){setError(workspaceErrorMessage(cause as Parameters<typeof workspaceErrorMessage>[0])+' 输入已保留；再次发送会恢复同一次开始请求。');}
  }

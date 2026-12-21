@@ -7,10 +7,11 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../trpc";
 import {loadStagingPolicy,assertStagingReadAccess} from '../services/turn/settings/stagingPolicy';
-import {StagingAccessError,stagingProcedureError,stagingRpcFailure} from '../services/turn/settings/stagingErrors';
+import {StagingAccessError,stagingProcedureError} from '../services/turn/settings/stagingErrors';
 import {topicAdoptionWithSource} from "../services/opc/dataFoundation";
 import { dedupeHandoffResults } from "../services/opc/handoff-view";
 import { realHostMode } from "../services/turn/settings/productionEnvironment";
+import { chatHistory, chatFlag, changeChatFlag } from '../services/opc/chatHistory';
 import { conversationRename, renameConversation } from "../services/opc/conversationName";
 import { sessionResultEdit, sessionResultFamily, sessionResultSaveTurn, sessionResultsList,
   sessionResultsService } from "../services/opc/sessionResults";
@@ -114,12 +115,11 @@ export const opcRouter = router({
       library: () => ctx.opc.library({ search: '', from: null, to: null }) }, ctx.supabaseAdmin, ctx.profileId, input)),
   // DB-PERF step 2: the home page's first screen (accounts' positioning drafts and the draft list) in one database call.
   home: readProcedure.query(({ ctx }) => ctx.opc.home()),
-  conversations: readProcedure.query(async ({ ctx }) => {
-    // Actor is always derived from the verified session, never supplied by input.
-    const { data, error } = await ctx.supabaseAdmin.rpc('opc_free_conversations', { p_actor_id: ctx.user.id });
-    if (error) stagingRpcFailure(error);
-    return z.array(z.object({ sessionId: z.string().uuid(), title: z.string(), lastActivityAt: z.string() })).parse(data);
-  }),
+  conversations: readProcedure.query(({ctx}) => chatHistory(ctx.supabaseAdmin, ctx.user.id, null)),
+  chatSearch: readProcedure.input(z.object({search:z.string().trim().max(150)}).strict())
+    .query(({ctx,input}) => chatHistory(ctx.supabaseAdmin, ctx.user.id, input.search)),
+  chatFlag: procedure.input(chatFlag)
+    .mutation(({ctx,input}) => changeChatFlag(ctx.supabaseAdmin, ctx.user.id, input)),
   conversationRename: procedure
     .input(conversationRename)
     .mutation(({ ctx, input }) => renameConversation(ctx.supabaseAdmin, ctx.user.id, input)),
