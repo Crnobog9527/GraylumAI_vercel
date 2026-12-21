@@ -74,7 +74,7 @@ export const REPORT_DATA_FIELDS = {
     todo: { ...object('还没有合格对标时', { searchTerms: texts('去搜这些词', 0, 8), next: text('下一步') }), optional: true as const },
   }),
   positioning: object('定位', {
-    statement: text('定位一句话'),
+    statement: text('定位一句话', { max: 400 }),
     value: text('核心商业价值'),
     differentiators: list('差异点', object('差异点', { point: text('差异点'), evidence: text('依据') }), 0, 5),
     notClaims: texts('不能当优势写的', 0, 5),
@@ -82,9 +82,9 @@ export const REPORT_DATA_FIELDS = {
   }),
   accountKit: object('账号三件套', {
     hook: text('记忆点'), boundary: text('扩展边界'), naming: text('命名思路'),
-    name: text('名称', { max: 40 }), handle: text('账号 ID 提醒', { max: 60 }),
+    name: text('名称', { max: 400 }), handle: text('账号 ID 提醒', { max: 60 }),
     rejected: list('淘汰的名称', object('淘汰的名称', { name: text('名称', { max: 40 }), reason: text('淘汰理由') }), 0, 6),
-    avatar: text('头像'), bio: text('简介', { max: 200 }),
+    avatar: text('头像'), bio: text('简介', { max: 400 }),
   }),
   content: object('内容规划', {
     formats: object('内容形式', { main: text('主形式'), support: optionalText('辅助形式') }),

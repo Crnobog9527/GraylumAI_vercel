@@ -94,6 +94,14 @@ describe('createTRPCContext', () => {
     expect(ctx.user?.id).toBe('user-2');
   });
 
+  it('keeps an explicit anonymous verdict from the route without a second auth lookup', async () => {
+    const client = { auth: { getUser: vi.fn() } };
+    const { createTRPCContext } = await import('./trpc');
+    const context = await createTRPCContext({ headers: new Headers(), user: null, supabaseAuth: client as never });
+    expect(context.user).toBeNull();
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
   it('marks admin privileges as unavailable when service role key is missing', async () => {
     const publicClient = { role: 'public-client' };
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -386,6 +394,7 @@ describe('protectedProcedure profile bootstrap', () => {
       hasSupabaseAdminPrivileges?: boolean;
       isEmailVerified?: boolean;
       userOverride?: unknown;
+      headers?: Headers;
     } = {},
   ) {
     const { router, protectedProcedure } = await import('./trpc');
@@ -399,7 +408,7 @@ describe('protectedProcedure profile bootstrap', () => {
     });
 
     const caller = testRouter.createCaller({
-      headers: new Headers(),
+      headers: options.headers ?? new Headers(),
       supabase: supabaseMocks.userSupabase as any,
       supabasePublic: supabaseMocks.userSupabase as any,
       supabaseAdmin: supabaseMocks.adminSupabase as any,
@@ -412,6 +421,15 @@ describe('protectedProcedure profile bootstrap', () => {
 
     return caller.readProfileContext();
   }
+
+  it('BOT-GUARD: passes the visitor IP (first forwarded address) to the opening grant for the same-IP rule, never a non-address', async () => {
+    const withIp = createProfilesSupabase();
+    await callProtectedProcedure(withIp, { headers: new Headers({ 'x-forwarded-for': '203.0.113.9, 10.0.0.1' }) });
+    expect(withIp.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_ip: '203.0.113.9' }));
+    const spoofed = createProfilesSupabase();
+    await callProtectedProcedure(spoofed, { headers: new Headers({ 'x-forwarded-for': 'not-an-ip' }) });
+    expect(spoofed.rpc).toHaveBeenCalledWith('opening_grant_claim', expect.objectContaining({ p_ip: null }));
+  });
 
   it('writes an opening grant ledger entry after creating a new user profile', async () => {
     const supabaseMocks = createProfilesSupabase();
@@ -431,7 +449,7 @@ describe('protectedProcedure profile bootstrap', () => {
     ]);
     expect(supabaseMocks.userProfileInserts).toEqual([]);
     expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', {
-      p_profile_id: user.id, p_digests: openingGrantDigests(user as unknown as User),
+      p_profile_id: user.id, p_digests: openingGrantDigests(user as unknown as User), p_ip: null,
     });
     expect(result).toEqual({
       profileId: user.id,
@@ -506,6 +524,27 @@ describe('protectedProcedure profile bootstrap', () => {
 
     expect(supabaseMocks.profileInserts).toHaveLength(1);
     expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
+    expect(supabaseMocks.creditTransactions).toHaveLength(1);
+  });
+
+  it('PHONE-OTP: bootstraps a phone-only account like a verified email one, with its phone and the phone grant identity', async () => {
+    const supabaseMocks = createProfilesSupabase();
+    const phoneUser = {
+      ...user, email: '', email_confirmed_at: null, phone: '8613800005678', phone_confirmed_at: '2026-11-08T00:00:00.000Z',
+      app_metadata: { provider: 'phone', providers: ['phone'] },
+      identities: [{ provider: 'phone', identity_data: { sub: user.id, phone: '8613800005678' } }], user_metadata: {},
+    };
+    const { isEmailVerified } = await import('./lib/auth');
+    expect(isEmailVerified(phoneUser as unknown as User)).toBe(true);
+    await expect(callProtectedProcedure(supabaseMocks, { userOverride: phoneUser, isEmailVerified: true }))
+      .resolves.toMatchObject({ profileId: user.id });
+    await expect(callProtectedProcedure(supabaseMocks, { userOverride: phoneUser, isEmailVerified: true }))
+      .resolves.toMatchObject({ profileId: user.id });
+    expect(supabaseMocks.profileInserts).toEqual([expect.objectContaining({ id: user.id, email: null, phone: '8613800005678' })]);
+    const digests = openingGrantDigests(phoneUser as unknown as User);
+    expect(digests.map(digest => digest.kind)).toEqual(['oauth']);
+    expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
+    expect(supabaseMocks.rpc).toHaveBeenCalledWith('opening_grant_claim', { p_profile_id: user.id, p_digests: digests, p_ip: null });
     expect(supabaseMocks.creditTransactions).toHaveLength(1);
   });
 

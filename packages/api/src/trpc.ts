@@ -5,8 +5,11 @@ import { getAuthProvider, isEmailVerified } from './lib/auth';
 import { ensureWorkspaceServerEnv } from './lib/serverEnv';
 import { logger } from './lib/logger';
 import { assertUsableUserStatus, normalizeUserStatus } from './lib/accountStatus';
-import {createRuntimeBudget,withRuntimeBudget,type RuntimeBudget} from './services/runtime/budget';
-import { openingGrantDigests } from './services/accountErasure/openingGrantIdentity';
+import {createRuntimeBudget,withRuntimeBudget,type RuntimeBudget} from './services/turn/settings/budget';
+import { openingGrantDigests, openingGrantIp } from './services/accountErasure/openingGrantIdentity';
+import { noteOpeningGrant } from './services/signupGuard/giftAlert';
+import { deriveProfileNickname, profileIdentityUpdate, profileInsertPhone } from './lib/profileIdentity';
+import { readOwnPageProfile } from './lib/ownPageProfile';
 import { procedureRateLimit } from './middleware/procedureRateLimit';
 export {createRuntimeBudget,withRuntimeBudget};
 type ApiSupabaseClient = SupabaseClient<any, 'public', any>;
@@ -16,39 +19,20 @@ type ProfileBootstrapFailureReason =
   | 'opening_grant_failed'
   | 'service_role_unavailable';
 
-const PROFILE_SELECT = 'id, role, credits, status, nickname, email, membership_level, created_at';
+const PROFILE_SELECT = 'id, role, credits, status, nickname, email, phone, membership_level, created_at';
 const PROFILE_BOOTSTRAP_RECOVERY_CUTOFF_MS = Date.parse('2026-06-25T00:00:00.000Z');
-
-function deriveProfileNickname(user: User): string {
-  const metadata = user.user_metadata ?? {};
-  const candidates = [
-    metadata.nickname,
-    metadata.display_name,
-    metadata.full_name,
-    metadata.name,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim().slice(0, 80);
-    }
-  }
-
-  const emailPrefix = user.email?.split('@')[0]?.trim();
-  if (emailPrefix) {
-    return emailPrefix.slice(0, 80);
-  }
-
-  return `user-${user.id.slice(0, 8)}`;
-}
 
 export const createTRPCContext = async (opts: {
   headers: Headers;
   runtimeBudget?: RuntimeBudget;
+  supabaseAdmin?: ApiSupabaseClient;
+  pageReadOnly?: boolean;
+  pickerRead?: boolean;
   user?: User | null;
   supabaseAuth?: ApiSupabaseClient | null;
   /** Runs work after the response (Next after(), Vercel waitUntil); absent outside a route handler. */
   scheduleAfter?: (task: () => Promise<unknown>) => void;
+  refreshPublicSite?: () => void;
   /** This deployment's origin, for internal relays (FUSION-BACKGROUND). */
   origin?: string;
 }) => {
@@ -60,7 +44,7 @@ export const createTRPCContext = async (opts: {
   const hasSupabaseAdminPrivileges = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const supabasePublic = createClient(supabaseUrl, supabaseAnonKey, {global:{fetch:budgetFetch}});
   const supabaseAdmin = hasSupabaseAdminPrivileges
-    ? createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY!, {global:{fetch:budgetFetch}})
+    ? opts.supabaseAdmin ?? createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY!, {global:{fetch:budgetFetch}})
     : null;
 
   let user = opts.user ?? null;
@@ -86,9 +70,7 @@ export const createTRPCContext = async (opts: {
         user = authUser;
       }
     }
-  }
-
-  if (!user && supabaseAuth) {
+  } else if (opts.user === undefined && supabaseAuth) {
     const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser();
     if (!error && authUser) {
       user = authUser;
@@ -113,7 +95,7 @@ export const createTRPCContext = async (opts: {
 
 const t = initTRPC.context<typeof createTRPCContext>().create({ errorFormatter: rateLimitErrorFormatter });
 
-export const router = t.router;
+export const { router, mergeRouters } = t;
 export const publicProcedure = t.procedure;
 
 function getOpeningGrantIdempotencyKey(userId: string) {
@@ -167,16 +149,14 @@ async function applyOpeningGrant(ctx: ApiContext, userId: string) {
   if (!ctx.user || ctx.user.id !== userId) throw new Error('OPENING_GRANT_IDENTITY_INVALID');
   const { data, error } = await ctx.supabaseAdmin.rpc('opening_grant_claim', {
     p_profile_id: userId,
-    p_digests: openingGrantDigests(ctx.user),
+    p_digests: openingGrantDigests(ctx.user), p_ip: openingGrantIp(ctx.headers), // BOT-GUARD same-IP rule
   });
-
-  if (error) {
-    throw error;
-  }
+  if (error) throw error;
 
   if (!data || typeof data.granted !== 'boolean') {
     throw new Error('atomic opening grant ledger RPC returned no rows');
   }
+  await noteOpeningGrant(data); // BOT-GUARD: the day's grants passed half / 90% of the cap -> the Owner's alert
 }
 
 async function findOpeningGrantLedgerEntry(ctx: ApiContext, userId: string) {
@@ -272,7 +252,7 @@ async function fetchProfileById(client: ApiSupabaseClient, userId: string) {
     .single();
 }
 
-async function ensureProfile(ctx: ApiContext) {
+async function ensureProfile(ctx: ApiContext, pageRead = false) {
   if (!ctx.user) {
     throw new TRPCError({
       code: 'UNAUTHORIZED',
@@ -283,9 +263,13 @@ async function ensureProfile(ctx: ApiContext) {
   const userScopedSupabase = ctx.supabaseAuth ?? ctx.supabase;
   const userId = ctx.user.id;
   const derivedNickname = deriveProfileNickname(ctx.user);
-  const normalizedEmail = ctx.user.email ?? null;
+  const normalizedEmail = ctx.user.email || null; // Phone accounts carry an empty string.
 
-  let { data: profile, error: profileError } = await fetchProfileById(userScopedSupabase, userId);
+  const page = (pageRead || ctx.pickerRead) ? await readOwnPageProfile(userScopedSupabase, userId, ctx.pickerRead) : null;
+  // A missing display column or narrower grant must not break admission that only needs PROFILE_SELECT.
+  const useAdmissionColumns = !page || (page.error && ['42501', '42703', 'PGRST204'].includes(page.error.code));
+  const lookup = useAdmissionColumns ? await fetchProfileById(userScopedSupabase, userId) : page;
+  let { data: profile, error: profileError } = lookup;
 
   if (!profile && profileError?.code !== 'PGRST116' && ctx.hasSupabaseAdminPrivileges) {
     logger.warn('auth', 'profile_user_scoped_lookup_failed_using_service_role', {
@@ -307,18 +291,20 @@ async function ensureProfile(ctx: ApiContext) {
     await recoverOpeningGrantIfRecoverableBootstrapProfile(ctx, userId, profile, normalizedEmail);
 
     const shouldBackfillNickname = !profile.nickname?.trim();
-    const shouldSyncEmail = normalizedEmail && profile.email !== normalizedEmail;
 
-    // Users may write only nickname (0144); email is synced from the auth user via service_role.
+    const identityUpdate = profileIdentityUpdate(profile, ctx.user); // Users write only nickname (0144); email/phone sync via service_role.
     const nicknameSync = shouldBackfillNickname
       ? await userScopedSupabase.from('profiles').update({ nickname: derivedNickname }).eq('id', userId) : null;
-    const emailSync = shouldSyncEmail && ctx.hasSupabaseAdminPrivileges
-      ? await ctx.supabaseAdmin.from('profiles').update({ email: normalizedEmail }).eq('id', userId) : null;
+    const emailSync = identityUpdate && ctx.hasSupabaseAdminPrivileges
+      ? await ctx.supabaseAdmin.from('profiles').update(identityUpdate).eq('id', userId) : null;
     if (nicknameSync?.error || emailSync?.error) {
       logger.warn('auth', 'profile_sync_failed', { nickname: !!nicknameSync?.error, email: !!emailSync?.error });
     }
 
     return {
+      // A fallback reader uses the original user-scoped lookup after bootstrap/identity writes or an admin lookup.
+      pageProfile: page?.data && !page.error && !shouldBackfillNickname && !identityUpdate
+        && !(ctx.hasSupabaseAdminPrivileges && isRecoverableBootstrapProfile(profile, normalizedEmail)) ? page.data : null,
       profileId: profile.id,
       userRole: normalizeUserRole(profile.role),
       userStatus: normalizeUserStatus(profile.status),
@@ -347,7 +333,7 @@ async function ensureProfile(ctx: ApiContext) {
     .from('profiles')
     .insert({
       id: userId,
-      email: normalizedEmail,
+      email: normalizedEmail, ...profileInsertPhone(ctx.user),
       nickname: derivedNickname,
       role: 'user',
       status: 'active',
@@ -440,7 +426,19 @@ async function ensureProfile(ctx: ApiContext) {
   };
 }
 
-export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async ({ ctx, next }) => {
+// Queries share in-flight admission. Only a read-only picker GET keeps the result for late siblings.
+const checkingProfiles = new WeakMap<ApiContext, ReturnType<typeof ensureProfile>>();
+function checkQueryProfile(ctx: ApiContext) {
+  const pending = checkingProfiles.get(ctx);
+  if (pending) return pending;
+  const check = ensureProfile(ctx, ctx.pageReadOnly).finally(() => {
+    if (!ctx.pickerRead) checkingProfiles.delete(ctx);
+  });
+  checkingProfiles.set(ctx, check);
+  return check;
+}
+
+export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async ({ ctx, next, type }) => {
   if (!ctx.user) {
     throw new TRPCError({
       code: 'UNAUTHORIZED',
@@ -455,7 +453,8 @@ export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async 
     });
   }
 
-  const { profileId, userRole, userStatus, userScopedSupabase } = await ensureProfile(ctx);
+  const admission = await (type === 'query' ? checkQueryProfile(ctx) : ensureProfile(ctx));
+  const { profileId, userRole, userStatus, userScopedSupabase } = admission;
   assertUsableUserStatus(userStatus);
 
   return next({
@@ -463,6 +462,7 @@ export const protectedProcedure = t.procedure.use(procedureRateLimit).use(async 
       ...ctx,
       supabase: userScopedSupabase,
       userScopedSupabase,
+      pageProfile: admission.pageProfile,
       user: ctx.user,
       profileId,
       userRole,

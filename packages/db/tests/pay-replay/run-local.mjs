@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {POSTGRES_IMAGE} from '../v3/images.mjs';
 import {buildFromFiles,installPgCronStub} from '../baseline/build-from-files.mjs';
-import {replayTail} from '../content-erasure/tail-replay.mjs';
+import {droppedByOldPathDrop,replayTail,withoutDroppedPatchTargets,withoutPatchBlock} from '../content-erasure/tail-replay.mjs';
 if (process.argv.slice(2).join(' ') !== '--local-only' || process.env.CI) throw new Error('Require --local-only');
 const root=resolve(import.meta.dirname,'../../../..');
 const read=path=>readFileSync(resolve(root,path),'utf8');
@@ -43,10 +43,24 @@ try {
  const copy=tag=>{const db='t_'+tag;
   ok(docker(['exec',name,'psql','-X','-qAt','-U','postgres','-d','postgres','-c',`CREATE DATABASE ${db} TEMPLATE b2a`]));
   const sql=input=>psql(db,input);return {sql,snapshot:()=>JSON.parse(ok(sql(objectSql)))};};
+ // 0522 rewrote pay_stripe_mp_record_external_refund whole: every wallet credit pack is recorded for a person to settle, not only one under
+ // a dispute. That supersedes the wallet-pack scope patches of 0308 (wallet-pack-convert) and 0310 (scope aligned with the router), whose
+ // anchors are gone on the final catalog. Only when the final definition carries 0522's scope are those two blocks left out of the replay.
+ const recorder=Object.keys(finalCatalog).filter(k=>k.startsWith('fn:pay_stripe_mp_record_external_refund('));
+ assert.equal(recorder.length,1,'one external refund recorder');
+ assert.match(finalCatalog[recorder[0]],/0522 \(deep review item 5\): every wallet credit pack/,'0522 scope in the final recorder');
+ const supersededBlocks={'0308_pay_dispute_guard.sql':"RAISE EXCEPTION 'PAY_DISPUTE_WALLET_PATCH'",
+  '0310_pay_dispute_wallet_refund_serialization.sql':"RAISE EXCEPTION 'PAY_DISPUTE_WALLET_REFUND_SCOPE_PATCH'"};
+ const rewritten=Object.fromEntries(Object.entries(supersededBlocks).map(([name,needle])=>[name,withoutPatchBlock(read('packages/db/migrations/'+name),needle)]));
+ report.skipped.push('0308, 0310: wallet-pack scope patch of pay_stripe_mp_record_external_refund left out (superseded by 0522)');
  for(const file of ['0308_pay_dispute_guard','0310_pay_dispute_wallet_refund_serialization','0335_pay_failover']){
   const migrationPath=`packages/db/migrations/${file}.sql`;
   const {sql,snapshot}=copy(file.slice(0,4));
-  await replayTail({root,read,sql,ok,snapshot,finalCatalog,report,migrationPath,first:read(migrationPath)});
+  // 0308 also patches two functions of the old BILL2 path (bill2_payg_claim, bill2_payg_compensate) that 0505 dropped; those rows are left out
+  // of its patch lists and every other patch still runs. Each removed target is recorded.
+  const {sql:first,removed}=withoutDroppedPatchTargets(rewritten[file+'.sql']??read(migrationPath),droppedByOldPathDrop(read));
+  if(removed.length)report.skipped.push(file.slice(0,4)+': patch rows for functions dropped by 0505 left out of the re-applied migration: '+removed.join(', '));
+  await replayTail({root,read,sql,ok,snapshot,finalCatalog,report,migrationPath,first,rewritten});
   report.checks.push(`${file.slice(0,4)} reapplication with all later migrations preserves full catalog`);
  }
  const {sql,snapshot}=copy('0298');

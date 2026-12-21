@@ -25,16 +25,21 @@ export function scrubText(value: string): string {
  * Static segments of our own routes (apps/web/src/app) plus Next.js bundle folders. A test keeps the
  * route list complete; any other segment of one of our URLs is a dynamic value and becomes `:param`.
  */
-export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility', 'access-denied', 'account-erasure', 'admin',
+export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility', 'access-denied', 'account-erasure', 'admin', 'avatar',
   'agent-first-preview', 'ai', 'announcements', 'api', 'auth', 'auto-close', 'billing-reconcile', 'blog', 'callback', 'chat',
   'advance', 'fusion', 'connect', 'contact', 'cookies', 'costs', 'cron', 'diagnostics', 'expert-consult', 'f', 'faq', 'features', 'finance', 'founders',
-  'cleanup',
+  'chats', 'cleanup', 'compare', 'estimate', 'tools',
+  'connectors', 'shotviva', 'integrations', 'image', // INTEGRATION-SHOTVIVA
+  'chat-photos', 'view', 'shared', // chat photos (Owner 2026-11-13)
+  'avatar-video', // AVATAR-VIDEO studio
+  'avatars', // avatar reads through the site (STORAGE-R2)
   'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
   'library', 'library-cleanup', 'login', 'maintenance', 'marketplace', 'models', 'orders', 'packages', 'payment-notices', 'performance',
-  'plan', 'positioning', 'postforme', 'preview', 'publish', 'publish-monitor', 'pricing', 'privacy', 'profile', 'prompts', 'refund', 'refund-policy', 'refunds',
-  'register', 'release-subscription-credits',
+  'plan', 'positioning', 'postforme', 'preview', 'publish', 'publish-monitor', 'publish-schedule', 'pricing', 'privacy', 'profile', 'prompts',
+  'refund', 'refund-policy', 'refunds',
+  'register', 'release-subscription-credits', 'report',
   'requests', 'reset-password', 'review', 'runtime', 'runtime-recovery', 'scan-check', 'search', 'secrets', 'settings', 'shequn-jingying', 'shequn-xingxiao',
-  'skills', 'social-monitor', 'start', 'stream', 'stripe', 'terms', 'tickets', 'topics', 'transactions', 'trpc', 'upload', 'users',
+  'skills', 'social-monitor', 'start', 'stop', 'stream', 'stripe', 'terms', 'tickets', 'topic', 'topics', 'transactions', 'trpc', 'turn', 'upload', 'users',
   'ticket-attachments-cleanup',
   'verify-email', 'waffo', 'webhook', 'workbench', 'zh-tw', 'zimeiti-jingying', 'zimeiti-kecheng',
   // Style samples D, E, G to O (PUBLIC-SITE, /landing/preview/d … /o), removed with the samples.
@@ -43,6 +48,10 @@ export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility',
   'jury',
   // The landing samples' local edit mode (/api/dev/owner-edits; answers 404 outside a local dev server).
   'dev', 'owner-edits',
+  // PHONE-OTP: /api/auth/phone/send and the Supabase Send SMS hook /api/auth/sms-hook.
+  'phone', 'send', 'sms-hook',
+  // BOT-GUARD: /api/auth/signup/request, the email sign-up registration.
+  'signup', 'request',
   '_next', 'static', 'chunks', 'app', 'pages', 'css', 'media']);
 const OWN_HOST = /(^|\.)graylum\.com$|\.vercel\.app$|^localhost$|^127\.0\.0\.1$/;
 
@@ -161,6 +170,11 @@ const ALERT_COUNTS: Readonly<Record<string, readonly string[]>> = {
   // PUBLISH-MONITOR: the Post for Me plan's publish count (publish-monitor-alert.ts); three integers, nothing else.
   PUBLISH_MONITOR_QUOTA_NEAR: ['limit', 'used', 'reserved'],
   PUBLISH_MONITOR_QUOTA_FULL: ['limit', 'used', 'reserved'],
+  // The conversation page's first send was not asked for in time (runtime/first-send-watch.ts): four 0/1 flags and two durations.
+  RUNTIME_FIRST_SEND_STALLED: ['hasInput', 'hasView', 'notBusy', 'markerMatches', 'pageAgeMs', 'waitedMs'],
+  // The every-minute recovery job stopped running, or its last runs all failed (recovery-heartbeat-alert.ts): one integer each.
+  RUNTIME_RECOVERY_RUN_STALE: ['minutesSinceLastRun'],
+  RUNTIME_RECOVERY_RUN_FAILING: ['failingRuns'],
 };
 // ENV_VALIDATION_FAILED (instrumentation.ts) may keep the names of the misconfigured environment variables (never values).
 const ALERT_VARIABLE_CODE = 'ENV_VALIDATION_FAILED';

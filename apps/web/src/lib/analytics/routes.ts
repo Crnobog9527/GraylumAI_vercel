@@ -36,15 +36,19 @@ const APP_TEMPLATES = [
   '/login',
   '/register',
   '/forgot-password',
-  '/app/marketplace',
   '/app/library',
   '/app/library/scan-check',
   '/app/profile',
+  // PUBLISH-SCHEDULE: the schedule page; its address carries no key or record ID (the week is chosen on the page).
+  '/app/publish-schedule',
+  // MOBILE-UX: a phone's 对话 and 功能 pages; neither address carries a key or a record ID.
+  '/app/chats',
+  '/app/tools',
+  '/app/integrations', // INTEGRATION-SHOTVIVA: the integrations page (no id in its path).
   '/app/expert-consult',
   '/app/runtime',
   '/app/positioning',
   '/app/positioning/[draftId]',
-  '/app/positioning/[draftId]/plan',
   '/app/positioning/[draftId]/review/[reviewId]',
   '/app/positioning/[draftId]/topics',
   // Public content pages whose address carries a page name, not a record ID (the pages themselves are in PUBLIC_PAGES).
@@ -72,7 +76,6 @@ const APP_TEMPLATES = [
   '/admin/publish-monitor/cleanup',
   '/admin/secrets',
   '/admin/settings',
-  '/admin/skills',
   '/admin/tickets',
   '/admin/transactions',
   '/admin/users',
@@ -80,7 +83,7 @@ const APP_TEMPLATES = [
 
 /** Address prefixes that carry a one-time key or personal data (auth callback, email verification, password
  * reset, a social-account connection return): no GA, Vercel Analytics or Speed Insights request while open. */
-export const SENSITIVE_PREFIXES = ['/auth', '/verify-email', '/reset-password', '/app/publish-monitor'];
+export const SENSITIVE_PREFIXES = ['/auth', '/verify-email', '/reset-password', '/app/publish-monitor', '/app/avatar-video'];
 
 export const ROUTE_TEMPLATES: readonly string[] = [...new Set([...PUBLIC_PAGES.map(page => page.path), ...APP_TEMPLATES])];
 
@@ -107,4 +110,23 @@ export function routeTemplate(pathname: string): string | null {
   const match = DYNAMIC.find(template => template.length === segments.length
     && template.every((part, index) => part.startsWith('[') || part === segments[index]));
   return match ? `/${match.join('/')}` : null;
+}
+
+const EMAIL_LIKE_PATH = /[^/\s]+(?:@|%40)[^/\s]+/i;
+// A long path segment made of token characters (hex, base64url, JWT parts): an invite, reset or share key.
+const TOKEN_LIKE_SEGMENT = /^(?=.*\d)[A-Za-z0-9_-]{32,}$/;
+/** Logged-in and money pages: third-party page statistics never load or report there. `/access-denied` is where an
+ * admin or other refused address lands (AdminGuard), so it stays as private as the page that sent the visitor there. */
+const PRIVATE_STATS_PREFIXES = ['/app', '/admin', '/account', '/checkout', '/billing', '/api', '/access-denied'];
+
+/**
+ * A page third-party page statistics (A7s, ANALYTICS-A7S) may count: public, not sensitive, and no email- or token-like
+ * segment. Takes a decoded path. Moved here unchanged from pvuv-scrub.ts (ANALYTICS-PVUV) when A7s replaced pvuv.ai.
+ */
+export function isPublicStatsPath(pathname: string): boolean {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (isSensitivePath(path)) return false;
+  if (PRIVATE_STATS_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`))) return false;
+  if (EMAIL_LIKE_PATH.test(path)) return false;
+  return !path.split('/').some(segment => TOKEN_LIKE_SEGMENT.test(segment));
 }

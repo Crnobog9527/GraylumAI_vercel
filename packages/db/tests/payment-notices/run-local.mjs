@@ -6,12 +6,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { localDb, read, replayMigrationTail } from '../runtime-view-perf/local-db.mjs';
 
 const migration = readdirSync(new URL('../../migrations/', import.meta.url)).filter(f => f.endsWith('_payment_notices.sql'));
 assert.equal(migration.length, 1);
 const migrationPath = `packages/db/migrations/${migration[0]}`;
-const db = await localDb(), c = db.client;
+const db = await localDb({ replayCopy: true }), c = db.client;
 const report = { build: db.build, migration: migration[0], checks: [] };
 const v = async (sql, args = [], client = c) => (await client.query(sql, args)).rows[0]?.v;
 const code = async (promise, expected) => {
@@ -38,13 +38,18 @@ const FUNCTIONS = ['payment_notice_enqueue(uuid,text,text,text,jsonb)', 'payment
 try {
   const fingerprint = read('packages/db/tests/baseline/fingerprint.sql');
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
-  const before = await v(catalogSql);
-  await c.query(read(migrationPath));
-  assert.deepEqual(await v(catalogSql), before);
-  await c.query(read('packages/db/migrations/0259_platform_secrets.sql'));
-  await c.query(read(migrationPath));
-  assert.deepEqual(await v(catalogSql), before);
-  report.checks.push('reapplying the migration (also after re-running 0259) keeps the complete catalog');
+  void catalogSql;
+  // Re-application on the final catalog: the migration, and 0259 (whose slot list this migration extends), each with every later migration.
+  await replayMigrationTail(db, { migrationPath, report, inCopy: true });
+  await replayMigrationTail(db, { migrationPath: 'packages/db/migrations/0259_platform_secrets.sql', report, inCopy: true });
+  report.checks.push('reapplying the migration (also 0259, which it extends) with all later migrations keeps the complete catalog');
+
+  // PAY-NOTIFY N2 (after this migration) made payment_notice_claim re-check live eligibility: a notice with no paid order behind it is skipped as
+  // superseded. The state machine below is tested on notices without orders, so in this disposable database only (the catalog comparison above is
+  // done) the eligibility function answers true. What eligibility itself requires (a real paid wallet order, the stages, superseded notices) is
+  // tested with real orders in payment-notices/reminders-local.mjs.
+  await c.query(`CREATE OR REPLACE FUNCTION public.payment_notice_eligible(n payment_notices) RETURNS boolean LANGUAGE sql STABLE
+    SECURITY DEFINER SET search_path=public,pg_temp AS $$ SELECT true $$`);
 
   for (const role of ['anon', 'authenticated', 'service_role']) {
     for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
@@ -205,7 +210,8 @@ try {
   await c.query(read('packages/db/tests/platform-secrets/vault_stub.sql'));
   await c.query('SET ROLE service_role');
   const slots = (await v('SELECT platform_secret_status() v')).map(item => item.slot);
-  assert.deepEqual(slots, ['openrouter', 'postforme', 'postforme_webhook', 'tikhub', 'parallel', 'firecrawl', 'resend']);
+  assert.deepEqual(slots, ['openrouter', 'postforme', 'postforme_webhook', 'tikhub', 'parallel', 'firecrawl', 'resend',
+    'shotviva', 'heygen', 'heygen_webhook']);
   await v("SELECT platform_secret_set('resend','re_fakefakefake_0000',0,$1) v", [admin]);
   assert.equal(await v("SELECT platform_secret_read('resend') v"), 're_fakefakefake_0000');
   await code(v("SELECT platform_secret_read('sendgrid') v"), '23514');

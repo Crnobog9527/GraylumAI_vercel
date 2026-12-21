@@ -77,8 +77,18 @@ describe("CaptureChecklist", () => {
     expect(p.onResolve).toHaveBeenNthCalledWith(2, "s1", "goal", shown, "ignore");
   });
   it("locks adopt/ignore while busy, while it is resolving, or while a confirmation is pending", () => {
-    for (const extra of [{ locked: true }, { resolving: "s1:goal" }, { confirmation: () => "valid" as const }, { editable: false }])
+    for (const extra of [{ locked: true }, { resolving: "s1:goal" }, { confirmation: () => "valid" as const }])
       expect(button(props(extra), "采用").every(item => item.disabled)).toBe(true);
+  });
+  // Owner 2026-12-20 (g-graylum#1182): the new text reads whole, the word marks wait behind 查看改动; a published positioning
+  // shows no update to adopt (it changes only through the library's 修改定位).
+  it("shows the whole new text with the marks folded, and no update once published", () => {
+    const html = render(props());
+    expect(html).toMatch(/<p class="[^"]*updateValue[^"]*">……，先试运营一个月。<\/p>/);
+    expect(html).toMatch(/<details class="[^"]*updateDiff[^"]*"><summary>查看改动<\/summary>/);
+    const published = render(props({ editable: false }));
+    expect(published).not.toContain("根据对话整理的更新");
+    expect(button(props({ editable: false }), "采用")).toEqual([]);
   });
   it("explains that adopting on a confirmed step sends it back to draft", () => {
     expect(render(props({ valid: { s1: true, s2: false, s3: false } }))).toContain("采用后这一步会回到草稿");
@@ -124,6 +134,13 @@ describe("StepReviewDialog", () => {
     for (const field of info.schema) expect(out).toContain(field.title);
     expect(out).toContain("有一条根据对话整理的更新尚未处理：……，先试运营一个月。");
     expect(out).toContain("还没处理的“根据对话整理的更新”不会被确认");
+  });
+  it("shows checklist values immediately but keeps confirmation locked during verification", () => {
+    const out = html(dialog({ loading: true }));
+    expect(out).toContain("正在核对最新内容");
+    expect(out).not.toContain("已保存的内容读取中");
+    expect(out).toContain("核对：");
+    expect(out).toMatch(/<button[^>]*disabled[^>]*>确认无误/);
   });
   it("asks the user to look again after a change and names each problem", () => {
     const out = html(dialog({ changed: true, problems: [{ fieldId: "resource", reason: "required" }, { fieldId: "audience", reason: "non_answer" }] }));

@@ -1,13 +1,14 @@
 import { setPaymentFailover, assertNoFailoverChange } from './paymentFailover';
 import { PAYMENT_METHOD_ROUTES_KEY, paymentMethodRoutesSchema, readPaymentMethodRoutes, newPurchaseChannel } from '../services/payments/methodRouting';
-import { FUSION_SETTINGS_KEY } from '../services/fusion/settings';
+import { FUSION_SETTINGS_KEY, readFusionSwitches } from '../services/fusion/settings';
 import { validateCompareLimit } from '../services/fusion/compareLimit';
 import { PAYMENT_CHANNEL_KEY, paymentChannelSettingSchema, readPaymentChannel } from '../services/payments/channelSettings';
-import { validatePaygAdminSetting } from '../services/adminSettings';
+import { OVERDRAFT_KEY } from '../services/turn/settings/overdraftSetting';
+import { validatePaygAdminSetting } from '../services/adminSettings'; import { validateSettingRules } from '../services/settingRules';
 import {
   entitlementRowShape, FUSION_COMPARE_SETTING, fusionCompareLimitSchema,
 } from '../services/membershipEntitlementConfig';
-import { RUNTIME_RATE_LIMIT_KEY } from '../services/runtime/rateLimitSettings';
+import { RUNTIME_RATE_LIMIT_KEY } from '../services/turn/settings/rateLimitSettings';
 import { parseSearchSurcharge } from '../services/searchPricing';
 import { BILLING_UNIT_SETTING_KEYS, parseCreditsPerUsd, parseMultiplier } from '../services/billingUnit';
 import { PROVIDER_PRICES_KEY } from '../services/billingProviderPrices';
@@ -23,12 +24,12 @@ import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPac
 import {
   LAUNCH_BASELINE_SETTING_KEY,
   parseLaunchBaselineAt,
-  readLaunchBaselineAt,
 } from '../services/billingReconciliation';
 import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
 import { logger } from '../lib/logger';
 import { MODEL_IDENTITY_GUARD_KEY } from '../services/modelIdentity/guardSetting';
 import { getPublicOffers } from './publicOffers';
+import { requestQueryRead } from '../services/turn/settings/catalogCache';
 import { swallow } from '../lib/swallow';
 
 const USER_FACING_SYSTEM_SETTING_KEYS = [
@@ -106,6 +107,10 @@ const systemSettingInputSchema = z.object({
   if (setting.key === FUSION_SETTINGS_KEY) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: 'Fusion 设置请通过专用管理接口保存' });
   }
+  // BILL-ACTUAL (Owner 2026-12-09): only the card «每轮最多透支积分» saves it, with its 0-100 check and audit (adminOverdraft.ts).
+  if (setting.key === OVERDRAFT_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '透支额度请通过专用管理接口保存' });
+  }
   validatePaygAdminSetting(setting, ctx);
   if (setting.key === FUSION_COMPARE_SETTING && !fusionCompareLimitSchema.safeParse(setting.value).success) {
     ctx.addIssue({ code: 'custom', path: ['value'], message: '对比模型上限须为 2 至 8 的整数' });
@@ -125,6 +130,7 @@ const systemSettingInputSchema = z.object({
   if (setting.key === 'v3_summary_max_tokens' && !z.coerce.number().int().min(128).max(4096).safeParse(setting.value).success) {
     ctx.addIssue({ code: 'custom', path: ['value'], message: '整理输出上限须为128至4096的整数' });
   }
+  validateSettingRules(setting, ctx);
   if (setting.key !== LAUNCH_BASELINE_SETTING_KEY) return;
   if (parseLaunchBaselineAt(setting.value).status === 'BLOCKED') {
     ctx.addIssue({
@@ -173,7 +179,7 @@ export function getPublicReadClient(ctx: {
   return ctx.supabasePublic ?? ctx.supabase;
 }
 
-async function assertSettingsWriter(client: SupabaseClient<any, 'public', any>, profileId:string) {
+export async function assertSettingsWriter(client: SupabaseClient<any, 'public', any>, profileId:string) {
   const {data,error}=await client.from('profiles').select('role,status,is_deleted').eq('id',profileId).single();
   if (error) {
     logger.warn('system', 'settings_writer_profile_read_failed', { code: error.code });
@@ -230,7 +236,6 @@ export const settingsRouter = router({
     throw createSafeServiceUnavailableError(error, '付款方式配置暂时无法读取，请稍后重试');
   })),
   setPaymentFailover,
-  getPaymentChannel: adminProcedure.query(({ ctx }) => readPaymentChannel(ctx.supabase)),
   getRoutingModels: adminProcedure.query(async ({ ctx }) => {
     const { data, error } = await ctx.supabase.from('ai_models')
       .select('id,name,model_id').eq('is_active', 'true').order('name');
@@ -284,10 +289,10 @@ export const settingsRouter = router({
   // Public: Get system settings (for display purposes)
   getSystemSettings: publicProcedure.query(async ({ ctx }) => {
     const readClient = getPublicReadClient(ctx);
-    const { data, error } = await readClient
+    const { data, error } = await requestQueryRead(readClient, 'public-system-settings', () => readClient
       .from('system_settings')
       .select('key, value')
-      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]);
+      .in('key', [...USER_FACING_SYSTEM_SETTING_KEYS]));
 
     if (error) {
       throw createSafeInternalError(error, '获取系统设置失败，请稍后重试');
@@ -296,27 +301,6 @@ export const settingsRouter = router({
     return reduceSettings(data ?? []);
   }),
 
-  getAdminSystemSettings: adminProcedure.query(async ({ ctx }) => {
-    const { data, error } = await ctx.supabase
-      .from('system_settings')
-      .select('key, value');
-
-    if (error) {
-      throw createSafeInternalError(error, '读取系统设置失败，请稍后重试');
-    }
-
-    return reduceSettings(data ?? []);
-  }),
-
-  getLaunchBaseline: adminProcedure.query(async ({ ctx }) => {
-    const result = await readLaunchBaselineAt(ctx.supabase);
-    if (result.status === 'BLOCKED' && result.reason === 'READ_FAILED') {
-      throw createSafeInternalError(new Error('launch baseline read failed'), '读取 Launch baseline 失败，请稍后重试');
-    }
-    return result;
-  }),
-
-  // Admin only: Update system settings
   updateSystemSettings: adminProcedure
     .input(systemSettingInputSchema)
     .mutation(async ({ ctx, input }) => {
@@ -332,6 +316,7 @@ export const settingsRouter = router({
       if (error) {
         throwSettingsWriteError(error, '更新系统设置失败，请稍后重试');
       }
+      if (input.key === 'site_name' || input.key === 'support_email') ctx.refreshPublicSite?.();
       return data;
     }),
 
@@ -350,13 +335,13 @@ export const settingsRouter = router({
       if (error) {
         throwSettingsWriteError(error, '批量更新系统设置失败，请稍后重试');
       }
-
+      if (input.some(({ key }) => key === 'site_name' || key === 'support_email')) ctx.refreshPublicSite?.();
       return data;
     }),
 
   /**
-   * 获取积分加油包列表 (公开接口)
-   * 返回活跃的积分加油包供用户购买
+   * 获取积分包列表 (公开接口)
+   * 返回活跃的积分包供用户购买
    */
   getCreditPackages: publicProcedure.query(async ({ ctx }) => {
     const selectedChannel = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
@@ -465,13 +450,13 @@ export const settingsRouter = router({
         kind: 'membership_plan', ids: plans.map(plan => plan.id) }), new Map<string, string>()) : new Map<string, string>();
     const emergencyReady = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
       ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, plans.map(plan => plan.id)), undefined) : undefined;
+    // Site-wide switches, the same on every plan: only these two booleans of fusion_settings are public (off when unreadable).
+    const fusion = await readFusionSwitches(ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return plans.map(plan => ({
-      id: plan.id,
-      name: plan.name,
-      level: plan.level,
-      allowFusionReview: plan.allow_fusion_review,
-      allowFusionCompare: plan.allow_fusion_compare,
-      libraryStorageBytes: plan.library_storage_bytes,
+      id: plan.id, name: plan.name, level: plan.level,
+      allowFusionReview: plan.allow_fusion_review, fusionReviewEnabled: fusion.review,
+      allowFusionCompare: plan.allow_fusion_compare, fusionCompareEnabled: fusion.compare,
+      libraryStorageBytes: plan.library_storage_bytes, positioningProfileLimit: plan.positioning_profile_limit,
       price: {
         monthly: (plan.monthly_price ?? 0) / 100, // 从分转换为美元
         yearly: (plan.yearly_price ?? 0) / 100,
@@ -486,8 +471,7 @@ export const settingsRouter = router({
       discount: plan.package_discount ? (100 - plan.package_discount) / 100 : 0,
       features: Array.isArray(plan.features) ? plan.features : [],
       // 使用 level 判断推荐：gold 为推荐/高亮
-      recommended: plan.level === 'gold',
-      highlight: plan.level === 'gold',
+      recommended: plan.level === 'gold', highlight: plan.level === 'gold',
       paymentChannel: emergencyReady ? 'waffo' : emergencyReady === null ? 'stripe' : null,
       checkoutReady: {
         monthly: plan.level !== 'free' && plan.monthly_price > 0 && (emergencyReady === null

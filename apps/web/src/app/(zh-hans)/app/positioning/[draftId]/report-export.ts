@@ -65,11 +65,16 @@ export function reportExportMarkdown({ body, strategy, notes = [] }: ReportExpor
   ].join("\n\n") + "\n";
 }
 
-export function downloadReport(markdown: string) {
+export function reportFilename(channel?: string | null) {
+  const name = channel?.replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]+/gu, "_").replace(/^[.\s_]+|[.\s_]+$/gu, "");
+  return name ? name + "的" + REPORT_EXPORT_TEXT.filename : REPORT_EXPORT_TEXT.filename;
+}
+
+export function downloadReport(markdown: string, channel?: string) {
   const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = REPORT_EXPORT_TEXT.filename;
+  link.download = reportFilename(channel);
   document.body.append(link);
   link.click();
   link.remove();

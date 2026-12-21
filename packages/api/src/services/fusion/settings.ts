@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { PURPOSE_OUTPUT_CAP } from '../bill2/responseCapacity';
+import { rowFor, type ConfigurationRows } from '../turn/settings/settingsRows';
+import { PURPOSE_OUTPUT_CAP } from '../turn/provider/responseCapacity';
 
 /** Fusion settings (Master Plan §4.5): one existing system_settings row, no new table. The database
  * admission (0235 fusion_group_admit) reads the same row in its transaction. */
@@ -98,7 +100,8 @@ export type FusionSettings = z.infer<typeof fusionSettings>;
 export const DEFAULT_FUSION_SETTINGS: FusionSettings = {
   version: 1,
   review: { enabled: false, reviewerModelIds: [], summaryModelId: null, skillId: null, maxRounds: 1,
-    opinionOutputTokens: 4096,
+    // A reviewer's opinion: 4096 cut a long Chinese one off mid-string in a staging run (the seat then counted as no opinion).
+    opinionOutputTokens: 8192,
     // The summary writes the whole report plus a ruling per issue: 16384 was cut off in a staging run (#962).
     summaryOutputTokens: PURPOSE_OUTPUT_CAP, maxBudgetUsd: null, fixedPriceCredits: 1500,
     dispatchMinutes: 10, breaker: { platformUsd: '2', noDeliveryCalls: 10 }, displayNames: DEFAULT_PANEL_NAMES, reviewerRoles: {} },
@@ -107,8 +110,10 @@ export const DEFAULT_FUSION_SETTINGS: FusionSettings = {
 };
 
 /** Missing row: defaults (both off). Unreadable or invalid: refuse, never guess a configuration. */
-export async function readFusionSettings(db: SupabaseClient): Promise<FusionSettings> {
-  const result = await db.from('system_settings').select('value').eq('key', FUSION_SETTINGS_KEY).maybeSingle();
+export async function readFusionSettings(db: SupabaseClient, settings?: Promise<ConfigurationRows>): Promise<FusionSettings> {
+  settings ??= pageSettingsRows(db, [FUSION_SETTINGS_KEY]);
+  const result = settings ? rowFor(await settings, FUSION_SETTINGS_KEY)
+    : await db.from('system_settings').select('value').eq('key', FUSION_SETTINGS_KEY).maybeSingle();
   if (result.error) throw new Error('FUSION_SETTINGS_UNAVAILABLE');
   if (!result.data) return DEFAULT_FUSION_SETTINGS;
   let value: unknown = result.data.value;
@@ -118,6 +123,19 @@ export async function readFusionSettings(db: SupabaseClient): Promise<FusionSett
   const parsed = fusionSettings.safeParse(value);
   if (!parsed.success) throw new Error('FUSION_SETTINGS_INVALID');
   return parsed.data;
+}
+
+/**
+ * The two switches a public page may know (Master Plan §2.1: "评审团和多模型对比（Gold 专属，跟随后台开关显示）"): whether
+ * the jury and the multi-model compare are on. Nothing else of the row leaves this function. Off whenever the row cannot be
+ * read or is not a valid configuration (the features refuse to run on such a row too), and off without a database client.
+ */
+export async function readFusionSwitches(db: SupabaseClient | null | undefined): Promise<{ review: boolean; compare: boolean }> {
+  if (!db) return { review: false, compare: false };
+  try {
+    const settings = await readFusionSettings(db);
+    return { review: settings.review.enabled === true, compare: settings.compare.enabled === true };
+  } catch { return { review: false, compare: false }; }
 }
 
 /** Only what the D3 floor needs: the compare minimum and the default tick count, read leniently. D3 must stay changeable

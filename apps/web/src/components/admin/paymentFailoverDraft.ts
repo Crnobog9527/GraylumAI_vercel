@@ -27,6 +27,16 @@ export function buildPaymentChannelSave(current: PaymentChannelSetting, channel:
   return { expectedVersion: current.version, channel };
 }
 
-// Reuse the existing unknown-result handling; the legacy setting key is never exported here.
-export { PAYMENT_CHANNEL_SAVE_ERROR_TEXT, classifyPaymentChannelSaveError } from './paymentChannelDraft';
-export type { SaveErrorKind } from './paymentChannelDraft';
+export type SaveErrorKind = 'conflict' | 'failed';
+
+export function classifyPaymentChannelSaveError(error: { data?: { code?: string } | null } | null | undefined): SaveErrorKind {
+  const code = error?.data?.code;
+  if (code === 'CONFLICT') return 'conflict';
+  return 'failed';
+}
+
+export const PAYMENT_CHANNEL_SAVE_ERROR_TEXT: Record<SaveErrorKind, string> = {
+  conflict: '这个设置刚被其他人改过，你这次没有保存成功。请先点“重新读取”看最新的选择，再决定是否重新保存。',
+  // A lost response may hide a committed save, so the outcome is unknown until the authoritative value is reread.
+  failed: '没能确认这次保存是否生效。请先点“重新读取”查看当前实际设置，再决定是否重新保存。',
+};

@@ -7,6 +7,8 @@ import { makePackage } from './fixtures/artifacts';
 // ADMIN-SECRETS OR-1: the platform OpenRouter key is filled in unless a test says otherwise.
 const keyState = vi.hoisted(() => ({ configured: true }));
 vi.mock('../models/openRouterKey', () => ({ openRouterKeyConfigured: async () => keyState.configured }));
+// POSITIONING-FIX: the module's model is admitted here (moduleModelAdmission.test.ts covers the check itself).
+vi.mock('../turn/admission/moduleModelAdmission', () => ({ moduleModelAdmission: async () => ({ ok: true }) }));
 
 function moduleInput(): ModuleSkillInput {
   const pack = makePackage();

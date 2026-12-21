@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 import { trpc } from '@/trpc/client';
 import {
   Activity, PlayCircle, RefreshCw, CheckCircle, XCircle,
-  AlertTriangle, Clock, Zap, Shield, DollarSign, Brain,
+  AlertTriangle, Clock, DollarSign, Brain,
   ChevronDown, ChevronRight, History, Trash2, Server,
-  Gauge, Database, TrendingUp
+  Gauge, TrendingUp
 } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,7 +37,7 @@ import { logClientDevError } from '@/lib/client-log';
 import { getSafeErrorMessage } from '@/lib/safe-error-message';
 
 type DiagnosticStatus = 'passed' | 'failed' | 'warning' | 'skipped' | 'error';
-type DiagnosticCategory = 'ai' | 'billing' | 'security' | 'performance' | 'data';
+type DiagnosticCategory = 'ai' | 'billing';
 
 function logDiagnosticsUiError(action: string, error: unknown) {
   if (process.env.NODE_ENV !== 'development') {
@@ -70,9 +70,6 @@ const statusConfig: Record<DiagnosticStatus, { label: string; color: string; bgC
 const categoryConfig: Record<DiagnosticCategory, { label: string; icon: React.ElementType; color: string }> = {
   ai: { label: 'AI 功能', icon: Brain, color: 'text-purple-400' },
   billing: { label: '计费功能', icon: DollarSign, color: 'text-emerald-400' },
-  security: { label: '安全功能', icon: Shield, color: 'text-blue-400' },
-  performance: { label: '性能', icon: Zap, color: 'text-amber-400' },
-  data: { label: '数据', icon: Database, color: 'text-cyan-400' },
 };
 
 function StatusBadge({ status }: { status: DiagnosticStatus }) {
@@ -214,7 +211,8 @@ export default function AdminDiagnosticsPage() {
   const [cleanupStatus, setCleanupStatus] = useState<string | null>(null);
 
   // Queries
-  const { data: dashboard, refetch: refetchDashboard, error: dashboardError } = trpc.diagnostics.getDashboard.useQuery();
+  const { data: dashboard, refetch: refetchDashboard, error: dashboardError, isLoading: dashboardLoading } =
+    trpc.diagnostics.getDashboard.useQuery();
   const latestResults = dashboard?.latestResults;
   const summaryStats = dashboard?.summaryStats;
   const healthCheck = dashboard?.healthCheck;
@@ -339,7 +337,6 @@ export default function AdminDiagnosticsPage() {
   const categoryStats = {
     ai: { total: 0, passed: 0 },
     billing: { total: 0, passed: 0 },
-    security: { total: 0, passed: 0 },
   };
 
   displayResults.forEach(r => {
@@ -372,6 +369,10 @@ export default function AdminDiagnosticsPage() {
   const healthStatus = healthCheck?.status ?? 'healthy';
   const healthColor = healthStatus === 'healthy' ? 'text-emerald-400' : healthStatus === 'warning' ? 'text-amber-400' : 'text-red-400';
   const healthBgColor = healthStatus === 'healthy' ? 'bg-emerald-500/20' : healthStatus === 'warning' ? 'bg-amber-500/20' : 'bg-red-500/20';
+  // Nothing is called healthy before it has been read.
+  if (dashboardLoading) return <AdminLoadingState />;
+  if (dashboardError && !dashboard) return <AdminErrorState error={dashboardError} onRetry={() => void refetchDashboard()} />;
+
   return (
     <div className="space-y-6 p-4 md:p-8">
       {/* Page Header */}
@@ -382,7 +383,7 @@ export default function AdminDiagnosticsPage() {
               系统诊断
             </h1>
               <p className="mt-1" style={{ color: 'var(--text-tertiary)' }}>
-                一键测试所有关键功能，确保系统健康运行
+                每天自动检查一次，也可以手动运行：AI 模型配置、余额对账、成本与余额告警
               </p>
               <p className="mt-2 text-sm" style={{ color: 'var(--text-disabled)' }}>
                 本页会区分“本次运行结果”和“最近一次已持久化历史”，避免把旧失败误当成当前运行失败。
@@ -424,9 +425,11 @@ export default function AdminDiagnosticsPage() {
           </Button>
         </div>
       </div>
-      <div className="mb-4 text-sm" data-testid="admin-diagnostics-cleanup-status" style={{ color: 'var(--text-secondary)' }}>
-        {cleanupStatus || '尚未执行诊断记录清理'}
-      </div>
+      {cleanupStatus && (
+        <div className="mb-4 text-sm" data-testid="admin-diagnostics-cleanup-status" style={{ color: 'var(--text-secondary)' }}>
+          {cleanupStatus}
+        </div>
+      )}
 
       {/* Error Message */}
       {errorMessage && (
@@ -473,7 +476,7 @@ export default function AdminDiagnosticsPage() {
       )}
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
         <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
@@ -538,31 +541,6 @@ export default function AdminDiagnosticsPage() {
               </div>
               <div className="p-3 rounded-xl bg-emerald-500/20">
                 <DollarSign className="h-6 w-6 text-emerald-400" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>安全功能</p>
-                <p className="text-2xl font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
-                  {categoryStats.security.passed}/{categoryStats.security.total}
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleRunCategory('security')}
-                  disabled={isRunning}
-                  className="text-xs p-0 h-auto mt-1 text-blue-400 hover:text-blue-300"
-                >
-                  运行测试
-                </Button>
-              </div>
-              <div className="p-3 rounded-xl bg-blue-500/20">
-                <Shield className="h-6 w-6 text-blue-400" />
               </div>
             </div>
           </CardContent>

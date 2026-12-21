@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Pure request schemas shared by the server and browser before durable freezing.
 import { z } from "zod";
+import { chatImagesField } from "../services/turn/provider/imageInput";
 const uuid = z.string().uuid();
 export const planItem = z
   .object({
@@ -38,10 +39,12 @@ export const opcHandoff = z
   })
   .strict();
 export const opcTopicTurn = z
-  .object({ draftId: uuid, requestId: uuid, input: z.string().trim().min(1).max(8000) })
+  .object({ draftId: uuid, sessionId: uuid.optional(), requestId: uuid, input: z.string().trim().min(1).max(8000),
+    /** Owner 2026-12-15: the message's images, as a free chat's (services/turn/turnImages.ts). */ images: chatImagesField.optional() })
   .strict();
-export const opcTopicDraft = opcPlan.extend({ executionId: uuid }).strict();
+export const opcTopicDraft = opcPlan.extend({ sessionId: uuid.optional(), executionId: uuid }).strict();
 export const opcAdoptTopics = opcPlan.extend({
+  sessionId: uuid.optional(),
   sourceDraftVersionId: uuid.optional(),
   accounts: opcHandoff.shape.accounts,
 }).strict();
@@ -63,6 +66,8 @@ export const opcContentFromExecution = z.object({
   executionId: uuid,
   sourceContentId: uuid.nullable().default(null),
 }).strict();
+/** V2-10b C2: the same save, of a reply on the turn path; a derived kind's source is the one its turn froze (policy.workSource). */
+export const opcContentFromTurn = opcContentFromExecution.omit({ executionId: true }).extend({ turnId: z.number().int().positive() }).strict();
 export const opcContentManualSave = z.object({
   workItemId: uuid,
   requestId: uuid,
@@ -84,6 +89,7 @@ export const opcVideoPackage = z.object({
 export const opcVideoResults = opcVideoPackage.extend({
   choice: z.enum(["both", "storyboard", "editing"]),
 }).strict();
+export const opcVideoResultsFromTurn = opcVideoResults.omit({ executionId: true }).extend({ turnId: z.number().int().positive() }).strict();
 export const opcVideoExecutionCheck = z.object({
   workItemId: uuid,
   executionId: uuid,

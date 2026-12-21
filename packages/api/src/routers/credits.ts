@@ -3,15 +3,12 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { createSafeServiceUnavailableError } from '../lib/publicError';
 import { logger } from '../lib/logger';
-import {
-  countsAsCreditSpend,
-  normalizeCreditLedgerType,
-  normalizeCreditTransactionRow,
-} from '../services/creditLedger';
+import { normalizeCreditTransactionRow } from '../services/creditLedger';
+import { readCreditSummary, utcMonthStart, UsageStatsReadError } from '../services/usageStats';
 import {
   CREDIT_BALANCE_UNAVAILABLE_MESSAGE,
   classifyCreditBalanceFailure,
-  readCreditBalance,
+  normalizeCreditBalance, readCreditBalance,
 } from '../services/creditBalance';
 
 // ============================================================================
@@ -60,6 +57,8 @@ const GetTransactionsInput = z.object({
   endDate: z.string().datetime().optional(), // 结束日期
   // Owner 2026-10-25「只给用户看实际扣费」：个人中心积分记录不列调用前的预留和释放、0 积分的扣费行（数据不动）。
   actualOnly: z.boolean().optional(),
+  // Personal credit records only. The raw ledger and accounting totals remain unchanged.
+  byReply: z.boolean().optional(),
 });
 
 /**
@@ -88,13 +87,34 @@ export const ACTUAL_LEDGER_FILTERS = [
 // 积分路由器
 // ============================================================================
 
+// Each freeze is settled separately, but research_user_tool_charges attaches all searches to the first spend.
+function groupReplySpends<T extends { idempotency_key?: string; ledger_type?: string; source_type?: string; amount: number }>(rows: T[]) {
+  const grouped: T[] = [];
+  const slots = new Map<string, number>();
+  for (const row of rows) {
+    const match = row.source_type === 'ai_task' && row.ledger_type === 'spend'
+      && /^turn:(\d+)(:part\d+)?:spend$/.exec(row.idempotency_key ?? '');
+    if (!match) { grouped.push(row); continue; }
+    const key = match[1]!;
+    const index = slots.get(key);
+    if (index === undefined) {
+      slots.set(key, grouped.length);
+      grouped.push(row);
+    } else {
+      const prior = grouped[index]!;
+      grouped[index] = { ...(match[2] ? prior : row), amount: Number(prior.amount) + Number(row.amount) };
+    }
+  }
+  return grouped;
+}
+
 export const creditsRouter = router({
   /**
    * 获取当前用户积分余额
    */
   getBalance: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const credits = await readCreditBalance(ctx.supabase, ctx.profileId);
+      const credits = ctx.pageProfile ? normalizeCreditBalance(ctx.pageProfile.credits) : await readCreditBalance(ctx.supabase, ctx.profileId);
       logger.info('billing', 'credits_balance_read', {
         outcome: credits === 0 ? 'real_zero' : 'ready',
       });
@@ -119,6 +139,10 @@ export const creditsRouter = router({
     .input(GetTransactionsInput)
     .query(async ({ ctx, input }) => {
       const { limit, cursor, type, status: _status, startDate, endDate, actualOnly } = input;
+
+      if (input.byReply && (!actualOnly || type || startDate || endDate || _status)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '按回复汇总仅适用于完整的实际收支记录' });
+      }
 
       // 构建查询
       let query = ctx.supabase
@@ -161,8 +185,22 @@ export const creditsRouter = router({
       }
 
       // 处理分页
-      const hasNextPage = transactions && transactions.length > limit;
-      const rawItems = hasNextPage ? transactions.slice(0, limit) : transactions ?? [];
+      let hasNextPage = transactions && transactions.length > limit;
+      let rawItems = hasNextPage ? transactions.slice(0, limit) : transactions ?? [];
+      // turn_settle_holds writes all parts at the same transaction timestamp. Finish the boundary before
+      // grouping, otherwise the timestamp cursor would skip the rest and show a partial charge.
+      const boundary = rawItems.at(-1)?.created_at;
+      if (input.byReply && hasNextPage && boundary && transactions?.[limit]?.created_at === boundary) {
+        let peers = ctx.supabase.from('credit_transactions').select('*', { count: 'exact' })
+          .eq('user_id', ctx.profileId).eq('created_at', boundary);
+        for (const filter of ACTUAL_LEDGER_FILTERS) peers = peers.or(filter);
+        const tied = await peers;
+        if (tied.error || !tied.data?.length || tied.data.length !== tied.count) {
+          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: '无法读取完整的积分交易记录' });
+        }
+        rawItems = rawItems.filter(row => row.created_at !== boundary).concat(tied.data);
+        hasNextPage = count !== null && count > rawItems.length;
+      }
       // 只给用户看实际扣费时，隐藏的预留/释放行不在列表里，而账本的 balance_after 是含预留的真实余额：
       // 并发的几笔扣费各自带出“其余还没结算的冻结”，列出来的余额和起始余额、连续扣费都对不上，所以这个视图不带余额。
       const items = rawItems.map((transaction: any) => {
@@ -174,7 +212,7 @@ export const creditsRouter = router({
         : undefined;
 
       return {
-        items,
+        items: input.byReply ? groupReplySpends(items) : items,
         nextCursor,
         hasNextPage,
         totalCount: count ?? 0,
@@ -191,79 +229,28 @@ export const creditsRouter = router({
     .query(async ({ ctx, input }) => {
       const { period } = input;
 
-      // 计算时间范围
+      // 时间范围。'month' 是本自然月（UTC），和个人中心其他"本月消耗"同一口径（Owner 2026-10-25：只给用户看实际扣费）；
+      // 之前这里是最近 30 天，同一页上两个"本月消耗"对不上。
       const now = new Date();
-      let startDate: Date | null = null;
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const yearAgo = new Date(now);
+      yearAgo.setUTCFullYear(now.getUTCFullYear() - 1);
+      const startDate = period === 'day' ? new Date(now.getTime() - DAY_MS)
+        : period === 'week' ? new Date(now.getTime() - 7 * DAY_MS)
+        : period === 'month' ? utcMonthStart(now)
+        : period === 'year' ? yearAgo
+        : null;
 
-      switch (period) {
-        case 'day':
-          startDate = new Date(now.setDate(now.getDate() - 1));
-          break;
-        case 'week':
-          startDate = new Date(now.setDate(now.getDate() - 7));
-          break;
-        case 'month':
-          startDate = new Date(now.setMonth(now.getMonth() - 1));
-          break;
-        case 'year':
-          startDate = new Date(now.setFullYear(now.getFullYear() - 1));
-          break;
-        case 'all':
-          startDate = null;
-          break;
-      }
-
-      // 获取交易统计
-      let query = ctx.supabase
-        .from('credit_transactions')
-        .select('*')
-        .eq('user_id', ctx.profileId);
-
-      if (startDate) {
-        query = query.gte('created_at', startDate.toISOString());
-      }
-
-      const { data: transactions, error } = await query;
-
-      // 查询失败时报错，不返回全 0 冒充真实汇总
-      if (error) {
+      // 在数据库里求和（usage_credit_summary_for_user）：不分页读流水会在行数上限处被截断，合计就偏小。
+      // 读不到时报错，不返回全 0 冒充真实汇总。
+      try {
+        if (!ctx.hasSupabaseAdminPrivileges) throw new UsageStatsReadError(null);
+        return await readCreditSummary(ctx.supabaseAdmin, ctx.profileId, startDate);
+      } catch (error) {
         logger.error('billing', 'credits_summary_query_failed', {
-          code: error.code,
+          code: error instanceof UsageStatsReadError ? error.code : null,
         });
         throw createSafeServiceUnavailableError(error, '积分汇总暂时无法读取，请稍后重试');
       }
-
-      // 计算统计数据
-      const summary = {
-        totalEarned: 0,
-        totalSpent: 0,
-        transactionCount: transactions?.length ?? 0,
-        byType: {} as Record<string, { count: number; amount: number }>,
-        byLedgerType: {} as Record<string, { count: number; amount: number }>,
-      };
-
-      transactions?.forEach((txn) => {
-        const ledgerType = normalizeCreditLedgerType(txn);
-        if (ledgerType === 'grant' && txn.amount > 0) {
-          summary.totalEarned += txn.amount;
-        }
-        if (countsAsCreditSpend(txn)) {
-          summary.totalSpent += Math.abs(txn.amount);
-        }
-
-        if (!summary.byType[txn.type]) {
-          summary.byType[txn.type] = { count: 0, amount: 0 };
-        }
-        summary.byType[txn.type].count += 1;
-        summary.byType[txn.type].amount += txn.amount;
-
-        if (!summary.byLedgerType[ledgerType]) {
-          summary.byLedgerType[ledgerType] = { count: 0, amount: 0 };
-        }
-        summary.byLedgerType[ledgerType].count += 1;
-        summary.byLedgerType[ledgerType].amount += txn.amount;
-      });
-
-      return summary;
     }),
 });

@@ -8,7 +8,8 @@ import {
 } from "@repo/api/src/shared/agentTurn";
 import { OUTPUT_TRUNCATED_NOTICE, PROVIDER_HISTORY_NOTICE, PROVIDER_REJECTED_NOTICE, HISTORY_OMITTED_NOTICE } from "@/lib/runtime-gate-notice";
 import { REOPENED_HINT } from "@/components/chat-display/turn-steps-model";
-import { isPaygWaiting } from "@/lib/payg-wait";
+import { mergeStep, type ReplyStep } from "@/components/chat-display/turn-step-list-model";
+import { isPaused } from "./turn-pause";
 import { STOP_SAVING_NOTICE, STOP_UNCONFIRMED_NOTICE, STOPPED_EMPTY_NOTICE, stoppedCut, stoppedResultNotice, stopSaving } from "./stop-reply";
 
 /** Under a reply that stopped at the single-answer length limit (completeness `length_limit`), outside its text. */
@@ -43,6 +44,8 @@ export type LiveReply = {
   call?: number;
   /** The stream already delivered the final result; the saved reply replaces this copy next. */
   finished?: boolean;
+  /** The tools this reply has used so far (shown by TurnStepList); display only. */
+  steps?: ReplyStep[];
 };
 
 const knownPhases = new Set(["mentor", "reading", "organizer", "saving"]);
@@ -117,6 +120,7 @@ export function liveReplyAfter(old: LiveReply | null, executionId: string, event
   if (event.type === "text") return { ...old, text: event.text, points: codePoints(event.text), stalled: false };
   if (event.type === "textDelta") return afterDelta(old, event);
   if (event.type === "phase") return knownPhases.has(event.phase) ? { ...old, phase: event.phase } : old;
+  if (event.type === "step") return { ...old, steps: mergeStep(old.steps ?? [], event) };
   if (event.type === "card") return { ...old, card: parseQuestionCard(event.card) ?? old.card };
   return old;
 }
@@ -130,7 +134,8 @@ export function livePhaseNotice(phase: string) {
   if (phase === "waiting") return "正在回复…";
   if (phase === "stopped") return STOP_SAVING_NOTICE;
   if (phase === "stop_unconfirmed") return STOP_UNCONFIRMED_NOTICE;
-  return "这一轮正在进行，进度见上方各步；完成后才结算费用。";
+  // The coach's bubble and the step list already show the progress (POSITIONING-FIX): this line only says when it is charged.
+  return "这一轮完成后才结算费用。";
 }
 
 export type MentorReplySource = {
@@ -260,8 +265,8 @@ export function mentorReplyDisplay(source: MentorReplySource): { text: string; c
   if (body.kind === "invalid") stored = INVALID_REPLY_NOTICE;
   else if (body.kind === "oversized") stored = OVERSIZED_REPLY_NOTICE;
   // The turn's own state (正在回复…, 费用待核实, 已停止) comes first; the omitted-history note is added under it.
-  // A BILL-PAYG pause carries its own notice and actions (payg-wait.ts).
-  const state = stored || card || isPaygWaiting(source.state) ? undefined : unavailableNotice(source);
+  // A BILL-PAYG pause carries its own notice and actions.
+  const state = stored || card || isPaused(source.state) ? undefined : unavailableNotice(source);
   const stateNotice = state && historyNotice ? { ...state, text: state.text + "\n" + historyNotice.text } : state ?? historyNotice;
   return withNotice(stored, truncated ?? stateNotice);
 }

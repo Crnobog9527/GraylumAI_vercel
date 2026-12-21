@@ -61,6 +61,11 @@ describe('review page data', () => {
     expect(startErrorText('SOMETHING_ELSE')).toBe('没能开始评审，请稍后再试。');
     // Three unfinished reviews of one report version stop reviews of that version (0236); a new version counts afresh (Owner 2026-10-20).
     expect(startErrorText('FUSION_REVIEW_VERSION_BLOCKED')).toBe('暂时无法评审这份报告。可以修改报告后再试，或联系客服。');
+    // FUSION-REVIEW: the turn path's own refusals (staging validation, #1545) have their own words, not the generic line.
+    for (const code of ['TURN_MEMBERSHIP_REQUIRED', 'TURN_JURY_VERSION_BLOCKED', 'FUSION_REVIEW_STALE'])
+      expect(startErrorText(code)).not.toBe('没能开始评审，请稍后再试。');
+    expect(startErrorText('TURN_MEMBERSHIP_REQUIRED')).toContain('Gold');
+    expect(startErrorText('TURN_JURY_VERSION_BLOCKED')).toContain('没有扣费');
   });
 });
 
@@ -69,6 +74,8 @@ describe('fixed-price charge line (0294)', () => {
     ({ credits: 1500, state, chargedCredits, reason });
   it('says what the review actually cost', () => {
     expect(feeText(fee('charged', 1500, 'revised'))).toBe('本次评审实际扣了 1,500 积分。');
+    // The turn path reports the close kind: a delivered revision is 'completed' (staging 2026-11-01 showed it as ended midway).
+    expect(feeText(fee('charged', 1500, 'completed'))).toBe('本次评审实际扣了 1,500 积分。');
     expect(feeText(fee('refunded', 0, 'incomplete'))).toBe('没有生成修订稿，1,500 积分已全额退回。');
     expect(feeText(fee('charged', 120, 'stopped'))).toBe('评审中途结束，按已经发出的部分实际扣了 120 积分（本次评审价格 1,500 积分）。');
     expect(feeText(fee('held', null, null))).toMatch(/还在结算/);

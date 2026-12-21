@@ -6,7 +6,6 @@ import { DiagnosticsService, type DiagnosticTestResult } from './diagnostics';
 import {
   deleteOldDiagnosticResults,
   readDiagnosticSummary,
-  readDiagnosticTestHistory,
   readLatestDiagnosticResults,
 } from './diagnosticsResults';
 
@@ -37,7 +36,6 @@ it('S1-FIX-3: the admin diagnostics page saves and reads results through service
   await expect(saver(admin, service).saveResults(crypto.randomUUID(), [RESULT])).resolves.toEqual({ saved: true });
   const latest = await readLatestDiagnosticResults(service, ['ai_routing']);
   expect(latest).toEqual([expect.objectContaining({ test_id: 'ai_routing', status: 'warning' })]);
-  expect((await readDiagnosticTestHistory(service, 'ai_routing', 10)).length).toBe(3);
   expect(await readDiagnosticSummary(service, 24)).toMatchObject({ total_tests: 2, passed_tests: 1, warning_tests: 1 });
   expect(await deleteOldDiagnosticResults(service, 30)).toBe(1);
 });

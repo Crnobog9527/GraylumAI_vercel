@@ -1,19 +1,21 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ rows: [] as unknown[], frozen: false, error: false }));
+const fixture = vi.hoisted(() => ({ rows: [] as unknown[], frozen: false, lost: false, error: false }));
 vi.mock('@/trpc/client', () => ({ trpc: {
   useUtils: () => ({ paymentDisputes: { invalidate: vi.fn() }, payments: { invalidate: vi.fn() } }),
   paymentDisputes: {
     list: { useQuery: () => ({ data: fixture.rows, isError: fixture.error, isLoading: false }) },
-    notice: { useQuery: () => ({ data: { frozen: fixture.frozen } }) },
+    notice: { useQuery: () => ({ data: { frozen: fixture.frozen, lost: fixture.lost } }) },
+    confirmLost: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+    evidence: { useQuery: () => ({ data: undefined, isLoading: false, isError: false }) },
     resolveExternal: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
     withdraw: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
   },
 } }));
-import { AdminPaymentDisputes, WithdrawConfirm } from './AdminPaymentDisputes';
+import { AdminPaymentDisputes, ConfirmLost, WithdrawConfirm, withdrawMessage } from './AdminPaymentDisputes';
 import { PaymentDisputeNotice } from '@/components/profile/PaymentDisputeNotice';
-beforeEach(() => { fixture.rows = []; fixture.frozen = false; fixture.error = false; });
+beforeEach(() => { fixture.rows = []; fixture.frozen = false; fixture.lost = false; fixture.error = false; });
 it('shows the approved neutral notice only while the account has a frozen payment', () => {
   expect(renderToStaticMarkup(<PaymentDisputeNotice />)).toBe('');
   fixture.frozen = true;
@@ -114,4 +116,61 @@ it('shows a known foreign chargeback currency without substituting USD',()=>{
     freeze_state:'frozen',renewal_stop_state:'not_applicable',evidence_due_by:null,source_review_required:false}];
   const html = renderToStaticMarkup(<AdminPaymentDisputes />);
   expect(html).toContain('12.34 EUR'); expect(html).not.toContain('USD');
+});
+
+it('offers lost confirmation only for a frozen Stripe loss or a frozen Waffo row, and hides withdrawal once confirmed', () => {
+  const base = { id: 'd1', order_id: 'order-id', amount: 100, currency: 'usd', renewal_stop_state: 'confirmed',
+    evidence_due_by: null, source_review_required: false, lost_confirmed_at: null };
+  fixture.rows = [{ ...base, provider: 'stripe', status: 'under_review', freeze_state: 'frozen' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).not.toContain('确认判输结案');
+  fixture.rows = [{ ...base, provider: 'stripe', status: 'lost', freeze_state: 'frozen' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).toContain('确认判输结案');
+  fixture.rows = [{ ...base, provider: 'waffo', status: 'under_review', freeze_state: 'frozen' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).toContain('确认判输结案');
+  fixture.rows = [{ ...base, provider: 'stripe', status: 'lost', freeze_state: 'frozen', lost_confirmed_at: '2026-11-14T00:00:00Z' }];
+  const html = renderToStaticMarkup(<AdminPaymentDisputes />);
+  expect(html).toContain('已判输结案'); expect(html).toContain('冻结：已收回'); expect(html).not.toContain('>撤回冻结');
+  expect(html).not.toContain('>确认判输结案');
+  fixture.rows = [{ ...base, provider: 'stripe', status: 'lost', freeze_state: 'withdrawn' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).toContain('撤回冻结后被判输');
+});
+it('explains the final result in the lost confirmation dialog and warns for Waffo', () => {
+  const stripe = renderToStaticMarkup(<ConfirmLost provider="stripe" pending={false} onConfirm={() => {}} onCancel={() => {}} />);
+  expect(stripe).toContain('不会再多扣'); expect(stripe).toContain('不能再撤回冻结'); expect(stripe).not.toContain('Waffo 后台');
+  expect(renderToStaticMarkup(<ConfirmLost provider="waffo" pending={false} onConfirm={() => {}} onCancel={() => {}} />))
+    .toContain('请先在 Waffo 后台核实');
+});
+it('tells the user a lost dispute is closed, separately from a paused one', () => {
+  fixture.lost = true;
+  const html = renderToStaticMarkup(<PaymentDisputeNotice />);
+  expect(html).toContain('支付争议已结案'); expect(html).not.toContain('暂停使用');
+});
+
+it('reports restored credits, the monthly backfill and the resubscribe email after a withdrawal', () => {
+  const sent = withdrawMessage({ restored: 100, backfilled: 300, email: 'sent' });
+  expect(sent).toContain('恢复 100 积分'); expect(sent).toContain('按月积分 300'); expect(sent).toContain('已给用户发');
+  expect(withdrawMessage({ restored: 0, backfilled: 0, email: 'failed' })).toContain('请在付款提醒页重发');
+  expect(withdrawMessage({ restored: 0, email: 'not_won' })).toContain('不是判赢');
+  expect(withdrawMessage({ restored: 0, duplicate: true })).toContain('之前已经撤回过');
+});
+
+it('offers dispute evidence only for a matched order and writes it in plain English without IP or device data', async () => {
+  fixture.rows = [{ id: 'd1', order_id: 'order-id', provider: 'stripe', amount: 100, currency: 'usd', status: 'needs_response',
+    freeze_state: 'frozen', renewal_stop_state: 'confirmed' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).toContain('申诉材料');
+  fixture.rows = [{ id: 'd2', order_id: null, provider: 'stripe', amount: 100, currency: 'usd', status: 'needs_response',
+    freeze_state: 'pending', renewal_stop_state: 'pending' }];
+  expect(renderToStaticMarkup(<AdminPaymentDisputes />)).not.toContain('>申诉材料</button>');
+  const { evidenceText } = await import('./DisputeEvidencePanel');
+  const text = evidenceText({
+    dispute: { providerDisputeId: 'du_1', provider: 'stripe', amount: 2900, currency: 'usd', reason: 'fraudulent', status: 'needs_response',
+      openedAt: '2026-11-10T00:00:00Z', evidenceDueBy: '2026-11-20T00:00:00Z' },
+    order: { id: 'order-1', itemType: 'membership_plan', membershipLevel: 'gold', billingCycle: 'monthly', amountTotal: 2900, currency: 'usd',
+      paymentMethod: 'card_cn', paidAt: '2026-11-01T00:00:00Z', deliveredAt: '2026-11-01T00:00:05Z', entitlementStart: '2026-11-01T00:00:00Z',
+      entitlementEnd: '2026-12-01T00:00:00Z', credits: 8970, termsVersion: 'terms-v3', termsAcceptedAt: '2026-11-01T00:00:00Z', autoRenew: true },
+    customer: { email: 'buyer@example.test', accountCreatedAt: '2026-10-01T00:00:00Z' },
+    usage: { spendCount: 2, creditsSpent: 100, firstUseAt: '2026-11-02T00:00:00Z', lastUseAt: '2026-11-05T00:00:00Z' },
+  });
+  expect(text).toContain('29.00 USD'); expect(text).toContain('version terms-v3'); expect(text).toContain('2 paid AI actions, 100 credits used');
+  expect(text).toContain('gold membership (monthly, auto-renewing)'); expect(text).not.toMatch(/\bIP\b|device/i);
 });

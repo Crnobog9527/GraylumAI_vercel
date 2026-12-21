@@ -82,7 +82,7 @@ function clickables(node: ReactNode): Array<{ label: string; click: () => void; 
 }
 function props(extra: Partial<StepConfirmCardProps> = {}): StepConfirmCardProps {
   return { stepId: "step-1", title: "了解你", info: info(), resuming: false, disabled: false, canConfirm: true,
-    onConfirm: vi.fn(), onEdit: vi.fn(), onReview: vi.fn(), ...extra };
+    onConfirm: vi.fn(), onEdit: vi.fn(), onReview: vi.fn(), startOpen: true, ...extra };
 }
 const html = (p: StepConfirmCardProps) => renderToStaticMarkup(createElement(StepConfirmCard, p));
 /** The card's element tree, captured inside a real render so its hooks run. */
@@ -94,6 +94,18 @@ function tree(p: StepConfirmCardProps): ReactNode {
 const button = (p: StepConfirmCardProps, label: string) => clickables(tree(p)).find(item => item.label === label);
 
 describe("StepConfirmCard", () => {
+  it("is folded to one line by default and offers no confirmation until it is opened (Owner 11-27 run)", () => {
+    const p = props({ startOpen: undefined });
+    const out = html(p);
+    expect(out).toContain('data-folded=""');
+    expect(out).toContain("“了解你”的信息齐了，共 ");
+    expect(out).not.toContain("附近独自阅读的自由职业者");
+    expect(button(p, "没问题，进入下一步")).toBeUndefined();
+    expect(button(p, "展开核对")).toBeDefined();
+    // Missing items and a started confirmation are never folded.
+    expect(html(props({ startOpen: undefined, resuming: true }))).not.toContain("data-folded");
+  });
+
   it("is one card with the values, the items to look at, and one click to confirm", () => {
     const p = props();
     const out = html(p);
@@ -126,9 +138,14 @@ describe("StepConfirmCard", () => {
     // The review confirms too, so it waits for the same conditions.
     expect(button(props({ canConfirm: false }), "逐项核对或暂缓")!.disabled).toBe(true);
   });
-  it("names what is missing and keeps the deferral entry", () => {
+  it("says nothing about missing items while the user is still chatting (Owner 2026-12-07)", () => {
     const i = info(); i.values!.audience = v("");
-    const p = props({ info: i });
+    expect(html(props({ info: i }))).toBe("");
+    expect(html(props({ info: i, movingOn: false }))).not.toContain("还差");
+  });
+  it("names what is missing and keeps the deferral entry once the user tries to move on", () => {
+    const i = info(); i.values!.audience = v("");
+    const p = props({ info: i, movingOn: true });
     const out = html(p);
     expect(out).toContain("还差：受众");
     expect(out).not.toContain("没问题，进入下一步");
@@ -221,4 +238,17 @@ describe("one click only after the content has been on screen (A5)", () => {
     expect(sameVisibleStep(reviewed, visibleStep(fresh))).toBe(true);
     expect(shownLongEnough({ changedAt: 1_000, visibleAt: 0, now: 1_300 })).toBe(false);
   });
+});
+
+it("shows the conversation summary only after reply, edits and pending suggestions settle, and opens review first", () => {
+  const p = props({ onShowChecklist: vi.fn(), canConfirm: true, disabled: false, info: info() });
+  const review = button(p, "核对并进入下一步");
+  review!.click();
+  expect(p.onReview).toHaveBeenCalledOnce();
+  expect(p.onConfirm).not.toHaveBeenCalled();
+  for (const patch of [{ disabled: true }, { canConfirm: false }, { signal: { stale: true } }, { edits: { goal: v("改了") } }])
+    expect(html({ ...p, ...patch })).not.toContain("聊完了");
+  const pending = info();
+  pending.meta!.goal = { suggestion: { value: "新目标", executionId: "e", hash: "h", status: "provisional", nature: "decision" } };
+  expect(html({ ...p, info: pending })).not.toContain("聊完了");
 });

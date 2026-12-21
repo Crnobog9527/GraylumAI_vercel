@@ -70,7 +70,14 @@ receipt_size_limit 诊断和未知费用恢复，不能冒充完整回执或零�
 不需要改 runtime_purpose_budgets 的输出字段；它已不参与新准入。
 
 upperUsd 按既有整数定点计算：
-`ceil12(max(promptPrice, cacheWritePrice) × contextTokens / 1e6 + completionPrice × O / 1e6) + requestPrice`。
+`ceil12(max(promptPrice, cacheWritePrice) × P / 1e6 + completionPrice × O / 1e6) + requestPrice`。
+P 是这次请求最多能带的输入 token（POSITIONING-FIX，2026-12-08 起，turn-core 报价 chatQuote）：
+`P = min(contextTokens, profile.maxBytes + 图片上限 + templateTokens + marginTokens)`，
+其中图片上限只算允许带图的对话：`CHAT_MAX_IMAGES × imageTokensUpper(maxEdge, maxEdge)`。
+依据是“一个 token 至少一个字节”：调用方都把请求正文限在 maxBytes 内，OpenRouter 适配器派发前按同一公式
+（正文字节 − 图片数据字节 + 每张图片的 token 上限 + 8192）复核，超过 P 直接拒绝，所以 P 仍是最坏情况。
+以前按整个上下文窗口算：100 万上下文的 Opus 5.5 单次约 $5.66，超过止损 U_fast（$3），每轮对话在开轮时就被拒。
+Fusion 评审/对比和旧 BILL2 窗口不受影响，仍按各自已有规则（逐次按请求正文实测，或整个上下文窗口）。
 PAYG 每次 claim 按最终请求实际字节计算 T，再由 T 与本次冻结 O 算 U / G / H。
 启动门槛保留 `max(1, ceil(typicalUsd × q × m_call))`，不改成按新最大输出直接设门槛。
 本任务不修改 typicalUsd 或现有价格事实。

@@ -65,6 +65,55 @@ describe('pricing plans', () => {
     featuresMock.mockReturnValue({ data: undefined });
   });
 
+  // Owner 2026-11-12 (walkthrough items 10 and 30): the jury and the model comparison are on the pricing page, by each plan's switch.
+  // Each row needs both: the tool's site-wide switch on (fusionReviewEnabled / fusionCompareEnabled, the same on every plan) and a plan
+  // that carries it. A catalog that does not send the site-wide switch counts as off.
+  it('names the jury and the model comparison only while the site-wide switch is on and a plan carries them, and marks which plan does', () => {
+    const cells = (html: string, label: string) => html.match(new RegExp(`<tr[^>]*><td[^>]*>${label}</td>(.*?)</tr>`))?.[1]?.match(/aria-label="(有|没有)"/g);
+    const render = (plans: unknown[]) => renderToStaticMarkup(createElement(PricingPlans, { plans: plans as never, links: LINKS }));
+    const gold = (site: { review?: boolean; compare?: boolean }) => PLANS.map(item => ({ ...item,
+      allowFusionReview: item.level === 'gold', allowFusionCompare: item.level === 'gold',
+      ...(site.review === undefined ? {} : { fusionReviewEnabled: site.review }), ...(site.compare === undefined ? {} : { fusionCompareEnabled: site.compare }) }));
+    expect(text(render(PLANS))).not.toMatch(/评审团|多模型对比/);
+    const html = render(gold({ review: true, compare: true }));
+    expect(cells(html, '多模型专家评审团（审阅运营策略报告）')).toEqual(['aria-label="没有"', 'aria-label="有"']);
+    expect(cells(html, '多模型对比')).toEqual(['aria-label="没有"', 'aria-label="有"']);
+    // Site-wide switch off: the row is gone although Gold carries the tool.
+    const reviewOff = text(render(gold({ review: false, compare: true })));
+    expect(reviewOff).not.toContain('评审团');
+    expect(reviewOff).toContain('多模型对比');
+    const compareOff = text(render(gold({ review: true, compare: false })));
+    expect(compareOff).toContain('多模型专家评审团');
+    expect(compareOff).not.toContain('多模型对比');
+    // An older catalog answer without the site-wide switches: off.
+    expect(text(render(gold({})))).not.toMatch(/评审团|多模型对比/);
+    // Switch on, but no plan carries the tool: nothing to compare.
+    const none = PLANS.map(item => ({ ...item, allowFusionReview: false, allowFusionCompare: false, fusionReviewEnabled: true, fusionCompareEnabled: true }));
+    expect(text(render(none))).not.toMatch(/评审团|多模型对比/);
+  });
+
+  it('shows how many positioning profiles each plan allows, from the catalog, and nothing while the catalog does not say', () => {
+    const before = renderToStaticMarkup(createElement(PricingPlans, { plans: PLANS, links: LINKS }));
+    expect(text(before)).not.toContain('定位档案');
+    const limits: Record<string, number> = { free: 1, pro: 3, gold: 6 };
+    const withLimits = PLANS.map(item => ({ ...item, positioningProfileLimit: limits[item.level] }));
+    const html = renderToStaticMarkup(createElement(PricingPlans, { plans: withLimits, links: LINKS }));
+    const row = html.match(/<tr[^>]*><td[^>]*>定位档案数量<\/td>(.*?)<\/tr>/)?.[1] ?? '';
+    expect(text(row).replace(/\s+/g, ' ').trim()).toBe('3 个 6 个');
+    const free = html.match(/data-testid="pricing-plan-free".*?<\/section>/)?.[0] ?? '';
+    expect(text(free)).toContain('1 个定位档案');
+    // One plan without a usable number: no row, rather than a half-filled one.
+    const partial = withLimits.map(item => (item.level === 'gold' ? { ...item, positioningProfileLimit: 0 } : item));
+    expect(text(renderToStaticMarkup(createElement(PricingPlans, { plans: partial, links: LINKS })))).not.toContain('定位档案数量');
+  });
+
+  it('the free tier says sign-up credits are given, without a number', () => {
+    const html = renderToStaticMarkup(createElement(PricingPlans, { plans: PLANS, links: LINKS }));
+    const free = html.match(/data-testid="pricing-plan-free".*?<\/section>/)?.[0] ?? '';
+    expect(text(free)).toContain('注册送积分，可以免费试用，开始做定位');
+    expect(text(free)).not.toMatch(/\d+ ?积分/);
+  });
+
   it('states the tax rule next to member prices without any tax amount', () => {
     const html = renderToStaticMarkup(createElement(PricingPlans, { plans: PLANS, links: LINKS }));
     expect(html).toContain('国际银行卡付款税另计，结账时按所在地计算；中国大陆银行卡订阅不另收税。');

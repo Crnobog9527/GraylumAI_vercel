@@ -4,20 +4,30 @@
 -- bill2_scope_allowed_before_library(uuid,jsonb)
 CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_library(a uuid, s jsonb)
  RETURNS boolean
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+BEGIN
+ RETURN (
  -- D7 scope tombstones
  SELECT NOT EXISTS(SELECT 1 FROM artifact_projects p WHERE p.actor_id=a AND p.erased_at IS NOT NULL
- AND (p.id::text=s->>'projectId' OR p.id::text=s->>'workItemId'
+ AND (p.id=CASE WHEN (s->>'projectId') COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN (s->>'projectId')::uuid END OR p.id::text=s->>'workItemId'
  OR p.id IN (SELECT project_id FROM opc_drafts WHERE draft_id::text=s->>'draftId')))
  AND (bill2_scope_allowed_before_topic(a,s) OR (
   s->>'kind'='positioning_topic' AND (s?'draftId') AND NOT(s?'projectId') AND NOT(s?'workItemId') AND NOT(s?'account')
   AND EXISTS(
    SELECT 1 FROM opc_drafts d WHERE d.draft_id=(s->>'draftId')::uuid AND d.actor_id=a
-   AND (NOT EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.draft_id=d.draft_id)
-    OR EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.draft_id=d.draft_id AND t.actor_id=a AND opc_source_allowed(a,t.source_version_id))))) ) AND NOT EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts binding ON binding.draft_id=d.draft_id
+   AND (
+    -- Only the validated binding transaction may open an as-yet unbound scope.
+    coalesce(current_setting('graylum.topic_create',true)=s::text,false)
+    OR EXISTS(SELECT 1 FROM opc_topic_workspaces t JOIN runtime_sessions rs ON rs.id=t.session_id
+     WHERE t.draft_id=d.draft_id AND t.actor_id=a AND rs.actor_id=a AND rs.scope=s
+      AND t.erased_at IS NULL AND rs.content_deleted_at IS NULL AND rs.erased_at IS NULL
+      AND opc_source_allowed(a,t.source_version_id))
+   ))) ) AND NOT EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts binding ON binding.draft_id=d.draft_id
   WHERE s->>'kind'='positioning_draft' AND d.draft_id::text=s->>'draftId' AND d.actor_id=a
    AND (NOT opc_source_allowed(a,binding.base_source_version_id) OR NOT artifact_evidence_allowed(d.project_id,'[]')))
-$function$;
+ );
+END $function$;

@@ -21,7 +21,7 @@ const OTHER = '00000000-0000-4000-8000-0000000000c3';
 // Everything around the list is stubbed. The deletion call is held by the page (window.erasures), so a
 // test decides when and how the server answers and can check what the list shows meanwhile.
 const stubs: Array<[(id: string) => boolean, string]> = [
-  [id => id.endsWith('/trpc/client'), `const q=data=>({data,error:null,isPending:false,isSuccess:true,refetch:async()=>{}});
+  [id => id.endsWith('/trpc/client'), `import React from 'react';const q=data=>({data,error:null,isPending:false,isSuccess:true,refetch:async()=>{}});
     const m=()=>({isPending:false,mutate(){},mutateAsync:async()=>({})});
     // Any utils path (utils.opc.conversations.setData…) is a no-op; the list itself stays static.
     const deep=()=>new Proxy(()=>{},{get:(_,key)=>key==='then'?undefined:deep(),apply:()=>undefined});
@@ -39,17 +39,34 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
         items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',brief:null,day:'2026-10-13',revision:1}]}]}]}
-        :{accounts:[]})},list:{useQuery:()=>q(location.hash==='#drafts'?{drafts:[
-        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessName:'咖啡店',state:'draft'},
-        {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'}]}:[])},
+        // '#drafts-bound': X's account still bound to the deleted 书店 draft (g-graylum#1182), and 抖音's to the live one in progress.
+        :location.hash==='#drafts-bound'?{businesses:[{businessId:'b1',revision:3,accounts:[{projectId:'px',platform:'x',account:'crnobog2026',
+        strategyDraftId:'d-ro',items:[]},{projectId:'p1',platform:'抖音',account:'测试号',strategyDraftId:'d-live',items:[]}]}]}
+        :location.hash.startsWith('#drafts')?{businesses:[{businessId:'b-live',revision:4,accounts:[]}]}
+        :{accounts:[]})},list:{useQuery:()=>q(location.hash==='#strategy'?{drafts:[
+         {draftId:'d1',sessionId:'${DRAFT_SESSION}',topicSessionId:'${OTHER}',
+          topicSessions:[{sessionId:'${WORK_SESSION}',number:2},{sessionId:'${OTHER}',number:1}]}]}:location.hash.startsWith('#drafts')?{drafts:[
+        {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft',topicSessionId:'t-live'},
+        {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'},
+        {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
+         state:'published'}]}:[])},
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
-        workUiChange:{useMutation:m},accountUiChange:{useMutation:m}},
-      user:{getUserProfile:{useQuery:()=>q(null)}},publishMonitor:{features:{useQuery:()=>q(undefined)}},ticket:{createTicket:{useMutation:m}},
-      fusionReview:{mine:{useQuery:()=>q([])}}};`],
+        workUiChange:{useMutation:m},accountUiChange:{useMutation:m},
+        editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})},
+        attachDraftAccount:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push({attach:input});
+          return {accountProjectId:'acc-1',businessId:'b-pub',platform:input.platform,account:'youtube-11111111',created:true};}})}},
+      user:{getUserProfile:{useQuery:()=>{
+        // '#drafts-late-profile': the account arrives after the lists (review of #2101), as on a slow first load.
+        const late=location.hash==='#drafts-late-profile',[profile,setProfile]=React.useState(late?null:location.hash==='#drafts-on-screen'?{id:'u1'}:null);
+        React.useEffect(()=>{if(!late)return;const timer=setTimeout(()=>setProfile({id:'u1'}),400);return()=>clearTimeout(timer);},[]);
+        return q(profile);}},getEntitlements:{useQuery:()=>q(undefined)}},
+      publishMonitor:{features:{useQuery:()=>q(undefined)}},ticket:{createTicket:{useMutation:m}},
+      // The rail's two tool entries read these; both are left off here, so the rail is the one these cases were written for.
+      fusionCompare:{options:{useQuery:()=>q(undefined)}},fusionReview:{mine:{useQuery:()=>q([])},available:{useQuery:()=>q({enabled:false})}}};`],
   [id => id.endsWith('/hooks/use-credits'), 'export const useCreditsBalance=()=>({data:undefined});'],
   [id => id.endsWith('/lib/supabase'), 'export const createClient=()=>({auth:{signOut:async()=>{}}});'],
-  [id => id === 'next/navigation', `export const usePathname=()=>'/app/runtime';export const useRouter=()=>({push(){},replace(url){window.replaced.push(url)}});`],
+  [id => id === 'next/navigation', `export const usePathname=()=>window.testPath??'/app/runtime';export const useRouter=()=>({push(){},replace(url){window.replaced.push(url)}});`],
   [id => id === 'next/link', `import React from 'react';export default function Link(p){return React.createElement('a',p)}`],
   [id => id.endsWith('/strategy-overview-dialog'), 'export function StrategyOverviewDialog(){return null}'],
   [id => id.endsWith('/layout/LanguageSwitch'), 'export function LanguageSwitch(){return null}'],
@@ -79,7 +96,9 @@ beforeAll(async () => {
         window.opened=[];window.openedRelated=[];window.erasures=[];window.replaced=[];window.erased=[];window.cleanups=[];window.renames=[];
         new BroadcastChannel('graylum-content-erasure').onmessage=event=>window.erased.push(event.data);
         const root=createRoot(document.getElementById('root'));
-        const frame=()=>React.createElement(WorkspaceFrame,null,'对话内容');
+        // On a phone the list of conversations is a page of its own (/app/chats, the area called history): the conversation page fills
+        // the screen there and has no drawer to open the list from (Owner 2026-11-12, phone plan A).
+        const frame=()=>React.createElement(WorkspaceFrame,innerWidth<640?{area:'history'}:null,'对话内容');
         root.render(frame());
         // Like leaving the page: the old frame unmounts and a new page mounts its own frame.
         window.remount=()=>{root.render(null);setTimeout(()=>root.render(frame()),0);};`;
@@ -104,6 +123,13 @@ async function open(width: number, run: (page: Page) => Promise<void>, hash = ''
     await page.route('**/*', route => route.request().url() === 'http://frame.test/'
       ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
     await page.goto('http://frame.test/' + hash);
+    // On a positioning page whose 待归类 group the user had folded (the rail keeps that per tab).
+    if (hash === '#drafts-topics') await page.evaluate(() => {
+      (window as unknown as { testPath: string }).testPath = '/app/positioning/d-live/topics'; });
+    if (hash === '#drafts-on-screen' || hash === '#drafts-late-profile') await page.evaluate(() => {
+      (window as unknown as { testPath: string }).testPath = '/app/positioning/d-live';
+      sessionStorage.setItem('opc-sidebar-view:u1', JSON.stringify({ groupOpen: { unassigned: false } }));
+    });
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: code });
     await ui(page.getByText('周末选题讨论')).toBeAttached();
@@ -145,7 +171,6 @@ async function confirmDelete(page: Page) {
 
 it.each([1280, 375])('removes the row and closes the dialog at once, before the server answers (%ipx)', width =>
   open(width, async page => {
-    if (width === 375) await page.getByRole('button', { name: '打开导航' }).first().click();
     await confirmDelete(page);
     // Within one second the row is gone and the dialog closed, while the server call is still pending.
     await ui(page.getByText('周末选题讨论')).toHaveCount(0, { timeout: 1000 });
@@ -308,6 +333,34 @@ it('Esc closes the ⋯ menu and puts focus back on the ⋯ button', () => open(1
   await ui(more(page)).toHaveAttribute('aria-expanded', 'false');
 }));
 
+for (const width of [1280, 390]) it(`MOBILE-UX: a press on blank space outside the ⋯ menu closes it (${width}px); its own ⋯ still toggles it`, () =>
+  open(width, async page => {
+    // The ⋯ shows when the row is pointed at (hover) or focused.
+    const press = async () => { await page.getByText('周末选题讨论').hover(); await more(page).click(); };
+    await press();
+    await ui(page.getByRole('menu')).toBeVisible();
+    // A press inside the menu keeps it open (its items work as before).
+    await page.getByRole('menu').click({ position: { x: 4, y: 4 } });
+    await ui(page.getByRole('menu')).toBeVisible();
+    // Blank space: a point on nothing that can be pressed (no link, button, field, tab or the menu itself).
+    const blank = await page.evaluate(() => {
+      for (let y = 790; y > 10; y -= 20) for (let x = 10; x < window.innerWidth; x += 20) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && !hit.closest('a,button,input,textarea,select,label,nav,[role="menu"],[role="dialog"],[tabindex]')) return { x, y };
+      }
+      return null;
+    });
+    expect(blank).not.toBeNull();
+    await page.mouse.click(blank!.x, blank!.y);
+    await ui(page.getByRole('menu')).toHaveCount(0, { timeout: 1000 });
+    await ui(more(page)).toHaveAttribute('aria-expanded', 'false');
+    // The ⋯ button opens and closes it, not opens-then-closes on the same press.
+    await press();
+    await ui(page.getByRole('menu')).toBeVisible();
+    await press();
+    await ui(page.getByRole('menu')).toHaveCount(0, { timeout: 1000 });
+  }));
+
 it('Esc on the strategy menu returns focus to its own button, not an earlier row', () => open(1280, async page => {
   await openMenu(page);
   await page.keyboard.press('Escape');
@@ -321,6 +374,10 @@ it('Esc on the strategy menu returns focus to its own button, not an earlier row
 }, '#strategy'));
 
 it('deletes a work conversation through the same one-click dialog; the work itself stays', () => open(1280, async page => {
+  // The row can sit just below the fold of the 800px page (the rail has one more entry since INTEGRATION-SHOTVIVA PR D). Bring it into
+  // view and let the list's scroll event land first: the rail closes an open ⋯ menu whenever its list scrolls (by design).
+  await page.getByRole('button', { name: '口播稿工作的更多操作' }).scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.getByRole('button', { name: '口播稿工作的更多操作' }).focus();
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: '永久删除对话记录' }).click();
@@ -416,7 +473,6 @@ it('a reload right after renaming keeps the new name and sends it again', () => 
 }, '#rename-hang'));
 
 it('rename input fits a 375px screen', () => open(375, async page => {
-  await page.getByRole('button', { name: '打开导航' }).first().click();
   const input = await startRename(page);
   const box = await input.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
@@ -447,19 +503,95 @@ it('待归类: a live positioning draft deletes its conversation in one click', 
     .toEqual([{ kind: 'session', id: DRAFT_SESSION, relatedIds: ['d-live'] }]);
 }, '#drafts'));
 
-it('待归类: a read-only draft is labelled and offers deleting the whole draft through the work deletion', () => open(1280, async page => {
-  await ui(page.getByText('对话已删除 · 只读')).toBeVisible();
-  // Bring the row into view first: the sidebar closes an open menu when it scrolls.
-  const button = page.getByRole('button', { name: '书店 · 定位分析的更多操作' });
+// POSITIONING-FIX (Owner 2026-12-07): many alike rows under 待归类 and nothing said which positioning was open. The one on screen
+// is marked, and its group opens even when the user had folded it.
+it('待归类: the positioning on screen is marked and its folded group opens to show it', () => open(1280, async page => {
+  const row = page.getByRole('link', { name: /咖啡店 · 定位分析/ });
+  await ui(row).toHaveAttribute('aria-current', 'page');
+  await ui(row).toBeVisible();
+  const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
+  await ui(unassigned).toHaveAttribute('open', '');
+}, '#drafts-on-screen'));
+
+// g-graylum#1182: the 第一周选题 conversation is a row of its own, marked on its page instead of the positioning's row.
+it('待归类: a positioning\'s 第一周选题 is its own row, marked on the topics page', () => open(1280, async page => {
+  const topics = page.getByRole('link', { name: /第一周选题/ });
+  await ui(topics).toHaveAttribute('href', '/app/positioning/d-live/topics');
+  await ui(topics).toHaveAttribute('aria-current', 'page');
+  await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).not.toHaveAttribute('aria-current', 'page');
+}, '#drafts-topics'));
+
+it('待归类: the positioning on screen still opens when the account arrives after the lists and restores a folded group', () =>
+  open(1280, async page => {
+    await page.waitForTimeout(800);
+    const unassigned = page.locator('details', { has: page.locator('summary', { hasText: '待归类' }) });
+    await ui(unassigned).toHaveAttribute('open', '');
+    await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).toBeVisible();
+  }, '#drafts-late-profile'));
+
+// Owner 2026-12-20 (g-graylum#1182): a deleted positioning conversation leaves the rail (replacing the read-only row of 2026-10-14).
+it('待归类: a positioning whose conversation was deleted is not listed', () => open(1280, async page => {
+  await ui(page.getByRole('link', { name: /咖啡店 · 定位分析/ })).toBeVisible();
+  await ui(page.getByRole('link', { name: /书店 · 定位分析/ })).toHaveCount(0);
+  await ui(page.getByText('对话已删除 · 只读')).toHaveCount(0);
+}, '#drafts'));
+
+// g-graylum#1182: X still showed 定位策略 · 进行中 for a strategy whose conversation was deleted, with no way to remove it.
+it('drops a strategy whose conversation was deleted, and lets one in progress be deleted', () => open(1280, async page => {
+  await ui(page.getByText('crnobog2026')).toHaveCount(0);
+  const button = page.getByRole('button', { name: '定位策略的更多操作' });
+  await ui(button).toHaveCount(1);
   await button.scrollIntoViewIfNeeded();
   await page.waitForTimeout(150);
   await button.focus();
   await page.keyboard.press('Enter');
-  await ui(page.getByRole('menu')).toBeVisible();
-  await ui(page.getByRole('menuitem', { name: '删除对话' })).toHaveCount(0);
-  await page.getByRole('menuitem', { name: '永久删除稿件与成果' }).click();
-  expect(await page.evaluate(() => (window as unknown as Win).opened.at(-1))).toEqual({ kind: 'artifact', id: DRAFT_PROJECT });
-  expect(await page.evaluate(() => (window as unknown as { openedRelated: string[][] }).openedRelated.at(-1))).toEqual(['d-ro', 't-ro']);
+  await page.getByRole('menuitem', { name: '删除对话' }).click();
+  const dialog = page.getByRole('dialog');
+  await ui(dialog).toContainText('删除后无法恢复');
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION }]);
+}, '#drafts-bound'));
+
+it('待归类: renames a positioning through its business name', () => open(1280, async page => {
+  // The test page is plain http (not a secure context), where the browser has no crypto.randomUUID.
+  await page.evaluate(() => { const c = crypto as Crypto & { randomUUID?: () => string };
+    if (!c.randomUUID) Object.defineProperty(c, 'randomUUID', { value: () => '00000000-0000-4000-8000-000000000001' }); });
+  const button = page.getByRole('button', { name: '咖啡店 · 定位分析的更多操作' });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: '重命名' }).click();
+  const input = page.getByRole('textbox', { name: '定位分析的新名字' });
+  await ui(input).toHaveValue('咖啡店');
+  await input.fill('AI 餐饮摄影 · YouTube');
+  await input.press('Enter');
+  await ui.poll(() => page.evaluate(() => (window as unknown as Win).renames)).toEqual([expect.objectContaining({
+    target: 'business', targetId: 'b-live', expectedRevision: 4, patch: { name: 'AI 餐饮摄影 · YouTube' } })]);
+  await ui(input).toHaveCount(0);
+}, '#drafts'));
+
+// TOPIC-MULTI (Owner 2026-12-21): a finalized positioning under 待归类 is put under an account on the chosen platform.
+it('待归类: 归到账号 on a finalized positioning asks only the platform', () => open(1280, async page => {
+  await page.evaluate(() => { const c = crypto as Crypto & { randomUUID?: () => string };
+    if (!c.randomUUID) Object.defineProperty(c, 'randomUUID', { value: () => '00000000-0000-4000-8000-000000000002' }); });
+  const button = page.getByRole('button', { name: '花店 · 定位分析的更多操作' });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: '归到账号' }).click();
+  const dialog = page.getByRole('dialog', { name: '归到账号' });
+  await ui(dialog).toContainText('我的 YouTube 账号');
+  await dialog.getByRole('button', { name: '确定' }).click();
+  await ui(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as Win).renames))
+    .toEqual([{ attach: { draftId: '11111111-2222-4333-8444-555555555555', platform: 'youtube' } }]);
+  // A positioning still in progress offers no 归到账号.
+  const live = page.getByRole('button', { name: '咖啡店 · 定位分析的更多操作' });
+  await live.focus();
+  await page.keyboard.press('Enter');
+  await ui(page.getByRole('menuitem', { name: '归到账号' })).toHaveCount(0);
 }, '#drafts'));
 
 it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, async page => {
@@ -469,3 +601,16 @@ it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, a
   await ui(more(page)).toBeFocused();
   expect(await more(page).evaluate(el => getComputedStyle(el).opacity)).toBe('1');
 }));
+
+for (const width of [390,1280]) it('opens distinct topic links and deletes just the selected conversation at '+width, () => open(width, async page => {
+  await ui(page.getByRole('link',{name:/新建选题对话/})).toHaveAttribute('href','/app/positioning/d1/topics?new=1');
+  const topics = page.locator('a[href*="/topics?session="]');
+  await ui(topics).toHaveCount(2);
+  await ui(topics.first()).toHaveAttribute('href','/app/positioning/d1/topics?session='+WORK_SESSION);
+  await ui(topics.last()).toHaveAttribute('href','/app/positioning/d1/topics?session='+OTHER);
+  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+  expect(await held(page)).toEqual([{sessionId:WORK_SESSION}]);
+  await ui(topics).toHaveCount(1);
+  await ui(topics.first()).toContainText('第一周选题');
+}, '#strategy'));

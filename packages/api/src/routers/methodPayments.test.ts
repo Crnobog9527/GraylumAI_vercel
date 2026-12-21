@@ -9,6 +9,9 @@ import { RateLimitError } from '../lib/rateLimitError';
 import { assertCheckoutRateLimit } from '../services/stripe';
 const mocks = vi.hoisted(() => ({ cancel: vi.fn(), provider: vi.fn(), oneTime: vi.fn(), wallet: vi.fn(), card: vi.fn(), gateOpen: { value: false },
   membership: vi.fn(), scope: vi.fn(), stripeConfigured: { value: false } }));
+// CHARGEBACK G4 is covered by disputePurchaseBlock.test.ts; these cases are about other purchase rules.
+const disputeBlock = vi.hoisted(() => ({ assert: vi.fn(async () => {}) }));
+vi.mock('../services/payments/disputePurchaseBlock', async original => ({ ...(await original<object>()), assertNoDisputePurchaseBlock: disputeBlock.assert }));
 vi.mock('../services/payments/methodMembership', () => ({ readMethodMembership: mocks.membership }));
 vi.mock('../services/payments/stripeCheckoutPersistence', () => ({ resolveStripeScope: mocks.scope }));
 vi.mock('../services/payments/waffoTestOperationsClient', () => ({ getWaffoTestOperationsClient: mocks.provider, getWaffoOperationsClient: mocks.provider }));
@@ -125,6 +128,15 @@ it('passes a checkout rate limit through as TOO_MANY_REQUESTS with its retry hin
     message: '请求过于频繁，请在 30 秒后重试' });
   expect(mocks.card).not.toHaveBeenCalled(); expect(mocks.wallet).not.toHaveBeenCalled();
 });
+it('refuses a buyer with an open or lost dispute before any provider is called, with the plain message (CHARGEBACK G4)', async () => {
+  stubStaging(); mocks.gateOpen.value = true;
+  const { DisputePurchaseBlocked, DISPUTE_LOST_PURCHASE_MESSAGE } = await import('../services/payments/disputePurchaseBlock');
+  disputeBlock.assert.mockRejectedValueOnce(new DisputePurchaseBlocked({ code: 'FORBIDDEN', message: DISPUTE_LOST_PURCHASE_MESSAGE }));
+  await expect(fixture('user', settings(true)).caller.methodCheckout(card))
+    .rejects.toMatchObject({ code: 'FORBIDDEN', message: DISPUTE_LOST_PURCHASE_MESSAGE });
+  expect(disputeBlock.assert).toHaveBeenLastCalledWith(expect.anything(), expect.any(String));
+  expect(mocks.card).not.toHaveBeenCalled(); expect(mocks.wallet).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
+});
 it('sends card purchases past the environment gate to the Stripe card checkout, never Waffo or the wallet checkout', async () => {
   stubStaging(); mocks.gateOpen.value = true;
   for (const method of ['card', 'card_cn'] as const) {
@@ -143,13 +155,24 @@ it('keeps GA ids out of the purchase and stores only well-formed ones beside the
   await expect(f.caller.methodCheckout({ ...card, analytics })).resolves.toMatchObject({ orderId: 'card-order', state: 'open' });
   expect(mocks.card).toHaveBeenLastCalledWith(expect.objectContaining({ purchase: card }));
   expect(JSON.stringify(mocks.card.mock.lastCall)).not.toContain('1700000000');
-  expect(f.rpc).toHaveBeenCalledWith('analytics_store_checkout_ids', { p_user: userId, p_order: 'card-order',
-    p_client: analytics.clientId, p_session: analytics.sessionId, p_requested_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+  expect(f.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', { p_user: userId, p_order: 'card-order',
+    p_client: analytics.clientId, p_session: analytics.sessionId, p_a7s: null,
+    p_requested_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+  // ANALYTICS-A7S: the A7s visitor id alone is kept the same way, and never reaches the purchase.
+  const visitor = '0123456789abcdef0123456789abcdef';
+  const a7s = fixture('user', settings(true));
+  await expect(a7s.caller.methodCheckout({ ...card, a7sVisitor: { id: visitor, capturedAt: new Date().toISOString() } }))
+    .resolves.toMatchObject({ state: 'open' });
+  expect(mocks.card).toHaveBeenLastCalledWith(expect.objectContaining({ purchase: card }));
+  expect(a7s.rpc).toHaveBeenCalledWith('analytics_store_checkout_refs', expect.objectContaining({ p_client: null, p_a7s: visitor }));
+  const badVisitor = fixture('user', settings(true));
+  await expect(badVisitor.caller.methodCheckout({ ...card, a7sVisitor: 'user@example.com' })).resolves.toMatchObject({ state: 'open' });
+  expect(badVisitor.rpc).not.toHaveBeenCalledWith('analytics_store_checkout_refs', expect.anything());
   // Forged values never refuse the purchase and are never stored.
   const forged = fixture('user', settings(true));
   await expect(forged.caller.methodCheckout({ ...card, analytics: { clientId: 'someone@example.com', sessionId: 'x' } }))
     .resolves.toMatchObject({ state: 'open' });
-  expect(forged.rpc).not.toHaveBeenCalledWith('analytics_store_checkout_ids', expect.anything());
+  expect(forged.rpc).not.toHaveBeenCalledWith('analytics_store_checkout_refs', expect.anything());
   // A failed store is statistics only: the checkout still opens.
   const failing = fixture('user', settings(true));
   failing.rpc.mockResolvedValueOnce({ data: null, error: { message: 'down' } });
@@ -159,7 +182,7 @@ it('keeps GA ids out of the purchase and stores only well-formed ones beside the
   await none.caller.methodCheckout(card);
   mocks.card.mockResolvedValueOnce({ orderId: 'card-order', state: 'recovery_required', url: null });
   await none.caller.methodCheckout({ ...card, analytics });
-  expect(none.rpc).not.toHaveBeenCalledWith('analytics_store_checkout_ids', expect.anything());
+  expect(none.rpc).not.toHaveBeenCalledWith('analytics_store_checkout_refs', expect.anything());
   await expect(none.caller.methodCheckout({ ...card, extra: 1 } as typeof card)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
 });
 it('checks the route switch and version before the wallet checkout', async () => {

@@ -3,7 +3,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { UNSURE_INPUT } from "@repo/api/src/shared/agentTurn";
-import { OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
+import { AnsweredQuestion, LinkBox, linkAnswer, OpenQuestionRecord, OTHER_LABEL, QuestionCardView } from "./question-card";
 
 const card = { question: "你的内容主要写给谁？", options: ["刚入行的新人", "有经验的同行", "想转行的人"], recommended: null };
 type Props = Parameters<typeof QuestionCardView>[0];
@@ -150,5 +150,73 @@ describe("OpenQuestionRecord", () => {
     expect(buttons.map(button => button.label)).toEqual(["显示选项"]);
     buttons[0].click();
     expect(onShow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("QuestionCardView: a card with its own box for links (Owner 2026-12-07)", () => {
+  const links = { question: "你有没有对标账号？", options: ["我有对标账号", "我没有对标账号，你帮我找"], recommended: null,
+    input: { option: 0, hint: "粘贴主页链接，多个链接一行一个。", prefix: "我的对标账号：" } };
+
+  it("the link option opens the box instead of answering; the other one answers", () => {
+    const onAnswer = vi.fn();
+    const buttons = clickables(tree({ card: links, onAnswer }));
+    buttons.find(button => button.label.includes("我有对标账号"))!.click();
+    expect(onAnswer).not.toHaveBeenCalled();
+    buttons.find(button => button.label.includes("你帮我找"))!.click();
+    expect(onAnswer).toHaveBeenCalledWith("我没有对标账号，你帮我找", 1);
+    expect(render({ card: links })).toContain('aria-expanded="false"');
+  });
+
+  it("sends the prefix and the links, parted from a number or a label", () => {
+    expect(linkAnswer("我的对标账号：", " 1.https://a.example/x\n抖音:https://b.example/y "))
+      .toBe("我的对标账号：\n1. https://a.example/x\n抖音: https://b.example/y");
+  });
+
+  // Owner 2026-12-07 (i1_1): three addresses without "https://" could not be sent.
+  it("adds https:// to bare addresses instead of turning them away", () => {
+    expect(linkAnswer("我的对标账号：", "www.youtube.com/@DAOJIE\nyoutube.com/@mediastorm6801\n1.www.tiktok.com/@a\n@www.youtube.com/@qiuzhi2046"))
+      .toBe("我的对标账号：\nhttps://www.youtube.com/@DAOJIE\nhttps://youtube.com/@mediastorm6801\n1. https://www.tiktok.com/@a\nhttps://www.youtube.com/@qiuzhi2046");
+    // Already complete addresses and ordinary words stay as typed.
+    expect(linkAnswer("我的对标账号：", "https://www.youtube.com/@a 我喜欢 youtube.com 上的 @b"))
+      .toBe("我的对标账号：\nhttps://www.youtube.com/@a 我喜欢 youtube.com 上的 @b");
+  });
+
+  it("shows one line of explanation under each option", () => {
+    const html = render({ card: { question: "参考哪一类？", options: ["本地同行", "相邻品类"], recommended: null,
+      descriptions: ["同城同行业", "同一批观众"] } });
+    expect(html).toContain("同城同行业");
+    expect(html).toContain("同一批观众");
+  });
+
+  it("the box says how to separate links and cannot send while empty", () => {
+    const html = renderToStaticMarkup(createElement(LinkBox, { hint: links.input.hint, onSend: () => {} }));
+    expect(html).toContain(links.input.hint);
+    expect(html).toContain("<textarea");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>发送链接<\/button>/);
+  });
+});
+
+// POSITIONING-LAYOUT v5 (Owner 2026-12-08): the question first, then the chosen answer; the options not chosen are not shown.
+describe("AnsweredQuestion", () => {
+  const answered = (answer: string, recommended: number | null = null) =>
+    renderToStaticMarkup(createElement(AnsweredQuestion, { card: { ...card, recommended }, answer }));
+  it("shows the question and the answer on the user's side, without the other options", () => {
+    const html = answered("有经验的同行");
+    expect(html).toContain('aria-label="已回答的提问"');
+    expect(html).toContain('data-message-role="user"');
+    expect(html).toContain(card.question);
+    expect(html).toContain("有经验的同行");
+    expect(html).toContain('aria-label="已选"');
+    expect(html).not.toContain("刚入行的新人");
+    expect(html).not.toContain("想转行的人");
+    expect(html).not.toContain(OTHER_LABEL);
+    expect(html).not.toContain("推荐");
+  });
+  it("tags a recommended answer, and only that one", () => {
+    expect(answered("有经验的同行", 1)).toContain("推荐");
+    expect(answered("刚入行的新人", 1)).not.toContain("推荐");
+  });
+  it("keeps a typed answer as it was written", () => {
+    expect(answered("其实两种人都有，先写给新人")).toContain("其实两种人都有，先写给新人");
   });
 });

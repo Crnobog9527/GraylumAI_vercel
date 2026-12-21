@@ -5,6 +5,7 @@ import { Bot } from 'lucide-react';
 import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { ChatPendingStatus } from '@/components/chat/ChatInlineNotice';
 import workStyles from '@/app/(zh-hans)/app/runtime/runtime-work.module.css';
+import photoStyles from './chat-photos.module.css';
 import { DisplayHeading } from './display-heading';
 
 /**
@@ -41,19 +42,31 @@ export function RuntimeEmptyState({ text }: { text: string }) {
   );
 }
 
+/** BILL-ACTUAL #2116: a conversation not read yet (the server's first page, or a read on its way). Never "开始一段对话", which reads as
+ *  if the conversation were gone. */
+export function RuntimeLoadingState() {
+  return (
+    <div role="status" className="mx-auto flex min-h-64 max-w-xl items-center justify-center px-6 py-12 text-center text-[13px] text-[var(--text-tertiary)]">
+      正在读取对话…</div>
+  );
+}
+
 /**
  * One turn: optional date line, the user's message, then the coach's message. `children` is the
  * body of the coach's message (reply, proposal, buttons, notices).
  */
-export function RuntimeTurnView({ dateLabel, userText, completed = false, children }: {
+export function RuntimeTurnView({ dateLabel, userText, photos, completed = false, children }: {
   dateLabel?: string | null;
   userText?: string | null;
+  /** The images the user sent with this message (chat photos, Owner 2026-11-13), as addresses of the signed-in view route. */
+  photos?: readonly string[];
   /** Shows "已完成本轮建议" next to the coach's name. */
   completed?: boolean;
   children?: ReactNode;
 }) {
   return (
     <div>{dateLabel&&<p className={workStyles.dateMarker}>{dateLabel}</p>}<article className={workStyles.turn}>
+      <ChatPhotoStrip photos={photos}/>
       {userText!=null&&<p className={workStyles.userMessage}>{userText}</p>}
       <div className={workStyles.agentMessage}><div className={workStyles.agentIdentity}><img src="/graylum-logo.png" alt=""/>
         <span>Graylum · AI 自媒体陪跑教练</span>{completed&&<span className="ml-2 text-xs opacity-70">已完成本轮建议</span>}</div><div>
@@ -61,6 +74,13 @@ export function RuntimeTurnView({ dateLabel, userText, completed = false, childr
       </div></div>
     </article></div>
   );
+}
+
+/** The images the user sent with a message (chat photos), on every conversation page; nothing when there are none. */
+export function ChatPhotoStrip({ photos }: { photos?: readonly string[] }) {
+  return photos?.length ? <div className={photoStyles.photos} role="group" aria-label="你发的图片">{photos.map((src, index) =>
+    <a key={src} className={photoStyles.photo} href={src} target="_blank" rel="noopener noreferrer">
+      <img src={src} alt={`你发的第 ${index + 1} 张图片`} loading="lazy" decoding="async"/></a>)}</div> : null;
 }
 
 /** A plain reply, or the line that its source is gone. */
@@ -83,10 +103,10 @@ export function RuntimeProposal({ adopted, text }: { adopted: boolean; text: str
 }
 
 /** The user's message right after sending, before the server lists its turn. */
-export function RuntimePendingMessage({ text, sending }: { text: string; sending: boolean }) {
+export function RuntimePendingMessage({ text, sending, accepted }: { text: string; sending: boolean; accepted?: boolean }) {
   return (
     <article className={workStyles.turn} data-message-role="user"><p className={workStyles.userMessage}>{text}
-      <ChatPendingStatus sending={sending}/></p></article>
+      {!accepted && <ChatPendingStatus sending={sending}/>}</p></article>
   );
 }
 

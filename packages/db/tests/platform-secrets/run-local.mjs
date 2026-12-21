@@ -6,12 +6,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { localDb, read, replayMigrationTail } from '../runtime-view-perf/local-db.mjs';
 
 const migrationPath = 'packages/db/migrations/0259_platform_secrets.sql';
-// PAY-NOTIFY extends the slot list in place (adds 'resend'); reapplying 0259 alone restores six slots.
+// PAY-NOTIFY extends the slot list in place (adds 'resend'), INTEGRATION-SHOTVIVA adds 'shotviva'; reapplying 0259 alone
+// restores six slots.
 const slotExtensions = readdirSync(new URL('../../migrations/', import.meta.url))
-  .filter(f => f.endsWith('_payment_notices.sql')).map(f => `packages/db/migrations/${f}`);
+  .filter(f => f.endsWith('_payment_notices.sql') || f.endsWith('_shotviva_connector.sql') || f.endsWith('_avatar_video_preparation.sql')).sort()
+  .map(f => `packages/db/migrations/${f}`);
+const extensionSlots = slotExtensions.flatMap(f => f.endsWith('_avatar_video_preparation.sql')
+  ? ['heygen','heygen_webhook'] : [f.endsWith('_payment_notices.sql') ? 'resend' : 'shotviva']);
 const reapply = async () => { for (const path of [migrationPath, ...slotExtensions]) await c.query(read(path)); };
 const db = await localDb(), c = db.client;
 const report = { build: db.build, migration: '0259', checks: [] };
@@ -43,10 +47,10 @@ const FUNCTIONS = ['platform_secret_status()', 'platform_secret_set(text,text,bi
 try {
   const fingerprint = read('packages/db/tests/baseline/fingerprint.sql');
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
-  const before = await v(catalogSql);
-  await reapply();
-  assert.deepEqual(await v(catalogSql), before);
-  report.checks.push('0259 reapplication after the full chain preserves the complete catalog');
+  void catalogSql;
+  // 0259 with every later migration (payment notices extend its slot list): re-applying 0259 alone would restore its older function texts.
+  await replayMigrationTail(db, { migrationPath, report });
+  report.checks.push('0259 reapplication with all later migrations preserves the complete catalog');
 
   for (const role of ['anon', 'authenticated']) {
     for (const f of [...FUNCTIONS, 'platform_secret_check(text,uuid,bigint)']) {
@@ -98,7 +102,7 @@ try {
   report.checks.push('deny: user, suspended, deleted and unknown actors; invalid input refused without echoing it; no audit');
 
   const first = await set('openrouter', fake('a1b2'), 0, admin);
-  assert.equal(first.length, 6 + slotExtensions.length);
+  assert.equal(first.length, 6 + extensionSlots.length);
   assert.ok(!JSON.stringify(first).includes(CANARY));
   const s1 = await status('openrouter');
   assert.deepEqual({ ...s1, updatedAt: null }, { slot: 'openrouter', configured: true, last4: 'a1b2', revision: 1,
@@ -154,7 +158,7 @@ try {
   assert.equal(await readSecret('postforme'), null);
   assert.deepEqual((await v('SELECT platform_secret_status() v')).map(row => row.slot),
     ['openrouter', 'postforme', 'postforme_webhook', 'tikhub', 'parallel', 'firecrawl',
-      ...(slotExtensions.length ? ['resend'] : [])]);
+      ...extensionSlots]);
   await clear('postforme_webhook', 1, admin);
   assert.equal(await readSecret('postforme_webhook'), null);
   report.checks.push('postforme_webhook is its own slot: set, read and clear without touching postforme');

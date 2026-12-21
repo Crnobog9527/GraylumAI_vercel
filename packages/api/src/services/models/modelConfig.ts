@@ -5,7 +5,9 @@ import { logger } from '../../lib/logger';
 /** Keys of `ai_models.config` that only their own procedures write:
  * `reasoning` (MODEL-REASONING settings) and `pricing` (the OpenRouter price
  * snapshot, MODEL-PRICING-SYNC). */
-export const MANAGED_CONFIG_KEYS = ['reasoning', 'pricing'] as const;
+/** BILL-ACTUAL PR-4: imageInput is a model's image allowance (LIB-2d), moved here from the retired billing profiles. Like prices and
+ * reasoning it is never taken from a generic config save. */
+export const MANAGED_CONFIG_KEYS = ['reasoning', 'pricing', 'imageInput'] as const;
 
 /** `ai_models.config` also holds connection-test state. Every generic config
  * writer drops managed keys sent by the client and keeps the stored ones, so

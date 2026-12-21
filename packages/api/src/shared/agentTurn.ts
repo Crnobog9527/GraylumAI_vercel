@@ -22,6 +22,7 @@ import type { CONTENT_SOURCE_MESSAGES } from './contentSourceMessages';
 import { z } from "zod";
 import type { AgentToolEvent } from './agentWork';
 import type { ResearchTurnEvent } from "./researchTurn";
+import type { StepEvent } from "../services/turn/sse";
 
 // ---------------------------------------------------------------------------
 // Question card
@@ -84,14 +85,25 @@ export const questionCardSchema = z
   .refine(card => card.recommended === null || card.recommended < card.options.length, "recommended out of range");
 export const questionMessageSchema = cardText(AGENT_TURN_MESSAGE_LIMIT);
 /** New calls require all five fields. Legacy storage remains readable separately. */
+/**
+ * Host-only (the model's tool schema has no such field): the option at `option` is not sent on a click; it opens a box in the
+ * card where the user types several lines (profile links), with `hint` saying how. The typed text is sent as a free answer
+ * that starts with `prefix`, so it reads as what it is.
+ */
+const cardInputSchema = z.object({ option: z.number().int().min(0).max(MAX_OPTIONS - 1), hint: cardText(OPTION_MAX_CHARS),
+  prefix: cardText(OPTION_MAX_CHARS) }).strict();
 export const questionToolCardSchema = questionCardSchema.safeExtend({
   message: questionMessageSchema,
   recommendationReason: cardText(AGENT_TURN_MESSAGE_LIMIT).nullable(),
-}).refine(card => card.recommended === null
+  input: cardInputSchema.optional(),
+  /** Host-only: one short line under each option saying what choosing it means (Owner 2026-12-07). */
+  descriptions: z.array(cardText(OPTION_MAX_CHARS)).max(MAX_OPTIONS).optional(),
+}).refine(card => !card.descriptions || card.descriptions.length === card.options.length, "one description per option")
+  .refine(card => !card.input || card.input.option < card.options.length, "input option out of range").refine(card => card.recommended === null
   ? card.recommendationReason === null : card.recommendationReason !== null,
 "recommendation reason must match recommended");
 export type QuestionCard = z.infer<typeof questionCardSchema> & {
-  message?: string; recommendationReason?: string | null;
+  message?: string; recommendationReason?: string | null; input?: z.infer<typeof cardInputSchema>; descriptions?: string[];
 };
 
 /**
@@ -180,6 +192,8 @@ export type AgentTurnEvent =
   // RT-3b PR-3: each research call (running, then its end state) and each selection card, in order (RT-5 renders them).
   | ResearchTurnEvent
   | AgentToolEvent
+  // One tool's start or end on the turn path (usage: docs/launch/tasks/TURN-STEP-LIST.md); the page lists them with TurnStepList.
+  | StepEvent
   | { type: "result"; result: AgentTurnOutcome };
 
 // ---------------------------------------------------------------------------

@@ -15,7 +15,6 @@ import { createSafeInternalError } from '../lib/publicError';
 import { logger } from '../lib/logger';
 
 const DIAGNOSTICS_RUN_FAILURE_MESSAGE = '诊断执行失败，请稍后重试';
-const DIAGNOSTICS_BATCH_RESULTS_FAILURE_MESSAGE = '读取诊断批次结果失败，请稍后重试';
 const DIAGNOSTICS_CLEANUP_FAILURE_MESSAGE = '清理诊断记录失败，请稍后重试';
 
 function logDiagnosticsFallback(message: string, context: Record<string, unknown> = {}) {
@@ -188,7 +187,7 @@ export const diagnosticsRouter = router({
    */
   runCategoryTests: adminProcedure
     .input(z.object({
-      category: z.enum(['ai', 'billing', 'security', 'performance', 'data']),
+      category: z.enum(['ai', 'billing']),
       runType: z.enum(['manual', 'cron', 'ci']).default('manual'),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -235,126 +234,6 @@ export const diagnosticsRouter = router({
     }),
 
   /**
-   * 获取测试定义列表
-   */
-  getTestDefinitions: adminProcedure
-    .query(async ({ ctx }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.userScopedSupabase,
-        supabaseAdmin: ctx.supabaseAdmin,
-        userId: ctx.profileId,
-      });
-
-      return service.getTestDefinitions();
-    }),
-
-  /**
-   * 获取最新测试结果
-   */
-  getLatestResults: adminProcedure
-    .query(async ({ ctx }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.userScopedSupabase,
-        supabaseAdmin: ctx.supabaseAdmin,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const results = await service.getLatestResults();
-        return results;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_latest_results_failed');
-        return [];
-      }
-    }),
-
-  /**
-   * 获取测试历史
-   */
-  getTestHistory: adminProcedure
-    .input(z.object({
-      testId: z.string(),
-      limit: z.number().min(1).max(100).default(10),
-    }))
-    .query(async ({ ctx, input }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.userScopedSupabase,
-        supabaseAdmin: ctx.supabaseAdmin,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const history = await service.getTestHistory(input.testId, input.limit);
-        return history;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_test_history_failed', { limit: input.limit });
-        return [];
-      }
-    }),
-
-  /**
-   * 获取诊断摘要统计
-   */
-  getSummaryStats: adminProcedure
-    .input(z.object({
-      hours: z.number().min(1).max(168).default(24), // 最多 7 天
-    }).optional())
-    .query(async ({ ctx, input }) => {
-      const service = new DiagnosticsService({
-        supabase: ctx.userScopedSupabase,
-        supabaseAdmin: ctx.supabaseAdmin,
-        userId: ctx.profileId,
-      });
-
-      try {
-        const stats = await service.getSummaryStats(input?.hours ?? 24);
-        return stats;
-      } catch (error) {
-        logDiagnosticsFallback('diagnostics_summary_stats_failed', { hours: input?.hours ?? 24 });
-        return createSummaryStatsFallback();
-      }
-    }),
-
-  /**
-   * 获取最近的诊断运行记录
-   */
-  getRecentRuns: adminProcedure
-    .input(z.object({
-      limit: z.number().min(1).max(20).default(5),
-    }).optional())
-    .query(async ({ ctx, input }) => getRecentRunsData(ctx.supabaseAdmin, input?.limit ?? 5)),
-
-  /**
-   * 获取指定批次的结果
-   */
-  getBatchResults: adminProcedure
-    .input(z.object({
-      batchId: z.string(),
-    }))
-    .query(async ({ ctx, input }) => {
-      const { data, error } = await ctx.supabaseAdmin
-        .from('diagnostic_results')
-        .select('*')
-        .eq('batch_id', input.batchId)
-        .order('created_at', { ascending: true });
-
-      if (error) {
-        throw createSafeInternalError(error, DIAGNOSTICS_BATCH_RESULTS_FAILURE_MESSAGE);
-      }
-
-      return (data ?? []).map((row) => ({
-        testId: row.test_id,
-        testName: row.test_name,
-        category: row.category,
-        status: row.status,
-        message: row.message ?? '',
-        details: row.details,
-        latencyMs: row.latency_ms ?? 0,
-        createdAt: row.created_at,
-      }));
-    }),
-
-  /**
    * 清理旧的诊断记录
    */
   cleanupOldResults: adminProcedure
@@ -377,13 +256,6 @@ export const diagnosticsRouter = router({
         message: `已清理 ${daysToKeep} 天前的诊断记录`,
       };
     }),
-
-  /**
-   * 系统健康检查 (快速)
-   * 不运行完整测试，只检查关键状态
-   */
-  healthCheck: adminProcedure
-    .query(async ({ ctx }) => getDiagnosticsHealthCheck(ctx.userScopedSupabase, ctx.supabaseAdmin)),
 });
 
 export default diagnosticsRouter;

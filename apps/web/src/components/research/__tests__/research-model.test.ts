@@ -1,21 +1,27 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from "vitest";
 import {
-  cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
+  benchmarkLabel, cellSourceNumbers, cellText, formatCount, formatFrequency, formatLastUpdate, formatRate, numberSources,
 } from "../benchmark-table-model";
-import { callCredits, DATA_SOURCE_NOTE, describeCall, MISSING_TEXT } from "../research-model";
+import { callCredits, creditAmount, DATA_SOURCE_NOTE, describeCall, MISSING_TEXT } from "../research-model";
 import {
   buildCandidateSubmission, buildKeywordSubmission, cardErrorText, initialKeywordDraft, keywordProblem,
 } from "../selection-card-model";
 import { formatEvidenceTime, publicLink } from "../evidence-list";
 import { describeRequest } from "../research-model";
 import { refreshErrorText } from "../refresh-button";
-import { chargeText } from "../search-charges";
+import { chargeText, searchSubtotal } from "../search-charges";
 import { toEvidenceEntries, toSearchCharges } from "../research-api";
 import { CALLS, CANDIDATE_CARD, CHARGES, FOLLOW_UP_CARD, KEYWORD_CARD, NOW, ROWS } from "./fixtures";
 
 describe("describeCall", () => {
   const views = CALLS.map(describeCall);
+
+  it("says 对标数据暂时取不到 when the supplier itself could not serve the call, and keeps 没有取到数据 for an empty answer (round 13)", () => {
+    const failed = CALLS.find(call => call.state === "failed")!;
+    expect(describeCall({ ...failed, unavailable: true })).toMatchObject({ state: "missing", detail: "对标数据暂时取不到，请稍后再试。" });
+    expect(describeCall(failed)).toMatchObject({ state: "missing", detail: "这次没有取到数据。" });
+  });
 
   it("maps the four stream states to 成功 / 这次没查到 / 待核 and 正在搜", () => {
     expect(views.map(view => view.state)).toEqual(["success", "success", "pending", "missing", "running"]);
@@ -30,6 +36,31 @@ describe("describeCall", () => {
     for (const word of ["tikhub", "parallel", "firecrawl", "TikHub", "Parallel", "Firecrawl", "美元", "积分", "$"]) {
       expect(shown).not.toContain(word);
     }
+  });
+
+  it("rounds a call's high-precision credits to at most 2 decimals for display", () => {
+    expect(creditAmount("1.5999999999")).toBe("1.6");
+    expect(creditAmount("0.30")).toBe("0.3");
+    expect(creditAmount("0.004")).toBe("<0.01");
+    expect(creditAmount("12")).toBe("12");
+    expect(creditAmount("abc")).toBeNull();
+    // Rounded on the decimal text: a float would make 1.005 into 1 and 0.285 into 0.28.
+    expect(creditAmount("1.005")).toBe("1.01");
+    expect(creditAmount("0.285")).toBe("0.29");
+    expect(creditAmount("0.0049999")).toBe("<0.01");
+    expect(creditAmount("0.005")).toBe("0.01");
+    expect(creditAmount("0.05")).toBe("0.05");
+    expect(creditAmount("9.999")).toBe("10");
+    expect(creditAmount("0.000")).toBe("0");
+    for (const bad of ["", "-1", "1.", ".5", "1e3", " 1"]) expect(creditAmount(bad)).toBeNull();
+    // The step list (turn 6640's web_fetch) and the credit record's search lines use the same rounding.
+    expect(callCredits({ state: "succeeded", credits: "1.5999999999" })).toBe("1.6 积分");
+    expect(callCredits({ state: "succeeded", credits: "0.004" })).toBe("<0.01 积分");
+    expect(callCredits({ state: "succeeded", credits: "abc" })).toBeNull();
+    expect(chargeText({ callId: "x", tool: "web_fetch", args: { url: "https://example.com" }, settlement: "tool_usage",
+      userCredits: "1.5999999999" })).toBe("1.6 积分");
+    expect(chargeText({ callId: "y", tool: "web_fetch", args: {}, settlement: "tool_usage", userCredits: "0.004" })).toBe("<0.01 积分");
+    expect(chargeText({ callId: "z", tool: "web_fetch", args: {}, settlement: "tool_usage", userCredits: "abc" })).toBe("已计费");
   });
 
   it("shows the user's settled credits of a finished call only", () => {
@@ -95,7 +126,20 @@ describe("benchmark table", () => {
     expect(cellText({ ...youtube, platform: "tiktok" }, "followers", NOW)).toBe("1.9 万");
     expect(formatCount(0)).toBe("0");
     expect(formatLastUpdate("2026-10-13T10:00:00Z", NOW)).toBe("2026-10-13（1 天前）");
+    // 20:30 UTC on 31 Oct is already 1 Nov east of UTC: the date is the UTC one whatever the viewer's zone.
+    expect(formatLastUpdate("2026-10-31T20:30:00Z", NOW)).toContain("2026-10-31");
     expect(cellText(ROWS[1]!, "medianViews", NOW)).toBe(MISSING_TEXT);
+  });
+
+  it("never promotes a channel ID to the display name or the source label", () => {
+    const account = "UC" + "x".repeat(22);
+    const row = { ...ROWS[0]!, platform: "youtube" as const, account };
+    expect(benchmarkLabel(row, 0)).toBe("频道 1（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: account }, 1)).toBe("频道 2（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: "@craft手作" }, 0)).toBe("@craft手作");
+    expect(numberSources([row]).entries[0]?.account).toBe("YouTube 频道 1（未获取名称）");
+    expect(benchmarkLabel({ ...row, displayName: account + " · 活跃度待核对" }, 2)).toBe("频道 3（未获取名称） · 活跃度待核对");
+    expect(row.account).toBe(account);
   });
 
   it("numbers sources by evidence record in reading order; a missing cell cites nothing", () => {
@@ -109,7 +153,7 @@ describe("benchmark table", () => {
 
 describe("search charges and evidence", () => {
   it("shows an amount only for a paid search and says free otherwise", () => {
-    expect(CHARGES.map(chargeText)).toEqual(["0.3 积分", "1 积分", "没取到数据，不收费", "结果待核，不收费", "不收费（这次没有拿到用量记录）"]);
+    expect(CHARGES.map(chargeText)).toEqual(["0.3 积分", "1.6 积分", "没取到数据，不收费", "结果待核，不收费", "不收费（这次没有拿到用量记录）"]);
   });
 
   it("links only plain public http(s) sources", () => {
@@ -133,6 +177,30 @@ describe("server rows from research.toolCharges and research.evidence", () => {
     ]);
     expect(charges.map(charge => charge.callId)).toEqual(["a", "c"]);
     expect(charges.map(chargeText)).toEqual(["0.25 积分", "结算中"]);
+  });
+
+  it("rebuilds what a turn's subcall searched for from its own query and platform", () => {
+    const charges = toSearchCharges([
+      { callId: "a", toolName: "web_search", args: null, source: "tool_usage", credits: "6", query: "咖啡", platform: "web" },
+      { callId: "b", toolName: "social_search", args: null, source: "tool_usage", credits: "1", query: "穿搭", platform: "douyin" },
+      { callId: "c", toolName: "social_account", args: null, source: "tool_unknown", credits: null, query: "sample", platform: "douyin" },
+      { callId: "d", toolName: "benchmark_fetch", args: null, source: "tool_usage", credits: "1", query: "aa_one", platform: "tiktok" },
+      { callId: "e", toolName: "benchmark_discover", args: null, source: "tool_usage", credits: "1", query: "咖啡店", platform: "douyin",
+        dataKind: "search" },
+      { callId: "f", toolName: "benchmark_discover", args: null, source: "tool_usage", credits: "1", query: "acct_x", platform: "douyin",
+        dataKind: "account_profile" },
+      { callId: "g", toolName: "benchmark_discover", args: null, source: "tool_usage", credits: "1", query: "咖啡 对标", platform: "web",
+        dataKind: "web_search" },
+    ]);
+    expect(charges.map(charge => describeRequest(charge.tool, charge.args)?.query)).toEqual(["咖啡", "穿搭", "sample", "aa_one", "咖啡店", "acct_x", "咖啡 对标"]);
+    expect(charges.slice(4).map(charge => describeRequest(charge.tool, charge.args)?.line)).toEqual(
+      expect.arrayContaining([expect.stringContaining("关键词作品"), expect.stringContaining("账号资料"), "网页搜索"]));
+  });
+
+  it("a discovery subcall that searched accounts is not worded as keyword posts", () => {
+    const [charge] = toSearchCharges([{ callId: "h", toolName: "benchmark_discover", args: null, source: "tool_usage", credits: "1",
+      query: "baby meal prep", platform: "tiktok", dataKind: "account_search" }]);
+    expect(describeRequest(charge!.tool, charge!.args)).toEqual({ query: "baby meal prep", line: "TikTok · 搜索账号" });
   });
 
   it("maps evidence rows without inventing a route or a title", () => {
@@ -161,4 +229,14 @@ describe("review round 2", () => {
     expect(describeRequest("benchmark_fetch", { accounts })?.query).toBe("选中的对标账号（共 2 个）");
     expect(describeRequest("benchmark_fetch", { accounts: accounts.slice(0, 1) })?.query).toBe("a");
   });
+});
+
+it("totals paid search amounts before rounding and waits for settlement", () => {
+  const paid = { ...CHARGES[0]!, settlement: "tool_usage" as const, userCredits: "6" };
+  expect(searchSubtotal(Array(9).fill(paid))).toBe("54");
+  expect(searchSubtotal(Array(12).fill(paid))).toBe("72");
+  expect(searchSubtotal(["0.004", "0.001"].map(userCredits => ({ ...paid, userCredits })))).toBe("0.01");
+  expect(searchSubtotal([paid, { ...paid, settlement: null }])).toBeNull();
+  expect(searchSubtotal([paid, { ...paid, userCredits: null }])).toBeNull();
+  expect(searchSubtotal([paid, { ...paid, settlement: "tool_failed_charged" }])).toBe("6");
 });

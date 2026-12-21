@@ -3,7 +3,10 @@
 // (get_user_info, get_user_posted_notes, handler_user_profile, fetch_user_post_videos; 2 public accounts each, about
 // 0.08 USD at the documented 0.01 USD per call). The fixtures keep the real field structure and numbers but replace
 // every account name, id, title and link. No test reaches TikHub.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// Xiaohongshu is closed for launch (Owner 2026-12-11, shared/platformAvailability.ts). These tests keep its dormant
+// routes working for when it reopens, so they run with it open; the closed behaviour is tested in comingSoon.test.ts.
+vi.mock('../../../../shared/platformAvailability', async original => ({ ...(await original<object>()), platformComingSoon: () => false }));
 import { BENCHMARK_CAPABLE_PLATFORMS, researchToolsConfigSchema } from '../config';
 import { callTikhub, tikhubRouteId } from '../tikhub';
 import { FIXED_NOW, failingFetch, hangingFetch, jsonFetch } from './fetchDoubles';

@@ -78,7 +78,7 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
    * The conversation cannot take an answer right now: a reply is running, the draft is read-only, or another step
    * than the latest mentor turn's is shown (the continuation is sent on the shown step).
    */
-  disabled: boolean;
+  disabled: boolean | "busy";
   onConfirmed?: (confirmation: CardConfirmation) => void;
 }) {
   const utils = trpc.useUtils();
@@ -97,9 +97,9 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
   return (
     <div aria-label="研究选择卡" className="space-y-3">
       {rows.map(({ card, confirmation }) => card.kind === "keywords"
-        ? <KeywordCardView key={card.cardId} card={card} confirmation={confirmation} disabled={disabled}
+        ? <KeywordCardView key={card.cardId} card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
           onConfirm={submission => submit(card.cardId, submission)}/>
-        : <CandidateCardView key={card.cardId} card={card} confirmation={confirmation} disabled={disabled}
+        : <CandidateCardView key={card.cardId} card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
           onConfirm={submission => submit(card.cardId, submission)}/>)}
     </div>
   );
@@ -180,14 +180,18 @@ export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
   );
 }
 
+/** Delays (ms) of the bounded re-reads after a turn settles. */
+export const SETTLE_REREAD_MS = [1500, 4000, 9000] as const;
+
 /**
  * Cards, then the benchmark table, under the positioning conversation. `settledTurns` counts the session's saved
  * mentor turns: each new one re-reads both, since a turn's account fetches commit their rows only as it finishes.
  * `onSend` sends one mentor message on the page's behalf: after a card is confirmed, and for a refresh (with the
  * one-time grant the host issued).
  */
-export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, ...props }:
+export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, ...props }:
   Omit<Parameters<typeof ResearchSessionCards>[0], "onConfirmed"> & {
+  tablePlaced?: boolean;
   settledTurns: number;
   onSend: (text: string, researchRefreshId?: string) => void | Promise<void>;
   /** The host's latest "the discovery round goes on" signal (`useResearchCalls().continuation`). */
@@ -208,11 +212,11 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
   const toSend = useMemo(() => continuationToSend(continuation, stored), [continuation, stored]);
   const counts = autoContinue ? roundCounts(autoContinue.sentPerRound, stored) : null;
   const decision = autoContinue && counts
-    ? autoContinueDecision(toSend, autoContinue.sentFor, counts, props.disabled) : "none";
+    ? autoContinueDecision(toSend, autoContinue.sentFor, counts, Boolean(props.disabled)) : "none";
   // A stored round may have been cached while the panel waited, and the user may have sent something else since: ask the host
   // again right before sending, and only send the turn it still reports and while the conversation still takes a message.
-  const disabledNow = useRef(props.disabled);
-  disabledNow.current = props.disabled;
+  const disabledNow = useRef(Boolean(props.disabled));
+  disabledNow.current = Boolean(props.disabled);
   const checking = useRef(new Set<string>());
   // The confirmation below may still be in flight when the user leaves this step or page: a panel that is gone sends nothing.
   const mounted = useRef(true);
@@ -242,25 +246,34 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `counts` is derived from the other inputs
   }, [decision, toSend, continuation, autoContinue, onSend, sessionId, utils]);
   const batch = autoContinue?.batch ?? 0;
+  // History lists a turn once its reply is saved, which can be a moment before the turn's account fetch commits its rows
+  // (benchmark row, shortfall card). One read at that signal can miss them, and nothing else re-reads before the 30 s stale
+  // time ends (batch 11-23-2: card and new row appeared only after a reload). So the signal also re-reads on a short bounded
+  // schedule. Only the host's own database reads: no model or supplier call.
   useEffect(() => {
     if (seen.current === settledTurns) return;
     seen.current = settledTurns;
-    void utils.research.cards.invalidate({ sessionId });
-    void utils.research.benchmarks.invalidate({ sessionId });
-    void utils.research.shortfall.invalidate({ sessionId });
-    void utils.runtime.reportPreflight.invalidate({ sessionId });
-    void utils.research.unfinishedRound.invalidate({ sessionId });
+    const reread = () => {
+      void utils.research.cards.invalidate({ sessionId });
+      void utils.research.benchmarks.invalidate({ sessionId });
+      void utils.research.shortfall.invalidate({ sessionId });
+      void utils.runtime.reportPreflight.invalidate({ sessionId });
+      void utils.research.unfinishedRound.invalidate({ sessionId });
+    };
+    reread();
+    const timers = SETTLE_REREAD_MS.map(delay => setTimeout(reread, delay));
+    return () => timers.forEach(clearTimeout);
   }, [settledTurns, sessionId, utils]);
   return (
     <>
       {decision === "limit"
         ? <p className={styles.hint}>已经自动接着搜了 {AUTO_CONTINUE_LIMIT} 次，回复"继续"可以接着搜完这一轮。</p>
-        : batch > 0 && props.disabled && <p className={styles.hint} role="status">正在扩大搜索，第 {batch + 1} 批…已经查过的不会重复收费。</p>}
+        : batch > 0 && Boolean(props.disabled) && <p className={styles.hint} role="status">正在扩大搜索，第 {batch + 1} 批…已经查过的不会重复收费。</p>}
       <ResearchSessionCards {...props} onConfirmed={confirmation => void onSend(researchConfirmedInput(confirmation))}/>
-      <ResearchShortfallCard sessionId={sessionId} disabled={props.disabled}
+      <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
         onChosen={(choice, qualified) => void onSend(shortfallChoiceInput(choice, qualified))}/>
-      <ResearchSessionBenchmarks sessionId={sessionId} disabled={props.disabled}
-        onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>
+      {!tablePlaced && <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}
+        onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>}
     </>
   );
 }

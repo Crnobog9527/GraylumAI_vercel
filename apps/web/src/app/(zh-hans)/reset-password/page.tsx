@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { AuthStatusBanner, type AuthStatus } from '@/components/auth/AuthStatusBanner';
 import {
   AUTH_INPUT_CLASS,
+  AUTH_LABEL_CLASS,
   AUTH_LINK_CLASS,
   AUTH_PRIMARY_BUTTON_CLASS,
   AuthPageCard,
@@ -52,12 +53,14 @@ export default function ResetPasswordPage() {
   if (phase.kind === 'signout-pending') notice = { tone: 'info', message: SIGNOUT_PENDING_MESSAGE };
   const signOutRetry = phase.kind === 'signout-pending' || (phase.kind === 'blocked' && !phase.signedOut);
 
+  // The form below exists only once the recovery session has been checked in the browser, so it is never on the page before its scripts.
+  // method="post" is the backstop: a native submit must never put a field in the URL.
   return (
     <AuthPageCard icon={LockKeyhole} title="设置新密码" description="新密码至少 8 位。设置成功后，所有设备都需要用新密码重新登录。">
       {phase.kind === 'ready' ? (
-        <form className="space-y-4" onSubmit={handleSubmit}>
+        <form className="space-y-4" method="post" onSubmit={handleSubmit}>
           <div className="space-y-2">
-            <Label htmlFor="new-password" className="text-[#f2f2f2]">
+            <Label htmlFor="new-password" className={AUTH_LABEL_CLASS}>
               新密码
             </Label>
             <Input
@@ -73,7 +76,7 @@ export default function ResetPasswordPage() {
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="confirm-password" className="text-[#f2f2f2]">
+            <Label htmlFor="confirm-password" className={AUTH_LABEL_CLASS}>
               确认新密码
             </Label>
             <Input
@@ -107,8 +110,10 @@ export default function ResetPasswordPage() {
       )}
 
       <div
-        className="flex flex-wrap items-center gap-4 rounded-2xl border px-4 py-4 text-sm text-[#afafaf]"
-        style={{ borderColor: 'rgba(255,255,255,0.08)' }}
+        className={
+          'flex flex-wrap items-center gap-4 rounded-xl border border-[var(--pub-line)] bg-[var(--gl-surface-subtle)] px-4 py-4 text-sm '
+          + 'text-[var(--pub-body)]'
+        }
       >
         {signOutRetry && (
           <button

@@ -6,6 +6,7 @@ import {
   runDailyBillingReconciliation,
   runBillingEngineV15ReadinessAudit,
 } from '../billingReconciliation';
+import { readScheduledHolds } from '../billingReservations';
 
 function createMockSupabase(data: {
   tokenStats?: Array<Record<string, unknown>>;
@@ -14,8 +15,9 @@ function createMockSupabase(data: {
   creditTransactions?: Array<Record<string, unknown>>;
   paymentOrders?: Array<Record<string, unknown>>;
   launchBaselineAt?: unknown;
-  researchTotals?: {count:number;credits:number};
+  researchTotals?: {count:number;credits:number;turnOtherCredits?:number};
   calls?: { settledCalls: number; mismatched: number; sample: string[] };
+  turns?: { settledTurns: number; mismatched: number; sample: Array<{ actorId: string; turnId: string }> };
   sources?: { mismatched: number; sample: Array<{ kind: string; id: string }> };
 }) {
   const tables: Record<string, Array<Record<string, unknown>>> = {
@@ -53,6 +55,7 @@ function createMockSupabase(data: {
         completedPaymentOrders: completed.length,
         completedPaymentAmount: sum(completed, 'amount_total'),
         calls: data.calls ?? { settledCalls: 0, mismatched: 0, sample: [] },
+        turns: data.turns ?? { settledTurns: 0, mismatched: 0, sample: [] },
         sources: data.sources ?? { mismatched: 0, sample: [] },
         entries: { unattributed: 0, notApplied: 0 },
       }, error: null };
@@ -86,6 +89,67 @@ describe('runDailyBillingReconciliation', () => {
     expect(result.success).toBe(false);
     expect(result.summary.settledCalls).toBe(1500);
     expect(result.mismatches).toEqual(['Call ledger rows do not match the charge for 1 of 1500 settled calls (call-1)']);
+  });
+
+  it('alarms on a settled turn whose ledger rows do not match its charge (V2-12 R7)', async () => {
+    const result = await runDailyBillingReconciliation(createMockSupabase({
+      turns: { settledTurns: 40, mismatched: 1, sample: [{ actorId: 'user-1', turnId: '77' }] },
+    }), new Date('2026-03-10T00:00:00Z'));
+    expect(result.success).toBe(false);
+    expect(result.summary.settledTurns).toBe(40);
+    expect(result.summary.turnLedgerMismatches).toBe(1);
+    expect(result.mismatches).toEqual(['Turn ledger rows do not match the charge for 1 of 40 settled turns (user-1:77)']);
+  });
+
+  it('passes when every settled turn balances against the ledger (V2-12 R7)', async () => {
+    const result = await runDailyBillingReconciliation(createMockSupabase({
+      turns: { settledTurns: 40, mismatched: 0, sample: [] },
+    }), new Date('2026-03-10T00:00:00Z'));
+    expect(result.summary.settledTurns).toBe(40);
+    expect(result.summary.turnLedgerMismatches).toBe(0);
+    expect(result.mismatches).toEqual([]);
+  });
+
+  it('reads a database that has no turns block yet as zero turns', async () => {
+    const supabase = createMockSupabase({});
+    const rpc = supabase.rpc;
+    supabase.rpc = async (name: string) => {
+      const out = await rpc(name);
+      if (out.data && typeof out.data === 'object') delete (out.data as Record<string, unknown>).turns;
+      return out;
+    };
+    const result = await runDailyBillingReconciliation(supabase, new Date('2026-03-10T00:00:00Z'));
+    expect(result.summary.settledTurns).toBe(0);
+  });
+
+  it('reads a database without the old call ledger block as zero calls and no call mismatch', async () => {
+    const supabase = createMockSupabase({});
+    const rpc = supabase.rpc;
+    supabase.rpc = async (name: string) => {
+      const out = await rpc(name);
+      if (out.data && typeof out.data === 'object') delete (out.data as Record<string, unknown>).calls;
+      return out;
+    };
+    const result = await runDailyBillingReconciliation(supabase, new Date('2026-03-10T00:00:00Z'));
+    expect(result.summary.settledCalls).toBe(0);
+    expect(result.summary.callLedgerMismatches).toBe(0);
+    expect(result.mismatches).toEqual([]);
+  });
+
+  it('a call ledger block that is present is still checked: a malformed one fails closed and a mismatch alarms', async () => {
+    const malformed = createMockSupabase({});
+    const rpc = malformed.rpc;
+    malformed.rpc = async (name: string) => {
+      const out = await rpc(name);
+      if (name === 'billing_reconcile_day' && out.data) (out.data as Record<string, unknown>).calls = { settledCalls: 'x' };
+      return out;
+    };
+    await expect(runDailyBillingReconciliation(malformed, new Date('2026-03-10T00:00:00Z')))
+      .rejects.toThrow('Invalid daily billing reconciliation totals');
+    const result = await runDailyBillingReconciliation(createMockSupabase({ calls: { settledCalls: 5, mismatched: 1, sample: ['call-1'] } }),
+      new Date('2026-03-10T00:00:00Z'));
+    expect(result.success).toBe(false);
+    expect(result.mismatches).toEqual(['Call ledger rows do not match the charge for 1 of 5 settled calls (call-1)']);
   });
 
   it('alarms when a credit source disagrees with the source ledger (ARCH-FIX E2)', async () => {
@@ -207,6 +271,17 @@ describe('runDailyBillingReconciliation', () => {
     expect(result.success).toBe(true);
     expect(result.summary).toMatchObject({ tokenStatsCredits: 1000, researchSettledCredits: 359,
       reportFixedPriceCredits: 1000, fusionReviewFixedPriceCredits: 7500, settledCredits: 9859 });
+  });
+
+  it('adds up turn settlements through the research summary', async () => {
+    const result = await runDailyBillingReconciliation(createMockSupabase({
+      researchTotals: { count: 1, credits: 6, turnOtherCredits: 24 },
+      billingHistory: [{ operation_type: 'settle', amount: -30 }],
+      creditTransactions: [{ type: 'consumption', ledger_type: 'spend', reason_code: 'turn_spend', counts_as_spend: true,
+        source_type: 'ai_task', idempotency_key: 'turn:1:spend', amount: -30 }],
+    }), new Date('2026-03-10T00:00:00Z'));
+    expect(result.mismatches).toEqual([]);
+    expect(result.summary).toMatchObject({ researchSettledCredits: 6, turnOtherCredits: 24, settledCredits: 30 });
   });
 
   it('fails closed when a fixed-price spend key has inconsistent ledger facts', async () => {
@@ -2310,5 +2385,134 @@ describe('BILL-1 acceptance repair', () => {
     const finding = audit.findings.find(f => f.code === 'annual_monthly_release_period_missing');
     expect(finding?.metadata).toMatchObject({ releaseBlockedByUntrustedGrantIds: [rows.subscriptionCreditGrants[0].id], automaticReleaseAuthorized: false });
     expect(audit.success).toBe(false);
+  });
+});
+
+// Daily-job false positives (2026-11-06): an unresolved reservation is one summarised finding; a young one (a turn in progress, a
+// paused round waiting for its 24 h refund) is a warning, the oldest being older than 48 h (or undated) is an error, one created
+// before the launch baseline is historical, and the scan is linear. Nothing here closes or refunds a reservation.
+describe('billing reservations without a terminal record', () => {
+  const baseline = new Date('2026-09-04T05:16:53Z');
+  const now = new Date('2026-09-13T12:00:00Z');
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const hold = (id: string, user_id: string, created_at: string | null, amount = -113) =>
+    ({ id, user_id, operation_type: 'pre_deduct', amount, ...(created_at ? { created_at } : {}) });
+  const audit = (billingHistory: Array<Record<string, unknown>>) =>
+    buildBillingEngineV15ReadinessAudit(createReadinessRows({ billingHistory }), { launchBaselineAt: baseline, now });
+  // The default rows carry an unrelated annual-release finding, so what fails the audit is judged on the reservation finding alone.
+  const failsOnReservation = (result: ReturnType<typeof audit>) =>
+    result.findings.some(f => f.code === 'billing_reservation_unresolved' && f.severity === 'error');
+  const reservation = (result: ReturnType<typeof audit>) => result.findings.find(f => f.code === 'billing_reservation_unresolved');
+
+  it('reports a young reservation as a warning that does not fail the audit', () => {
+    const result = audit([hold('h1', 'u1', hoursAgo(2))]);
+    expect(reservation(result)).toMatchObject({ severity: 'warning', scope: 'launch', metadata: expect.objectContaining({ count: 1, oldestAgeHours: 2, automaticRefundAllowed: false }) });
+    expect(failsOnReservation(result)).toBe(false);
+    expect(result.summary.unresolvedReservations).toEqual({ count: 1, oldestAgeHours: 2, accounts: 1, credits: 113 });
+  });
+
+  it('turns an error when the oldest reservation is older than 48 hours, but not at exactly 48', () => {
+    expect(reservation(audit([hold('h1', 'u1', hoursAgo(48))]))?.severity).toBe('warning');
+    const old = audit([hold('h1', 'u1', hoursAgo(49))]);
+    expect(reservation(old)?.severity).toBe('error');
+    expect(failsOnReservation(old)).toBe(true);
+  });
+
+  it('compares the age in milliseconds: 48 hours and one minute is already an error', () => {
+    expect(reservation(audit([hold('h1', 'u1', new Date(now.getTime() - 48 * 3_600_000 - 60_000).toISOString())]))?.severity).toBe('error');
+  });
+
+  // PUBLISH-SCHEDULE: a scheduled publish holds its credits from confirmation until its scheduled time.
+  const scheduledAudit = (billingHistory: Array<Record<string, unknown>>, scheduled: Array<[string, number]>) =>
+    buildBillingEngineV15ReadinessAudit(createReadinessRows({ billingHistory, scheduledHolds: new Map(scheduled) }),
+      { launchBaselineAt: baseline, now });
+  const hoursFromNow = (hours: number) => now.getTime() + hours * 3_600_000;
+
+  it('ages a scheduled publish hold from its scheduled time: a 5-day-old hold for a post due tomorrow is no error', () => {
+    const result = scheduledAudit([hold('h1', 'u1', hoursAgo(120))], [['h1', hoursFromNow(24)]]);
+    expect(reservation(result)).toMatchObject({ severity: 'warning', metadata: expect.objectContaining({ oldestAgeHours: 0 }) });
+    expect(failsOnReservation(result)).toBe(false);
+  });
+
+  it('still reports an ordinary hold older than 48 hours next to scheduled ones', () => {
+    const result = scheduledAudit([hold('h1', 'u1', hoursAgo(120)), hold('h2', 'u2', hoursAgo(49))], [['h1', hoursFromNow(24)]]);
+    expect(reservation(result)).toMatchObject({ severity: 'error', metadata: expect.objectContaining({ oldestAgeHours: 49 }) });
+  });
+
+  it('reports a scheduled publish hold once its scheduled time is more than 48 hours past', () => {
+    expect(reservation(scheduledAudit([hold('h1', 'u1', hoursAgo(120))], [['h1', now.getTime() - 47 * 3_600_000]]))?.severity)
+      .toBe('warning');
+    expect(reservation(scheduledAudit([hold('h1', 'u1', hoursAgo(120))], [['h1', now.getTime() - 49 * 3_600_000]]))?.severity)
+      .toBe('error');
+  });
+
+  it('reads the scheduled holds from the database; anything unreadable leaves every hold aged from its creation', async () => {
+    const rpc = (result: unknown) => ({ rpc: async () => result }) as never;
+    expect(await readScheduledHolds(rpc({ data: [{ preDeductId: 'h1', scheduledAt: '2026-09-14T12:00:00Z' },
+      { preDeductId: 'h2', scheduledAt: 'nope' }, { scheduledAt: '2026-09-14T12:00:00Z' }], error: null })))
+      .toEqual(new Map([['h1', Date.parse('2026-09-14T12:00:00Z')]]));
+    expect(await readScheduledHolds(rpc({ data: null, error: { message: 'x' } }))).toEqual(new Map());
+    expect(await readScheduledHolds({ rpc: async () => { throw new Error('down'); } } as never)).toEqual(new Map());
+  });
+
+  it('treats a creation time far in the future like an unreadable one', () => {
+    expect(reservation(audit([hold('h1', 'u1', hoursAgo(-5))]))?.severity).toBe('error');
+  });
+
+  it('checks every reservation when there is no launch baseline', () => {
+    const result = buildBillingEngineV15ReadinessAudit(createReadinessRows({ billingHistory: [hold('h1', 'u1', '2026-09-01T00:00:00Z')] }), { now });
+    expect(result.findings.find(f => f.code === 'billing_reservation_unresolved')).toMatchObject({ severity: 'error' });
+    expect(result.historicalFindings).toEqual([]);
+  });
+
+  it('treats a reservation with no readable creation time as old', () => {
+    expect(reservation(audit([hold('h1', 'u1', null)]))?.severity).toBe('error');
+  });
+
+  it('summarises several reservations in one finding with count, oldest age, accounts and credits', () => {
+    const result = audit([hold('h1', 'u1', hoursAgo(120), -113), hold('h2', 'u2', hoursAgo(30), -156), hold('h3', 'u2', hoursAgo(5), -50)]);
+    expect(result.findings.filter(f => f.code === 'billing_reservation_unresolved')).toHaveLength(1);
+    expect(reservation(result)).toMatchObject({
+      severity: 'error',
+      message: expect.stringContaining('count=3, oldestAgeHours=120, accounts=2, credits=319'),
+      metadata: expect.objectContaining({ count: 3, accounts: 2, credits: 319, holdIds: ['h1', 'h2', 'h3'] }),
+    });
+    expect(result.summary.unresolvedReservations).toEqual({ count: 3, oldestAgeHours: 120, accounts: 2, credits: 319 });
+  });
+
+  it('counts reservations created before the launch baseline as historical and keeps the later ones enforced', () => {
+    const result = audit([hold('old', 'u1', '2026-09-01T00:00:00Z'), hold('new', 'u2', hoursAgo(3))]);
+    expect(result.historicalFindings.find(f => f.code === 'billing_reservation_unresolved')).toMatchObject({ scope: 'historical', metadata: expect.objectContaining({ count: 1, preBaseline: true }) });
+    expect(reservation(result)).toMatchObject({ severity: 'warning', metadata: expect.objectContaining({ count: 1, preBaseline: false }) });
+    expect(failsOnReservation(result)).toBe(false);
+    expect(failsOnReservation(audit([hold('old', 'u1', '2026-09-01T00:00:00Z')]))).toBe(false);
+  });
+
+  it('still counts every reservation as unresolved evidence for the balance check', () => {
+    const rows = createReadinessRows({
+      profiles: [{ id: 'legacy', credits: 6891, created_at: '2026-05-22T10:47:23Z' }], creditTransactions: [{ user_id: 'legacy', amount: 6841 }],
+      paymentOrders: [], subscriptions: [], subscriptionCreditGrants: [], billingHistory: [hold('hold', 'legacy', hoursAgo(1), -50)],
+    });
+    const result = buildBillingEngineV15ReadinessAudit(rows, { launchBaselineAt: baseline, now });
+    expect(result.findings.find(f => f.code === 'profile_ledger_balance_mismatch')?.metadata).toMatchObject({ unresolvedPreDeductIds: ['hold'], reservationEvidenceComplete: true });
+  });
+
+  it('closes a reservation only by a record of the same user that names it', () => {
+    const closing = (user_id: string) => ({ user_id, operation_type: 'settle', metadata: { preDeductId: 'h1' } });
+    expect(reservation(audit([hold('h1', 'u1', hoursAgo(80)), closing('u2')]))).toBeDefined();
+    expect(reservation(audit([hold('h1', 'u1', hoursAgo(80)), closing('u1')]))).toBeUndefined();
+  });
+
+  it('scans a large history in linear time', () => {
+    const history: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < 40_000; i += 1) {
+      history.push(hold(`h${i}`, `u${i % 500}`, hoursAgo(100)));
+      history.push({ user_id: `u${i % 500}`, operation_type: 'settle', metadata: { preDeductId: `h${i}` } });
+    }
+    history.push(hold('open', 'u1', hoursAgo(1)));
+    const started = Date.now();
+    const result = audit(history);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(reservation(result)).toMatchObject({ severity: 'warning', metadata: expect.objectContaining({ count: 1 }) });
   });
 });

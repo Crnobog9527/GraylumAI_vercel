@@ -1,12 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { processAccountErasure, type ErasureStorageAdapter } from './processor';
-import type { BillingRpc } from '../bill2/service';
+import { LOCAL_CLEANUP_TIMEOUT_MS, processAccountErasure, type ErasureStorageAdapter } from './processor';
+import type { BillingRpc } from '../turn/provider/frozenRun';
 
 const actor = '00000000-0000-4000-8000-000000000001';
 const request = '00000000-0000-4000-8000-000000000002';
-const run = '00000000-0000-4000-8000-000000000003';
-const execution = '00000000-0000-4000-8000-000000000004';
 const other = '00000000-0000-4000-8000-000000000005';
 const empty = { processed: 0, remaining: 0 };
 type Override = (args: Record<string, unknown>) => unknown | Promise<unknown>;
@@ -21,12 +19,11 @@ function setup(overrides: Record<string, Override> = {}) {
       let data: unknown;
       if (overrides[name]) data = await overrides[name](args);
       else if (name === 'account_erasure_work_batch') data = {
-        requestId: request, stage: 'closed', runs: [run], nextRunId: null, financialPending: 0, manualReview: 0,
+        requestId: request, stage: 'closed', runs: [], nextRunId: null, financialPending: 0, manualReview: 0,
       };
-      else if (['bill2_cancel', 'bill2_finalize', 'bill2_read'].includes(name)) data = { id: run, state: 'settled', executionId: execution };
-      else if (name === 'runtime_financial_recovery') data = { runId: run, executionId: execution, state: 'completed' };
       else if (name === 'account_erasure_scrub_content') data = { artifact_generations: 1, artifact_generations_skipped: 0 };
       else if (name === 'account_erasure_scrub_runtime') data = { runtime_sessions: 1, runtime_sessions_skipped: 0 };
+      else if (name === 'account_erasure_scrub_turns') data = { turn_call_raw: 1, turn_call_raw_skipped: 0, session_messages: 2, session_messages_skipped: 0 };
       else if (name === 'account_erasure_storage_ready') data = { ready: true };
       else if (name === 'account_erasure_scrub_ledger' || name === 'account_erasure_scrub_payment') {
         data = { ...empty, manualReview: 0, nextRowId: null };
@@ -50,12 +47,12 @@ function setup(overrides: Record<string, Override> = {}) {
 }
 
 describe('unwired account erasure processor', () => {
-  it('uses original identities, independent RPCs, financial recovery and persisted intent before deletion', async () => {
+  it('uses original identities, independent RPCs and persisted intent before deletion, and settles nothing itself', async () => {
     const f = setup();
     expect(await processAccountErasure(f.input)).toEqual({ stage: 'completed', retry: false, remaining: 0, manualReview: 0, errorCodes: [] });
     expect(f.maxActive()).toBe(1);
     expect(f.events.indexOf('account_erasure_auth_begin')).toBeLessThan(f.events.indexOf('AUTH_REMOVE'));
-    expect(f.events.indexOf('runtime_financial_recovery')).toBeLessThan(f.events.indexOf('account_erasure_scrub_runtime'));
+    expect(f.events.some(n => /^bill2_|financial_recovery/.test(n))).toBe(false);
     expect(f.rpc).toHaveBeenCalledWith('account_erasure_auth_result', { p_profile_id: actor, p_request_id: request, p_absent: true });
     expect(f.authAdapter.remove).toHaveBeenCalledExactlyOnceWith(actor);
     expect(f.events.some(n => /prepare|dispatch|claim/.test(n))).toBe(false);
@@ -69,14 +66,24 @@ describe('unwired account erasure processor', () => {
     expect(result.retry).toBe(true); expect(result.remaining).toBeGreaterThan(0);
     expect(f.storageAdapter.cleanSubject).toHaveBeenCalledOnce(); expect(f.authAdapter.remove).not.toHaveBeenCalled();
   });
+  // CORE-PATH-V2 (0420): a raw provider body of a turn still open, or messages of a busy session, keep the account.
+  it.each([
+    { turn_call_raw: 0, turn_call_raw_skipped: 1, session_messages: 0, session_messages_skipped: 0 },
+    { turn_call_raw: 0, turn_call_raw_skipped: 0, session_messages: 0, session_messages_skipped: 3 },
+  ])('does not delete while core-path content remains: %j', async value => {
+    const f = setup({ account_erasure_scrub_turns: () => value });
+    const result = await processAccountErasure(f.input);
+    expect(result.retry).toBe(true); expect(result.remaining).toBeGreaterThan(0);
+    expect(f.authAdapter.remove).not.toHaveBeenCalled();
+  });
   it('keeps unknown financial results pending without a provider request', async () => {
     const f = setup({
-      account_erasure_work_batch: () => ({ requestId: request, stage: 'billing_pending', runs: [run],
+      account_erasure_work_batch: () => ({ requestId: request, stage: 'billing_pending', runs: [],
         nextRunId: null, financialPending: 1, manualReview: 0 }),
-      bill2_finalize: () => ({ id: run, state: 'cost_pending' }),
     });
     const result = await processAccountErasure(f.input);
-    expect(result.stage).toBe('billing_pending'); expect(f.events).not.toContain('account_erasure_detach_runtime');
+    // The open turn is not settled from here: the final inventory counts it and the stage stays billing_pending.
+    expect(result.stage).toBe('billing_pending'); expect(f.events.some(n => /^bill2_|financial_recovery/.test(n))).toBe(false);
     expect(f.authAdapter.remove).not.toHaveBeenCalled(); expect(f.storageAdapter.cleanSubject).toHaveBeenCalledOnce();
   });
   it('does not treat a locked row or cursor tail as completion', async () => {
@@ -161,8 +168,9 @@ describe('unwired account erasure processor', () => {
     expect((await processAccountErasure(f.input)).errorCodes).toContain('ERASURE_AUTH_NOT_READY');
     expect(f.authAdapter.getState).not.toHaveBeenCalled(); expect(f.authAdapter.remove).not.toHaveBeenCalled();
   });
-  it('rejects request and financial identity changes without exposing raw exceptions', async () => {
-    const f = setup({ bill2_finalize: () => ({ id: other, state: 'settled' }) });
+  it('rejects a changed request identity and never exposes raw exceptions', async () => {
+    const f = setup({ account_erasure_work_batch: (() => { let n = 0; return () => ({ requestId: n++ ? other : request, stage: 'closed',
+      runs: [], nextRunId: null, financialPending: 0, manualReview: 0 }); })() });
     expect((await processAccountErasure(f.input)).errorCodes).toContain('ERASURE_IDENTITY_CHANGED');
     expect(f.authAdapter.remove).not.toHaveBeenCalled();
     const g = setup({ account_erasure_local_cleanup: () => { throw new Error('private@example.test private payload'); } });
@@ -179,12 +187,6 @@ describe('unwired account erasure processor', () => {
       .toContain('ERASURE_BUDGET_EXHAUSTED');
     expect(f.rpc).not.toHaveBeenCalled(); expect(f.authAdapter.remove).not.toHaveBeenCalled();
   });
-  it('bounds inventory pagination and refuses duplicate cursors', async () => {
-    const f = setup({ account_erasure_work_batch: () => ({ requestId: request, stage: 'closed', runs: [run],
-      nextRunId: run, financialPending: 0, manualReview: 0 }) });
-    expect((await processAccountErasure({ ...f.input, budget: { maxPages: 1 } })).errorCodes).toContain('ERASURE_PAGE_LIMIT');
-    expect(f.authAdapter.remove).not.toHaveBeenCalled();
-  });
   it('does not dispatch local cleanup with a truncated response window, then completes on the next pass', async () => {
     const f = setup(); let now = 0;
     f.storageAdapter.cleanSubject.mockImplementationOnce(async () => {
@@ -200,18 +202,45 @@ describe('unwired account erasure processor', () => {
       .toMatchObject({ stage: 'completed', retry: false });
     expect(f.authAdapter.remove).toHaveBeenCalledOnce();
   });
+  // Staging 11-23: local cleanup committed in about 3 s, but the 2 s window reported it uncertain on every pass.
+  it('waits for a slow but bounded local cleanup and reaches Auth deletion in the same pass', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = setup({ account_erasure_local_cleanup: () => new Promise(resolve => {
+        setTimeout(() => resolve({ remaining: 0, manualReview: 0, errors: [] }), 3_000);
+      }) });
+      const pending = processAccountErasure(f.input);
+      await vi.advanceTimersByTimeAsync(3_100);
+      const result = await pending;
+      expect(result.errorCodes).not.toContain('ERASURE_RPC_LOCAL_CLEANUP_TIMEOUT_UNKNOWN');
+      expect(result).toMatchObject({ stage: 'completed', retry: false });
+      expect(f.authAdapter.remove).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('still treats a local cleanup past its own window as uncertain and never deletes Auth', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = setup({ account_erasure_local_cleanup: () => new Promise(() => {}) });
+      const pending = processAccountErasure(f.input);
+      await vi.advanceTimersByTimeAsync(LOCAL_CLEANUP_TIMEOUT_MS + 100);
+      const result = await pending;
+      expect(result.errorCodes).toContain('ERASURE_RPC_LOCAL_CLEANUP_TIMEOUT_UNKNOWN');
+      expect(f.events.at(-1)).toBe('account_erasure_local_cleanup');
+      expect(f.authAdapter.remove).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
   it('never starts another RPC after a transaction timeout with uncertain completion', async () => {
-    const f = setup({ bill2_cancel: () => new Promise(() => {}) });
+    const f = setup({ account_erasure_scrub_content: () => new Promise(() => {}) });
     const result = await processAccountErasure({ ...f.input, budget: { operationTimeoutMs: 2 } });
     expect(result.errorCodes).toContain('ERASURE_OPERATION_TIMEOUT');
-    expect(f.events).toEqual(['account_erasure_work_batch', 'bill2_cancel']);
+    expect(f.events).toEqual(['account_erasure_work_batch', 'account_erasure_scrub_content']);
     expect(f.authAdapter.remove).not.toHaveBeenCalled();
   });
   it('a rejected transport may have committed and stops all subsequent RPCs and Auth', async () => {
-    const f = setup({ bill2_finalize: () => { throw new Error('socket dropped after commit: PRIVATE'); } });
+    const f = setup({ account_erasure_scrub_content: () => { throw new Error('socket dropped after commit: PRIVATE'); } });
     const result = await processAccountErasure(f.input);
     expect(result.errorCodes).toContain('ERASURE_RPC_UNCERTAIN');
-    expect(f.events).toEqual(['account_erasure_work_batch', 'bill2_cancel', 'bill2_finalize']);
+    expect(f.events).toEqual(['account_erasure_work_batch', 'account_erasure_scrub_content']);
     expect(f.authAdapter.remove).not.toHaveBeenCalled(); expect(JSON.stringify(result)).not.toContain('PRIVATE');
   });
   it('an explicit RPC error cannot be hidden by an otherwise clean inventory', async () => {
@@ -245,19 +274,10 @@ describe('unwired account erasure processor', () => {
       expect(f.authAdapter.getState).not.toHaveBeenCalled();
     }
   });
-  it('accepts explicit no-binding detach and still requires final SQL completion', async () => {
-    const f = setup({ account_erasure_detach_runtime: () => ({ detached: true }),
-      account_erasure_auth_result: () => ({ stage: 'billing_pending' }) });
-    const result = await processAccountErasure(f.input);
-    expect(result.stage).toBe('billing_pending'); expect(result.retry).toBe(true); expect(result.remaining).toBe(1);
-  });
-  it('busy runtime binding denies Auth without blocking unrelated Storage cleanup', async () => {
-    const f = setup({ account_erasure_detach_runtime: () => ({ processed: 0, remaining: 1, reason: 'binding_busy' }) });
-    expect((await processAccountErasure(f.input)).errorCodes).toContain('ERASURE_CONTENT_PENDING');
-    expect(f.storageAdapter.cleanSubject).toHaveBeenCalledOnce(); expect(f.authAdapter.remove).not.toHaveBeenCalled();
-  });
   it('unfinished financial evidence cannot be overridden by an empty final inventory', async () => {
-    const f = setup({ bill2_finalize: () => ({ id: run, state: 'unknown' }) });
+    let reads = 0;
+    const f = setup({ account_erasure_work_batch: () => ({ requestId: request, stage: 'closed', runs: [], nextRunId: null,
+      financialPending: reads++ ? 1 : 0, manualReview: 0 }) });
     const result = await processAccountErasure(f.input);
     expect(result.stage).toBe('billing_pending'); expect(result.remaining).toBeGreaterThan(0);
     expect(f.authAdapter.remove).not.toHaveBeenCalled();

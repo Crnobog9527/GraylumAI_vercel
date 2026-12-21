@@ -31,7 +31,7 @@ const sameChapters = (a: ReportChapter[], b: ReportChapter[]) =>
  * headings (also while the report is being written), the one at the top of `scrollRef` is the active one,
  * and selecting one scrolls it into view. Pass `bodyRef` to `ReportWithOutline`.
  */
-export function useReportOutline(scrollRef: RefObject<HTMLElement | null>) {
+export function useReportOutline(scrollRef: RefObject<HTMLElement | null>, visible = true) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const headings = useRef<HTMLElement[]>([]);
   /** A chapter picked from the list stays highlighted until the reader scrolls by hand (it may sit too low to reach the top). */
@@ -54,6 +54,13 @@ export function useReportOutline(scrollRef: RefObject<HTMLElement | null>) {
   }, [scrollRef]);
 
   useEffect(() => {
+    if (!visible) {
+      headings.current = [];
+      picked.current = null;
+      setChapters([]);
+      setActiveId(null);
+      return;
+    }
     const body = bodyRef.current;
     const scroller = scrollRef.current;
     if (!body || !scroller) return;
@@ -79,7 +86,7 @@ export function useReportOutline(scrollRef: RefObject<HTMLElement | null>) {
       window.removeEventListener("resize", schedule);
       cancelAnimationFrame(frame);
     };
-  }, [scrollRef, track]);
+  }, [scrollRef, track, visible]);
 
   const select = useCallback((id: string) => {
     const heading = headings.current[Number(id.replace("chapter-", ""))];

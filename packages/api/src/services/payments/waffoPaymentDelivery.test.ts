@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
+const a7s = vi.hoisted(() => ({ renewal: vi.fn(), delivery: vi.fn() }));
+vi.mock('../analytics/a7s', () => ({ reportA7sRenewal: a7s.renewal, reportA7sDelivery: a7s.delivery }));
 import { processWaffoReceipt } from './waffoPaymentDelivery';
 import { readPaymentFacts, type WaffoPayment } from './waffoPayments';
 import { fakeDb, payment } from './waffoTestHarness';
@@ -65,6 +67,9 @@ describe('Waffo receipt delivery', () => {
     expect((await f.run()).state).toBe('applied');
     expect(f.rpc).toHaveBeenCalledWith('pay_waffo_renew_subscription', expect.objectContaining({ p_subscription: 'sub-1',
       p_amount: 6900, p_start: '2026-11-11T05:59:47.000Z', p_end: '2026-12-11T05:59:47.000Z' }));
+    // ANALYTICS-A7S: the delivered automatic renewal is reported once by its payment id.
+    expect(a7s.renewal).toHaveBeenCalledTimes(1);
+    expect(a7s.renewal).toHaveBeenCalledWith(expect.any(String), 6900);
   });
   it('turns database rejections (e.g. outside the time tolerance) into review, never a grant', async () => {
     const f = setup(payment(), { data: null, error: { message: 'PAY_WAFFO_TERM_INVALID' } });

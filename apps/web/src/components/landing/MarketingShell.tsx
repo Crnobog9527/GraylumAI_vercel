@@ -5,24 +5,27 @@
  */
 
 import type { ReactNode } from 'react';
-import LandingHeader from '@/components/landing/LandingHeader';
-import LandingFooter from '@/components/landing/LandingFooter';
+import { PublicShell } from '@/components/public-site/PublicShell';
 import { getPublicSiteSettings } from '@/lib/public-site';
 
+/**
+ * The Simplified-Chinese marketing pages (pricing, contact, accessibility) on the public shell, all on the light tone (the
+ * home page's look, Owner 2026-11-14 PUBLIC-SITE).
+ */
 export default async function MarketingShell({
   children,
-  mainClassName = 'pt-20 md:pt-24',
+  tone = 'light',
+  mainClassName,
 }: {
   children: ReactNode;
+  tone?: 'light' | 'dark';
   mainClassName?: string;
 }) {
   const { siteName, supportEmail } = await getPublicSiteSettings();
 
   return (
-    <>
-      <LandingHeader siteName={siteName} />
-      <main className={mainClassName}>{children}</main>
-      <LandingFooter siteName={siteName} supportEmail={supportEmail} />
-    </>
+    <PublicShell locale="zh-Hans" siteName={siteName} supportEmail={supportEmail} tone={tone} mainClassName={mainClassName}>
+      {children}
+    </PublicShell>
   );
 }

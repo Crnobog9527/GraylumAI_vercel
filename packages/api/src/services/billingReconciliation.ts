@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { enforcedReservationSummary, findUnresolvedReservations, readScheduledHolds, reservationFindings } from './billingReservations';
 import {
   countsAsCreditSpend,
   normalizeCreditLedgerType,
@@ -10,7 +11,7 @@ import {
 } from './paymentOrderStatus';
 import { getDueAnnualGrantPeriods } from './subscriptionCreditGrants';
 import { readDailyBillingCreditSources } from './dailyBillingCreditSources';
-import { readDailyBillingTotals } from './dailyBillingTotals';
+import { ledgerMismatches, readDailyBillingTotals } from './dailyBillingTotals';
 import { grantOrderId, hasCurrentRefundRecord, isCurrentModelOrder } from './billingReadinessCurrent';
 import {
   DEFAULT_READINESS_ROW_LIMIT,
@@ -36,11 +37,13 @@ export interface BillingReconciliationSummary {
   purchaseCredits: number;
   webSearchCount: number;
   researchSettledCredits?: number;
-  researchSettledCount?: number;
+  researchSettledCount?: number; turnOtherCredits?: number;
   reportFixedPriceCredits?: number;
   fusionReviewFixedPriceCredits?: number;
   settledCalls?: number;
   callLedgerMismatches?: number;
+  settledTurns?: number;
+  turnLedgerMismatches?: number;
   creditSourceMismatches?: number;
   unattributedSourceEntries?: number;
   notAppliedSourceEntries?: number;
@@ -88,6 +91,8 @@ export interface BillingReadinessSummary {
   duplicateGrantGroups: number;
   refundTerminationGaps: number;
   historicalFindings: number;
+  /** Reservations with no observed settle/refund/abort_settle after the launch baseline (the ones that count). */
+  unresolvedReservations: { count: number; oldestAgeHours: number; accounts: number; credits: number };
   truncatedTables: string[];
 }
 
@@ -488,6 +493,7 @@ function emptyReadinessSummary(): BillingReadinessSummary {
     paidUnfulfilledOrders: 0,
     duplicateGrantGroups: 0,
     refundTerminationGaps: 0,
+    unresolvedReservations: { count: 0, oldestAgeHours: 0, accounts: 0, credits: 0 },
     historicalFindings: 0,
     truncatedTables: [],
   };
@@ -903,6 +909,9 @@ function isHistoricalFinding(
     ));
   }
 
+  // Reservations created before the launch baseline are summarised apart from the later ones (reservationFindings).
+  if (finding.code === 'billing_reservation_unresolved') return finding.metadata?.preBaseline === true;
+
   // Dynamic readiness findings (for example, a currently due annual grant)
   // have no trustworthy pre-baseline formation timestamp. Fail closed.
   return false;
@@ -960,21 +969,12 @@ export function buildBillingEngineV15ReadinessAudit(
   const historyComplete = rows.billingHistory !== undefined && !truncatedTables.includes('billing_history');
   const unresolvedByUser = new Map<string, BillingHistoryRow[]>();
   if (historyComplete) {
-    for (const hold of history) {
-      if (hold.operation_type !== 'pre_deduct' || !hold.id || !hold.user_id) continue;
-      const closed = history.some((entry) => entry.user_id === hold.user_id
-        && ['settle', 'refund', 'abort_settle'].includes(entry.operation_type ?? '')
-        && asRecord(entry.metadata).preDeductId === hold.id);
-      if (closed) continue;
-      unresolvedByUser.set(hold.user_id, [...(unresolvedByUser.get(hold.user_id) ?? []), hold]);
-      addFinding(findings, {
-        code: 'billing_reservation_unresolved', severity: 'error',
-        message: 'Billing reservation has no observed terminal record; preserve funds and verify outcome',
-        entityType: 'billing_history', entityId: hold.id,
-        metadata: { userId: hold.user_id, amount: hold.amount, createdAt: hold.created_at,
-          providerOutcome: 'unproven', automaticRefundAllowed: false },
-      });
+    const unresolved = findUnresolvedReservations(history);
+    for (const hold of unresolved) {
+      const list = unresolvedByUser.get(hold.user_id as string);
+      if (list) list.push(hold); else unresolvedByUser.set(hold.user_id as string, [hold]);
     }
+    findings.push(...reservationFindings(unresolved, now, options.launchBaselineAt, rows.scheduledHolds));
   }
 
   const ledgerTotalsByUser = new Map<string, number>();
@@ -1593,6 +1593,7 @@ export function buildBillingEngineV15ReadinessAudit(
     duplicateGrantGroups: countFindings('duplicate_subscription_grant'),
     refundTerminationGaps: countFindings('refund_termination_gap'),
     historicalFindings: historicalFindings.length,
+    unresolvedReservations: enforcedReservationSummary(enforcedFindings),
     truncatedTables,
   };
 
@@ -1637,6 +1638,7 @@ export async function runBillingEngineV15ReadinessAudit(
     subscriptionsResult,
     membershipPlansResult,
     billingHistoryResult,
+    scheduledHolds,
   ] = await Promise.all([
     readLimitedRows<ProfileRow>(supabase, 'profiles', 'id, credits, created_at', rowLimit),
     readLimitedRows<CreditTransactionRow>(
@@ -1663,14 +1665,10 @@ export async function runBillingEngineV15ReadinessAudit(
       'id, user_id, membership_plan_id, stripe_subscription_id, status, cancel_at_period_end, billing_cycle, current_period_start, current_period_end, credit_release_terminated_at, credit_release_terminated_reason, credit_release_terminated_event_id, credit_release_terminated_period_key, metadata, created_at, updated_at',
       rowLimit,
     ),
-    readLimitedRows<MembershipPlanRow>(
-      supabase,
-      'membership_plans',
-      'id, yearly_credits',
-      rowLimit,
-    ),
+    readLimitedRows<MembershipPlanRow>(supabase, 'membership_plans', 'id, yearly_credits', rowLimit),
     readLimitedRows<BillingHistoryRow>(supabase, 'billing_history',
       'id, user_id, operation_type, amount, metadata, created_at', rowLimit),
+    readScheduledHolds(supabase),
   ]);
 
   const truncatedTables = [
@@ -1691,7 +1689,7 @@ export async function runBillingEngineV15ReadinessAudit(
     subscriptionCreditGrants: subscriptionCreditGrantsResult.rows,
     subscriptions: subscriptionsResult.rows,
     membershipPlans: membershipPlansResult.rows,
-    truncatedTables,
+    truncatedTables, scheduledHolds,
   }, {
     ...options,
     rowLimit,
@@ -1744,11 +1742,11 @@ export async function runDailyBillingReconciliation(
       readDailyBillingTotals(supabase, enforcementStart, end),
       readDailyBillingCreditSources(supabase, enforcementStart, end),
     ]);
-  const { creditTransactions, research, reportFixedPriceCredits, fusionReviewFixedPriceCredits } = creditSources;
+  const { creditTransactions, research, turnOtherCredits, reportFixedPriceCredits, fusionReviewFixedPriceCredits } = creditSources;
 
   const { successfulAiRequests, tokenStatsCount, tokenStatsCredits } = totals;
   const webSearchCount = totals.webSearchCount + research.count;
-  const accountedCredits=tokenStatsCredits+research.credits+reportFixedPriceCredits+fusionReviewFixedPriceCredits;
+  const accountedCredits=tokenStatsCredits+research.credits+turnOtherCredits+reportFixedPriceCredits+fusionReviewFixedPriceCredits;
 
   const settledCredits = Math.abs(totals.settleCredits);
 
@@ -1775,11 +1773,13 @@ export async function runDailyBillingReconciliation(
     purchaseCredits,
     webSearchCount,
     researchSettledCount:research.count,
-    researchSettledCredits:research.credits,
+    researchSettledCredits:research.credits,turnOtherCredits,
     reportFixedPriceCredits,
     fusionReviewFixedPriceCredits,
     settledCalls: totals.calls.settledCalls,
     callLedgerMismatches: totals.calls.mismatched,
+    settledTurns: totals.turns.settledTurns,
+    turnLedgerMismatches: totals.turns.mismatched,
     creditSourceMismatches: totals.sources.mismatched,
     unattributedSourceEntries: totals.entries.unattributed,
     notAppliedSourceEntries: totals.entries.notApplied,
@@ -1790,25 +1790,15 @@ export async function runDailyBillingReconciliation(
     mismatches.push(`AI success logs (${successfulAiRequests}) do not match token stats rows (${tokenStatsCount})`);
   }
   if (settledCredits !== accountedCredits) {
-    mismatches.push(`Billing settle credits (${settledCredits}) do not match token stats, research, and fixed price credits (${accountedCredits})`);
+    mismatches.push(`Billing settle credits (${settledCredits}) do not match token stats, research, turns, and fixed price credits (${accountedCredits})`);
   }
   if (deductionCredits < accountedCredits) {
-    mismatches.push(`Credit deductions (${deductionCredits}) are lower than token stats, research, and fixed price credits (${accountedCredits})`);
+    mismatches.push(`Credit deductions (${deductionCredits}) are lower than token stats, research, turns, and fixed price credits (${accountedCredits})`);
   }
   if (totals.completedPaymentOrders > 0 && purchaseCredits <= 0) {
     mismatches.push(`Completed payment orders (${totals.completedPaymentOrders}) have no matching purchase credits`);
   }
-  // ARCH-FIX E2: each settled call's ledger rows sum to its charge less compensation; packs and subscription grants
-  // agree with the credit-source ledger.
-  const { calls, sources } = totals;
-  if (calls.mismatched > 0) {
-    mismatches.push(`Call ledger rows do not match the charge for ${calls.mismatched} of ${calls.settledCalls} settled calls`
-      + ` (${calls.sample.join(', ')})`);
-  }
-  if (sources.mismatched > 0) {
-    const sample = sources.sample.map((row) => `${row.kind}:${row.id}`).join(', ');
-    mismatches.push(`Credit source ledgers disagree for ${sources.mismatched} sources (${sample})`);
-  }
+  mismatches.push(...ledgerMismatches(totals));
 
   return {
     periodStart: start,

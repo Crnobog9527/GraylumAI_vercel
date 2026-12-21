@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { pageSettingsRows } from '../turn/settings/catalogCache';
+import { rowFor } from '../turn/settings/settingsRows';
 import { z } from 'zod';
 
 /**
@@ -32,7 +34,8 @@ export const autoReviewInput = z.object({ enabled: z.boolean() }).strict();
 
 export type PublishMonitorErrorCode = 'PUBLISH_MONITOR_DISABLED' | 'PUBLISH_MONITOR_ACCOUNT_CLOSED'
   | 'PUBLISH_MONITOR_CONNECTION_NOT_FOUND' | 'PUBLISH_MONITOR_BUSINESS_NOT_FOUND' | 'PUBLISH_MONITOR_ACCOUNT_EXISTS_ELSEWHERE'
-  | 'PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT' | 'PUBLISH_MONITOR_BUSINESS_NOT_READY' | 'PUBLISH_MONITOR_UNAVAILABLE';
+  | 'PUBLISH_MONITOR_PLATFORM_HAS_ACCOUNT' | 'PUBLISH_MONITOR_BUSINESS_NOT_READY' | 'PUBLISH_MONITOR_PLATFORM_COMING_SOON'
+  | 'PUBLISH_MONITOR_UNAVAILABLE';
 export class PublishMonitorError extends Error {
   constructor(readonly code: PublishMonitorErrorCode) { super(code); }
 }
@@ -44,8 +47,9 @@ function failure(error: { message?: string } | null | undefined): PublishMonitor
 
 /** The feature stays off until an admin explicitly enables it; a missing or malformed value means off. */
 export async function assertPublishMonitorEnabled(db: Pick<SupabaseClient, 'from'>): Promise<void> {
-  const { data, error } = await db.from('system_settings').select('value').eq('key', PUBLISH_MONITOR_SWITCH)
-    .maybeSingle();
+  const page = pageSettingsRows(db, [PUBLISH_MONITOR_SWITCH]);
+  const { data, error } = page ? rowFor(await page, PUBLISH_MONITOR_SWITCH)
+    : await db.from('system_settings').select('value').eq('key', PUBLISH_MONITOR_SWITCH).maybeSingle();
   if (error) throw failure(null);
   if (data?.value !== true) throw new PublishMonitorError('PUBLISH_MONITOR_DISABLED');
 }

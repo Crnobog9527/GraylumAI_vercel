@@ -21,7 +21,15 @@
 .send{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:#242424;color:#fff;flex:none}
 .send:disabled{background:#eee;color:#b9b9b9}.send:not(:disabled):hover{background:#494949}
 .menu{position:absolute;left:0;bottom:42px;z-index:10;min-width:224px;max-height:min(340px,55vh);overflow:auto;padding:8px;border:1px solid #ececec;border-radius:16px;background:#fff;box-shadow:0 12px 30px #0002;color:#333}
-.menu p,.menu span{display:block;padding:6px 10px;color:#6b6b6b;font-size:11px}.menu button{display:block;width:100%;padding:10px;border:0;border-radius:9px;background:#fff;text-align:left;color:#333;font-size:13px}.menu button:hover:not(:disabled){background:#f5f5f5}.menu button:disabled{color:#6b6b6b;cursor:not-allowed}
+.menu p,.menu span{display:block;padding:6px 10px;color:#6b6b6b;font-size:11px}
+/* The "+" menu holds a paragraph of explanation, not a list. At the list menus' 224px and the page's 24px line height it stood
+   232px tall, more than a phone leaves above the box in the positioning conversation (158px), so its last sentence could only be
+   reached by scrolling (validation of #1889). Wider, and at the line height of small text, it is a few short lines. */
+/* The menu starts at the "+" button, which itself stands in from the screen's edge (page and box padding): 72px is kept for that. */
+.menu.filesMenu{width:min(328px,calc(100vw - 72px));padding:6px}
+.menu.filesMenu button{padding:8px 10px;line-height:20px}
+.menu.filesMenu p{padding:4px 10px 6px;line-height:16px}
+.menu button{display:block;width:100%;padding:10px;border:0;border-radius:9px;background:#fff;text-align:left;color:#333;font-size:13px}.menu button:hover:not(:disabled){background:#f5f5f5}.menu button:disabled{color:#6b6b6b;cursor:not-allowed}
 .skillMenu{position:absolute;left:0;bottom:43px;z-index:25;width:min(390px,calc(100vw - 24px));max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden;border:1px solid #e9e9e9;border-radius:19px;background:#fff;box-shadow:0 20px 48px #1112;color:#252525}
 .skillHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px 10px}.skillHead strong{font-size:15px;font-weight:600}.skillHead span{font-size:10px;color:#6b6b6b}
 .skillSearch{display:flex;align-items:center;gap:9px;margin:0 13px 9px;padding:0 11px;border-radius:11px;background:#f7f7f8;color:#6b6b6b}.skillSearch input{width:100%;height:42px;padding:0;border:0;outline:0;background:transparent;color:#292929;font-size:14px}
@@ -29,15 +37,16 @@
 .skillGlyph{display:grid;place-items:center;width:31px;height:31px;flex:none;border:1px solid #ececec;border-radius:9px;background:#faf9f6;color:#6b6b6b}
 .skillList button:disabled{cursor:not-allowed;opacity:.56}.skillList button:disabled:hover{background:#fff}
 .skillFoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 13px;border-top:1px solid #ededed}.skillFoot a,.skillFoot button{display:block;padding:6px 10px;border:0;border-radius:9px;background:#fff;color:#666;text-decoration:none;text-align:left;font-size:12px}.skillFoot a:hover,.skillFoot button:hover{background:#f5f5f6}
-@media(max-width:700px){.skillMenu{left:-70px}}
+@media(max-width:639px){.skillMenu{left:-70px}}
 .note{margin:5px 3px 0;color:#6b6b6b;font-size:10px;line-height:16px}
-@media(max-width:700px){.zone{padding:8px 12px 4px}.composer{padding:16px 17px 12px;border-radius:25px}.editor,.editor :global(.ProseMirror){min-height:50px}.note{font-size:9px}}
+@media(max-width:639px){.zone{padding:8px 12px calc(4px + env(safe-area-inset-bottom, 0px))}.composer{padding:16px 17px 12px;border-radius:25px}.editor,.editor :global(.ProseMirror){min-height:50px}.note{font-size:9px}}
 /* Attached panel above the text box (the open question card): at most 40% of the viewport, scrolling on its own so the text box stays visible. */
 .attachment{max-height:min(320px,40dvh);margin:-4px -5px 12px;padding:0 5px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-@media(max-width:700px){.attachment{max-height:34dvh}}
+@media(max-width:639px){.attachment{max-height:34dvh}}
 /* UI-B skeleton: the `@` document picker above the box, and the inline reference chip. */
 .referenceMenu{position:absolute;left:12px;bottom:calc(100% + 6px);z-index:25;width:min(340px,calc(100vw - 24px));padding:8px;border:1px solid #ececec;border-radius:16px;background:#fff;box-shadow:0 12px 30px #0002;color:#333}
-.referenceMenu [role=listbox]{display:grid;gap:2px;max-height:min(300px,45dvh);overflow-y:auto}
+.referenceBody{max-height:min(300px,45dvh);overflow-y:auto}
+.referenceMenu [role=listbox]{display:grid;gap:2px}
 .referenceMenu button{display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border:0;border-radius:9px;background:#fff;color:#333;font-size:13px;text-align:left}
 .referenceMenu button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .referenceMenu button:hover,.referenceMenu button[aria-selected=true]{background:#f3f3f4}

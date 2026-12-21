@@ -1,11 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { renderToStaticMarkup } from 'react-dom/server';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   profile: {} as Record<string, unknown>,
   onTabChange: undefined as undefined | ((tab: string) => void),
+  sidebarAdmin: [] as boolean[],
 }));
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
@@ -20,11 +24,13 @@ vi.mock('@/hooks/use-credits', () => ({
   useCreditsBalance: () => ({ credits: 10, status: 'ready', isLoading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('@/hooks/use-banner', () => ({ useBanner: () => ({ banners: [] }) }));
-vi.mock('@/components/layout/AppHeader', () => ({ AppHeader: () => null }));
+vi.mock('@/hooks/use-profile-prefetch', () => ({ useProfilePrefetch: () => undefined }));
+vi.mock('@/components/profile/ProfileShell', () => ({ ProfileShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@/components/layout/GlobalBanner', () => ({ default: () => null }));
 vi.mock('@/components/profile/ProfileSidebar', () => ({
-  default: ({ activeTab, onTabChange }: { activeTab: string; onTabChange: (tab: string) => void }) => {
+  default: ({ activeTab, onTabChange, isAdmin }: { activeTab: string; onTabChange: (tab: string) => void; isAdmin?: boolean }) => {
     state.onTabChange = onTabChange;
+    state.sidebarAdmin.push(Boolean(isAdmin));
     return <nav data-active-tab={activeTab} />;
   },
 }));
@@ -38,6 +44,7 @@ vi.mock('@/components/profile/PersonalInfoCard', () => ({
 }));
 vi.mock('@/components/profile/SubscriptionCard', () => ({ SubscriptionCard: () => <p>subscription-card</p>, CreditStatsCard: () => null }));
 vi.mock('@/components/profile/BillingRecordsCard', () => ({ default: () => null }));
+vi.mock('@/components/profile/PaymentNoticeInbox', () => ({ PaymentNoticeInbox: () => null }));
 vi.mock('@/components/profile/CreditRecordsCard', () => ({ CreditRecordsCard: () => null }));
 vi.mock('@/components/profile/SecuritySettingsCard', () => ({ SecuritySettingsCard: () => <p>security-card</p> }));
 vi.mock('@/components/profile/AccountErasureCard', () => ({ AccountErasureCard: () => <p>account-erasure-card</p> }));
@@ -54,6 +61,7 @@ const realProfile = { id: 'u1', email: 'a@example.com', nickname: '小王', memb
 
 beforeEach(() => {
   state.params = new URLSearchParams();
+  state.sidebarAdmin = [];
   state.profile = { data: realProfile, isLoading: false, error: null, isFetching: false, refetch: vi.fn() };
 });
 
@@ -87,20 +95,26 @@ describe('profile page', () => {
     expect(html).not.toContain('role="alert"');
   });
 
-  it('selects the tab from the address so header links switch tabs', () => {
+  async function openedTabHtml() {
+    const stream = await renderToReadableStream(<ProfilePage />);
+    await stream.allReady;
+    return new Response(stream).text();
+  }
+
+  it('selects the tab from the address so header links switch tabs', async () => {
     state.params = new URLSearchParams('tab=security');
-    const html = renderToStaticMarkup(<ProfilePage />);
+    const html = await openedTabHtml();
     expect(html).toContain('data-active-tab="security"');
     expect(html).toContain('security-card');
     expect(html).toContain('account-erasure-card');
   });
 
-  it('hides the data-use consent card by default and shows it again when the switch is on', () => {
+  it('hides the data-use consent card by default and shows it again when the switch is on', async () => {
     state.params = new URLSearchParams('tab=security');
-    expect(renderToStaticMarkup(<ProfilePage />)).not.toContain('data-use-consent-card');
+    expect(await openedTabHtml()).not.toContain('data-use-consent-card');
     consent.visible = true;
     try {
-      expect(renderToStaticMarkup(<ProfilePage />)).toContain('data-use-consent-card');
+      expect(await openedTabHtml()).toContain('data-use-consent-card');
     } finally {
       consent.visible = false;
     }
@@ -125,5 +139,49 @@ describe('profile page', () => {
     }
     // Passing Next's own state (with __NA) makes its patched replaceState skip the useSearchParams sync.
     expect(replaceState).toHaveBeenCalledWith(null, '', '/app/profile?tab=security&checkout=success');
+  });
+});
+
+// Owner 2026-11-12: the account-security tab no longer carries the "Cookie 和统计设置" card; the footer's "Cookie 设置" stays,
+// because a visitor must keep a place to withdraw the statistics consent.
+describe('the Cookie settings card', () => {
+  const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+
+  it('is gone from the profile center', () => {
+    const page = read('./page.tsx') + read('../../../../components/profile/SecuritySection.tsx');
+    expect(page).not.toContain('<CookieSettingsCard');
+    expect(page).not.toContain("from '@/components/analytics/CookieSettingsCard'");
+    expect(existsSync(fileURLToPath(new URL('../../../../components/analytics/CookieSettingsCard.tsx', import.meta.url)))).toBe(false);
+  });
+
+  it('leaves the footer link of the public pages, and what it opens, in place', () => {
+    expect(read('../../../../components/public-site/PublicShell.tsx')).toContain('<ConsentPreferenceLinks');
+    const links = read('../../../../components/analytics/ConsentPreferenceLinks.tsx');
+    expect(links).toContain("'zh-Hans': 'Cookie 设置'");
+    expect(links).toContain('openConsentPreferences');
+  });
+});
+
+// Owner 2026-11-13: an admin signed in to the profile center had no way into the admin console (the workbench header that carried
+// the link is no longer on these pages). The link is shown to admins only; /admin itself still checks the role on the server.
+describe('admin console entry', () => {
+  it('is offered to an admin on the desktop menu and the phone list', () => {
+    state.profile = { ...state.profile, data: { ...realProfile, role: 'admin' } };
+    const html = renderToStaticMarkup(<ProfilePage />);
+    // The closed drawer renders nothing; the desktop menu is the one sidebar drawn here.
+    expect(state.sidebarAdmin).toEqual([true]);
+    expect(html).toContain('data-testid="profile-hub-admin-entry"');
+    expect(html).toContain('href="/admin"');
+  });
+
+  it('is not offered to anyone else', () => {
+    for (const role of ['user', undefined]) {
+      state.sidebarAdmin = [];
+      state.profile = { ...state.profile, data: { ...realProfile, role } };
+      const html = renderToStaticMarkup(<ProfilePage />);
+      expect(state.sidebarAdmin).toEqual([false]);
+      expect(html).not.toContain('profile-hub-admin-entry');
+      expect(html).not.toContain('管理后台');
+    }
   });
 });

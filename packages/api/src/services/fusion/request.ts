@@ -1,10 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { z } from 'zod';
-import type { frozenCallPolicy } from '../bill2/service';
-import { openRouterBound } from '../bill2/openRouterPolicy';
+import type { frozenCallPolicy } from '../turn/provider/frozenRun';
+import { openRouterBound } from '../turn/provider/openRouterPolicy';
 import { openRouterSearchParameters } from '../openRouterSearch';
-import { PURPOSE_INPUT_CAPS } from '../runtime/purposeBudgets';
-import { frozenReasoningFields, type ReasoningPolicy } from '../runtime/reasoningPolicy';
+import { PURPOSE_INPUT_CAPS } from '../turn/settings/purposeBudgets';
+import { frozenReasoningFields, type ReasoningPolicy } from '../turn/admission/reasoningPolicy';
 
 /** The input snapshot (report + collected material) reuses the interactive 90000-byte cap; the whole
  * request (with instructions and, for the summary, the opinions) stays within the per-call profile bound. */
@@ -17,8 +17,13 @@ export function assertSnapshotSize(report: string, materials: unknown) {
 /** `history`: earlier turns of the conversation as plain messages (compare columns, FUSION-COMPARE §3.2); reviews send none. */
 export type FusionRequest = { instructions: string; input: string; history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   responseFormat?: Record<string, unknown> };
-const messagesOf = (request: FusionRequest) => [{ role: 'system', content: request.instructions },
-  ...(request.history ?? []), { role: 'user', content: request.input }];
+/**
+ * No cache breakpoints (2026-11-04, staging's 14 days of real calls): each review seat and each compare column is one request that
+ * nothing reads again within the cache's 5 minutes (jury 15 writes, compare 4, 0 reads), so a breakpoint only added Anthropic's 1.25x
+ * write price. #1501's markers are withdrawn here; the free chat, mentor, report and the scheduled review keep theirs.
+ */
+const messagesOf = (request: FusionRequest) =>
+  [{ role: 'system', content: request.instructions }, ...(request.history ?? []), { role: 'user', content: request.input }];
 
 /** Exact provider bytes for one Fusion call. The host writes every message: no brand identity
  * statement is added (Fusion shows the real model name), no history, no tools and no tool_choice;

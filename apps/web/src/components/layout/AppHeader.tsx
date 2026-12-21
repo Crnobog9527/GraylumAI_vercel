@@ -12,7 +12,6 @@ import {
   LogOut,
   Settings,
   CreditCard,
-  Loader2,
   Shield
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -24,13 +23,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { logClientDevError } from '@/lib/client-log';
-import { createClient } from '@/lib/supabase';
-import { buildAppHref, resolveSiteName } from '@/lib/site-config';
+import { signOutToHome } from '@/lib/sign-out';
+import { resolveSiteName } from '@/lib/site-config';
 import { profileTabHref } from '@/lib/profile-tabs';
 import { useCreditsBalance, CREDIT_THRESHOLDS } from '@/hooks/use-credits';
 import { trpc } from '@/trpc/client';
 import { LanguageSwitch } from './LanguageSwitch';
 import { AlertTriangle } from 'lucide-react';
+import { READ_RETRY } from '@/trpc/read-retry';
 import {
   formatCreditsBalance,
   getCreditsAvailabilityLabel,
@@ -54,13 +54,12 @@ export function isNavItemActive(pathname: string | null, href: string) {
 export function AppHeader() {
   const pathname = usePathname();
   const { data: systemSettings } = trpc.settings.getSystemSettings.useQuery(undefined, {
-    retry: false,
+    ...READ_RETRY,
     refetchOnWindowFocus: false,
   });
   const {
     credits,
     status: creditsStatus,
-    isLoading: isCreditsLoading,
     warningLevel,
     warningColor,
     warningBgColor,
@@ -72,7 +71,7 @@ export function AppHeader() {
 
   // Get user profile to check for admin role
   const { data: userProfile } = trpc.user.getUserProfile.useQuery(undefined, {
-    retry: false,
+    ...READ_RETRY,
     refetchOnWindowFocus: false,
   });
   const isAdmin = userProfile?.role === 'admin';
@@ -84,11 +83,8 @@ export function AppHeader() {
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-
-      // 根据环境跳转到不同的着陆页
-      window.location.href = buildAppHref('/');
+      // To the home page, as every 退出 on a signed-in page (lib/sign-out.ts).
+      await signOutToHome();
     } catch {
       logClientDevError('Logout failed');
     } finally {
@@ -173,9 +169,7 @@ export function AppHeader() {
               }}
               title={isLowBalance ? `积分不足，请充值` : undefined}
             >
-              {isCreditsLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--color-primary)' }} />
-              ) : isLowBalance ? (
+              {isLowBalance ? (
                 <AlertTriangle className="h-4 w-4" style={{ color: warningColor }} />
               ) : (
                 <Sparkles className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
@@ -208,11 +202,7 @@ export function AppHeader() {
               }}
               title={creditsStatus === 'unavailable' ? '积分余额暂不可用，请稍后重试' : undefined}
             >
-              {isCreditsLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--text-tertiary)' }} />
-              ) : (
-                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
-              )}
+              <AlertTriangle className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
               <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>--</span>
               <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>积分</span>
               {getCreditsAvailabilityLabel(creditsStatus) && (

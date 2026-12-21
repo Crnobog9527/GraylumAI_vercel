@@ -72,7 +72,7 @@ describe('B01 model credential boundary', () => {
   it('users cannot read the administrator model catalog', async () => {
     const f = fixture('user');
     // MODEL-IDENTITY-GUARD: name-bearing model procedures are administrator-only.
-    await expect(modelRouter.createCaller(f.context).getActiveModels()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(modelRouter.createCaller(f.context).getAdminModelsDashboard()).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(f.calls.every(call => !call.admin && call.columns !== '*')).toBe(true);
     expect(f.secretReads).toEqual([]);
   });
@@ -80,9 +80,9 @@ describe('B01 model credential boundary', () => {
   it('admin lists and eligibility use service role, returning metadata or booleans only', async () => {
     const f = fixture();
     const caller = modelRouter.createCaller(f.context);
-    for (const result of [await caller.getAvailableModels(), await caller.getAdminModelsDashboard(),
-      await caller.getConnectionStatus(), await settingsRouter.createCaller(f.context).getSummaryModels()]) f.noSecret(result);
-    expect((await caller.getConnectionStatus())[0].hasApiKey).toBe(true);
+    for (const result of [await caller.getAdminModelsDashboard(),
+      await settingsRouter.createCaller(f.context).getSummaryModels()]) f.noSecret(result);
+    expect((await caller.getAdminModelsDashboard()).connectionStatus[0].hasApiKey).toBe(true);
     expect((await settingsRouter.createCaller(f.context).getSummaryModels())[0].available).toBe(true);
     expect(f.calls.every(call => call.admin)).toBe(true);
     expect(f.secretReads.every(Boolean)).toBe(true);
@@ -115,7 +115,7 @@ describe('B01 model credential boundary', () => {
 
   it('non-admin users cannot call credential-bearing administration paths', async () => {
     const f = fixture('user');
-    await expect(modelRouter.createCaller(f.context).getAvailableModels()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(modelRouter.createCaller(f.context).getAdminModelsDashboard()).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(settingsRouter.createCaller(f.context).getSummaryModels()).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(f.calls).toEqual([]);
     expect(f.secretReads).toEqual([]);

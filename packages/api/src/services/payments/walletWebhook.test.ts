@@ -2,8 +2,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
-const mocks = vi.hoisted(() => ({ scope: vi.fn(), cash: vi.fn(), report: vi.fn(), stopPrior: vi.fn() }));
-vi.mock('../analytics/gaPurchase', () => ({ reportGaPurchase: mocks.report }));
+const mocks = vi.hoisted(() => ({ scope: vi.fn(), cash: vi.fn(), report: vi.fn(), stopPrior: vi.fn(),
+  take: vi.fn(async () => ({ ga: null, a7sVisitor: 'ab'.repeat(16) })), a7s: vi.fn() }));
+vi.mock('../analytics/gaPurchase', () => ({ reportGaPurchase: mocks.report, takeCheckoutRefs: mocks.take }));
+vi.mock('../analytics/a7s', () => ({ reportA7sPayment: mocks.a7s }));
 vi.mock('./stripeCheckoutPersistence', () => ({ resolveStripeScope: mocks.scope }));
 vi.mock('./walletPaymentEvidence', () => ({ readWalletPaymentEvidence: mocks.cash }));
 vi.mock('./cardUpgrade', () => ({ stopPriorAfterUpgrade: mocks.stopPrior }));
@@ -52,17 +54,21 @@ describe('wallet callback/recovery', () => {
     await expect(f.run()).rejects.toThrow('PAY_WAFFO_TERM_INVALID');
     expect(f.db.rpc).not.toHaveBeenCalledWith('pay_dispute_fulfill', expect.anything());
   });
-  it('reports the GA purchase only from the call that newly delivered the order (ANALYTICS 0280)', async () => {
+  it('reports the GA purchase and the A7s payment only from the call that newly delivered the order (ANALYTICS 0280, A7S)', async () => {
     mocks.report.mockReset().mockResolvedValue(true);
+    mocks.a7s.mockReset(); mocks.take.mockClear();
     const first = fixture(); first.db.rpc.mockResolvedValue({ data: { state: 'fulfilled', duplicate: false }, error: null });
     expect(await first.run()).toBe(true);
     expect(mocks.report).toHaveBeenCalledTimes(1);
-    expect(mocks.report).toHaveBeenCalledWith(first.db, expect.objectContaining({ id: 'order' }));
+    expect(mocks.take).toHaveBeenCalledWith(first.db, 'order');
+    expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({ id: 'order' }), null);
+    expect(mocks.a7s).toHaveBeenCalledWith(expect.objectContaining({ id: 'order' }), 'pi_1', 'ab'.repeat(16));
     for (const data of [{ state: 'fulfilled', duplicate: true }, { state: 'fulfilled' }, { state: 'review', reason: 'account_closed' }]) {
       const replay = fixture(); replay.db.rpc.mockResolvedValue({ data, error: null });
       await replay.run();
     }
     expect(mocks.report).toHaveBeenCalledTimes(1);
+    expect(mocks.a7s).toHaveBeenCalledTimes(1);
   });
   it('keeps the prior plan when fulfillment commits under a dispute freeze', async () => {
     const f = fixture();

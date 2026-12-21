@@ -1,4 +1,5 @@
 import { paymentDisputesRouter } from './routers/paymentDisputes';
+import { avatarVideoRouter } from './routers/avatarVideo';
 import { researchRouter } from './routers/research';
 import { libraryRouter } from './routers/library';
 import { voiceRouter } from './routers/voice';
@@ -9,7 +10,7 @@ import { skillTranslationsRouter } from './routers/skillTranslations';
 import { opcRouter } from './routers/opc';
 import { runtimeRouter } from './routers/runtime';
 import { workbenchRouter } from './routers/workbench';
-import { router } from './trpc';
+import { mergeRouters, router } from './trpc';
 import { runtimeRateLimitsRouter } from './routers/runtimeRateLimits';
 import { modelIdentityRouter } from './routers/modelIdentity';
 import { platformSecretsRouter } from './routers/platformSecrets';
@@ -26,6 +27,7 @@ import { modelReasoningRouter } from './routers/modelReasoning';
 import { modelPricingRouter } from './routers/modelPricing';
 import { billingReportRouter } from './routers/billingReport';
 import { adminRouter } from './routers/admin';
+import { adminAccessRouter } from './routers/adminAccess';
 import { modulesRouter } from './routers/modules';
 import { diagnosticsRouter } from './routers/diagnostics';
 import { costsRouter } from './routers/costs';
@@ -37,10 +39,11 @@ import { analyticsRouter } from './routers/analytics';
 import { founderRouter } from './routers/founder';
 import { expertConsultRouter } from './routers/expertConsult';
 import { publishMonitorRouter } from './routers/publishMonitor';
-import { adminStaleRoundsRouter } from './routers/adminStaleRounds';
 import { fusionSettingsRouter } from './routers/fusionSettings';
 import { fusionReviewRouter } from './routers/fusionReview';
 import { fusionCompareRouter } from './routers/fusionCompare';
+import { connectorsRouter } from './routers/connectors';
+import { chatPhotosRouter } from './routers/chatPhotos';
 
 /**
  * 主路由器
@@ -49,6 +52,7 @@ import { fusionCompareRouter } from './routers/fusionCompare';
  */
 export const appRouter = router({
   chat: chatRouter,
+  avatarVideo: avatarVideoRouter,
   user: userRouter,
   analytics: analyticsRouter,
   credits: creditsRouter,
@@ -72,8 +76,7 @@ export const appRouter = router({
   paymentDisputes: paymentDisputesRouter,
   researchTools: researchToolsRouter,
   research: researchRouter,
-  admin: adminRouter,
-  adminStaleRounds: adminStaleRoundsRouter,
+  admin: mergeRouters(adminRouter, adminAccessRouter),
   modules: modulesRouter,
   diagnostics: diagnosticsRouter,
   costs: costsRouter,
@@ -90,6 +93,9 @@ export const appRouter = router({
   library: libraryRouter,
   voice: voiceRouter,
   voiceFlag: voiceFlagRouter,
+  // INTEGRATION-SHOTVIVA: the user's own connector state.
+  connectors: connectorsRouter,
+  chatPhotos: chatPhotosRouter,
 });
 
 /**

@@ -1,8 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, expect, it, vi } from 'vitest';
+import { TRPCError } from '@trpc/server';
 import { modelRouter } from './model';
 import { pricingConfig } from '../services/__tests__/fixtures/runtimePricing';
 
+// BILL-ACTUAL PR-4: enabling a model runs the conversation check (modelAdmissionStatus.test.ts); here only that the save obeys it.
+const enable = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../services/models/modelAdmissionStatus', () => ({ assertModelCanBeEnabled: enable, modelAdmissionStatuses: async () => ({}) }));
 const id = '11111111-1111-4111-8111-111111111111';
 function fixture(conflict = false, readError = false) {
   const original = { ...pricingConfig('synthetic/model'), connection_status: 'connected' };
@@ -70,4 +74,16 @@ it.each(['updateModel', 'updateModelConfig'] as const)('%s never writes after th
   await expect(f.caller[operation]({ id, config: {} })).rejects.toBeDefined();
   expect(f.filters).toEqual([]);
   expect(f.writes).toEqual([]);
+});
+it('updateModel refuses to enable a model a conversation could not use, with the reason, and writes nothing', async () => {
+  const f = fixture();
+  enable.mockRejectedValueOnce(new TRPCError({ code: 'BAD_REQUEST', message: '不能启用这个模型：没有可用线路' }));
+  await expect(f.caller.updateModel({ id, isActive: true })).rejects.toMatchObject({ code: 'BAD_REQUEST', message: '不能启用这个模型：没有可用线路' });
+  expect(enable).toHaveBeenCalledWith(expect.anything(), id, { modelId: undefined });
+  expect(f.writes).toEqual([]);
+  // Disabling, or saving without enabling, is never checked.
+  enable.mockClear();
+  await f.caller.updateModel({ id, isActive: false, config: {} });
+  expect(enable).not.toHaveBeenCalled();
+  expect(f.writes).toHaveLength(1);
 });

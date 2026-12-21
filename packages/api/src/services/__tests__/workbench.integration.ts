@@ -264,9 +264,9 @@ aiTest('AI: research uses canonical credits and recovers settlement without fetc
  const chargedAt=(await sql.query('select charged_at from research_operations where id=$1',[operationId])).rows[0].charged_at;
  const start=new Date(chargedAt).toISOString(),end=new Date(new Date(chargedAt).getTime()+1000).toISOString();
  const totals=await db.rpc('research_billing_summary',{p_start:start,p_end:end});
- expect(totals.error).toBeNull();expect(totals.data).toEqual({count:1,credits:5});
+ expect(totals.error).toBeNull();expect(totals.data).toEqual({count:1,credits:5,turnOtherCredits:0});
  const excluded=await db.rpc('research_billing_summary',{p_start:start,p_end:start});
- expect(excluded.error).toBeNull();expect(excluded.data).toEqual({count:0,credits:0});
+ expect(excluded.error).toBeNull();expect(excluded.data).toEqual({count:0,credits:0,turnOtherCredits:0});
  expect((await denied.rpc('research_billing_summary',{p_start:start,p_end:end})).error).not.toBeNull();
  expect((await db.rpc('research_billing_summary',{p_start:end,p_end:start})).error).not.toBeNull();
 
@@ -571,17 +571,17 @@ it('ADMIN: model edits and unused-module deletion work through authenticated HTT
   await sql.query("insert into modules(id,title,active) values($1,'Unused test module',false)",[module]);
   const card = randomUUID();
   await sql.query("insert into modules(id,title,active,link_module_id) values($1,'Linked card',true,$2)",[card,module]);
-  expect((await call('admin.removePrompt',{id:module})).status).toBe(409);
+  expect((await call('admin.removePrompts',{ids:[module]})).status).toBe(409);
   expect((await sql.query('select link_module_id from modules where id=$1',[card])).rows[0].link_module_id).toBe(module);
   await sql.query('delete from modules where id=$1',[card]);
-  expect((await call('admin.removePrompt',{id:module})).status).toBe(200);
+  expect((await call('admin.removePrompts',{ids:[module]})).status).toBe(200);
   expect((await sql.query('select id from modules where id=$1',[module])).rowCount).toBe(0);
-  expect((await call('admin.removePrompt',{id:module})).status).toBe(200);
-  expect((await call('admin.removePrompt',{id:fixtures[0].moduleId})).status).toBe(409);
+  expect((await call('admin.removePrompts',{ids:[module]})).status).toBe(200);
+  expect((await call('admin.removePrompts',{ids:[fixtures[0].moduleId]})).status).toBe(409);
   expect((await sql.query('select id from modules where id=$1',[fixtures[0].moduleId])).rowCount).toBe(1);
   const ordinary = await pageFor();
   expect((await ordinary.page.request.post(app + '/api/trpc/model.updateModel',{data:{id:model,name:'Denied'}})).status()).toBe(403);
-  expect((await ordinary.page.request.post(app + '/api/trpc/admin.removePrompt',{data:{id:fixtures[0].moduleId}})).status()).toBe(403);
+  expect((await ordinary.page.request.post(app + '/api/trpc/admin.removePrompts',{data:{ids:[fixtures[0].moduleId]}})).status()).toBe(403);
   expect((await ordinary.page.request.post(app + '/api/trpc/model.deleteModel',{data:{id:model}})).status()).toBe(403);
   expect((await client.rpc('admin_delete_unused_model',{p_actor_id:admin.id,p_model_id:model})).error?.code).toBe('42501');
   expect((await db.rpc('admin_delete_unused_model',{p_actor_id:actor,p_model_id:model})).error?.code).toBe('42501');

@@ -174,7 +174,7 @@ export function DemoWorkspace({ start = 'beginning' }: { start?: 'beginning' | '
                         <div className={composer.composer}>
                           {card ? (
                             <div className={cn(composer.attachment, styles.attachment)}>
-                              <QuestionCardView card={card} docked onAnswer={(_, option) => answer(option)}
+                              <QuestionCardView card={card} docked onAnswer={(_, option) => answer(option!)}
                                 onOther={() => box.current?.focus()} />
                             </div>
                           ) : null}

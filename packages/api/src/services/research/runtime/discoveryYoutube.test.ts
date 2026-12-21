@@ -27,7 +27,8 @@ function keywordAnswer(keyword: string) {
   const template = samples.keywordSearch.data.videos[0]!;
   return { ...samples.keywordSearch, data: { ...samples.keywordSearch.data, keyword,
     videos: Array.from({ length: CHANNELS }, (_, i) => ({ ...template, video_id: `${keyword.slice(0, 3)}vid${String(i).padStart(5, '0')}`,
-      channel_id: channel(i), author: `Channel ${i}` })) } };
+      // A search result names what was searched (a title off the confirmed niche keeps its author off the card, Owner 2026-11-28).
+      channel_id: channel(i), author: `Channel ${i}`, title: `${keyword} stitch along` })) } };
 }
 
 /** The real video detail shape for the requested video; `stranger` answers with another channel's detail. */
@@ -98,6 +99,10 @@ describe('YouTube benchmark discovery', () => {
     const envelope = JSON.parse(await discover(f.ctx, { keywordConfirmationId: id, platforms: ['youtube'] } as never,
       { left: 25, used: 0 }));
     expect(f.sent.slice(0, 3).map(r => r.vendor === 'tikhub' && r.call.kind)).toEqual(['keyword_posts', 'keyword_posts', 'keyword_posts']);
+    const calls = vi.mocked(f.ctx.emit).mock.calls.map(([event]) => event)
+      .filter(event => event.type === 'research_call' && event.dataKind === 'post_detail');
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(event => event.type === 'research_call' && !event.query.startsWith('UC'))).toBe(true);
     const details = f.sent.slice(3);
     expect(details.length).toBeGreaterThanOrEqual(8);
     for (const request of details) {

@@ -4,7 +4,7 @@
 import { AdminPaymentDisputes } from '@/components/admin/refunds/AdminPaymentDisputes';
 import { AdminMonthlyRefunds } from '@/components/admin/refunds/AdminMonthlyRefunds';
 import { AdminPackageRefunds } from '@/components/admin/refunds/AdminPackageRefunds';
-import { AdminStaleRounds } from '@/components/admin/refunds/AdminStaleRounds';
+import { AdminPackRefundReviews } from '@/components/admin/refunds/AdminPackRefundReviews';
 
 export default function AdminRefundsPage() {
   return (
@@ -13,7 +13,7 @@ export default function AdminRefundsPage() {
       <AdminMonthlyRefunds />
       <AdminMonthlyRefunds variant="subscription" />
       <AdminPackageRefunds />
-      <AdminStaleRounds />
+      <AdminPackRefundReviews />
     </>
   );
 }

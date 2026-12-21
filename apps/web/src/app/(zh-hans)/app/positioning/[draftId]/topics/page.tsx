@@ -1,20 +1,9 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-/**
- * The bound topic workspace of one positioning draft.
- *
- * After the user explicitly agrees to continue past the confirmed positioning,
- * this page hosts a normal multi-turn Agent conversation. Everything that
- * matters is server-side: the confirmed positioning version the workspace is
- * bound to, the pinned method revision and its declared topic resources, the
- * dedicated Runtime Session, and the turn identity that authorizes spending.
- * A proposal only becomes a plan version through the existing save/adopt
- * transactions, so nothing here creates accounts, publishes content or spends
- * without an explicit user action. A draft whose conversation was deleted is read-only (Owner 2026-10-14). */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { Button } from '@/components/ui/button';
+import { useParams, useSearchParams } from 'next/navigation';
+import { Button } from '@/components/ui/button'; import { WorkspaceSkeleton } from '@/components/opc/workspace-skeleton';
 import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { CHAT_ACTION, ChatNoticeList, ChatPendingStatus, type ChatNotice } from '@/components/chat/ChatInlineNotice';
 import { followTranscript, transcriptSignature } from '@/components/chat/chat-scroll';
@@ -24,29 +13,19 @@ import composerStyles from '@/components/opc/work-composer.module.css';
 import topicStyles from './topic-candidates.module.css';
 import { ReadonlyDraftView, RouteDraftArchiveGate, retryUnlessMissing } from '../readonly-draft-view';
 import { trpc } from '@/trpc/client';
-import { planItem, opcPlan, opcHandoff, opcTopicTurn, opcTopicDraft, opcAdoptTopics } from '@repo/api/src/shared/opcRequests';
-import { consentedTopicIds } from './adoption-consent';
+import { opcPlan, opcHandoff, opcTopicTurn, opcTopicDraft, opcAdoptTopics } from '@repo/api/src/shared/opcRequests';
+import { consentedForCandidate } from './adoption-consent';
+import { lastReplyAdoptionNotice, parseAdoption, parseCandidate, type PlanItem } from './topic-candidate';
+import { refuseTopic, turnRunningNotice, useTopicTurnPath } from './use-topic-turn-path';
 import { useTopicOpening } from './use-topic-opening';
-import { tabSession, topicExplained, topicFailureMessage, topicReplyText, topicTurnOutcome, topicOpenTurnNotice, topicTurnRefused,
-  topicTurnShows } from './topic-notices';
-import { userStopIds } from '@/app/(zh-hans)/app/runtime/gate-notices';
-import { stopWithRecord, type StopSignals } from '@/app/(zh-hans)/app/runtime/runtime-notices';
-import { finishedExecution } from '@/lib/finished-execution';
-import { isOrganizerPendingError, type PaygViewFields } from '@/lib/payg-wait';
-import { usePaygResume } from '@/lib/use-payg-resume';
-import { useRuntimeViewBusy, useRuntimeViewPolling } from '@/lib/runtime-view-poll';
-import { useTopicInput } from './topic-input';
-type PlanItem = {
-  id: string;
-  platform: string;
-  account: string;
-  title: string;
-  brief: string;
-  day: string;
-  contentType?: 'article'|'image_text'|'video'|'unknown';
-};
-
-type ChatRequest = { draftId: string; requestId: string; input: string };
+import { STALE_WORKSPACE_NOTICE, topicFailureMessage, topicReplyText, topicWorkspaceStale } from './topic-notices';
+import { useTopicRestart } from './use-topic-restart';
+import { StaleWorkspaceNotice } from './stale-workspace-notice';
+import { NewTopic } from './new-topic';
+import { originalTopic, useTopicInput } from './topic-input'; import { useReleaseCompleted } from './topic-pending';
+import { TURN_IMAGES_LOST, turnRequestBody, useTurnImages, withoutImages } from '@/components/opc/turn-images';
+import { ImageDropHint } from '@/components/opc/composer-image'; import { TopicUserMessage } from './topic-user-message';
+type ChatRequest = { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number };
 type CandidateSnapshot = { body: PlanItem[]; requestId: string };
 type SaveRequest = { draftId: string; requestId: string; expectedVersion: number; sourceVersionId: string; body: PlanItem[] };
 type AdoptRequest = { draftId: string; requestId: string; planId: string; accounts: Array<{ platform: string; account: string; expectedRevision: number | null }> };
@@ -57,75 +36,14 @@ type Operation = { kind: 'chat'; request: ChatRequest; candidateAtSend?: Candida
 // and identity conflicts retain the whole original envelope, never just its ID.
 const definiteRejections = new Set(['OPC_BUSINESS_CONFLICT', 'OPC_BUSINESS_DENIED', 'OPC_VERSION_CONFLICT', 'OPC_ACCOUNT_CONFLICT', 'OPC_ACCOUNTS_INVALID', 'OPC_PLAN_INVALID', 'OPC_DUPLICATE_ITEM', 'OPC_TOPIC_ALREADY_ADOPTED', 'OPC_SOURCE_DENIED', 'OPC_DENIED', 'OPC_TOPIC_SOURCE_REVOKED', 'OPC_TOPIC_UNBOUND', 'OPC_TOPIC_SKILL_MISSING']);
 
-/** The last JSON array the Agent offered as the first-week plan, if any. */
-function parseCandidate(text: string | null | undefined): PlanItem[] | null {
-  if (!text) return null;
-  const blocks = [...text.matchAll(/```(?:json)?\s*(\[[\s\S]*?\])\s*```/g)].map(
-    (m) => m[1],
-  );
-  const trimmed = text.trim();
-  const bodies = trimmed.startsWith('[') && trimmed.endsWith(']')
-    ? [...blocks, trimmed]
-    : blocks;
-  for (let i = bodies.length - 1; i >= 0; i -= 1) {
-    try {
-      const parsed = JSON.parse(bodies[i]);
-      if (!Array.isArray(parsed) || !parsed.length || parsed.length > 28) continue;
-      const items = parsed.map((raw) => {
-        const item = raw as Record<string, unknown>;
-        const value = (key: string) =>
-          typeof item?.[key] === 'string' ? (item[key] as string).trim() : '';
-        const candidate = {
-          id: value('id'),
-          platform: value('platform'),
-          account: value('account'),
-          title: value('title'),
-          brief: value('brief'),
-          day: value('day'),
-          ...(value('contentType')?{contentType:planItem.shape.contentType.parse(value('contentType'))} : {}),
-        };
-        if (
-          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.id) ||
-          !/^[a-z0-9_-]{1,32}$/.test(candidate.platform) ||
-          !/^[a-z0-9][a-z0-9._:-]{0,127}$/.test(candidate.account) ||
-          !candidate.title || candidate.title.length > 160 ||
-          !candidate.brief || candidate.brief.length > 2000 ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(candidate.day)
-        )
-          throw new Error('invalid item');
-        return candidate;
-      });
-      return items;
-    } catch {
-      /* not this block */
-    }
-  }
-  return null;
-}
-
-function parseAdoption(text: string | null | undefined): string[] | null {
-  if (!text) return null;
-  for (const match of [...text.matchAll(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/g)].reverse()) {
-    try {
-      const value = JSON.parse(match[1]) as { action?: unknown; itemIds?: unknown };
-      if (value.action === 'adopt' && Array.isArray(value.itemIds) && value.itemIds.length > 0 && value.itemIds.every(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) return [...new Set(value.itemIds as string[])];
-    } catch { /* not an adoption block */ }
-  }
-  return null;
-}
-function TopicWorkspaceContent() {
-  const params = useParams<{ draftId: string }>();
-  const draftId = params?.draftId ?? '';
+function TopicWorkspaceContent({ selected }: { selected?: string }) {
+  const { draftId } = useParams<{ draftId: string }>();
   const profile=trpc.user.getUserProfile.useQuery();
-  const [panelOpen,setPanelOpen]=useState(true);
-  const [infoOpen,setInfoOpen]=useState(false);
+  const [panelOpen,setPanelOpen]=useState(true), [infoOpen,setInfoOpen]=useState(false);
   const free=useFreeConversation();
-  const inputKey=draftId?'opc-topic-input:'+draftId:'';
-  const { input, updateInput, clearForSend, putBack, stored } = useTopicInput(inputKey);
-  const [error, setError] = useState(''); const [explained, setExplained] = useState<{ id: string; text: string } | null>(null); // topicExplained
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState(''), [notice, setNotice] = useState('');
   // The user's message, shown at once until the server records its turn.
-  const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string } | null>(null);
+  const [outgoing, setOutgoing] = useState<{ text: string; executionId?: string; photos?: string[] } | null>(null);
   const [pending, setPending] = useState<Operation | null>(null);
   const operationBusy = useRef(false);
   const [working, setWorking] = useState(false);
@@ -133,34 +51,39 @@ function TopicWorkspaceContent() {
   const [adopted, setAdopted] = useState<
     Array<{ projectId: string; workItemId: string; sessionId: string; itemId: string }>
   >([]);
-  const scrollArea=useRef<HTMLDivElement>(null);
-  const scrollState=useRef({key:'',follow:true,signature:''});
-  const scrollKey=profile.data?.id&&draftId?'opc-topic-scroll:'+profile.data.id+':'+draftId:'';
-  function rememberScroll(){const node=scrollArea.current;if(!node||!scrollKey||scrollState.current.key!==scrollKey)return;scrollState.current.follow=node.scrollHeight-node.clientHeight-node.scrollTop<80;try{sessionStorage.setItem(scrollKey,String(node.scrollTop));}catch{/* Optional presentation state. */}}
+  const scrollArea=useRef<HTMLDivElement>(null), scrollState=useRef({key:'',follow:true,signature:''});
   const persistedExecution = useRef('');
   const adoptedExecution = useRef('');
 
-  const read = trpc.opc.read.useQuery({ draftId }, { enabled: Boolean(draftId), retry: retryUnlessMissing });
+  const read = trpc.opc.read.useQuery({ draftId }, { enabled: Boolean(draftId), retry: retryUnlessMissing, refetchOnWindowFocus: 'always' });
   // Read-only draft (conversation deleted): no topic workspace, conversation, polling or write starts.
-  const workspace = trpc.opc.topicWorkspace.useQuery({ draftId },
+  // Never switch a mounted conversation's pending edits or replies if the oldest session is deleted elsewhere.
+  const [pinned, setPinned] = useState(selected);
+  const workspace = trpc.opc.topicWorkspace.useQuery({ draftId, sessionId: pinned },
     { enabled: Boolean(draftId && read.data && !read.data.conversationDeleted), refetchInterval: 30000 });
   const sessionId = read.data && !read.data.conversationDeleted && workspace.data?.bound ? workspace.data.sessionId : '';
-  const viewPolling = useRuntimeViewPolling();
-  const view = trpc.runtime.view.useQuery({ sessionId }, { enabled: Boolean(sessionId), ...viewPolling.options });
-  const bind = trpc.opc.consentTopicWorkspace.useMutation();
-  const turn = trpc.opc.topicTurn.useMutation();
-  const execute = trpc.runtime.execute.useMutation();
-  const payg = usePaygResume(() => view.refetch());
-  const cancel = trpc.runtime.cancel.useMutation();
-  const savePlan = trpc.opc.savePlan.useMutation();
-  const handoff = trpc.opc.handoff.useMutation();
-  const saveDraft = trpc.opc.saveTopicDraft.useMutation();
-  const adoptTopics = trpc.opc.adoptTopics.useMutation();
   const queryUtils = trpc.useUtils();
-  const topicDraft = trpc.opc.topicDraft.useQuery({ draftId }, { enabled: Boolean(draftId && sessionId) });
+  useEffect(() => {
+    if (sessionId && pinned === undefined) {
+      queryUtils.opc.topicWorkspace.setData({ draftId, sessionId }, workspace.data);
+      setPinned(sessionId);
+    }
+  }, [draftId, sessionId, pinned, queryUtils, workspace.data]);
+  const accountList = trpc.opc.list.useQuery();
+  const sessions = accountList.data?.drafts?.find((d:{draftId:string}) => d.draftId === draftId)?.topicSessions;
+  const inputKey=sessionId?'opc-topic-input:'+sessionId:'';
+  const { input, updateInput, clearForSend, putBack, stored } = useTopicInput(inputKey,
+    originalTopic(sessions, sessionId) ? draftId : undefined, selected === undefined ? draftId : undefined);
+  const scrollKey=profile.data?.id&&sessionId?'opc-topic-scroll:'+profile.data.id+':'+sessionId:'';
+  function rememberScroll(){const node=scrollArea.current;if(!node||!scrollKey||scrollState.current.key!==scrollKey)return;scrollState.current.follow=node.scrollHeight-node.clientHeight-node.scrollTop<80;try{sessionStorage.setItem(scrollKey,String(node.scrollTop));}catch{/* Optional presentation state. */}}
+  const stale = topicWorkspaceStale(workspace.data?.sourceVersionId, read.data?.report?.id), turnPath = useTopicTurnPath(sessionId);
+  const view = { data: turnPath.data, refetch: turnPath.refetch };
+  const bind = trpc.opc.consentTopicWorkspace.useMutation();
+  const savePlan = trpc.opc.savePlan.useMutation(), handoff = trpc.opc.handoff.useMutation();
+  const saveDraft = trpc.opc.saveTopicDraft.useMutation(), adoptTopics = trpc.opc.adoptTopics.useMutation();
+  const topicDraft = trpc.opc.topicDraft.useQuery({ draftId, sessionId }, { enabled: Boolean(draftId && sessionId) });
 
-  const busy = working || turn.isPending || execute.isPending || bind.isPending || savePlan.isPending || handoff.isPending || saveDraft.isPending || adoptTopics.isPending || payg.busy;
-  useRuntimeViewBusy(viewPolling, busy, view.refetch, Boolean(sessionId));
+  const busy = working || bind.isPending || savePlan.isPending || handoff.isPending || saveDraft.isPending || adoptTopics.isPending;
   const storageKey = sessionId ? 'opc-topic-operation:' + sessionId : '';
   const candidateKey = sessionId ? 'opc-topic-candidate:' + sessionId : '';
   useEffect(() => {
@@ -207,24 +130,15 @@ function TopicWorkspaceContent() {
 
   }, [topicDraft.data?.draftVersionId, topicDraft.data?.body, candidateKey]);
 
-  const plans = (read.data?.plans ?? []) as Array<{
-    planId: string;
-    version: number;
-    sourceVersionId: string;
-    body: PlanItem[] | null;
-  }>;
-  const nextVersion = useMemo(
-    () => plans.reduce((max, plan) => Math.max(max, plan.version), 0),
-    [plans],
-  );
-  const adoptedItemIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const handoff of (read.data?.handoffs ?? []) as Array<{ result?: Array<{ itemId?: string }> }>)
-      for (const item of handoff.result ?? []) if (item.itemId) ids.add(item.itemId);
-    for (const item of adopted) ids.add(item.itemId);
-    return ids;
-  }, [read.data?.handoffs, adopted]);
-  const handoffItems = [...new Map([...((read.data?.handoffs??[]).flatMap((h:{result?:Array<{itemId:string;workItemId:string;sessionId:string}>})=>h.result??[])),...adopted].map(item=>[item.itemId,item])).values()];
+  const plans = (read.data?.plans ?? []) as Array<{ version: number; topicSessionId?: string; body: PlanItem[] | null }>;
+  // Plan revisions remain shared by the positioning. Only this conversation's adoptions belong in its panel.
+  const nextVersion = plans.reduce((max, plan) => Math.max(max, plan.version), 0);
+  const handoffItems = useMemo(() => {
+    const rows = (read.data?.handoffs ?? []) as Array<{ topicSessionId?: string; result?: typeof adopted }>;
+    const saved = rows.filter(row => row.topicSessionId === sessionId).flatMap(row => row.result ?? []);
+    return [...new Map([...saved,...adopted].map(item => [item.itemId,item])).values()];
+  }, [read.data?.handoffs, sessionId, adopted]);
+  const adoptedItemIds = new Set(handoffItems.map(item => item.itemId));
   function topicLink(item:PlanItem){const saved=handoffItems.find((h:{itemId:string;sessionId:string})=>h.itemId===item.id);return saved?'/app/runtime?session='+saved.sessionId+'&continue=1':undefined;}
   /**
    * Account identities come from the owned account list, not from the draft
@@ -232,19 +146,11 @@ function TopicWorkspaceContent() {
    * from there silently produced a null expected revision for every existing
    * account. The list carries the authoritative current revision.
    */
-  const accountList = trpc.opc.list.useQuery();
-  const accounts = (accountList.data?.accounts ?? []) as Array<{
-    platform: string; account: string; revision: number;
-  }>;
+  const accounts = (accountList.data?.accounts ?? []) as Array<{ platform: string; account: string; revision: number }>;
 
-  const executions = view.data?.executions as
-    | Array<{
-        executionId: string;
-        state: string;
-        input: string | null; body: string | null; primaryBody: string | null;
-        contentAvailable: boolean; unavailableReason?: string | null;
-      } & PaygViewFields & StopSignals>
-    | undefined;
+  const executions = view.data?.executions as Array<{ executionId: string; state: string; input: string | null; body: string | null;
+    primaryBody: string | null; contentAvailable: boolean; unavailableReason?: string | null; turnId?: number }> | undefined;
+  const topicImages = useTurnImages('topic', sessionId, executions?.map(e => e.input) ?? [], executions?.filter(e => e.state === 'completed').length);
 
   const scrollSignature=transcriptSignature(executions?.map(item=>[item.executionId,item.state,item.body,item.primaryBody].join(':')).join('|'),outgoing);
   useEffect(()=>{
@@ -254,34 +160,27 @@ function TopicWorkspaceContent() {
     });
   },[scrollKey,scrollSignature]);
 
-  async function start() {
-    setError('');
-    const sourceVersionId = read.data?.report?.id;
-    if (!sourceVersionId) return;
-    try {
-      const accepted = await bind.mutateAsync({ draftId, sourceVersionId });
-      if (accepted.sourceVersionId !== sourceVersionId) throw new Error('OPC_TOPIC_SOURCE_CHANGED');
-      await workspace.refetch();
-    } catch (cause) { setError(topicFailureMessage(cause)); }
-  }
-
   async function perform(proposed: Operation, fromBox = false) {
-    if (!storageKey || operationBusy.current) return;
+    const opensTurn = proposed.kind === 'chat' || proposed.kind === 'adoptTopics'; // A stale workspace opens none, retry included.
+    if (!storageKey || operationBusy.current || (stale && opensTurn)) return;
     operationBusy.current = true;
     setWorking(true);
-    setError('');
-    setNotice('');
+    setError(''); setNotice('');
     try {
       // The browser lock prevents two tabs from replacing an unknown operation.
       await navigator.locks.request(storageKey, async () => {
         const raw = localStorage.getItem(storageKey);
-        const op: Operation = raw ? JSON.parse(raw) : proposed;
+        let op: Operation = raw ? JSON.parse(raw) : proposed;
         if (op.request.draftId !== draftId) throw new Error('OPC_REQUEST_CONFLICT');
-        let reached = false; const back = () => { if (op.kind === 'chat') putBack(op.request.requestId, op.request.input); };
+        if (raw && proposed.kind === 'chat' && proposed.request.requestId !== op.request.requestId) void topicImages.restore(proposed.request);
+        const back = () => { if (op.kind === 'chat') { putBack(op.request.requestId, op.request.input); void topicImages.restore(op.request); } };
+        if (op.kind === 'chat') { const found = await topicImages.resolve(op.request); // A reload: the images from this browser again.
+          if (!found) { back(); localStorage.removeItem(storageKey); setPending(null); setError(TURN_IMAGES_LOST); return; } op = { ...op, request: found }; }
+        let reached = false; const record = JSON.stringify(op.kind === 'chat' ? { ...op, request: withoutImages(op.request) } : op);
         // Use the exact server schemas before freezing or dispatching. Even an
         // invalid pre-upgrade pending record can be released without guessing
         // whether a transport failure committed a valid business operation.
-        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse(op.request)
+        const valid = op.kind === 'chat' ? opcTopicTurn.safeParse(turnRequestBody(op.request))
           : op.kind === 'save' ? opcPlan.safeParse(op.request)
           : op.kind === 'adopt' ? opcHandoff.safeParse(op.request)
           : op.kind === 'draft' ? opcTopicDraft.safeParse(op.request)
@@ -297,19 +196,16 @@ function TopicWorkspaceContent() {
             : '候选格式不完整：标题须为 1–160 字，简报须为 1–2000 字，请核对账号、日期和内容后重试。本次未发送。');
           return;
         }
-        localStorage.setItem(storageKey, JSON.stringify(op));
+        localStorage.setItem(storageKey, record);
         setPending(op); if (fromBox && !raw && op.kind === 'chat') clearForSend(op.request.input);
         try {
           if (op.kind === 'chat') {
-            setOutgoing({ text: op.request.input });
-            const admitted = await turn.mutateAsync(op.request);
-            // Q1: the previous organizer answered instead; nothing was stored and the input stays in the box.
-            if (!payg.admitted(admitted)) { setOutgoing(null); back(); localStorage.removeItem(storageKey); setPending(null); return; }
-            reached = true; setOutgoing(old => old && { ...old, executionId: admitted.executionId });
-            if (op.candidateAtSend) localStorage.setItem('opc-topic-adoption-context:'+sessionId+':'+admitted.executionId,JSON.stringify(op.candidateAtSend));
-            const outcome = topicTurnOutcome(await execute.mutateAsync({ executionId: admitted.executionId }));
-            if (outcome.notice) { setError(outcome.notice); setExplained({ id: admitted.executionId, text: outcome.notice }); }
-            if (outcome.keepInput) back(); else stored(op.request.requestId, op.request.input);
+            setOutgoing({ text: op.request.input, photos: op.request.images });
+            const id = op.request.requestId; reached = true; setOutgoing(old => old && { ...old, executionId: id });
+            const told = await turnPath.send(op.request, op.candidateAtSend); if (told.notice) setError(told.notice);
+            if (told.unknown) { setOutgoing(null); throw new Error('TURN_STREAM_LOST'); } // Kept: a repeat sends the same request.
+            if (told.keepInput) { setOutgoing(null); back(); refuseTopic(localStorage, storageKey, op); setPending(null); return; }
+            stored(id, op.request.input); topicImages.forget(id);
           } else if (op.kind === 'save') {
             const result = await savePlan.mutateAsync(op.request);
             editCandidate(null);
@@ -320,29 +216,26 @@ function TopicWorkspaceContent() {
             setAdopted(result as typeof adopted);
             setNotice('已采用所选内容并保存到资料库。');
           } else if (op.kind === 'draft') {
-            const result = await saveDraft.mutateAsync(op.request);
+            const result = await saveDraft.mutateAsync({ ...op.request, sessionId });
             editCandidate({ body: result.body as PlanItem[], requestId: result.draftVersionId });
           } else {
-            const result = await adoptTopics.mutateAsync(op.request);
+            const result = await adoptTopics.mutateAsync({ ...op.request, sessionId });
             await queryUtils.opc.library.invalidate();
             setAdopted(result.items as typeof adopted);
             setNotice('已采用所选内容并保存到资料库。可从下方进入对应内容工作。');
           }
-          localStorage.setItem(storageKey + ':completed:' + op.request.requestId, JSON.stringify(op));
+          localStorage.setItem(storageKey + ':completed:' + op.request.requestId, record);
           localStorage.removeItem(storageKey);
           setPending(null);
         } catch (cause) {
           setOutgoing(old => old?.executionId ? old : null); if (!reached) back(); // Not admitted: the text goes back.
           const message = cause instanceof Error ? cause.message : '';
-          // A refused, never-admitted turn is released like any definite rejection; its text is already back in the box.
-          const refusedTurn = op.kind === 'chat' && !reached && topicTurnRefused(cause) && !definiteRejections.has(message);
-          if (definiteRejections.has(message) || refusedTurn) {
-            localStorage.setItem(storageKey + ':rejected:' + op.request.requestId, JSON.stringify(op));
+          if (definiteRejections.has(message)) {
+            localStorage.setItem(storageKey + ':rejected:' + op.request.requestId, record);
             localStorage.removeItem(storageKey);
             setPending(null);
-            setError(refusedTurn ? topicFailureMessage(cause) : message === 'OPC_BUSINESS_CONFLICT' ? '这个账号已属于另一项业务，本次没有采用。请展开选题，修改为当前业务的账号后再采用；原请求已保留。' : '本次请求已明确拒绝（' + message + '），未提交此项修改。请核对刷新后的计划与账号，再明确重试。');
-          } else if (isOrganizerPendingError(cause)) { localStorage.removeItem(storageKey); setPending(null); payg.block(); }
-          else setError(topicFailureMessage(cause));
+            setError(message === 'OPC_VERSION_CONFLICT' && stale ? STALE_WORKSPACE_NOTICE : message === 'OPC_BUSINESS_CONFLICT' ? '这个账号已属于另一项业务，本次没有采用。请展开选题，修改为当前业务的账号后再采用；原请求已保留。' : '本次请求已明确拒绝（' + message + '），未提交此项修改。请核对刷新后的计划与账号，再明确重试。');
+          } else setError(topicFailureMessage(cause));
         }
         await Promise.all([read.refetch(), view.refetch(), accountList.refetch(), topicDraft.refetch()]);
       });
@@ -351,34 +244,26 @@ function TopicWorkspaceContent() {
   }
 
   async function send() {
-    if (!sessionId || !input.trim() || pending) return;
+    if (!sessionId || !input.trim() || pending || !turnPath.decided || stale || operationBusy.current) return;
     const visible = candidate ?? (topicDraft.data?.body?.length
       ? { body: topicDraft.data.body as PlanItem[], requestId: topicDraft.data.draftVersionId ?? '' } : null);
-    await perform({ kind: 'chat', request: { draftId, requestId: crypto.randomUUID(), input: input.trim() }, candidateAtSend:visible?structuredClone(visible):null }, true);
+    const request = await topicImages.attach({ draftId, requestId: crypto.randomUUID(), input: input.trim() }); if (!request) return;
+    await perform({ kind: 'chat', request, candidateAtSend:visible?structuredClone(visible):null }, true);
   }
 
   const opening = workspace.data?.opening as (ChatRequest & { executionId?: string | null }) | null | undefined;
   const refusedOpening = useTopicOpening({ opening, storageKey, executions: view.data?.executions,
-    ready: Boolean(sessionId && view.data && !busy && !pending && workspace.data?.sourceAllowed), send: request => void perform({ kind: 'chat', request }) });
+    ready: Boolean(!stale && sessionId && turnPath.decided && view.data && !busy && !pending && workspace.data?.sourceAllowed),
+    send: request => void perform({ kind: 'chat', request }) });
 
-  async function stop(executionId: string) {
-    setError(''); // 已停止 from the click on, and after a reload; a failed stop keeps it until a re-read proves otherwise
-    if (await stopWithRecord({ storage: tabSession(), sessionId, executionId }, () => cancel.mutateAsync({ executionId }), () => view.refetch()))
-      setError('取消状态待核实，请读取原任务。');
-  }
-
-  async function recover(executionId: string) {
-    setError('');
-    try {
-      await execute.mutateAsync({ executionId });
-      await view.refetch();
-    } catch {
-      setError('暂时无法恢复，请保留原任务。');
-    }
-  }
+  // In flight in this tab, or answered by a saved reply: not an unknown outcome (only that one shows the retry notice).
+  const pendingNow = useReleaseCompleted({ pending, inFlight: busy, executions: view.data?.executions, storageKey,
+    onReleased: () => { if (pending?.kind === 'chat') stored(pending.request.requestId, pending.request.input); setPending(null); } });
+  const start = useTopicRestart({ draftId, stale, sessionId, ready: Boolean(turnPath.decided && view.data && !busy && !pending), bind, setError,
+    current: read.data?.report?.id, bound: workspace.data, refetch: workspace.refetch, send: request => void perform({ kind: 'chat', request }) });
 
   function adoptionRequest(snapshot: CandidateSnapshot, itemIds: string[], requestId = crypto.randomUUID()): AdoptTopicsRequest | null {
-    if (accountList.isFetching || accountList.error || !accountList.data) return null;
+    if (stale || accountList.isFetching || accountList.error || !accountList.data) return null;
     const chosen = snapshot.body.filter(item => itemIds.includes(item.id));
     const unique = new Map(chosen.map(item => [item.platform + '::' + item.account, item]));
     if (!chosen.length || !unique.size) return null;
@@ -450,7 +335,7 @@ function TopicWorkspaceContent() {
       try { if (JSON.stringify((JSON.parse(stored) as CandidateSnapshot).body)!==JSON.stringify(frozen.body)) return; }
       catch { return; }
     }
-    const consented = consentedTopicIds(action.input, frozen.body.map(item => item.id));
+    const consented = consentedForCandidate(action.input, frozen.body);
     if (!consented || consented.length !== ids.length || consented.some(id => !ids.includes(id))) return;
     const request = adoptionRequest(frozen, ids.filter(id => !adoptedItemIds.has(id)), action.executionId);
     if (!request) return;
@@ -459,9 +344,9 @@ function TopicWorkspaceContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [executions, candidate, pending, busy, read.data?.handoffs, accountList.data, accountList.isFetching, accountList.error]);
 
-  if (read.isLoading || workspace.isLoading) return <main className="p-6">正在读取选题工作空间…</main>;
+  if (read.isLoading || workspace.isLoading) return <WorkspaceSkeleton area="topics" label="选题工作空间读取中"/>;
   if (read.data?.conversationDeleted) return <ReadonlyDraftView draftId={draftId} draft={read.data}/>;
-  if (read.error || workspace.error)
+  if (read.error || workspace.error || (pinned !== undefined && sessionId !== pinned))
     return (
       <main className="p-6">
         <p role="alert">当前工作空间不可用，或你无权访问此定位草稿。</p>
@@ -476,28 +361,31 @@ function TopicWorkspaceContent() {
   const lastOpen = Boolean(executions?.length && !['completed', 'cancelled'].includes(executions.at(-1)!.state));
   const pendingOutgoing = outgoing && !executions?.some(e => e.executionId === outgoing.executionId) ? outgoing : null;
   // Everything about the latest turn sits directly under it, in the conversation.
+  const lastReply = executions?.filter(e => e.state === 'completed').at(-1);
+  const stuckAdoption = lastReplyAdoptionNotice(sessionId, lastReply, candidate?.body ?? null, adoptedItemIds);
   const tailNotices: ChatNotice[] = [
-    ...(pending ? [{ id: 'pending', tone: 'warning' as const, label: '待确认的操作', actions: [{ label: CHAT_ACTION.retry, disabled: busy, onClick: () => void perform(pending) }],
+    ...(pendingNow === 'unknown' && pending ? [{ id: 'pending', tone: 'warning' as const, label: '待确认的操作', actions: [{ label: CHAT_ACTION.retry, disabled: busy, onClick: () => void perform(pending) }],
       text: '上一项操作的结果尚未确认（完整原请求已冻结）。重试会核对原消息、保存或采纳，不新建身份。' }] : []),
     ...(busy && !lastOpen ? [{ id: 'busy', tone: 'status' as const, busy: true, text: '正在处理，请稍候…' }] : []),
     ...(notice ? [{ id: 'notice', tone: 'success' as const, text: notice }] : []),
-    ...(error && !topicTurnShows(executions?.at(-1), error) ? [{ id: 'error', tone: 'error' as const, text: error }] : []),
-    ...payg.blockedNotices(executions, busy), ...(free.error ? [{ id: 'free', tone: 'error' as const, text: free.error }] : []),
+    ...(error ? [{ id: 'error', tone: 'error' as const, text: error }] : []),
+    ...(stuckAdoption && !busy && !pending ? [{ id: 'adoption', tone: 'warning' as const, text: stuckAdoption }] : []),
+    ...(free.error ? [{ id: 'free', tone: 'error' as const, text: free.error }] : []),
   ];
-  const openTurnNotice = (e: NonNullable<typeof executions>[number]) => topicOpenTurnNotice(e, { busy, finished: finishedExecution(execute, view),
-    userStopped: userStopIds(tabSession(), sessionId, [e]).length > 0, stopping: cancel.isPending, explained: topicExplained(explained, e.executionId, error),
-    onRetry: () => void recover(e.executionId), onStop: () => void stop(e.executionId) });
-  const adoptedTopics = [...new Map([...plans.flatMap(plan => plan.body ?? []), ...(candidate?.body ?? [])].filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
+  const savedHere = plans.filter(plan => plan.topicSessionId === sessionId).flatMap(plan => plan.body ?? []);
+  const adoptedTopics = [...new Map([...savedHere, ...(candidate?.body ?? [])]
+    .filter(item => adoptedItemIds.has(item.id)).map(item => [item.id, item])).values()];
 
   return (
-    <WorkspaceFrame area="topics" rightOpen={panelOpen} onToggleRight={()=>setPanelOpen(value=>!value)} right={<div className={topicStyles.resultPanel}>
+    <WorkspaceFrame area="topics" activeTopicId={sessionId} rightOpen={panelOpen} onToggleRight={()=>setPanelOpen(value=>!value)}
+     right={<div className={topicStyles.resultPanel}>
       <header><h2>已采用选题</h2><p>整体规划 · 已采用 {adoptedItemIds.size} 项 · 已创建 {handoffItems.length} 项工作</p></header>
-      <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。</p>
+      <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
         {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
-    </div>}><main className={topicStyles.main}>
+    </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       <header className={topicStyles.top}>
-        <h1>第一批选题</h1>
+        <h1>{selected ? '选题对话' : '第一批选题'}</h1>
         <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
       </header>
 
@@ -527,6 +415,7 @@ function TopicWorkspaceContent() {
 
       {bound && sourceAvailable && (
         <>
+          {stale && <StaleWorkspaceNotice draftId={draftId} busy={busy} onStart={() => void start()} />}
           <div ref={scrollArea} onScroll={rememberScroll} className="min-h-0 flex-1 overflow-y-auto" aria-label="选题对话记录">
             {!executions?.length && (
               <div className="mx-auto flex min-h-48 max-w-xl flex-col items-center justify-center px-6 py-10 text-center">
@@ -539,19 +428,13 @@ function TopicWorkspaceContent() {
             <section className={topicStyles.transcript}>
               {executions?.map((e) => (
                 <article key={e.executionId} className="space-y-3">
-                  {e.input && (
-                    <div className="flex justify-end gap-3">
-                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#f5f5f6] px-4 py-3 text-[15px] leading-[1.75] text-[#303030]">
-                        {e.input}
-                      </p>
-                    </div>
-                  )}
+                  {e.input && <TopicUserMessage text={e.input} photos={e.turnId === undefined ? undefined : topicImages.photosOf(e.turnId)}/>}
                   <div className={topicStyles.assistantTurn}>
                     <img className={topicStyles.agentAvatar} src="/graylum-logo.png" alt="" />
                     <div className={topicStyles.assistantMessage}>
                       <span className={topicStyles.agentName}>Graylum · AI 自媒体陪跑教练</span>
                       {topicReplyText(e) !== null && <MessageMarkdown className={topicStyles.reply} text={topicReplyText(e)!} />}
-                      <ChatNoticeList notices={[openTurnNotice(e), ...payg.turnNotices(e, busy)]} />
+                      <ChatNoticeList notices={[turnRunningNotice(e)]} />
                       {e.state === 'completed' &&
                         (() => {
                           const body = parseCandidate(e.body ?? e.primaryBody);
@@ -564,7 +447,7 @@ function TopicWorkspaceContent() {
                                 <p className={topicStyles.meta}>{item.platform} · {item.account} · {item.day}</p>
                                 <h3>{index+1}. {item.title}</h3>
                                 <p className={topicStyles.brief}>{item.brief}</p>
-                                {current&&(adopted&&topicLink(item)?<Link className={topicStyles.action} href={topicLink(item)!}>继续这条内容工作</Link>:<button className={topicStyles.action} disabled={busy||Boolean(pending)||adopted} onClick={()=>void adoptCurrent([item.id])}>{adopted?'已采用':'采用这个选题'}</button>)}
+                                {current&&(adopted&&topicLink(item)?<Link className={topicStyles.action} href={topicLink(item)!}>继续这条内容工作</Link>:<button className={topicStyles.action} disabled={busy||Boolean(pending)||adopted||stale} onClick={()=>void adoptCurrent([item.id])}>{adopted?'已采用':'采用这个选题'}</button>)}
                                 {!current&&<p className={topicStyles.old}>过往建议 · 仅供查看</p>}
                               </section>;
                             })}
@@ -575,24 +458,16 @@ function TopicWorkspaceContent() {
                   </div>
                 </article>
               ))}
-              {pendingOutgoing && (
-                <div className="flex justify-end" data-message-role="user">
-                  <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#f5f5f6] px-4 py-3 text-[15px] leading-[1.75] text-[#303030]">
-                    {pendingOutgoing.text}<ChatPendingStatus sending={busy} />
-                  </p>
-                </div>
-              )}
+              {pendingOutgoing && <TopicUserMessage pending text={pendingOutgoing.text} photos={pendingOutgoing.photos}>
+                <ChatPendingStatus sending={busy} /></TopicUserMessage>}
               <ChatNoticeList notices={tailNotices} />
             </section>
           </div>
-
-
-
           <footer className={composerStyles.zone}>
             <div className={composerStyles.wrap}>
               <WorkComposer references={false} maxLength={8000} value={input} onChange={updateInput}
-                sendDisabled={busy||Boolean(pending)||Boolean(view.data?.activeExecution)||free.busy}
-                onSend={skill=>{if(skill)void free.send(input,skill);else void send();}}/>
+                sendDisabled={stale||busy||!turnPath.decided||Boolean(pending)||Boolean(view.data?.activeExecution)||free.busy}
+                images={topicImages.images} onSend={skill=>{if(skill)void free.send(input,skill,topicImages.images.images);else void send();}}/>
               <p className={composerStyles.note}>
                 候选会自动保存；只有你明确采用的具体选题才会进入资料库。
               </p>
@@ -602,7 +477,13 @@ function TopicWorkspaceContent() {
       )}
 
       {!(bound && sourceAvailable) && <ChatNoticeList className="mx-auto w-full max-w-2xl shrink-0 px-6 pb-4" notices={tailNotices} />}
-    </main>{infoOpen&&<div className={topicStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={topicStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setInfoOpen(false)}>×</button></header><p>本工作绑定正式定位 v{workspace.data?.sourceVersion??'—'} 与原选题方法修订。查看不会生成或采用。</p><div><Link href={`/app/positioning/${draftId}`}>查看原定位</Link><Link href={'/app/library?returnTo='+encodeURIComponent('/app/positioning/'+draftId+'/topics')}>打开资料库</Link></div></section></div>}</WorkspaceFrame>
+    </main>{infoOpen&&<div className={topicStyles.infoBackdrop} onMouseDown={event=>{if(event.target===event.currentTarget)setInfoOpen(false);}}><section role="dialog" aria-modal="true" aria-label="工作信息" className={topicStyles.infoDialog}><header><h2>工作信息</h2><button type="button" aria-label="关闭工作信息" onClick={()=>setInfoOpen(false)}>×</button></header><p>本工作绑定正式定位 v{workspace.data?.sourceVersion??'—'} 与原选题方法修订。查看不会生成或采用。</p><div><Link href={`/app/positioning/${draftId}`}>查看原定位</Link><Link href={'/app/library?returnTo='+encodeURIComponent('/app/positioning/'+draftId+'/topics?session='+sessionId)}>打开资料库</Link></div></section></div>}</WorkspaceFrame>
   );
 }
-export default function TopicWorkspacePage() { return <RouteDraftArchiveGate><TopicWorkspaceContent/></RouteDraftArchiveGate>; }
+export default function TopicWorkspacePage() {
+  const query = useSearchParams(), selected = query.get('session') ?? undefined;
+  const { draftId } = useParams<{draftId:string}>();
+  return <RouteDraftArchiveGate>{query.get('new') === '1' && selected === undefined
+    ? <NewTopic key={draftId} draftId={draftId}/>
+    : <TopicWorkspaceContent key={draftId+':'+selected} selected={selected}/>}</RouteDraftArchiveGate>;
+}

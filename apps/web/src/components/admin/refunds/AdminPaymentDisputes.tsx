@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
 import { Button } from '@/components/ui/button';
+import { DisputeEvidencePanel } from './DisputeEvidencePanel';
 
 const statusLabel: Record<string, string> = { pending: '等待处理', frozen: '冻结中', withdrawn: '已撤回',
   superseded: '已被退款取代', review: '待核对', external: '已确认站外付款', confirmed: '已确认停止', manual: '请人工处理',
@@ -31,6 +32,31 @@ export function WithdrawConfirm({ status, pending, onConfirm, onCancel, provider
   </div>;
 }
 
+// CHARGEBACK G1: the Owner confirms a lost dispute by hand (Owner 2026-11-14). Stripe must already show "lost";
+// Waffo has no outcome feed, so its rows ask the admin to check the Waffo dashboard first.
+export function ConfirmLost({ provider, pending, onConfirm, onCancel }:
+  { provider: string; pending: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return <div className="space-y-2" data-testid="confirm-lost">
+    <p>确认这笔拒付判输并结案？结案后：这笔付款冻结的积分作为最终收回（不会再多扣）；如果是会员付款，这份会员结束、
+      以后的按月积分不再发放，是创始会员的结束创始身份。结案后不能再撤回冻结。</p>
+    {provider === 'waffo' ? <p role="alert" className="font-bold">Waffo 不会把判决结果推送给我们，请先在 Waffo 后台核实这笔已判输。</p> : null}
+    <Button disabled={pending} onClick={onConfirm}>确认判输结案</Button>
+    <Button variant="outline" disabled={pending} onClick={onCancel}>返回</Button>
+  </div>;
+}
+
+const EMAIL_NOTE: Record<string, string> = {
+  sent: '已给用户发"请重新订阅"邮件。',
+  not_sent: '这笔不需要发"请重新订阅"邮件。',
+  not_won: '这笔拒付不是判赢，没有发邮件。',
+  failed: '"请重新订阅"邮件没发出，请在付款提醒页重发。',
+};
+export function withdrawMessage(result: { restored: number; backfilled?: number; email?: string; duplicate?: boolean }) {
+  if (result.duplicate) return '这笔冻结之前已经撤回过，没有重复操作。';
+  return `已撤回冻结，恢复 ${result.restored} 积分，补发冻结期间的按月积分 ${result.backfilled ?? 0}。`
+    + `订阅继续保持停止续费。${EMAIL_NOTE[result.email ?? ''] ?? ''}`;
+}
+
 export function AdminPaymentDisputes() {
   const [offset, setOffset] = useState(0);
   const rows = trpc.paymentDisputes.list.useQuery({ offset });
@@ -45,9 +71,19 @@ export function AdminPaymentDisputes() {
     },
     onError: () => setMessage('未能结案，请核实是否已有对应订单。'),
   });
+  const [lostSelected, setLostSelected] = useState<string | null>(null);
+  const [evidenceOpen, setEvidenceOpen] = useState<string | null>(null);
+  const confirmLost = trpc.paymentDisputes.confirmLost.useMutation({
+    onSuccess: () => {
+      setMessage('已判输结案：这笔付款冻结的积分作为最终收回。'); setLostSelected(null);
+      void utils.paymentDisputes.invalidate();
+      void utils.payments.invalidate();
+    },
+    onError: () => setMessage('未能结案，请先在原支付渠道核实这笔拒付已判输。'),
+  });
   const withdraw = trpc.paymentDisputes.withdraw.useMutation({
     onSuccess: result => {
-      setMessage(`已撤回冻结，恢复 ${result.restored} 积分。订阅继续保持停止续费；如需补发未发出的分期，请人工核对。`);
+      setMessage(withdrawMessage(result));
       setSelected(null);
       void utils.paymentDisputes.invalidate();
       void utils.payments.invalidate();
@@ -80,7 +116,7 @@ export function AdminPaymentDisputes() {
             <p>{typeof row.amount === 'number' && Number.isSafeInteger(row.amount) && row.amount > 0
               && typeof row.currency === 'string' && /^[a-zA-Z]{3}$/.test(row.currency)
               ? `${(row.amount / 100).toFixed(2)} ${row.currency.toUpperCase()}` : '金额待核实'} · 拒付：{label(row.status)}</p>
-            <p>冻结：{label(row.freeze_state)} · 停续费：{label(row.renewal_stop_state)}</p>
+            <p>冻结：{row.lost_confirmed_at ? '已收回' : label(row.freeze_state)} · 停续费：{label(row.renewal_stop_state)}</p>
             {row.evidence_due_by ? <p>举证截止：{new Date(row.evidence_due_by).toLocaleString('zh-CN')}</p> : null}
             {row.source_review_required ? <p role="alert">积分来源无法核实，未扣取无法确认的积分，请人工核对。</p> : null}
             {!row.order_id && row.provider_dispute_id && row.merchant_namespace && ['test', 'live'].includes(row.mode)
@@ -93,10 +129,22 @@ export function AdminPaymentDisputes() {
               </div> : <Button variant="outline"
                 onClick={() => { setExternalSelected(row.id); setSelected(null); }}>已核实站外付款</Button>
             ) : null}
-            {row.freeze_state === 'frozen' ? (
+            {row.order_id ? (evidenceOpen === row.id ? <DisputeEvidencePanel disputeId={row.id} onClose={() => setEvidenceOpen(null)} />
+              : <Button variant="outline" onClick={() => setEvidenceOpen(row.id)}>申诉材料</Button>) : null}
+            {row.lost_confirmed_at ? <p className="font-bold">已判输结案（{new Date(row.lost_confirmed_at).toLocaleString('zh-CN')}）</p> : null}
+            {row.freeze_state === 'withdrawn' && row.status === 'lost' ? <p role="alert">
+              这笔拒付在撤回冻结后被判输，系统不会自动再扣，请人工核对处理。</p> : null}
+            {row.freeze_state === 'frozen' && !row.lost_confirmed_at && (row.status === 'lost' || row.provider === 'waffo') ? (
+              lostSelected === row.id ? <ConfirmLost provider={row.provider} pending={confirmLost.isPending}
+                onConfirm={() => confirmLost.mutate({ disputeId: row.id })} onCancel={() => setLostSelected(null)} />
+              : <Button variant="outline" onClick={() => { setLostSelected(row.id); setSelected(null); setExternalSelected(null); }}>
+                确认判输结案</Button>
+            ) : null}
+            {row.freeze_state === 'frozen' && !row.lost_confirmed_at ? (
               selected === row.id ? <WithdrawConfirm status={row.status} pending={withdraw.isPending} providerLabel={providerLabel}
                 onConfirm={() => withdraw.mutate({ disputeId: row.id })} onCancel={() => setSelected(null)} />
-              : <Button variant="outline" onClick={() => { setSelected(row.id); setExternalSelected(null); }}>撤回冻结</Button>
+              : <Button variant="outline" onClick={() => { setSelected(row.id); setExternalSelected(null); setLostSelected(null); }}>
+                撤回冻结</Button>
             ) : null}
           </article>
         );

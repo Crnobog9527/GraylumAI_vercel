@@ -5,8 +5,6 @@ import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { KeyRound, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase';
-import { getSafeErrorMessage } from '@/lib/safe-error-message';
-import { invisibleCaptchaOptions } from '@/lib/invisibleCaptcha';
 import { resolveAuthAppUrl } from '@/lib/site-config';
 import { clearAuthFragment } from '@/lib/authFlow';
 import {
@@ -18,8 +16,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthStatusBanner, type AuthStatus } from '@/components/auth/AuthStatusBanner';
+import { useHydrated } from '@/hooks/use-hydrated';
 import {
   AUTH_INPUT_CLASS,
+  AUTH_LABEL_CLASS,
   AUTH_LINK_CLASS,
   AUTH_PRIMARY_BUTTON_CLASS,
   AuthPageCard,
@@ -36,6 +36,7 @@ export default function ForgotPasswordPage() {
 
 function ForgotPasswordContent() {
   const searchParams = useSearchParams();
+  const hydrated = useHydrated();
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
@@ -63,20 +64,11 @@ function ForgotPasswordContent() {
 
     setPending(true);
     setStatus(null);
-    let captchaOptions: Awaited<ReturnType<typeof invisibleCaptchaOptions>>;
-    try {
-      captchaOptions = await invisibleCaptchaOptions();
-    } catch (error) {
-      setStatus({ tone: 'error', message: getSafeErrorMessage(error, '人机验证未完成，请重试。') });
-      setPending(false);
-      return;
-    }
 
     let error: unknown;
     try {
       ({ error } = await createClient().auth.resetPasswordForEmail(address, {
         redirectTo: buildRecoveryRedirectUrl(resolveAuthAppUrl(window.location.origin)),
-        ...captchaOptions,
       }));
     } catch (thrown) {
       error = thrown;
@@ -94,9 +86,10 @@ function ForgotPasswordContent() {
       title="重置密码"
       description="填写注册时使用的邮箱，我们会发送一封重置密码的邮件。通过邮件中的链接设置新密码后，用新密码登录。"
     >
-      <form className="space-y-4" onSubmit={handleSubmit}>
+      {/* method="post": a native submit (before the page's scripts have taken the form over) must never put a field in the URL. */}
+      <form className="space-y-4" method="post" onSubmit={handleSubmit}>
         <div className="space-y-2">
-          <Label htmlFor="email" className="text-[#f2f2f2]">
+          <Label htmlFor="email" className={AUTH_LABEL_CLASS}>
             邮箱
           </Label>
           <Input
@@ -113,8 +106,10 @@ function ForgotPasswordContent() {
 
         {status && <AuthStatusBanner status={status} />}
 
-        <Button type="submit" disabled={pending || cooldown > 0} className={AUTH_PRIMARY_BUTTON_CLASS}>
-          {pending ? (
+        <Button type="submit" disabled={pending || cooldown > 0 || !hydrated} className={AUTH_PRIMARY_BUTTON_CLASS}>
+          {!hydrated ? (
+            '加载中...'
+          ) : pending ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
               发送中...
@@ -128,8 +123,7 @@ function ForgotPasswordContent() {
       </form>
 
       <div
-        className="rounded-2xl border px-4 py-4 text-sm leading-6 text-[#afafaf]"
-        style={{ borderColor: 'rgba(255,255,255,0.08)' }}
+        className="rounded-xl border border-[var(--pub-line)] bg-[var(--gl-surface-subtle)] px-4 py-4 text-sm leading-6 text-[var(--pub-body)]"
       >
         <p>如果你一直用 Google 登录，直接在登录页点 Google 登录即可，不需要重置密码。</p>
         <div className="mt-3">

@@ -13,6 +13,9 @@
     "stripe:readiness": "node ./scripts/check-stripe-readiness.mjs",
     "stripe:readiness:staging": "node ./scripts/check-stripe-readiness.mjs --env .env.staging.local --confirm-staging --require-test-mode",
     "test": "turbo test",
+    "typecheck:local": "node scripts/typecheck-local.mjs",
+    "db:local": "node packages/db/tests/run-local-suites.mjs --local-only",
+    "db:local:clear": "node packages/db/tests/developer-snapshot.mjs --clear",
     "test:api": "pnpm --filter @repo/api test:run",
     "test:ci:auth-bootstrap": "pnpm --filter @repo/api exec vitest run src/trpc.test.ts",
     "test:ci:checkout-cancellation": "pnpm --filter @repo/api exec vitest run src/routers/settings.test.ts src/routers/payments.test.ts src/services/__tests__/membershipEligibility.test.ts src/services/__tests__/stripe.test.ts src/services/__tests__/stripeFulfillment.test.ts src/services/__tests__/subscriptionCreditGrants.test.ts src/services/__tests__/subscriptionPlanButtonState.test.ts",
@@ -26,26 +29,26 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "UNLICENSED",
   "packageManager": "pnpm@10.28.1",
   "engines": {
     "node": ">=24 <25"
   },
   "pnpm": {
     "overrides": {
-      "@eslint/config-array>minimatch": "3.1.4",
+      "@eslint/config-array>minimatch": "11.0.12",
       "@eslint/eslintrc>minimatch": "3.1.4",
       "@sentry/node>minimatch": "9.0.7",
       "ajv@8.17.1": "8.18.0",
       "brace-expansion@1.1.13": "1.1.21",
       "brace-expansion@5.0.4": "5.0.12",
       "flatted": "3.4.2",
-      "fast-uri": "3.1.8",
+      "fast-uri": "3.1.9",
       "nanoid": "3.3.18",
       "postcss": "8.5.23",
       "source-map-js": "1.2.2",
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
-      "eslint>minimatch": "3.1.4",
+      "eslint>minimatch": "11.0.12",
       "glob>minimatch": "9.0.7",
       "picomatch@2.3.1": "2.3.2",
       "picomatch@4.0.3": "4.0.4",
@@ -58,7 +61,9 @@
       "@tiptap/extension-bubble-menu": "3.31.3",
       "@tiptap/extension-floating-menu": "3.31.3",
       "@tiptap/react>fast-equals": "5.4.3",
-      "@tiptap/pm>prosemirror-history": "1.5.0"
+      "@tiptap/pm>prosemirror-history": "1.5.0",
+      "cross-spawn@>=7.0.0 <7.1.0": "7.1.2",
+      "ws@>=8.0.0 <8.23.0": "8.23.1"
     },
     "ignoredOptionalDependencies": [
       "@napi-rs/canvas"
@@ -67,18 +72,18 @@
   "devDependencies": {
     "dotenv": "^18.0.9",
     "drizzle-kit": "^0.31.11",
-    "pg": "^8.20.0",
-    "turbo": "^2.9.14"
+    "pg": "^8.23.1",
+    "turbo": "^2.11.10"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.118.0",
-    "@tanstack/react-query": "^5.104.5",
-    "@trpc/client": "^11.19.0",
-    "@trpc/next": "^11.19.0",
-    "@trpc/react-query": "^11.19.0",
-    "@trpc/server": "^11.19.0",
-    "@upstash/ratelimit": "^2.0.8",
-    "@upstash/redis": "^1.39.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "@tanstack/react-query": "^5.105.2",
+    "@trpc/client": "^11.31.6",
+    "@trpc/next": "^11.31.6",
+    "@trpc/react-query": "^11.31.6",
+    "@trpc/server": "^11.31.6",
+    "@upstash/ratelimit": "^2.2.0",
+    "@upstash/redis": "^1.41.0",
     "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.9",
     "zod": "^4.6.6"

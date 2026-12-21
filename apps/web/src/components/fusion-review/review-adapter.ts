@@ -125,11 +125,12 @@ export function feeText(fee: ReviewFee): string | null {
   if (fee.state === 'held') return `本次评审 ${n(fee.credits)} 积分，还在结算，已经发出的评审结算完就会更新。`;
   if (fee.state === 'refunded') return `没有生成修订稿，${n(fee.credits)} 积分已全额退回。`;
   const charged = fee.chargedCredits ?? fee.credits;
-  if (fee.reason === 'revised') return `本次评审实际扣了 ${n(charged)} 积分。`;
+  // 'revised' on the BILL2 path; on the turn path (V2-7b) the reason is the turn's close kind, 'completed' for a delivered revision.
+  if (fee.reason === 'revised' || fee.reason === 'completed') return `本次评审实际扣了 ${n(charged)} 积分。`;
   return `评审中途结束，按已经发出的部分实际扣了 ${n(charged)} 积分（本次评审价格 ${n(fee.credits)} 积分）。`;
 }
 
-/** fusionReview.start refusals in plain words. */
+/** Refusals of starting a review (POST /api/turn, kind=jury) in plain words. */
 const START_ERROR: Record<string, string> = {
   FUSION_REVIEW_DISABLED: '评审团暂时没有开放。',
   FUSION_REVIEW_INCOMPLETE: '评审团暂时没有开放。',
@@ -138,9 +139,12 @@ const START_ERROR: Record<string, string> = {
   // Gold only (Owner 2026-10-17): a Pro member is already a member, so the message names the plan.
   FUSION_MEMBERSHIP_REQUIRED: '评审团仅限 Gold 会员使用，升级到 Gold 后可以使用。',
   REPORT_MEMBERSHIP_REQUIRED: '评审团仅限 Gold 会员使用，升级到 Gold 后可以使用。',
+  // The turn path's own codes for the same refusals (POST /api/turn, kind=jury): nothing was frozen.
+  TURN_MEMBERSHIP_REQUIRED: '评审团仅限 Gold 会员使用，升级到 Gold 后可以使用。',
   FUSION_REVIEW_ACTIVE: '你还有一个评审正在进行，等它结束后再开新的。',
   FUSION_REVIEW_BREAKER: '评审最近多次没有完成，暂时停用了，请稍后再试或联系客服。',
   FUSION_REVIEW_VERSION_BLOCKED: '暂时无法评审这份报告。可以修改报告后再试，或联系客服。',
+  TURN_JURY_VERSION_BLOCKED: '这份报告最近几次评审都没有完成，暂时不能再评审，也没有扣费。可以修改报告后再试，或联系客服。',
   FUSION_REVIEW_STALE: '报告有更新，或者还没有生成定位报告。请刷新页面，生成报告后再试。',
   FUSION_REVIEW_CONFLICT: '没能开始评审，请刷新页面后再试。',
   FUSION_REVIEW_ESTIMATE_CHANGED: '评审团的价格刚刚有调整。请看一下新的积分数，再决定要不要开始。',

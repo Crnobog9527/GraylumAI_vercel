@@ -1,0 +1,148 @@
+/* The sign-in pages follow the public layer (DESIGN.md "Public-page layer" and "Which layer the entry pages follow"): the home page's canvas,
+   ink and hairline, a white 18px card, the submit button as the 52px pill. The --pub-* values are the ones DESIGN.md lists; they are set on
+   this shell only until the shared public shell owns them. min-height is 100dvh and the card sits in a safe-centering flex column, so a
+   phone keyboard that shortens the visible area leaves the card at the top and scrollable, never pushed off screen. */
+.shell {
+  --pub-canvas: #fafaf9;
+  --pub-ink: #141312;
+  --pub-action-hover: #33322f;
+  --pub-body: #3d3c3a;
+  --pub-muted: #63625f;
+  --pub-line: #e7e6e2;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--pub-canvas);
+  color: var(--pub-ink);
+  font-size: 16px;
+  line-height: 1.7;
+}
+.header { padding: 12px 16px; }
+/* Above the home page's backdrop (BackdropJ, fixed behind the page). */
+.header, .stage { position: relative; z-index: 1; }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: var(--pub-ink);
+  text-decoration: none;
+}
+.logo { width: 28px; height: 28px; border-radius: 6px; background: #262626; object-fit: contain; }
+.stage { display: flex; flex: 1; padding: 8px 16px 48px; }
+.column { width: min(100%, 480px); margin: auto; }
+.card {
+  background: rgba(255, 255, 255, .86);
+  border: 1px solid var(--pub-line);
+  border-radius: 18px;
+  padding: 28px 22px;
+  /* Glass on the backdrop's light, as the home page's first-screen cards (PUBLIC-SITE, 2026-11-14). */
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 1px 2px rgba(20, 19, 18, .04), 0 30px 60px -36px rgba(120, 70, 0, .35);
+}
+.tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+  border-radius: 14px;
+  background: var(--gl-accent-tag);
+  color: var(--gl-accent-tag-text);
+}
+.title { margin: 0; font-size: clamp(26px, 7vw, 32px); font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; color: var(--pub-ink); text-wrap: balance; }
+.lead { margin: 0; font-size: 15px; line-height: 1.7; color: var(--pub-muted); }
+.panel {
+  border: 1px solid var(--pub-line);
+  border-radius: 12px;
+  background: var(--gl-surface-subtle);
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--pub-body);
+}
+.segment { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--pub-line); border-radius: 999px; background: #fff; }
+.segmentItem {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pub-muted);
+  font-size: 14.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.segmentItem[aria-pressed='true'] { background: var(--pub-ink); color: #fff; }
+.divider { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--pub-muted); }
+.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--pub-line); }
+@media (min-width: 768px) {
+  .header { padding: 12px 32px; }
+  .stage { padding: 16px 32px 64px; }
+  .card { padding: 36px 40px; }
+}
+/* PHONE-OTP: 手机号 / 邮箱 method tabs (underlined, under the head) and the +86 field, the two consent boxes, the code field. */
+.methods { display: flex; gap: 24px; border-bottom: 1px solid var(--pub-line); }
+.method {
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--pub-muted);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.method[aria-selected='true'] { border-bottom-color: var(--pub-ink); color: var(--pub-ink); }
+.tel { display: flex; align-items: stretch; }
+.cc {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid var(--gl-border-control);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: var(--gl-surface-subtle);
+  color: var(--pub-body);
+  font-size: 16px;
+}
+.tel > input { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.check { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.6; color: var(--pub-body); cursor: pointer; }
+.check > input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; accent-color: var(--pub-ink); }
+.code { letter-spacing: 0.5em; text-align: center; font-size: 22px; font-variant-numeric: tabular-nums; }
+.fine { margin: 0; font-size: 13px; line-height: 1.6; color: var(--pub-muted); }
+
+/*
+ * A phone (under 640px; Owner 2026-11-12, phone plan A: "把它当成一个原生的网页 APP 界面来做", in the landing page's look).
+ * These pages were written for a phone first (16px fields 48px tall, the 52px pill, 100dvh), so little changes: the
+ * landing page's morning light lies behind the top of the screen; the card is a soft panel on it instead of a ruled box;
+ * the card starts under the name and stays there (it was centred in the screen's height, so its top moved whenever
+ * its height did, as on switching 登录 / 注册 or 手机号 / 邮箱); the two choices in the pill are a thumb's height; and
+ * the page keeps clear of the notch and the home indicator. No word, field or step changes, and a computer and a tablet
+ * see what they saw.
+ */
+@media (max-width: 639px) {
+  .shell { position: relative; isolation: isolate; overflow-x: clip; }
+  .shell::before {
+    content: ''; position: absolute; inset: 0 0 auto; z-index: -1; height: 440px; pointer-events: none;
+    background:
+      radial-gradient(70% 55% at 50% 26%, rgba(255, 187, 23, .2), transparent 72%),
+      radial-gradient(60% 50% at 0% 8%, rgba(190, 170, 255, .24), transparent 72%),
+      radial-gradient(60% 50% at 100% 14%, rgba(255, 160, 140, .2), transparent 72%);
+  }
+  .header { padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 8px; }
+  .stage { padding: 8px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .column { margin: 0 auto; }
+  .card {
+    padding: 24px 20px 26px; border-color: rgba(20, 19, 18, .07); border-radius: 22px; background: rgba(255, 255, 255, .88);
+    box-shadow: 0 30px 50px -36px rgba(120, 70, 0, .45);
+  }
+  .segmentItem { min-height: 44px; }
+}

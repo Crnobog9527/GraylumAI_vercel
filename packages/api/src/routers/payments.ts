@@ -1,9 +1,11 @@
 import { methodPaymentProcedures } from './methodPayments';
 import { createStripeBillingDocumentLoader } from '../services/payments/stripeBillingDocument';
-import { listAdminPaymentOrders } from '../services/payments/adminOrders';
+import { adminOrdersInput, listAdminPaymentOrders } from '../services/payments/adminOrders';
 import { billingDescription, projectBillingStatus, projectOrderPayment, type BillingRecord, type PaymentOrderBillingRow }
   from '../services/payments/orderProjection';
 import { assertCheckoutChannel } from '../services/payments/channelSettings';
+import { asRecord, getAuditNumber } from './paymentsAuditFields';
+import { assertNoDisputePurchaseBlock } from '../services/payments/disputePurchaseBlock';
 import { hasUnpaidSubscription, unpaidRenewalEntry } from '../services/payments/methodPurchaseError';
 /*
  * Copyright (c) 2026 Grayscale Luminary LLC.
@@ -17,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { protectedProcedure, adminProcedure, router } from '../trpc';
 import { logger } from '../lib/logger';
+import { subscriptionManagementAvailable } from '../services/payments/subscriptionManagement';
 import { createSafeInternalError, createSafeServiceUnavailableError } from '../lib/publicError';
 import {
   assertStripeCheckoutConfigured,
@@ -40,7 +43,7 @@ import { addUtcCalendarMonthsClamped } from '../services/subscriptionCreditGrant
 import { findStripeReference, resolveStripeOrderIds, loadCurrentStripeSubscription } from '../services/payments/stripeReferences';
 import { loadCurrentStripePrices } from '../services/payments/stripeCatalog';
 import { fulfillRecoveredPaidCheckout, syncMethodCheckoutReturn } from '../services/payments/methodCheckoutSync';
-import { loadCardPortalSubscription, openStripePortal } from '../services/payments/stripePortal';
+import { loadCardPortalSubscription, openStripePortal, portalUnavailable } from '../services/payments/stripePortal';
 import { assertCreditPackageMembership } from '../services/payments/creditPackageMembership';
 import { mapPurchaseCheckoutError } from '../services/payments/purchaseCheckoutError';
 import { createDurableStripeCheckout, resolveStripeScope } from '../services/payments/stripeCheckoutPersistence';
@@ -364,20 +367,9 @@ function logSyncCheckoutStageFailure(
   });
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
 function getAuditString(record: Record<string, unknown>, key: string) {
   const value = record[key];
   return typeof value === 'string' ? maskKnownIdentifiers(value.slice(0, 160)) : null;
-}
-
-function getAuditNumber(record: Record<string, unknown>, key: string) {
-  const value = record[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function getAuditStringArray(record: Record<string, unknown>, key: string) {
@@ -725,6 +717,7 @@ async function validateSubscriptionUpgrade(ctx: {
   supabase: SupabaseClient; supabaseAdmin: SupabaseClient; profileId: string; headers: Headers; hasSupabaseAdminPrivileges: boolean;
 }, input: ChangeSubscriptionPlanInput) {
   assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
+  await assertNoDisputePurchaseBlock(ctx.supabaseAdmin, ctx.profileId); // CHARGEBACK G4: upgrades charge the card at once
   const profile = await readSubscriptionChangeData<{ membership_level: string }>({
     query: ctx.supabase.from('profiles').select('membership_level').eq('id', ctx.profileId).maybeSingle(),
     changeInput: input, stage: 'profile_read', operation: '用户资料服务' });
@@ -1008,40 +1001,34 @@ function shouldListBillingOrder(order: PaymentOrderBillingRow) {
 
 export const paymentsRouter = router({
   ...methodPaymentProcedures,
-  listAdminOrders: adminProcedure.input(z.object({
-    offset: z.number().int().min(0).max(100000).default(0), limit: z.number().int().min(1).max(50).default(20),
-  }).default({ offset: 0, limit: 20 })).query(async ({ ctx, input }) => {
+  listAdminOrders: adminProcedure.input(adminOrdersInput).query(async ({ ctx, input }) => {
     let stripe: ReturnType<typeof getStripeClient> | null = null;
     try { stripe = getStripeClient(); } catch { /* Original credentials unavailable; keep the order visible. */ }
     return listAdminPaymentOrders(ctx.supabase, input, createStripeBillingDocumentLoader(stripe, ctx.supabase));
   }),
-  getSubscriptionManagement: protectedProcedure.query(async ({ ctx }) => {
+  getSubscriptionManagement: protectedProcedure.query(({ ctx }) => subscriptionManagementAvailable(async () => {
     // PAY-STRIPE-MP card subscriptions first (no stored Stripe ids), then legacy Stripe subscriptions.
-    if (await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(getStripeClient()))) {
-      return { available: true };
-    }
+    if (await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(getStripeClient()))) return true;
     const subscription = await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
-    return { available: Boolean(subscription?.stripe_customer_id && subscription.stripe_subscription_id) };
-  }),
+    return Boolean(subscription?.stripe_customer_id && subscription.stripe_subscription_id);
+  })),
   createCustomerPortalSession: protectedProcedure
     .input(z.object({ returnUrl: z.string().url().optional() }).strict().optional())
     .mutation(async ({ ctx, input }) => {
-      const returnUrl = getStripePortalReturnUrl(input?.returnUrl);
-      assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
-      const stripe = getStripeClient();
-      const card = await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(stripe));
-      const subscription = card ? null : await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
-      if (!card && (!subscription?.stripe_customer_id || !subscription.stripe_subscription_id)) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: '当前没有可管理的订阅' });
-      }
-      try {
+      try { // any step can fail with a plain Error: answered "not available" and logged, never a 500 (round 13)
+        const returnUrl = getStripePortalReturnUrl(input?.returnUrl);
+        assertPaymentPersistenceConfigured(ctx.hasSupabaseAdminPrivileges);
+        const stripe = getStripeClient();
+        const card = await loadCardPortalSubscription(ctx.supabaseAdmin, ctx.profileId, await resolveStripeScope(stripe));
+        const subscription = card ? null : await loadCurrentStripeManagedSubscription(ctx.supabaseAdmin, ctx.profileId);
+        if (!card && (!subscription?.stripe_customer_id || !subscription.stripe_subscription_id)) {
+          throw new TRPCError({ code: 'NOT_FOUND', message: '当前没有可管理的订阅' });
+        }
         return await openStripePortal(stripe, card
           ? { subscriptionId: card.stripeSubscriptionId, orderIds: card.orderIds, userId: ctx.profileId, returnUrl }
           : { subscriptionId: subscription!.stripe_subscription_id!, expectedCustomer: subscription!.stripe_customer_id,
             userId: ctx.profileId, returnUrl });
-      } catch (error) {
-        throw createSafeServiceUnavailableError(error, '订阅管理暂不可用，请稍后重试');
-      }
+      } catch (error) { throw portalUnavailable(error); }
     }),
   getMembershipEligibilityMatrix: protectedProcedure
     .query(async ({ ctx }) => {
@@ -1495,7 +1482,7 @@ export const paymentsRouter = router({
           'payment_status',
           'fulfilled_at',
           'created_at',
-          'metadata', 'qualification_state', 'purchase_closed_at', 'method_review_reason',
+          'metadata', 'qualification_state', 'purchase_closed_at', 'method_review_reason', 'method_checkout_expires_at',
           'source_order_id', 'method_transition', 'offer_kind', 'purchase_action',
         ].join(','))
         .eq('user_id', ctx.profileId)
@@ -1529,7 +1516,7 @@ export const paymentsRouter = router({
             const status: PaymentOrderStatus = projectBillingStatus(order);
             const title: string = itemType === 'membership_plan'
               ? membershipPlanNames.get(order.item_id) ?? '会员订阅'
-              : creditPackageNames.get(order.item_id) ?? '积分加油包';
+              : creditPackageNames.get(order.item_id) ?? '积分包';
             const billingCycle: BillingRecord['billingCycle'] = order.billing_cycle ?? 'one_time';
 
             return {

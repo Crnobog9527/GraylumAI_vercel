@@ -35,6 +35,10 @@ async function selectAdminUserRole(
   );
   await roleTrigger.click();
   await page.getByRole('option', { name: targetRoleLabel }).click();
+  // The change is sent only after it is confirmed with a reason.
+  const confirm = page.getByTestId('admin-confirm-dialog');
+  await confirm.getByLabel(/原因/).fill('E2E role rollback check');
+  await confirm.getByRole('button', { name: /^确认/ }).click();
   const updateResponse = await updateResponsePromise;
   expect(updateResponse.status()).toBe(200);
   await expect
@@ -78,7 +82,7 @@ test.describe('Admin Destructive Flows', () => {
       const noPersistedHistory = await page.getByText('暂无历史记录').isVisible().catch(() => false);
       if (noPersistedHistory) {
         steps.push('Verify diagnostics cleanup remains safely idle when no persisted history exists');
-        await expect(page.getByTestId('admin-diagnostics-cleanup-status')).toContainText('尚未执行诊断记录清理', { timeout: 15000 });
+        await expect(page.getByTestId('admin-diagnostics-cleanup-status')).toHaveCount(0); // nothing is shown before a cleanup ran
       } else {
         steps.push('Execute diagnostic history cleanup and verify visible feedback');
         page.once('dialog', (dialog) => dialog.accept());

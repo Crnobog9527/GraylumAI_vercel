@@ -46,12 +46,10 @@ describe('diagnostics privileged client separation', () => {
       userId: 'user-1',
     });
 
-    await service.getTestHistory('billing_prededuct');
     await service.getSummaryStats();
     await service.getLatestResults();
-    const billingResult = await service.runSingleTest('billing_prededuct');
+    await expect(service.runSingleTest('billing_prededuct')).resolves.toBeNull(); // the removed probes are gone, not hidden
 
-    expect(billingResult?.status).toBe('warning');
     // The 0005 view/RPCs are absent on staging: history, summary, latest results and the result
     // write all use diagnostic_results through the service role (clients have no access since 0146).
     expect(adminRpc.mock.calls.map(([name]) => name)).not.toEqual(expect.arrayContaining([
@@ -61,7 +59,7 @@ describe('diagnostics privileged client separation', () => {
     expect(userFrom).not.toHaveBeenCalledWith('diagnostic_results');
     expect(userFrom).not.toHaveBeenCalledWith('diagnostic_latest_results');
     expect(new Set(adminFrom.mock.calls.map(([table]) => table))).toEqual(new Set(['diagnostic_results']));
-    expect(adminInsert).toHaveBeenCalledTimes(1);
+    expect(adminInsert).not.toHaveBeenCalled();
   });
 });
 
@@ -169,18 +167,17 @@ describe('diagnostics routed client contract', () => {
 
     expect(userSupabase).not.toBe(adminSupabase);
 
-    await expect(caller.getLatestResults()).resolves.toEqual([]);
-    await expect(caller.runSingleTest({ testId: 'billing_prededuct' })).resolves.toMatchObject({
-      status: 'warning',
-    });
+    await expect(caller.getDashboard()).resolves.toMatchObject({ latestResults: [] });
+    await expect(caller.runSingleTest({ testId: 'billing_prededuct' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(caller.runSingleTest({ testId: 'ai_model_status' })).resolves.toMatchObject({ testId: 'ai_model_status' });
 
     expect(userFrom).toHaveBeenCalledWith('profiles');
     expect(userFrom).not.toHaveBeenCalledWith('diagnostic_latest_results');
     expect(userFrom).not.toHaveBeenCalledWith('diagnostic_results');
     expect(userRpc).not.toHaveBeenCalled();
-    expect(new Set(adminFrom.mock.calls.map(([table]) => table))).toEqual(new Set(['diagnostic_results']));
-    expect(adminRpc.mock.calls.map(([name]) => name)).toEqual([
-    ]);
+    // The model check reads the model list and the platform key through the service role; results are written there too.
+    expect(new Set(adminFrom.mock.calls.map(([table]) => table))).toEqual(new Set(['diagnostic_results', 'ai_models']));
+    expect(new Set(adminRpc.mock.calls.map(([name]) => name))).toEqual(new Set(['platform_secret_read']));
     expect(diagnosticInsert).toHaveBeenCalledTimes(1);
   });
 
@@ -196,13 +193,12 @@ describe('diagnostics routed client contract', () => {
     expect(trpcSource).toContain(
       'supabase: ctx.supabaseAdmin,\n      userScopedSupabase: ctx.userScopedSupabase,',
     );
-    expect(routerSource.match(/supabase: ctx\.userScopedSupabase,/g) ?? []).toHaveLength(8);
-    expect(routerSource.match(/supabaseAdmin: ctx\.supabaseAdmin,/g) ?? []).toHaveLength(8);
+    expect(routerSource.match(/supabase: ctx\.userScopedSupabase,/g) ?? []).toHaveLength(4);
+    expect(routerSource.match(/supabaseAdmin: ctx\.supabaseAdmin,/g) ?? []).toHaveLength(4);
     expect(routerSource).not.toContain('supabase: ctx.supabase,');
     expect(routerSource).toContain('getDiagnosticsHealthCheck(ctx.userScopedSupabase, ctx.supabaseAdmin)');
     expect(routerSource).toContain('getRecentRunsData(ctx.supabaseAdmin');
     expect(routerSource).not.toContain('getRecentRunsData(ctx.userScopedSupabase');
-    expect(routerSource).toContain("await ctx.supabaseAdmin\n        .from('diagnostic_results')");
     expect(routerSource).not.toContain("await ctx.userScopedSupabase\n        .from('diagnostic_results')");
     expect(cronSource).toContain(
       'new DiagnosticsService({\n      supabase,\n      supabaseAdmin: supabase,',
@@ -211,7 +207,7 @@ describe('diagnostics routed client contract', () => {
 });
 
 describe('billing diagnostic service uses only real read paths', () => {
-  it.each(['healthy', 'query failure', 'mismatch'] as const)('keeps three read-only probes and reports the unavailable stop-loss monitor: %s', async mode => {
+  it.each(['healthy', 'query failure', 'mismatch'] as const)('runs the reconciliation and reports the unavailable stop-loss monitor: %s', async mode => {
     const writes: string[] = [];
     // 0071/0386 grant research_billing_summary and billing_reconcile_day to service_role only, so reconciliation reads
     // them through the admin client; the user-scoped client is never asked for a billing RPC.
@@ -244,7 +240,7 @@ describe('billing diagnostic service uses only real read paths', () => {
       supabaseAdmin: { from, rpc: adminRpc } as never, userId: 'synthetic-admin' });
     const result = await service.runCategoryTests('billing');
     expect(result.results.filter(r => r.testId !== 'runtime_stop_loss').map(r => r.status)).toEqual(mode === 'query failure'
-      ? ['failed', 'failed', 'failed'] : ['warning', 'warning', mode === 'mismatch' ? 'failed' : 'passed']);
+      ? ['failed'] : [mode === 'mismatch' ? 'failed' : 'passed']);
     expect(result.results.find(r => r.testId === 'runtime_stop_loss')?.status).toBe('error');
     expect(rpc).not.toHaveBeenCalled();
     expect(adminRpc.mock.calls.map(([name]) => name).sort()).toEqual(['billing_reconcile_day', 'research_billing_summary']);

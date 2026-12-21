@@ -15,9 +15,10 @@ export type SocialPlatform = typeof SOCIAL_PLATFORMS[number];
  * `account_relation` is a separate, separately billed follower lookup for platforms whose profile omits it (Bilibili).
  * `post_detail` reads one post by its id (YouTube: exact channel followers and an absolute publish date, RT-1b).
  * `account_search` finds accounts by keyword (BENCHMARK-COVERAGE): leads for the profile lookup, never benchmark data.
+ * `channel_id` turns a YouTube @handle into the channel id the other YouTube routes need; never benchmark data.
  */
 export const SOCIAL_KINDS = ['keyword_posts', 'account_profile', 'account_posts', 'account_relation', 'post_detail',
-  'account_search'] as const;
+  'account_search', 'channel_id'] as const;
 export type SocialKind = typeof SOCIAL_KINDS[number];
 
 /** One whitelisted item. `missing` lists whitelisted fields the supplier did not provide. */
@@ -56,6 +57,16 @@ export interface ResearchCallResult {
   fetchedAt: string;
   /** Cursor of the next page when the supplier says more exist: an account's posts, or a keyword search (BENCHMARK-COVERAGE). */
   nextCursor?: string;
+  /**
+   * The supplier's own note on a failed answer, kept so a failure can be diagnosed later without a key: its request id
+   * (what its support asks for) and its short message. Never the echoed request parameters (they hold the user's keyword).
+   */
+  supplierNote?: SupplierNote;
+}
+
+export interface SupplierNote {
+  requestId?: string;
+  message?: string;
 }
 
 export interface VendorRequest {

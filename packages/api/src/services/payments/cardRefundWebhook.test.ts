@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
-const mocks = vi.hoisted(() => ({ scope: vi.fn(), find: vi.fn(), error: vi.fn(), monthly: vi.fn(), ref: vi.fn() }));
+const mocks = vi.hoisted(() => ({ scope: vi.fn(), find: vi.fn(), error: vi.fn(), monthly: vi.fn(), ref: vi.fn(),
+  owner: vi.fn(async () => {}) }));
+vi.mock('../ownerAlerts', () => ({ notifyOwner: mocks.owner }));
 vi.mock('./stripeCheckoutPersistence', () => ({ resolveStripeScope: mocks.scope }));
 vi.mock('./cardPaymentLookup', () => ({ findCardOrderForPayment: mocks.find }));
 vi.mock('./stripeReferences', () => ({ findStripeReference: mocks.ref }));
@@ -39,18 +41,24 @@ describe('R7: external refunds of wallet one-time memberships (0298)', () => {
     mocks.find.mockReset(); mocks.error.mockReset(); mocks.monthly.mockReset().mockResolvedValue({ handled: false });
     mocks.ref.mockReset().mockResolvedValue({ order_id: 'order' });
   });
-  it.each(['wechat_pay', 'alipay'])('leaves an ordinary %s pack refund on its existing path; only converts a dispute hold', async method => {
+  it.each(['wechat_pay', 'alipay'])('item 5: records an external %s pack refund for review and alerts, like a card pack', async method => {
     mocks.find.mockResolvedValue({ order: { id: 'order', item_type: 'credit_package', payment_method: method },
       paymentId: 'pi_1', paymentIntentId: 'pi_1', kind: 'pack' });
-    for (const held of [false, true]) {
-      const f = fixture([refund()]);
-      const chain = { select: () => chain, eq: () => chain, in: () => chain,
-        limit: async () => ({ data: held ? [{ id: 'dispute' }] : [], error: null }) };
-      f.db.from.mockImplementation((() => chain) as never);
-      expect(await f.run({ refundId: 're_1' })).toBe(held);
-      if (held) expect(f.db.rpc).toHaveBeenCalledWith('pay_stripe_mp_record_external_refund', expect.any(Object));
-      else expect(f.db.rpc).not.toHaveBeenCalled();
+    for (const duplicate of [false, true]) {
+      mocks.owner.mockClear();
+      const f = fixture([refund({ amount: 2990 })], { state: 'pack_review', duplicate, packageId: 'pkg', packCredits: 2990, balance: 3100 });
+      expect(await f.run({ refundId: 're_1' })).toBe(true);
+      expect(f.db.rpc).toHaveBeenCalledExactlyOnceWith('pay_stripe_mp_record_external_refund', expect.objectContaining({
+        p_order: 'order', p_payment: 'pi_1', p_refund: 're_1', p_amount: 2990 }));
+      // A replay repeats the alert a crashed delivery may never have sent; the alert itself is sent once per refund (dedupe).
+      expect(f.alert).toHaveBeenCalledTimes(1);
+      expect(mocks.owner).toHaveBeenCalledWith('refund', expect.objectContaining({ orderId: 'order', refundId: 're_1', state: 'pack_review' }));
+      expect(mocks.error).toHaveBeenCalledWith('billing', 'stripe_mp_external_refund_pack', expect.objectContaining({ packCredits: 2990 }));
     }
+    // Our own approved pack refund (tagged) is left to the package refund reconciliation.
+    const ours = fixture([refund({ metadata: { orderId: 'order', refundIntentId: 'intent' } })]);
+    expect(await ours.run({ refundId: 're_1' })).toBe(false);
+    expect(ours.db.rpc).not.toHaveBeenCalled();
   });
   it.each(['wechat_pay', 'alipay'])('keeps %s refund retries on the duplicate-safe path after the hold is superseded', async method => {
     mocks.find.mockResolvedValue({ order: { id: 'order', item_type: 'credit_package', payment_method: method },
@@ -247,5 +255,51 @@ describe('PAY-STRIPE-MP external refunds of card orders', () => {
   it('refuses a refund object that does not match the event', async () => {
     const f = fixture([refund({ id: 're_other' })]);
     await expect(f.run({ refundId: 're_1' })).rejects.toThrow('PAY_COMMON_PAYMENT_EVIDENCE_CONFLICT');
+  });
+});
+
+describe('ALERT-FEISHU: the Owner hears about every external refund in Feishu', () => {
+  beforeEach(() => {
+    mocks.scope.mockReset().mockResolvedValue({ mode: 'live', merchant: 'fixture' });
+    mocks.find.mockReset().mockResolvedValue(match); mocks.error.mockReset(); mocks.owner.mockReset();
+    mocks.monthly.mockReset().mockResolvedValue({ handled: false }); mocks.ref.mockReset().mockResolvedValue({ order_id: 'order' });
+  });
+  const facts = (patch: Record<string, unknown>) => ({ orderId: 'order', refundId: 're_1', orderKind: 'subscription_first',
+    currency: 'usd', refundedMinor: 4900, chargedMinor: 4900, creditsTakenBack: 4900, creditsShortfall: 0, ...patch });
+
+  it('sends a recorded full refund with its amounts and credits, also when nothing else alerts', async () => {
+    const f = fixture([refund()], { state: 'refunded', duplicate: false, renewing: false, refundedMinor: 4900, chargedMinor: 4900,
+      creditsTakenBack: 4900, creditsShortfall: 0 });
+    await f.run({ refundId: 're_1' });
+    expect(f.alert).not.toHaveBeenCalled();
+    expect(mocks.owner).toHaveBeenCalledExactlyOnceWith('refund', facts({ state: 'refunded' }));
+  });
+
+  it('words the review cases as needing a person, one message per refund', async () => {
+    await fixture([refund()], { state: 'refunded', duplicate: false, renewing: true, creditsShortfall: 300 }).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenLastCalledWith('refund', expect.objectContaining({ state: 'renewing', creditsShortfall: 300 }));
+    await fixture([refund({ amount: 1000 })], { state: 'partial_review', duplicate: false, refundedMinor: 1000 }).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenLastCalledWith('refund', expect.objectContaining({ state: 'partial_review', refundedMinor: 1000 }));
+    await fixture([refund()], { state: 'pack_review', duplicate: false }).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenLastCalledWith('refund', expect.objectContaining({ state: 'pack_review' }));
+    expect(mocks.owner).toHaveBeenCalledTimes(3);
+    // A recorded-only state (not the order's end) is not a message.
+    await fixture([refund()], { state: 'recorded', duplicate: false }).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenCalledTimes(3);
+  });
+
+  it('on a replay (no amounts from the database) shows the refund amount and leaves the credits unknown, never zero', async () => {
+    await fixture([refund()], { state: 'refunded', duplicate: true, renewing: false }).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenCalledExactlyOnceWith('refund', facts({ state: 'refunded', refundedMinor: 4900, chargedMinor: null,
+      creditsTakenBack: null, creditsShortfall: null }));
+  });
+
+  it('sends the unmatched and during-monthly-refund cases too', async () => {
+    mocks.find.mockResolvedValue(null); mocks.ref.mockResolvedValue(undefined);
+    await fixture([refund()]).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenLastCalledWith('refund', expect.objectContaining({ state: 'unmatched', refundId: 're_1' }));
+    mocks.find.mockResolvedValue(match); mocks.monthly.mockResolvedValue({ handled: true });
+    await fixture([refund()]).run({ refundId: 're_1' });
+    expect(mocks.owner).toHaveBeenLastCalledWith('refund', expect.objectContaining({ state: 'during_monthly_refund', orderId: 'order' }));
   });
 });

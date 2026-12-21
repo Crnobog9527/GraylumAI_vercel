@@ -15,9 +15,9 @@ BEGIN
   RAISE EXCEPTION 'PUBLISH_MONITOR_INPUT_INVALID' USING ERRCODE='22023';
  END IF;
  j:=publish_monitor_publish_lock(p_job);
- IF j.state IN ('claimed','released') THEN RAISE EXCEPTION 'PUBLISH_MONITOR_STATE_CONFLICT' USING ERRCODE='40001'; END IF;
+ IF j.state IN ('claimed','released') THEN RAISE EXCEPTION 'PUBLISH_MONITOR_STATE_CONFLICT' USING ERRCODE='PT409'; END IF;
  IF p_provider_post_id IS NOT NULL AND j.provider_post_id IS NOT NULL AND j.provider_post_id<>p_provider_post_id THEN
-  RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='40001';
+  RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='PT409';
  END IF;
  merged:=j.results;
  FOR k,r IN SELECT * FROM jsonb_each(p_results) LOOP
@@ -29,11 +29,11 @@ BEGIN
    RAISE EXCEPTION 'PUBLISH_MONITOR_INPUT_INVALID' USING ERRCODE='22023';
   END IF;
   old:=merged->k;
-  IF old IS NOT NULL AND old->>'status'<>r->>'status' THEN RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='40001'; END IF;
+  IF old IS NOT NULL AND old->>'status'<>r->>'status' THEN RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='PT409'; END IF;
   IF old IS NULL THEN merged:=merged||jsonb_build_object(k,r); END IF;
  END LOOP;
  IF j.state IN ('completed','failed') THEN
-  IF merged<>j.results THEN RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='40001'; END IF;
+  IF merged<>j.results THEN RAISE EXCEPTION 'PUBLISH_MONITOR_RESULT_CONFLICT' USING ERRCODE='PT409'; END IF;
   RETURN publish_monitor_publish_view(j);
  END IF;
  UPDATE social_publish_jobs SET results=merged,provider_post_id=coalesce(provider_post_id,p_provider_post_id),
@@ -46,6 +46,11 @@ BEGIN
  ELSIF j.state='dispatching' THEN
   UPDATE social_publish_jobs SET state='unknown',next_check_at=clock_timestamp()+interval '2 minutes',
    updated_at=clock_timestamp() WHERE id=j.id RETURNING * INTO j;
+ ELSIF j.state='scheduled' AND j.results<>'{}'::jsonb THEN
+  -- It was sent: from now on it is reconciled like a dispatched job, counting the 24 hours from the scheduled time.
+  UPDATE social_publish_jobs SET state='unknown',dispatched_at=LEAST(j.scheduled_at,clock_timestamp()),
+   next_check_at=clock_timestamp()+interval '2 minutes',check_attempts=0,updated_at=clock_timestamp()
+  WHERE id=j.id RETURNING * INTO j;
  END IF;
  RETURN publish_monitor_publish_view(j);
 END $function$;

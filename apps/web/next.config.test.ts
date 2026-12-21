@@ -41,11 +41,18 @@ describe('security response headers', () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain('https://*.supabase.co');
     expect(csp).toContain('wss://*.supabase.co');
-    expect(csp).toContain('https://*.hcaptcha.com');
+    expect(csp).toMatch(/connect-src [^;]*https:\/\/\*\.r2\.cloudflarestorage\.com/);
+    expect(csp).not.toContain('hcaptcha'); // BOT-GUARD: no captcha script, frame or call
+    // VOICE-2 PR-7 (Owner 2026-11-14 "同意放开"): only the Google picker's named hosts, never a wildcard; still report-only.
+    expect(csp).toContain("frame-src 'self' https://docs.google.com https://accounts.google.com;");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://a7s.ai;");
+    // ANALYTICS-A7S: the collection address sits in connect-src.
+    expect(csp).toContain('https://www.googletagmanager.com https://a7s.ai https://www.googleapis.com https://content.googleapis.com');
+    expect(csp).not.toMatch(/https:\/\/\*\.google(apis)?\.com/);
     expect(csp).toContain('https://*.ingest.sentry.io');
     expect(csp).toContain("font-src 'self'");
     expect(csp).toContain("worker-src 'self' blob:");
-    expect(csp).toContain('https://app.termly.io');
+    expect(csp).not.toContain('termly.io');
     expect(csp).toContain('https://*.google-analytics.com');
     expect(rules.find(rule => rule.source.startsWith('/fonts/misans/'))?.headers).toEqual([
       { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
@@ -85,6 +92,19 @@ describe('security response headers', () => {
   });
 });
 
+describe('VERCEL-COST-2: type checking in the build', () => {
+  it('is skipped only on Vercel; local and CI builds still check types', async () => {
+    vi.stubEnv('VERCEL', '1');
+    expect((await loadConfig())(PHASE_PRODUCTION_BUILD).typescript?.ignoreBuildErrors).toBe(true);
+    vi.unstubAllEnvs(); vi.resetModules();
+    vi.stubEnv('VERCEL', '');
+    expect((await loadConfig())(PHASE_PRODUCTION_BUILD).typescript?.ignoreBuildErrors).toBe(false);
+    vi.unstubAllEnvs(); vi.resetModules();
+    vi.stubEnv('CI', 'true');
+    expect((await loadConfig())(PHASE_PRODUCTION_BUILD).typescript?.ignoreBuildErrors).toBe(false);
+  });
+});
+
 describe('moved public pages', () => {
   it('sends the old pricing address /landing/pricing to /pricing for good (308, the query kept by Next.js)', async () => {
     const config = (await loadConfig())(PHASE_DEVELOPMENT_SERVER);
@@ -121,5 +141,36 @@ describe('Sentry build upload opt-in', () => {
       release: { create: enabled, finalize: enabled },
     });
     expect(options).not.toHaveProperty('hideSourceMaps');
+  });
+});
+
+describe('development server page retention (simulated-model browser tests)', () => {
+  it('keeps compiled pages only when the sim switch is set, and never in a build', async () => {
+    expect((await loadConfig())(PHASE_DEVELOPMENT_SERVER).onDemandEntries).toBeUndefined();
+    vi.stubEnv('SIM_KEEP_COMPILED', '1');
+    vi.resetModules();
+    const config = await loadConfig();
+    expect(config(PHASE_DEVELOPMENT_SERVER).experimental?.turbopackFileSystemCacheForDev).toBe(false);
+    expect(config(PHASE_PRODUCTION_BUILD).experimental?.turbopackFileSystemCacheForDev).toBeUndefined();
+    expect(config(PHASE_PRODUCTION_BUILD).onDemandEntries).toBeUndefined();
+    const kept = config(PHASE_DEVELOPMENT_SERVER).onDemandEntries;
+    expect(kept?.maxInactiveAge).toBeGreaterThan(60 * 60 * 1000);
+    expect(kept?.pagesBufferLength).toBeGreaterThanOrEqual(100);
+  });
+
+  it('writes no compile cache to disk only when the sim switch is set, and only in the development server', async () => {
+    expect((await loadConfig())(PHASE_DEVELOPMENT_SERVER).webpack).toBeUndefined();
+    expect((await loadConfig())(PHASE_PRODUCTION_BUILD).webpack).toBeUndefined();
+    vi.stubEnv('SIM_KEEP_COMPILED', '1');
+    vi.resetModules();
+    const webpack = (await loadConfig())(PHASE_DEVELOPMENT_SERVER).webpack as unknown as
+      (config: { cache: unknown; name: string }, context: { dev: boolean }) => { cache: unknown; name: string };
+    const disk = { type: 'filesystem', cacheDirectory: '/tmp/x' };
+    // The same config object comes back, with only its cache switched off: the memory cache Next adds itself is a plugin, not this option.
+    const input = { cache: disk, name: 'server' };
+    expect(webpack(input, { dev: true })).toBe(input);
+    expect(input.cache).toBe(false);
+    // Outside the development server the compiler's cache is left as it is.
+    expect(webpack({ cache: disk, name: 'server' }, { dev: false }).cache).toBe(disk);
   });
 });

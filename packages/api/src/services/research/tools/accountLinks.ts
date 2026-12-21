@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Profile links → (platform, canonical account) for benchmark authorization (plan §2.1 `user_message`).
 // The host parses links itself and only trusts whole profile links, never substrings of the message.
-import { accountPatternFor } from '../vendors/tikhub';
+import { withScheme } from '../../../shared/profileLinks';
+import { accountPatternFor, YOUTUBE_HANDLE as accountPatternForHandle } from '../vendors/tikhub';
 import type { SocialPlatform } from '../vendors/types';
 
 export interface CanonicalAccount {
@@ -10,7 +11,7 @@ export interface CanonicalAccount {
 }
 
 /** Handles on these platforms are case-insensitive, so the lower-case form is the canonical one. */
-const CASE_INSENSITIVE: ReadonlySet<SocialPlatform> = new Set(['tiktok', 'x', 'instagram']);
+export const CASE_INSENSITIVE: ReadonlySet<SocialPlatform> = new Set(['tiktok', 'x', 'instagram']);
 
 /** First path segments that are site pages, not accounts. */
 const X_RESERVED = new Set(['home', 'explore', 'i', 'search', 'settings', 'intent', 'share', 'hashtag',
@@ -101,19 +102,81 @@ const NOT_IN_LINK = /[<>"'()[\],;!?]/;
 /** Sentence-ending dots or colons are not part of a link; no supported handle can end with them. */
 const TRAILING = /[.:]+$/;
 
-/** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
-export function linksIn(text: string): string[] {
-  return [...text.matchAll(LINK)].map(match => {
-    const cut = match[0].search(NOT_IN_LINK);
-    return (cut === -1 ? match[0] : match[0].slice(0, cut)).replace(TRAILING, '');
+/** Links typed with only an ASCII comma between them ("…/a,https://…") are separate links (the benchmark card, 2026-12-07). */
+const COMMA_JOINED = /,(?=https?:\/\/)/i;
+
+/** Each link standing in a text, cut at its end, with the index in the text where it stopped. */
+function standingLinks(text: string): { link: string; end: number }[] {
+  return [...text.matchAll(LINK)].flatMap(match => {
+    let start = match.index;
+    return match[0].split(COMMA_JOINED).map(part => {
+      const cut = part.search(NOT_IN_LINK);
+      const link = cut === -1 ? part : part.slice(0, cut);
+      const end = start + link.length;
+      start += part.length + 1;
+      return { link: link.replace(TRAILING, ''), end };
+    });
   });
 }
 
-/** Every distinct profile account linked in a message, in order of appearance. */
+/** The links standing in a text, each cut at its end (adjacent Chinese text, ASCII punctuation, sentence dots). */
+export function linksIn(text: string): string[] {
+  return standingLinks(text).map(found => found.link);
+}
+
+/** A channel's own tabs: their link still names the channel. */
+const YOUTUBE_TABS = new Set(['videos', 'featured', 'shorts', 'streams', 'about']);
+
+/**
+ * "@name" of a YouTube handle written as "@name" or as a channel link youtube.com/@name (lower case: handles ignore it);
+ * null otherwise. Only the benchmark fetch accepts it: the host looks up its channel id before anything else.
+ */
+export function youtubeHandle(value: string): string | null {
+  let handle = value.trim();
+  const link = withScheme(handle);
+  if (/^https?:\/\//i.test(link)) {
+    try {
+      const url = new URL(link);
+      const parts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part));
+      if (!hostIs(url.hostname.toLowerCase(), 'youtube.com') || url.username || url.password || url.port) return null;
+      if (parts.length < 1 || parts.length > 2 || (parts.length === 2 && !YOUTUBE_TABS.has(parts[1]!))) return null;
+      handle = parts[0]!;
+    } catch { return null; }
+  }
+  return accountPatternForHandle.test(handle) ? handle.toLowerCase() : null;
+}
+
+// A YouTube name may itself be Chinese, so a link ending in one is read past the ASCII cut. Chinese typed straight after a
+// name is part of it unless it plainly starts a sentence: a shorter reading could be somebody else's channel.
+// "%" belongs to the name too (raw and percent-encoded characters mixed): the whole of it is decoded and checked afterwards.
+const NAME_GOES_ON = /^(?:(?![\x00-\x7f])[\p{L}\p{M}\p{N}·]|[A-Za-z0-9_.%-])+/u;
+const PROSE_AFTER_ASCII = /^(?:这|那[个种类样位家]|和|跟|与|及|或|还有|里|吧|吗|呢|啊|呀|的(?:账号|频道|主页|号|内容|视频|风格))/;
+const POINTING = /[这那][个种类位家].*$/u;
+const HANDLE_LINK = /^https?:\/\/(?:(?:www|m|mobile)\.)?youtube\.com\/@[^/?#]*$/i;
+
+function wholeHandleLink(text: string, { link, end }: { link: string; end: number }): string {
+  const rest = text.slice(end);
+  const more = HANDLE_LINK.test(link) && /^[^\x00-\x7f]/.test(rest) ? NAME_GOES_ON.exec(rest)?.[0] : undefined;
+  if (!more || (!link.endsWith('@') && PROSE_AFTER_ASCII.test(more))) return link;
+  const name = link + more;
+  if (POINTING.test(name)) return name.replace(POINTING, '').replace(TRAILING, '');
+  // What follows the name is still the link's path: a post or sub-page link does not name the channel.
+  const path = /^\/[\x21-\x7e]*/.exec(rest.slice(more.length))?.[0].split(NOT_IN_LINK)[0] ?? '';
+  return (name + path).replace(TRAILING, '');
+}
+
+/** The YouTube @handle channel links in a message, as accounts. */
+export function youtubeHandlesIn(message: string): CanonicalAccount[] {
+  const text = withScheme(message);
+  const found = standingLinks(text).flatMap(standing => youtubeHandle(wholeHandleLink(text, standing)) ?? []);
+  return [...new Set(found)].map(account => ({ platform: 'youtube' as const, account }));
+}
+
+/** Every distinct profile account the user linked in a message, with or without "https://", in order of appearance. */
 export function profileLinksIn(message: string): CanonicalAccount[] {
   const seen = new Set<string>();
   const found: CanonicalAccount[] = [];
-  for (const link of linksIn(message)) {
+  for (const link of linksIn(withScheme(message))) {
     const parsed = parseProfileLink(link);
     if (!parsed) continue;
     const key = `${parsed.platform}:${parsed.account}`;

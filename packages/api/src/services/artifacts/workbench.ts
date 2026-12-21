@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { pickerVisibleModules } from '../skills/databaseSource';
 import {throwIfContentErased} from '../accountErasure/content';
 import { z } from "zod";
 import { DatabaseReadError } from "../../lib/databaseReadError";
@@ -72,13 +73,20 @@ const resolvedSchema = z.object({
   revisionId: uuid,
   workflow: workflowSchema,
 });
+/**
+ * `verifiedActorId`: the signed-in account a tRPC procedure has already verified for this request (login and verified
+ * email, protectedProcedure). With it the session is not asked again before every query; without it (scripts, tests and
+ * callers that hold only the clients) the session is verified here.
+ */
 export function workbenchService(
   userClient: SupabaseClient,
   privateClient: SupabaseClient | null,
+  verifiedActorId?: string,
 ) {
   async function actor() {
     if (typeof window !== "undefined" || !privateClient)
       throw new Error("ARTIFACT_UNAVAILABLE");
+    if (verifiedActorId) return verifiedActorId;
     const auth = await userClient.auth.getUser();
     if (auth.error || !auth.data.user || !isEmailVerified(auth.data.user))
       throw new Error("ARTIFACT_DENIED");
@@ -101,7 +109,8 @@ export function workbenchService(
       );
     return data;
   }
-  const catalog = async (moduleId?:string) => {
+  /** `onRaw` receives the rows as the database answered them: the parsed registrations drop workflow fields a caller may need. */
+  const catalog = async (moduleId?:string, onRaw?:(rows:unknown)=>void, pickerRead = false) => {
     let raw:unknown;
     if(moduleId){
       const actorId=await actor();
@@ -109,10 +118,21 @@ export function workbenchService(
       if(result.error)throw new DatabaseReadError(result.error.code==='42501'?'ARTIFACT_DENIED':'ARTIFACT_UNAVAILABLE',result.error.code);
       raw=result.data;
     } else raw=await query('catalog');
+    onRaw?.(raw);
     const registrations = registrationSchema
       .array()
       .parse(raw);
     if (!registrations.length) return registrations;
+    if (pickerRead) {
+      const page = await pickerVisibleModules(userClient);
+      if (!page.error) {
+        const ids = new Set(page.data.map(row => row.id));
+        // A full chooser page cannot establish that a missing registration is invisible.
+        if (page.data.length < 64 || registrations.every(row => ids.has(row.moduleId))) {
+          return registrations.filter(row => ids.has(row.moduleId));
+        }
+      }
+    }
     const visible = await userClient
       .from("modules")
       .select("id,active")
@@ -138,8 +158,8 @@ export function workbenchService(
     });
   }
   return {
-    async catalog(moduleId?:string) {
-      return (await catalog(moduleId)).map((r) => ({
+    async catalog(moduleId?:string, onRaw?:(rows:unknown)=>void, pickerRead = false) {
+      return (await catalog(moduleId, onRaw, pickerRead)).map((r) => ({
         id: r.id,
         label: r.label,
         moduleId: r.moduleId,

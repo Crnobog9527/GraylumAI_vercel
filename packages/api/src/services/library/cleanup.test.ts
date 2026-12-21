@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 const mocks = vi.hoisted(() => ({ storage: vi.fn() }));
 vi.mock('../scheduledJobRuns', () => ({ startScheduledJobRun: vi.fn(async () => 'run-1'), finishScheduledJobRun: vi.fn() }));
 vi.mock('./storage', () => ({ libraryStorage: mocks.storage }));
-import { cleanupLibrary, LIBRARY_CRON_BATCH, runLibraryCleanup } from './cleanup';
+import { cleanupLibrary, LIBRARY_CRON_BATCH, runLibraryCleanup, sweepLibrary } from './cleanup';
 import type { LibraryStorage } from './storage';
 
 const a = '11111111-1111-4111-8111-111111111111';
@@ -27,12 +27,26 @@ beforeEach(() => {
   storage = { absent: vi.fn(async () => true), remove: vi.fn(), scan: vi.fn(async () => ({ paths: [], cursor: null })) } as never;
   mocks.storage.mockReturnValue(storage);
 });
-function client() {
-  const previous = { data: { summary: {} }, error: null };
+function client(summary: Record<string, unknown> = {}) {
+  const previous = { data: { summary }, error: null };
   const query = { select: () => query, eq: () => query, neq: () => query, not: () => query, order: () => query,
     limit: () => query, maybeSingle: async () => previous };
   return { rpc, from: () => query } as unknown as SupabaseClient;
 }
+
+// STORAGE-R2: the orphan scan continues from its own R2 token; a cursor saved before the move (Supabase's) starts over.
+it('the orphan scan resumes only from an R2 token it saved itself', async () => {
+  const finish = vi.mocked((await import('../scheduledJobRuns')).finishScheduledJobRun);
+  (storage.scan as ReturnType<typeof vi.fn>).mockResolvedValue({ paths: [], cursor: 'next-token' });
+  await runLibraryCleanup(client({ scanCursor: 'supabase-era-cursor' }));
+  expect(storage.scan).toHaveBeenLastCalledWith('', undefined);
+  expect(finish.mock.lastCall?.[0].summary).toMatchObject({ scanCursor: 'r2:next-token' });
+  await runLibraryCleanup(client({ scanCursor: 'r2:next-token' }));
+  expect(storage.scan).toHaveBeenLastCalledWith('', 'next-token');
+  (storage.scan as ReturnType<typeof vi.fn>).mockResolvedValue({ paths: [], cursor: null });
+  await runLibraryCleanup(client({ scanCursor: 'r2:next-token' }));
+  expect(finish.mock.lastCall?.[0].summary).toMatchObject({ scanCursor: null });
+});
 
 it('the 5-minute cron asks for 100 rows, the most the candidate function allows', async () => {
   expect(LIBRARY_CRON_BATCH).toBe(100);
@@ -54,4 +68,18 @@ it('other callers keep their own smaller batches', async () => {
   await cleanupLibrary(client(), { storage });
   expect(rpc).toHaveBeenLastCalledWith('library_cleanup_backlog', { a: null });
   expect(rpc).toHaveBeenCalledWith('library_cleanup_candidates', { a: null, n: 50, did: null });
+});
+
+it('a sweep does the same pass without the backlog count; the cron and erasure callers still get the count', async () => {
+  const swept = await sweepLibrary(client(), { actorId: a, limit: 4, budgetMs: 5000, storage });
+  expect(swept).toEqual({ checked: 4, released: 4, failed: 0, budgetExhausted: false });
+  expect(rpc.mock.calls.filter(call => call[0] === 'library_cleanup_observe')).toHaveLength(4);
+  expect(rpc.mock.calls.some(call => call[0] === 'library_cleanup_backlog')).toBe(false);
+  rpc.mockClear();
+  const counted = await cleanupLibrary(client(), { actorId: a, limit: 4, budgetMs: 5000, storage });
+  expect(counted).toEqual({ checked: 4, released: 4, failed: 0, budgetExhausted: false, pending: 0, overdue: 0, oldestDeletedAt: null });
+  expect(rpc).toHaveBeenLastCalledWith('library_cleanup_backlog', { a });
+  rpc.mockClear();
+  await runLibraryCleanup(client());
+  expect(rpc.mock.calls.filter(call => call[0] === 'library_cleanup_backlog')).toHaveLength(1);
 });

@@ -2,18 +2,21 @@
 // TikHub social-data adapter. Routes are limited to the endpoints RESEARCH-0 verified (#457, #465);
 // Douyin search v5 and Instagram posts v2 failed upstream and are deliberately absent. Responses
 // carry no cost: each successful call is one unit at the frozen official price (RT-2).
+import { channelHeader } from './channelFields';
 import { exchange } from './http';
+import { PLATFORM_COMING_SOON, platformComingSoon } from '../../../shared/platformAvailability';
 import { keywordCursorParams, keywordNextCursor, validKeywordCursor } from './keywordPaging';
 import { hasEmptyPostList, normalizeTikhub, tikhubBodyCode, videoNextCursor, xhsNextCursor } from './tikhubShapes';
 import type {
-  ResearchCallResult, SocialKind, SocialPlatform, VendorDeps, VendorRequest,
+  ResearchCallResult, SocialKind, SocialPlatform, SupplierNote, VendorDeps, VendorRequest,
 } from './types';
 
 export const TIKHUB_BASE = 'https://api.tikhub.io/api/v1';
 export const MAX_POSTS = 30;
+export const YOUTUBE_HANDLE = /^@[\p{L}\p{M}\p{N}_.·-]{3,30}$/u;
 
 type AccountId = 'tiktok_handle' | 'x_handle' | 'instagram_handle' | 'numeric' | 'youtube_channel' | 'xhs_user' | 'youtube_video'
-  | 'douyin_sec_uid';
+  | 'douyin_sec_uid' | 'youtube_handle';
 interface TikhubRoute {
   method: 'GET' | 'POST';
   path: string;
@@ -105,6 +108,12 @@ export const TIKHUB_ROUTES: Partial<Record<`${SocialPlatform}:${SocialKind}`, Ti
     method: 'GET', path: '/youtube/web_v2/get_general_search_v2',
     params: ({ keyword, cursor }) => ({ keyword: keyword!, type: 'video', ...keywordCursorParams('youtube', cursor) }),
   },
+  // POSITIONING-FIX 2026-12-07 (TikHub OpenAPI, shape not yet checked with a real call): a profile link is usually
+  // youtube.com/@name, and the routes below need the UC channel id.
+  'youtube:channel_id': {
+    method: 'GET', path: '/youtube/web_v2/get_channel_id', account: 'youtube_handle',
+    params: ({ account }) => ({ channel_url: `https://www.youtube.com/${account}` }),
+  },
   // Tested in RESEARCH-0. Abbreviated subscriber labels ("1.2M") stay missing, so YouTube is not
   // benchmark-capable; the profile still serves ordinary account lookups.
   'youtube:account_profile': {
@@ -152,11 +161,15 @@ const ACCOUNT_PATTERNS: Record<AccountId, RegExp> = {
   // Xiaohongshu user ids are 24 lowercase hex characters (e.g. 61b46d790000000010008153).
   xhs_user: /^[0-9a-f]{24}$/,
   youtube_video: /^[A-Za-z0-9_-]{11}$/,
+  youtube_handle: YOUTUBE_HANDLE,
   // Douyin sec_user_id: base64url text that always starts with MS4wLjABAAAA.
   douyin_sec_uid: /^MS4wLjABAAAA[A-Za-z0-9_-]{20,120}$/,
 };
 
 export interface TikhubCall {
+  includeChannel?: boolean;
+  /** Restrict an explicitly requested YouTube channel-header lookup to new profile data. */
+  missingChannelFields?: { avatar: boolean; bio: boolean };
   platform: SocialPlatform;
   kind: SocialKind;
   keyword?: string;
@@ -180,6 +193,8 @@ export function tikhubRouteId(platform: SocialPlatform, kind: SocialKind): strin
 
 /** Builds the request, or the reason it must not be sent. Never contacts TikHub. */
 export function buildTikhubRequest(call: TikhubCall): { request: VendorRequest } | { reason: string } {
+  // Listed but not open yet (Owner 2026-12-11): the last guard before any request, so nothing is sent or charged.
+  if (platformComingSoon(call.platform)) return { reason: PLATFORM_COMING_SOON };
   const route = TIKHUB_ROUTES[`${call.platform}:${call.kind}`];
   if (!route) return { reason: 'ROUTE_NOT_SUPPORTED' };
   const limit = Math.min(Math.max(Math.trunc(call.limit ?? MAX_POSTS), 1), MAX_POSTS);
@@ -213,6 +228,25 @@ function requestFor(route: TikhubRoute, input: { keyword?: string; account?: str
   return { method: 'GET', url: url.toString() };
 }
 
+const NOTE_MESSAGE_MAX = 200;
+
+/**
+ * TikHub's request id and short message from a failed answer. Its error body is `{ detail: { request_id, message, params,
+ * headers, ... } }` (recorded on 2026-11-27, when every Xiaohongshu app_v2 route answered HTTP 400); only the id and the
+ * message are kept, never the echoed params or headers. Anything else gives no note.
+ */
+export function tikhubFailureNote(json: unknown): SupplierNote | undefined {
+  if (!json || typeof json !== 'object') return undefined;
+  const raw = json as Record<string, unknown>;
+  const source = raw.detail && typeof raw.detail === 'object' ? raw.detail as Record<string, unknown> : raw;
+  const requestId = typeof source.request_id === 'string' && /^[0-9A-Za-z-]{8,64}$/.test(source.request_id)
+    ? source.request_id : undefined;
+  const text = typeof source.message === 'string' ? source.message
+    : typeof raw.detail === 'string' ? raw.detail : undefined;
+  const message = text?.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim().slice(0, NOTE_MESSAGE_MAX) || undefined;
+  return requestId || message ? { ...(requestId ? { requestId } : {}), ...(message ? { message } : {}) } : undefined;
+}
+
 /**
  * One TikHub call. Never retried or switched to another supplier here. TikHub's per-endpoint rate
  * limit (10/s by default) is shared across serverless instances, so it is enforced by the caller
@@ -234,8 +268,9 @@ export async function callTikhub(call: TikhubCall, deps: VendorDeps): Promise<Re
   }
   // TikHub documents non-200 responses as not billed; a 200 with an unreadable body may be billed.
   if (answer.status !== 200) {
+    const supplierNote = answer.kind === 'response' ? tikhubFailureNote(answer.json) : undefined;
     return { ...base, outcome: 'failed', reason: `HTTP_${answer.status}`, httpStatus: answer.status,
-      supplierMayCharge: false, usage: { unit: 'call', units: '0' } };
+      supplierMayCharge: false, usage: { unit: 'call', units: '0' }, ...(supplierNote ? { supplierNote } : {}) };
   }
   // A 200 whose body cannot be read is indeterminate: it may be a billed delivery. Never resend it.
   if (answer.kind === 'unreadable') {
@@ -244,14 +279,17 @@ export async function callTikhub(call: TikhubCall, deps: VendorDeps): Promise<Re
   }
   const code = tikhubBodyCode(answer.json);
   if (code !== 200) {
+    const supplierNote = tikhubFailureNote(answer.json);
     return { ...base, outcome: 'failed', reason: `UPSTREAM_${code ?? 'UNKNOWN'}`, httpStatus: 200,
-      supplierMayCharge: true, usage: { unit: 'call', units: '1' } };
+      supplierMayCharge: true, usage: { unit: 'call', units: '1' }, ...(supplierNote ? { supplierNote } : {}) };
   }
-  const all = normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim());
+  const header = call.platform === 'youtube' && call.kind === 'account_posts' ? call.missingChannelFields : undefined;
+  const all = header ? channelHeader(answer.json, call.account, header)
+    : normalizeTikhub(answer.json, call.platform, call.kind, call.account?.trim(), call.includeChannel);
   // A recognized empty post list is a real, billed "no results" answer. A missing profile or an
   // unrecognized payload is not a delivery and is never reported as a successful, billable result.
   const listKind = call.kind === 'keyword_posts' || call.kind === 'account_posts' || call.kind === 'account_search';
-  if (all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
+  if (!header && all.length === 0 && listKind && hasEmptyPostList(answer.json, call.platform, call.kind)) {
     return { ...base, outcome: 'ok', reason: 'NO_RESULTS', httpStatus: 200, supplierMayCharge: true, usage: { unit: 'call', units: '1' } };
   }
   if (all.length === 0) {

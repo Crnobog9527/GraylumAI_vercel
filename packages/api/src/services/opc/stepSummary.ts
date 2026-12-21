@@ -22,5 +22,5 @@ export function buildStepSummaryNotice(state:CaptureState):StepSummaryNotice {
 export const STEP_SUMMARY_INSTRUCTIONS=[
   'For hostTurnContext.stepSummary, write the step summary now.',
   '本轮覆盖开场、追问、提问卡和确认提示规则：仅用本步已知材料写公开小结，区分未确认建议与暂缓项；按清单标题逐项列出 missingRequiredFieldIds。',
-  '不补造、不提问、不调用 ask_question、不写入或确认字段、不跳步。前端呈现小结卡，仍须用户点击原有确认卡；缺项须补齐或明确暂缓后才可确认。宿主标记不是用户原话或事实证据。',
+  '不补造、不提问、不调用 ask_question、不写入或确认字段、不跳步。仍须用户到右侧定位清单核对并确认；缺项须补齐或明确暂缓后才可确认。宿主标记不是用户原话或事实证据。',
 ].join(' ');

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { memberOnlyNote } from '@/lib/member-only';
 import { useRef, type ReactNode, type Ref } from 'react';
-import { ArrowUp, Box, FileText, Plus, Search, X } from 'lucide-react';
+import { ArrowUp, Box, Columns3, FileText, Plus, Scale, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useMenuPlacement } from './menu-placement';
 import styles from './work-composer.module.css';
@@ -12,7 +13,7 @@ import styles from './work-composer.module.css';
  */
 export function ComposerView({
  rootRef,attachment,editor,referenceMenu,menu=null,disabled=false,reading=false,onToggleFiles,onPickFile,fileHint,fileInput,
- onToggleSkills,skillMenu,counter,skillName,sendDisabled=false,onSend,status,error,note,
+ onToggleSkills,hideSkills=false,skillMenu,counter,skillName,sendDisabled=false,onSend,status,error,note,tools,onCompare,onJury,
 }:{
  rootRef?:Ref<HTMLDivElement>;
  /** Shown inside the frame above the text, for example the docked question card. */
@@ -26,11 +27,15 @@ export function ComposerView({
  /** Attachments are being read. */
  reading?:boolean;
  onToggleFiles?:()=>void;onPickFile?:()=>void;
+ /** 多模型对比 and 评审团 in the "+" menu (Owner 2026-12-20, g-graylum#1208: moved out of the rail); absent when not offered. */
+ onCompare?:()=>void;onJury?:()=>void;
  /** The line under "从文件添加", for example the file types the box accepts. */
  fileHint:string;
  /** The hidden file input. */
  fileInput?:ReactNode;
  onToggleSkills?:()=>void;
+ /** CONTENT-CONVERSATION-2: no "使用技能" button (the topic window: the model loads the writing Skill itself). */
+ hideSkills?:boolean;
  /** Shown while `menu` is "skills": `SkillMenuView`. */
  skillMenu?:ReactNode;
  /** Shown near the limit as "length / max". */
@@ -41,6 +46,8 @@ export function ComposerView({
  /** Progress and notices of the files being stored (under the box). */
  status?:ReactNode;
  error?:string;note?:string;
+ /** More entries for the row of tools, after the two round buttons (a phone's "多模型对比"). */
+ tools?:ReactNode;
 }){
  return <div ref={rootRef} className={styles.wrap}><div className={styles.composer}>
   {attachment&&<div className={styles.attachment}>{attachment}</div>}
@@ -48,12 +55,12 @@ export function ComposerView({
   {referenceMenu}
   <div className={styles.tools}><div className={styles.toolLeft}>
    <div className={styles.menuAnchor}><button type="button" aria-label="添加资料" disabled={disabled||reading} aria-expanded={menu==='files'}
-    onClick={onToggleFiles}><Plus size={19}/></button>{menu==='files'&&<div className={styles.menu} role="dialog" aria-label="添加资料">
-    <button type="button" onClick={onPickFile}><FileText size={16}/> 从文件添加</button>
-    <p>{fileHint}</p></div>}</div>
+    onClick={onToggleFiles}><Plus size={19}/></button>
+    {menu==='files'&&<FilesMenu onPickFile={onPickFile} fileHint={fileHint} onCompare={onCompare} onJury={onJury}/>}</div>
    {fileInput}
-   <div className={styles.menuAnchor}><button type="button" aria-label="使用技能" disabled={disabled} aria-expanded={menu==='skills'}
-    onClick={onToggleSkills}><Box size={18}/></button>{menu==='skills'&&skillMenu}</div>
+   {!hideSkills&&<div className={styles.menuAnchor}><button type="button" aria-label="使用技能" disabled={disabled} aria-expanded={menu==='skills'}
+    onClick={onToggleSkills}><Box size={18}/></button>{menu==='skills'&&skillMenu}</div>}
+   {tools}
   </div><div className={styles.toolRight}>{counter&&<span>{counter.length} / {counter.max}</span>}
   {skillName&&<span>{skillName}</span>}<ModelSlot/><button type="button" aria-label="发送" className={styles.send} disabled={sendDisabled}
    onClick={onSend}><ArrowUp size={18}/></button></div></div>
@@ -61,7 +68,8 @@ export function ComposerView({
  {note&&<p className={styles.note}>{note}</p>}</div>;
 }
 
-export type SkillChoice={moduleId:string;name:string};
+/** `requiredMemberLevel` marks a member-only Skill (shown with its note; choosing it while `locked` opens the paywall instead). */
+export type SkillChoice={moduleId:string;name:string;requiredMemberLevel?:'pro'|'gold'|null;locked?:boolean};
 
 /** The "使用技能" panel. `status` replaces the list while it loads or fails. */
 export function SkillMenuView({query,onQuery,onClose,status,skills,hint,onPick}:{
@@ -80,7 +88,8 @@ export function SkillMenuView({query,onQuery,onClose,status,skills,hint,onPick}:
    onChange={event=>onQuery?.(event.target.value)}/></label>
   <div ref={listRef} className={styles.skillList}>
    {status??<>{skills.map(skill=><button type="button" key={skill.moduleId} onClick={()=>onPick?.(skill.moduleId)}>
-   <span className={styles.skillGlyph}><Box size={16}/></span><span><strong>{skill.name}</strong><small>{hint}</small></span></button>)}
+   <span className={styles.skillGlyph}><Box size={16}/></span><span><strong>{skill.name}</strong>
+   <small>{skill.requiredMemberLevel?memberOnlyNote(skill.requiredMemberLevel):hint}</small></span></button>)}
    {!skills.length&&<p>没有匹配的可用技能</p>}</>}</div>
   <div className={styles.skillFoot}><Link href="/app/workbench/marketplace">浏览功能广场</Link></div></div>;
 }
@@ -94,6 +103,17 @@ export function ModelSlot(){
 }
 export const MODEL_SLOT_HINT='模型由系统按用途自动选择';
 
+/** The "+" menu. Like the other menus it stays inside the visible work panel (see `useMenuPlacement`). */
+function FilesMenu({onPickFile,fileHint,onCompare,onJury}:{onPickFile?:()=>void;fileHint?:ReactNode;onCompare?:()=>void;onJury?:()=>void}){
+ const menuRef=useRef<HTMLDivElement>(null);
+ useMenuPlacement(menuRef,menuRef,'files');
+ return <div ref={menuRef} className={`${styles.menu} ${styles.filesMenu}`} role="dialog" aria-label="添加资料">
+  <button type="button" onClick={onPickFile}><FileText size={16}/> 从文件添加</button>
+  <p>{fileHint}</p>
+  {onCompare&&<button type="button" onClick={onCompare}><Columns3 size={16} strokeWidth={1.7}/> 多模型对比</button>}
+  {onJury&&<button type="button" onClick={onJury}><Scale size={16} strokeWidth={1.7}/> 评审团</button>}</div>;
+}
+
 export type ReferenceChoice={id:string;label:string};
 
 /** The `@` document picker. `status` replaces the list while it loads or fails. */
@@ -102,13 +122,19 @@ export function ReferenceMenuView({status,choices,highlighted=-1,onPick,footnote
  /** The small line under the list: the per-message limit and what the AI does with the documents. */
  footnote:ReactNode;
 }){
- return <div className={styles.referenceMenu} role="dialog" aria-label="引用资料库文档">
+ // Opens above the box; where the work panel has no room above (a new conversation puts the box near its top) it opens below, and
+ // a list taller than the room scrolls inside the menu, so every candidate can be seen and clicked.
+ const menuRef=useRef<HTMLDivElement>(null),bodyRef=useRef<HTMLDivElement>(null);
+ useMenuPlacement(menuRef,bodyRef,(status?'status':'list')+':'+choices.length);
+ return <div ref={menuRef} className={styles.referenceMenu} role="dialog" aria-label="引用资料库文档">
+  <div ref={bodyRef} className={styles.referenceBody}>
   {status ?? (choices.length ? <div role="listbox" aria-label="资料库文档">{choices.map((item, index) =>
    <button type="button" role="option" key={item.id} aria-selected={index === highlighted}
     onMouseDown={event => event.preventDefault()} onClick={() => onPick?.(index)}>
     <FileText size={15}/><span>{item.label}</span>
    </button>)}</div>
    : <p>没有匹配的已就绪文档</p>)}
+  </div>
   <small>{footnote}</small>
  </div>;
 }

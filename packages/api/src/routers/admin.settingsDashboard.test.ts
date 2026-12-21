@@ -1,14 +1,14 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
 import { REPORT_SETTING } from '../services/report/contract';
-import { PAYG_START_THRESHOLDS_KEY } from '../services/bill2/settingKeys';
+import { PAYG_START_THRESHOLDS_KEY } from '../services/turn/settings/settingKeys';
 import { logger } from '../lib/logger';
 import { adminRouter } from './admin';
 import { settingsRouter } from './settings';
 import { PAYMENT_CHANNEL_KEY } from '../services/payments/channelSettings';
-import { PAYG_HOST_SETTING } from '../services/runtime/paygHostPolicy';
-import { RUNTIME_RATE_LIMIT_KEY } from '../services/runtime/rateLimitSettings';
-import { PURPOSE_BUDGET_KEY } from '../services/runtime/purposeBudgets';
+import { PAYG_HOST_SETTING } from '../services/turn/admission/paygHostPolicy';
+import { RUNTIME_RATE_LIMIT_KEY } from '../services/turn/settings/rateLimitSettings';
+import { PURPOSE_BUDGET_KEY } from '../services/turn/settings/purposeBudgets';
 import { PROVIDER_PRICES_KEY } from '../services/billingProviderPrices';
 import { ABSORB_CONFIG_KEY, ABSORB_ACK_KEY } from '../services/bill2PlatformAlerts';
 
@@ -129,5 +129,29 @@ describe('settings dashboard structured settings isolation', () => {
   it('does not validate dedicated values even when they are malformed or serialized', async () => {
     const { admin } = fixture(structuredSettings.map(row => ({ ...row, value: 'invalid dedicated value' })));
     await expect(admin.getSettingsDashboard()).resolves.toEqual({ systemSettings: {}, membershipPlans: [] });
+  });
+});
+
+// BOT-GUARD: the opening grant's cap and pause are ordinary settings with strict values; today's count is its own read.
+describe('signup gift settings', () => {
+  it('saves a whole-number cap 0-100000 and a true/false pause, and refuses anything else (an empty box is not 0)', async () => {
+    const { settings, stored } = fixture([]);
+    for (const value of ['30', 0, '100000', ' 45 ']) await settings.updateSystemSettingsBulk([{ key: 'signup_gift_daily_cap', value }]);
+    for (const value of [true, 'false']) await settings.updateSystemSettingsBulk([{ key: 'signup_gift_paused', value }]);
+    expect([stored.get('signup_gift_daily_cap'), stored.get('signup_gift_paused')]).toEqual([' 45 ', 'false']);
+    for (const value of ['', '  ', '-1', '100001', '2.5', 'abc', null, 1.5]) {
+      await expect(settings.updateSystemSettings({ key: 'signup_gift_daily_cap', value }), String(value)).rejects.toThrow();
+      await expect(settings.updateSystemSettingsBulk([{ key: 'signup_gift_daily_cap', value }]), String(value)).rejects.toThrow();
+    }
+    for (const value of ['yes', 1, null, '']) {
+      await expect(settings.updateSystemSettings({ key: 'signup_gift_paused', value }), String(value)).rejects.toThrow();
+    }
+    expect(stored.get('signup_gift_daily_cap')).toBe(' 45 ');
+    // 0528: grants per network in 24 hours, 1-50 (the pause, not 0, stops everyone).
+    for (const value of ['5', 1, 50]) await settings.updateSystemSettingsBulk([{ key: 'signup_gift_ip_limit', value }]);
+    for (const value of ['', 0, '0', 51, 1000, '2.5', 'abc', null]) {
+      await expect(settings.updateSystemSettingsBulk([{ key: 'signup_gift_ip_limit', value }]), String(value)).rejects.toThrow();
+    }
+    expect(stored.get('signup_gift_ip_limit')).toBe(50);
   });
 });

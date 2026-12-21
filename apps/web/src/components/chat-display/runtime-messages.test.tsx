@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  RuntimeEmptyState, RuntimeHeader, RuntimePendingMessage, RuntimeProposal, RuntimeReply, RuntimeResultsSection, RuntimeTurnView,
+  RuntimeEmptyState, RuntimeHeader, RuntimeLoadingState, RuntimePendingMessage, RuntimeProposal, RuntimeReply, RuntimeResultsSection, RuntimeTurnView,
   RuntimeTypePendingPanel,
 } from './runtime-messages';
 
@@ -35,6 +35,13 @@ it('renders the header action and the empty state without a topic', () => {
   for (const text of ['工作对话', '本地模拟体验', '用此功能准备新任务', '开始一段对话', '从左侧“新对话”开始。']) expect(html).toContain(text);
 });
 
+it('says a conversation not read yet is being read, not that it is empty', () => {
+  const html = renderToStaticMarkup(<RuntimeLoadingState/>);
+  expect(html).toContain('正在读取对话…');
+  expect(html).toContain('role="status"');
+  expect(html).not.toContain('开始一段对话');
+});
+
 it('renders the storyboard column and saved Skill results', () => {
   const html = renderToStaticMarkup(<>
     <RuntimeTypePendingPanel/>
@@ -63,4 +70,25 @@ it('keeps the header title an h1 by default and renders it at the level a page a
 it('closes an unfinished Markdown mark while a reply is still being written', () => {
   expect(renderToStaticMarkup(<RuntimeReply text="先拍 **第一" streaming/>)).toContain('<strong>第一</strong>');
   expect(renderToStaticMarkup(<RuntimeReply text="先拍 **第一"/>)).toContain('**第一');
+});
+
+// Chat photos (Owner 2026-11-13): a message sent with images shows them with it, each opening full size, read through the signed-in route.
+it('shows the photos the user sent with their message; a message without photos shows none', () => {
+  const src = (n: number) => `/api/chat-photos/view?p=${encodeURIComponent(`a/b.1.${n}.c.jpg`)}`;
+  const html = renderToStaticMarkup(<>
+    <RuntimeTurnView userText="[截图×2] 帮我做成商品图" photos={[src(0), src(1)]}><RuntimeReply text="好的"/></RuntimeTurnView>
+    <RuntimeTurnView userText="再来一张"><RuntimeReply text="好"/></RuntimeTurnView>
+  </>);
+  expect(html.match(/alt="你发的第/g)).toHaveLength(2);
+  expect(html).toContain('aria-label="你发的图片"');
+  expect(html).toContain('alt="你发的第 1 张图片"');
+  expect(html).toContain('alt="你发的第 2 张图片"');
+  expect(html).toContain(`href="${src(0).replace(/&/g, '&amp;')}"`);
+  expect(html.match(/aria-label="你发的图片"/g)).toHaveLength(1);
+});
+
+it('keeps the question without a pending label once admitted', () => {
+  const html = renderToStaticMarkup(<RuntimePendingMessage text="问一下" sending accepted/>);
+  expect(html).toContain('问一下');
+  expect(html).not.toContain('等待服务器确认');
 });

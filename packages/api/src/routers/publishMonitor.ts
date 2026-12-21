@@ -11,8 +11,10 @@ import {
   dataInput, historyInput, linkInput, linkPost, manualRefresh, readData, readPostHistory, refreshInput,
 } from '../services/publishMonitor/data';
 import { addAccountInput, addBrandAccount } from '../services/publishMonitor/accounts';
+import { readTrend } from '../services/publishMonitor/trend';
 import { importManualRows, manualImportInput } from '../services/publishMonitor/manualImport';
 import { requirePostForMeDeps } from '../services/publishMonitor/secrets';
+import { manualTikhubRead } from '../services/publishMonitor/tikhubManual';
 import {
   addBenchmark, benchmarkAddInput, connectOwnTikhub, tikhubConnectInput,
 } from '../services/publishMonitor/tikhub';
@@ -20,6 +22,7 @@ import { checkRateLimitOrThrow } from '../services/redisRateLimiter';
 import { publishMonitorAdminRouter } from './publishMonitorAdmin';
 import { publishMonitorConnectRouter } from './publishMonitorConnect';
 import { publishMonitorPublishRouter } from './publishMonitorPublish';
+import { publishMonitorScheduleRouter } from './publishMonitorSchedule';
 import { guarded as safe } from './publishMonitorGuard';
 
 /** PUBLISH-MONITOR: a user reads and changes only their own monitoring state; off until enabled by admin. */
@@ -58,6 +61,9 @@ export const publishMonitorRouter = router({
   // PR-3a: the user's own posts and daily snapshots inside their plan's window (Pro 30 days, Gold 90).
   data: protectedProcedure.input(dataInput).query(({ ctx, input }) =>
     safe(ctx, async () => readData(ctx.supabaseAdmin, ctx.profileId, await dataWindow(ctx), input))),
+  // Block A: weekly trend charts over the same plan window (Gold 90 days, recorded from the connection day); read only.
+  trend: protectedProcedure.query(({ ctx }) =>
+    safe(ctx, async () => readTrend(ctx.supabaseAdmin, ctx.profileId, await dataWindow(ctx)))),
   postHistory: protectedProcedure.input(historyInput).query(({ ctx, input }) =>
     safe(ctx, async () => readPostHistory(ctx.supabaseAdmin, ctx.profileId, await dataWindow(ctx), input))),
   linkPost: protectedProcedure.input(linkInput).mutation(({ ctx, input }) => safe(ctx, async () => {
@@ -68,6 +74,11 @@ export const publishMonitorRouter = router({
   refresh: protectedProcedure.input(refreshInput).mutation(({ ctx, input }) => safe(ctx, async () => {
     const days = await dataWindow(ctx);
     return manualRefresh(ctx.supabaseAdmin, await requirePostForMeDeps(ctx.supabaseAdmin), ctx.profileId, days, input);
+  })),
+  // VOICE-2 (Owner 2026-11-14): 「从我的账号导入」's "读取最新帖子" — one billed TikHub read of an own account, once an hour.
+  readTikhub: protectedProcedure.input(refreshInput).mutation(({ ctx, input }) => safe(ctx, async () => {
+    await dataWindow(ctx);
+    return manualTikhubRead(ctx.supabaseAdmin, {}, ctx.profileId, input);
   })),
   // PR-3b: rows the user confirmed from a table export or typed next to a post link (Pro/Gold, plan §11 item 5).
   manualImport: protectedProcedure.input(manualImportInput).mutation(({ ctx, input }) => safe(ctx, async () => {
@@ -98,4 +109,5 @@ export const publishMonitorRouter = router({
   })),
   connect: publishMonitorConnectRouter,
   publish: publishMonitorPublishRouter,
+  schedule: publishMonitorScheduleRouter,
 });

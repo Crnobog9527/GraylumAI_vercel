@@ -11,6 +11,7 @@ vi.mock('../services/payments/waffoTestOperationsClient', () => ({
 }));
 import { getStripeClient } from '../services/stripe';
 import { getPublicReadClient, settingsRouter } from './settings';
+import { DEFAULT_FUSION_SETTINGS } from '../services/fusion/settings';
 import { validateReportPrice } from '../services/report/fees';
 import { resetPlatformSecretCacheForTests } from '../services/platformSecrets/reader';
 
@@ -74,6 +75,18 @@ describe('billing unit setting validation', () => {
     const caller = callerWithFailingWriterRead(upsert);
     await expect(caller.updateSystemSettingsBulk([{ key, value }])).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(caller.updateSystemSettings({ key, value })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  // BILL-ACTUAL (Owner 2026-12-09): the overdraft is saved only by its own card, with its range check and audit. A generic write
+  // of -1 over a saved 0 would otherwise make new turns overdraw the default 10.
+  it.each([10, 0, -1, 101, '10'])('refuses billing_overdraft_credits=%j through both generic writers, writing nothing', async value => {
+    const upsert = vi.fn();
+    const caller = callerWithFailingWriterRead(upsert);
+    await expect(caller.updateSystemSettings({ key: 'billing_overdraft_credits', value }))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
+    await expect(caller.updateSystemSettingsBulk([{ key: 'max_input_characters', value: '10000' }, { key: 'billing_overdraft_credits', value }]))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST', message: expect.stringContaining('透支额度请通过专用管理接口保存') });
     expect(upsert).not.toHaveBeenCalled();
   });
 
@@ -185,14 +198,19 @@ const validMembershipPlan = {
 describe('getPublicReadClient', () => {
   it('intentionally exposes only the D3 comparison limit through the public settings allowlist', async () => {
     const rows = [{ key: 'fusion_compare_max_models', value: 4 }, { key: 'runtime_purpose_budgets', value: 'private' }];
+    let reads = 0;
     const caller = settingsRouter.createCaller({
       supabasePublic: { from: () => ({ select: () => ({ in: (_column: string, keys: string[]) => {
+        reads++;
         expect(keys).toContain('fusion_compare_max_models');
         expect(keys).not.toContain('runtime_purpose_budgets');
         return Promise.resolve({ data: rows.filter(row => keys.includes(row.key)), error: null });
       } }) }) },
     } as unknown as Parameters<typeof settingsRouter.createCaller>[0]);
-    expect(await caller.getSystemSettings()).toEqual({ fusion_compare_max_models: 4 });
+    const { withCatalogRequest } = await import('../services/turn/settings/catalogCache');
+    const settings = await withCatalogRequest(() => Promise.all([caller.getSystemSettings(), caller.getSystemSettings()]), true);
+    expect(settings).toEqual([{ fusion_compare_max_models: 4 }, { fusion_compare_max_models: 4 }]);
+    expect(reads).toBe(1);
   });
 
   it('uses the public client even when admin credentials are configured', () => {
@@ -231,78 +249,6 @@ describe('getPublicReadClient', () => {
     await expect(caller.getSystemSettings()).rejects.toMatchObject<Partial<TRPCError>>({
       code: 'INTERNAL_SERVER_ERROR',
       message: '获取系统设置失败，请稍后重试',
-    });
-  });
-
-  it('returns a safe generic message when admin system settings lookup fails', async () => {
-    const caller = settingsRouter.createCaller({
-      headers: new Headers(),
-      user: {
-        id: 'admin-user',
-        email: 'admin@example.com',
-        app_metadata: { provider: 'email' },
-        user_metadata: { email_verified: true },
-      },
-      isEmailVerified: true,
-      authProvider: 'email',
-      supabase: {
-        from(table: string) {
-          if (table === 'profiles') {
-            return {
-              select() {
-                return this;
-              },
-              eq() {
-                return this;
-              },
-              single() {
-                return Promise.resolve({
-                  data: {
-                    id: 'admin-user',
-                    role: 'admin',
-                    status: 'active',
-                    nickname: 'Admin',
-                    email: 'admin@example.com',
-                  },
-                  error: null,
-                });
-              },
-            };
-          }
-
-          if (table === 'system_settings') {
-            return {
-              select() {
-                return Promise.resolve({
-                  data: null,
-                  error: { message: 'permission denied for table system_settings' },
-                });
-              },
-            };
-          }
-
-          throw new Error(`Unexpected table ${table}`);
-        },
-      },
-      supabasePublic: {},
-      supabaseAdmin: {
-        from() {
-          return {
-            select() {
-              return Promise.resolve({
-                data: null,
-                error: { message: 'permission denied for table system_settings' },
-              });
-            },
-          };
-        },
-      },
-      hasSupabaseAdminPrivileges: true,
-    } as any);
-
-    await expect(caller.getAdminSystemSettings()).rejects.toMatchObject<Partial<TRPCError>>({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: '读取系统设置失败，请稍后重试',
     });
   });
 
@@ -464,73 +410,6 @@ describe('getPublicReadClient', () => {
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it('reads launch_baseline_at only through the admin procedure', async () => {
-    const caller = settingsRouter.createCaller({
-      headers: new Headers(),
-      user: {
-        id: 'admin-user',
-        email: 'admin@example.com',
-        app_metadata: { provider: 'email' },
-        user_metadata: { email_verified: true },
-      },
-      isEmailVerified: true,
-      authProvider: 'email',
-      supabase: {
-        from(table: string) {
-          if (table === 'profiles') {
-            return {
-              select() { return this; },
-              eq() { return this; },
-              single: async () => ({
-                data: {
-                  id: 'admin-user',
-                  role: 'admin',
-                  status: 'active',
-                  nickname: 'Admin',
-                  email: 'admin@example.com',
-                },
-                error: null,
-              }),
-            };
-          }
-          if (table === 'system_settings') {
-            const builder = {
-              select: () => builder,
-              eq: () => builder,
-              maybeSingle: async () => ({
-                data: { value: '2026-09-04T00:00:00+08:00' },
-                error: null,
-              }),
-            };
-            return builder;
-          }
-          throw new Error(`Unexpected table ${table}`);
-        },
-      },
-      supabasePublic: {},
-      supabaseAdmin: {
-        from(table: string) {
-          if(table==='profiles')return {select(){return this;},eq(){return this;},single:async()=>({data:{role:'admin',status:'active',is_deleted:'false'},error:null})};
-          expect(table).toBe('system_settings');
-          const builder = {
-            select: () => builder,
-            eq: () => builder,
-            maybeSingle: async () => ({
-              data: { value: '2026-09-04T00:00:00+08:00' },
-              error: null,
-            }),
-          };
-          return builder;
-        },
-      },
-      hasSupabaseAdminPrivileges: true,
-    } as any);
-
-    await expect(caller.getLaunchBaseline()).resolves.toMatchObject({
-      status: 'READY',
-      launchBaselineAtIso: '2026-09-03T16:00:00.000Z',
-    });
-  });
 });
 
 describe('public catalog availability', () => {
@@ -698,6 +577,105 @@ describe('public catalog availability', () => {
       ]);
     },
   );
+
+  // The pricing page states how many positioning profiles each plan allows (Free 1 / Pro 3 / Gold 6): read from the plan row.
+  // This is a public read (no sign-in): the answer is the plan's own figures and nothing else of the row.
+  it('returns each plan\'s positioning profile allowance, and only the public fields of a plan row', async () => {
+    const plan = (level: string, limit: number, n: number) => ({ ...validMembershipPlan, level, positioning_profile_limit: limit,
+      id: `123e4567-e89b-42d3-a456-42661417411${n}`, name: level,
+      // columns a plan row also carries, which the public answer must not repeat
+      stripe_monthly_price_id: 'price_secret_m', stripe_yearly_price_id: 'price_secret_y', created_by: 'someone', internal_note: 'n' });
+    const caller = createPublicCatalogCaller('membership_plans',
+      Promise.resolve({ data: [plan('free', 1, 1), plan('pro', 3, 2), plan('gold', 6, 3)], error: null }));
+
+    const plans = await caller.getMembershipPlans();
+
+    expect(plans.map(item => [item.level, item.positioningProfileLimit])).toEqual([['free', 1], ['pro', 3], ['gold', 6]]);
+    for (const item of plans) {
+      expect(Object.keys(item).sort()).toEqual(['allowFusionCompare', 'allowFusionReview', 'checkoutReady', 'credits', 'discount', 'features',
+        'fusionCompareEnabled', 'fusionReviewEnabled', 'highlight', 'id', 'level', 'libraryStorageBytes', 'name', 'paymentChannel',
+        'positioningProfileLimit', 'price', 'recommended']);
+      expect(JSON.stringify(item)).not.toMatch(/price_secret|someone|internal_note/);
+    }
+  });
+
+  it.each([0, -1, 1.5, null, undefined, '3'])('marks the plans unavailable when a plan\'s allowance is %j, rather than publishing a wrong figure', async (limit) => {
+    const caller = createPublicCatalogCaller('membership_plans',
+      Promise.resolve({ data: [{ ...validMembershipPlan, positioning_profile_limit: limit }], error: null }));
+    await expect(caller.getMembershipPlans()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+  });
+
+  // Master Plan §2.1: the pricing page and the paywall show the jury and the multi-model compare "跟随后台开关". The plan list
+  // (a public read) says whether each is on: two booleans read from fusion_settings on the server, nothing else of that row.
+  describe('the jury and compare switches on the public plan list', () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const reviewOn = { ...DEFAULT_FUSION_SETTINGS.review, enabled: true, reviewerModelIds: [uuid(1), uuid(2), uuid(3)],
+      summaryModelId: uuid(4), maxBudgetUsd: '3', skillId: uuid(5) };
+    const compareOn = { ...DEFAULT_FUSION_SETTINGS.compare, enabled: true, allowedModelIds: [uuid(6), uuid(7)],
+      defaultModelIds: [uuid(6), uuid(7)], minModels: 2, maxBudgetUsd: '2' };
+    /** The plan list with `fusion` as what the server-side client reads for fusion_settings (other settings: no row). */
+    const plansWith = (fusion: { data: unknown; error: unknown } | Error, privileged: boolean | 'missing' = true) => {
+      const keys: string[] = [];
+      const rows = { select() { return rows; }, eq() { return rows; }, in() { return rows; },
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve) };
+      const caller = settingsRouter.createCaller({
+        supabase: {},
+        supabasePublic: { from: () => createQueryBuilder(Promise.resolve({ data: [
+          { ...validMembershipPlan, level: 'free', name: 'Free', id: '123e4567-e89b-42d3-a456-426614174121' },
+          { ...validMembershipPlan, level: 'gold', name: 'Gold', id: '123e4567-e89b-42d3-a456-426614174122' }], error: null })) },
+        supabaseAdmin: privileged === 'missing' ? null : { from(table: string) {
+          if (table !== 'system_settings') return rows;
+          let key = '';
+          return { select() { return this; }, eq(_field: string, value: string) { key = value; return this; },
+            maybeSingle: async () => {
+              keys.push(key);
+              if (key !== 'fusion_settings') return { data: null, error: null };
+              if (fusion instanceof Error) throw fusion;
+              return fusion;
+            } };
+        } },
+        hasSupabaseAdminPrivileges: privileged === true,
+      } as unknown as Parameters<typeof settingsRouter.createCaller>[0]);
+      return { keys, plans: caller.getMembershipPlans() };
+    };
+    const switches = async (plans: ReturnType<typeof plansWith>['plans']) =>
+      (await plans).map(plan => [plan.level, plan.fusionReviewEnabled, plan.fusionCompareEnabled]);
+    const row = (value: unknown) => ({ data: { value }, error: null });
+    const everyPlan = (review: boolean, compare: boolean) => [['free', review, compare], ['gold', review, compare]];
+
+    it('carries both switches on every plan, as the administrator has them', async () => {
+      const both = { ...DEFAULT_FUSION_SETTINGS, review: reviewOn, compare: compareOn };
+      expect(await switches(plansWith(row(both)).plans)).toEqual(everyPlan(true, true));
+      expect(await switches(plansWith(row({ ...DEFAULT_FUSION_SETTINGS, review: reviewOn })).plans)).toEqual(everyPlan(true, false));
+      expect(await switches(plansWith(row({ ...DEFAULT_FUSION_SETTINGS, compare: compareOn })).plans)).toEqual(everyPlan(false, true));
+      expect(await switches(plansWith(row(DEFAULT_FUSION_SETTINGS)).plans)).toEqual(everyPlan(false, false));
+    });
+
+    it.each([
+      ['no row', { data: null, error: null }],
+      ['a read error', { data: null, error: { code: '57014' } }],
+      ['a thrown read', new Error('connection refused')],
+      ['a row that is not a configuration', row({ review: { enabled: true }, compare: { enabled: true } })],
+      ['unparsable text', row('{not json')],
+    ])('says both are off for %s, and still lists the plans', async (_name, fusion) => {
+      expect(await switches(plansWith(fusion as never).plans)).toEqual(everyPlan(false, false));
+    });
+
+    it('says both are off, without reading the row, when the server has no privileged client', async () => {
+      for (const privileged of [false, 'missing'] as const) {
+        const asked = plansWith(row({ ...DEFAULT_FUSION_SETTINGS, review: reviewOn, compare: compareOn }), privileged);
+        expect(await switches(asked.plans)).toEqual(everyPlan(false, false));
+        expect(asked.keys).not.toContain('fusion_settings');
+      }
+    });
+
+    it('lets nothing else of fusion_settings through: no model, Skill, budget or price', async () => {
+      const plans = await plansWith(row({ ...DEFAULT_FUSION_SETTINGS, review: reviewOn, compare: compareOn })).plans;
+      const text = JSON.stringify(plans);
+      for (const secret of [uuid(1), uuid(4), uuid(5), uuid(6), 'maxBudgetUsd', 'fixedPriceCredits', 'reviewerModelIds', 'allowedModelIds',
+        'breaker']) expect(text).not.toContain(secret);
+    });
+  });
 
   it('returns [] only for a successful catalog with no active membership plans', async () => {
     const caller = createPublicCatalogCaller(

@@ -23,11 +23,6 @@ BEGIN
   RETURN jsonb_build_object('kind','session','id',target,'status','deleted','alreadyDeleted',true,
    'preservedSavedVersions',0,'financialReviewCount',0);
  END IF;
- -- Writers that copy a result out of this conversation (saving a work result, capture, history
- -- dependencies) lock its execution rows first and then check availability, so taking the same
- -- rows here serializes them with the marker: a copy committed first is visible to the checks
- -- below and cleaned now; a writer that waits sees the committed marker and is refused.
- PERFORM id FROM runtime_executions WHERE session_id=target AND actor_id=a ORDER BY id FOR UPDATE;
  -- Read-only scope (no account-wide locks). The marker alone is enough only when nothing outside
  -- this conversation holds a copy: a free conversation (no work, draft or topic binding), every scoped
  -- execution in it, no saved content, work, data event, result link, captured field, library
@@ -45,14 +40,15 @@ BEGIN
  local:=unbound AND s.scope->>'kind'='positioning_draft' AND s.scope->>'workItemId' IS NULL
   AND NOT EXISTS(SELECT 1 FROM opc_drafts d WHERE d.session_id=target)
   AND NOT EXISTS(SELECT 1 FROM opc_topic_workspaces t WHERE t.session_id=target)
-  AND NOT EXISTS(SELECT 1 FROM runtime_executions e WHERE e.id=ANY(ids) AND e.session_id<>target)
-  AND NOT EXISTS(SELECT 1 FROM fusion_billing_groups fg WHERE fg.source_session_id=target)
   AND NOT EXISTS(SELECT 1 FROM fusion_compares fcmp WHERE fcmp.session_id=target)
   AND jsonb_array_length(scope->'projects')=0 AND jsonb_array_length(scope->'versions')=0
   AND jsonb_array_length(scope->'contents')=0 AND jsonb_array_length(scope->'affectedSources')=0
   AND NOT EXISTS(SELECT 1 FROM opc_content_versions c WHERE c.actor_id=a AND c.execution_id=ANY(ids))
+  AND NOT EXISTS(SELECT 1 FROM opc_content_versions c JOIN turns t ON t.actor_id=c.turn_actor_id AND t.id=c.turn_id WHERE t.actor_id=a AND t.session_id=target)
   AND NOT EXISTS(SELECT 1 FROM opc_data_events d WHERE d.actor_id=a AND d.execution_id=ANY(ids))
+  AND NOT EXISTS(SELECT 1 FROM opc_data_events d JOIN turns t ON t.actor_id=d.turn_actor_id AND t.id=d.turn_id WHERE t.actor_id=a AND t.session_id=target)
   AND NOT EXISTS(SELECT 1 FROM opc_result_links l WHERE l.execution_id=ANY(ids))
+  AND NOT EXISTS(SELECT 1 FROM opc_result_links l JOIN turns t ON t.actor_id=l.turn_actor_id AND t.id=l.turn_id WHERE t.actor_id=a AND t.session_id=target)
   AND NOT EXISTS(SELECT 1 FROM artifact_rounds r JOIN artifact_projects p ON p.id=r.project_id
    WHERE p.actor_id=a AND r.erased_at IS NULL AND content_erasure_references(r.steps,refs))
   AND NOT EXISTS(SELECT 1 FROM opc_library_requests q WHERE q.actor_id=a AND q.erased_at IS NULL
@@ -61,6 +57,9 @@ BEGIN
    WHERE o.actor_id=a AND m.session_id<>target AND m.erased_at IS NULL
     AND (content_erasure_references(m.request,refs) OR content_erasure_references(m.content,refs)));
  UPDATE runtime_sessions SET content_deleted_at=clock_timestamp() WHERE id=target RETURNING content_deleted_at INTO stamp;
+ -- CORE-PATH-V2: the conversation's messages leave the visible history now (one indexed update, still under the session
+ -- lock turn_close appends under); their text is cleared with the rest of the conversation by content_erasure_confirm.
+ UPDATE session_messages SET visible=false,deleted_at=stamp WHERE session_id=target AND (visible OR deleted_at IS NULL);
  -- Off-database erasure manifest (0227): recorded at the marker's time, in the same transaction;
  -- the later cleanup's own note keeps this first time.
  PERFORM erasure_manifest_note('session',target,a,stamp);

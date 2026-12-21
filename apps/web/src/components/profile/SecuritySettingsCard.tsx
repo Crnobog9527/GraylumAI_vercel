@@ -15,8 +15,6 @@ import { buildVerifyEmailPath } from '@/lib/authFlow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { keepDialogOpenForCaptcha } from '@/lib/dialogCaptcha';
-import { invisibleCaptchaOptions } from '@/lib/invisibleCaptcha';
 import { FORGOT_PASSWORD_PATH } from '@/lib/passwordRecovery';
 import { createPasswordChanger, passwordChangeEntry, SET_PASSWORD_BY_EMAIL_HINT } from '@/lib/passwordChange';
 import {
@@ -32,7 +30,8 @@ interface MockUser {
   email?: string;
   email_verified?: boolean;
   created_date?: string;
-  auth_provider?: 'email' | 'google' | 'unknown';
+  auth_provider?: 'email' | 'google' | 'phone' | 'unknown';
+  phone_masked?: string;
 }
 
 export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }: { user: MockUser }) {
@@ -43,8 +42,6 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   // One changer per page: after an unanswered update it stops further attempts (see passwordChange.ts).
   const [passwordChanger] = useState(() => createPasswordChanger({
-    // Invisible hCaptcha: a fresh single-use token per attempt; a challenge appears only if needed.
-    captcha: () => invisibleCaptchaOptions(),
     signInWithPassword: credentials => createClient().auth.signInWithPassword(credentials),
     updatePassword: password => createClient().auth.updateUser({ password }),
   }));
@@ -63,6 +60,11 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
     : '-';
 
   const clearPasswordForm = () => setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+  // Closing the dialog by any route (取消, Esc, the corner button) empties the three fields: typed passwords do not wait in a closed dialog.
+  const setPasswordDialogOpen = (open: boolean) => {
+    setShowPasswordDialog(open);
+    if (!open) clearPasswordForm();
+  };
 
   const handleChangePassword = async () => {
     setPasswordLoading(true);
@@ -101,11 +103,11 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
   return (
     <>
       <div
-        className="rounded-2xl p-6"
+        className="rounded-xl p-6"
         style={{
-          background: 'var(--bg-secondary)',
+          background: 'var(--gl-surface, #fff)',
           border: '1px solid var(--border-primary)',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.2)',
+          boxShadow: 'none',
         }}
       >
         <h3 className="mb-6 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -123,13 +125,13 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               </div>
               <span
                 className="rounded-full px-3 py-1 text-sm"
-                style={{ background: 'rgba(255, 215, 0, 0.1)', color: 'var(--color-primary)' }}
+                style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}
               >
-                {authProvider === 'google' ? 'Google 授权登录' : '邮箱密码'}
+                {authProvider === 'google' ? 'Google 授权登录' : authProvider === 'phone' ? '手机号验证码' : '邮箱密码'}
               </span>
             </div>
             <div className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
-              {user?.email}
+              {user?.email || user?.phone_masked}
             </div>
           </div>
 
@@ -140,7 +142,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                  邮箱验证
+                  {authProvider === 'phone' ? '手机号验证' : '邮箱验证'}
                 </div>
                 <div className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
                   {user?.email_verified
@@ -167,7 +169,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
                     }
                     style={{
                       background: 'transparent',
-                      borderColor: 'rgba(255, 215, 0, 0.3)',
+                      borderColor: 'var(--text-primary)',
                       color: 'var(--color-primary)',
                     }}
                   >
@@ -200,7 +202,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
                   onClick={() => { setStatusMessage(null); setShowPasswordDialog(true); }}
                   style={{
                     background: 'transparent',
-                    borderColor: 'rgba(255, 215, 0, 0.3)',
+                    borderColor: 'var(--text-primary)',
                     color: 'var(--color-primary)',
                   }}
                 >
@@ -219,17 +221,17 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               style={{
                 background:
                   statusTone === 'error'
-                    ? 'rgba(239, 68, 68, 0.12)'
+                    ? 'var(--error-bg)'
                     : statusTone === 'success'
-                      ? 'rgba(34, 197, 94, 0.12)'
-                      : 'rgba(255, 215, 0, 0.12)',
+                      ? 'var(--success-bg)'
+                      : 'var(--bg-secondary)',
                 color:
                   statusTone === 'error'
-                    ? '#fca5a5'
+                    ? 'var(--error)'
                     : statusTone === 'success'
-                      ? '#86efac'
+                      ? 'var(--success)'
                       : 'var(--color-primary)',
-                border: '1px solid rgba(255,255,255,0.06)',
+                border: '1px solid var(--border-primary)',
               }}
             >
               {statusMessage}
@@ -252,9 +254,8 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
         </div>
       </div>
 
-      <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>
+      <Dialog open={showPasswordDialog} onOpenChange={setPasswordDialogOpen}>
         <DialogContent
-          onInteractOutside={keepDialogOpenForCaptcha}
           className="sm:max-w-md"
           style={{
             background: 'var(--bg-secondary)',
@@ -327,7 +328,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               />
             </div>
             {statusTone === 'error' && statusMessage && (
-              <p className="text-sm" role="alert" style={{ color: '#fca5a5' }}>
+              <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
                 {statusMessage}
               </p>
             )}
@@ -346,7 +347,7 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
           <DialogFooter>
             <Button
               variant="outline"
-              onClick={() => setShowPasswordDialog(false)}
+              onClick={() => setPasswordDialogOpen(false)}
               style={{
                 background: 'transparent',
                 borderColor: 'var(--border-primary)',
@@ -359,8 +360,8 @@ export const SecuritySettingsCard = memo(function SecuritySettingsCard({ user }:
               onClick={handleChangePassword}
               disabled={passwordLoading}
               style={{
-                background: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%)',
-                color: 'var(--bg-primary)',
+                background: 'var(--gl-action, #262626)',
+                color: 'var(--gl-action-text, #fff)',
               }}
             >
               {passwordLoading ? (

@@ -1,6 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { TRPC_MAX_BATCH_CALLS, trpcCallCount } from '@/lib/trpcBatchLimit';
 import { isEmailVerified, sanitizeRedirectTarget } from '@/lib/auth';
@@ -10,6 +10,8 @@ import { isPublicPathname } from '@/lib/public-paths';
 import { BUY_INTENT_PATH, buyIntentPath, parseBuyIntent } from '@/lib/buyIntent';
 import { resolveSupabaseCookieOptions } from '@/lib/site-config';
 import { withEntryLanguage } from '@/lib/entry-language-server';
+import { withConsentRegion } from '@/lib/analytics/consent-region-proxy';
+import { reportCrawlerHit } from '@/lib/analytics/a7s-crawler';
 
 const SENTRY_TUNNEL_PATH = '/monitoring';
 
@@ -54,6 +56,8 @@ const PUBLIC_PRICING_ENTRY_PATHS = [
 const RATE_LIMITED_PATHS = [
   '/api/trpc',
   '/api/upload', // Ticket attachment uploads (ARCH-FIX A1).
+  '/api/profile/avatar', // Avatar uploads (PROFILE-AVATAR).
+  '/api/auth/phone/send', // SMS code requests; the route adds a tighter per-IP attempt limit (deep review 11-11 item 7).
 ];
 
 export function normalizeHostname(hostname: string): string {
@@ -86,12 +90,6 @@ function isPublicPricingEntryPath(pathname: string): boolean {
 
 function isSentryTunnelPath(pathname: string): boolean {
   return pathname === SENTRY_TUNNEL_PATH || pathname.startsWith(`${SENTRY_TUNNEL_PATH}/`);
-}
-
-// A response other than the session response keeps the cookies a session refresh just wrote.
-function withSessionCookies(response: NextResponse, sessionResponse: NextResponse): NextResponse {
-  sessionResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie));
-  return response;
 }
 
 function createPublicPricingRedirect(request: NextRequest): NextResponse {
@@ -184,8 +182,6 @@ export function routeAuthLanding(request: NextRequest): NextResponse | null {
   return null;
 }
 
-let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
-
 function shouldFailClosedMaintenance(): boolean {
   if (process.env.VERCEL_ENV) {
     return process.env.VERCEL_ENV === 'production';
@@ -215,18 +211,10 @@ function createRateLimitUnavailableResponse(pathname: string): NextResponse {
   );
 }
 
-async function isMaintenanceModeEnabled(
-  _request: NextRequest
-): Promise<boolean> {
-  if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) {
-    return maintenanceCache.enabled;
-  }
-
+async function isMaintenanceModeEnabled(): Promise<boolean> {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     logServerError('system', 'proxy_service_role_key_missing');
-    const enabled = shouldFailClosedMaintenance();
-    maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-    return enabled;
+    return shouldFailClosedMaintenance();
   }
 
   try {
@@ -245,23 +233,24 @@ async function isMaintenanceModeEnabled(
       logServerError('system', 'proxy_maintenance_mode_read_failed', {
         code: error.code,
       });
-      const enabled = shouldFailClosedMaintenance();
-      maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-      return enabled;
+      return shouldFailClosedMaintenance();
     }
 
-    const enabled = data?.value === true || data?.value === 'true';
-    maintenanceCache = { enabled, expiresAt: Date.now() + 2_000 };
-    return enabled;
+    return data?.value === true || data?.value === 'true';
   } catch {
     logServerError('system', 'proxy_maintenance_mode_unexpected_error');
-    const enabled = shouldFailClosedMaintenance();
-    maintenanceCache = { enabled, expiresAt: Date.now() + 1_000 };
-    return enabled;
+    return shouldFailClosedMaintenance();
   }
 }
 
-export async function proxy(request: NextRequest) {
+// ANALYTICS-CONSENT: every response leaves the visitor's statistics region class for the page (consent-region-proxy.ts).
+// ANALYTICS-A7S: a page fetch by an AI assistant or search crawler is reported to A7s after the response (never awaited).
+export async function proxy(request: NextRequest, event?: NextFetchEvent) {
+  reportCrawlerHit(request, event);
+  return withConsentRegion(request, await routeRequest(request));
+}
+
+async function routeRequest(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
   const hostname = request.nextUrl.hostname || request.headers.get('host') || '';
   const normalizedHostname = normalizeHostname(hostname);
@@ -298,6 +287,16 @@ export async function proxy(request: NextRequest) {
     return authLandingRedirect;
   }
 
+  if (isPublicPricingEntryPath(pathname)) return createPublicPricingRedirect(request);
+  // These handlers own session refresh after the IP/batch gates. The tRPC handler also enforces maintenance.
+  // Avatars (STORAGE-R2) are public: the route only redirects to a short-lived R2 URL and needs no session.
+  const privateImage = request.method === 'GET'
+    && (pathname === '/api/chat-photos/view' || pathname === '/api/connectors/shotviva/image' || pathname.startsWith('/api/avatars/'));
+  if (privateImage || pathname.startsWith('/api/trpc/') ||
+      (isPublicSitePath(pathname) && !pathname.startsWith('/api') && pathname !== '/maintenance')) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -326,8 +325,10 @@ export async function proxy(request: NextRequest) {
 
   // 获取用户会话
   const { data: { user } } = await supabase.auth.getUser();
+  // API handlers enforce their own maintenance policy. Other APIs still receive refreshed cookies.
+  if (pathname === '/api' || pathname.startsWith('/api/')) return supabaseResponse;
   const userIsVerified = isEmailVerified(user);
-  const maintenanceModeEnabled = await isMaintenanceModeEnabled(request);
+  const maintenanceModeEnabled = await isMaintenanceModeEnabled();
   let isAdminUser = false;
 
   if (maintenanceModeEnabled && user) {
@@ -343,17 +344,6 @@ export async function proxy(request: NextRequest) {
   // ========================================
   // 认证与路由逻辑：所有主机按路径判断（E1 单主机，SEO_GEO_SPEC 第 2、15 节）
   // ========================================
-
-  if (isPublicPricingEntryPath(pathname)) {
-    return createPublicPricingRedirect(request);
-  }
-
-  // The root is the public home page, served from /landing (whose own address 308s back to "/").
-  if (pathname === '/') {
-    const url = request.nextUrl.clone();
-    url.pathname = '/landing';
-    return withSessionCookies(NextResponse.rewrite(url, { request }), supabaseResponse);
-  }
 
   if (maintenanceModeEnabled && isAdminUser && pathname === '/maintenance') {
     return NextResponse.redirect(new URL('/admin', request.url));
@@ -409,7 +399,8 @@ export const config = {
      * - fonts/noto-sans-cjk-display/ (style sample D's heading font and its license notice only)
      * - robots.txt, sitemap.xml (exact public crawler files)
      * - favicon.ico (favicon file)
+     * - image files, except under api/: an API path ending in .png is still an API call and keeps its admission checks
      */
-    '/((?!_next/static|_next/image|fonts/misans/|fonts/noto-sans-cjk-display/|favicon.ico|robots\\.txt$|sitemap\\.xml$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/(?:static|image)|fonts/(?:misans|noto-sans-cjk-display)/|favicon.ico|robots\\.txt$|sitemap\\.xml$|(?!api/).*\\.(?:svg|png|jpe?g|gif|webp)$).*)',
   ],
 };

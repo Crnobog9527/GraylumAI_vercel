@@ -1,0 +1,114 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/*
+ * The home page's "晨光" layer (Owner 2026-11-11, LANDING-ART: the home page's look becomes sample D, its first screen
+ * carries the product's conversation window). Step one of two: what the whole page shares (the buttons, the header, the
+ * colours of the backdrop's light) and the first screen. The regions below the first screen follow in step two.
+ *
+ * Only SampleL's root carries `.dawn`. It sets values that j.module.css and backdrop-j.module.css read with their own
+ * values as the fallback, so the other public pages and the older samples stay exactly as they are. The page's colour
+ * tokens (--j-canvas, --j-ink …) are not changed: PublicShell.test.tsx keeps them equal to the shared --pub-* values.
+ */
+.dawn {
+  --j-header-bg: rgba(250, 250, 249, .74);
+  --j-pill-bg: linear-gradient(180deg, #2b2925, #141312);
+  --j-pill-bg-hover: linear-gradient(180deg, #3a3733, #1f1e1c);
+  --j-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 1px 2px rgba(20, 19, 18, .3), 0 14px 28px -12px rgba(20, 19, 18, .5);
+  --j-pill-hover-y: -2px;
+  /* The backdrop's three pools of light: morning gold, a soft lilac, a peach (they were gold, grey and paper). */
+  --pool-gold: rgba(255, 178, 56, .3);
+  --pool-cool: rgba(190, 170, 255, .2);
+  --pool-paper: rgba(255, 176, 150, .26);
+}
+
+/* First screen: the text, then the product window standing in a pool of warm light. No longer one screen tall. */
+.hero.hero { min-height: 0; align-items: start; padding: clamp(40px, 8vh, 104px) 0 clamp(48px, 7vw, 96px); }
+.glow {
+  position: absolute; inset: -64px 0 auto; z-index: -1; height: calc(100% + 180px); pointer-events: none;
+  background:
+    radial-gradient(58% 40% at 50% 76%, rgba(255, 178, 56, .58), transparent 72%),
+    radial-gradient(38% 32% at 13% 62%, rgba(190, 170, 255, .46), transparent 72%),
+    radial-gradient(40% 34% at 88% 58%, rgba(255, 150, 140, .42), transparent 72%);
+}
+.title.title { font-size: clamp(42px, 7.6vw, 112px); line-height: 1.04; letter-spacing: -.045em; }
+
+/* The window: the product's own conversation and confirm area (StepOneFlowL's third picture), still, in a glass frame. */
+.stage { position: relative; width: min(1140px, 100%); margin-top: clamp(36px, 6vw, 76px); perspective: 2200px; }
+.window {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: 22px; overflow: hidden; text-align: left;
+  background: rgba(255, 255, 255, .86); -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), 0 0 0 1px rgba(20, 19, 18, .07), 0 50px 90px -40px rgba(140, 80, 0, .45),
+    0 120px 180px -80px rgba(140, 80, 0, .35);
+  transform-origin: 50% 0;
+}
+.bar { display: flex; align-items: center; gap: 18px; padding: 13px 20px; border-bottom: 1px solid rgba(20, 19, 18, .08); font-size: 13px; white-space: nowrap; }
+.stages { display: flex; gap: 18px; min-width: 0; margin: 0; padding: 0; overflow: hidden; list-style: none; color: var(--j-muted); }
+.stages li { display: flex; align-items: center; gap: 7px; }
+.stages li span { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: #f0efeb; color: var(--j-ink); font-size: 11px; }
+.stages li[data-on] { color: var(--j-ink); font-weight: 600; }
+.stages li[data-on] span { background: var(--j-ink); color: #fff; }
+.bar > :last-child { margin-left: auto; }
+/* The picture's room: fixed, as the modules' pictures are, so nothing moves around it; its parts size to its width. */
+.screen {
+  position: relative; height: clamp(380px, 38vw, 560px); overflow: hidden; background: #fff; color: #262626; font-size: 14px;
+  contain: layout paint; container-type: inline-size;
+}
+@media (max-width: 639px) {
+  .stages li:not([data-on]) { display: none; }
+  .screen { height: 440px; }
+  /* A phone's window is too short for the whole picture: it keeps the top in view (the one-sentence position), where
+     region 3's pictures keep their newest part. The picture's holder is flow-l.module.css's .feed > div. */
+  .screen > div > div { transform: none; }
+}
+
+/*
+ * Small cards down both sides of the window, three a side (Owner 2026-11-12: more than two): the coach's judgements along
+ * the way. Each side is one column laid over the stage's edge, so the cards can never run into each other whatever their
+ * text, and they add nothing to the page's layout. They show only where the screen is wide enough to hold them clear of
+ * the conversation: from 1600px the column covers no more than the window's own 16px of padding; wider, it stands off.
+ */
+.side {
+  position: absolute; z-index: 2; top: 30px; display: grid; gap: 16px; width: 230px;
+  /* The stage is 1140px wide there: half of what is left of the screen, less a 14px margin, puts the column at the screen's edge. */
+  --out: max(-250px, calc((1140px - 100vw) / 2 + 14px));
+}
+.side[data-side='left'] { left: var(--out); }
+.side[data-side='right'] { right: var(--out); top: 84px; }
+.card {
+  padding: 13px 15px; border-radius: 18px; text-align: left; font-size: 12.5px; line-height: 1.6;
+  color: var(--j-ink); background: rgba(255, 255, 255, .8); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), 0 0 0 1px rgba(20, 19, 18, .06), 0 30px 50px -24px rgba(120, 70, 0, .5);
+}
+.card h3 { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0 0 5px; color: var(--j-muted); font-size: 12px; font-weight: 600; line-height: 1.5; }
+/* A title too long for its line, with the tag beside it, turns at a bracket or a comma and never inside a word
+   ("最终想得到什么 / （目标与变现方式）", not "…变 / 现方式）"); only a piece wider than the whole line is cut. */
+.card h3 { word-break: keep-all; overflow-wrap: anywhere; }
+/* Each card says it is an example, with the window's own tag (DemoTag), a size smaller here. */
+.card h3 > span { flex: none; margin: 0; font-size: 11px; line-height: 18px; }
+.card p { margin: 0; }
+.card ul { margin: 0; padding: 0; list-style: none; }
+.card li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(20, 19, 18, .08); }
+.card li:last-child { border-bottom: 0; }
+.card li span { color: #2f6a3b; font-size: 11.5px; white-space: nowrap; }
+.card strong { display: block; font-size: 17px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+.card em { display: inline-block; margin-top: 8px; padding: 1px 9px; border-radius: 999px; background: #eaf4ec; color: #2f6a3b; font-size: 11.5px; font-style: normal; }
+/* Set down by hand: each card turned a little and nudged to one side. */
+.side .card:nth-child(1) { rotate: -2.5deg; margin-inline: 0 10px; }
+.side .card:nth-child(2) { rotate: 1.8deg; margin-inline: 10px 0; }
+.side .card:nth-child(3) { rotate: -1.5deg; margin-inline: 2px 8px; }
+.side[data-side='right'] .card:nth-child(1) { rotate: 2.2deg; margin-inline: 10px 0; }
+.side[data-side='right'] .card:nth-child(2) { rotate: -1.8deg; margin-inline: 0 10px; }
+.side[data-side='right'] .card:nth-child(3) { rotate: 2.6deg; margin-inline: 8px 2px; }
+@media (max-width: 1599px) { .side { display: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .side .card { animation: drift 9s ease-in-out infinite alternate; }
+  .side .card:nth-child(2) { animation-duration: 11s; animation-delay: -4s; }
+  .side .card:nth-child(3) { animation-duration: 10s; animation-delay: -7s; }
+  .side[data-side='right'] .card:nth-child(1) { animation-delay: -2s; }
+  /* The window leans back a little and stands up as the page scrolls: a transform only, and only where the browser can tie it to scrolling. */
+  @supports (animation-timeline: scroll()) {
+    .window { animation: stand linear both; animation-timeline: scroll(root); animation-range: 0 60vh; }
+  }
+}
+@keyframes drift { from { translate: 0 -6px; } to { translate: 0 8px; } }
+@keyframes stand { from { transform: rotateX(8deg) scale(.975); } to { transform: none; } }

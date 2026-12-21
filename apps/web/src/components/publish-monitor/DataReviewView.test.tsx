@@ -1,32 +1,40 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 const state = vi.hoisted(() => ({
+  search: '',
   connections: {} as Record<string, unknown>, data: {} as Record<string, unknown>, library: {} as Record<string, unknown>,
   reviews: {} as Record<string, unknown>, features: {} as Record<string, unknown>, reviewAsked: [] as boolean[],
 }));
 const mutation = vi.hoisted(() => () => ({ mutate: () => {}, mutateAsync: async () => ({}), isPending: false, error: null,
   data: undefined }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(state.search) }));
 vi.mock('@/trpc/client', () => ({ trpc: {
-  useUtils: () => ({ publishMonitor: { connections: { invalidate: vi.fn() }, data: { invalidate: vi.fn() },
-    settings: { invalidate: vi.fn() }, review: { export: { fetch: vi.fn() } } } }),
+  settings: { getMembershipPlans: { useQuery: () => ({ data: [] }) } },
+  useUtils: () => ({ publishMonitor: { connections: { invalidate: vi.fn() }, data: { invalidate: vi.fn() }, trend: { invalidate: vi.fn(), prefetch: vi.fn() },
+    settings: { invalidate: vi.fn() }, review: { export: { fetch: vi.fn() }, pillars: { invalidate: vi.fn() } } } }),
   opc: { library: { useQuery: () => state.library } },
   publishMonitor: {
     connections: { useQuery: () => state.connections }, data: { useQuery: () => state.data },
+    trend: { useQuery: () => ({ isPending: true }) },
     postHistory: { useQuery: () => ({ isPending: true }) },
     refresh: { useMutation: mutation }, disconnect: { useMutation: mutation }, linkPost: { useMutation: mutation },
     addBenchmark: { useMutation: mutation }, connectTikhub: { useMutation: mutation }, manualImport: { useMutation: mutation },
     settings: { useQuery: () => ({ data: { autoReviewEnabled: true, autoReviewEnabledAt: '2026-10-20T00:00:00Z' } }) },
     setAutoReview: { useMutation: mutation },
     features: { useQuery: () => state.features },
-    review: { list: { useQuery: (_: unknown, o?: { enabled?: boolean }) => { state.reviewAsked.push(o?.enabled !== false); return state.reviews; } } },
+    review: { list: { useQuery: (_: unknown, o?: { enabled?: boolean }) => { state.reviewAsked.push(o?.enabled !== false); return state.reviews; } },
+      pillars: { useQuery: () => ({ isPending: false, error: null, data: [] }) },
+      savePillars: { useMutation: () => ({ mutate: () => {}, isPending: false }) } },
   },
 } }));
-import { DataReviewView } from './DataReviewView';
+import { DataReviewView, tabFromSearch } from './DataReviewView';
 import { PostsPanel, type Post } from './PostsPanel';
 import { ReviewPanel } from './ReviewPanel';
-import { ConnectionsPanel, blockingProjectIds, type Connection } from './ConnectionsPanel';
+import { ConnectionsPanel, blockingProjectIds, stateTone, type Connection } from './ConnectionsPanel';
 
 const ok = (data: unknown) => ({ isPending: false, isSuccess: true, data, error: null });
 const failed = (message: string) => ({ isPending: false, isSuccess: false, data: undefined, error: { message, data: {} } });
@@ -36,6 +44,7 @@ const post = (over: Partial<Post> = {}): Post => ({ id: 'p1', connectionId: 'c1'
   workItemId: null, latest: { capturedOn: '2026-10-22', metrics: { likes: 0, views: 30 }, missingFields: ['shares'] }, ...over });
 
 beforeEach(() => {
+  state.search = '';
   state.connections = ok([]);
   state.data = ok({ windowDays: 30, connections: [], posts: [] });
   state.library = ok({ businesses: [] });
@@ -56,15 +65,82 @@ describe('data review page access follows the server', () => {
   it('shows the upgrade note to a free account (the server refused the data window)', () => {
     state.data = failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED');
     const html = renderToStaticMarkup(<DataReviewView />);
-    expect(text(html)).toContain('这项功能需要会员');
-    expect(html).toContain('/app/profile?tab=subscription');
+    expect(text(html)).toContain('开通会员，看你的账号数据');
+    expect(text(html)).toContain('示例');
+    expect(text(html)).toContain('看会员方案');
+    expect(text(html)).not.toContain('$29');
     expect(text(html)).not.toContain('作品数据（近');
   });
-  it('shows the posts tab for a member, with the window from the server', () => {
+  it('a saved copy never outlives a refusal: once the re-read is refused, the upgrade note replaces the shown data', () => {
+    // The page's reads are kept in this browser (lib/persisted-cache.ts) and shown at once; when the membership has ended,
+    // the re-read behind them fails while the saved data is still in the query. The refusal wins.
+    const saved = { windowDays: 90, connections: [{ id: 'c1', platform: 'x' }], posts: [post()] };
+    state.data = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: saved };
+    state.connections = { ...failed('PUBLISH_MONITOR_ENTITLEMENT_REQUIRED'), data: [] };
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(text(html)).toContain('开通会员，看你的账号数据');
+    expect(text(html)).not.toContain('合成作品');
+    expect(text(html)).not.toContain('近 90 天数据');
+  });
+  it('a member opens on the trend dashboard; the posts tab is still there', () => {
     state.data = ok({ windowDays: 30, connections: [{ id: 'c1', platform: 'x' }], posts: [post()] });
     const html = renderToStaticMarkup(<DataReviewView />);
-    expect(text(html)).toContain('作品数据（近 30 天）');
-    expect(text(html)).toContain('合成作品');
+    expect(html).toContain('id="pm-trend"');
+    expect(text(html)).toContain('作品数据');
+    expect(text(html)).not.toContain('作品数据（近');
+  });
+  it('while the first read runs, draws the tab bar inert and a wordless skeleton (no jump when the data arrives)', () => {
+    state.data = { isPending: true };
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(html).toContain('data-testid="trend-skeleton"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain('role="tab"');
+    expect(text(html)).not.toMatch(/读取中|加载/);
+  });
+  // Walkthrough 2026-11-11, item 30: a visitor without the plan saw the five tab names for a few seconds, then the upgrade notice.
+  it('while the first read runs, the five tab names are placeholders (sized by the text, not painted) and none is marked current', () => {
+    state.data = { isPending: true };
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(html.match(/data-tab-placeholder/g)).toHaveLength(5);
+    expect(html).not.toContain('data-state="active"');
+    const css = readFileSync(fileURLToPath(new URL('./data-review.module.css', import.meta.url)), 'utf8');
+    expect(css).toMatch(/\.skTab \{[^}]*color: transparent;/);
+  });
+  it('a read failure is announced and offers a retry', () => {
+    state.data = failed('PUBLISH_MONITOR_UNAVAILABLE');
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(html).toContain('role="alert"');
+    expect(text(html)).toContain('暂时读不到，请稍后重试。');
+    expect(text(html)).toContain('重试');
+  });
+  it('a member sees the five tabs and the size of the data window', () => {
+    state.data = ok({ windowDays: 90, connections: [], posts: [] });
+    const html = renderToStaticMarkup(<DataReviewView />);
+    expect(html.match(/role="tab"/g)).toHaveLength(5);
+    expect(text(html)).toContain('近 90 天数据');
+  });
+  it('opens the tab named in the address, and the trend tab for anything else', () => {
+    expect(tabFromSearch('?tab=accounts')).toBe('accounts');
+    expect(tabFromSearch('?returnTo=%2Fapp&tab=import')).toBe('import');
+    expect(tabFromSearch('?tab=admin')).toBe('trend');
+    expect(tabFromSearch('')).toBe('trend');
+    expect(tabFromSearch('tab=accounts')).toBe('accounts');
+  });
+  // Validation of #1882: from one-click publishing's "去连接账号" the address became ?tab=accounts but the page stayed on 数据趋势
+  // until a reload. The tab comes from the router's search params; there is no `window` in this test, as there is no new
+  // `window.location` yet when a page is drawn during an in-app navigation.
+  it('takes the tab from the router\'s search params, not from window.location', () => {
+    state.data = ok({ windowDays: 30, connections: [], posts: [] });
+    const active = (html: string) => html.match(/<button[^>]*role="tab"[^>]*data-state="active"[^>]*>([^<]*)</)?.[1]
+      ?? html.match(/<button[^>]*data-state="active"[^>]*role="tab"[^>]*>([^<]*)</)?.[1];
+    expect(typeof window).toBe('undefined');
+    expect(active(renderToStaticMarkup(<DataReviewView />))).toBe('数据趋势');
+    state.search = 'tab=accounts';
+    expect(active(renderToStaticMarkup(<DataReviewView />))).toBe('账号');
+    state.search = 'returnTo=%2Fapp&tab=import';
+    expect(active(renderToStaticMarkup(<DataReviewView />))).toBe('表格导入');
+    const source = readFileSync(fileURLToPath(new URL('./DataReviewView.tsx', import.meta.url)), 'utf8');
+    expect(source).not.toContain('window.location.search');
   });
 });
 
@@ -79,6 +155,25 @@ describe('posts', () => {
     expect(t).toContain('未提供');
     expect(t).toContain('未取到');
     expect(t).toContain('从连接那天开始记录');
+  });
+});
+
+describe('posts on one list for every width', () => {
+  it('names every number by its own label (the phone card and a screen reader have no header row), and marks a gap as a gap', () => {
+    const html = renderToStaticMarkup(<PostsPanel windowDays={30} posts={[post()]} connections={[{ id: 'c1', platform: 'x' }]}
+      accountOf={() => undefined} onLinked={() => {}} />);
+    expect(html).toContain('<dt>播放/浏览</dt><dd data-missing="false">30</dd>');
+    expect(html).toContain('<dt>分享</dt><dd data-missing="true">平台不提供</dd>');
+    // A real 0 is a number, not a gap.
+    expect(html).toContain('<dt>点赞</dt><dd data-missing="false">0</dd>');
+    expect(html).not.toContain('<table');
+  });
+  it('with no post in the window says so and offers the two ways on', () => {
+    const t = text(renderToStaticMarkup(<PostsPanel windowDays={30} posts={[]} connections={[]} accountOf={() => undefined}
+      onLinked={() => {}} onOpenTab={() => {}} />));
+    expect(t).toContain('这个时间范围里还没有读到作品');
+    expect(t).toContain('看账号状态');
+    expect(t).toContain('用表格导入');
   });
 });
 
@@ -116,6 +211,33 @@ describe('accounts', () => {
     const t = render([own({ id: 'i', platform: 'instagram', status: 'reauth_required' })]);
     expect(t).toContain('重新授权');
   });
+  it('offers publishing consent on a live Post for Me connection that has none, through the connect form', () => {
+    expect(render([own({ platform: 'instagram' })])).toContain('允许一键发布');
+    expect(render([own({ platform: 'bluesky', consentPublish: true })])).not.toContain('允许一键发布');
+    expect(render([own({ source: 'tikhub', platform: 'douyin' })])).not.toContain('允许一键发布');
+    expect(render([own({ status: 'reauth_required' })])).not.toContain('允许一键发布');
+  });
+  it('colours the state line by what the user has to do: act, keep an eye on it, or nothing', () => {
+    const none = undefined;
+    const delayed = { id: 'c1', refreshError: null, delayed: true, manualRefreshAt: null, refreshState: null };
+    expect(stateTone(own({}), none)).toBe('ok');
+    expect(stateTone(own({}), delayed)).toBe('warning');
+    expect(stateTone(own({ postCount: 0 }), none)).toBe('warning');
+    expect(stateTone(own({}), { ...delayed, delayed: false, refreshError: 'x' })).toBe('error');
+    // A stored 小红书 connection skipped while it is closed (Owner 2026-12-11) is a notice, not a failure.
+    expect(stateTone(own({}), { ...delayed, delayed: false, refreshError: 'PLATFORM_COMING_SOON' })).toBe('warning');
+    expect(stateTone(own({ status: 'reauth_required' }), none)).toBe('error');
+    // A public-data or manual account with no posts yet is not asked to re-authorize.
+    expect(stateTone(own({ source: 'tikhub', platform: 'douyin', postCount: 0 }), none)).toBe('ok');
+  });
+  it('with no account yet says what can be connected and offers to connect or import', () => {
+    const t = text(renderToStaticMarkup(<ConnectionsPanel brands={[]} connections={[]} refresh={new Map()} gold={false}
+      onChanged={() => {}} onOpenTab={() => {}} />));
+    expect(t).toContain('还没有连接账号');
+    expect(t).toContain('海外 9 个平台授权后读取你自己作品的数据');
+    expect(t).toContain('连接账号');
+    expect(t).toContain('用表格导入');
+  });
   it('shows benchmark accounts only to Gold', () => {
     expect(render([])).not.toContain('对标账号（Gold）');
     expect(render([], true)).toContain('对标账号（Gold）');
@@ -149,4 +271,15 @@ describe('reviews', () => {
     expect(text(renderToStaticMarkup(<ReviewPanel gold />))).toContain('每周复盘还没有开放。');
     expect(state.reviewAsked).toEqual([false]);
   });
+});
+
+it('uses the same viewer dates as the post list and translates internal coach references', async () => {
+  const { reviewReading } = await import('./ReviewPanel');
+  const { formatDay } = await import('./labels');
+  const first = '2026-10-19T16:00:00Z', last = '2026-10-22T16:00:00Z';
+  const reading = reviewReading('归类（见 coach_json）。实验：not_run', {stage: {posts_8w:4, first_post_at:first,last_post_at:last}});
+  expect(reading).toContain(formatDay(first));
+  expect(reading).toContain(formatDay(last));
+  expect(reading).toContain('没有执行');
+  expect(reading).not.toMatch(/coach_json|not_run/);
 });

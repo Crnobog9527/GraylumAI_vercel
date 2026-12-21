@@ -44,7 +44,7 @@ it('renders the whole rail from the shared fixtures', () => {
       <RailBottom {...R.SAMPLE_RAIL_BOTTOM} creditsOpen={false} profileOpen={false}/>
     </RailView>
   </>);
-  for (const text of ['全局导航', '让好想法，继续向前。', '新对话', '功能广场', '搜索', '资料库', '发布排期', '数据复盘', '待接入', '平台 · 账号 · 工作', '小红书',
+  for (const text of ['全局导航', '让好想法，继续向前。', '新对话', '功能广场', '搜索', '资料库', '平台 · 账号 · 工作', '小红书',
     '烘焙小店', '定位策略', '当前 v2', '进行中 · 手作蛋糕日记', '重命名账号', '保存账号名称', '三分钟学会做司康', '已置顶', '周末市集的开场口播', '查看更早 3 项',
     '定位策略待建立', '想做一个美食账号，从哪开始？', '新店 · 定位分析', '在线反馈', '积分', '1200', '专业会员']) expect(html).toContain(text);
 });
@@ -71,21 +71,22 @@ it('shows the archive heading and the notices', () => {
   for (const text of ['归档记录', '返回最近工作', '名字没有保存', 'role="status"', '已删除']) expect(html).toContain(text);
 });
 
-it('keeps 发布排期 and 数据复盘 unavailable by default and shows them available when the page draws the product as launched', () => {
-  const product = renderToStaticMarkup(<RailView area="chat"><span/></RailView>);
-  expect(product.match(/<button disabled="">/g)).toHaveLength(2);
-  expect(product.match(/<small>待接入<\/small>/g)).toHaveLength(2);
-  const launched = renderToStaticMarkup(<RailView area="chat" launched><span/></RailView>);
-  expect(launched).not.toContain('待接入');
-  expect(launched).not.toContain('disabled');
-  // Not controls with nothing behind them: plain links without a target, so neither focusable nor clickable.
-  expect(launched).not.toMatch(/<button[^>]*>[^<]*<img[^>]*calendar-blank/);
-  expect(launched).toMatch(/<a><img[^>]*calendar-blank[^>]*\/>发布排期<\/a>/);
-  for (const name of ['发布排期', '数据复盘']) expect(launched).toContain(name);
+// Owner 2026-12-20 (g-graylum#1205/#1208): the rail keeps 新对话 and 搜索; the other pages are in the top bar.
+it('keeps only 新对话 and 搜索 in the rail', () => {
+  const html = renderToStaticMarkup(<RailView area="chat"><span/></RailView>);
+  for (const name of ['新对话', '搜索']) expect(html).toContain(name);
+  for (const name of ['功能广场', '资料库', '发布排期', '数据复盘', '集成', '多模型对比', '评审团']) expect(html).not.toContain(name);
 });
 
-it('links 数据复盘 to the data review page once its switch is on, leaving 发布排期 unavailable', () => {
-  const html = renderToStaticMarkup(<RailView area="review" returnParam="?returnTo=%2Fapp" dataReview><span/></RailView>);
-  expect(html).toMatch(/<a aria-current="page" href="\/app\/publish-monitor\?returnTo=%2Fapp"><img[^>]*chart-bar[^>]*\/>数据复盘<\/a>/);
-  expect(html.match(/<small>待接入<\/small>/g)).toHaveLength(1);
+it('lists the main pages in the top bar, 发布排期 and 数据复盘 only with the data review switch, and marks the current one', () => {
+  const off = renderToStaticMarkup(<GlobalHeader area="library"/>);
+  const names = [...off.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(match => match[1].trim());
+  expect(names).toEqual(['首页', '对话', '资料库', '功能广场', '个人中心']);
+  expect(off).toMatch(/<a [^>]*aria-current="page" href="\/app\/library">\s*资料库<\/a>/);
+  const on = renderToStaticMarkup(<GlobalHeader area="review" dataReview/>);
+  expect([...on.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(match => match[1].trim()))
+    .toEqual(['首页', '对话', '资料库', '发布排期', '数据复盘', '功能广场', '个人中心']);
+  expect(on).toMatch(/<a [^>]*aria-current="page" href="\/app\/publish-monitor">\s*数据复盘<\/a>/);
+  // 集成 is reached from 个人中心, which stays marked on the integrations page.
+  expect(renderToStaticMarkup(<GlobalHeader area="integrations"/>)).toMatch(/<a aria-current="page" href="\/app\/profile">个人中心<\/a>/);
 });

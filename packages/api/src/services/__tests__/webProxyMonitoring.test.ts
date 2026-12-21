@@ -53,6 +53,8 @@ function createProxyRequest(url: string, method = 'GET'): unknown {
     nextUrl,
     url: nextUrl.toString(),
     cookies: {
+      // NextRequest's cookie reader: the proxy reads the consent region cookie (ANALYTICS-CONSENT).
+      get: vi.fn(() => undefined),
       getAll: vi.fn(() => []),
       set: mockCookieSet,
     },
@@ -104,13 +106,13 @@ describe('web proxy monitoring tunnel routing', () => {
     expect(response.headers.get('location')).toBeNull();
   });
 
-  it('keeps marketplace and positioning protected for unauthenticated app users', async () => {
-    const marketplaceResponse = await runProxy('https://app.graylum.com/app/marketplace');
+  it('keeps library and positioning protected for unauthenticated app users', async () => {
+    const libraryResponse = await runProxy('https://app.graylum.com/app/library');
     const chatResponse = await runProxy('https://app.graylum.com/app/positioning');
 
-    expect(marketplaceResponse.status).toBe(307);
-    expect(marketplaceResponse.headers.get('location')).toBe(
-      'https://app.graylum.com/login?redirect=%2Fapp%2Fmarketplace',
+    expect(libraryResponse.status).toBe(307);
+    expect(libraryResponse.headers.get('location')).toBe(
+      'https://app.graylum.com/login?redirect=%2Fapp%2Flibrary',
     );
     expect(chatResponse.status).toBe(307);
     expect(chatResponse.headers.get('location')).toBe(
@@ -125,9 +127,9 @@ describe('web proxy monitoring tunnel routing', () => {
     const appLoginResponse = await runProxy('https://app.graylum.com/login');
     const wwwLoginResponse = await runProxy('https://www.graylum.com/login');
 
-    expect(rootResponse.headers.get('x-middleware-rewrite')).toBe(
-      'https://www.graylum.com/landing',
-    );
+    expect(rootResponse.status).toBe(200);
+    expect(rootResponse.headers.get('location')).toBeNull();
+    expect(rootResponse.headers.get('x-middleware-rewrite')).toBeNull();
     expect(termsResponse.headers.get('location')).toBeNull();
     expect(privacyResponse.headers.get('location')).toBeNull();
     expect(appLoginResponse.headers.get('location')).toBeNull();

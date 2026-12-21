@@ -2,8 +2,8 @@
 import { expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { stagingProcedureError } from '../runtime/stagingErrors';
-import { reportFinalizationService, reportEditInput } from './finalization';
+import { stagingProcedureError } from '../turn/settings/stagingErrors';
+import { reportFinalizationService, reportFinalizeInput, reportEditInput } from './finalization';
 const actor = randomUUID();
 const executionId = randomUUID();
 const user = (verified = true) => ({ auth: { getUser: async () => ({ data: {
@@ -29,12 +29,32 @@ it('read and finalize preserve server identity and displayed body hash', async (
   const service = reportFinalizationService(user(), f.admin);
   await service.read({ executionId });
   expect(f.rpc.mock.calls[0]).toEqual(['report_document', expect.objectContaining({ p_action: 'read', p_request_id: null })]);
-  await service.finalize({ executionId, requestId: randomUUID(), expectedRevision: 2, expectedBodyHash: 'a'.repeat(64) });
+  const target = { kind: 'new', platform: 'youtube', account: 'Demo' };
+  await service.finalize({ executionId, target, requestId: randomUUID(), expectedRevision: 2, expectedBodyHash: 'a'.repeat(64) });
   // 定稿 reads the current body first (for its strategy data), then finalizes; without a data block it sends none.
   expect(f.rpc.mock.calls[1]).toEqual(['report_document', expect.objectContaining({ p_action: 'read' })]);
-  expect((f.rpc.mock.calls[2] as unknown[])[1]).not.toHaveProperty('p_report_data');
-  expect(f.rpc.mock.calls[2]).toEqual(['report_document', expect.objectContaining({ p_action: 'finalize',
-    p_expected_revision: 2, p_expected_body_hash: 'a'.repeat(64), p_body: null })]);
+  expect(f.rpc.mock.calls[2]).toEqual(['report_account_finalize', expect.objectContaining({ p_actor_id: actor,
+    p_expected_revision: 2, p_expected_body_hash: 'a'.repeat(64), p_report_data: null, p_target: { ...target, account: 'demo' } })]);
+});
+it('requires an explicit destination and refuses untrusted account fields', () => {
+  const input = { executionId, requestId: randomUUID(), expectedRevision: 0, expectedBodyHash: 'a'.repeat(64) };
+  const pick = { kind: 'existing', projectId: randomUUID(), revision: 1, uiRevision: 2 };
+  expect(reportFinalizeInput.safeParse({ ...input, target: pick }).success).toBe(true);
+  for (const target of [null, undefined, { ...pick, actorId: actor }, { ...pick, uiRevision: undefined },
+    { kind: 'new', platform: 'xiaohongshu', account: 'demo' }, { kind: 'new', platform: 'youtube', account: '@demo' }])
+    expect(reportFinalizeInput.safeParse({ ...input, target }).success).toBe(false);
+});
+it('scopes destinations to the verified draft, strips unknown fields and tolerates failed lookups', async () => {
+  const draftId = randomUUID();
+  const choices = { bound: null, accounts: [], taken: [] };
+  const rpc = vi.fn((name: string) => ({ abortSignal: async () => ({ data: name === 'report_document'
+    ? { draftId, candidate: true } : { ...choices, private: 1 }, error: null }) }));
+  const service = reportFinalizationService(user(), { rpc } as unknown as SupabaseClient);
+  expect((await service.read({ executionId })).choices).toStrictEqual(choices);
+  expect(rpc).toHaveBeenLastCalledWith('report_account_choices', { p_actor_id: actor, p_draft_id: draftId });
+  rpc.mockImplementationOnce(() => ({ abortSignal: async () => ({ data: { draftId, candidate: true }, error: null }) }))
+    .mockImplementationOnce(() => { throw new Error('network'); });
+  expect((await service.read({ executionId })).choices).toBeUndefined();
 });
 it('rejects unverified identity before any privileged call', async () => {
   const f = fixture();

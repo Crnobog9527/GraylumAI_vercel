@@ -20,6 +20,13 @@ const laterMigrations=number=>readdirSync(resolve(root,'packages/db/migrations')
 // 0385 also patches claim_daily_checkin, which 0396 retired; a replay on the finished database skips that one patch.
 const replayable=file=>{
   const text=read('packages/db/migrations/'+file);
+  // 0334 patches the organizer-pending gate of runtime_admit and opc_step_material; V2-12 R1b removed that gate from opc_step_material
+  // (the organizer belongs to the old path), so a replay on the finished database patches runtime_admit only.
+  if(file.startsWith('0334_')) {
+    const gone=",\n  'public.opc_step_material(uuid,uuid,uuid,text,text,text)']";
+    assert.ok(text.includes(gone),'0334 still lists opc_step_material in its patch');
+    return text.replace(gone,']');
+  }
   if(!file.startsWith('0385_'))return text;
   const checkinPatch=/SELECT pg_temp\.e3_patch\('public\.claim_daily_checkin\(uuid\)',[\s\S]*?\$r\$\);\n/;
   assert.ok(checkinPatch.test(text),'0385 still carries the check-in patch this replay removes');
@@ -37,6 +44,16 @@ docker(['image','inspect',POSTGRES_IMAGE]);
 const name='graylum-upgrade-'+randomUUID().slice(0,8);
 const sql=input=>docker(['exec','-i',name,'psql','-XqAt','-U','postgres','-d','upgrade',
   '-v','ON_ERROR_STOP=1','-f','/dev/stdin'],input);
+// 0391 checks the md5 of the claim it replaces; 0416 (DB-RW-A) later turned one row lock of that claim into a switch, so put
+// the original single statement back before 0391 is replayed on a finished database (the replay of 0416 after it restores
+// the switch).
+const restoreClaimThresholdLock=()=>{
+  const claim=sql("SELECT pg_get_functiondef('public.bill2_payg_claim(uuid,uuid,integer,jsonb)'::regprocedure);");
+  const switched=" IF runtime_rw_flag('sharedRowLocks') THEN SELECT value INTO cfg FROM system_settings WHERE key='billing_payg_start_thresholds';\n"
+    +" ELSE SELECT value INTO cfg FROM system_settings WHERE key='billing_payg_start_thresholds' FOR SHARE;END IF;\n";
+  const original=" SELECT value INTO cfg FROM system_settings WHERE key='billing_payg_start_thresholds' FOR SHARE;\n";
+  if(claim.includes(switched))sql(claim.replace(switched,original)+';');
+};
 const clients=[];
 try {
   docker(['run','-d','--pull=never','--name',name,'-e','POSTGRES_DB=upgrade','-e','POSTGRES_HOST_AUTH_METHOD=trust',
@@ -158,43 +175,9 @@ try {
   cases.push(...await walletMembershipCases({admin,service,connect}));
   cases.push(...await stripeTestClockCases({admin,service,connect}));
   cases.push(...await stripeTestClockCases({admin,service,connect},'card_cn'));
-  const data=()=>admin.query(`SELECT jsonb_build_object(
-    'profiles',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM profiles p),
-    'grants',(SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM subscription_credit_grants g),
-    'sources',(SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM credit_source_entries e)) v`);
-  const preserved=(await data()).rows[0].v;
-  assert.ok(walletOriginals&&walletBefore&&walletChangedKeys,'wallet migration tested at its historical position');
-  sql('BEGIN;\n'+walletOriginals.map(src=>src+';').join('\n')+'\nCOMMIT;');
-  const walletRestored=objects();
-  for(const key of walletChangedKeys.filter(key=>key.startsWith('fn:'))) {
-    assert.equal(walletRestored[key],walletBefore[key],'wallet old body restored');
-  }
-  assert.equal(walletRestored['con:payment_orders'],
-    finalCatalog['con:payment_orders'],'recovery retains the constraint for paid renewal rows');
-  assert.deepEqual((await data()).rows[0].v,preserved,'wallet recovery preserves paid balances and retained credit sources');
-  sql(read(walletMigration));
-  // Forward-fix every later extension too; 0335 intentionally extends the same wallet functions.
-  for(const file of laterMigrations(330))sql(replayable(file));
-  assert.deepEqual(objects(),finalCatalog,'wallet reapply restores complete final catalog');
-  cases.push('wallet-migration-interruption-atomic','wallet-migration-repeat-acl-unchanged','wallet-recovery-preserves-paid-data');
-  sql('BEGIN;\n'+originals.map(src=>src+';').join('\n')+'\nCOMMIT;');
-  const restoredCatalog=objects();
-  assert.deepEqual(Object.fromEntries(originalFunctionKeys.map(key=>[key,restoredCatalog[key]])),
-    originalFunctionEntries,'original function definitions and ACL restore exactly');
-  const withoutTargetFunctions=catalog=>Object.fromEntries(Object.entries(catalog)
-    .filter(([key])=>!originalFunctionKeys.includes(key)));
-  assert.deepEqual(withoutTargetFunctions(restoredCatalog),withoutTargetFunctions(finalCatalog),
-    'rollback preserves later migrations and every non-target catalog object');
-  assert.deepEqual((await data()).rows[0].v,preserved,'code rollback preserves balances, grants and source attribution');
-  sql(read('packages/db/migrations/0322_pay_stripe_mp_upgrade_overlap.sql'));
-  // Only these later migrations extend the three runtime functions restored above; payment bodies stay current.
-  sql(read('packages/db/migrations/0324_paywall_profile_archive.sql'));
-  sql(read('packages/db/migrations/0326_paywall_fusion_archive_fence.sql'));
-  sql(read('packages/db/migrations/0383_credit_grant_quarantine.sql')); // ARCH-FIX E1 patches atomic_pre_deduct
-  sql(replayable('0385_billing_ledger_constraints.sql')); // ARCH-FIX E3 patches atomic_pre_deduct
-  sql(read('packages/db/migrations/0391_credit_available.sql')); // MAINT-P4 replaces atomic_pre_deduct's hold formula
-  assert.deepEqual(objects(),finalCatalog,'reapplying after rollback restores the complete final catalog');
-  cases.push('migration-interruption-rolls-back','migration-repeat-unchanged','rollback-preserves-financial-data','reapply-converges');
+  // (V2-12 F: the rollback and forward-fix drills of the 0322 and wallet migrations restored and replayed the old function texts of
+  // atomic_pre_deduct, bill2_payg_compensate and opc_start_b1 and of every later migration over them; bill2_payg_compensate and the
+  // old admission are gone with batch F, so the drills have nothing left to restore. The behaviour cases above run on the finished database.)
   console.log(JSON.stringify({result:'PASS',build,cases}));
 } finally {
   await Promise.all(clients.map(db=>db.query('ROLLBACK').catch(()=>{})));
@@ -204,6 +187,6 @@ try {
 
 // The required CI billing job calls this runner. Keep new failover fixtures isolated and sequential;
 // the separate baseline job already checks every migration's repeat application and final fingerprint.
-const failover=spawnSync(process.execPath,[resolve(root,'packages/db/tests/pay-failover/run-local.mjs'),'--quick'],
+const failover=spawnSync(process.execPath,[resolve(root,'packages/db/tests/pay-failover/run-local.mjs'),process.argv[2],'--quick'],
   {cwd:root,stdio:'inherit',timeout:600000});
 if(failover.status!==0||failover.error)throw new Error(failover.error?.message??'PAY_FAILOVER_DATABASE_TEST_FAILED');

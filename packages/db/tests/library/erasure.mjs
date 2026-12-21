@@ -24,8 +24,13 @@ export async function verifyErasure(admin, service, word = false) {
     VALUES($1,$2,$3,clock_timestamp()-interval '1 minute')`, [actor, request, token]);
   const tables = (await admin.query(`SELECT DISTINCT table_name FROM information_schema.columns
     WHERE table_schema='public' AND table_name LIKE 'library_%' AND column_name IN ('actor_id','profile_id')`)).rows;
-  assert.equal(tables.length, 4);
-  for (const { table_name: table } of tables) {
+  // 0546 (VOICE-2) added library_document_imports: it has no erasure owner of its own, its rows go with their document
+  // (ON DELETE CASCADE) and library_erasure_remaining counts them until then.
+  assert.deepEqual(tables.map(row => row.table_name).sort(), ['library_document_imports', 'library_document_segments',
+    'library_documents', 'library_recognition_units', 'library_upload_reservations']);
+  assert.equal((await admin.query(`SELECT confdeltype v FROM pg_constraint WHERE contype='f'
+    AND conrelid='public.library_document_imports'::regclass AND confrelid='public.library_documents'::regclass`)).rows[0]?.v, 'c');
+  for (const { table_name: table } of tables.filter(row => row.table_name !== 'library_document_imports')) {
     assert.equal((await admin.query('SELECT erasure_business_owner($1,$2) v',
       [table, JSON.stringify({ actor_id: actor })])).rows[0].v, actor);
   }

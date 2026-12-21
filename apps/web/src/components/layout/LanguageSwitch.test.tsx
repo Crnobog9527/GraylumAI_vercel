@@ -1,10 +1,13 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReplyLocale } from '@repo/api/src/shared/replyLocales';
+import { useSetReplyLanguage } from '@/hooks/use-set-reply-language';
+import { LanguageMenuContent } from './LanguageMenuContent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
-  profile: { data: { reply_language: 'zh-Hans' } } as { data?: { reply_language: string } },
+  profile: { data: { reply_language: 'zh-Hans' } } as { data?: { reply_language: ReplyLocale } },
   mutate: vi.fn(), isPending: false, variables: undefined as undefined | { language: string },
   onValueChange: undefined as undefined | ((value: string) => void),
 }));
@@ -32,6 +35,11 @@ vi.mock('@/trpc/client', () => ({
 
 const { LanguageSwitch } = await import('./LanguageSwitch');
 
+function OpenMenu() {
+  const { shown, ...actions } = useSetReplyLanguage(state.profile.data?.reply_language);
+  return shown ? <LanguageMenuContent trigger={<button />} keyboard={false} shown={shown} {...actions} /> : null;
+}
+
 beforeEach(() => {
   state.profile = { data: { reply_language: 'zh-Hans' } }; state.mutate = vi.fn(); state.isPending = false; state.variables = undefined;
 });
@@ -39,8 +47,11 @@ beforeEach(() => {
 describe('top-bar language switch (CHAT-LANGUAGE, Owner 2026-10-25)', () => {
   it('shows the current language and offers the three, saying it only affects AI replies for now', () => {
     state.profile = { data: { reply_language: 'zh-Hant' } };
-    const html = renderToStaticMarkup(<LanguageSwitch />);
-    expect(html).toContain('aria-label="语言：繁體中文"');
+    const trigger = renderToStaticMarkup(<LanguageSwitch />);
+    expect(trigger).toContain('aria-label="语言：繁體中文"');
+    expect(trigger).toContain('aria-expanded="false"');
+    expect(trigger).not.toContain('English');
+    const html = renderToStaticMarkup(<OpenMenu />);
     expect(html).toContain('data-value="zh-Hant"');
     for (const label of ['简体中文', '繁體中文', 'English']) expect(html).toContain(label);
     // The profile card's explanations live here now, in one small line (Owner 2026-10-25).
@@ -48,7 +59,7 @@ describe('top-bar language switch (CHAT-LANGUAGE, Owner 2026-10-25)', () => {
   });
 
   it('saves the setting, and ignores the current or an unknown value', () => {
-    renderToStaticMarkup(<LanguageSwitch />);
+    renderToStaticMarkup(<OpenMenu />);
     state.onValueChange!('zh-Hans');
     state.onValueChange!('fr');
     expect(state.mutate).not.toHaveBeenCalled();
@@ -60,7 +71,7 @@ describe('top-bar language switch (CHAT-LANGUAGE, Owner 2026-10-25)', () => {
     state.isPending = true; state.variables = { language: 'en' };
     const html = renderToStaticMarkup(<LanguageSwitch />);
     expect(html).toContain('aria-label="语言：English"');
-    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(renderToStaticMarkup(<OpenMenu />).match(/aria-disabled="true"/g)).toHaveLength(3);
     state.profile = {};
     state.isPending = false; state.variables = undefined;
     expect(renderToStaticMarkup(<LanguageSwitch />)).toBe('');

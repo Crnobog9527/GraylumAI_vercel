@@ -68,6 +68,21 @@ describe('ENTITLEMENTS APIs with real tRPC authentication middleware', () => {
     })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.rows.membership_plans![1]!.positioning_profile_limit).toBe(5);
   });
+  it('saves the combined admin editor entitlements and rejects out-of-range caps', async () => {
+    const f = fixture(); f.rows.profiles![0]!.role = 'admin';
+    const caller = adminRouter.createCaller(f.context);
+    const input = { id: planIds.pro, allowFusionReview: false, allowFusionCompare: true,
+      libraryStorageBytes: 123, positioningProfileLimit: 1000, allowExport: 'true' as const,
+      allowBatchExport: 'false' as const };
+    await expect(caller.updateMembershipPlan(input)).resolves.toMatchObject({
+      positioning_profile_limit: 1000, allow_fusion_review: false, allow_fusion_compare: true,
+      library_storage_bytes: 123, allow_export: 'true', allow_batch_export: 'false',
+    });
+    for (const positioningProfileLimit of [0, 1001, 1.5]) {
+      await expect(caller.updateMembershipPlan({ ...input, positioningProfileLimit }))
+        .rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+  });
   it('requires explicit entitlements on actual tier change; same-tier legacy edits stay compatible', async () => {
     const f = fixture(); f.rows.profiles![0]!.role = 'admin';
     const caller = adminRouter.createCaller(f.context);
@@ -163,6 +178,33 @@ describe('ENTITLEMENTS APIs with real tRPC authentication middleware', () => {
     }
     expect(f.writes.length).toBe(writes);
     expect(f.rows.system_settings![0]!.value).toBe(8);
+  });
+  it.each(['single', 'bulk'] as const)('cannot turn on paid avatar generation via %s writes', async mode => {
+    const f = fixture(); f.rows.profiles![0]!.role = 'admin';
+    const caller = settingsRouter.createCaller(f.context);
+    const save = (value: unknown) => {
+      const input = { key: 'avatar_video_enabled', value };
+      return mode === 'single' ? caller.updateSystemSettings(input) : caller.updateSystemSettingsBulk([input]);
+    };
+    const writes = f.writes.length;
+    for (const value of [true, 'true', 'false', 1, 0, null, {}]) await expect(save(value)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.writes.length).toBe(writes);
+    await save(false);
+    expect(f.writes.length).toBeGreaterThan(writes);
+  });
+  // VOICE-2 PR-4: the 文风 2.0 switch is a plain boolean; anything else would read as "on" and is refused before any write.
+  it.each(['single', 'bulk'] as const)('the voice_examples switch takes only true or false in %s writes', async mode => {
+    const f = fixture(); f.rows.profiles![0]!.role = 'admin';
+    const caller = settingsRouter.createCaller(f.context);
+    const save = (value: unknown) => {
+      const input = { key: 'voice_examples', value };
+      return mode === 'single' ? caller.updateSystemSettings(input) : caller.updateSystemSettingsBulk([input]);
+    };
+    const writes = f.writes.length;
+    for (const value of ['false', 0, null, {}, 'off']) await expect(save(value)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.writes.length).toBe(writes);
+    await save(false);
+    expect(f.writes.length).toBeGreaterThan(writes);
   });
   it.each(['single', 'bulk'] as const)('refuses D3 below the compare minimum or default tick count in %s writes (Owner 2026-10-03)', async mode => {
     const f = fixture(); f.rows.profiles![0]!.role = 'admin';

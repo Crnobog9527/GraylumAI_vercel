@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { moduleModelAdmission, ModuleModelRefused } from '../turn/admission/moduleModelAdmission';
 import { validateOrganizerTemplate } from './organizerTemplate';
 import { reportManifest } from '../report/contract';
 import { z } from 'zod';
@@ -105,6 +106,11 @@ export async function saveModuleSkill(db: SupabaseClient, actorId: string, value
   if(model.error || !model.data) throw new Error('请选择已配置的对话模型');
   const option=runtimeModelOption(model.data,'skill',await openRouterKeyConfigured(db));
   if(!option.available) throw new Error(option.reason ?? '对话模型配置不完整');
+  // POSITIONING-FIX 2026-12-07: a model newly put on the module must be admitted for its conversations (moduleModelAdmission.ts).
+  const current = await db.from('modules').select('model_id').eq('id', value.moduleId).maybeSingle();
+  if (current.error) throw new Error('MODULE_READ_FAILED');
+  const admission = current.data?.model_id === value.module.model_id ? null : await moduleModelAdmission(db, value.module.model_id);
+  if (admission && !admission.ok) throw new ModuleModelRefused(admission.text);
   const { descriptor, files, workflow } = prepared;
   const { data, error } = await db.rpc('admin_publish_skill_module', {
     p_actor_id: actorId, p_module_id: value.moduleId, p_expected_updated_at: cleared ?? value.expectedUpdatedAt,

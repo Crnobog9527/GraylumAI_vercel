@@ -3,26 +3,11 @@
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
 import {
-  DollarSign, TrendingUp, Activity, Cpu, Users, Clock,
-  BarChart3, PieChart, RefreshCw, Download, Zap, Database, AlertTriangle, CheckCircle2
+  DollarSign, TrendingUp, Activity, Users, BarChart3, PieChart, RefreshCw, Zap, AlertTriangle, CheckCircle2
 } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
-} from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -30,7 +15,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import AdminErrorState from '@/components/admin/AdminErrorState';
 import { CostStatCard } from '@/components/admin/CostStatCard';
 import { formatReportUsd } from '@/lib/currency';
 import {
@@ -79,16 +63,6 @@ function formatTooltipValue(
 function formatDate(dateStr: string): string {
   const date = new Date(dateStr);
   return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
-}
-
-function formatDateTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  return date.toLocaleString('zh-CN', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 }
 
 function QueryStatusBadge({
@@ -182,7 +156,6 @@ function CostOverviewTab({ metric }: { metric: CostMetric }) {
   const distribution = dashboard?.distribution;
   const topUsers = dashboard?.topUsers;
   const cacheEfficiency = dashboard?.cacheEfficiency;
-  const isInitialLoading = dashboardLoading && !dashboard;
   const metricLabel = metric === 'usd' ? '美元成本' : '积分消耗';
   const metricUnit = metric === 'usd' ? 'USD' : '积分';
   const cacheSavingsText = cacheEfficiency?.savedValue === null ? '无法估算' : metric === 'usd'
@@ -412,299 +385,6 @@ function CostOverviewTab({ metric }: { metric: CostMetric }) {
   );
 }
 
-function UsageLogsTab() {
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<'all' | 'success' | 'failed'>('all');
-  const pageSize = 20;
-
-  const {
-    data,
-    isLoading,
-    isFetching,
-    isError,
-    refetch,
-  } = trpc.costs.getUsageLogs.useQuery({
-    page,
-    pageSize,
-    status,
-  });
-
-  const totalPages = Math.ceil((data?.total ?? 0) / pageSize);
-
-  return (
-    <div className="space-y-4">
-      {/* 筛选器 */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-4">
-          <Select value={status} onValueChange={(v) => { setStatus(v as typeof status); setPage(1); }}>
-            <SelectTrigger className="w-32 bg-zinc-800 border-zinc-700">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部状态</SelectItem>
-              <SelectItem value="success">成功</SelectItem>
-              <SelectItem value="failed">失败</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-3">
-          <QueryStatusBadge
-            dataTestId="admin-costs-usage-status"
-            hasData={Boolean(data)}
-            isLoading={isLoading}
-            isFetching={isFetching}
-            isError={isError}
-          />
-          <Button data-testid="admin-usage-logs-refresh" variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="h-4 w-4 mr-2" />
-            刷新
-          </Button>
-        </div>
-      </div>
-
-      {/* 日志表格 */}
-      <Card data-testid="admin-costs-usage-logs-section" className="bg-zinc-800/50 border-zinc-700">
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="h-96 flex items-center justify-center">
-              <RefreshCw className="h-6 w-6 animate-spin text-zinc-400" />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-            <Table className="min-w-[880px]">
-              <TableHeader>
-                <TableRow className="border-zinc-700">
-                  <TableHead className="text-zinc-400">时间</TableHead>
-                  <TableHead className="text-zinc-400">用户</TableHead>
-                  <TableHead className="text-zinc-400">模型</TableHead>
-                  <TableHead className="text-zinc-400">状态</TableHead>
-                  <TableHead className="text-zinc-400">延迟</TableHead>
-                  <TableHead className="text-zinc-400">提示词</TableHead>
-                  <TableHead className="text-zinc-400">路由原因</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(data?.logs ?? []).map((log) => (
-                  <TableRow
-                    key={log.id}
-                    data-testid={`admin-usage-log-row-${log.id}`}
-                    data-request-id={log.requestId ?? ''}
-                    className="border-zinc-700"
-                  >
-                    <TableCell className="text-zinc-300 text-sm">
-                      {formatDateTime(log.createdAt)}
-                    </TableCell>
-                    <TableCell className="text-zinc-300 text-sm">
-                      {log.userEmail}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-xs">
-                        {log.modelId.split('-').slice(-2).join('-')}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge className={log.status === 'success'
-                        ? 'bg-emerald-500/20 text-emerald-400'
-                        : 'bg-red-500/20 text-red-400'
-                      }>
-                        {log.status === 'success' ? '成功' : '失败'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-zinc-400 text-sm">
-                      {log.latencyMs}ms
-                    </TableCell>
-                    <TableCell data-testid="admin-usage-log-prompt-name" className="text-zinc-400 text-sm max-w-[180px] truncate">
-                      {log.promptName || '-'}
-                    </TableCell>
-                    <TableCell className="text-zinc-500 text-sm max-w-[200px] truncate">
-                      {log.routingReason || '-'}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {(data?.logs?.length ?? 0) === 0 && (
-                  <TableRow>
-                    <TableCell
-                      data-testid="admin-costs-usage-logs-empty"
-                      colSpan={7}
-                      className="py-12 text-center text-zinc-500"
-                    >
-                      暂无 AI 调用日志
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-zinc-500">
-            共 {data?.total ?? 0} 条记录
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page === 1}
-              onClick={() => setPage(p => p - 1)}
-            >
-              上一页
-            </Button>
-            <span className="text-sm text-zinc-400">
-              {page} / {totalPages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage(p => p + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TokenStatsTab() {
-  const [page, setPage] = useState(1);
-  const pageSize = 20;
-
-  const {
-    data,
-    isLoading,
-    isFetching,
-    isError,
-    refetch,
-  } = trpc.costs.getTokenStats.useQuery({
-    page,
-    pageSize,
-  });
-
-  const totalPages = Math.ceil((data?.total ?? 0) / pageSize);
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-end gap-3">
-        <QueryStatusBadge
-          dataTestId="admin-costs-token-status"
-          hasData={Boolean(data)}
-          isLoading={isLoading}
-          isFetching={isFetching}
-          isError={isError}
-        />
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          <RefreshCw className="h-4 w-4 mr-2" />
-          刷新
-        </Button>
-      </div>
-
-      {/* Token 统计表格 */}
-      <Card data-testid="admin-costs-token-stats-section" className="bg-zinc-800/50 border-zinc-700">
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="h-96 flex items-center justify-center">
-              <RefreshCw className="h-6 w-6 animate-spin text-zinc-400" />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-            <Table className="min-w-[760px]">
-              <TableHeader>
-                <TableRow className="border-zinc-700">
-                  <TableHead className="text-zinc-400">时间</TableHead>
-                  <TableHead className="text-zinc-400">模型</TableHead>
-                  <TableHead className="text-zinc-400 text-right">输入 Tokens</TableHead>
-                  <TableHead className="text-zinc-400 text-right">输出 Tokens</TableHead>
-                  <TableHead className="text-zinc-400 text-right">缓存 Tokens</TableHead>
-                  <TableHead className="text-zinc-400 text-right">积分消耗</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(data?.stats ?? []).map((stat) => (
-                  <TableRow key={stat.id} data-testid={`admin-token-stat-row-${stat.id}`} className="border-zinc-700">
-                    <TableCell className="text-zinc-300 text-sm">
-                      {formatDateTime(stat.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-xs">
-                        {stat.modelUsed.split('-').slice(-2).join('-')}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right text-zinc-300">
-                      {stat.inputTokens.toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-right text-zinc-300">
-                      {stat.outputTokens.toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {stat.cachedTokens > 0 ? (
-                        <span className="text-emerald-400">{stat.cachedTokens.toLocaleString()}</span>
-                      ) : (
-                        <span className="text-zinc-500">0</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right text-purple-400 font-medium">
-                      {stat.totalCredits.toLocaleString()}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {(data?.stats?.length ?? 0) === 0 && (
-                  <TableRow>
-                    <TableCell
-                      data-testid="admin-costs-token-stats-empty"
-                      colSpan={6}
-                      className="py-12 text-center text-zinc-500"
-                    >
-                      暂无 Token 统计
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-zinc-500">
-            共 {data?.total ?? 0} 条记录
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page === 1}
-              onClick={() => setPage(p => p - 1)}
-            >
-              上一页
-            </Button>
-            <span className="text-sm text-zinc-400">
-              {page} / {totalPages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage(p => p + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function AICostsPage() {
   const [metric, setMetric] = useState<CostMetric>('usd');
 
@@ -734,47 +414,7 @@ export default function AICostsPage() {
         </div>
       </div>
 
-      {/* 选项卡 */}
-      <Tabs defaultValue="overview" className="space-y-6">
-        <TabsList
-          className="mb-2 flex h-auto justify-start gap-1 overflow-x-auto p-1"
-          style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
-        >
-          <TabsTrigger
-            value="overview"
-            className="shrink-0 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black"
-          >
-            <TrendingUp className="h-4 w-4 mr-2" />
-            成本概览
-          </TabsTrigger>
-          <TabsTrigger
-            value="logs"
-            className="shrink-0 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black"
-          >
-            <Activity className="h-4 w-4 mr-2" />
-            AI 调用日志
-          </TabsTrigger>
-          <TabsTrigger
-            value="tokens"
-            className="shrink-0 data-[state=active]:bg-[var(--color-primary)] data-[state=active]:text-black"
-          >
-            <Database className="h-4 w-4 mr-2" />
-            Token 统计
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="overview">
-          <CostOverviewTab metric={metric} />
-        </TabsContent>
-
-        <TabsContent value="logs">
-          <UsageLogsTab />
-        </TabsContent>
-
-        <TabsContent value="tokens">
-          <TokenStatsTab />
-        </TabsContent>
-      </Tabs>
+      <CostOverviewTab metric={metric} />
     </div>
   );
 }

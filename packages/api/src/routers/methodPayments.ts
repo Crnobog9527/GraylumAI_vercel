@@ -2,7 +2,7 @@ import { observeFailoverUpgrade } from '../services/payments/failoverAfterFulfil
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { assertCheckoutRateLimit, getStripeAppUrl, getStripeClient } from '../services/stripe';
 import { methodCheckoutInputSchema } from '../services/payments/methodPurchase';
-import { checkoutValue, storeGaCheckoutIds } from '../services/analytics/gaPurchase';
+import { checkoutValue, storeCheckoutRefs } from '../services/analytics/gaPurchase';
 import { createWalletCheckout } from '../services/payments/walletCheckout';
 import { createStripeCardCheckout } from '../services/payments/stripeMethodCheckout';
 import { readPaymentMethodRoutes, assertPaymentMethodRoute, isCardMethod } from '../services/payments/methodRouting';
@@ -18,6 +18,7 @@ import { assertMethodCheckoutEnvironment, assertWaffoCheckoutEnvironment, paymen
 import { describeWaffoFailure } from '../services/payments/waffoFailure';
 import { hasOpenDispute, hasUnpaidSubscription, mapMethodPurchaseRejection, MethodPurchaseRejected } from '../services/payments/methodPurchaseError';
 import { logger } from '../lib/logger';
+import { assertNoDisputePurchaseBlock, DisputePurchaseBlocked } from '../services/payments/disputePurchaseBlock';
 
 /** The client only sees a generic 503; this keeps the secret-free reason (#815 checkout had none).
  * Categorised provider/key/database failures are errors; expected gates (closed switch, stale route) are warnings. */
@@ -48,7 +49,7 @@ export const methodPaymentProcedures = {
   }),
   methodCheckout: protectedProcedure.input(methodCheckoutInputSchema).mutation(async ({ ctx, input: request }) => {
     // GA ids never reach the purchase (checkout_request, Stripe metadata); they are kept beside the order.
-    const { analytics, stripeTestClockCustomerId, ...input } = request;
+    const { analytics, a7sVisitor, stripeTestClockCustomerId, ...input } = request;
     // Stamped before the provider is called: ids are refused if consent was withdrawn after this moment.
     const requestedAt = new Date();
     try {
@@ -66,6 +67,8 @@ export const methodPaymentProcedures = {
       if (terms.error || typeof terms.data?.value?.version !== 'string' || input.termsVersion !== terms.data.value.version) {
         throw new Error('PAY_WAFFO_TERMS_UNAVAILABLE');
       }
+      // CHARGEBACK G4: an open or lost dispute blocks every new purchase before any provider is called.
+      await assertNoDisputePurchaseBlock(ctx.supabaseAdmin, ctx.profileId);
       await assertCheckoutRateLimit(ctx.profileId, ctx.headers);
       const common = { db: ctx.supabaseAdmin, userId: ctx.profileId, appUrl: getStripeAppUrl(),
         termsVersion: terms.data.value.version, purchase: input };
@@ -80,13 +83,19 @@ export const methodPaymentProcedures = {
           ? createStripeCardCheckout({ ...common, stripe: getStripeClient(), stripeTestClockCustomerId })
           : createWalletCheckout({ ...common, stripe: getStripeClient() }));
       if (result.state !== 'open') return result;
-      if (analytics !== undefined) await storeGaCheckoutIds(ctx.supabaseAdmin, ctx.profileId, result.orderId, analytics, requestedAt);
+      // GA ids and the A7s visitor id (ANALYTICS-A7S), each only when the browser sent one under statistics consent. Kept
+      // after the response: the buyer is never held up by statistics (storeCheckoutRefs never throws).
+      if (analytics !== undefined || a7sVisitor !== undefined) {
+        const keep = () => storeCheckoutRefs(ctx.supabaseAdmin, ctx.profileId, result.orderId, { ga: analytics, a7sVisitor }, requestedAt);
+        if (ctx.scheduleAfter) ctx.scheduleAfter(keep); else void keep();
+      }
       // The order's pre-tax amount for the browser's begin_checkout (statistics only; null when unreadable).
       return { ...result, checkoutValue: await checkoutValue(ctx.supabaseAdmin, ctx.profileId, result.orderId) };
     } catch (error) {
       logMethodPaymentFailure('method_checkout', ctx.profileId, error, { method: input.method });
       // A throttled buyer gets TOO_MANY_REQUESTS with its retry hint, which the purchase page shows as such.
       if (error instanceof RateLimitError) throw error;
+      if (error instanceof DisputePurchaseBlocked) throw error;
       const transition = error instanceof MethodPurchaseRejected && error.message === 'PAY_WAFFO_MEMBERSHIP_TRANSITION_REQUIRED'
         && ctx.hasSupabaseAdminPrivileges;
       const openDispute = transition && await hasOpenDispute(ctx.supabaseAdmin, ctx.profileId);

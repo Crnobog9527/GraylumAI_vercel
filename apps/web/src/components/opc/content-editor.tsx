@@ -7,12 +7,18 @@ import { VersionCompare } from './version-compare';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ContentDraftView } from './content-draft-view';
 import styles from './content-editor.module.css';
+// A phone shows the full editor as a sheet from the foot of the screen (bottom-sheet.module.css; nothing changes above 639px).
+import sheet from '@/components/design/bottom-sheet.module.css';
+import { PageSkeleton } from '@/components/ui/page-skeleton';
+import {OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 export type ContentVersion={id:string;kind:string;version:number;status:string;title?:string|null;body:string|null;contentAvailable?:boolean;sourceContentId:string|null;executionId:string|null;requestId:string};
 export type EditableItem={workItemId:string;sessionId:string;title:string;brief:string|null;contentType?:string;platform:string;account:string;sourceAvailable:boolean;content:ContentVersion[]};
 type Draft={baseVersion:number;sourceContentId:string|null;title:string;body:string};
 type Frozen=Draft&{workItemId:string;requestId:string;expectedVersion:number;kind:'brief'|'script';status:'draft'|'final'};
 export type ContentEditorHandle={finalize:()=>void};
+/** A script typed here before any script was saved: the rule is the database's (a manual script descends from a saved one). */
+export const SCRIPT_NEEDS_SOURCE='手动修改口播稿，要先有一版已保存的口播稿：在对话里让 AI 写一版，点回复下的「存为口播稿」，再回到这里修改。你的编辑仍保留。';
 const rejected=new Set(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_CONTENT_DENIED','OPC_CONTENT_INVALID','OPC_CONTENT_SOURCE','OPC_CONTENT_BINDING']);
 
 export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onSaved:()=>Promise<unknown>;onFinalized?:()=>void;children?:ReactNode}>(function ContentEditor({item,onSaved,onFinalized,children},ref){
@@ -112,20 +118,23 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
     }else{
      localStorage.setItem(key,JSON.stringify(next));setDraft(next);
     }
-    setSaved('已在服务端保存 v'+result.version+(result.status==='final'?' · 已定稿':' · 草稿'));
-    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError('版本已在服务端保存，但最新历史暂未刷新；请稍后重新打开当前工作。');}
+    setSaved(opcSavedCopy(result.version,result.status));
+    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError(OPC_SAVED_HISTORY_STALE);}
    });
   }catch(cause){
    const code=cause instanceof Error?cause.message:'';
    if(rejected.has(code)){
     localStorage.removeItem(pendingKey);setPending(false);
     await onSaved();
-    setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。':'保存被服务端拒绝（'+code+'）。编辑仍保留。');
-   }else setError('保存结果待核实。原请求已保留；请用“恢复原保存”核对，不要重复创建版本。');
+    setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。'
+     // CONTENT-CONVERSATION-2 (validation of #1996): a script edited by hand must start from a saved one (opc_content_manual_save).
+     :code==='OPC_CONTENT_SOURCE'&&kind==='script'?SCRIPT_NEEDS_SOURCE
+     :opcRejectedCopy(code,'draft',{kept:true}));
+   }else setError(opcUnconfirmedCopy('draft','恢复草稿同步'));
   }
  }
  useImperativeHandle(ref,()=>({finalize:()=>{void save('final');}}));
- if(!draft)return <p className={styles.loading}>正在读取当前成果…</p>;
+ if(!draft)return <PageSkeleton compact rows={4} label="当前成果读取中"/>;
  const unavailable=!item.sourceAvailable||Boolean(latest&&latest.contentAvailable===false);
  return <ContentDraftView platform={item.platform} account={item.account} contentLabel={contentLabel} unavailable={unavailable}
   title={draft.title} body={draft.body} onTitle={title=>change({title})} onBody={body=>change({body})}
@@ -137,7 +146,7 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
   onErase={latest?()=>setErasing({id:latest.id,name:(latest.title||item.title)+' · 全部版本',ids:versions.map(v=>v.id)}):undefined}
   finalizeDisabled={pending||saveMutation.isPending||!item.sourceAvailable} onFinalize={()=>save('final')}
   overlay={<>
-  {expanded&&expandedDraft&&<Dialog.Root open onOpenChange={setExpanded}><Dialog.Overlay className={styles.backdrop}><Dialog.Content aria-label="编辑标题与正文" aria-describedby={undefined} className={styles.modal} onCloseAutoFocus={event=>{event.preventDefault();expandedTrigger.current?.focus();}}><header><Dialog.Title asChild><h2>编辑标题与正文</h2></Dialog.Title><button aria-label="关闭编辑" onClick={()=>setExpanded(false)}>×</button></header><div className={styles.modalFields}><label>稿件标题<input aria-label="展开编辑标题" value={expandedDraft.title} maxLength={160} onChange={event=>setExpandedDraft({...expandedDraft,title:event.target.value})}/></label><label>{contentLabel+'正文'}<textarea aria-label="展开编辑正文" value={expandedDraft.body} maxLength={20000} onChange={event=>setExpandedDraft({...expandedDraft,body:event.target.value})}/></label></div><footer><p>确认修改后会自动同步为草稿。</p><div><button onClick={()=>setExpanded(false)}>取消</button><button className={styles.primary} onClick={()=>{change(expandedDraft);setExpanded(false);}}>确认修改</button></div></footer></Dialog.Content></Dialog.Overlay></Dialog.Root>}
+  {expanded&&expandedDraft&&<Dialog.Root open onOpenChange={setExpanded}><Dialog.Overlay className={`${styles.backdrop} ${sheet.host}`}><Dialog.Content aria-label="编辑标题与正文" aria-describedby={undefined} className={`${styles.modal} ${sheet.panel}`} onCloseAutoFocus={event=>{event.preventDefault();expandedTrigger.current?.focus();}}><header><Dialog.Title asChild><h2>编辑标题与正文</h2></Dialog.Title><button aria-label="关闭编辑" onClick={()=>setExpanded(false)}>×</button></header><div className={styles.modalFields}><label>稿件标题<input aria-label="展开编辑标题" value={expandedDraft.title} maxLength={160} onChange={event=>setExpandedDraft({...expandedDraft,title:event.target.value})}/></label><label>{contentLabel+'正文'}<textarea aria-label="展开编辑正文" value={expandedDraft.body} maxLength={20000} onChange={event=>setExpandedDraft({...expandedDraft,body:event.target.value})}/></label></div><footer><p>确认修改后会自动同步为草稿。</p><div><button onClick={()=>setExpanded(false)}>取消</button><button className={styles.primary} onClick={()=>{change(expandedDraft);setExpanded(false);}}>确认修改</button></div></footer></Dialog.Content></Dialog.Overlay></Dialog.Root>}
   {erasing&&<ContentErasureDialog target={{kind:'content',id:erasing.id}} name={erasing.name}
    relatedIds={erasing.ids}
    onClose={finished=>{setErasing(null);if(!finished)return;

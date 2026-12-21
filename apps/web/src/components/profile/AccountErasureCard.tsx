@@ -13,13 +13,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { DialogCaptcha } from '@/components/auth/DialogCaptcha';
-import { keepDialogOpenForCaptcha } from '@/lib/dialogCaptcha';
-import { buildErasureImpactLines, renewalUsesStripePortal, type ImpactLine } from '@/lib/account-erasure';
+import { buildErasureImpactLines, erasureBlocked, renewalUsesStripePortal, type ImpactLine } from '@/lib/account-erasure';
 import { useAccountErasure } from '@/hooks/use-account-erasure';
 
 const TONE_COLOR: Record<ImpactLine['tone'], string> = {
-  block: '#fca5a5',
+  block: 'var(--error)',
   warn: 'var(--color-primary)',
   info: 'var(--text-secondary)',
 };
@@ -29,13 +27,17 @@ const inputStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border
 const dangerStyle = { background: '#dc2626', color: '#fff' };
 const ghostStyle = { background: 'transparent', borderColor: 'var(--border-primary)', color: 'var(--text-secondary)' };
 
-export function AccountErasureCard({ user }: { user: { email?: string; auth_provider?: string } }) {
+export function AccountErasureCard({ user }: { user: { id?: string; email?: string; auth_provider?: string } }) {
   const usesPassword = (user.auth_provider ?? 'email') === 'email';
-  const erasure = useAccountErasure({ email: user.email, usesPassword });
+  const phone = user.auth_provider === 'phone';
+  // Google (and any other account without a password or phone) re-verifies by signing in with Google again.
+  const oauth = !usesPassword && !phone;
+  const erasure = useAccountErasure({ email: user.email, usesPassword, phone, userId: user.id });
   const [acknowledged, setAcknowledged] = useState(false);
   const preview = erasure.preview;
   const lines = preview ? buildErasureImpactLines(preview) : [];
-  const blocked = Boolean(preview?.subscriptionRenewing);
+  // A renewing subscription or a refund request still being handled stops the user here, before verification.
+  const blocked = preview ? erasureBlocked(preview) : false;
 
   const onOpenChange = (next: boolean) => {
     if (erasure.busy) return;
@@ -49,7 +51,7 @@ export function AccountErasureCard({ user }: { user: { email?: string; auth_prov
 
   return (
     <>
-      <div className="mt-6 rounded-2xl p-6" style={{ background: 'var(--bg-secondary)', border: '1px solid rgba(239,68,68,0.35)' }}>
+      <div className="mt-6 rounded-2xl p-6" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--error)' }}>
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="font-medium" style={{ color: 'var(--text-primary)' }}>注销账号</div>
@@ -57,21 +59,22 @@ export function AccountErasureCard({ user }: { user: { email?: string; auth_prov
               永久关闭账号并清除私有内容，确认后不能撤销。
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(true)} style={{ ...ghostStyle, color: '#fca5a5' }}>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(true)} style={{ ...ghostStyle, color: 'var(--error)' }}>
             注销账号
           </Button>
         </div>
       </div>
 
       <Dialog open={erasure.open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" style={panelStyle} onInteractOutside={keepDialogOpenForCaptcha}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" style={panelStyle}>
           <DialogHeader>
             <DialogTitle style={{ color: 'var(--text-primary)' }}>
               {erasure.step === 'done' ? '账号已注销' : '注销账号'}
             </DialogTitle>
             <DialogDescription style={{ color: 'var(--text-secondary)' }}>
               {erasure.step === 'impact' && '请先确认注销会带来的影响。'}
-              {erasure.step === 'verify' && (usesPassword ? '请输入当前密码验证身份。' : '我们会向你的邮箱发送验证码。')}
+              {erasure.step === 'verify' && (usesPassword ? '请输入当前密码验证身份。' : phone ? '我们会向你的手机号发送短信验证码。'
+                : '需要用 Google 重新登录一次来确认是你本人，完成后会回到这里的最后一步。')}
               {erasure.step === 'confirm' && '这是最后一步，确认后立即生效。'}
               {erasure.step === 'done' && '账号已关闭，你已退出登录。'}
             </DialogDescription>
@@ -87,21 +90,15 @@ export function AccountErasureCard({ user }: { user: { email?: string; auth_prov
             </div>
           )}
 
-          {erasure.step === 'verify' && (
+          {erasure.step === 'verify' && !oauth && (
             <div className="space-y-3 py-2">
-              <DialogCaptcha
-                key={erasure.captchaKey}
-                onToken={erasure.setCaptchaToken}
-                onExpired={erasure.captchaExpired}
-                onUnavailable={erasure.captchaUnavailable}
-              />
-              {!usesPassword && (
+              {phone && (
                 <Button variant="outline" size="sm" disabled={erasure.busy} onClick={erasure.sendCode} style={ghostStyle}>
                   {erasure.codeSent ? '重新发送验证码' : '发送验证码'}
                 </Button>
               )}
               <Label htmlFor="erasure-secret" style={{ color: 'var(--text-primary)' }}>
-                {usesPassword ? '当前密码' : '邮箱验证码'}
+                {usesPassword ? '当前密码' : '短信验证码'}
               </Label>
               <Input
                 id="erasure-secret"
@@ -128,7 +125,7 @@ export function AccountErasureCard({ user }: { user: { email?: string; auth_prov
             {erasure.step !== 'done' && (
               <Button variant="outline" disabled={erasure.busy} onClick={() => onOpenChange(false)} style={ghostStyle}>取消</Button>
             )}
-            {erasure.step === 'impact' && blocked && preview && renewalUsesStripePortal(preview) && (
+            {erasure.step === 'impact' && preview?.subscriptionRenewing && renewalUsesStripePortal(preview) && (
               <Button disabled={erasure.busy} onClick={erasure.openPortal} style={dangerStyle}>管理订阅 / 取消续费</Button>
             )}
             {/* Until the facts arrive nothing may suggest the user can go on: renewal could still block. */}
@@ -142,8 +139,14 @@ export function AccountErasureCard({ user }: { user: { email?: string; auth_prov
                 继续
               </Button>
             )}
-            {erasure.step === 'verify' && (
+            {erasure.step === 'verify' && !oauth && (
               <Button disabled={erasure.busy} onClick={erasure.verify} style={dangerStyle}>验证身份</Button>
+            )}
+            {erasure.step === 'verify' && oauth && (
+              <Button disabled={erasure.busy} onClick={erasure.reauthWithGoogle} style={dangerStyle}>
+                {erasure.busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                用 Google 重新验证
+              </Button>
             )}
             {erasure.step === 'confirm' && (
               <Button disabled={!acknowledged || erasure.busy} onClick={erasure.confirm} style={dangerStyle}>

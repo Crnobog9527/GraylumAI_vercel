@@ -49,7 +49,8 @@ export function FinalJ({ freeTrial }: { freeTrial: boolean }) {
         <div className={styles.final}>
           <h2 id="final-title" className={page.display}>{J_FINAL.title}</h2>
           <p className={styles.finalLine}>{J_FINAL.line}</p>
-          <Link href={SIGNUP_CTA_HREF} className={page.pill}>{J_FINAL.cta}<ArrowRight size={18} aria-hidden="true" /></Link>
+          <Link href={SIGNUP_CTA_HREF} className={page.pill}
+            data-a7s-event="cta_clicked" data-a7s-prop-location="final">{J_FINAL.cta}<ArrowRight size={18} aria-hidden="true" /></Link>
           {freeTrial ? <p className={styles.finalNote}>{J_FINAL.note}</p> : null}
         </div>
       </div>

@@ -12,6 +12,7 @@ import { authStatePaths, hasCredentials } from './support/auth';
 import { gotoWithBypass } from './support/deploymentProtection';
 import { openMethodCheckoutDialog, settledPackBuyButton } from './support/methodCheckout';
 import { createIssueMonitor, writeFlowAudit } from './support/monitoring';
+import { simulateCheckoutDisplay } from './support/simulatedCheckout';
 
 const ticketUploadFixture = path.resolve(__dirname, './fixtures/ticket-attachment.png');
 const ticketUploadFixtureName = path.basename(ticketUploadFixture);
@@ -62,7 +63,8 @@ test.describe('User Extended Flows', () => {
       steps.push('Open subscription management and verify subscription cards');
       await page.getByRole('button', { name: '订阅管理' }).click();
       await expect(page.getByText('会员订阅')).toBeVisible({ timeout: 10000 });
-      await expect(page.getByText('积分加油包')).toBeVisible({ timeout: 10000 });
+      // The section heading is "积分包" (walkthrough item 10); other text on this page also contains 积分包, so match the heading exactly.
+      await expect(page.getByRole('heading', { name: '积分包', exact: true })).toBeVisible({ timeout: 10000 });
 
       steps.push('Open credits records and verify the overview');
       await page.getByRole('button', { name: '积分记录' }).click();
@@ -95,6 +97,7 @@ test.describe('User Extended Flows', () => {
   });
 
   test('should route subscription purchase actions into a real next step instead of failing silently', async ({ page }, testInfo) => {
+    const blockedPaymentWrites = process.env.RELEASE_PREFLIGHT_ISOLATED === '1' ? await simulateCheckoutDisplay(page) : null;
     const steps: string[] = [];
     const monitor = createIssueMonitor(page);
     let actual = 'Subscription purchase action reached a real next step';
@@ -127,6 +130,7 @@ test.describe('User Extended Flows', () => {
         await page.keyboard.press('Escape');
       }
 
+      if (blockedPaymentWrites) expect(blockedPaymentWrites()).toBe(0);
       const blockingIssues = monitor.getIssues('P1');
       expect(blockingIssues, JSON.stringify(blockingIssues, null, 2)).toEqual([]);
     } catch (error) {

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { openRouterAdapter } from '../bill2/openRouterAdapter';
-import { openRouterBound } from '../bill2/openRouterPolicy';
+import { openRouterAdapter } from '../turn/provider/openRouterAdapter';
+import { openRouterBound } from '../turn/provider/openRouterPolicy';
 import { FUSION_INPUT_CAP, assertSnapshotSize, fusionRequestBody } from './request';
 
 const providerLimits = { providerSlug: 'anthropic', contextTokens: 200000, promptUsdPerMillion: '3', completionUsdPerMillion: '15', requestUsd: '0' };
@@ -31,6 +31,21 @@ describe('Fusion request bytes', () => {
     expect(FUSION_INPUT_CAP).toBe(90000);
     expect(() => assertSnapshotSize('好'.repeat(29990), { a: 'x'.repeat(100) })).toThrow('FUSION_INPUT_TOO_LARGE');
     expect(() => assertSnapshotSize('x'.repeat(89000), { a: 'x' })).not.toThrow();
+  });
+  it('marks no cache breakpoint, also on an Anthropic route with a write price (one request per seat or column, never read again)', async () => {
+    const cachedLimits = { ...providerLimits, cacheWriteUsdPerMillion: '3.75' };
+    const cachedPolicy = { ...policy, providerLimits: cachedLimits, upperUsd: openRouterBound(cachedLimits, 8192).upperUsd };
+    const history = [{ role: 'user' as const, content: 'q1' }, { role: 'assistant' as const, content: 'a1' }];
+    const body = JSON.parse(fusionRequestBody(cachedPolicy, { ...request, history }, 4096));
+    expect(body.messages).toEqual([{ role: 'system', content: request.instructions }, ...history, { role: 'user', content: request.input }]);
+    expect(JSON.parse(fusionRequestBody(cachedPolicy, request, 4096)).messages)
+      .toEqual([{ role: 'system', content: request.instructions }, { role: 'user', content: request.input }]);
+    expect(fusionRequestBody(cachedPolicy, { ...request, history }, 4096)).not.toContain('cache_control');
+    const transport = vi.fn<typeof fetch>(async () => new Response('data: [DONE]\n\n'));
+    const adapter = openRouterAdapter({ credential: async () => 'LOCAL_SYNTHETIC_KEY', transport, allowWorkspaceRead: true, allowAgentTools: true });
+    const sent = fusionRequestBody(cachedPolicy, { ...request, history }, 4096);
+    await adapter.dispatch({ input: sent }, { ...cachedPolicy, outputLimit: 4096, upperUsd: openRouterBound(cachedLimits, 4096).upperUsd });
+    expect(transport.mock.calls[0]?.[1]?.body).toBe(sent);
   });
   it('is accepted by the provider adapter exactly as built', async () => {
     const transport = vi.fn<typeof fetch>(async () => new Response('data: [DONE]\n\n'));

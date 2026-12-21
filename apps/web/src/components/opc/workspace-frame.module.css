@@ -4,9 +4,28 @@
  --color-primary:#242424;--color-secondary:#444;
  --scroll-thumb:#c4c4c4;--scroll-track:transparent;
  --primary:0 0% 13%;--primary-foreground:0 0% 100%;
- height:100dvh;overflow:hidden;background:#f7f7f7;color:#262626;color-scheme:light;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-width:thin;
+ /* The shadcn variables and the state aliases ui/ components read (UI-UNIFY A0, as light-tokens.module.css `.light`): without them a Textarea,
+    a skeleton or an outline Button inside the workbench carried the dark root values. */
+ --background:0 0% 100%;--foreground:0 0% 15%;--card:0 0% 100%;--card-foreground:0 0% 15%;--popover:0 0% 100%;--popover-foreground:0 0% 15%;
+ --secondary:0 0% 96%;--secondary-foreground:0 0% 15%;--muted:0 0% 96%;--muted-foreground:0 0% 47%;--accent:0 0% 96%;--accent-foreground:0 0% 15%;
+ --destructive:0 46% 44%;--destructive-foreground:0 0% 100%;--border:0 0% 90%;--input:0 0% 90%;--ring:0 0% 15%;
+ --bg-elevated:#fff;--border-secondary:#e5e5e5;--text-disabled:#aaa;
+ --success:#2f6a3b;--success-bg:#f1f7f2;--warning:#76592a;--warning-bg:#faf6ee;--error:#a23b3b;--error-bg:#fcf1f1;--info:#2563a8;--info-bg:rgba(37,99,168,.08);
+ --color-primary-10:rgba(36,36,36,.06);--color-primary-20:rgba(36,36,36,.1);--color-primary-30:rgba(36,36,36,.16);
+ --color-error:var(--error);--border-default:var(--border-primary);
+ height:calc(100dvh - var(--consent-bar-space, 0px));overflow:hidden;background:#f7f7f7;color:#262626;color-scheme:light;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-width:thin;
  font:400 16px/24px var(--font-primary);
 }
+/* The canvas behind the rail and the panels: the landing page's morning light (dawn-l.module.css: gold, lilac, peach), very
+   faint. Owner 2026-11-12: the signed-in pages were plain white, but the conversation must not be distracted from. So the
+   light lies on the canvas only, where the rail and the gaps are; the reading panels stay white, and the top bar and the
+   announcement keep their own backgrounds. Still (no animation), over the same #f7f7f7 the page's first frame is painted in. */
+.workspace{background:
+  radial-gradient(34% 46% at 0% 22%,rgba(255,178,56,.16),transparent 72%),
+  radial-gradient(30% 40% at 6% 100%,rgba(190,170,255,.13),transparent 72%),
+  radial-gradient(38% 30% at 100% 0%,rgba(255,176,150,.10),transparent 72%),
+  #f7f7f7}
+.workspace :global(.skeleton){background:#ebebeb}
 .workspace *{box-sizing:border-box;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-width:thin}
 .workspace *::-webkit-scrollbar{width:7px;height:7px}.workspace *::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border-radius:9px}.workspace *::-webkit-scrollbar-thumb:hover{background:#999}
 .workspace button,.workspace input,.workspace textarea{font:inherit}
@@ -14,15 +33,37 @@
 .global a{text-decoration:none;color:#262626}
 .brand{display:flex;align-items:center;gap:9px;font-size:20px;font-weight:600;letter-spacing:-.03em}
 .brand img{width:28px;height:28px;border-radius:7px;object-fit:contain;background:#222}
-.global nav{display:flex;align-items:center;gap:8px;height:100%}
+.global nav{display:flex;align-items:center;gap:8px;height:100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+.global nav::-webkit-scrollbar{display:none}
+.global nav a{flex:none}
+@media(max-width:639px){.global nav a.wideOnly{display:none}}
 .global nav a{display:flex;align-items:center;height:100%;padding:0 13px;color:#666;font-size:14px}
 .global nav a[aria-current=page]{border-bottom:1px solid #555;color:#262626;font-weight:500}
 .globalEnd{display:flex;align-items:center;margin-left:auto;color:#444}.globalEnd button{border:1px solid #e8e8e8;background:#fff}
-.announcement{height:40px;display:flex;align-items:center;justify-content:center;position:relative;padding:0 48px;background:#efefef;color:#444;font-size:13px;font-weight:500;line-height:20px}
-.announcement span{position:absolute;left:12px;font-size:10px;color:#6b6b6b}.announcement strong{font-weight:500}
-.announcement{gap:10px}.announcement a{margin-left:10px;color:#0a66cc;font-size:12px;text-decoration:none}.announcement a:hover{text-decoration:underline}.announcement>button{position:absolute;right:16px;top:8px;display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:4px;background:transparent;color:#333;cursor:pointer}.announcement>button:hover{background:#e9e9e9}
-.shell{height:calc(100dvh - 100px);display:grid;grid-template-columns:264px minmax(0,1fr);gap:8px;padding:6px 8px 6px 0;overflow:hidden}
-.shell.noNotice{height:calc(100dvh - 60px)}
+/*
+ * The announcement under the top bar (AnnouncementBar; Owner 2026-11-12: no longer "一片灰再加一点字", in the landing page's look and
+ * with its kind of motion). The landing page's morning light, gold to peach to lilac, lies along the bar and drifts slowly; the line
+ * stands on it in ink with a small ink button, as the landing page's buttons are. The bar is 40px tall as it always was, so nothing
+ * around it moves. A long line gives way (it is cut with an ellipsis) before the button does.
+ */
+.announcement{position:relative;isolation:isolate;overflow:hidden;height:40px;display:flex;align-items:center;justify-content:center;gap:10px;padding:0 52px;background:#fff1cf;color:#262626;font-size:13px;font-weight:500;line-height:20px}
+/* The light: twice the bar's width, its second half the same as its first, so moving it left by half its width comes back to where it began. */
+.announcement::before{content:'';position:absolute;inset:0 -100% 0 0;z-index:-1;background:linear-gradient(100deg,#fff1cf 0%,#ffe2d6 16.66%,#efe7fd 33.33%,#fff1cf 50%,#ffe2d6 66.66%,#efe7fd 83.33%,#fff1cf 100%)}
+.announcement span{position:absolute;left:12px;font-size:10px;color:#6b5a2e}
+.announcementMark{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#ffd27a,#ff9f6b);color:#fff}
+.announcement strong{min-width:0;overflow:hidden;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.announcement a{display:inline-flex;align-items:center;flex:none;gap:4px;height:26px;padding:0 12px;border-radius:99px;background:linear-gradient(180deg,#3a3835,#1d1c1a);box-shadow:inset 0 1px 0 rgba(255,255,255,.18);color:#fff;font-size:12px;font-weight:500;text-decoration:none;white-space:nowrap}
+.announcement a:focus-visible,.announcement>button:focus-visible{outline:2px solid #262626;outline-offset:2px}
+.announcement>button{position:absolute;right:10px;top:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:#55524c;cursor:pointer}.announcement>button:hover{background:rgba(38,38,38,.08)}
+@media(prefers-reduced-motion:no-preference){
+ .announcement::before{animation:announcementDrift 18s linear infinite}
+ .announcementMark svg{animation:announcementTwinkle 3.6s ease-in-out infinite}
+ .announcement a svg{transition:translate .2s cubic-bezier(.16,1,.3,1)}.announcement a:hover svg{translate:2px 0}
+}
+@keyframes announcementDrift{to{translate:-50% 0}}
+@keyframes announcementTwinkle{0%,62%,100%{scale:1;rotate:0deg}80%{scale:1.28;rotate:18deg}}
+.shell{height:calc(100dvh - 100px - var(--consent-bar-space, 0px));display:grid;grid-template-columns:264px minmax(0,1fr);gap:8px;padding:6px 8px 6px 0;overflow:hidden}
+.shell.noNotice{height:calc(100dvh - 60px - var(--consent-bar-space, 0px))}
 .shell.withRight{grid-template-columns:264px minmax(0,1fr) 330px}
 .rail{display:flex;flex-direction:column;min-width:0;min-height:0;padding:0 8px 16px;background:transparent}
 .railMobile,.mobileBar,.mobileGlobalMenu,.mobileRightToggle{display:none}
@@ -34,6 +75,9 @@
 .navIcon{display:block;flex:none;width:20px;height:20px}
 .railNav a:hover,.railNav button:hover:not(:disabled){background:#faf9f5}.railNav a[aria-current=page]{background:#faf4e5}.railNav button:disabled{color:#555;cursor:default}.railNav small{margin-left:auto;color:#6b6b6b;font-size:10px}
 .history{flex:1;min-height:0;margin-top:8px;margin-right:-3px;padding-right:3px;overflow:auto;scrollbar-width:thin}
+/* A short desktop window (a 768px-high laptop leaves about 650px): with the two member tools the entries above the list would
+   squeeze it to nothing. The rail then scrolls as a whole and the list keeps a usable height, as the phone drawer does below. */
+@media(min-width:640px) and (max-height:780px){.rail{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}.rail .history{min-height:120px}}
 .history details{margin:2px 0}
 .history summary{display:flex;align-items:center;justify-content:space-between;list-style:none;cursor:pointer;padding:8px 10px;color:#444;font-size:13px;font-weight:550}
 .history summary::-webkit-details-marker{display:none}
@@ -46,7 +90,7 @@
 .accountRename{flex:1;min-width:0;height:27px;padding:3px 7px;border:1px solid #bbb;border-radius:5px;background:#fff;color:#333;font-size:12px}
 .thread,.strategy{display:block;max-width:100%;padding:9px 10px;border-radius:8px;text-decoration:none;color:#333;font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thread:hover,.strategy:hover{background:#efefef}
-.thread[aria-current=page]{background:#fff9e9}
+.thread[aria-current=page],.strategy[aria-current=page]{background:#fff9e9}
 .strategy{border:1px solid #f3eee1;border-radius:6px;background:#faf8f2;padding:8px;margin:2px 0;color:#555}.strategy svg{display:inline-block;vertical-align:middle;margin-right:4px;color:#a18348}
 .strategy:hover{background:#f7f1e2}
 .strategy small{display:block;color:#6b6b6b;font-size:10px}
@@ -68,15 +112,24 @@
 .rightToggle button{border:0;background:#fff;color:#6b6b6b;width:30px;height:30px;border-radius:7px}
 .rightToggle button:hover{background:#f4f4f4}
 @media(max-width:1100px){.shell,.shell.withRight{grid-template-columns:224px minmax(0,1fr)}.shell.withRight{grid-template-columns:224px minmax(0,1fr) 300px}}
-@media(max-width:920px){.shell,.shell.withRight{grid-template-columns:204px minmax(0,1fr)}.shell.withRight>.right{position:fixed;right:8px;top:102px;bottom:8px;width:min(380px,calc(100vw - 25px));z-index:20;box-shadow:0 10px 30px #0002}}
-@media(max-width:700px){
- .global{height:56px;padding:0 12px;gap:18px}.brand{font-size:19px;gap:8px}.global nav{flex:1;justify-content:space-between;gap:10px}.global nav a{font-size:12px;padding:0 2px;white-space:nowrap}.global nav a:last-child{font-size:11px}.mobileGlobalMenu{display:grid;place-items:center;flex:none;width:32px;height:22px;padding:1px 6px;border:0;background:none;color:#333}
- .announcement{height:40px;font-size:11px}
+@media(max-width:920px){.shell,.shell.withRight{grid-template-columns:204px minmax(0,1fr)}.shell.withRight>.right{position:fixed;right:8px;top:102px;bottom:calc(8px + var(--consent-bar-space, 0px));width:min(380px,calc(100vw - 25px));z-index:20;box-shadow:0 10px 30px #0002}}
+@media(max-width:639px){
+ /* Phone top bar: the logo without the word (font-size 0 keeps "Graylum" as the link's name for screen readers, as the home page does),
+    a 40px menu button, the three links at a readable size, and the language switch. Nothing shrinks: at 360px the row is 328px wide, so
+    the switch on the right is no longer cut off by the frame (global-header-phone.browser.test.tsx). */
+ .global{height:56px;padding:0 12px;gap:10px}.brand{flex:none;font-size:0;gap:0}.global nav{flex:none;gap:2px}.global nav a{font-size:13px;padding:0 8px;white-space:nowrap}
+ .mobileGlobalMenu{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:8px;background:none;color:#333}.mobileGlobalMenu:active{background:#f1f1f2}
+ .globalEnd{flex:none}
+ .announcement{justify-content:flex-start;gap:8px;padding:0 44px 0 12px;font-size:12px}
  .announcement span{display:none}
- .shell,.shell.withRight{height:calc(100dvh - 96px);grid-template-columns:minmax(0,1fr);padding:4px}
- .shell.noNotice{height:calc(100dvh - 56px)}
+ .announcement a{padding:0 10px;font-size:11.5px}
+ .shell,.shell.withRight{height:calc(100dvh - 96px - var(--consent-bar-space, 0px));grid-template-columns:minmax(0,1fr);padding:4px}
+ .shell.noNotice{height:calc(100dvh - 56px - var(--consent-bar-space, 0px))}
  .center,.right{border-radius:24px}
- .rail{display:none;position:fixed;inset:96px auto 0 0;width:min(272px,86vw);padding:0 8px 16px;background:#fff;z-index:30;box-shadow:0 4px 20px #02041a29}
+ .rail{display:none;position:fixed;inset:96px auto var(--consent-bar-space, 0px) 0;width:min(272px,86vw);padding:0 8px 16px;background:#fff;z-index:30;box-shadow:0 4px 20px #02041a29;overflow-y:auto;overscroll-behavior:contain}
+ /* The drawer gets shorter while the consent bar shows (--consent-bar-space): the list keeps a usable height and the drawer scrolls
+    as a whole instead of squeezing the list to nothing under the fixed rows (ANALYTICS-CONSENT follow-up). */
+ .rail .history{min-height:120px}
  .navOpen>.rail{display:flex}.railMobile{display:flex;align-items:center;min-height:46px;padding:0 12px}.railMobile button{padding:0;border:0;background:none;color:#262626;font-size:16px;cursor:pointer}
  .mobileRightToggle{position:absolute;right:12px;top:12px;z-index:3;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;background:#fff;color:#444}
  .shell.withRight>.right{display:none;top:90px;bottom:5px;right:4px;width:min(380px,calc(100vw - 8px))}
@@ -87,7 +140,8 @@
 .profile{width:100%;gap:10px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:14px;line-height:20px;cursor:pointer}.profile:hover{background:#eee}
 .popoverDismiss{position:fixed;inset:0;z-index:45;border:0;background:transparent;cursor:default}.bottomPopover{position:fixed;z-index:46;width:272px;overflow:auto;border-radius:12px;background:#fff;box-shadow:0 8px 32px #0000001a,0 2px 8px #0000000d;color:#28251e;font-size:14px}.bottomPopover>a,.bottomPopover>button{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:8px 16px;border:0;background:#fff;color:#333;text-align:left;text-decoration:none;font-size:13px}.bottomPopover>a:hover,.bottomPopover>button:hover{background:#f7f7f7}.popoverFoot{padding:12px 16px;border-top:1px solid #e7e7e7}.popoverFoot a{color:#333;text-decoration:none;font-size:13px}.profileHead{display:flex;gap:11px;align-items:center;padding:16px}.profileHead strong,.profileHead small{display:block;overflow:hidden;max-width:206px;text-overflow:ellipsis;white-space:nowrap}.profileHead strong{font-weight:550}.profileHead small{color:#6b6b6b;font-size:11px}
 .feedbackBackdrop{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:#0005}.feedbackDialog{width:min(480px,100%);max-height:calc(100dvh - 32px);overflow:auto;border-radius:16px;background:#fff;box-shadow:0 18px 56px #0003}.feedbackDialog header{display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid #eee}.feedbackDialog h2{font-size:20px;font-weight:500}.feedbackDialog header button{display:grid;place-items:center;width:28px;height:28px;border:0;background:none}.feedbackBody{padding:20px 24px 24px}.feedbackBody>p{margin:0 0 15px;color:#6b6b6b;font-size:13px}.feedbackBody label{display:block;margin:14px 0 0;color:#555;font-size:13px}.feedbackBody input,.feedbackBody select,.feedbackBody textarea{display:block;width:100%;margin-top:7px;padding:10px 12px;border:1px solid #e5e5e5;border-radius:8px;background:#fff;color:#262626;font-size:14px}.feedbackBody textarea{min-height:120px;resize:none}.feedbackBody footer{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:22px}.feedbackBody footer a{color:#666;text-decoration:none;font-size:12px}.feedbackBody footer button{padding:8px 14px;border:0;border-radius:8px;background:#28251e;color:#fff;font-size:13px}.feedbackBody footer button:disabled{opacity:.5}.feedbackError{color:#a33830!important}
-@media(max-width:700px){.bottomPopover{left:8px!important;right:8px;width:auto;max-height:calc(100dvh - 20px)!important}}
+@media(max-width:639px){.bottomPopover{left:8px!important;right:8px;width:auto;max-height:calc(100dvh - 20px)!important}}
+@media(max-width:340px){.global{padding:0 8px;gap:6px}.global nav a{padding:0 6px}}
 
 .inlineRename{flex:1;min-width:0;height:34px;margin:3px 0;padding:4px 8px;border:1px solid #8c8c8c;border-radius:7px;background:#fff;color:#222;font-size:12px}
 .profileHead{min-height:77px}
@@ -105,4 +159,61 @@
 .bottomPopover:has(.profileHead){width:284px;padding-bottom:10px}.profileHead{padding:20px 18px}.profileHead .avatar{width:38px;height:38px;font-size:16px}.profileHead>span:last-child{min-width:0}.profileHead small{margin-top:5px}
 .membership{margin:0 10px 10px;border-radius:11px;background:#f7f7f7;font-size:12px}.membership>a{display:flex;flex-direction:column;gap:14px;padding:16px 12px;border-radius:inherit;color:#444;text-decoration:none}.membership>a>span:first-child{font-weight:600;color:#28251e}.membershipLink{display:flex;align-items:center;justify-content:space-between;gap:12px}.membership>a:hover{background:#f0f0f0;color:#111}
 .bottomPopover:has(.profileHead)>a,.bottomPopover:has(.profileHead)>button{width:calc(100% - 20px);min-height:42px;margin:0 10px;padding:10px 12px;border-radius:6px}.bottomPopover:has(.profileHead)>a:nth-of-type(2){margin-top:7px;border-top:1px solid #ededed;border-radius:0}
-@media(max-width:700px){.bottomPopover:has(.profileHead){width:auto}}
+@media(max-width:639px){.bottomPopover:has(.profileHead){width:auto}}
+/*
+ * A phone with the bottom bar (PhoneTabs; Owner 2026-11-12, phone plan A: every area but the conversation and topics pages, marked
+ * data-tabs). Hide only the drawer button. Keep the three global links and end the page above the bottom bar.
+ */
+.phoneTitle{display:none}
+@media(max-width:639px){
+ .workspace[data-tabs] .mobileGlobalMenu{display:none}
+ .workspace[data-tabs] .shell,.workspace[data-tabs] .shell.withRight{height:calc(100dvh - 96px - 56px - env(safe-area-inset-bottom, 0px) - var(--consent-bar-space, 0px))}
+ .workspace[data-tabs] .shell.noNotice{height:calc(100dvh - 56px - 56px - env(safe-area-inset-bottom, 0px) - var(--consent-bar-space, 0px))}
+ /* The 对话 page: the rail's own list of platforms, accounts and work is the page. Its function links are the 功能 page's, and its
+    foot (feedback, credits, the account) is the 我的 page's, so neither shows here. */
+ /* It scrolls as a whole when the screen is short (the consent bar showing), as the drawer does, so its list is never squeezed to nothing. */
+ .workspace[data-area=history] .rail{display:flex;position:static;inset:auto;width:auto;padding:0 12px 8px;background:transparent;box-shadow:none;z-index:auto}
+ .workspace[data-area=history] .center,.workspace[data-area=history] .railMobile,.workspace[data-area=history] .railNav,.workspace[data-area=history] .railBottom{display:none}
+ .workspace[data-area=history] .phoneTitle{display:block;margin:10px 4px 0;font-size:28px;font-weight:700;letter-spacing:-.03em;line-height:1.2;color:#1f1e1c}
+ .workspace[data-area=history] .newConversation{height:48px;margin:12px 0 6px;border-radius:99px;font-size:15px}
+ .workspace[data-area=history] .thread,.workspace[data-area=history] .strategy{padding:12px 12px}
+}
+/*
+ * An announcement this browser closed (the mark on <html>, set before the first paint: lib/announcement.ts). The server's HTML always
+ * has the bar, so until the page's scripts have taken over, these keep it out and give the shell the height it has without it; once
+ * they have, the bar is not drawn at all and .noNotice says the same.
+ */
+:global(html[data-announcement-closed]) .announcement{display:none}
+:global(html[data-announcement-closed]) .shell{height:calc(100dvh - 60px - var(--consent-bar-space, 0px))}
+@media(max-width:639px){
+ :global(html[data-announcement-closed]) .shell,:global(html[data-announcement-closed]) .shell.withRight{height:calc(100dvh - 56px - var(--consent-bar-space, 0px))}
+ :global(html[data-announcement-closed]) .workspace[data-tabs] .shell,:global(html[data-announcement-closed]) .workspace[data-tabs] .shell.withRight{height:calc(100dvh - 56px - 56px - env(safe-area-inset-bottom, 0px) - var(--consent-bar-space, 0px))}
+}
+/*
+ * A phone's conversation and topics pages (the areas without the bottom bar; Owner 2026-11-12, phone plan A, screens A3 and C1).
+ * The page is the whole screen: no site bar and no announcement above it, one row with the way back to the list of conversations,
+ * and the page ends where the on-screen keyboard begins (--keyboard-inset, use-keyboard-inset.ts), so the message box at its foot
+ * is never under the keyboard. The right panel (the positioning checklist, a conversation's results) rises from the bottom edge.
+ */
+@media(max-width:639px){
+ .workspace:not([data-tabs]) .global,.workspace:not([data-tabs]) .announcement{display:none}
+ .workspace:not([data-tabs]) .shell,.workspace:not([data-tabs]) .shell.withRight,.workspace:not([data-tabs]) .shell.noNotice{
+  height:calc(100dvh - var(--consent-bar-space, 0px) - var(--keyboard-inset, 0px));padding:0}
+ .workspace:not([data-tabs]) .center{border-radius:0;box-shadow:none}
+ .workspace:not([data-tabs]) .mobileBar{display:flex;align-items:center;flex:none;height:48px;padding:0 52px 0 2px;border-bottom:1px solid #f0f0f0;background:#fff}
+ .mobileBar a{display:inline-flex;align-items:center;gap:1px;min-height:44px;padding:0 12px 0 6px;border-radius:12px;color:#1f1f1f;font-size:16px;text-decoration:none}
+ .mobileBar a:active{background:#f1f1f2}
+ .workspace:not([data-tabs]) .mobileRightToggle{top:2px;right:4px;width:44px;height:44px;border-radius:12px;background:none}
+ .workspace:not([data-tabs]) .shell.withRight>.right{top:auto;right:0;bottom:var(--consent-bar-space, 0px);left:0;width:100%;
+  height:min(78dvh,calc(100dvh - 56px - var(--consent-bar-space, 0px)));border-radius:24px 24px 0 0;box-shadow:0 0 0 100vmax rgba(0,0,0,.4);
+  padding-bottom:env(safe-area-inset-bottom, 0px)}
+}
+@media(max-width:639px) and (prefers-reduced-motion:no-preference){
+ .workspace:not([data-tabs]) .shell.withRight.mobileRightOpen>.right{animation:phoneSheetRise .26s cubic-bezier(.32,.72,0,1)}
+}
+@keyframes phoneSheetRise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+/* POSITIONING-LAYOUT: a page's own phone row (title, step, 清单 button) fills the row after the way back. */
+@media(max-width:639px){.workspace:not([data-tabs]) .mobileBarOwn{gap:4px;padding:0 8px 0 2px}.mobileBarOwn>a{flex:none;padding:0 4px}}
+
+.topicDelete{display:grid;place-items:center;flex:none;width:32px;height:36px;border:0;border-radius:7px;color:#737373;background:transparent;cursor:pointer}
+.topicDelete:hover,.topicDelete:focus-visible{color:#c73535;background:#fff0f0}

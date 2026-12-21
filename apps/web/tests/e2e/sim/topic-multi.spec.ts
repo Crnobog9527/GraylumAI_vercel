@@ -1,0 +1,94 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test, expect } from './fixtures';
+import { db, seed, signIn } from './support';
+
+// Real local app and DB. Only the AI turn is simulated. Use the same fixture and close path as the DB topic tests.
+test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', async ({ page }) => {
+  test.setTimeout(240_000);
+  const sql = db(), actor = seed().users.carol.id;
+  for (const file of ['content-erasure/fixture.sql', 'turn-core/report-fixture.sql']) {
+    await sql.unsafe(readFileSync(resolve('../../packages/db/tests', file), 'utf8')).simple();
+  }
+  const [{ src }] = await sql`select turn_test.topic_source(${actor}) src`;
+  const path = '/app/positioning/' + src.draft + '/topics';
+  const sent: string[] = [];
+  await page.route('**/api/turn/topic', async route => {
+    const { draftId, sessionId, requestId, input } = route.request().postDataJSON();
+    expect(draftId).toBe(src.draft);
+    expect(sessionId).not.toBe(src.topicSession);
+    sent.push(sessionId);
+    const [{ source }] = await sql`select topic_turn_source_session(${actor},${draftId},${requestId},${sessionId}) source`;
+    expect(source.sessionId).toBe(sessionId);
+    const body = JSON.stringify([{ id: randomUUID(), platform: src.platform, account: src.account,
+      title: '如何在雨天拍街景', brief: '倒影构图', day: '2026-12-23', contentType: 'article' }]);
+    const policy = { q: 100, uTurnUsd: 0.1, gCredits: 30, minCredits: 10, uModelCredits: 30, historyItems: 100, inputBytes: 1000,
+      limits: { model: 1, paidTools: 0, freeTools: 0 }, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 } };
+    const [{ opened }] = await sql`select turn_open(${actor},${sessionId},${requestId},'chat',${sql.json(policy)}) opened`;
+    const messages = [{ role:'user', content:input }, { role:'assistant', content:body }];
+    await sql`select turn_close(${actor},${opened.turnId},'completed',${sql.json(messages)},true,false,null)`;
+    const result = { type:'result', turnId:opened.turnId, body, chargedCredits:0 };
+    await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify(result)+'\n\n'});
+  });
+  await signIn(page, 'carol');
+  await page.evaluate(id => localStorage.setItem('opc-topic-input:'+id,'原来的草稿'),src.draft);
+  await page.goto(path+'?session='+src.topicSession);
+  const box = page.getByRole('textbox',{name:'消息'});
+  await expect(box).toHaveText('原来的草稿',{timeout:60000});
+  const create = page.locator('a[href="' + path + '?new=1"]');
+  await expect(create).toBeVisible({timeout:60000});
+  await create.click();
+  await expect(page).toHaveURL(path+'?new=1');
+  const start = page.getByRole('button',{name:'开始选题对话'});
+  await expect(start).toBeEnabled({timeout:20000});
+  expect(sent).toEqual([]);
+  await start.click();
+  await expect(page).toHaveURL(/topics\?session=/);
+  const second = new URL(page.url()).searchParams.get('session');
+  const adopt = page.getByRole('button',{name:'采用这个选题'});
+  await expect(adopt).toBeEnabled({timeout:45000});
+  await page.reload();
+  await expect(adopt).toBeEnabled();
+  expect(sent).toEqual([second]);
+  await expect(box).toHaveText('');
+  await box.fill('第二条的草稿');
+  await adopt.click();
+  await expect(page.getByRole('link',{name:'继续这条内容工作'})).toBeVisible();
+  await page.getByRole('link',{name:/第一周选题/}).first().click();
+  await expect(page).toHaveURL(path+'?session='+src.topicSession);
+  await expect(box).toHaveText('原来的草稿');
+  await expect(adopt).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'继续内容工作 →'})).toHaveCount(0);
+  await page.goBack();
+  await expect(box).toHaveText('第二条的草稿');
+  await page.goForward();
+  await expect(box).toHaveText('原来的草稿');
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto('/app/chats');
+  await expect(create).toBeVisible();
+  const secondLink = page.locator('a[href="' + path + '?session=' + second + '"]');
+  await expect(secondLink).toContainText('选题对话 2');
+  await secondLink.click();
+  await expect(box).toHaveText('第二条的草稿');
+  await page.goto('/app/chats');
+  await page.getByRole('link',{name:/第一周选题/}).first().click();
+  await expect(box).toHaveText('原来的草稿');
+  await page.goto('/app/chats');
+  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+  await expect.poll(async () => (await sql`select count(*)::int as n from opc_topic_workspaces
+    where actor_id=${actor} and draft_id=${src.draft} and erased_at is null`)[0].n).toBe(1);
+  await page.reload();
+  await expect(page.getByRole('link',{name:/第一周选题/}).first()).toBeVisible();
+  await expect(page.getByRole('link',{name:/选题对话 2/})).toHaveCount(0);
+  await expect(page.getByText('如何在雨天拍街景',{exact:true}).first()).toBeVisible();
+  await page.goto(path);
+  await expect(box).toHaveText('原来的草稿');
+  await page.goto(path+'?session='+second);
+  await expect(page.getByRole('alert').filter({hasText:'当前工作空间不可用'})).toBeVisible({timeout:30000});
+  expect(sent).toEqual([second]);
+});

@@ -1,10 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
 import { erasureRpcDiagnostic } from './rpcDiagnostics';
-import type { BillingRpc } from '../bill2/service';
+import type { BillingRpc } from '../turn/provider/frozenRun';
 import {
-  batchSchema, beginSchema, contentRemaining, detachSchema, financialSchema, localSchema,
-  recoverySchema, resultSchema, storageReadySchema, storageSchema, workSchema,
+  batchSchema, beginSchema, contentRemaining, localSchema,
+  resultSchema, storageReadySchema, storageSchema, workSchema,
 } from './processorContracts';
 
 export interface ErasureStorageAdapter {
@@ -24,6 +24,12 @@ type Input = {
   budget?: { now?: () => number; deadline?: number; maxPages?: number; operationTimeoutMs?: number; storagePassTimeoutMs?: number };
 };
 class ProcessorFault extends Error {}
+/** Local cleanup is one bounded transaction, but its business prune still visits every listed leaf table
+ * (cost follows the whole database, not this account): on staging's Micro DB it takes about 3 s cold, so the
+ * generic 2 s window timed out on every pass after the transaction had committed and Auth was never reached.
+ * The server role's statement_timeout (8 s) still bounds it; waiting slightly longer lets a server cancel
+ * arrive as a definite error instead of an uncertain timeout. */
+export const LOCAL_CLEANUP_TIMEOUT_MS = 8_500;
 
 /** One closed subject, separate RPC transactions, bounded pages. Injected adapters own their actual I/O. */
 export async function processAccountErasure(input: Input): Promise<ErasureProcessResult> {
@@ -51,14 +57,14 @@ export async function processAccountErasure(input: Input): Promise<ErasureProces
       })]);
     } finally { if (timer) clearTimeout(timer); }
   };
-  const rpc = async (name: string, args: Record<string, unknown>) => {
+  const rpc = async (name: string, args: Record<string, unknown>, operationBudget = timeout) => {
     if (databaseUncertain) throw new ProcessorFault('ERASURE_RPC_UNCERTAIN');
     // Do not send a mutation whose response window is already shorter than its contract.
     // Otherwise an expected pass boundary is misreported as an uncertain committed write.
     if (deadline - now() < timeout) throw new ProcessorFault('ERASURE_BUDGET_EXHAUSTED');
     let sent = false;
     try {
-      const response = await bounded(() => { sent = true; return input.database.rpc(name, args); });
+      const response = await bounded(() => { sent = true; return input.database.rpc(name, args); }, operationBudget);
       if (!response || response.error) {
         error(erasureRpcDiagnostic(name, response?.error));
         throw new ProcessorFault('ERASURE_RPC_FAILED');
@@ -76,22 +82,13 @@ export async function processAccountErasure(input: Input): Promise<ErasureProces
     }
   };
   const actor = { p_profile_id: input.profileId };
-  const inventory = async (after: string | null = null) => {
+  const inventory = async () => {
     const value = workSchema.parse(await rpc('account_erasure_work_batch', {
-      ...actor, p_limit: 20, p_after_run_id: after,
+      ...actor, p_limit: 20, p_after_run_id: null,
     }));
     if (requestId && requestId !== value.requestId) throw new ProcessorFault('ERASURE_IDENTITY_CHANGED');
     requestId = value.requestId;
-    if (new Set(value.runs).size !== value.runs.length || (value.nextRunId !== null && !value.runs.includes(value.nextRunId))) {
-      throw new ProcessorFault('ERASURE_INVALID_RESULT');
-    }
     return value;
-  };
-  const batch = (value: unknown) => {
-    const parsed = batchSchema.parse(value);
-    report.remaining += parsed.remaining; report.manualReview += parsed.manualReview ?? 0;
-    if (parsed.reason && parsed.reason !== 'no_runtime_binding') error('ERASURE_CONTENT_PENDING');
-    return parsed;
   };
   const attempt = async (operation: () => Promise<void>) => {
     try { await operation(); } catch (caught) {
@@ -100,53 +97,13 @@ export async function processAccountErasure(input: Input): Promise<ErasureProces
     }
   };
   try {
-    let work = await inventory();
-    const runs: Array<{ id: string; terminal: boolean }> = [];
-    const seen = new Set<string>();
-    for (let page = 0; page < pages; page++) {
-      for (const id of work.runs) {
-        if (seen.has(id)) throw new ProcessorFault('ERASURE_INVALID_RESULT');
-        seen.add(id);
-        await attempt(async () => {
-          const binding = { p_actor_id: input.profileId, p_run_id: id };
-          const cancelled = financialSchema.parse(await rpc('bill2_cancel', binding));
-          if (cancelled.id !== id) throw new ProcessorFault('ERASURE_IDENTITY_CHANGED');
-          const settled = financialSchema.parse(await rpc('bill2_finalize', binding));
-          if (settled.id !== id) throw new ProcessorFault('ERASURE_IDENTITY_CHANGED');
-          const view = financialSchema.parse(await rpc('bill2_read', binding));
-          if (view.id !== id) throw new ProcessorFault('ERASURE_IDENTITY_CHANGED');
-          if (view.executionId) {
-            const recovered = recoverySchema.parse(await rpc('runtime_financial_recovery', {
-              p_actor_id: input.profileId, p_execution_id: view.executionId, p_finish: true,
-            }));
-            if (recovered.executionId !== view.executionId || recovered.runId !== id) throw new ProcessorFault('ERASURE_IDENTITY_CHANGED');
-            if (!['completed', 'cancelled'].includes(recovered.state)) report.remaining++;
-          }
-          const terminal = ['settled', 'refunded'].includes(settled.state) && ['settled', 'refunded'].includes(view.state);
-          if (!terminal) { report.remaining++; report.stage = 'billing_pending'; }
-          runs.push({ id, terminal });
-        });
-      }
-      if (!work.nextRunId) break;
-      if (page === pages - 1) { report.remaining++; error('ERASURE_PAGE_LIMIT'); break; }
-      work = await inventory(work.nextRunId);
-    }
-    for (const name of ['account_erasure_scrub_content', 'account_erasure_scrub_runtime']) {
+    await inventory();
+    // CORE-PATH-V2 (0420): account_erasure_scrub_turns empties the new core-path content; the turn billing records stay.
+    for (const name of ['account_erasure_scrub_content', 'account_erasure_scrub_runtime', 'account_erasure_scrub_turns']) {
       await attempt(async () => {
         const content = contentRemaining(await rpc(name, actor));
         report.remaining += content.remaining;
         if (content.retry) error('ERASURE_CONTENT_PENDING');
-      });
-    }
-    for (const run of runs) {
-      for (const name of ['account_erasure_scrub_receipts', 'account_erasure_scrub_run', 'account_erasure_scrub_calls']) {
-        await attempt(async () => {
-          batch(await rpc(name, { ...actor, p_run_id: run.id, ...(name.endsWith('receipts') ? { p_limit: 100 } : {}) }));
-        });
-      }
-      if (run.terminal) await attempt(async () => {
-        const detached = detachSchema.parse(await rpc('account_erasure_detach_runtime', { ...actor, p_run_id: run.id }));
-        if (!('detached' in detached)) batch(detached);
       });
     }
     for (const [name, tables] of [
@@ -185,7 +142,8 @@ export async function processAccountErasure(input: Input): Promise<ErasureProces
         if (storage.errorCode) error(storage.errorCode);
       }
     });
-    const local = localSchema.parse(await rpc('account_erasure_local_cleanup', { ...actor, p_storage_verified: storageVerified }));
+    const local = localSchema.parse(await rpc('account_erasure_local_cleanup', { ...actor, p_storage_verified: storageVerified },
+      Math.max(timeout, LOCAL_CLEANUP_TIMEOUT_MS)));
     report.remaining += local.remaining; report.manualReview += local.manualReview;
     if (report.manualReview) report.stage = 'billing_pending';
     if (local.errors.length) { error('ERASURE_LOCAL_PENDING'); report.remaining = Math.max(1, report.remaining); }

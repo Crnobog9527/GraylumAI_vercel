@@ -18,7 +18,40 @@ export type PaywallPlanSource = {
   credits: { monthly: number; monthlyBonus: number };
   discount: number;
   checkoutReady: { monthly: boolean; yearly: boolean };
+  /** The plan's own entitlement switches (admin-set, `membership_plans.allow_fusion_*`); absent in an older answer. */
+  allowFusionReview?: boolean;
+  allowFusionCompare?: boolean;
+  /** The two site-wide switches (`fusion_settings` review / compare), the same on every plan; absent or unreadable counts as off. */
+  fusionReviewEnabled?: boolean;
+  fusionCompareEnabled?: boolean;
+  /** How many positioning profiles the plan allows (`membership_plans.positioning_profile_limit`); absent until the catalog returns it. */
+  positioningProfileLimit?: number;
 };
+
+/**
+ * Whether the comparison names a Gold tool: its site-wide switch is on (on every plan in the table; a missing field is off)
+ * and at least one plan on sale carries it. MASTER_PLAN §2.1 (Owner 2026-11-12): "评审团和多模型对比，Gold 专属，跟随后台开关显示".
+ */
+export function fusionRowShown(plans: readonly PaywallPlanSource[], tool: 'review' | 'compare') {
+  const [site, plan] = tool === 'review' ? ['fusionReviewEnabled', 'allowFusionReview'] as const : ['fusionCompareEnabled', 'allowFusionCompare'] as const;
+  return plans.length > 0 && plans.every(item => item[site] === true) && plans.some(item => item[plan] === true);
+}
+
+/**
+ * The lowest plan on sale that carries a member-only tool (the jury, the model comparison), by the plans' own entitlement
+ * switches (`membership_plans.allow_fusion_*`, set by administrators). Null while no plan that was read says so: the
+ * paywall then names no plan ("更高级别会员") instead of guessing one.
+ */
+export function fusionPlanLevel(plans: readonly PaywallPlan[], tool: 'compare' | 'jury'): PaywallLevel | null {
+  const carries = tool === 'jury' ? 'allowFusionReview' : 'allowFusionCompare';
+  return (['pro', 'gold'] as const).find(level => plans.some(plan => plan.level === level && plan[carries] === true)) ?? null;
+}
+
+/** "3 个" for a plan's positioning-profile limit, or null when the catalog did not send a usable number. */
+export function profileLimitLabel(plan: Pick<PaywallPlanSource, 'positioningProfileLimit'> | undefined) {
+  const limit = plan?.positioningProfileLimit;
+  return typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? `${limit} 个` : null;
+}
 
 export type PaywallPlan = PaywallPlanSource & { level: PaywallLevel };
 

@@ -123,7 +123,7 @@ describe('modelRouter error sanitization', () => {
     // MODEL-IDENTITY-GUARD: end users can no longer list models at all.
     const caller = createProtectedCaller({ supabase });
 
-    await expect(caller.getActiveModels()).rejects.toMatchObject<Partial<TRPCError>>({ code: 'FORBIDDEN' });
+    await expect(caller.getAdminModelsDashboard()).rejects.toMatchObject<Partial<TRPCError>>({ code: 'FORBIDDEN' });
   });
 
   it('sanitizes createModel insert failures', async () => {
@@ -182,6 +182,10 @@ describe('modelRouter error sanitization', () => {
   });
 
   it('stores createModel pricing fields as micro-dollars', async () => {
+    // createModel checks the connection after the insert. This test is about what is inserted: without this stand-in it
+    // called the real provider with the fake key and timed out whenever that answer took over five seconds.
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
     const inserted: Array<Record<string, unknown>> = [];
     const supabase = {
       from(table: string) {
@@ -480,7 +484,7 @@ describe('modelRouter error sanitization', () => {
     };
 
     const caller = createProtectedCaller({ role: 'admin', supabase });
-    const result = await caller.getAvailableModels();
+    const result = (await caller.getAdminModelsDashboard()).models;
 
     expect(result).toHaveLength(1);
     for (const field of ['input_token_cost', 'output_token_cost', 'input_token_cost_above_200k',

@@ -54,3 +54,11 @@ it('exports the report text without its data block, then every stored strategy f
   const plain = reportMarkdown(reportSchema.parse({ ...legacy, report: { ...legacy.report, generatedReport } }));
   expect(plain).not.toContain('策略要点');
 });
+it('uses readable field labels in exported prose without mutating the saved version', () => {
+  const body = '## 执行\n详见 topics、roadmap、plan30、funnel、assumptions。';
+  const final = reportSchema.parse({ ...legacy, report: { ...legacy.report, generatedReport: { ...generatedReport, body } } });
+  const text = reportMarkdown(final);
+  expect(text).toContain('选题清单、起号路线图');
+  expect(text).not.toMatch(/plan30|funnel|assumptions/);
+  expect(JSON.stringify(final)).toContain('topics、roadmap');
+});

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { buildCostOverviewFromRows, buildCostTrendFromRows, buildModelDistributionFromRows,
   buildTopUsersFromRows } from './costReport';
 import { buildFinanceUsdOverview } from './financeReport';
-import { buildPerformanceCostStats } from './performanceCostReport';
 import { centsToPico, divRoundPico, picoToUsd, sumUsdPico, usdToPico } from './reportUsd';
 
 const MANY = 3000;
@@ -84,11 +83,6 @@ describe('report totals use exact accumulation', () => {
       usd: EXACT_TOTAL, cost: EXACT_TOTAL, percentage: 100 });
     expect(buildTopUsersFromRows(rows, [], 'usd', 10)[0]).toMatchObject({
       totalUsd: EXACT_TOTAL, totalCost: EXACT_TOTAL });
-  });
-
-  it('performance totals and monthly estimate', () => {
-    expect(buildPerformanceCostStats(rows, 7, 0)).toMatchObject({
-      totalCost: EXACT_TOTAL, avgCostPerRequest: 4.37, estimatedMonthly: 56185.714285714286 });
   });
 
   it('finance recorded cost and estimated profit', () => {

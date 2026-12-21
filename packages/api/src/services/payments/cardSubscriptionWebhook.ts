@@ -16,6 +16,7 @@ import { refundDisputedRenewal } from './disputeRenewalRefund';
 import { observeStripeTestClock, type TestClockOrder } from './stripeTestClock';
 import { closeRefundedTestClockOrder } from './stripeTestClockClose';
 import { logger } from '../../lib/logger';
+import { reportA7sRenewal } from '../analytics/a7s';
 
 const id = (value: string | { id: string } | null | undefined) => typeof value === 'string' ? value : value?.id ?? null;
 type CardSubscriptionOrder = TestClockOrder & { id: string; user_id: string; payment_method: string; purchase_snapshot?: unknown;
@@ -123,6 +124,8 @@ export async function handleCardSubscriptionInvoice(db: SupabaseClient, stripe: 
       : await db.rpc('pay_stripe_mp_record_renewal_failure', { ...target, p_failed_at: iso(eventCreated) });
     if (result.error) throw new Error('PAY_STRIPE_MP_RENEWAL_UNAVAILABLE', { cause: result.error });
     // The renewal's Managed Payments tax is its own fact on the renewal order, as for the first payment.
+    // ANALYTICS-A7S: a delivered automatic renewal (pre-tax), once per invoice at A7s; queued, never awaited, never throws.
+    if (facts && result.data?.state === 'fulfilled') reportA7sRenewal(invoice.id, facts.amount);
     if (facts && typeof result.data?.orderId === 'string') {
       await recordCardPaymentTax(db, scope.merchant, result.data.orderId, { paymentId: invoice.id, tax: facts.tax });
       await resumeOrderDisputes(db, stripe, result.data.orderId, disputeAlert);

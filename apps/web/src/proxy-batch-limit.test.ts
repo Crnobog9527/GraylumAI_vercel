@@ -41,6 +41,14 @@ describe('tRPC batch size (ARCH-FIX A1)', () => {
     expect(checkRateLimit).toHaveBeenCalledWith('203.0.113.9', 'ip');
   });
 
+  it('puts avatar uploads under the same per-IP limit (PROFILE-AVATAR)', async () => {
+    checkRateLimit.mockResolvedValueOnce({ success: false, limit: 60, remaining: 0, reset: 0, retryAfter: 30 } as never);
+    const response = await proxy(new NextRequest('https://auth-staging.graylum.com/api/profile/avatar',
+      { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.9' } }));
+    expect(response.status).toBe(429);
+    expect(checkRateLimit).toHaveBeenCalledWith('203.0.113.9', 'ip');
+  });
+
   it.each(['GET', 'POST'])('%s: one call more is refused before any limiter or database work', async method => {
     const response = await proxy(batch(TRPC_MAX_BATCH_CALLS + 1, method));
     expect(response.status).toBe(400);
@@ -63,5 +71,27 @@ describe('tRPC batch size (ARCH-FIX A1)', () => {
     await proxy(new NextRequest(url, { headers: { ...ip, cookie: 'sb-abc-auth-token.0=chunk' } }));
     await proxy(new NextRequest(url, { headers: { ...ip, authorization: 'Bearer ', cookie: 'sb-abc-other=1' } }));
     expect(checkRateLimit.mock.calls.map(c => (c as unknown[])[1])).toEqual(['ip', 'ip_session', 'ip_session', 'ip']);
+  });
+
+  it('puts SMS code requests under the per-IP limit (deep review 11-11 item 7)', async () => {
+    const send = () => new NextRequest('https://auth-staging.graylum.com/api/auth/phone/send',
+      { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.9' } });
+    expect((await proxy(send())).status).not.toBe(429);
+    checkRateLimit.mockResolvedValueOnce({ success: false, limit: 60, remaining: 0, reset: 0, retryAfter: 30 } as never);
+    expect((await proxy(send())).status).toBe(429);
+    expect(checkRateLimit).toHaveBeenCalledWith('203.0.113.9', 'ip');
+  });
+
+  it('an image suffix on the last call does not lift the batch cap or the IP limit (deep review 11-11 item 8)', async () => {
+    const calls = Array.from({ length: 300 }, () => 'settings.getSystemSettings').join(',');
+    const refused = await proxy(new NextRequest(`https://auth-staging.graylum.com/api/trpc/${calls},x.png?batch=1`));
+    expect(refused.status).toBe(400);
+    expect(checkRateLimit).not.toHaveBeenCalled();
+
+    checkRateLimit.mockResolvedValueOnce({ success: false, limit: 60, remaining: 0, reset: 0, retryAfter: 30 } as never);
+    const limited = await proxy(new NextRequest('https://auth-staging.graylum.com/api/trpc/x.png',
+      { headers: { 'x-forwarded-for': '203.0.113.9' } }));
+    expect(limited.status).toBe(429);
+    expect(checkRateLimit).toHaveBeenCalledWith('203.0.113.9', 'ip');
   });
 });

@@ -31,7 +31,8 @@ vi.mock('@/hooks/use-credits', () => ({
   useCreditsBalance: () => ({ credits: 10, status: 'ready', isLoading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('@/hooks/use-banner', () => ({ useBanner: () => ({ banners: [] }) }));
-vi.mock('@/components/layout/AppHeader', () => ({ AppHeader: () => null }));
+vi.mock('@/hooks/use-profile-prefetch', () => ({ useProfilePrefetch: () => undefined }));
+vi.mock('@/components/profile/ProfileShell', () => ({ ProfileShell: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@/components/layout/GlobalBanner', () => ({ default: () => null }));
 vi.mock('@/components/profile/ProfileSidebar', () => ({
   default: ({ activeTab, onTabChange }: { activeTab: string; onTabChange: (tab: string) => void }) => {
@@ -50,6 +51,7 @@ vi.mock('@/components/profile/PersonalInfoCard', () => ({
 vi.mock('@/components/founder/FounderProfileCard', () => ({ FounderProfileCard: () => null }));
 vi.mock('@/components/profile/SubscriptionCard', () => ({ SubscriptionCard: () => <p>subscription-card</p>, CreditStatsCard: () => null }));
 vi.mock('@/components/profile/BillingRecordsCard', () => ({ default: () => null }));
+vi.mock('@/components/profile/PaymentNoticeInbox', () => ({ PaymentNoticeInbox: () => null }));
 vi.mock('@/components/profile/CreditRecordsCard', () => ({ CreditRecordsCard: () => null }));
 vi.mock('@/components/profile/SecuritySettingsCard', () => ({ SecuritySettingsCard: () => <p>security-card</p> }));
 vi.mock('@/components/profile/AccountErasureCard', () => ({ AccountErasureCard: () => <p>account-erasure-card</p> }));

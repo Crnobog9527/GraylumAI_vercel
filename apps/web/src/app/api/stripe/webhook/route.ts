@@ -4,6 +4,7 @@
  * This code is proprietary and confidential.
  */
 
+import '@/lib/analytics/a7s-scheduler';
 import { createServiceRoleSupabaseClient, getStripeClient, getStripeWebhookSecret } from '@repo/api/src/services/stripe';
 import { reconcileSubscriptionRefundFromStripeWebhook } from '@repo/api/src/services/stripeFulfillment';
 import { reportPaymentEvidenceConflict } from '@/lib/payment-alert.mjs';
@@ -14,6 +15,7 @@ import { handleCardSubscriptionInvoice, handleCardSubscriptionState } from '@rep
 import { handleCardRefund, handlePaymentDispute } from '@repo/api/src/services/payments/cardRefundWebhook';
 import { reportPaymentDispute } from '@/lib/payment-dispute-alert.mjs';
 import { logServerError, logServerWarn } from '@/lib/server-log';
+import { alertOwnerAfterResponse } from '@/lib/owner-alert';
 
 export const runtime = 'nodejs';
 
@@ -60,6 +62,11 @@ export async function handleStripeWebhookEvent(
   // (10-12) exist only as staging test data; production starts from a new database. An event no current handler claims
   // changes no credits: it is logged and acknowledged so Stripe stops retrying. stripeFulfillment.ts stays for other callers.
   logServerWarn('billing', 'stripe_webhook_unclaimed', { eventType: event.type });
+  // PAY-STALE-SUB: an unclaimed subscription change (e.g. the final cancellation) is gone once acknowledged; the Owner hears
+  // once per event. The daily reconciliation re-reads such a subscription at Stripe if it still reads as renewing.
+  if (event.type.startsWith('customer.subscription.')) {
+    alertOwnerAfterResponse('payment_webhook_unclaimed', { provider: 'stripe', eventId: event.id, eventType: event.type });
+  }
 }
 
 export async function POST(request: Request) {
@@ -76,6 +83,8 @@ export async function POST(request: Request) {
     event = getStripeClient().webhooks.constructEvent(rawBody, signature, getStripeWebhookSecret());
   } catch {
     logServerError('billing', 'stripe_webhook_invalid_signature');
+    // ALERT-FEISHU: a wrong STRIPE_WEBHOOK_SECRET stops every payment; at most one message an hour, also against noise.
+    alertOwnerAfterResponse('payment_webhook_unavailable', { provider: 'stripe', reason: 'signature' });
     return new Response('Invalid webhook signature', { status: 400 });
   }
 
@@ -86,6 +95,8 @@ export async function POST(request: Request) {
   } catch (error) {
     const code = stripeWebhookErrorCode(error);
     logServerError('billing', 'stripe_webhook_handler_failed', { eventType: event.type, code });
+    // ALERT-FEISHU: Stripe redelivers the event for days; the Owner hears once per event.
+    alertOwnerAfterResponse('payment_webhook_failed', { provider: 'stripe', eventId: event.id, eventType: event.type, code });
     if (code === PAYMENT_EVIDENCE_CONFLICT) {
       // This error is caught here, so Next's uncaught request-error hook does not report it.
       // Emit only a fixed message and structural tags; never send the payment payload.

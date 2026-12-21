@@ -15,7 +15,7 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
   await db.query("insert into tickets(id,user_id,title,description,attachments) values($1,$2,'synthetic','private',$3)",
    [ticket,actor,JSON.stringify([actor+'/a.png'])]);
   const sdk=syntheticSdk(require('@supabase/supabase-js').createClient,actor);
-  const client={...base,storage:sdk.client.storage,auth:sdk.client.auth,rpc(name,args){
+  const client={...base,fileStorage:sdk.client.storage,auth:sdk.client.auth,rpc(name,args){
    const result=base.rpc(name,args);result.abortSignal=()=>result;return result;
   }};
   const close=()=>db.query('select account_erasure_confirm($1,$2)',[actor,request]);
@@ -57,7 +57,7 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
    'verified subject cleanup preserves the other uploader history');
   const adminSdk=syntheticSdk(require('@supabase/supabase-js').createClient,admin);
   await db.query('select account_erasure_confirm($1,$2)',[admin,randomUUID()]);
-  const adminDone=await runAccountErasureExecutor({...first.client,storage:adminSdk.client.storage,auth:adminSdk.client.auth});
+  const adminDone=await runAccountErasureExecutor({...first.client,fileStorage:adminSdk.client.storage,auth:adminSdk.client.auth});
   assert.equal(adminDone.completed,1,JSON.stringify(adminDone));assert.equal(adminSdk.authDeletes(),1);
 
   const writer=await fixture();const foreignPath=unrelated+'/foreign-reply.png';writer.sdk.objects.add(foreignPath);
@@ -119,8 +119,8 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
   uncertainAuth.sdk.setAuth('absent');await uncertainAuth.retry();assert.equal((await runAccountErasureExecutor(uncertainAuth.client)).completed,1);
 
   const lost=await fixture();await lost.close();
-  const remove=lost.client.storage.from.bind(lost.client.storage);let sends=0;const sentPaths=[];
-  lost.client.storage={from(bucket){const api=remove(bucket);const original=api.remove.bind(api);
+  const remove=lost.client.fileStorage.from.bind(lost.client.fileStorage);let sends=0;const sentPaths=[];
+  lost.client.fileStorage={from(bucket){const api=remove(bucket);const original=api.remove.bind(api);
    api.remove=async paths=>{sends++;sentPaths.push(...paths);const value=await original(paths);
     if(sends===1)throw new Error('synthetic lost success');return value;};return api;}};
   const partial=await runAccountErasureExecutor(lost.client);assert.ok(partial.pending>0);assert.equal(lost.sdk.authDeletes(),0);
@@ -139,8 +139,8 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
   await barrier.retry();assert.equal((await runAccountErasureExecutor(barrier.client)).completed,1);
 
   const slow=await fixture();await slow.close();
-  const slowFrom=slow.client.storage.from.bind(slow.client.storage);let delayedOnce=false;
-  slow.client.storage={from(bucket){const api=slowFrom(bucket);const original=api.remove.bind(api);
+  const slowFrom=slow.client.fileStorage.from.bind(slow.client.fileStorage);let delayedOnce=false;
+  slow.client.fileStorage={from(bucket){const api=slowFrom(bucket);const original=api.remove.bind(api);
    api.remove=async paths=>{const value=await original(paths);if(!delayedOnce){delayedOnce=true;await new Promise(resolve=>setTimeout(resolve,2200));}return value;};return api;}};
   const delayed=await runAccountErasureExecutor(slow.client);
   assert.ok(delayed.pending>0);assert.equal((await slow.row()).executor_token,null,'late settled I/O releases the original claim');
@@ -167,8 +167,8 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
   await db.query("insert into ticket_replies(ticket_id,user_id,content,attachments) values($1,$2,'synthetic',$3)",
    [latency.ticket,uploader,JSON.stringify(latencyPaths)]);
   for(const path of latencyPaths)latency.sdk.objects.add(path);
-  const latencyFrom=latency.client.storage.from.bind(latency.client.storage);
-  latency.client.storage={from(bucket){const api=latencyFrom(bucket);const original=api.listV2.bind(api);
+  const latencyFrom=latency.client.fileStorage.from.bind(latency.client.fileStorage);
+  latency.client.fileStorage={from(bucket){const api=latencyFrom(bucket);const original=api.listV2.bind(api);
    api.listV2=async args=>{await new Promise(resolve=>setTimeout(resolve,150));return original(args);};return api;}};
   await latency.close();const began=Date.now();const delayedPage=await runAccountErasureExecutor(latency.client);
   assert.ok(Date.now()-began>2000,'normal serial reads exceed a single-request timeout');
@@ -292,8 +292,8 @@ export async function runExecutor({db,Client,connectionString,require,runAccount
   for(const path of [...held,...later,...laterManifest])prefixShared.sdk.objects.add(path);
   await prefixShared.close();await runAccountErasureExecutor(prefixShared.client);
   assert.ok((await prefixShared.row()).storage_prefix_cursor);assert.equal((await prefixShared.row()).storage_prefix_review,true);
-  const sharedFrom=prefixShared.client.storage.from.bind(prefixShared.client.storage);
-  prefixShared.client.storage={from(bucket){const api=sharedFrom(bucket),list=api.listV2.bind(api);
+  const sharedFrom=prefixShared.client.fileStorage.from.bind(prefixShared.client.fileStorage);
+  prefixShared.client.fileStorage={from(bucket){const api=sharedFrom(bucket),list=api.listV2.bind(api);
    api.listV2=async(...args)=>{await new Promise(resolve=>setTimeout(resolve,40));return list(...args);};return api;}};
   for(let pass=0;pass<8;pass++){await prefixShared.retry();assert.ok((await runAccountErasureExecutor(prefixShared.client)).pending>0);}
   assert.ok([...later,...laterManifest].every(path=>!prefixShared.sdk.objects.has(path)));

@@ -10,6 +10,7 @@ import { MISSING_TEXT, platformLabel } from "./research-model";
 export interface BenchmarkRow {
   platform: SocialPlatform;
   account: string;
+  displayName?: string;
   category: BenchmarkCategory | null;
   qualified: boolean;
   metrics: Pick<AccountMetrics, "followers" | "medianViews" | "engagementRate" | "postsPerWeek" | "lastPublishedAt">;
@@ -60,8 +61,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function formatLastUpdate(value: string | null, now: Date): string {
   const ms = value === null ? Number.NaN : Date.parse(value);
   if (!Number.isFinite(ms)) return MISSING_TEXT;
-  // The viewer's own calendar date, not UTC's.
-  const date = new Date(ms).toLocaleDateString("sv-SE");
+  // The UTC calendar date: the coach reads the same ISO timestamp, so the table and the coach name the same day.
+  const date = new Date(ms).toISOString().slice(0, 10);
   const days = Math.max(0, Math.floor((now.getTime() - ms) / DAY_MS));
   return `${date}（${days === 0 ? "今天" : `${days} 天前`}）`;
 }
@@ -88,6 +89,16 @@ export function cellRefs(row: BenchmarkRow, key: ColumnKey): string[] {
 /** The evidence record a ref points into: "e1#3" → "e1". */
 export const evidenceOf = (ref: string): string => ref.split("#")[0] ?? ref;
 
+/** Use the same label on the table and its evidence list. A channel ID is an identifier, not a name. */
+export function benchmarkLabel(row: Pick<BenchmarkRow, "platform" | "account" | "displayName">, index: number) {
+  const name = row.displayName?.trim();
+  if (row.platform !== "youtube") return name || row.account;
+  if (name && !/^UC[\w-]{22}(?:$| · )/.test(name)) return name;
+  // A saved candidate can have an activity note appended to the missing name.
+  const note = name?.startsWith(row.account + " · ") ? name.slice(row.account.length) : "";
+  return row.account.startsWith("@") ? row.account : `频道 ${index + 1}（未获取名称）${note}`;
+}
+
 export interface SourceEntry { number: number; evidenceId: string; account: string }
 
 /**
@@ -97,13 +108,13 @@ export interface SourceEntry { number: number; evidenceId: string; account: stri
 export function numberSources(rows: BenchmarkRow[]): { entries: SourceEntry[]; numberOf: (ref: string) => number | undefined } {
   const numbers = new Map<string, number>();
   const entries: SourceEntry[] = [];
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     for (const column of COLUMNS) {
       for (const ref of cellRefs(row, column.key)) {
         const evidenceId = evidenceOf(ref);
         if (numbers.has(evidenceId)) continue;
         numbers.set(evidenceId, entries.length + 1);
-        entries.push({ number: entries.length + 1, evidenceId, account: `${platformLabel(row.platform)} ${row.account}` });
+        entries.push({ number: entries.length + 1, evidenceId, account: `${platformLabel(row.platform)} ${benchmarkLabel(row, index)}` });
       }
     }
   }

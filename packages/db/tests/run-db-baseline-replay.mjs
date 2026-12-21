@@ -4,8 +4,11 @@
 // built fingerprint (baseline/built-fingerprint.json; refresh it with --write-built in the PR that
 // changes the structure; --out only dumps the structure). With --staging <snapshot> it instead
 // compares with a staging snapshot,
-// allowing only baseline/expected-differences.json. --ci runs the same checks in CI (no network,
+// allowing only baseline/expected-differences.json and the exact approved staging-test-permissions.json.
+// --ci runs the same ordinary build checks in CI (no network,
 // no secrets, digest-pinned image already pulled by the workflow).
+import { compareStructure } from './baseline/staging-comparison.mjs';
+import { parseSnapshot } from '../../../scripts/staging-structure.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,10 +20,10 @@ import { compareSnapshots, renderSnapshots, snapshotSql, writeSnapshots } from '
 
 const args = process.argv.slice(2);
 const usage = 'Usage: node packages/db/tests/run-db-baseline-replay.mjs --local-only|--ci [--write-built]'
-  + ' [--staging <snapshot.json>] [--out <local.json>] [--after <a.sql,b.sql>] [--on-fail <SQL>] [--query <SQL>]';
+  + ' [--staging <snapshot.json>] [--out <local.json>] [--after <a.sql,b.sql>] [--on-fail <SQL>] [--query <SQL>] [--skip-repeat]';
 const ci = args[0] === '--ci';
 if (!(ci ? process.env.CI : args[0] === '--local-only' && !process.env.CI)) throw new Error(usage);
-if (ci && ['--write-built', '--staging', '--out', '--on-fail', '--query'].some(flag => args.includes(flag))) {
+if (ci && ['--write-built', '--staging', '--out', '--on-fail', '--query', '--skip-repeat'].some(flag => args.includes(flag))) {
   throw new Error('CI mode only builds and checks; it never writes files or takes diagnostics');
 }
 const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -47,8 +50,9 @@ const psqlServerOnly = sql => docker(['exec', name, 'psql', '-X', '-q', '-A', '-
   '-c', sql]);
 const read = path => readFileSync(resolve(root, path), 'utf8');
 const readJson = path => JSON.parse(read(path));
-const errorLines = result => (result.stderr || '').split('\n').filter(Boolean).slice(0, 12);
-buildPlan(root); // rules for baseline and bridge files are checked before anything starts
+// NOTICE and LOCATION lines (verbose mode prints a LOCATION line per message) would fill the 12 lines before the ERROR they precede.
+const errorLines = result => (result.stderr || '').split('\n').filter(line => line && !/^(NOTICE|LOCATION|WARNING):/.test(line)).slice(0, 12);
+const plan = buildPlan(root); // rules for baseline and bridge files are checked before anything starts
 // Catalog fingerprint as { object key: definition } (fingerprint.sql up to its grouped output).
 const objectsSql = () => {
   const text = read('packages/db/tests/baseline/fingerprint.sql');
@@ -66,51 +70,6 @@ function compareBuilt(localDetail, built) {
   return keys.filter(key => local[key] !== built.objects[key]).map(key => (key in built.objects
     ? (key in local ? `differs: ${key} :: ${localDetail[key]}` : `missing from the build: ${key}`)
     : `new in the build: ${key} :: ${localDetail[key]}`).slice(0, 400));
-}
-
-// Compares the local build with a staging snapshot; returns the unexpected differences.
-function compare(local, localDetail, snapshot, expected) {
-  const same = key => key in local && key in snapshot.groups && local[key].startsWith(snapshot.groups[key]);
-  const keys = [...new Set([...Object.keys(local), ...Object.keys(snapshot.groups)])].sort();
-  const differing = keys.filter(key => !same(key));
-  const seen = { platformOnlyOnStaging: [], pendingOnStaging: [], stricterInFiles: [] };
-  const unexpected = [];
-  const allow = (list, key) => {
-    if (!expected[list].keys.includes(key)) return false;
-    seen[list].push(key);
-    return true;
-  };
-  for (const key of differing) {
-    if (!(key in local)) {
-      if (!allow('platformOnlyOnStaging', key)) unexpected.push(`only on staging: ${key}`);
-    } else if (!(key in snapshot.groups)) {
-      if (!allow('pendingOnStaging', key)) unexpected.push(`only in files: ${key}`);
-    } else {
-      // Object-by-object: ACL text verbatim, everything else by md5 prefix.
-      const objects = Object.keys(localDetail).filter(item => item.split('.')[0] === key);
-      const stagingObjects = Object.keys(snapshot.objects).filter(item => item.split('.')[0] === key);
-      if (stagingObjects.length === 0) unexpected.push(`changed group without staging objects: ${key}`);
-      for (const item of new Set([...objects, ...stagingObjects])) {
-        const stagingValue = snapshot.objects[item];
-        const localValue = localDetail[item];
-        if (stagingValue === undefined) {
-          if (!allow('stricterInFiles', item) && !allow('pendingOnStaging', item)) {
-            unexpected.push(`only in files: ${item} :: ${localValue}`);
-          }
-        } else if (localValue === undefined) {
-          unexpected.push(`only on staging: ${item}`);
-        } else if (/^(acl|defacl):/.test(item) ? localValue !== stagingValue : !md5(localValue).startsWith(stagingValue)) {
-          unexpected.push(`differs: ${item} :: local ${localValue}`);
-        }
-      }
-    }
-  }
-  for (const list of Object.keys(seen)) {
-    for (const key of expected[list].keys) {
-      if (!seen[list].includes(key)) unexpected.push(`expected difference no longer occurs (${list}): ${key}`);
-    }
-  }
-  return { differingGroups: differing.length, unexpected };
 }
 
 let report = { image: POSTGRES_IMAGE, failed: null };
@@ -133,8 +92,10 @@ try {
     applyFile: path => outcome(psql(read(path))),
     applyServerOnly: sql => outcome(psqlServerOnly(sql)),
     onFail: option('--on-fail') ? () => psql(option('--on-fail')).stdout.trim().split('\n') : undefined,
-    // Repeat-application check (idempotency), object by object, for every migration from REPEAT_FROM on.
-    fingerprint: () => JSON.parse(ok(psql(objectsSql()), 'Fingerprint')),
+    // Repeat-application check (idempotency), object by object, for every migration from REPEAT_FROM on. --skip-repeat (local only) leaves it out
+    // for a suite that is about something else and only needs the finished build: the repeats take about half of the run (the stricter-* suites
+    // hit their 300 s limit on the CI runner); the required CI step (--ci) always repeats.
+    ...(args.includes('--skip-repeat') ? {} : { fingerprint: () => JSON.parse(ok(psql(objectsSql()), 'Fingerprint')) }),
   }) };
   if (!report.failed) {
     const fingerprintSql = read('packages/db/tests/baseline/fingerprint.sql');
@@ -176,8 +137,8 @@ try {
     }
     if (option('--out')) writeFileSync(option('--out'), JSON.stringify({ groups: local, objects: localDetail }, null, 1));
     if (option('--staging')) {
-      report.comparison = compare(local, localDetail, JSON.parse(readFileSync(option('--staging'), 'utf8')),
-        readJson('packages/db/tests/baseline/expected-differences.json'));
+      report.comparison = compareStructure(localDetail, parseSnapshot(readFileSync(option('--staging'), 'utf8')),
+        { stagingTestPermissions: true });
       if (report.comparison.unexpected.length > 0) report.failed ??= { step: 'staging comparison' };
     } else if (option('--out')) {
       // Dump mode (used by baseline/replay-with-new-migrations.mjs): the structure is written to
@@ -202,9 +163,18 @@ try {
         report.failed ??= { step: 'function snapshots (run with --write-built and commit packages/db/functions)' };
       }
     }
-    // The convergence migration must be a no-op once its target state is reached (as on staging).
+    // 0148 recreates the owner ledger policy. Verify its historical predicate first, then replay
+    // its single successor so the full final catalog and rollback checks below still match exactly.
     const convergence = 'packages/db/migrations/0148_db_baseline_convergence.sql';
-    const again = psql(read(convergence));
+    const ownerRead = 'packages/db/migrations/0562_credit_transactions_own_read_identity.sql';
+    const reapplyConvergence = () => psql([read(convergence), `
+      DO $$ BEGIN
+        IF (SELECT qual FROM pg_policies WHERE schemaname='public' AND tablename='credit_transactions'
+            AND policyname='credit_transactions_select_own') IS DISTINCT FROM '(auth.uid() = user_id)' THEN
+          RAISE EXCEPTION '0148 owner read policy changed';
+        END IF;
+      END $$;`, plan.steps.includes(ownerRead) ? read(ownerRead) : ''].join('\n'));
+    const again = reapplyConvergence();
     if (again.status !== 0 || again.error) report.failed = { step: `${convergence} (re-apply)`, error: errorLines(again) };
     else if (JSON.stringify(JSON.parse(ok(psql(fingerprintSql), 'Re-apply fingerprint'))) !== JSON.stringify(local)) {
       report.failed = { step: `${convergence} (re-apply changed the structure)` };
@@ -218,7 +188,7 @@ try {
       const rolledBack = JSON.parse(ok(psql(detailSql), 'Rollback detail'));
       const removed = Object.keys(localDetail).filter(key => !(key in rolledBack)).sort();
       const changedByRollback = Object.keys(rolledBack).filter(key => rolledBack[key] !== localDetail[key]);
-      ok(psql(read(convergence)), 'Apply after rollback');
+      ok(reapplyConvergence(), 'Apply after rollback');
       const restored = JSON.stringify(JSON.parse(ok(psql(fingerprintSql), 'Restored fingerprint'))) === JSON.stringify(local);
       report.rollback = { removed, changedByRollback, restored };
       if (JSON.stringify(removed) !== JSON.stringify(guardKeys) || changedByRollback.length > 0 || !restored) {

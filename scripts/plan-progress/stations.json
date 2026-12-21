@@ -117,6 +117,10 @@
         {
           "name": "RUNTIME-VIEW-PERF",
           "plain": "长对话打开不再变慢。"
+        },
+        {
+          "name": "BILL-BYOK",
+          "plain": "Claude、Gemini 走两家官方额度，平台成本更低，用户扣费不变。"
         }
       ]
     },
@@ -197,6 +201,18 @@
         {
           "name": "DATA-ERASURE",
           "plain": "注销账号、删除对话和成果，正在进行的扣费也能正确收尾。"
+        },
+        {
+          "name": "PHONE-OTP",
+          "plain": "中国大陆手机号用验证码登录和注册，发码按 IP 限次数防刷。"
+        },
+        {
+          "name": "BOT-GUARD",
+          "plain": "取消人机验证，登录注册不再点图片；改为限制新用户赠送和只认网站上的注册来防刷号。"
+        },
+        {
+          "name": "PROFILE-AVATAR",
+          "plain": "用户可以上传自己的头像，换头像删旧图，注销时一起删。"
         }
       ]
     },
@@ -327,8 +343,8 @@
           "plain": "价格页、付费弹窗和会员检查。"
         },
         {
-          "name": "EXPERT-CONSULT",
-          "plain": "报告末尾加“预约真人专家咨询”的入口。"
+          "name": "PAY-STALE-SUB",
+          "plain": "订阅结束通知丢了也能按 Stripe 实际情况收口，不再挡住重新购买。"
         }
       ]
     },
@@ -340,6 +356,14 @@
         {
           "name": "PUBLISH-MONITOR",
           "plain": "接入 Post for Me 做多平台发布和数据监控，小红书、抖音读公开数据，支持手动导入；每周自动复盘仅限 Gold。"
+        },
+        {
+          "name": "PUBLISH-SCHEDULE",
+          "plain": "发布排期：选好时间到点自动发，日历里能看、能改期、能取消；上线前必须做完整。"
+        },
+        {
+          "name": "UI-UNIFY",
+          "plain": "数据复盘、一键发布、个人中心等登录后页面统一成同一套样式。"
         }
       ],
       "waitingForOwner": [
@@ -377,6 +401,18 @@
         {
           "name": "POSITIONING-GATE",
           "plain": "没做定位的用户聊社媒运营时，先引导他做定位或导入已有定位。"
+        },
+        {
+          "name": "ANALYTICS-CONSENT",
+          "plain": "统计同意按地区处理，用自己的同意条代替 Termly 弹窗。"
+        },
+        {
+          "name": "LANDING-ART",
+          "plain": "首页换成 D「晨光」风格，首屏放产品对话窗口，便签墙改成对话式；分两步做。"
+        },
+        {
+          "name": "UX-FIX",
+          "plain": "新用户走查发现的引导和文案问题：空页面、英文内部字样、退款说明、价格表等。"
         }
       ]
     },
@@ -393,6 +429,10 @@
         {
           "name": "DB-PERF",
           "plain": "数据库读写优化：最小档数据库也能扛住 50 人同时高频对话。"
+        },
+        {
+          "name": "CORE-PATH-V2",
+          "plain": "每轮对话的主路径重做：100 人同时对话也不卡，删掉旧的对话和计费路径，上线前要通过 100 人复测。"
         },
         {
           "name": "ARCH-FIX",
@@ -418,6 +458,38 @@
         {
           "name": "REL-1",
           "plain": "发布到正式环境。"
+        },
+        {
+          "name": "ALERT-FEISHU",
+          "plain": "给你的中文业务告警发到 Graylum 飞书群（只配正式环境）。"
+        },
+        {
+          "name": "CODE-HEALTH",
+          "plain": "登录后功能的代码体检：超长文件拆小、旧数据改读新数据、去掉重复读取。"
+        },
+        {
+          "name": "SITE-SPEED",
+          "plain": "全站加载提速，首页滚动不再跳动。"
+        },
+        {
+          "name": "SIM-FLAKE",
+          "plain": "修好一条因测试服务器卡顿而偶尔失败的自动测试。"
+        },
+        {
+          "name": "ADMIN-OVERHAUL",
+          "plain": "管理后台按常办的事重新分组，危险操作加确认，用户详情合成一页，失效的旧页面下线。"
+        },
+        {
+          "name": "BILL-ACTUAL",
+          "plain": "按实际用量边用边扣：余额只够一半就写一半，充值后接着写；新模型启用后就能用。"
+        },
+        {
+          "name": "UI-POLISH",
+          "plain": "用户看得到的页面打磨：出错提示说人话、删除前确认、按钮样式统一。"
+        },
+        {
+          "name": "POSITIONING-LAYOUT",
+          "plain": "定位对话页改布局：提问卡放进对话里，回答后留下问题和选的答案；三个步骤挪进右侧清单，中间整块给对话。"
         }
       ],
       "waitingForOwner": [
@@ -432,10 +504,22 @@
       ]
     },
     {
+      "id": "shotviva",
+      "name": "连上 Shotviva 出图",
+      "plain": "在 Graylum 里连上自家的 Shotviva 直接出图，\"功能\"里能看到自家产品的集成介绍。",
+      "afterLaunch": false,
+      "tasks": [
+        {
+          "name": "INTEGRATION-SHOTVIVA",
+          "plain": "连接和断开 Shotviva 账号、对话里出图、集成展示页，跳转带追踪。"
+        }
+      ]
+    },
+    {
       "id": "mobile",
       "name": "手机端原生体验",
       "plain": "用手机打开应用时，像原生 App 一样操作，而不是把电脑页面挤小。",
-      "afterLaunch": true,
+      "afterLaunch": false,
       "tasks": [
         {
           "name": "MOBILE-UX",
@@ -478,9 +562,16 @@
     {
       "id": "attribution",
       "name": "看清用户从哪来、卡在哪",
-      "plain": "上线后接入 PostHog，看访客从哪来（含 AI 推荐）、中间走了哪些页面、在哪一步离开、哪条路径付了钱。",
-      "afterLaunch": true,
+      "plain": "上线前接入统计，看访客从哪来（含 AI 推荐和 AI 爬虫）、注册和付款多少；页面浏览和 AI 爬虫 12-14 起改用 A7s，PostHog 和 GA4 不接。",
       "tasks": [
+        {
+          "name": "ANALYTICS-A7S",
+          "plain": "接入 A7s：页面浏览（替换 pvuv）、AI 爬虫、注册/定位/付费墙/结账埋点和服务器付款上报，跟随 Cookie 同意。"
+        },
+        {
+          "name": "ANALYTICS-PVUV",
+          "plain": "接入 pvuv.ai：公开页浏览、注册和付款事件、AI 爬虫访问，跟随 Cookie 同意。"
+        },
         {
           "name": "ANALYTICS-POSTHOG",
           "plain": "接入 PostHog（美国区），跟随 Cookie 同意弹窗；开工前先出方案。",
@@ -488,7 +579,19 @@
         },
         {
           "name": "ANALYTICS-GA4",
-          "plain": "GA4 编号和上报，上线后第一周再定。"
+          "plain": "GA4 不接（Owner 2026-11-22）。"
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "name": "图片生成",
+      "plain": "在对话里生图、封面生成、图片创作模板和一键做同款；上线后第一个大版本，目标 11-25 左右。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "IMAGE-GEN",
+          "plain": "图片生成：交给 Shotviva，作为连接器接入，不在 Graylum 内结算；上线后开发，方案先给你定。"
         }
       ]
     },
@@ -501,6 +604,33 @@
         {
           "name": "CHARGEBACK",
           "plain": "拒付结果出来后的处理和申诉材料导出。"
+        }
+      ]
+    },
+    {
+      "id": "expert",
+      "name": "预约真人专家咨询",
+      "plain": "报告末尾、价格页加预约真人专家诊断的入口（2026-11-04 Owner 定上线后再做；上线初期咨询先在价格页“联系我们”处理）。",
+      "afterLaunch": true,
+      "tasks": [
+        {
+          "name": "EXPERT-CONSULT",
+          "plain": "报告末尾加“预约真人专家咨询”的入口。"
+        }
+      ]
+    },
+    {
+      "id": "avatar",
+      "name": "数字人口播视频",
+      "plain": "用户用照片或一段训练视频建自己的数字人、克隆声音，选资料库里的口播稿生成本人出镜的口播视频；用户文件统一搬到 Cloudflare R2（Owner 2026-12-20 定，和上线前工作并行开发，开放时间另定）。",
+      "tasks": [
+        {
+          "name": "AVATAR-VIDEO",
+          "plain": "数字人口播视频：建数字人、生成视频、按秒扣积分。"
+        },
+        {
+          "name": "STORAGE-R2",
+          "plain": "全站用户文件搬到 Cloudflare R2，只维护一套存储。"
         }
       ]
     },

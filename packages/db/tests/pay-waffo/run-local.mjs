@@ -18,6 +18,9 @@ import { stripeMpCheckoutCases } from './stripe-mp-checkout.mjs';
 import { stripeMpFulfillCases } from './stripe-mp-fulfill.mjs';
 import { stripeMpRenewalCases } from './stripe-mp-renewal.mjs';
 import { membershipExpiryStripeCases } from './membership-expiry-stripe.mjs';
+import { walletPackExternalRefundCases } from './wallet-pack-external-refund.mjs';
+import { staleSubscriptionCases } from './stale-subscription.mjs';
+import { erasureAbandonedCases } from './erasure-abandoned.mjs';
 import { stripeMpExternalRefundCases } from './stripe-mp-external-refund.mjs';
 import { stripeMpUpgradeCases } from './stripe-mp-upgrade.mjs';
 import { stripeMpPackRefundCases } from './stripe-mp-pack-refund.mjs';
@@ -27,6 +30,9 @@ import { stripeMpLiveCases } from './stripe-mp-live.mjs';
 import { stripeMpLiveRefundCases } from './stripe-mp-live-refunds.mjs';
 import { stripeMpWalletRefundCases } from './stripe-mp-wallet-refund.mjs';
 import { stripeTestClockCases } from './stripe-test-clock.mjs';
+import { profileAvatarCases } from './profile-avatar.mjs';
+import { shotvivaConnectorCases } from './shotviva-connector.mjs';
+import { chatPhotosCases } from './chat-photos.mjs';
 import { POSTGRES_IMAGE } from '../v3/images.mjs';
 import { buildFromFiles, installPgCronStub } from '../baseline/build-from-files.mjs';
 
@@ -142,6 +148,9 @@ try {
   cases.push(...await walletMembershipCases({admin,service,connect}));
   cases.push(...await stripeMpRenewalCases({admin,service,connect}));
   cases.push(...await membershipExpiryStripeCases({admin,service}));
+  cases.push(...await walletPackExternalRefundCases({admin,service,connect}));
+  cases.push(...await staleSubscriptionCases({admin,service,connect}));
+  cases.push(...await erasureAbandonedCases({admin,service}));
   cases.push(...await stripeMpExternalRefundCases({admin,service,connect}));
   cases.push(...await stripeMpUpgradeCases({admin,service,connect}));
   cases.push(...await stripeMpPackRefundCases({admin,service}));
@@ -150,6 +159,9 @@ try {
   cases.push(...await stripeMpLiveRefundCases({admin,service}));
   cases.push(...await stripeMpWalletRefundCases({admin,service}));
   cases.push(...await stripeTestClockCases({admin,service,connect}));
+  cases.push(...await profileAvatarCases({admin,service,connect}));
+  cases.push(...await shotvivaConnectorCases({admin,service,connect}));
+  cases.push(...await chatPhotosCases({admin,service,connect}));
   }
   console.log(JSON.stringify({result:'PASS',replay:report,
     cases:['event-idempotency','event-conflict','test-live-isolation','refund-event-not-payment-dedup',
@@ -160,7 +172,4 @@ try {
   try {docker(['rm','-f',name]);} catch { /* preserve original failure */ }
 }
 
-// PAY-FAILOVER has its own fresh fixtures; run sequentially after the existing container is removed.
-const failover=spawnSync(process.execPath,[resolve(root,'packages/db/tests/pay-failover/run-local.mjs'),
-  ...(process.argv.includes('--quick')?['--quick']:[])],{cwd:root,stdio:'inherit',timeout:600000});
-if(failover.status!==0||failover.error)throw new Error(failover.error?.message??'PAY_FAILOVER_DATABASE_TEST_FAILED');
+// PAY-FAILOVER has its own fresh fixtures and now runs as its own suite (pay-failover/run-local.mjs), in parallel (Owner 2026-11-03 CI-SHARD-BALANCE).

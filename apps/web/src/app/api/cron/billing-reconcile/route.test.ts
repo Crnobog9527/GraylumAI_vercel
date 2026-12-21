@@ -14,34 +14,32 @@ const mocks = vi.hoisted(() => ({
   waffoClient: vi.fn(),
   closeExpired: vi.fn(),
   logError: vi.fn(),
-  staleRounds: vi.fn(),
   stripeCard: vi.fn(),
   stripeClient: vi.fn(),
   reportStripeCard: vi.fn(),
-  fusion: vi.fn(),
-  stuckCalls: vi.fn(),
+  reportCardDisabled: vi.fn(),
   fusionKick: vi.fn(),
   voice: vi.fn(),
-  reportFees: vi.fn(),
   researchPrices: vi.fn(),
-  receiptRetention: vi.fn(),
+  startRun: vi.fn(),
+  finishRun: vi.fn(),
+  stuckScan: vi.fn(),
 }));
+
+vi.mock('@repo/api/src/services/turn/settings/turnStuckRefund', () => ({ stuckTurnScan: mocks.stuckScan }));
+
+vi.mock('@repo/api/src/services/scheduledJobRuns', () => ({ startScheduledJobRun: mocks.startRun, finishScheduledJobRun: mocks.finishRun }));
 
 vi.mock('@repo/api/src/services/payments/waffoReconciliation', () => ({ reconcileWaffoPayments: mocks.waffo }));
 vi.mock('@repo/api/src/services/payments/waffoTestOperationsClient', () => ({ getWaffoTestOperationsClient: mocks.waffoClient, getWaffoOperationsClient: mocks.waffoClient }));
-vi.mock('@repo/api/src/services/runtime/staleChargedRounds', () => ({ findStaleChargedRounds: mocks.staleRounds }));
 vi.mock('@repo/api/src/services/payments/stripeCardReconciliation', () => ({ reconcileStripeCardPayments: mocks.stripeCard }));
 vi.mock('@repo/api/src/services/stripe', () => ({ getStripeClient: mocks.stripeClient }));
 vi.mock('@/lib/payment-alert.mjs', () => ({ reportStripeCardReconciliation: mocks.reportStripeCard,
-  reportPaymentEvidenceConflict: vi.fn() }));
-vi.mock('@repo/api/src/services/fusion/recovery', () => ({ recoverFusionFinancials: mocks.fusion }));
+  reportStripeCardReconciliationDisabled: mocks.reportCardDisabled, reportPaymentEvidenceConflict: vi.fn() }));
 vi.mock('@repo/api/src/services/voice/recovery', () => ({ recoverVoiceGenerations: mocks.voice }));
 vi.mock('@repo/api/src/services/research/priceRefresh', () => ({ refreshResearchPrices: mocks.researchPrices }));
 vi.mock('@repo/api/src/services/research/runtime/secrets', () => ({ platformSecretReader: () => async () => 'key' }));
-vi.mock('@repo/api/src/services/bill2/stuckCalls', () => ({ findStuckPaygCalls: mocks.stuckCalls }));
-vi.mock('@repo/api/src/services/bill2/receiptRetention', () => ({ scrubExpiredReceiptOutput: mocks.receiptRetention }));
 vi.mock('@repo/api/src/services/fusion/background', () => ({ kickStalledReviews: mocks.fusionKick }));
-vi.mock('@repo/api/src/services/report/fees', () => ({ settleDueReportFees: mocks.reportFees }));
 vi.mock('@repo/api/src/services/payments/waffoCardCheckout', () => ({ closeExpiredWaffoCheckouts: mocks.closeExpired }));
 
 vi.mock('@repo/api/src/services/payments/waffoOneTimeRecovery', () => ({ recoverWaffoOneTimeCheckouts: mocks.waffoRecovery }));
@@ -110,34 +108,90 @@ describe('/api/cron/billing-reconcile', () => {
     mocks.createClient.mockReturnValue({ client: 'service-role' });
     mocks.runDailyBillingReconciliation.mockResolvedValue(dailySuccess);
     mocks.runBillingEngineV15ReadinessAudit.mockResolvedValue(readinessSuccess);
-    mocks.staleRounds.mockResolvedValue({ success: true, findings: [], total: 0, truncated: false });
     vi.stubEnv('STRIPE_CARD_RECONCILIATION_MODE', 'test');
     mocks.stripeClient.mockReturnValue({ client: 'stripe' });
     mocks.stripeCard.mockResolvedValue({ success: true, skipped: true, findings: [] });
-    mocks.fusion.mockResolvedValue({ success: true, scanned: 0, cancelled: 0, recovered: 0, scrubbed: 0, failed: 0 });
     mocks.fusionKick.mockResolvedValue({ success: true, kicked: 0, listed: 0 });
-    mocks.reportFees.mockResolvedValue({ success: true, settled: 0 });
     mocks.voice.mockResolvedValue({ success: true, settled: 0, scrubbed: 0, waiting: 0, failed: 0 });
-    mocks.stuckCalls.mockResolvedValue({ success: true, calls: [], total: 0, truncated: false });
     mocks.researchPrices.mockResolvedValue({ success: true, refreshed: [], changed: [], failed: [], expiring: [], window: 'skipped' });
-    mocks.receiptRetention.mockResolvedValue({ success: true, scrubbed: 0, batches: 1, complete: true });
+    mocks.stuckScan.mockResolvedValue({ success: true, available: true, count: 0, oldestAgeHours: 0 });
+    mocks.startRun.mockResolvedValue('run-1');
+    mocks.finishRun.mockResolvedValue(undefined);
   });
 
-  // ARCH-FIX G2: the existing daily job also clears raw output from receipts older than 30 days.
-  it('runs the receipt raw-output retention step and fails the job when it fails', async () => {
-    const ok = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
-    expect(ok.status).toBe(200);
-    expect(mocks.receiptRetention).toHaveBeenCalledWith({ client: 'service-role' });
-    expect(await ok.json()).toMatchObject({ receiptRetention: { scrubbed: 0, complete: true } });
-    // A backlog left for the next day is not a failure.
-    mocks.receiptRetention.mockResolvedValue({ success: true, scrubbed: 4000, batches: 20, complete: false });
+  it('records every run in scheduled_job_runs: a success with counts, a failure with its reasons', async () => {
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
-    mocks.receiptRetention.mockResolvedValue({ success: false, scrubbed: 0, batches: 0, complete: false });
+    expect(mocks.startRun).toHaveBeenCalledWith({ supabase: { client: 'service-role' }, jobKey: 'billing_reconcile', triggerSource: 'cron' });
+    expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ runId: 'run-1', status: 'success',
+      summary: expect.objectContaining({ success: true, researchPrices: expect.objectContaining({ success: true }) }), error: undefined }));
+    mocks.voice.mockResolvedValue({ success: false, settled: 0, scrubbed: 0, waiting: 0, failed: 2 });
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
+    expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error',
+      error: expect.stringContaining('Voice generations pending recovery: 2') }));
+  });
+
+  it('fails the job while a turn is still unsettled after 24 hours, with the count and the oldest age in the reasons', async () => {
+    mocks.stuckScan.mockResolvedValue({ success: false, available: true, count: 2, oldestAgeHours: 30 });
+    const response = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ stuckTurns: { count: 2, oldestAgeHours: 30 } });
     expect(mocks.cronJob).toHaveBeenCalledWith('billing-reconcile', 'failed', expect.any(Number),
-      expect.stringContaining('Receipt raw output retention failed'), expect.anything());
-    mocks.receiptRetention.mockRejectedValue(new Error('unexpected'));
+      expect.stringContaining('Turns still unsettled after 24 hours (credits frozen, or a settlement pending): 2 (oldest 30 h)'), expect.anything());
+    expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error',
+      summary: expect.objectContaining({ stuckTurns: expect.objectContaining({ count: 2, oldestAgeHours: 30 }) }) }));
+  });
+
+  it('fails the job when the stuck-turn scan cannot be read, and when it throws', async () => {
+    mocks.stuckScan.mockResolvedValue({ success: false, available: false, count: 0, oldestAgeHours: 0 });
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
+    expect(mocks.cronJob).toHaveBeenCalledWith('billing-reconcile', 'failed', expect.any(Number), expect.stringContaining('Stuck-turn scan unavailable'), expect.anything());
+    mocks.stuckScan.mockRejectedValue(new Error('boom'));
+    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
+  });
+
+  it('does not depend on the run record: a failing record write leaves the job result alone', async () => {
+    mocks.startRun.mockRejectedValue(new Error('db down'));
+    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
+    expect(mocks.finishRun).not.toHaveBeenCalled();
+  });
+
+  it('lists the readiness warnings in the success log and the run summary without failing the job', async () => {
+    mocks.runBillingEngineV15ReadinessAudit.mockResolvedValue({ ...readinessSuccess, summary: { unresolvedReservations: { count: 1, oldestAgeHours: 2, accounts: 1, credits: 113 } },
+      findings: [{ code: 'billing_reservation_unresolved', severity: 'warning', message: 'Billing reservations have no observed terminal record (count=1)' }] });
+    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
+    expect(mocks.cronJob).toHaveBeenCalledWith('billing-reconcile', 'completed', expect.any(Number), undefined,
+      expect.objectContaining({ readinessAudit: expect.objectContaining({ warnings: [expect.stringContaining('count=1')] }) }));
+    expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'success',
+      summary: expect.objectContaining({ readiness: expect.objectContaining({ warnings: 1, errors: 0, unresolvedReservations: expect.objectContaining({ count: 1 }) }) }) }));
+  });
+
+  it('gives up on a price refresh that never answers and still completes the run', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.researchPrices.mockReturnValue(new Promise(() => {}));
+      const pending = GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
+      await vi.advanceTimersByTimeAsync(46_000);
+      const response = await pending;
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ researchPrices: { success: false, failed: [{ code: 'TIMEOUT' }] } });
+      expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error' }));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('gives up on a billing scan that never answers, so the price refresh and the run record still complete', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.runBillingEngineV15ReadinessAudit.mockReturnValue(new Promise(() => {}));
+      const pending = GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
+      await vi.advanceTimersByTimeAsync(41_000);
+      const response = await pending;
+      expect(response.status).toBe(500);
+      expect(mocks.researchPrices).toHaveBeenCalledTimes(1);
+      expect(await response.json()).toMatchObject({ researchPrices: { success: true }, readinessAudit: { success: false } });
+      expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error',
+        summary: expect.objectContaining({ researchPrices: expect.objectContaining({ success: true }) }),
+        error: expect.stringContaining('Billing readiness audit timed out') }));
+    } finally { vi.useRealTimers(); }
   });
 
   it('refreshes research prices daily and fails the job while a price cannot be refreshed or is about to expire', async () => {
@@ -154,18 +208,12 @@ describe('/api/cron/billing-reconcile', () => {
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
   });
 
-  // 0261: a PAYG call whose cost never became known keeps the daily job failing (the alert) until settled.
-  it('fails the daily job every run while a PAYG call with unknown cost awaits manual settlement', async () => {
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
-    expect(mocks.stuckCalls).toHaveBeenCalledWith({ client: 'service-role' });
-    mocks.stuckCalls.mockResolvedValue({ success: false, calls: [], total: 3, truncated: true });
+  // CORE-PATH-V2 V2-12 B10: the old BILL2 scans are gone from the daily job.
+  it('no longer runs the stale charged rounds, stuck PAYG calls or receipt retention segments', async () => {
     const response = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ stuckCalls: { total: 3 } });
-    expect(mocks.cronJob).toHaveBeenCalledWith('billing-reconcile', 'failed', expect.any(Number),
-      expect.stringContaining('PAYG calls with unknown cost need manual settlement: 3'), expect.anything());
-    mocks.stuckCalls.mockRejectedValue(new Error('unexpected'));
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    for (const key of ['staleRounds', 'stuckCalls', 'receiptRetention']) expect(body).not.toHaveProperty(key);
   });
 
   it('runs the voice recovery step and fails the job while a generation cannot be settled', async () => {
@@ -179,20 +227,8 @@ describe('/api/cron/billing-reconcile', () => {
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
   });
 
-  it('runs the Fusion recovery step and fails the job while a Fusion call stays pending', async () => {
+  it('kicks stalled reviews from this deployment, and fails the job when the kick fails', async () => {
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
-    expect(mocks.fusion).toHaveBeenCalledWith({ client: 'service-role' });
-    mocks.fusion.mockResolvedValue({ success: false, scanned: 1, cancelled: 0, recovered: 0, scrubbed: 0, failed: 1 });
-    const response = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ fusion: { failed: 1 } });
-    mocks.fusion.mockRejectedValue(new Error('unexpected'));
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
-  });
-
-  it('kicks stalled reviews before the Fusion recovery, from this deployment, and fails the job when the kick fails', async () => {
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
-    expect(mocks.fusionKick.mock.invocationCallOrder[0]).toBeLessThan(mocks.fusion.mock.invocationCallOrder[0]!);
     expect(mocks.fusionKick).toHaveBeenCalledWith({ client: 'service-role' }, 'https://graylum.test', { timeLimitMs: 10_000 });
     mocks.fusionKick.mockResolvedValue({ success: false, kicked: 0 });
     expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
@@ -201,14 +237,12 @@ describe('/api/cron/billing-reconcile', () => {
     expect(await response.json()).toMatchObject({ fusionKick: { success: false } });
   });
 
-  it('settles held report prices (0295) and fails the job when that step fails', async () => {
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(200);
-    expect(mocks.reportFees).toHaveBeenCalledWith({ client: 'service-role' });
-    mocks.reportFees.mockResolvedValue({ success: false, settled: 0 });
-    expect((await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).status).toBe(500);
-    mocks.reportFees.mockRejectedValue(new Error('unexpected'));
+  it('no longer settles report prices: a report turn settles in turn_close, so the reconciliation has no report fee step (round 12 sweep)', async () => {
     const response = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
-    expect(await response.json()).toMatchObject({ reportFees: { success: false } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty('reportFees');
+    const source = readFileSync(new URL('./route.ts', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/report_fee|settleDueReportFees|reportFees/);
   });
 
   it('rejects unauthorized invocation before creating a privileged client', async () => {
@@ -326,21 +360,6 @@ describe('/api/cron/billing-reconcile', () => {
     vi.unstubAllEnvs();
   });
 
-  it('reports stale charged rounds for manual review without failing the other audits', async () => {
-    const finding = { kind: 'stale_charged_round', executionId: 'e-1', runId: 'r-1', chargedCredits: 1,
-      since: '2026-10-11T18:02:00.000Z' };
-    mocks.staleRounds.mockResolvedValue({ success: false, findings: [finding], total: 1, truncated: false });
-    const response = await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ staleRounds: { findings: [finding] }, summary: {} });
-    expect(mocks.staleRounds).toHaveBeenCalledWith({ client: 'service-role' });
-    expect(mocks.cronJob).toHaveBeenCalledWith('billing-reconcile', 'failed', expect.any(Number),
-      expect.stringContaining('Stale charged rounds need manual review: 1'), expect.objectContaining({ staleRounds: expect.any(Object) }));
-    mocks.staleRounds.mockRejectedValue(new Error('STALE_ROUND_SCAN_FAILED'));
-    expect(await (await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).json())
-      .toMatchObject({ success: false, staleRounds: { scanFailed: true } });
-  });
-
   it('runs the Stripe card backstop, alerts on findings, and never blocks the other audits', async () => {
     const finding = { kind: 'paid_not_delivered', object: 'checkout', externalId: 'cs_1', orderId: 'o-1' };
     mocks.stripeCard.mockResolvedValue({ success: false, skipped: false, complete: true, repaired: 1, checked: 3, findings: [finding] });
@@ -371,6 +390,28 @@ describe('/api/cron/billing-reconcile', () => {
     expect(await (await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).json())
       .toMatchObject({ success: true, stripeCard: { skipped: true } });
     expect(mocks.stripeCard).not.toHaveBeenCalled();
+    // A local run stays quiet: no alert, no reason.
+    expect(mocks.reportCardDisabled).not.toHaveBeenCalled();
+    expect(mocks.finishRun.mock.lastCall![0].summary.stripeCard).not.toHaveProperty('reason');
+  });
+
+  it('on a deployment without the card mode: still skipped, the Owner is warned and the summary says why', async () => {
+    vi.stubEnv('STRIPE_CARD_RECONCILIATION_MODE', '');
+    vi.stubEnv('VERCEL', '1');
+    const body = await (await GET(new Request('https://graylum.test/api/cron/billing-reconcile'))).json();
+    expect(body).toMatchObject({ success: true, stripeCard: { success: true, skipped: true, reason: 'MODE_UNSET' } });
+    expect(mocks.stripeCard).not.toHaveBeenCalled();
+    expect(mocks.stripeClient).not.toHaveBeenCalled();
+    expect(mocks.reportCardDisabled).toHaveBeenCalledOnce();
+    expect(mocks.reportStripeCard).not.toHaveBeenCalled();
+    expect(mocks.finishRun).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'success',
+      summary: expect.objectContaining({ stripeCard: expect.objectContaining({ skipped: true, reason: 'MODE_UNSET' }) }) }));
+    // Configured: no warning.
+    vi.stubEnv('STRIPE_CARD_RECONCILIATION_MODE', 'test');
+    mocks.reportCardDisabled.mockClear();
+    await GET(new Request('https://graylum.test/api/cron/billing-reconcile'));
+    expect(mocks.reportCardDisabled).not.toHaveBeenCalled();
+    expect(mocks.finishRun.mock.lastCall![0].summary.stripeCard).not.toHaveProperty('reason');
   });
 
   it('stops waiting for a stalled Stripe scan before the cron limit and reports it', async () => {

@@ -19,8 +19,30 @@
 .tag{flex:none;padding:0 6px;border-radius:999px;background:#f4efe3;color:#7a5f2c;font-size:11px;line-height:18px;white-space:nowrap}
 /* The mentor's reason, directly under the recommended option and aligned with its text. */
 .reason{margin:-4px 0 4px;padding:0 8px;color:#6b6b6b;font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The card's own box (profile links), under the options. 16px text keeps a phone from zooming in on focus. */
+.box{display:grid;gap:6px}
+.hint{margin:0;color:#6b6b6b;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #e6e6e6;border-radius:10px;background:#fff;color:#262626;
+  font:inherit;font-size:13px;line-height:20px;resize:vertical}
+.input:focus-visible{border-color:#a1a1aa;outline:0}
+.card .send{justify-self:end;min-height:34px;padding:6px 16px;border:0;border-radius:10px;background:#262626;color:#fff;font:inherit;
+  font-size:13px;line-height:20px;cursor:pointer}
+.card .send:disabled{background:#e4e4e7;color:#6b6b6b;cursor:not-allowed}
 /* Docked inside the composer, above the text box: the composer draws the border. */
 .docked{position:relative;margin:0;padding:0 0 10px;border:0;border-bottom:1px solid #ececec;border-radius:0;background:none}
+/* Docked, the options wrap as compact chips, so every one is in view without scrolling (defect E, Owner 2026-11-27: a list of
+   five rows was cut to its first one above the box). The recommended option's reason takes its own line right after it. */
+.docked .options{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.docked .optionItem{display:contents}
+.card.docked .option{width:auto;max-width:100%;min-height:34px;padding:6px 12px;border:1px solid #e6e6e6;border-radius:10px;line-height:20px}
+.card.docked .option:hover:not(:disabled),.card.docked .option:focus-visible{border-color:#d4d4d8}
+.docked .reason{flex-basis:100%;margin:0 0 2px;padding:0 4px}
+/* Options with a line of explanation read as rows, not chips: the name, then its line, the whole row clickable. */
+.described .option{flex-wrap:wrap;column-gap:8px;row-gap:0}
+.detail{flex-basis:100%;color:#6b6b6b;font-size:12px;line-height:18px}
+.docked .options.described{display:grid}
+.docked .options.described .optionItem{display:grid}
+.card.docked .described .option{width:100%}
 /* The 32px fold button reaches below the 18px title into the question line: keep both clear of it. */
 .docked .head,.docked .question{padding-right:36px}
 /* At least 32px to tap; inside the box so the scrolling dock never overflows. */
@@ -32,4 +54,27 @@
 .foldedText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .foldedText .head{display:inline;margin-right:8px}
 .folded button.show{flex:none;min-height:0;padding:0;border:0;background:none;color:#555;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer}
-@media(max-width:480px){.card .option{min-height:44px}.docked{padding-bottom:8px}}
+@media(max-width:480px){.card .option,.card .send{min-height:44px}.input{font-size:16px}.docked{padding-bottom:8px}}
+/* A phone keeps the docked card to the question and its options (the section is still named "AI 教练提问" for assistive tech), so
+   the conversation keeps its reading room above it. */
+@media(max-width:639px){.docked .head{display:none}}
+/* POSITIONING-LAYOUT (Owner 2026-12-08, v5): the open card is a message in the conversation, the same width as a reply. */
+.inChat{margin:6px 0 2px}
+/* Answered: a small card on the user's side, as wide as its words. The question is a faint line (two at most until tapped), then
+   the answer with a check. The user-bubble look (background, radius, right alignment) comes from the conversation's own rule. */
+.answered{display:grid;gap:4px;font-family:var(--font-primary)}
+section.answered button.answeredQuestion{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:0;
+  height:auto;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:#8a8a8a;font:inherit;font-size:12px;
+  line-height:18px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+section.answered button.answeredQuestion[data-open]{display:block;-webkit-line-clamp:unset}
+section.answered button.answeredQuestion:hover:not(:disabled){background:none;color:#6b6b6b}
+.answeredChoice{display:flex;align-items:baseline;gap:6px;margin:0;color:#262626;font-size:14px;line-height:1.6;overflow-wrap:anywhere;
+  white-space:pre-wrap}
+.check{flex:none;align-self:center;color:#3f7d4e}
+/* In the conversation the options stay quiet rows that highlight on hover, as in the mockup, not the list's bordered buttons. */
+.inChat section button.option{min-height:36px;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:#262626;font-size:13px;
+  line-height:1.6;text-align:left}
+.inChat section button.option:hover:not(:disabled),.inChat section button.option:focus-visible{border:0;background:#f4f4f5}
+.inChat section button.option:disabled{border:0;background:transparent;color:#6b6b6b}
+.inChat section button.other{color:#6b6b6b}
+@media(max-width:480px){.inChat section button.option{min-height:44px}}

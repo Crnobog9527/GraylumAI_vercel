@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { type RenderAccount, FieldPreview, FieldChange, checklistTitle } from "./field-change";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ChatInlineNotice, CHAT_ACTION } from "@/components/chat/ChatInlineNotice";
@@ -15,6 +16,7 @@ export type ConfirmationState = "none" | "running" | "valid" | "malformed";
 export type ResolveAction = "accept" | "ignore" | "dismiss";
 
 export type CaptureChecklistProps = {
+  renderAccount?: RenderAccount;
   steps: readonly Step[];
   information: Record<string, StepInformation>;
   valid: Record<string, boolean>;
@@ -27,6 +29,7 @@ export type CaptureChecklistProps = {
   /** Something else is running; every action waits. */
   locked: boolean;
   /** The step may be confirmed now (its dependencies are confirmed). */
+  guided?: boolean;
   confirmable: (stepId: string) => boolean;
   confirmation: (stepId: string) => ConfirmationState;
   saveState: Record<string, "idle" | "saving" | "saved" | "error">;
@@ -53,6 +56,8 @@ function stepStatus(props: CaptureChecklistProps, step: Step) {
   return captured ? `已从对话里记下 ${captured} 项` : "未开始";
 }
 
+const accountField = (id: string) => id === "benchmarks" || id === "benchmark";
+
 function SuggestionBox({ props, step, fieldId, current, suggestion }: {
   props: CaptureChecklistProps; step: Step; fieldId: string; current: FieldValue; suggestion: CaptureSuggestion;
 }) {
@@ -61,10 +66,15 @@ function SuggestionBox({ props, step, fieldId, current, suggestion }: {
   return (
     <div className={styles.update} role="group" aria-label="根据对话整理的更新">
       <p className={styles.updateTitle}>根据对话整理的更新</p>
-      <dl>
-        <dt>原来</dt><dd>{current.value.trim() || "（空）"}</dd>
-        <dt>更新</dt><dd>{suggestion.value}</dd>
-      </dl>
+      {/* Owner 2026-12-20 (g-graylum#1182): the word-by-word marks could not be read. The new text reads whole; the marks wait
+          behind 查看改动. An account list keeps its short added/removed lines. */}
+      {accountField(fieldId)
+        ? <FieldChange before={current.value} after={suggestion.value} accounts renderAccount={props.renderAccount}/>
+        : <>
+          <p className={styles.updateValue}>{suggestion.value}</p>
+          <details className={styles.updateDiff}><summary>查看改动</summary>
+            <FieldChange before={current.value} after={suggestion.value} accounts={false}/></details>
+        </>}
       <div className={styles.updateActions}>
         <Button disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "accept")}>采用</Button>
         <Button variant="outline" disabled={busy} onClick={() => props.onResolve(step.id, fieldId, suggestion, "ignore")}>忽略</Button>
@@ -105,26 +115,34 @@ function StepFields({ props, step }: { props: CaptureChecklistProps; step: Step 
         const value = shownValue(info, edits, field.id);
         const meta = fieldMeta(info, field.id);
         const state = fieldState(value);
+        const title = checklistTitle(field.title);
+        const disabled = !props.editable || confirmation !== "none";
+        const input = (
+          <Textarea id={`${step.id}-${field.id}`} aria-label={title} maxLength={400}
+            className="min-h-20 resize-none" placeholder={state === "missing" ? "还没聊到，也可以直接在这里填写" : undefined}
+            disabled={disabled} value={value.value}
+            onCompositionStart={() => props.onComposition(step.id, true)}
+            onCompositionEnd={() => props.onComposition(step.id, false)}
+            onChange={event => props.onEdit(step.id, field.id, event.target.value)}/>
+        );
         return (
           <div key={field.id} className={styles.field} data-field-state={state}
             data-highlight={(props.highlight?.stepId === step.id && !props.valid[step.id] && props.highlight.fieldIds.includes(field.id)) || undefined}
             data-origin={editedLocally(info, edits, field.id) ? "user" : fieldOrigin(field, meta)}>
             <div className={styles.fieldHead}>
-              <label htmlFor={`${step.id}-${field.id}`}>{field.title}<small>{field.required ? "必需" : "选填"}</small></label>
+              <label htmlFor={`${step.id}-${field.id}`}>{title}<small>{field.required ? "必需" : "选填"}</small></label>
               <span className={styles.state}>
                 {editedLocally(info, edits, field.id) && state === "draft" ? "草稿 · 你填写的" : fieldStateLabel(value, meta, field)}</span>
             </div>
             {props.manual && <p className={styles.hint}>{field.elicitation === "agent_proposal"
               ? "这是 AI 教练要给出的成果建议：可以先请 AI 教练提出草案，你核对、修改即可。"
               : "这是你自己的事实：请按真实情况填写，AI 教练不会替你编造。"}</p>}
-            <Textarea id={`${step.id}-${field.id}`} aria-label={field.title} maxLength={400}
-              className="min-h-20 resize-none" placeholder={state === "missing" ? "还没聊到，也可以直接在这里填写" : undefined}
-              disabled={!props.editable || confirmation !== "none"} value={value.value}
-              onCompositionStart={() => props.onComposition(step.id, true)}
-              onCompositionEnd={() => props.onComposition(step.id, false)}
-              onChange={event => props.onEdit(step.id, field.id, event.target.value)}/>
-            {meta.suggestion && <SuggestionBox props={props} step={step} fieldId={field.id} current={value} suggestion={meta.suggestion}/>}
-            {!meta.suggestion && meta.withdrawn && <WithdrawnBox props={props} step={step} fieldId={field.id} withdrawn={meta.withdrawn}/>}
+            {props.manual || !props.editable ? input :
+              <FieldPreview id={step.id + "-" + field.id} title={title} value={value.value}
+                renderAccount={accountField(field.id) ? props.renderAccount : undefined} disabled={disabled}>{input}</FieldPreview>}
+            {/* A published positioning changes only through the library's 修改定位: no update to adopt here (Owner 2026-12-20). */}
+            {props.editable && meta.suggestion && <SuggestionBox props={props} step={step} fieldId={field.id} current={value} suggestion={meta.suggestion}/>}
+            {props.editable && !meta.suggestion && meta.withdrawn && <WithdrawnBox props={props} step={step} fieldId={field.id} withdrawn={meta.withdrawn}/>}
           </div>
         );
       })}
@@ -147,9 +165,9 @@ function StepFields({ props, step }: { props: CaptureChecklistProps; step: Step 
           <p role="status">上次的确认还没完成。继续会复用原请求，不会重复执行或重复扣费。</p>
           <Button disabled={props.locked} onClick={() => props.onReview(step.id)}>继续完成确认</Button>
         </> : props.valid[step.id] ? <p role="status">这一步已确认。修改任何一项都会让它回到草稿，需要重新确认。</p>
-          : <>
+          : props.guided && props.selectedStepId === step.id ? null : <>
             <p role="status">{progress.ready ? "必需信息都有内容了，请核对后确认这一步。"
-              : `还差 ${progress.missingRequired.length} 项必需信息：${progress.missingRequired.map(f => f.title).join("、")}`}</p>
+              : `还差 ${progress.missingRequired.length} 项必需信息：${progress.missingRequired.map(f => checklistTitle(f.title)).join("、")}`}</p>
             {progress.ready && props.confirmable(step.id) && <Button disabled={props.locked || confirmation !== "none"}
               onClick={() => props.onReview(step.id)}>确认这一步</Button>}
           </>}

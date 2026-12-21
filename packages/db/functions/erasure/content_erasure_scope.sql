@@ -11,15 +11,14 @@ AS $function$
 -- R9 erasure preview
 
 DECLARE sessions uuid[]:='{}'; executions uuid[]:='{}'; projects uuid[]:='{}'; versions uuid[]:='{}';
- content_ids uuid[]:='{}'; refs uuid[]:='{}';
- root_e runtime_executions;root_s runtime_sessions;root_p artifact_projects;root_c opc_content_versions;
+ content_ids uuid[]:='{}'; refs uuid[]:='{}'; turn_ids bigint[]:='{}';
+ root_s runtime_sessions;root_p artifact_projects;root_c opc_content_versions;
  deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
 BEGIN
  IF a IS NULL OR target IS NULL THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
  IF k='answer' THEN
-  SELECT * INTO root_e FROM runtime_executions WHERE id=target AND actor_id=a;
-  IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
-  executions:=ARRAY[root_e.id];deleted:=root_e.content_deleted_at IS NOT NULL OR root_e.erased_at IS NOT NULL;
+  -- CORE-PATH-V2 V2-12 F: an answer was one old execution; none exists any more.
+  RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501';
  ELSIF k='session' THEN
   SELECT * INTO root_s FROM runtime_sessions WHERE id=target AND actor_id=a;
   IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
@@ -33,6 +32,7 @@ BEGIN
    JOIN opc_drafts d ON d.draft_id=b.draft_id JOIN artifact_projects p ON p.id=d.project_id
    WHERE b.account_project_id=root_p.id AND b.actor_id=a AND d.actor_id=a AND p.actor_id=a);
   versions:=ARRAY(SELECT id FROM artifact_versions WHERE project_id=ANY(projects) ORDER BY id);
+  sessions:=ARRAY(SELECT w.session_id FROM opc_topic_workspaces w WHERE w.actor_id=a AND w.source_version_id=ANY(versions));
   content_ids:=ARRAY(SELECT id FROM opc_content_versions WHERE actor_id=a AND work_item_id=ANY(projects) ORDER BY id);
  ELSIF k='content' THEN
   SELECT * INTO root_c FROM opc_content_versions WHERE id=target AND actor_id=a;
@@ -56,43 +56,40 @@ BEGIN
   ARRAY(SELECT conversation_id FROM artifact_chats WHERE project_id=ANY(projects))||
   ARRAY(SELECT work_item_id FROM opc_items WHERE source_version_id=ANY(versions))||
   ARRAY(SELECT session_id FROM opc_topic_workspaces WHERE actor_id=a AND source_version_id=ANY(versions))||ARRAY(SELECT id FROM artifact_rounds WHERE project_id=ANY(projects));
- executions:=ARRAY(SELECT DISTINCT ex.id FROM runtime_executions ex WHERE ex.actor_id=a AND
-  (ex.id=ANY(executions) OR ex.session_id=ANY(sessions) OR content_erasure_references(ex.payload,refs)
-   -- A2 injected source
-   OR content_erasure_references(ex.injected_source,refs)
-   OR EXISTS(SELECT 1 FROM runtime_sessions rs WHERE rs.id=ex.session_id AND content_erasure_references(rs.scope,refs))
-   -- 0218 workspace tool copies
-   OR EXISTS(SELECT 1 FROM runtime_tool_calls tc WHERE tc.execution_id=ex.id AND tc.name IN ('read_source','read_history') AND content_erasure_references(tc.result,refs))
-   -- 0228 read_history copies
-   OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.source_script_id=ANY(refs)
-    AND b.session_id=ex.session_id AND b.request_id=ex.request_id)
-   -- ERASE-SPEED material key: read once per execution (OFFSET 0 keeps it from being re-read per material row).
-   OR EXISTS(SELECT 1 FROM (SELECT ex.payload#>>'{scopeMaterial,sessionId}' sid,ex.payload#>>'{scopeMaterial,revision}' rev
-     OFFSET 0) k
-    JOIN runtime_scope_material mat ON mat.session_id=CASE WHEN k.sid ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-     THEN k.sid::uuid END AND mat.session_id::text=k.sid AND mat.revision::text=k.rev WHERE
-    (mat.request_id=ANY(refs) OR content_erasure_references(mat.request,refs) OR content_erasure_references(mat.content,refs)
-     OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.session_id=mat.session_id
-      AND b.material_revision=mat.revision AND b.source_script_id=ANY(refs)))
-    )));
- -- Exact dependency closure; UNION bounds malformed cycles.
- LOOP
-  n:=cardinality(executions);
-  more:=ARRAY(SELECT DISTINCT ex.id FROM runtime_executions ex WHERE ex.actor_id=a AND
-   (EXISTS(SELECT 1 FROM runtime_history_dependencies d WHERE d.execution_id=ex.id AND d.dependency_id=ANY(executions))
-    OR content_erasure_references(ex.payload,executions)
-    OR EXISTS(SELECT 1 FROM runtime_executions src WHERE src.id=ANY(executions)
-     AND src.actor_id=a AND src.session_id=ex.session_id AND (src.created_at,src.id)<(ex.created_at,ex.id)
-     AND content_erasure_capture_copy(ex.payload,src.result))));
-  executions:=ARRAY(SELECT DISTINCT x FROM unnest(executions||more) x ORDER BY x);
-  EXIT WHEN cardinality(executions)=n;
- END LOOP;
+ -- CORE-PATH-V2 V2-12 F: the executions are only the ids a saved version still names (rows of other tables keep them as plain values).
+ -- CORE-PATH-V2 V2-10b C2: the turns of the same dependency, by what a turn can hold: the producing turn of a selected version, a turn
+ -- given a script as material (any turn that read a claimed revision) or as source, every turn of a conversation in scope; then
+ -- every later turn of those conversations, whose history held the reply.
+ turn_ids:=ARRAY(SELECT t.id FROM turns t WHERE t.actor_id=a AND (t.session_id=ANY(sessions)
+   OR t.id IN (SELECT c.turn_id FROM opc_content_versions c WHERE c.actor_id=a AND c.id=ANY(content_ids) AND c.turn_id IS NOT NULL)
+   OR t.request_id IN (SELECT b.request_id FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.source_script_id=ANY(refs))
+   OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.session_id=t.session_id AND b.source_script_id=ANY(refs)
+    AND b.material_revision::text=t.policy#>>'{workMaterial,revision}')
+   OR t.policy#>>'{workSource,contentId}'=ANY(refs::text[])
+   -- CONTENT-CONVERSATION-2 (0541): a topic-window turn given a script or storyboard among its sources.
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.policy->'workSources')='array' THEN t.policy->'workSources' ELSE '[]'::jsonb END) e WHERE e->>'contentId'=ANY(refs::text[]))
+   OR t.session_id IN (SELECT rs.id FROM runtime_sessions rs WHERE rs.actor_id=a AND content_erasure_references(rs.scope,refs)))
+  ORDER BY t.id);
+ -- A resumed turn's raw responses before the pause are on the turns it continues.
+ -- BILL-ACTUAL PR-2b (0555): so is the text before the cut of a reply continued after a top-up (policy.continueOf, a reply of
+ -- the same conversation): a version saved from any part of the chain holds the whole chain's text.
+ WITH RECURSIVE chain(id,resume_of,continue_of,session_id) AS (SELECT t.id,t.resume_of,
+    CASE WHEN jsonb_typeof(t.policy->'continueOf')='number' THEN (t.policy->>'continueOf')::bigint END,t.session_id
+   FROM turns t WHERE t.actor_id=a AND t.id=ANY(turn_ids)
+   UNION SELECT p.id,p.resume_of,CASE WHEN jsonb_typeof(p.policy->'continueOf')='number' THEN (p.policy->>'continueOf')::bigint END,p.session_id
+   FROM chain c JOIN turns p ON p.actor_id=a AND (p.id=c.resume_of OR (p.id=c.continue_of AND p.session_id=c.session_id)))
+ SELECT coalesce(array_agg(id ORDER BY id),'{}') INTO turn_ids FROM chain;
+ turn_ids:=ARRAY(SELECT t.id FROM turns t WHERE t.actor_id=a AND EXISTS(SELECT 1 FROM turns src
+   WHERE src.actor_id=a AND src.id=ANY(turn_ids) AND src.session_id=t.session_id AND src.id<=t.id) ORDER BY t.id);
  SELECT count(*) INTO preserved FROM opc_content_versions c0 WHERE c0.actor_id=a AND c0.erased_at IS NULL
-  AND NOT c0.id=ANY(content_ids) AND (c0.execution_id=ANY(executions) OR c0.source_content_id=ANY(content_ids));
+  AND NOT c0.id=ANY(content_ids) AND (c0.execution_id=ANY(executions) OR c0.turn_id=ANY(turn_ids) OR c0.source_content_id=ANY(content_ids));
  preserved:=preserved+(SELECT count(*) FROM artifact_versions v WHERE NOT v.project_id=ANY(projects)
   AND EXISTS(SELECT 1 FROM artifact_projects p0 WHERE p0.id=v.project_id AND p0.actor_id=a)
   AND (EXISTS(SELECT 1 FROM artifact_work_references r WHERE r.project_id=v.project_id AND r.source_version_id=ANY(versions))
-   OR EXISTS(SELECT 1 FROM opc_result_links l WHERE l.round_id=v.round_id AND l.execution_id=ANY(executions))));
+   OR EXISTS(SELECT 1 FROM opc_result_links l WHERE l.round_id=v.round_id AND l.execution_id=ANY(executions))
+   -- CORE-PATH-V2 V2-7a2: the same for a report finalized from a turn of these conversations.
+   OR EXISTS(SELECT 1 FROM opc_result_links l JOIN turns t ON t.actor_id=l.turn_actor_id AND t.id=l.turn_id
+    WHERE l.round_id=v.round_id AND t.actor_id=a AND t.session_id=ANY(sessions))));
  SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'id',id) ORDER BY kind,id),'[]') INTO dependents FROM (
   SELECT 'account' kind,p.project_id id FROM opc_accounts p WHERE p.actor_id=a AND p.source_version_id=ANY(versions)
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
@@ -100,7 +97,7 @@ BEGIN
   UNION SELECT 'reference',r.project_id FROM artifact_work_references r JOIN artifact_projects p ON p.id=r.project_id
    WHERE p.actor_id=a AND r.source_version_id=ANY(versions)
   UNION SELECT 'content',c.id FROM opc_content_versions c WHERE c.actor_id=a AND NOT c.id=ANY(content_ids)
-   AND (c.execution_id=ANY(executions) OR c.id=ANY(refs))
+   AND (c.execution_id=ANY(executions) OR c.turn_id=ANY(turn_ids) OR c.id=ANY(refs))
  ) affected;
  -- Canonical sets make the preview hash independent of query plans and physical row order.
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO sessions FROM unnest(sessions) id WHERE id IS NOT NULL;
@@ -110,10 +107,11 @@ BEGIN
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO content_ids FROM unnest(content_ids) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO refs FROM unnest(refs) id WHERE id IS NOT NULL;
  RETURN jsonb_build_object('kind',k,'id',target,'alreadyDeleted',deleted,
-  'sessions',to_jsonb(sessions),'executions',to_jsonb(executions),'projects',to_jsonb(projects),
+  'sessions',to_jsonb(sessions),'executions',to_jsonb(executions),'turns',to_jsonb(turn_ids),'projects',to_jsonb(projects),
   'versions',to_jsonb(versions),'contents',to_jsonb(content_ids),'references',to_jsonb(refs),
   'affectedSources',dependents,'preservedSavedVersions',preserved,
   'dataEvents',coalesce((SELECT jsonb_agg(jsonb_build_array(request_id,item_key,created_at) ORDER BY request_id,item_key)
    FROM opc_data_events WHERE actor_id=a AND (execution_id=ANY(executions) OR project_id=ANY(projects)
+    OR turn_id IN (SELECT t.id FROM turns t WHERE t.actor_id=a AND t.session_id=ANY(sessions))
     OR target_project_id=ANY(projects) OR source_version_id=ANY(versions))),'[]'::jsonb));
 END $function$;

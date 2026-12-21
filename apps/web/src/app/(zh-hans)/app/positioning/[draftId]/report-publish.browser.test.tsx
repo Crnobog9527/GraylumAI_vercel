@@ -36,7 +36,7 @@ beforeAll(async () => {
           export const usePathname=()=>'/app/positioning/draft'; export const useSearchParams=()=>new URLSearchParams();`;
         if (id === 'next/link') return `import React from 'react'; export default function Link(p){return React.createElement('a',p)}`;
         if (id.endsWith('/components/opc/workspace-frame')) return `import React from 'react';
-          export function WorkspaceFrame(p){return React.createElement('div',null,p.children,p.right)}`;
+          export function WorkspaceFrame(p){return React.createElement('div',null,p.children,p.rightOpen===false?null:p.right)}`;
         if (id.endsWith('/lib/supabase')) return `export const createClient=()=>({auth:{
           getSession:async()=>({data:{session:{user:{id:'synthetic-user'}}},error:null}),
           onAuthStateChange:cb=>{cb('INITIAL_SESSION',{user:{id:'synthetic-user'}});return {data:{subscription:{unsubscribe(){}}}}}}});`;
@@ -56,7 +56,7 @@ beforeAll(async () => {
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.REPORT_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); });
 
@@ -69,23 +69,38 @@ for (const state of ['draft', 'published'] as const) for (const reportGeneration
       await page.route('**/*', async route => {
         const path = new URL(route.request().url()).pathname;
         if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
+        if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
         const result = path.endsWith('/opc.read') ? read(state, reportGeneration) : path.endsWith('/runtime.view') ? { executions: [] }
           : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
-            : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : {};
+            : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 }
+              // Too few benchmarks for a new report: a draft offers 继续找对标, a published round never does (2188 validation).
+              : path.endsWith('/runtime.reportPreflight') ? { rounds: 1, qualified: 0, card: null, required: 3, canGenerate: false } : {};
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
       });
       await page.goto('http://report.test/');
       await page.addScriptTag({ content: code });
-      const footer = page.getByText(reportGeneration ? '所有步骤确认后生成完整报告' : '确认后保存为正式定位；生成选题将在下一步单独确认。');
+      // Owner 2026-12-20 (g-graylum#1182): a published page keeps the 下一步 card in the conversation; the footer no longer repeats it.
+      const footer = state === 'published' ? page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })
+        : page.getByText(reportGeneration ? '所有步骤确认后生成完整报告' : '确认后保存为正式定位；生成选题将在下一步单独确认。');
       await ui(footer).toBeVisible({ timeout: 5000 });
       await page.waitForLoadState('networkidle');
       expect(await page.getByRole('button', { name: '确认正式定位' }).count()).toBe(reportGeneration ? 0 : 1);
+      if (state === 'published') {
+        await ui(page.getByRole('region', { name: '下一步' }).getByRole('heading', { name: '定位已定稿' })).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        expect(await page.getByRole('button', { name: /修订定位|继续生成第一周选题|导出已确认资料|继续找对标/ }).count()).toBe(0);
+        // Only the card leads to the library; neither 下一步 nor 继续下一步 nor the card's old 查看报告 is left (g-graylum#1182).
+        expect(await page.getByRole('link', { name: '去资料库修改定位' }).evaluateAll(links => links.map(link => link.getAttribute('href'))))
+          .toEqual(['/app/library']);
+        expect(await page.getByRole('button', { name: /^(下一步|继续下一步|查看报告)$/ }).count()).toBe(0);
+      }
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 20000);
 }
 
-// #1079/#1003: a jury adoption published a new round; the report execution stays in the first round (reportLatest: none).
+// #1079/#1003: a jury adoption published a new round; the report execution stays in the first round (the turn read finds none).
 it('opens the saved formal report of an adopted version with its chapter list, never 「生成完整报告」', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors: string[] = [];
@@ -97,18 +112,108 @@ it('opens the saved formal report of an adopted version with its chapter list, n
       const path = new URL(route.request().url()).pathname;
       if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
       const result = path.endsWith('/opc.read') ? adopted : path.endsWith('/runtime.view') ? { executions: [] }
-        : path.endsWith('/runtime.reportLatest') ? { executionId: null } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 }
+        : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 }
           : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
             : path.endsWith('/opc.capturePending') ? { processed: [] } : {};
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
     });
     await page.goto('http://report.test/');
     await page.addScriptTag({ content: code });
-    await page.getByRole('button', { name: '完整运营策略报告' }).click({ timeout: 5000 });
+    // The footer's single 查看完整报告 opens the saved report (Owner 2026-12-20, g-graylum#1182).
+    await page.getByRole('button', { name: '查看完整报告', exact: true }).click({ timeout: 5000 });
     const dialog = page.getByRole('dialog', { name: '完整运营策略报告' });
     await ui(dialog.getByText('采用后的结论正文')).toBeVisible();
     await ui(dialog.getByRole('navigation')).toContainText('第二章 内容');
     expect(await page.getByRole('button', { name: '生成完整报告' }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 20000);
+
+// T-247 #28 review: with the footer's JuryEntry gone, the 下一步 card itself starts a review (its price card), not a link back here.
+it('starts the jury from the 下一步 card of a published report for a member with the jury', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const published = { ...read('published', true), report: { available: true, version: 1, id: '370a4dae-6ebd-4e45-8a27-dbb2db6b0e4f' } };
+  try {
+    await page.route('**/*', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
+      if (path === '/api/turn/estimate') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ estimateCredits: 300 }) });
+      const result = path.endsWith('/opc.read') ? published : path.endsWith('/runtime.view') ? { executions: [] }
+        : path.endsWith('/fusionReview.available') ? { enabled: true } : path.endsWith('/user.getEntitlements') ? { allowFusionReview: true }
+          : path.endsWith('/fusionReview.mine') ? [] : path.endsWith('/opc.topicWorkspace') ? { bound: false }
+            : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
+              : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : null;
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
+    });
+    await page.goto('http://report.test/');
+    await page.addScriptTag({ content: code });
+    const card = page.getByRole('region', { name: '下一步' });
+    await card.getByRole('button', { name: '请评审团审阅报告' }).click({ timeout: 5000 });
+    await ui(card.getByRole('region', { name: '评审团' })).toBeVisible();
+    expect(await card.getByRole('link', { name: '请评审团审阅报告' }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 20000);
+
+// T-247 #28 review: a review paid for before a downgrade stays reachable from the 下一步 card; no new start is offered.
+it('keeps a paid review reachable from the 下一步 card after a downgrade', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const published = { ...read('published', true), report: { available: true, version: 1, id: '370a4dae-6ebd-4e45-8a27-dbb2db6b0e4f' } };
+  const review = { reviewId: '5d0f3c1e-1a2b-4c3d-8e4f-000000000001', state: 'completed', awaitingChoice: true,
+    sourceVersionId: '370a4dae-6ebd-4e45-8a27-dbb2db6b0e4f' };
+  try {
+    await page.route('**/*', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
+      const result = path.endsWith('/opc.read') ? published : path.endsWith('/runtime.view') ? { executions: [] }
+        : path.endsWith('/fusionReview.available') ? { enabled: true } : path.endsWith('/user.getEntitlements') ? { allowFusionReview: false }
+          : path.endsWith('/fusionReview.mine') ? [review] : path.endsWith('/opc.topicWorkspace') ? { bound: false }
+            : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
+              : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : null;
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
+    });
+    await page.goto('http://report.test/');
+    await page.addScriptTag({ content: code });
+    const card = page.getByRole('region', { name: '下一步' });
+    await ui(card.getByRole('link', { name: '评审完成，去逐章选择' })).toBeVisible({ timeout: 5000 });
+    expect(await card.getByRole('link', { name: '评审完成，去逐章选择' }).getAttribute('href')).toContain(review.reviewId);
+    expect(await card.getByText('请评审团审阅报告').count()).toBe(0);
+    await ui(card.getByRole('button', { name: '生成第一周选题' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 20000);
+
+// T-247 #28 review: an ended review of this version (here a failed one) keeps a new start in the card, with its result beside it.
+it('offers a new review next to an ended one of the same version', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const versionId = '370a4dae-6ebd-4e45-8a27-dbb2db6b0e4f';
+  const published = { ...read('published', true), report: { available: true, version: 1, id: versionId } };
+  const review = { reviewId: '5d0f3c1e-1a2b-4c3d-8e4f-000000000002', state: 'revision_failed', awaitingChoice: false, sourceVersionId: versionId };
+  try {
+    await page.route('**/*', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ report: null }) });
+      const result = path.endsWith('/opc.read') ? published : path.endsWith('/runtime.view') ? { executions: [] }
+        : path.endsWith('/fusionReview.available') ? { enabled: true } : path.endsWith('/user.getEntitlements') ? { allowFusionReview: true }
+          : path.endsWith('/fusionReview.mine') ? [review] : path.endsWith('/opc.topicWorkspace') ? { bound: false }
+            : path.endsWith('/opc.businesses') ? [] : path.endsWith('/opc.list') ? { drafts: [] } : path.endsWith('/opc.library') ? { businesses: [] }
+              : path.endsWith('/opc.capturePending') ? { processed: [] } : path.endsWith('/runtime.reportAvailable') ? { enabled: true, priceCredits: 500 } : null;
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: result } }) });
+    });
+    await page.goto('http://report.test/');
+    await page.addScriptTag({ content: code });
+    const card = page.getByRole('region', { name: '下一步' });
+    await ui(card.getByRole('button', { name: '请评审团审阅报告' })).toBeVisible({ timeout: 5000 });
+    await ui(card.getByRole('link', { name: '查看上次评审 →' })).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 20000);

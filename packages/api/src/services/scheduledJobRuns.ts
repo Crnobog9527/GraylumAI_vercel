@@ -75,3 +75,12 @@ export async function getLatestScheduledJobRun(
 
   return data;
 }
+
+/** STORAGE-R2 orphan sweeps: where the last finished run of `jobKey` left its file scan ('' to start from the beginning). */
+export async function readScanCursor(supabase: MinimalSupabaseClient, jobKey: string): Promise<string> {
+  const { data, error } = await supabase.from('scheduled_job_runs').select('summary').eq('job_key', jobKey)
+    .not('finished_at', 'is', null).order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new Error(SCHEDULED_JOB_ERROR_MESSAGES.load);
+  const cursor = (data?.summary as { scanCursor?: unknown } | null | undefined)?.scanCursor;
+  return typeof cursor === 'string' ? cursor : '';
+}
