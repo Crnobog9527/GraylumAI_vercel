@@ -66,7 +66,8 @@ export async function fetchGrantedPhoto(input: { path: string | null; token: str
   target.search = query.toString();
   let response: Response;
   try {
-    response = await (input.fetch ?? fetch)(target, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+    response = await (input.fetch ?? fetch)(target, { headers: { 'Accept-Encoding': 'identity' }, redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(10_000) });
   } catch { return { ok: false, status: 502 }; }
   if (!response.ok || !response.body) {
     if (response.body) await swallow('chat_photo_body_cancel_failed', response.body.cancel(), undefined);

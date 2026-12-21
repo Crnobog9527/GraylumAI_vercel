@@ -73,7 +73,10 @@ export function r2Client(config: R2Config, deps: { fetch?: typeof fetch; now?: (
   };
   const request = async (method: string, url: URL, init: { headers?: Record<string, string>; body?: Uint8Array;
     timeoutMs?: number; signal?: AbortSignal } = {}) => {
-    const headers = signRequest({ creds: config.creds, method, url, headers: init.headers, body: init.body, now: deps.now?.() });
+    // `identity`: R2 gzips text objects for a client that accepts it (Node's fetch does by default), and then answers HEAD
+    // without Content-Length, so a text file would read as 0 bytes. Ask for the stored bytes as they are.
+    const headers = signRequest({ creds: config.creds, method, url, headers: { 'accept-encoding': 'identity', ...init.headers },
+      body: init.body, now: deps.now?.() });
     const timeout = AbortSignal.timeout(init.timeoutMs ?? 15_000);
     return send(url, { method, headers, body: init.body as BodyInit | undefined, redirect: 'error', cache: 'no-store',
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
