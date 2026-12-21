@@ -10,7 +10,8 @@ export async function verifyStorageGuard(admin, service, connect) {
   await admin.query("UPDATE membership_plans SET library_storage_bytes=2000000000 WHERE level='free'");
   const put = (c, name, bucket = BUCKET) => c.query(
     'INSERT INTO storage.objects(bucket_id,name,metadata) VALUES($1,$2,$3)', [bucket, name, { size: 5 }]);
-  const closed = (fn) => assert.rejects(fn, e => e.code === '42501' && /LIBRARY_UPLOAD_CLOSED/.test(e.message));
+  const isClosed = e => e.code === '42501' && /LIBRARY_UPLOAD_CLOSED/.test(e.message);
+  const closed = (fn) => assert.rejects(fn, isClosed);
   const actor = async () => {
     const id = randomUUID();
     await admin.query('INSERT INTO profiles(id) VALUES($1)', [id]);
@@ -81,7 +82,9 @@ export async function verifyStorageGuard(admin, service, connect) {
   const f = await actor(); const fGrant = await begin(f);
   await admin.query('BEGIN');
   await admin.query('SELECT account_erasure_confirm($1,$2)', [f, randomUUID()]);
-  const racing = put(third, fGrant.path);
+  // The writer can receive the rejection before the other connection receives
+  // its COMMIT response. Observe it immediately, then verify both outcomes below.
+  const racing = Promise.allSettled([put(third, fGrant.path)]);
   let waited = false;
   for (let i = 0; i < 500 && !waited; i++) {
     const n = (await monitor.query(`SELECT count(*)::int n FROM pg_stat_activity
@@ -91,7 +94,9 @@ export async function verifyStorageGuard(admin, service, connect) {
   }
   await admin.query('COMMIT');
   assert.ok(waited, 'the racing write must wait on the erasure confirmation lock');
-  await closed(() => racing);
+  const [write] = await racing;
+  assert.equal(write.status, 'rejected');
+  assert.ok(isClosed(write.reason), String(write.reason));
   // Ordinary profile updates do not wait on an in-flight storage write (KEY SHARE, not SHARE).
   const g = await actor(); const gGrant = await begin(g);
   await third.query('BEGIN');
