@@ -6,6 +6,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 let browser: Browser;
 let html: string;
+const photo = { name: 'test.png', mimeType: 'image/png',
+  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') };
 beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
@@ -55,7 +57,7 @@ it.each([360, 1280])('imports a final by account, replaces it and submits only i
   const tab = await browser.newPage({ viewport: { width, height: 780 } });
   try {
     await tab.setContent(html);
-    expect(await tab.getByText(/试录数字分身/).count()).toBe(0);
+    expect(await tab.getByText(/开始创建/).count()).toBe(0);
     await tab.getByRole('button', { name: /甲/ }).click();
     await tab.getByText('甲的定稿').waitFor();
     await tab.getByRole('button', { name: /乙/ }).click();
@@ -100,7 +102,10 @@ it.each([['photo', 60], ['twin', 15]] as const)('requires consent, releases devi
     await tab.evaluate(() => {
       const track = { stop: () => { document.body.dataset.released = 'yes'; } };
       Object.defineProperty(navigator, 'mediaDevices', { value: {
-        getUserMedia: async () => ({ getTracks: () => [track] }),
+        getUserMedia: async (constraints: MediaStreamConstraints) => {
+          document.body.dataset.camera = String(!!constraints.video);
+          return { getTracks: () => [track] };
+        },
       } });
       Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { writable: true, value: null });
       HTMLMediaElement.prototype.play = async () => {};
@@ -117,11 +122,20 @@ it.each([['photo', 60], ['twin', 15]] as const)('requires consent, releases devi
         }
       } });
     });
-    await tab.getByRole('button', { name: /试录数字分身/ }).click();
-    await tab.getByLabel('试录方式').selectOption(kind);
+    await tab.getByRole('button', { name: /开始创建/ }).click();
+    if (kind === 'photo') await tab.getByText('照片版', { exact: true }).click();
+    const media = tab.locator(kind === 'photo' ? 'audio' : 'video');
+    async function agree() {
+      await tab.getByRole('checkbox').check();
+      if (kind === 'photo') {
+        expect(await start.isDisabled()).toBe(true);
+        await tab.getByLabel('本人照片').setInputFiles(photo);
+        await tab.getByText(/朗读提示/).waitFor();
+      }
+    }
     const start = tab.getByRole('button', { name: '开始试录' });
     expect(await start.isDisabled()).toBe(true);
-    await tab.getByRole('checkbox').check();
+    await agree();
     await start.click();
     const stop = tab.getByRole('button', { name: /停止并预览/ });
     expect(await stop.isDisabled()).toBe(true);
@@ -129,14 +143,15 @@ it.each([['photo', 60], ['twin', 15]] as const)('requires consent, releases devi
     await stop.click({ timeout: 3000 });
     await tab.getByText('清除预览，重新试录').waitFor();
     expect(await tab.locator('body').getAttribute('data-released')).toBe('yes');
-    expect(await tab.locator('video').getAttribute('src')).toMatch(/^blob:/);
+    expect(await tab.locator('body').getAttribute('data-camera')).toBe(String(kind === 'twin'));
+    expect(await media.getAttribute('src')).toMatch(/^blob:/);
     await tab.getByText('清除预览，重新试录').click();
-    expect(await tab.locator('video').getAttribute('src')).toBeNull();
+    expect(await media.getAttribute('src')).toBeNull();
     expect(await start.isDisabled()).toBe(true);
     await tab.evaluate(() => {
       navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied'); };
     });
-    await tab.getByRole('checkbox').check();
+    await agree();
     await start.click();
     await tab.getByRole('alert').filter({ hasText: '无法开始录制' }).waitFor();
     expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -156,12 +171,67 @@ it('stops a camera stream granted after cancellation', async () => {
         }),
       } });
     });
-    await tab.getByRole('button', { name: /试录数字分身/ }).click();
+    await tab.getByRole('button', { name: /开始创建/ }).click();
     await tab.getByRole('checkbox').check();
     await tab.getByText('开始试录').click();
     await tab.getByText('取消试录').click();
     await tab.evaluate(() => document.dispatchEvent(new Event('grant')));
     expect(await tab.locator('body').getAttribute('data-released')).toBe('yes');
     expect(await tab.getByRole('checkbox').isChecked()).toBe(false);
+  } finally { await tab.close(); }
+}, 15000);
+
+it.each([360, 1280])('keeps sample looks local, requires simulated consent and connects the script at %ipx', async width => {
+  const tab = await browser.newPage({ viewport: { width, height: 780 } });
+  try {
+    await tab.setContent(html.replace('window.process=', 'window.rehearsal=true;window.process='));
+    await tab.getByText('用示例体验').click();
+    const create = tab.getByText('模拟授权并创建');
+    expect(await create.isDisabled()).toBe(true);
+    await tab.getByRole('checkbox').check();
+    await create.click();
+    await tab.getByText(/深蓝衬衫/).click();
+    expect(await tab.getByRole('button', { name: /深蓝衬衫/ }).getAttribute('aria-pressed')).toBe('true');
+    await tab.getByText(/使用这个外观/).click();
+    await tab.getByRole('button', { name: /甲/ }).click();
+    await tab.getByText('模拟生成口播视频').click();
+    await tab.getByRole('status').filter({ hasText: /深蓝衬衫/ }).waitFor();
+    expect(await tab.evaluate('window.submitted')).toEqual({ workItemId: 't0', versionId: 'v0', ratio: '9:16', kind: 'digital_twin', quality: 'turbo' });
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  } finally { await tab.close(); }
+}, 15000);
+
+it('gates local files, rejects invalid video, revokes photo on background and never sends media', async () => {
+  const tab = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  try {
+    const requests: string[] = [];
+    tab.on('request', req => { if (/^https?:/.test(req.url())) requests.push(req.url()); });
+    await tab.setContent(html.replace('window.process=', 'window.rehearsal=true;window.process='));
+    await tab.getByText('开始创建').click();
+    await tab.getByText('手机录制', { exact: true }).click();
+    await tab.getByText(/勾选本人同意后/).waitFor();
+    await tab.setViewportSize({ width: 1024, height: 780 });
+    await tab.getByRole('img', { name: '手机打开测试站数字分身' }).waitFor();
+    await tab.getByText('已有视频', { exact: true }).click();
+    const file = tab.getByLabel('口播视频文件');
+    expect(await file.isDisabled()).toBe(true);
+    await tab.getByRole('checkbox').check();
+    await file.setInputFiles(photo);
+    await tab.getByRole('alert').filter({ hasText: 'MP4' }).waitFor();
+    await file.setInputFiles({ name: 'bad.mp4', mimeType: 'video/mp4', buffer: Buffer.from('broken') });
+    await tab.getByRole('alert').filter({ hasText: '无法播放' }).waitFor();
+    expect(await tab.getByText('使用这段视频').isDisabled()).toBe(true);
+    await tab.getByText('照片版', { exact: true }).click();
+    await tab.getByRole('checkbox').check();
+    await tab.getByLabel('本人照片').setInputFiles(photo);
+    await tab.getByText(/朗读提示/).waitFor();
+    const url = await tab.getByAltText('本机照片预览').getAttribute('src');
+    await tab.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await tab.getByText('开始创建').waitFor();
+    expect(await tab.evaluate(async u => fetch(u!).then(() => false, () => true), url)).toBe(true);
+    expect(requests).toEqual([]);
   } finally { await tab.close(); }
 }, 15000);
