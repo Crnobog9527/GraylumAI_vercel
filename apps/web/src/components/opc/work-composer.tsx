@@ -201,5 +201,5 @@ export function useFreeConversation(options:{withReferences?:boolean;chatAccount
    location.assign('/app/runtime?session='+result.sessionId+'&request='+sendId);
   }catch(cause){setError(workspaceErrorMessage(cause as Parameters<typeof workspaceErrorMessage>[0])+' 输入已保留；再次发送会恢复同一次开始请求。');}
  }
- return {send,ensureSession,busy:start.isPending,error,references,setReferences};
+ return {send,ensureSession,busy:start.isPending,error,references,setReferences,inputKey};
 }
