@@ -41,10 +41,12 @@ export function useAutoPositioningName(draftId: string, information: Info | unde
   const name = trackName(information);
   const draft = (drafts.data?.drafts as { draftId: string; businessId?: string; businessName?: string }[] | undefined)
     ?.find(entry => entry.draftId === draftId);
-  const business = (library.data?.businesses as { businessId: string; revision?: number }[] | undefined)
+  const business = (library.data?.businesses as { businessId: string; name?: string; revision?: number }[] | undefined)
     ?.find(entry => entry.businessId === draft?.businessId);
   useEffect(() => {
-    if (!name || !draft?.businessId || draft.businessName !== UNNAMED_BUSINESS || !business?.revision || tried.current) return;
+    if (!name || !draft?.businessId || draft.businessName !== UNNAMED_BUSINESS || tried.current) return;
+    // Only use the revision if its own snapshot still says unnamed. The list may be stale after a manual rename.
+    if (!business?.revision || business.name !== UNNAMED_BUSINESS) return;
     const key = 'opc-auto-name:' + draftId, remember = () => { try { sessionStorage.setItem(key, '1'); } catch { /* Mount only. */ } };
     try { if (sessionStorage.getItem(key)) return; } catch { /* At most once per mount still holds. */ }
     tried.current = true;
@@ -52,5 +54,5 @@ export function useAutoPositioningName(draftId: string, information: Info | unde
     void edit.mutateAsync({ requestId: crypto.randomUUID(), target: 'business', targetId: draft.businessId,
       expectedRevision: business.revision, patch: { name } })
       .then(() => { remember(); return Promise.all([utils.opc.list.invalidate(), utils.opc.library.invalidate()]); }, () => undefined);
-  }, [name, draft?.businessId, draft?.businessName, business?.revision, draftId, edit, utils]);
+  }, [name, draft?.businessId, draft?.businessName, business?.name, business?.revision, draftId, edit, utils]);
 }
