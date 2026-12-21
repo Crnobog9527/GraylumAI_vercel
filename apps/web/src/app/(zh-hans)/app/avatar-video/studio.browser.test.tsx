@@ -39,7 +39,7 @@ beforeAll(async () => {
             }};
           }}}};`;
         if (id === '\0next/link') return "import {createElement} from 'react'; export default function Link({href,children}){return createElement('a',{href},children)}";
-        if (id === entry) return `import {createRoot} from 'react-dom/client';import {Studio} from './studio';createRoot(document.getElementById('root')).render(<Studio/>);`;
+        if (id === entry) return `import {createRoot} from 'react-dom/client';import {Studio} from './studio';createRoot(document.getElementById('root')).render(<Studio allowRehearsal={!!window.rehearsal}/>);`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'AvatarTest', formats: ['iife'] } },
   });
@@ -55,6 +55,7 @@ it.each([360, 1280])('imports a final by account, replaces it and submits only i
   const tab = await browser.newPage({ viewport: { width, height: 780 } });
   try {
     await tab.setContent(html);
+    expect(await tab.getByText(/试录数字分身/).count()).toBe(0);
     await tab.getByRole('button', { name: /甲/ }).click();
     await tab.getByText('甲的定稿').waitFor();
     await tab.getByRole('button', { name: /乙/ }).click();
@@ -89,5 +90,78 @@ it.each(['empty', 'stale'])('requires choosing a fresh final after %s', async sc
     await generate.click();
     await tab.getByText(/模拟完成/).waitFor();
     expect(await tab.evaluate('window.submitted')).toMatchObject({ workItemId: 't0', versionId: 'new' });
+  } finally { await tab.close(); }
+}, 15000);
+it.each([['photo', 60], ['twin', 15]] as const)('requires consent, releases devices and clears %s preview', async (kind, min) => {
+  const tab = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  try {
+    await tab.clock.install();
+    await tab.setContent(html.replace('window.process=', 'window.rehearsal=true;window.process='));
+    await tab.evaluate(() => {
+      const track = { stop: () => { document.body.dataset.released = 'yes'; } };
+      Object.defineProperty(navigator, 'mediaDevices', { value: {
+        getUserMedia: async () => ({ getTracks: () => [track] }),
+      } });
+      Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { writable: true, value: null });
+      HTMLMediaElement.prototype.play = async () => {};
+      Object.defineProperty(window, 'MediaRecorder', { value: class {
+        state = 'inactive';
+        mimeType = 'video/webm';
+        ondataavailable?: (event: { data: Blob }) => void;
+        onstop?: () => void;
+        start() { this.state = 'recording'; }
+        stop() {
+          this.state = 'inactive';
+          this.ondataavailable?.({ data: new Blob(['fixture']) });
+          this.onstop?.();
+        }
+      } });
+    });
+    await tab.getByRole('button', { name: /试录数字分身/ }).click();
+    await tab.getByLabel('试录方式').selectOption(kind);
+    const start = tab.getByRole('button', { name: '开始试录' });
+    expect(await start.isDisabled()).toBe(true);
+    await tab.getByRole('checkbox').check();
+    await start.click();
+    const stop = tab.getByRole('button', { name: /停止并预览/ });
+    expect(await stop.isDisabled()).toBe(true);
+    await tab.clock.fastForward(min * 1000 + 500);
+    await stop.click({ timeout: 3000 });
+    await tab.getByText('清除预览，重新试录').waitFor();
+    expect(await tab.locator('body').getAttribute('data-released')).toBe('yes');
+    expect(await tab.locator('video').getAttribute('src')).toMatch(/^blob:/);
+    await tab.getByText('清除预览，重新试录').click();
+    expect(await tab.locator('video').getAttribute('src')).toBeNull();
+    expect(await start.isDisabled()).toBe(true);
+    await tab.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied'); };
+    });
+    await tab.getByRole('checkbox').check();
+    await start.click();
+    await tab.getByRole('alert').filter({ hasText: '无法开始录制' }).waitFor();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  } finally { await tab.close(); }
+}, 15000);
+
+it('stops a camera stream granted after cancellation', async () => {
+  const tab = await browser.newPage();
+  try {
+    await tab.setContent(html.replace('window.process=', 'window.rehearsal=true;window.process='));
+    await tab.evaluate(() => {
+      Object.defineProperty(navigator, 'mediaDevices', { value: {
+        getUserMedia: () => new Promise(resolve => {
+          document.addEventListener('grant', () => resolve({
+            getTracks: () => [{ stop: () => { document.body.dataset.released = 'yes'; } }],
+          }));
+        }),
+      } });
+    });
+    await tab.getByRole('button', { name: /试录数字分身/ }).click();
+    await tab.getByRole('checkbox').check();
+    await tab.getByText('开始试录').click();
+    await tab.getByText('取消试录').click();
+    await tab.evaluate(() => document.dispatchEvent(new Event('grant')));
+    expect(await tab.locator('body').getAttribute('data-released')).toBe('yes');
+    expect(await tab.getByRole('checkbox').isChecked()).toBe(false);
   } finally { await tab.close(); }
 }, 15000);
