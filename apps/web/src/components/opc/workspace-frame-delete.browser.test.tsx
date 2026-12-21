@@ -36,7 +36,8 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         return {sessionId:input.sessionId,name:input.name};}}}};
     export const trpc={useUtils:()=>new Proxy({},{get:(_,key)=>key==='client'?client:deep()}),
       account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
-      opc:{library:{useQuery:()=>q(location.hash==='#strategy'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
+      opc:{businesses:{useQuery:()=>q([{businessId:'b1',isArchived:location.hash==='#readonly'}])},
+       library:{useQuery:()=>q(['#strategy','#readonly'].includes(location.hash)?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
         items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',content:[{kind:'script'}],brief:null,day:'2026-10-13',revision:1}]}]}]}
@@ -56,7 +57,8 @@ const stubs: Array<[(id: string) => boolean, string]> = [
           const [archived,setArchived]=React.useState(false);
           React.useEffect(()=>{const listener=e=>{if(e.detail.sessionId==='${DRAFT_SESSION}')setDraftArchived(e.detail.value);if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
            window.addEventListener('flag',listener);return()=>window.removeEventListener('flag',listener);},[]);
-          return q([{archived,sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
+          return q([{archived,accountId:location.hash==='#readonly'?'p1':undefined,
+           sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(draftArchived?[{category:'strategy',sessionId:'${DRAFT_SESSION}',archived:true,title:'咖啡店',lastActivityAt:'2026-12-21T00:00:00Z'}]:[]),
           ...(location.hash==='#strategy'?[{category:'topic',sessionId:'${OTHER}',title:'',lastActivityAt:'2026-10-11T00:00:00Z'},
            {category:'topic',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
@@ -739,3 +741,9 @@ it('keeps an unconfirmed positioning turn separate from empty editor preferences
   expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toContain('待确认原文');
   expect(await held(page)).toEqual([]);
 },'#drafts-report'));
+
+for(const width of [390,1280]) it('keeps an archived profile readable without offering writes at '+width,()=>open(width,async page=>{
+ await ui(page.locator('a[href="/app/runtime?session='+SESSION+'"]')).toContainText('档案已归档，只读');
+ await ui(more(page)).toHaveCount(0);
+ await ui(page.locator('a[href="/app/chats/p1"]')).toHaveCount(0);
+},'#readonly'));

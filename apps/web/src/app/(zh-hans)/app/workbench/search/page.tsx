@@ -16,7 +16,7 @@ import { platformName } from '@/components/publish-monitor/labels';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 type Work = HistoryWork;
-type Business = { accounts:HistoryAccount[] };
+type Business = { businessId:string; accounts:HistoryAccount[] };
 type Draft = HistoryDraft & {state?:string};
 type Result = {id:string; label:string; title:string; href:string; archived:boolean; time:string; chat?:ChatRow; work?:Work};
 export default function WorkspaceSearch(){
@@ -30,11 +30,11 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
  const [query,setQuery]=useState(''),[returnTo,setReturnTo]=useState(''),[restoring,setRestoring]=useState(''),[error,setError]=useState('');
  const [accountId,setAccount]=useState(account),[state,setState]=useState(archived?'archived':'all'),[since,setSince]=useState(''),[count,setCount]=useState(40);
  const [keyword,setKeyword]=useState('');
- const flag=useChatFlag();
+
  useEffect(()=>{const id=setTimeout(()=>setKeyword(query.trim()),250);return()=>clearTimeout(id);},[query]);
  useEffect(()=>setCount(40),[accountId,state,since,query]);
  const history=trpc.opc.chatSearch.useQuery({search:keyword},{gcTime:0});
- const chats=indexChats(history.data??[]);
+
  const library=trpc.opc.library.useQuery({search:'',from:null,to:null});
  const drafts=trpc.opc.list.useQuery();
  const modules=trpc.modules.getModules.useQuery({limit:100,offset:0,sortBy:'newest'});
@@ -46,8 +46,11 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
  // A platform matches by its code and by the Chinese name the rows show (小红书 as well as xiaohongshu).
  const normalized=query.trim().toLocaleLowerCase();
  const matches=(...values:(string|undefined|null)[])=>!normalized||values.some(value=>value?.toLocaleLowerCase().includes(normalized));
- const accounts=((library.data?.businesses??[]) as Business[]).flatMap(business=>business.accounts);
+ const businesses=(library.data?.businesses??[]) as Business[];
+ const flag=useChatFlag(businesses);
+ const accounts=businesses.flatMap(business=>business.accounts);
  const list=(drafts.data?.drafts??[]) as Draft[];
+ const chats=indexChats(history.data??[],list);
  const assigned=new Set(accounts.map(a=>a.strategyDraftId).filter(Boolean));
  const results:Result[]=[];
  const hit=(id?:string)=>keyword===query.trim()&&!!id&&chats.index.get(id)?.hit;
@@ -66,7 +69,7 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
   const label=platformName(a.platform)+' · '+(a.displayName??a.account);
   const draft=list.find(d=>d.draftId===a.strategyDraftId);
   if(draft)strategy(draft,label,'定位策略');
-  for(const row of chats.account(a,draft))if(!row.work)add(row,label);
+  for(const row of chats.account(a))if(!row.work)add(row,label);
   for(const item of a.items){
    const meta=chats.index.get(item.sessionId);
    if(item.deleted||(!meta&&accountId&&!item.archived&&!item.content?.length&&!item.pinned))continue;
@@ -76,7 +79,7 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
   }
  }
  if(!accountId||accountId==='unlinked'){
-  for(const row of chats.free.get('')??[])add(row,'未关联账号');
+  for(const row of chats.loose(assigned))add(row,row.draftId?'历史对话 · 未关联账号':'未关联账号');
   for(const d of list.filter(d=>!assigned.has(d.draftId))){
    strategy(d,d.state==='published'?'已确认':'进行中',(d.businessName??'新账号')+' · 定位分析');
    for(const row of chats.topics(d))add(row,d.businessName??'待归类');
@@ -125,7 +128,8 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
      <Link className={styles.row} href={r.href}><strong>{r.title}</strong><small>{r.label}{r.archived?' · 已归档':''}</small></Link>
      {r.work&&<button disabled={!!restoring} onClick={()=>void changeArchive(r.work!)}>
       {restoring===r.work.workItemId?'处理中…':r.archived?'恢复':'归档'}</button>}
-     {r.chat&&<button onClick={()=>void flag.change(r.chat!,'archived')}>{r.archived?'恢复':'归档'}</button>}
+     {r.chat&&flag.readOnly(r.chat)&&<small>档案已归档，只读</small>}
+     {r.chat&&!flag.readOnly(r.chat)&&<button onClick={()=>void flag.change(r.chat!,'archived')}>{r.archived?'恢复':'归档'}</button>}
     </div>)}
     {filtered.length>count&&<button className={styles.more} onClick={()=>setCount(n=>n+40)}>加载更多对话</button>}
    </section>

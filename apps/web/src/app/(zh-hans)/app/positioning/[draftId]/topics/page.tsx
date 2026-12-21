@@ -386,14 +386,14 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
       {sessionId&&<PreviousChatNotes sessionId={sessionId}/>}
       <header><h2>已采用选题</h2><p>整体规划 · 已采用 {adoptedItemIds.size} 项 · 已创建 {handoffItems.length} 项工作</p></header>
       <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
-        {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
+        {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>采用账号 · {item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       {writing&&<WriteTopicDialog items={options} saved={adoptedTopics} adopted={handoffItems} input={writing.input} suggested={writing.id} notice={error}
         busy={busy||!!pending||stale} close={()=>setWriting(null)} adopt={id=>void adoptCurrent([id])}/>}
       <header className={topicStyles.top}>
         <h1>{selected ? '对话' : '第一批选题'}</h1>
-        <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
+        <div><span>整体规划 · 选题工作</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
       </header>
 
       {!bound && (
@@ -455,7 +455,7 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
                             {(current&&candidate?candidate.body:body).map((item,index)=>{
                               const adopted=adoptedItemIds.has(item.id);
                               return <section key={item.id} className={topicStyles.card}>
-                                <p className={topicStyles.meta}>{item.platform} · {item.account} · {item.day}</p>
+                                <p className={topicStyles.meta}>选题账号 · {item.platform} · {item.account} · {item.day}</p>
                                 <h3>{index+1}. {item.title}</h3>
                                 <p className={topicStyles.brief}>{item.brief}</p>
                                 {current&&(adopted&&topicLink(item)?<Link className={topicStyles.action} href={topicLink(item)!}>继续这条内容工作</Link>:<button className={topicStyles.action} disabled={busy||Boolean(pending)||adopted||stale} onClick={()=>void adoptCurrent([item.id])}>{adopted?'已采用':'采用这个选题'}</button>)}
