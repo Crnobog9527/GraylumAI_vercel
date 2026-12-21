@@ -18,7 +18,7 @@ BEGIN
   END IF;
   -- Owner 2026-11-02, option A: the topic workspace binding may be re-bound to the latest positioning, by opc_topic_consent only.
   IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'opc_topic_workspaces' THEN
-    IF current_setting('graylum.topic_rebind',true) IS NOT DISTINCT FROM (to_jsonb(OLD)->>'draft_id')||':'||txid_current()::text
+    IF current_setting('graylum.topic_rebind',true) IS NOT DISTINCT FROM (to_jsonb(OLD)->>'session_id')||':'||txid_current()::text
       AND (to_jsonb(OLD)-keep)=(to_jsonb(NEW)-keep) THEN
       RETURN NEW;
     END IF;

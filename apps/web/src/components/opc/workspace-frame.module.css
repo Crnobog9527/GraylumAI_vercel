@@ -214,3 +214,6 @@
 @keyframes phoneSheetRise{from{transform:translateY(100%)}to{transform:translateY(0)}}
 /* POSITIONING-LAYOUT: a page's own phone row (title, step, 清单 button) fills the row after the way back. */
 @media(max-width:639px){.workspace:not([data-tabs]) .mobileBarOwn{gap:4px;padding:0 8px 0 2px}.mobileBarOwn>a{flex:none;padding:0 4px}}
+
+.topicDelete{display:grid;place-items:center;flex:none;width:32px;height:36px;border:0;border-radius:7px;color:#737373;background:transparent;cursor:pointer}
+.topicDelete:hover,.topicDelete:focus-visible{color:#c73535;background:#fff0f0}

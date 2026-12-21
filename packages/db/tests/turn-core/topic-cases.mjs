@@ -33,6 +33,58 @@ function helpers({c,one,open,begin,identity,record,close,policy}){
 export async function topicCases(t){
  const {c,one,refusal,report,balance,account,open,close,peer}=t;
  const {source,read,pol,item,topicTurn,save,adopt,events,accounts}=helpers(t);
+ // TOPIC-MULTI: a pre-migration session and two simultaneous new conversations on the same draft.
+ {
+  const a=await account(1000),src=await source(a),first=src.topicSession;
+  const create=(client,id)=>one('select opc_topic_consent_session($1,$2,$3,null,$4) v',[a.actor,src.draft,src.version,id],client);
+  const p=await peer(),key=randomUUID();
+  let b,d;
+  try{[b,d]=await Promise.all([create(p,key),create(c,randomUUID())]);}finally{await p.end();}
+  assert.equal((await create(c,key)).opening.requestId,b.opening.requestId);
+  assert.equal(new Set([first,b.sessionId,d.sessionId]).size,3);
+  assert.equal(await balance(a),1000);
+  const list=async()=> (await one('select opc_query($1) v',[a.actor])).drafts.find(x=>x.draftId===src.draft);
+  assert.equal((await list()).topicSessionId,first);
+  assert.equal((await list()).topicSessions.length,3);
+  const load=(actor,sid)=>one('select topic_turn_source_session($1,$2,$3,$4) v',[actor,src.draft,randomUUID(),sid]);
+  assert.equal((await load(a.actor,b.sessionId)).sessionId,b.sessionId);
+  assert.match(await refusal(load((await account(1000)).actor,b.sessionId)),/OPC_TOPIC_UNBOUND/);
+  const bad={kind:'positioning_topic',draftId:src.draft,topicId:randomUUID()};
+  assert.equal(await one('select bill2_scope_allowed($1,$2) v',[a.actor,bad]),false);
+  const proposal=item(src),request=b.opening.requestId;
+  const ok=await topicTurn(a,{...src,topicSession:b.sessionId},JSON.stringify([proposal]),{request});
+  assert.equal(ok.closed.chargedCredits,6);
+  assert.equal((await open(a,{session:b.sessionId,request,pol:pol()})).replay,true);
+  assert.equal(await balance(a),994);
+  const failed=await topicTurn(a,{...src,topicSession:d.sessionId},'',{request:d.opening.requestId,kind:'failed'});
+  assert.equal(failed.closed.chargedCredits,0);
+  assert.equal(await balance(a),994);
+  const saveIn=sid=>one('select opc_topic_draft_from_execution_session($1,$2,$3,0,$4,$3,$5,$6) v',
+   [a.actor,src.draft,request,src.version,JSON.stringify([proposal]),sid]);
+  assert.match(await refusal(saveIn(first)),/OPC_TOPIC_SOURCE_INVALID/);
+  const saved=await saveIn(b.sessionId);
+  assert.equal(saved.version,1);
+  assert.equal((await one('select opc_topic_draft_read($1,$2) v',[a.actor,src.draft])).version,0);
+  const ac=await accounts(a,src);
+  const adoptIn=sid=>one('select opc_adopt_topics_with_source_session($1,$2,$3,0,$4,$5,$6,null,$7,$8) v',
+   [a.actor,src.draft,randomUUID(),src.version,JSON.stringify([proposal]),JSON.stringify(ac),saved.draftVersionId,sid]);
+  assert.match(await refusal(adoptIn(first)),/OPC_TOPIC_SOURCE_REQUIRED/);
+  assert.ok((await adoptIn(b.sessionId)).planId);
+  await one('select content_erasure_mark_session($1,$2) v',[a.actor,b.sessionId]);
+  assert.match(await refusal(load(a.actor,b.sessionId)),/OPC_TOPIC_UNBOUND/);
+  assert.match(await refusal(create(c,key)),/OPC_TOPIC_BOUND|CONTENT_ERASED/);
+  assert.equal((await list()).topicSessions.length,2);
+  assert.equal(await one('select revoked v from bill2_drafts where id=$1',[src.draft]),false);
+  assert.equal((await read(a,src)).sessionId,first);
+  assert.equal((await load(a.actor,d.sessionId)).sessionId,d.sessionId);
+  assert.equal(await one('select input v from opc_topic_openings where session_id=$1',[b.sessionId]),null);
+  assert.ok(await one('select input v from opc_topic_openings where session_id=$1',[d.sessionId]));
+  const preview=await one("select content_erasure_preview($1,'artifact',$2) v",[a.actor,src.project]);
+  await one("select content_erasure_confirm($1,'artifact',$2,$3) v",[a.actor,src.project,preview.previewHash]);
+  assert.equal(await one('select count(*)::int v from opc_topic_workspaces where draft_id=$1 and erased_at is null',[src.draft]),0);
+  assert.equal(await one('select count(*)::int v from opc_topic_openings where draft_id=$1 and input is not null',[src.draft]),0);
+  report.checks.push('TOPIC-MULTI: concurrent bindings, opening replay and refund, draft/adoption provenance and isolated erasure');
+ }
  // 1. topic_turn_source: what the old prepareTopicTurn checked, refused before anything is frozen.
  {
   const a=await account(1000),src=await source(a),got=await read(a,src);
@@ -138,7 +190,7 @@ export async function topicCases(t){
  // 4. The opening's handle; deleting the conversation erases its events and draft text like an execution's.
  {
   const a=await account(1000),src=await source(a),proposal=item(src),request=randomUUID();
-  await c.query('insert into opc_topic_openings(draft_id,request_id,input) values($1,$2,$3)',[src.draft,request,'open']);
+  await c.query('insert into opc_topic_openings(draft_id,request_id,input,session_id) values($1,$2,$3,$4)',[src.draft,request,'open',src.topicSession]);
   const {closed}=await topicTurn(a,src,JSON.stringify([proposal]),{request});
   assert.equal(closed.closeKind,'completed');
   assert.equal((await one('select opc_topic_read($1,$2) v',[a.actor,src.draft])).opening.executionId,request);
@@ -202,18 +254,18 @@ export async function topicRebindCases(t){
  assert.match(await refusal(c.query('update opc_topic_workspaces set history_floor_seq=99 where draft_id=$1',[src.draft])),/immutable/,'a wrong marker');
  await c.query('rollback');
  await c.query('begin');
- await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.draft]);
+ await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.topicSession]);
  assert.match(await refusal(c.query("update opc_topic_workspaces set session_id=gen_random_uuid() where draft_id=$1",[src.draft])),/immutable/,'marker, other column');
  await c.query('rollback');
  await c.query('begin');
- await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.draft]);
+ await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.topicSession]);
  assert.match(await refusal(c.query("update opc_topic_workspaces set request_id=gen_random_uuid(),source_hash='x' where draft_id=$1",[src.draft])),/immutable/,'marker, one allowed and one other column');
  await c.query('rollback');
  assert.match(await refuseUpdate('delete from opc_topic_workspaces where draft_id=$1'),/immutable/,'delete');
  // The marker opens nothing else: the same marker on rows of other immutable tables changes nothing there.
  for(const [table,id,set] of [['artifact_versions',version2,"report_hash=repeat('0',64)"],['artifact_rounds',round2,"state='draft'"]]){
   await c.query('begin');
-  await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.draft]);
+  await c.query("select set_config('graylum.topic_rebind',$1||':'||txid_current(),true)",[src.topicSession]);
   assert.match(await refusal(c.query(`update ${table} set ${set} where id=$1`,[id])),/immutable/,table+' stays immutable under the marker');
   await c.query('rollback');
  }

@@ -43,7 +43,9 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         :location.hash==='#drafts-bound'?{businesses:[{businessId:'b1',revision:3,accounts:[{projectId:'px',platform:'x',account:'crnobog2026',
         strategyDraftId:'d-ro',items:[]},{projectId:'p1',platform:'抖音',account:'测试号',strategyDraftId:'d-live',items:[]}]}]}
         :location.hash.startsWith('#drafts')?{businesses:[{businessId:'b-live',revision:4,accounts:[]}]}
-        :{accounts:[]})},list:{useQuery:()=>q(location.hash.startsWith('#drafts')?{drafts:[
+        :{accounts:[]})},list:{useQuery:()=>q(location.hash==='#strategy'?{drafts:[
+         {draftId:'d1',sessionId:'${DRAFT_SESSION}',topicSessionId:'${OTHER}',
+          topicSessions:[{sessionId:'${WORK_SESSION}',number:2},{sessionId:'${OTHER}',number:1}]}]}:location.hash.startsWith('#drafts')?{drafts:[
         {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft',topicSessionId:'t-live'},
         {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'},
         {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
@@ -599,3 +601,16 @@ it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, a
   await ui(more(page)).toBeFocused();
   expect(await more(page).evaluate(el => getComputedStyle(el).opacity)).toBe('1');
 }));
+
+for (const width of [390,1280]) it('opens distinct topic links and deletes just the selected conversation at '+width, () => open(width, async page => {
+  await ui(page.getByRole('link',{name:/新建选题对话/})).toHaveAttribute('href','/app/positioning/d1/topics?new=1');
+  const topics = page.locator('a[href*="/topics?session="]');
+  await ui(topics).toHaveCount(2);
+  await ui(topics.first()).toHaveAttribute('href','/app/positioning/d1/topics?session='+WORK_SESSION);
+  await ui(topics.last()).toHaveAttribute('href','/app/positioning/d1/topics?session='+OTHER);
+  await page.getByRole('button',{name:'删除选题对话 2'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+  expect(await held(page)).toEqual([{sessionId:WORK_SESSION}]);
+  await ui(topics).toHaveCount(1);
+  await ui(topics.first()).toContainText('第一周选题');
+}, '#strategy'));

@@ -16,7 +16,7 @@ vi.mock('@/trpc/client', () => ({
     useMutation: () => ({ mutate: () => undefined, mutateAsync: async () => ({}), isPending: false }),
   }) }) }),
 }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ draftId: 'draft' }), useRouter: () => ({ push() {}, replace() {} }) }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(), useParams: () => ({ draftId: 'draft' }), useRouter: () => ({ push() {}, replace() {} }) }));
 vi.mock('../readonly-draft-view', () => ({ ReadonlyDraftView: () => <p>READONLY_VIEW</p>,
   RouteDraftArchiveGate: ({ children }: { children: React.ReactNode }) => <>{children}</>, retryUnlessMissing: () => false }));
 vi.mock('@/components/opc/workspace-frame', () => ({ WorkspaceFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));

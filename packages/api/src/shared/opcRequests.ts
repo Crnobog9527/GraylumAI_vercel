@@ -39,11 +39,12 @@ export const opcHandoff = z
   })
   .strict();
 export const opcTopicTurn = z
-  .object({ draftId: uuid, requestId: uuid, input: z.string().trim().min(1).max(8000),
+  .object({ draftId: uuid, sessionId: uuid.optional(), requestId: uuid, input: z.string().trim().min(1).max(8000),
     /** Owner 2026-12-15: the message's images, as a free chat's (services/turn/turnImages.ts). */ images: chatImagesField.optional() })
   .strict();
-export const opcTopicDraft = opcPlan.extend({ executionId: uuid }).strict();
+export const opcTopicDraft = opcPlan.extend({ sessionId: uuid.optional(), executionId: uuid }).strict();
 export const opcAdoptTopics = opcPlan.extend({
+  sessionId: uuid.optional(),
   sourceDraftVersionId: uuid.optional(),
   accounts: opcHandoff.shape.accounts,
 }).strict();

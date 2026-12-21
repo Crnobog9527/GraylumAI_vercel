@@ -91,9 +91,9 @@ INSERT INTO opc_topic_workspaces(draft_id, actor_id, request_id, source_version_
   package_hash, session_id, material_revision)
 SELECT (SELECT v FROM ids WHERE k='c_draft'), closed, gen_random_uuid(), gen_random_uuid(), 'sh', gen_random_uuid(), gen_random_uuid(),
   gen_random_uuid(), 'pkg', gen_random_uuid(), 1 FROM i;
-INSERT INTO opc_topic_openings(draft_id, request_id, input) SELECT (SELECT v FROM ids WHERE k='c_draft'), gen_random_uuid(), 'private opening';
-INSERT INTO opc_topic_draft_versions(id, draft_id, actor_id, version, source_version_id, request_id, request, body)
-SELECT gen_random_uuid(), (SELECT v FROM ids WHERE k='c_draft'), closed, 1, gen_random_uuid(), gen_random_uuid(), '{"q":1}', '["topic"]' FROM i;
+INSERT INTO opc_topic_openings(session_id, draft_id, request_id, input) SELECT (SELECT session_id FROM opc_topic_workspaces WHERE draft_id=(SELECT v FROM ids WHERE k='c_draft')), (SELECT v FROM ids WHERE k='c_draft'), gen_random_uuid(), 'private opening';
+INSERT INTO opc_topic_draft_versions(session_id, id, draft_id, actor_id, version, source_version_id, request_id, request, body)
+SELECT (SELECT session_id FROM opc_topic_workspaces WHERE draft_id=(SELECT v FROM ids WHERE k='c_draft')), gen_random_uuid(), (SELECT v FROM ids WHERE k='c_draft'), closed, 1, gen_random_uuid(), gen_random_uuid(), '{"q":1}', '["topic"]' FROM i;
 INSERT INTO opc_library_requests(actor_id, request_id, payload, result)
 SELECT (SELECT v FROM ids WHERE k=o), gen_random_uuid(), '{"name":"private"}', '{"ok":true}' FROM unnest(ARRAY['closed', 'open']) o;
 INSERT INTO opc_content_versions(id, actor_id, work_item_id, kind, version, status, body, request_id, title)

@@ -141,8 +141,8 @@ export const opcRouter = router({
   // bind. Both keep their server-side authorization; nothing here trusts a
   // client-supplied session or Skill. The topic turn itself is POST /api/turn.
   topicWorkspace: readProcedure
-    .input(z.object({ draftId: z.string().uuid() }).strict())
-    .query(({ ctx, input }) => ctx.opc.topicRead(input.draftId)),
+    .input(z.object({ draftId: z.string().uuid(), sessionId: z.string().uuid().optional() }).strict())
+    .query(({ ctx, input }) => ctx.opc.topicRead(input.draftId, input.sessionId)),
   consentTopicWorkspace: procedure
     .input(opcTopicBind.omit({ requestId: true }))
     .mutation(({ ctx, input }) => ctx.opc.topicConsent(input)),
@@ -150,8 +150,8 @@ export const opcRouter = router({
     .input(opcTopicDraft)
     .mutation(({ ctx, input }) => ctx.opc.topicDraft(input)),
   topicDraft: readProcedure
-    .input(z.object({ draftId: z.string().uuid() }).strict())
-    .query(({ ctx, input }) => ctx.opc.topicDraftRead(input.draftId)),
+    .input(z.object({ draftId: z.string().uuid(), sessionId: z.string().uuid().optional() }).strict())
+    .query(({ ctx, input }) => ctx.opc.topicDraftRead(input.draftId, input.sessionId)),
   adoptTopics: procedure
     .input(topicAdoptionWithSource)
     .mutation(({ ctx, input }) => ctx.opc.adoptTopics(input)),

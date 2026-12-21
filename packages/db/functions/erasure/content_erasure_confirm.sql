@@ -129,7 +129,7 @@ BEGIN
     OR content_erasure_references(m.request,refs) OR content_erasure_references(m.content,refs)
     OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.session_id=m.session_id AND b.material_revision=m.revision AND b.source_script_id=ANY(refs)));
  UPDATE bill2_drafts SET revoked=true WHERE actor_id=a AND id IN
-  (SELECT (rs.scope->>'draftId')::uuid FROM runtime_sessions rs WHERE rs.id=ANY(sessions) AND rs.scope->>'kind' IN ('positioning_draft','positioning_topic'));
+  (SELECT (rs.scope->>'draftId')::uuid FROM runtime_sessions rs WHERE rs.id=ANY(sessions) AND (rs.scope->>'kind'='positioning_draft' OR (k='artifact' AND rs.scope->>'kind'='positioning_topic')));
  DELETE FROM runtime_session_names WHERE session_id=ANY(sessions);
  -- A session with a turn still open keeps its (tombstoned, content-free) shell until that turn closes: an erased row is
  -- immutable and the closing turn releases active_turn_id on it. The sweep erases it on a later pass.
@@ -169,7 +169,7 @@ BEGIN
  UPDATE opc_handoffs SET payload=NULL,result=NULL,erased_at=stamp WHERE actor_id=a AND erased_at IS NULL
   AND (content_erasure_references(payload,refs) OR content_erasure_references(result,refs));
  UPDATE opc_topic_draft_versions SET request=NULL,body=NULL,erased_at=stamp WHERE actor_id=a AND erased_at IS NULL
-  AND (source_version_id=ANY(versions) OR request_id=ANY(refs)
+  AND (session_id=ANY(sessions) OR source_version_id=ANY(versions) OR request_id=ANY(refs)
    OR content_erasure_references(request,refs) OR content_erasure_references(body,refs)
    OR request_id IN (SELECT event.request_id FROM opc_data_events event WHERE event.actor_id=a
     AND event.action='topic_draft' AND (event.execution_id=ANY(ids)
@@ -182,8 +182,8 @@ BEGIN
   (t.session_id=ANY(sessions) OR t.round_id=ANY(rounds));
  UPDATE opc_topic_workspaces SET source_hash=NULL,erased_at=stamp WHERE actor_id=a AND erased_at IS NULL
   AND (session_id=ANY(sessions) OR source_version_id=ANY(versions));
- UPDATE opc_topic_openings SET input=NULL,erased_at=stamp WHERE erased_at IS NULL AND draft_id IN
-  (SELECT draft_id FROM opc_drafts WHERE actor_id=a AND (session_id=ANY(sessions) OR project_id=ANY(projects)));
+ UPDATE opc_topic_openings SET input=NULL,erased_at=stamp WHERE erased_at IS NULL AND (session_id=ANY(sessions) OR draft_id IN
+  (SELECT draft_id FROM opc_drafts WHERE actor_id=a AND (session_id=ANY(sessions) OR project_id=ANY(projects))));
  UPDATE opc_plans SET request=NULL,body=NULL,erased_at=stamp WHERE erased_at IS NULL AND source_version_id=ANY(versions);
  -- Same private-setting removal as account erasure, restricted to the selected family.
  DELETE FROM opc_work_ui WHERE actor_id=a AND work_item_id=ANY(projects);

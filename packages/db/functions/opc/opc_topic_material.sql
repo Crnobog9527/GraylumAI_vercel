@@ -16,7 +16,7 @@ BEGIN
  IF opc_draft_readonly(p_actor_id,p_draft_id) THEN RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501'; END IF; -- 0249 read-only
  PERFORM bill2_actor(p_actor_id);
  IF p_request_id IS NULL OR p_input IS NULL OR char_length(p_input) NOT BETWEEN 1 AND 8000 THEN RAISE EXCEPTION 'OPC_TOPIC_INPUT';END IF;
- SELECT * INTO w FROM opc_topic_workspaces WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
+ SELECT * INTO w FROM opc_topic_workspaces WHERE actor_id=p_actor_id AND session_id=opc_topic_session(p_actor_id,p_draft_id,NULL);
  IF w.draft_id IS NULL THEN RAISE EXCEPTION 'OPC_TOPIC_UNBOUND';END IF;
  PERFORM 1 FROM runtime_sessions WHERE id=w.session_id AND actor_id=p_actor_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'OPC_TOPIC_UNBOUND';END IF;
