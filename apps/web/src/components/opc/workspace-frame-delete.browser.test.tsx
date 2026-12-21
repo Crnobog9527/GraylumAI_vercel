@@ -692,10 +692,14 @@ it.each([
   expect(await held(page)).toEqual([]);
 },'#drafts-report'));
 
-it('keeps the only local copy of an interrupted send until explicitly discarded',()=>open(1280,async page=>{
-  await page.evaluate(id=>localStorage.setItem('opc-runtime-pending:'+id,JSON.stringify({
-    requestId:'test',input:'待确认原文',text:'待确认原文',at:Date.now(),
-  })),SESSION);
+it.each(['opc-runtime-pending:', 'opc-topic-operation:', 'opc-final-turn:', 'opc-write:'])(
+ 'preserves pending content on cancel %s',prefix=>open(1280,async page=>{
+  const key=prefix+SESSION;
+  await page.evaluate(key=>{
+    const request={requestId:'test',input:'待确认原文',text:'待确认原文',at:Date.now()};
+    const store=key.startsWith('opc-write:')?sessionStorage:localStorage;
+    store.setItem(key,JSON.stringify(key.startsWith('opc-topic-operation:')?{kind:'chat',request}:request));
+  },key);
   await openMenu(page);
   await page.getByRole('menuitem',{name:'删除对话'}).click();
   const dialog=page.getByRole('dialog');
@@ -704,7 +708,7 @@ it('keeps the only local copy of an interrupted send until explicitly discarded'
   await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
   await dialog.getByRole('button',{name:'取消'}).click();
   expect(await held(page)).toEqual([]);
-  expect(await page.evaluate(id=>localStorage.getItem('opc-runtime-pending:'+id),SESSION)).toContain('待确认原文');
+  expect(await page.evaluate(key=>(key.startsWith('opc-write:')?sessionStorage:localStorage).getItem(key),key)).toContain('待确认原文');
 },'#unsaved'));
 
 it.each(['保存后删除','放弃并删除'])('断网后恢复被拒绝的操作并要求重新确认 %s',action=>open(1280,async page=>{
@@ -719,3 +723,19 @@ it.each(['保存后删除','放弃并删除'])('断网后恢复被拒绝的操�
   await ui(more(page)).toBeAttached();
   expect(await page.evaluate(()=> (window as unknown as Win).cleanups)).toEqual([]);
 },'#unsaved'));
+
+it('keeps an unconfirmed positioning turn separate from empty editor preferences',()=>open(1280,async page=>{
+  const key='opc-step:d-live:step1';
+  await page.evaluate(key=>sessionStorage.setItem(key,JSON.stringify({request:{input:'待确认原文'}})),key);
+  const button=page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'});
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(0);
+  await dialog.getByRole('button',{name:'取消'}).click();
+  expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toContain('待确认原文');
+  expect(await held(page)).toEqual([]);
+},'#drafts-report'));

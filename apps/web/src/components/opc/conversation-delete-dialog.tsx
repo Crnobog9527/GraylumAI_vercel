@@ -18,6 +18,10 @@ const ghostStyle = { background: 'transparent', borderColor: 'var(--gl-border-co
 const dangerStyle = { background: '#dc2626', color: '#fff' };
 
 function positioningEdits(key:string){
+  // In-flight positioning messages are kept separately from the editor.
+  for(let i=0;i<sessionStorage.length;i++){
+    if(sessionStorage.key(i)?.startsWith('opc-step:'+key+':'))return true;
+  }
   const raw=sessionStorage.getItem('opc-edit:'+key);
   if(!raw)return false;
   // Just visiting stores activeStep, even with no edits. Older tabs kept one input per step.
@@ -31,6 +35,9 @@ function localEdits(id:string,related:string[]){
   try{
     // An interrupted send clears the editor before storage has been confirmed.
     return Boolean(localStorage.getItem('opc-runtime-pending:'+id)
+      ||localStorage.getItem('opc-topic-operation:'+id)
+      ||localStorage.getItem('opc-final-turn:'+id)
+      ||sessionStorage.getItem('opc-write:'+id)
       ||localStorage.getItem('opc-runtime-input:'+id)?.trim()||localStorage.getItem('opc-topic-input:'+id)?.trim()
       ||related.some(positioningEdits));
   }catch{return true;}
