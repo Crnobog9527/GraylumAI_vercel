@@ -21,6 +21,32 @@ describe('proxy login requirement on every host', () => {
     getUser.mockResolvedValue({ data: { user: null } });
   });
 
+  it('only overrides device denial for a verified visit to the staging studio', async () => {
+    const host = 'auth-staging.graylum.com';
+    const env = {
+      VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: host, VERCEL_GIT_COMMIT_REF: 'staging',
+      VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
+      VERCEL_PROJECT_ID: 'test', V3_RUNTIME_STAGING_PROJECT_ID: 'test',
+      V3_RUNTIME_STAGING_DATABASE_HOST: 'test.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co',
+      V3_RUNTIME_STAGING_WINDOW_ID: 'fc1f5120-556a-476f-aa4c-aa414a576647',
+    };
+    const policy = async (path = '/app/avatar-video', domain = host, header = domain) =>
+      (await proxy(new NextRequest('https://' + domain + path, { headers: { host: header } }))).headers.get('permissions-policy');
+    try {
+      for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+      expect(await policy()).toBeNull();
+      getUser.mockResolvedValue({ data: { user: { email_confirmed_at: null } } });
+      expect(await policy()).toBeNull();
+      getUser.mockResolvedValue({ data: { user: { email_confirmed_at: '2026-12-21T00:00:00Z' } } });
+      expect(await policy()).toMatch(/^camera=\(self\), microphone=\(self\), geolocation=\(\)/);
+      for (const path of ['/app', '/app/avatar-video/extra', '/app/avatar-video-other']) expect(await policy(path)).toBeNull();
+      expect(await policy(undefined, 'www.graylum.com')).toBeNull();
+      expect(await policy(undefined, host, 'other.example')).toBeNull();
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      expect(await policy()).toBeNull();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('sends anonymous visitors on every host to login on that host', async () => {
     for (const host of ['www.graylum.com', 'auth-staging.graylum.com', 'example-preview.vercel.app', 'app.graylum.com',
       'new.example.com']) {

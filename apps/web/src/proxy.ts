@@ -1,3 +1,5 @@
+import { stagingRuntimeWindow } from '@repo/api/src/services/turn/settings/stagingEnvironment';
+import { rehearsalDevicePolicy } from '@/lib/device-policy';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
@@ -386,6 +388,14 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     return NextResponse.redirect(verifyUrl);
   }
 
+  // Only after the verified login and maintenance gates. Keep the default
+  // denial on redirects, aliases, other pages and every non-staging build.
+  if (pathname === '/app/avatar-video' && request.method === 'GET' &&
+      request.nextUrl.origin === 'https://auth-staging.graylum.com' &&
+      request.headers.get('host') === 'auth-staging.graylum.com') {
+    try { stagingRuntimeWindow(process.env, true); } catch { return supabaseResponse; }
+    supabaseResponse.headers.set('Permissions-Policy', rehearsalDevicePolicy);
+  }
   return supabaseResponse;
 }
 
