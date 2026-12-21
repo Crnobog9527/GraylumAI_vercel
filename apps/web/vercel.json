@@ -3,27 +3,7 @@
   "framework": "nextjs",
   "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
   "git": {
-    "deploymentEnabled": {
-      "main": false,
-      "staging": true,
-      "claude/**": false,
-      "codex/**": false,
-      "dependabot/**": false,
-      "feat/**": false,
-      "fix/**": false,
-      "perf/**": false,
-      "docs/**": false,
-      "chore/**": false,
-      "assets/**": false,
-      "spec/**": false,
-      "test/**": false,
-      "refactor/**": false,
-      "drill/**": false,
-      "backup/**": false,
-      "hotfix/**": false,
-      "release/**": false,
-      "cache-*": false
-    }
+    "deploymentEnabled": false
   },
   "crons": [
     {
