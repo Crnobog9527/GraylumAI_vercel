@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { memberOnlyNote } from '@/lib/member-only';
 import { useRef, type ReactNode, type Ref } from 'react';
-import { ArrowUp, Box, FileText, Plus, Search, X } from 'lucide-react';
+import { ArrowUp, Box, Columns3, FileText, Plus, Scale, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useMenuPlacement } from './menu-placement';
 import styles from './work-composer.module.css';
@@ -13,7 +13,7 @@ import styles from './work-composer.module.css';
  */
 export function ComposerView({
  rootRef,attachment,editor,referenceMenu,menu=null,disabled=false,reading=false,onToggleFiles,onPickFile,fileHint,fileInput,
- onToggleSkills,hideSkills=false,skillMenu,counter,skillName,sendDisabled=false,onSend,status,error,note,tools,
+ onToggleSkills,hideSkills=false,skillMenu,counter,skillName,sendDisabled=false,onSend,status,error,note,tools,onCompare,onJury,
 }:{
  rootRef?:Ref<HTMLDivElement>;
  /** Shown inside the frame above the text, for example the docked question card. */
@@ -27,6 +27,8 @@ export function ComposerView({
  /** Attachments are being read. */
  reading?:boolean;
  onToggleFiles?:()=>void;onPickFile?:()=>void;
+ /** 多模型对比 and 评审团 in the "+" menu (Owner 2026-12-20, g-graylum#1208: moved out of the rail); absent when not offered. */
+ onCompare?:()=>void;onJury?:()=>void;
  /** The line under "从文件添加", for example the file types the box accepts. */
  fileHint:string;
  /** The hidden file input. */
@@ -53,7 +55,8 @@ export function ComposerView({
   {referenceMenu}
   <div className={styles.tools}><div className={styles.toolLeft}>
    <div className={styles.menuAnchor}><button type="button" aria-label="添加资料" disabled={disabled||reading} aria-expanded={menu==='files'}
-    onClick={onToggleFiles}><Plus size={19}/></button>{menu==='files'&&<FilesMenu onPickFile={onPickFile} fileHint={fileHint}/>}</div>
+    onClick={onToggleFiles}><Plus size={19}/></button>
+    {menu==='files'&&<FilesMenu onPickFile={onPickFile} fileHint={fileHint} onCompare={onCompare} onJury={onJury}/>}</div>
    {fileInput}
    {!hideSkills&&<div className={styles.menuAnchor}><button type="button" aria-label="使用技能" disabled={disabled} aria-expanded={menu==='skills'}
     onClick={onToggleSkills}><Box size={18}/></button>{menu==='skills'&&skillMenu}</div>}
@@ -101,12 +104,14 @@ export function ModelSlot(){
 export const MODEL_SLOT_HINT='模型由系统按用途自动选择';
 
 /** The "+" menu. Like the other menus it stays inside the visible work panel (see `useMenuPlacement`). */
-function FilesMenu({onPickFile,fileHint}:{onPickFile?:()=>void;fileHint?:ReactNode}){
+function FilesMenu({onPickFile,fileHint,onCompare,onJury}:{onPickFile?:()=>void;fileHint?:ReactNode;onCompare?:()=>void;onJury?:()=>void}){
  const menuRef=useRef<HTMLDivElement>(null);
  useMenuPlacement(menuRef,menuRef,'files');
  return <div ref={menuRef} className={`${styles.menu} ${styles.filesMenu}`} role="dialog" aria-label="添加资料">
   <button type="button" onClick={onPickFile}><FileText size={16}/> 从文件添加</button>
-  <p>{fileHint}</p></div>;
+  <p>{fileHint}</p>
+  {onCompare&&<button type="button" onClick={onCompare}><Columns3 size={16} strokeWidth={1.7}/> 多模型对比</button>}
+  {onJury&&<button type="button" onClick={onJury}><Scale size={16} strokeWidth={1.7}/> 评审团</button>}</div>;
 }
 
 export type ReferenceChoice={id:string;label:string};
