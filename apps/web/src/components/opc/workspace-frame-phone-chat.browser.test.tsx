@@ -57,7 +57,7 @@ beforeAll(async () => {
       return `import React from 'react'; import { createRoot } from 'react-dom/client';
         import { WorkspaceFrame } from ${file('./workspace-frame.tsx')};
         import { ComposerView } from ${file('./composer-view.tsx')};
-        import { ComparePhoneEntry } from ${file('../fusion-compare/ComparePhoneEntry.tsx')};
+        import { useGoldTools } from ${file('./gold-tools-context.ts')};
         import { registerCompareHost } from ${file('../fusion-compare/compare-entry.ts')};
         const h = React.createElement, query = new URLSearchParams(location.search);
         window.asked = 0; registerCompareHost(() => { window.asked += 1; });
@@ -65,10 +65,16 @@ beforeAll(async () => {
         const page = h('main', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
           h('div', { 'aria-label': '对话记录', style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: 16 } },
             Array.from({ length: 40 }, (_, index) => h('p', { key: index }, '第 ' + (index + 1) + ' 条消息'))),
-          h('footer', { style: { flex: 'none', padding: '8px 12px' } }, h(ComposerView, { fileHint: '',
+          h('footer', { style: { flex: 'none', padding: '8px 12px' } }, h(Box)));
+        // The message box as WorkComposer draws it: the "+" menu offers the frame's 多模型对比 and 评审团 (Owner 2026-12-20).
+        function Box() {
+          const gold = useGoldTools(), [menu, setMenu] = React.useState(null);
+          const pick = open => open && (() => { setMenu(null); open(); });
+          return h(ComposerView, { fileHint: '', menu, onToggleFiles: () => setMenu(menu ? null : 'files'),
+            onCompare: pick(gold.onCompare), onJury: pick(gold.onJury),
             editor: h('div', { contentEditable: true, role: 'textbox', 'aria-label': '消息', suppressContentEditableWarning: true,
-              style: { minHeight: 50 } }),
-            tools: h(ComparePhoneEntry) })));
+              style: { minHeight: 50 } }) });
+        }
         createRoot(document.getElementById('root')).render(h(WorkspaceFrame, { area: query.get('area') || 'chat',
           right: query.has('right') ? h('div', { style: { padding: 16 } }, '定位清单的内容') : undefined }, page));`;
     } }],
@@ -181,35 +187,34 @@ it('the right panel (the positioning checklist) opens from the top row\'s right 
   } finally { await page.close(); }
 }, 30000);
 
-it('"多模型对比" stands in the box\'s row of tools on a phone and asks the page, as the rail\'s entry does on a computer', async () => {
-  const { page, errors } = await open(390);
+// Owner 2026-12-20 (g-graylum#1208): 多模型对比 left the rail and the box's row of tools for the "+" menu, on a phone and a computer.
+const compareInMenu = async (page: Page) => {
+  await page.getByRole('button', { name: '添加资料' }).click();
+  return page.getByRole('dialog', { name: '添加资料' }).getByRole('button', { name: '多模型对比' });
+};
+
+for (const width of [390, 1280]) it(`${width}px: "多模型对比" is in the "+" menu and asks the page`, async () => {
+  const { page, errors } = await open(width);
   try {
-    const entry = page.getByRole('button', { name: '多模型对比' });
-    await ui(entry).toBeVisible();
-    const [chip, add, send] = await Promise.all([entry.boundingBox(), page.getByRole('button', { name: '添加资料' }).boundingBox(),
-      page.getByRole('button', { name: '发送' }).boundingBox()]);
-    // In the same row as the round buttons, between them and the send button.
-    expect(Math.abs((chip!.y + chip!.height / 2) - (add!.y + add!.height / 2))).toBeLessThanOrEqual(1);
-    expect(chip!.x).toBeGreaterThan(add!.x + add!.width);
-    expect(chip!.x + chip!.width).toBeLessThan(send!.x);
-    await entry.click();
+    await ui(page.getByRole('button', { name: '多模型对比' })).toHaveCount(0);
+    await (await compareInMenu(page)).click();
     expect(await page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(1);
     await ui(page.getByRole('dialog')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
 
-it('a plan without the tool: the phone entry opens the tool\'s paywall; the tool switched off for the site: no entry', async () => {
+it('a plan without the tool: the menu entry opens the tool\'s paywall; the tool switched off for the site: no entry', async () => {
   const lacking = await open(390, '', { enabled: false, reason: 'plan' });
   try {
-    await lacking.page.getByRole('button', { name: '多模型对比' }).click();
+    await (await compareInMenu(lacking.page)).click();
     await ui(lacking.page.getByRole('dialog', { name: '付费墙：compare' })).toBeVisible();
     expect(await lacking.page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(0);
     expect(lacking.errors).toEqual([]);
   } finally { await lacking.page.close(); }
   const off = await open(390, '', { enabled: false, reason: 'disabled' });
   try {
-    await ui(off.page.getByRole('button', { name: '多模型对比' })).toHaveCount(0);
+    await ui(await compareInMenu(off.page)).toHaveCount(0);
     expect(off.errors).toEqual([]);
   } finally { await off.page.close(); }
 }, 30000);
@@ -225,15 +230,13 @@ it('the new-conversation page on a phone keeps the site bar and the bottom bar: 
   } finally { await page.close(); }
 }, 30000);
 
-it('1280px: the conversation page is what it was: the site bar, the rail, no back row, and the entry only in the rail', async () => {
+it('1280px: the conversation page is what it was: the site bar, the rail, no back row', async () => {
   const { page, errors } = await open(1280);
   try {
     await ui(page.locator('header').first()).toBeVisible();
     await ui(page.getByRole('link', { name: '对话', exact: true }).and(page.locator('[href="/app/chats"]'))).toBeHidden();
-    // One visible "多模型对比": the rail's. The box's own is not drawn on a computer.
-    const entries = page.getByRole('button', { name: '多模型对比' });
-    await ui(entries).toHaveCount(1);
-    expect((await entries.boundingBox())!.x).toBeLessThan(264);
+    // The rail no longer carries 多模型对比 (it is in the box's "+" menu, Owner 2026-12-20).
+    await ui(page.getByRole('button', { name: '多模型对比' })).toHaveCount(0);
     expect((await box(page, 'main')).left).toBeGreaterThan(200);
     expect(errors).toEqual([]);
   } finally { await page.close(); }

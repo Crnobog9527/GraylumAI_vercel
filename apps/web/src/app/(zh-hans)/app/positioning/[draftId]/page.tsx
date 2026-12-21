@@ -39,7 +39,7 @@ import { executionSettled } from "./step-recovery"; import { useMentorBalanceCut
 import { useLiveReply, useMentorTurnPath } from "./use-live-reply";
 import { PublishFootnote, PublishNext, ReportEntry, reportPublishes } from "./report-panel";
 import { DraftArchiveGate, ReadonlyDraftView, retryUnlessMissing } from './readonly-draft-view';
-import { InformationExport } from "./InformationExport";
+import { InformationExport } from "./InformationExport"; import { useAutoPositioningName } from "@/components/opc/positioning-name";
 import { enterTopicWorkspace, useTopicsEntry } from "./topic-consent"; import { PublishedNextCard } from "./published-next";
 import { EXISTING_WELCOME } from "../start-entry";
 import { isStepSummaryInput, offersStepSummary, STEP_SUMMARY_INPUT, stepSummaryRequest, summaryRefusal,
@@ -181,7 +181,7 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   const bindTopic = trpc.opc.consentTopicWorkspace.useMutation();
   const hasUnsavedInformation = Object.keys(infoEdits).length > 0;
   const d = useMemo(() => turnPath.draft(read.data), [read.data, turnPath.turns]), // eslint-disable-line react-hooks/exhaustive-deps
-    snap = d?.snapshot;
+    snap = d?.snapshot; useAutoPositioningName(draftId, d?.information); // Named from its 赛道 (positioning-name.ts).
   /** Utterances the mentor classified as non-answers in one step: never confirmed as content. */
   function nonAnswersFor(stepId: string) {
     const turns = new Map(((d?.turns ?? []) as MentorTurn[]).map(turn => [turn.executionId, turn]));
@@ -482,8 +482,8 @@ function PositioningDraftContent({draftId}:{draftId:string}){
   async function consentPlan() {
     if (!d || hasUnsavedInformation) return;
     // The server checks the displayed source under the same lock as binding/consent; no cached read permits a jump.
-    const outcome = await enterTopicWorkspace({ draftId, sourceVersionId: d.report?.id, bind: input => bindTopic.mutateAsync(input),
-      push: path => router.push(path) });
+    const outcome = await enterTopicWorkspace({ draftId, sourceVersionId: d.report?.id, bind: input => bindTopic.mutateAsync(input)
+      .finally(() => void utils.opc.list.invalidate()), push: path => router.push(path) }); // The rail's 第一周选题 row (review #2198).
     setConsentOpen(false);
     if (!outcome.entered) setNotice(outcome.notice);
   }

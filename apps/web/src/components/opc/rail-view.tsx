@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { CSSProperties, KeyboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
 import Link from 'next/link';
-import { ArrowRight, ChevronDown, Columns3, Ellipsis, Grid2X2, Pencil, Pin, Plug, Scale, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Ellipsis, Grid2X2, Pencil, Pin, Sparkles, X } from 'lucide-react';
 import { ANNOUNCEMENT } from '@/lib/announcement';
 import { HoverPrefetchLink } from './hover-prefetch-link';
 import styles from './workspace-frame.module.css';
@@ -19,18 +19,32 @@ import { AccountAvatar } from '../profile/AccountAvatar';
  * the page): both exist for a phone's bottom bar (phone-tabs.tsx) and look like any other area on a computer.
  */
 export type RailArea = 'chat' | 'library' | 'topics' | 'marketplace' | 'search' | 'start' | 'review' | 'schedule' | 'tools' | 'history'
-  | 'integrations';
+  | 'integrations' | 'home' | 'profile';
 type Click = (event: SyntheticEvent<HTMLElement>) => void;
 
-/** Top bar: logo, "首页 / 对话 / 个人中心", and the phone menu button. */
-/** `end` sits on the right of the bar (the signed-in frame puts the language switch there). */
-export function GlobalHeader({ area, onOpenNav, end }: { area: RailArea; onOpenNav?: () => void; end?: ReactNode }) {
+/**
+ * Top bar: logo, the main pages, and the phone menu button. `end` sits on the right of the bar (the language switch).
+ * Owner 2026-12-20 (g-graylum#1205/#1208): the pages that are not one conversation moved here from the rail — 资料库, 发布排期,
+ * 数据复盘 (both while the data review is switched on, `dataReview`) and 功能广场; 集成 is reached from 个人中心. A phone's bar keeps
+ * 首页, 对话 and 个人中心 (wideOnly): its bottom bar's 功能 page lists the others.
+ */
+export function GlobalHeader({ area, onOpenNav, end, dataReview = false }: { area: RailArea; onOpenNav?: () => void; end?: ReactNode;
+  dataReview?: boolean }) {
+  const at = (...areas: RailArea[]) => areas.includes(area) ? 'page' as const : undefined;
   return <header className={styles.global}>
     <Link prefetch={false} href="/app" className={styles.brand}><img src="/graylum-logo.png" alt="" />Graylum</Link>
     <button type="button" className={styles.mobileGlobalMenu} aria-label="打开导航" onClick={onOpenNav}><Grid2X2 size={17}/></button>
-    <nav aria-label="全局导航"><Link prefetch={false} href="/app">首页</Link>
-      <Link prefetch={false} href="/app/positioning" aria-current={area==='chat'||area==='topics'||area==='start'?'page':undefined}>对话</Link>
-      <Link prefetch={false} href="/app/profile">个人中心</Link></nav>
+    <nav aria-label="全局导航"><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
+      <Link prefetch={false} href="/app/positioning" aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
+      <Link prefetch={false} href="/app/library" className={styles.wideOnly} aria-current={at('library')}>
+        资料库</Link>
+      {dataReview && <Link prefetch={false} href="/app/publish-schedule" className={styles.wideOnly} aria-current={at('schedule')}>
+        发布排期</Link>}
+      {dataReview && <Link prefetch={false} href="/app/publish-monitor" className={styles.wideOnly} aria-current={at('review')}>
+        数据复盘</Link>}
+      <Link prefetch={false} href="/app/workbench/marketplace" className={styles.wideOnly} aria-current={at('marketplace')}>
+        功能广场</Link>
+      <Link prefetch={false} href="/app/profile" aria-current={at('profile', 'integrations')}>个人中心</Link></nav>
     {end&&<div className={styles.globalEnd}>{end}</div>}
   </header>;
 }
@@ -51,20 +65,12 @@ export function AnnouncementBar({ notice, returnParam = '', onClose, message = A
 }
 
 /**
- * The left rail: new conversation, the function links, then `children` (RailHistory, RailNotices, RailBottom).
- * `returnParam` is the "?returnTo=…" the function pages use to come back. `launched` shows 发布排期 and 数据复盘
- * as available, like the other items, without "待接入": the landing page draws the product as launched (Owner
- * 2026-10-17); the product itself keeps them unavailable until publishing and the data review ship. `dataReview`
- * (PUBLISH-MONITOR PR-7) makes 数据复盘 a real link once the admin switch is on, and 发布排期 too (PUBLISH-SCHEDULE).
- * These fixed entries fetch their page ahead while the pointer rests on them (HoverPrefetchLink, SITE-SPEED); every other
- * link of the shell, the rows of the lists included, fetches on the click (#1392).
+ * The left rail: new conversation, 搜索, then `children` (RailHistory, RailNotices, RailBottom). `returnParam` is the
+ * "?returnTo=…" the search page uses to come back. Owner 2026-12-20 (g-graylum#1205/#1208): the other function links moved to
+ * the top bar (GlobalHeader), 多模型对比 and 评审团 to the message box's "+" menu; the rail keeps the conversations.
  */
-export function RailView({ area, returnParam = '', onCloseMobile, launched = false, dataReview = false, onCompare, onJury, children }: {
-  area: RailArea; returnParam?: string; onCloseMobile?: () => void; launched?: boolean; dataReview?: boolean;
-  /** The member tools (Owner 2026-11-12): each entry shows when its handler is given. Anyone may press them; the frame decides
-   *  between the tool and its paywall (rail-gold-tools.tsx). */
-  onCompare?: () => void; onJury?: () => void;
-  children: ReactNode;
+export function RailView({ area, returnParam = '', onCloseMobile, children }: {
+  area: RailArea; returnParam?: string; onCloseMobile?: () => void; children: ReactNode;
 }) {
   return <aside className={styles.rail} aria-label="工作区导航">
     <div className={styles.railMobile}><button aria-label="关闭导航" onClick={onCloseMobile}>关闭工作列表</button></div>
@@ -73,29 +79,8 @@ export function RailView({ area, returnParam = '', onCloseMobile, launched = fal
     <HoverPrefetchLink className={styles.newConversation} href="/app/positioning">
       <img className={styles.newConversationIcon} src="/opc-reference/new-chat.svg" alt=""/>新对话</HoverPrefetchLink>
     <nav className={styles.railNav} aria-label="工作区功能">
-      <HoverPrefetchLink href={'/app/workbench/marketplace'+returnParam} aria-current={area==='marketplace'?'page':undefined}>
-        <img className={styles.navIcon} src="/opc-reference/squares-four.svg" alt=""/>功能广场</HoverPrefetchLink>
       <HoverPrefetchLink href={'/app/workbench/search'+returnParam} aria-current={area==='search'?'page':undefined}>
         <img className={styles.navIcon} src="/opc-reference/magnifying-glass.svg" alt=""/>搜索</HoverPrefetchLink>
-      <HoverPrefetchLink href={'/app/library'+returnParam} aria-current={area==='library'?'page':undefined}>
-        <img className={styles.navIcon} src="/opc-reference/books.svg" alt=""/>资料库</HoverPrefetchLink>
-      {onCompare&&<button type="button" onClick={onCompare}><Columns3 className={styles.navIcon} strokeWidth={1.5} aria-hidden="true"/>多模型对比</button>}
-      {onJury&&<button type="button" onClick={onJury}><Scale className={styles.navIcon} strokeWidth={1.5} aria-hidden="true"/>评审团</button>}
-      {launched ? <>
-        {/* Shown as available, like the other items, but not controls: there is nothing to open yet (no href, not focusable). */}
-        <a><img className={styles.navIcon} src="/opc-reference/calendar-blank.svg" alt=""/>发布排期</a>
-        <a><img className={styles.navIcon} src="/opc-reference/chart-bar.svg" alt=""/>数据复盘</a>
-      </> : <>
-        {dataReview ? <HoverPrefetchLink href={'/app/publish-schedule'+returnParam} aria-current={area==='schedule'?'page':undefined}>
-          <img className={styles.navIcon} src="/opc-reference/calendar-blank.svg" alt=""/>发布排期</HoverPrefetchLink> : <button disabled>
-          <img className={styles.navIcon} src="/opc-reference/calendar-blank.svg" alt=""/>发布排期 <small>待接入</small></button>}
-        {dataReview ? <HoverPrefetchLink href={'/app/publish-monitor'+returnParam} aria-current={area==='review'?'page':undefined}>
-          <img className={styles.navIcon} src="/opc-reference/chart-bar.svg" alt=""/>数据复盘</HoverPrefetchLink> : <button disabled>
-          <img className={styles.navIcon} src="/opc-reference/chart-bar.svg" alt=""/>数据复盘 <small>待接入</small></button>}
-      </>}
-      {/* INTEGRATION-SHOTVIVA PR D: the products used with Graylum (the phone reaches the same page from 功能). */}
-      <HoverPrefetchLink href="/app/integrations" aria-current={area==='integrations'?'page':undefined}>
-        <Plug className={styles.navIcon} strokeWidth={1.5} aria-hidden="true"/>集成</HoverPrefetchLink>
     </nav>
     {children}
   </aside>;
@@ -186,6 +171,18 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
         :<Link prefetch={false} role="menuitem" href={draftHref}>回到策略讨论</Link>}
       {!confirmed&&onDelete&&<button role="menuitem" className={styles.danger} onClick={onDelete}>删除对话</button>}
     </div>}</div>;
+}
+
+/**
+ * A positioning's 第一周选题 conversation, its own row under the account (or under 待归类 next to the positioning): it is not the
+ * positioning conversation (Owner 2026-12-20, g-graylum#1182).
+ */
+export function RailTopicsRow({ draftId, name = '第一周选题', note, active = false }: {
+  draftId: string; name?: string; note: string; active?: boolean;
+}) {
+  return <div className={styles.threadRow} data-active-draft={active || undefined}>
+    <Link prefetch={false} className={styles.thread} aria-current={active ? 'page' : undefined}
+      href={'/app/positioning/' + draftId + '/topics'}><span>{name}</span><small>{note}</small></Link></div>;
 }
 
 /** A small grey line in the list, e.g. "定位策略待建立". */

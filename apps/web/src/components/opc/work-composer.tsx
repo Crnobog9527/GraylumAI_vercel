@@ -14,6 +14,7 @@ import { ComposerImages, type ChatImages } from './composer-image';
 import { CHAT_MAX_IMAGES, imageFiles, type ChatImage } from '@/lib/chat-image';
 import { HANDOFF_IMAGES_KEY, keepHandoffImages } from '@/lib/chat-image-handoff';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
+import { useGoldTools } from './gold-tools-context';
 import dynamic from 'next/dynamic';
 
 const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPaywallDialog').then(m => m.ReportPaywallDialog));
@@ -40,6 +41,8 @@ export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=
 }) {
  const [menu,setMenu]=useState<'files'|'skills'|null>(null),[query,setQuery]=useState(''),[localSkill,setLocalSkill]=useState(''),[error,setError]=useState(''),[reading,setReading]=useState(false);
  const root=useRef<HTMLDivElement>(null);
+ // 多模型对比 and 评审团 live in the "+" menu now (Owner 2026-12-20, g-graylum#1208), from the frame (gold-tools-context.ts).
+ const gold=useGoldTools(),pick=(open?:()=>void)=>open&&(()=>{setMenu(null);open();});
  const fileInput=useRef<HTMLInputElement>(null),current=useRef(value);current.current=value;
  const box=useRef<ComposerEditorHandle>(null);
  const referencePicker=useComposerReferences(references,box,onReferencesChange);
@@ -98,6 +101,7 @@ export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=
  const attached=images?<>{attachment}<ComposerImages state={images} disabled={disabled}/></>:attachment;
  return <>{paywall&&<ReportPaywallDialog scene="coach" minLevel={paywall} onClose={()=>setPaywall(null)}/>}
  <ComposerView rootRef={root} attachment={attached} referenceMenu={referencePicker.menu} menu={menu} disabled={disabled} reading={reading} tools={tools}
+  onCompare={pick(gold.onCompare)} onJury={pick(gold.onJury)}
   editor={<ComposerEditor ref={box} label={label} placeholder={placeholder} value={value} maxLength={maxLength}
    disabled={disabled||reading} onChange={onChange} onEscape={()=>setMenu(null)}
    onEnter={()=>{if(!cannotSend)onSend(selected);}} className={styles.editor} references={referencePicker.hooks} knownReferences={referenceList}/>}

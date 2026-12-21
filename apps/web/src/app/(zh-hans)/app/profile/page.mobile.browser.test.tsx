@@ -41,6 +41,7 @@ const STUBS: Record<string, string> = {
     };`,
   '@/hooks/use-credits': `export const useCreditsBalance = () => ({ credits: 12345, status: 'ready', isLoading: false, error: null, refetch() {} });`,
   '@/hooks/use-banner': `export const useBanner = () => ({ banners: [] });`,
+  '@/components/opc/use-data-review-on': `export const useDataReviewOn = () => false;`,
   '@/hooks/use-profile-prefetch': `export const useProfilePrefetch = () => undefined;`,
   '@/lib/supabase': `export const createClient = () => ({ auth: { signOut: async () => { window.signedOut = true; } } });`,
   '@/lib/site-config': `export const buildAppHref = path => '#signed-out' + path;`,

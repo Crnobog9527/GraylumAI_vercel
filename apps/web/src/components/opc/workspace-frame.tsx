@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronLeft, Grid2X2, LogOut, PanelRightClose, Sparkles, UserRound, X } from 'lucide-react';
@@ -14,11 +14,13 @@ import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
-import { activeDraftOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
+import { activeDraftOf, activeTopicsOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
 import { accountHasContent, deletedDraftIds } from '@/lib/live-positioning';
 import { useDraftRename } from './use-draft-rename';
-import { useSidebarReviewMarks } from './use-sidebar-review-marks';
+import { shownBusinessName } from './positioning-name';
 import { useRailGoldTools } from './rail-gold-tools';
+import { GoldToolsContext } from './gold-tools-context';
+import { useSidebarReviewMarks } from './use-sidebar-review-marks';
 import { useConversationRename } from '@/hooks/use-conversation-rename';
 import { useConversationErasure } from '@/hooks/use-conversation-erasure';
 import { useContentErasureSync } from '@/hooks/use-content-erasure';
@@ -26,7 +28,7 @@ import type { ContentErasureTarget } from '@/lib/content-erasure';
 import { QueryNotice } from './query-notice';
 import {
  AnnouncementBar, GlobalHeader, RailAccount, RailBottom, RailEmpty, RailGroup, RailHistory, RailNotices, RailOlder, RailStrategyRow, RailView,
- RailWorkThread, type RailArea,
+ RailTopicsRow, RailWorkThread, type RailArea,
 } from './rail-view';
 import { PhoneTabs, type PhoneTab } from './phone-tabs';
 import { useAnnouncementOpen } from './use-announcement';
@@ -138,8 +140,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const publishMonitor=trpc.publishMonitor.features.useQuery(undefined,{staleTime:300_000,...READ_RETRY});
  // The jury's mark on a draft row, asked with the lists above (use-sidebar-review-marks.ts).
  const reviewMarks=useSidebarReviewMarks(),reviewNote=reviewMarks.note;
- // 多模型对比 and 评审团 in the rail (Owner 2026-11-12); a phone's drawer closes first, so what opens is not hidden under it.
+ // 多模型对比 and 评审团, offered in the message box's "+" menu (gold-tools-context.ts); their dialogs stay with the frame.
  const goldTools=useRailGoldTools({navigate:href=>router.push(href),beforeOpen:()=>setMobileNav(false)});
+ const gold=useMemo(()=>({onCompare:goldTools.onCompare,onJury:goldTools.onJury}),[goldTools.onCompare,goldTools.onJury]);
  const historyRef=useRef<HTMLDivElement>(null);
  const sidebarActor=profile.data?.id;
  const [restoredActor,setRestoredActor]=useState<string>();
@@ -217,9 +220,11 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   if(session)setDeletingConversation({id:session,name:accountName+' · 定位策略',related:[draftId]});
  }
  // The positioning on screen: marked in the rail, its groups opened and scrolled into view (rail-active-draft.ts).
- const activeDraft=activeDraftOf(pathname);
+ // A positioning's 第一周选题 page marks its own row, not the positioning's (g-graylum#1182); both reveal the same groups.
+ const shownDraft=activeDraftOf(pathname),activeTopics=activeTopicsOf(pathname),activeDraft=activeTopics?null:shownDraft;
+ const topicsOf=(draftId?:string|null)=>draftId?draftList.find(draft=>draft.draftId===draftId)?.topicSessionId:null;
  // Only after the rail restored this user's open groups (else the restore folds the group again), and its scroll before the scroll.
- useRevealActiveDraft({draftId:activeDraft,groups:activeDraft?groupsHolding(activeDraft,unassigned,platforms):[],
+ useRevealActiveDraft({draftId:shownDraft,groups:shownDraft?groupsHolding(shownDraft,unassigned,platforms):[],
   ready:library.isSuccess&&drafts.isSuccess&&conversations.isSuccess&&Boolean(sidebarActor)&&restoredActor===sidebarActor&&!archiveView,
   scrollSettled:()=>pendingScroll.current===null,historyRef,setGroupOpen});
  async function changeRecord(item:Item,action:'rename'|'pin'|'unpin'|'archive'|'restore'|'delete',name?:string){
@@ -259,12 +264,11 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  }
 
  return <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
-  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)}
+  <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)} dataReview={publishMonitor.data?.ownData===true}
     end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
   {noticeOpen&&<AnnouncementBar notice={notice} returnParam={returnParam} onClose={closeNotice}/>}
   <div className={[styles.shell,right&&rightOpen?styles.withRight:'',mobileNav?styles.navOpen:'',mobileRight?styles.mobileRightOpen:'',!noticeOpen?styles.noNotice:''].join(' ')}>
-   <RailView area={area} returnParam={returnParam} dataReview={publishMonitor.data?.ownData===true} onCloseMobile={()=>setMobileNav(false)}
-    onCompare={goldTools.onCompare} onJury={goldTools.onJury}>
+   <RailView area={area} returnParam={returnParam} onCloseMobile={()=>setMobileNav(false)}>
     <RailHistory historyRef={historyRef} archiveView={archiveView} onToggleArchive={()=>setArchiveView(value=>!value)} onControl={takeSidebarControl}
      onScroll={()=>{setMenuId('');if(!restoringScroll.current&&pendingScroll.current===null)saveSidebar();}}>
      {[...platforms].map(([platform,accounts])=>{
@@ -293,6 +297,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
           onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
           onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
+         {showStrategy&&topicsOf(account.strategyDraftId)&&<RailTopicsRow draftId={account.strategyDraftId!} note={accountName+' · 选题'}
+          active={account.strategyDraftId===activeTopics}/>}
          {shown.map(recordMenu)}
          {shown.length<items.length&&<RailOlder count={items.length-shown.length} onClick={()=>setExpanded(current=>[...current,account.projectId])}/>}
         </RailAccount>;
@@ -305,14 +311,16 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
       onOpenMenu={event=>openRowMenu(event,'conversation:'+conversation.sessionId)} onCloseMenu={()=>setMenuId('')}
       onDelete={()=>setDeletingConversation({id:conversation.sessionId,
        name:conversationRename.titleOf(conversation.sessionId,conversation.title)})} rename={conversationRename}/>)}</RailGroup>}
-     {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><DraftRow key={draft.draftId} draft={draft} review={reviewMarks.label(draft.draftId)}
+     {!archiveView&&unassigned.length>0&&<RailGroup title="待归类" open={groupOpen.unassigned??true} onToggle={next=>setGroupOpen(current=>current.unassigned===next?current:{...current,unassigned:next})}>{unassigned.map(draft=><Fragment key={draft.draftId}><DraftRow draft={draft} review={reviewMarks.label(draft.draftId)}
       active={draft.draftId===activeDraft} rename={draft.businessId?{editing:draftRename.editing===draft.draftId,value:draftRename.value,
-       busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,draft.businessName??''),
+       busy:draftRename.busy,onValue:draftRename.setValue,onStart:()=>draftRename.start(draft.draftId,shownBusinessName(draft.businessName,draft.createdAt)),
        onSave:()=>void draftRename.save(draft.businessId!),onCancel:draftRename.cancel}:undefined}
       menuOpen={menuId==='draft:'+draft.draftId} menuPosition={menuPosition} onCloseMenu={()=>setMenuId('')}
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
-      onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',[draft.draftId,...(draft.topicSessionId?[draft.topicSessionId]:[])])}/>)}</RailGroup>}
+      onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',[draft.draftId,...(draft.topicSessionId?[draft.topicSessionId]:[])])}/>
+      {draft.topicSessionId&&!draft.conversationDeleted&&<RailTopicsRow draftId={draft.draftId} note="选题"
+       active={draft.draftId===activeTopics}/>}</Fragment>)}</RailGroup>}
      <QueryNotice error={library.error||drafts.error} loading={library.isPending||drafts.isPending} label="账号与资料" retry={()=>Promise.all([library.refetch(),drafts.refetch()])}/>
      {library.isSuccess&&drafts.isSuccess&&!library.error&&!drafts.error&&(!archiveView&&!platforms.size&&!unassigned.length||archiveView&&![...platforms.values()].flat().some(account=>account.items.some(item=>item.archived&&!item.deleted)))&&<p className={styles.empty}>{archiveView?'暂无归档记录。':'完成定位并采用选题后，账号工作会出现在这里。'}</p>}
     </RailHistory>
@@ -331,7 +339,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
        list of conversations. The button that opens the right panel stands at this row's right end (mobileRightToggle above). */}
    {!phoneTab&&<div className={phoneBar?`${styles.mobileBar} ${styles.mobileBarOwn}`:styles.mobileBar}><Link prefetch={false} href="/app/chats"
     aria-label={phoneBar?'返回对话列表':undefined}><ChevronLeft size={24} aria-hidden="true"/>{!phoneBar&&'对话'}</Link>{phoneBar}</div>}
-    {children}
+    <GoldToolsContext.Provider value={gold}>{children}</GoldToolsContext.Provider>
    </section>
    {right&&rightOpen&&<aside className={styles.right} aria-label="当前成果"><div className={styles.rightToggle}><button aria-label="收起成果面板" onClick={()=>{if(window.matchMedia('(max-width:639px)').matches)setMobileRight(false);else onToggleRight?.();}}><PanelRightClose size={18}/></button></div>{right}</aside>}
   </div>
