@@ -9,6 +9,10 @@ export function validateSettingRules(setting: { key: string; value: unknown }, c
   if (setting.key === 'avatar_video_enabled' && setting.value !== false) {
     ctx.addIssue({ code: 'custom', path: ['value'], message: '数字分身目前只支持模拟体验，真实生成暂未开放' });
   }
+  if (setting.key === 'avatar_video_daily_limit' &&
+      (typeof setting.value !== 'number' || !Number.isSafeInteger(setting.value) || setting.value < 0)) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '每日生成次数须为非负整数' });
+  }
   validateSignupGiftSetting(setting, ctx);
   validateVoiceExamplesSetting(setting, ctx);
 }

@@ -192,6 +192,23 @@ describe('ENTITLEMENTS APIs with real tRPC authentication middleware', () => {
     await save(false);
     expect(f.writes.length).toBeGreaterThan(writes);
   });
+  it.each(['single', 'bulk'] as const)('validates avatar generation limits in %s writes', async mode => {
+    const f = fixture();
+    const caller = settingsRouter.createCaller(f.context);
+    const save = (value: unknown) => {
+      const input = { key: 'avatar_video_daily_limit', value };
+      return mode === 'single' ? caller.updateSystemSettings(input) : caller.updateSystemSettingsBulk([input]);
+    };
+    await expect(save(10)).rejects.toBeDefined();
+    f.rows.profiles![0]!.role = 'admin';
+    for (const value of [-1, 0.5, '1', null, {}, true, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(save(value)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    expect(f.writes).toEqual([]);
+    await save(0);
+    await save(10);
+    expect(f.rows.system_settings).toContainEqual(expect.objectContaining({ key: 'avatar_video_daily_limit', value: 10 }));
+  });
   // VOICE-2 PR-4: the 文风 2.0 switch is a plain boolean; anything else would read as "on" and is refused before any write.
   it.each(['single', 'bulk'] as const)('the voice_examples switch takes only true or false in %s writes', async mode => {
     const f = fixture(); f.rows.profiles![0]!.role = 'admin';
