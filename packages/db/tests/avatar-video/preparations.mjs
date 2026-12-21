@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { read } from '../runtime-view-perf/local-db.mjs';
+import { checkSimulation } from './simulation.mjs';
 import { erase } from '../content-erasure/cases.mjs';
 
 export async function checkPreparations(db, actor, other, report) {
@@ -54,6 +55,8 @@ export async function checkPreparations(db, actor, other, report) {
   assert.deepEqual(await value(sql,gold), { created: true, seconds: 1, rate: 30, estimatedCredits: 30 });
   assert.equal(await credits(),before);
   assert.equal(await count(),2);
+  await checkSimulation(db, actor, other, gold, report);
+  assert.equal(await credits(),before);
   const independent = await value('SELECT d7_test.artifacts($1) v', [other]);
   const kept = [other, randomUUID(), independent.workItem, independent.content, 'turbo'];
   assert.equal((await value(sql,kept)).created,true);
