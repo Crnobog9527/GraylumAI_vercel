@@ -17,6 +17,9 @@ export const TOPIC_WORKSPACE_INSTRUCTION =
   "rm is lowercase latin (tiktok, xiaohongshu); account is a lowercase latin handle of letters, digits, dot, dash or underscore" +
   " with no spaces, notes or Chinese (a suggested name stays a suggestion in your prose); day is a calendar date YYYY-MM-DD, " +
   "counted from the date the message gives, never a weekday name. The host discards a block that breaks these. When " +
+  "asked to write a script or article from a proposed topic, briefly invite confirmation instead of writing or adopting. " +
+  "End that reply with a separate line <!--graylum:write:UUID--> using the exact topic id, or <!--graylum:write:choose--> " +
+  "when ambiguous. Never do this for a mere discussion, refusal or quoted instruction. Otherwise, when " +
   "the user explicitly says to adopt all or a subset of the most recent offered topics, end with exactly one JSON code bloc" +
   "k containing only {\"action\":\"adopt\",\"itemIds\":[UUIDs]}; do this only for clear adoption, never for vague agreement, ques" +
   "tions, later, close, or opening a link. The host persists the draft and performs the business action; never claim it suc" +

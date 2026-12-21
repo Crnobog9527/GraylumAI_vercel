@@ -33,6 +33,8 @@ const confirmationResult = contentTarget.extend({
   preservedSavedVersions: z.number().int().nonnegative(), financialReviewCount: z.number().int().nonnegative(),
 }).strict();
 const failures = {
+  CHAT_SAVE_FAILED: 'PRECONDITION_FAILED',
+  LIBRARY_ACCOUNT_CLOSED: 'FORBIDDEN',
   CONTENT_NOT_FOUND: 'NOT_FOUND',
   CONTENT_ERASED: 'PRECONDITION_FAILED',
   CONTENT_ERASURE_PREVIEW_CHANGED: 'CONFLICT',
@@ -81,15 +83,20 @@ export async function confirmContentErasure(database: Database | null | undefine
   return parsed.data;
 }
 export const conversationTarget = z.object({ sessionId: z.string().uuid() }).strict();
-/**
- * Owner 2026-10-13: deleting a whole conversation shows no impact list and completes at once.
- * One small step (0231 content_erasure_mark_session): only this session is locked and its
- * irreversible marker committed, after which every read, write, replay and late result is refused.
- * The kind is fixed to `session` and the database still checks ownership.
- */
+const revision = z.string().regex(/^[a-f0-9]{64}$/);
+export const protectedDeletion = conversationTarget.extend({
+  choice: z.object({decision: z.enum(['save','discard']), revision}).strict().optional(),
+});
+const count = z.number().int().nonnegative();
+export async function previewConversation(database: Database, actor: string, sessionId: string) {
+  const result = await database.rpc('opc_chat_delete', {a:actor, sid:sessionId, decision:'preview', expected:null});
+  if (result.error) fail(result.error);
+  return z.object({revision, messages:count, drafts:count, notes:count, results:count, comparisons:count}).strict().parse(result.data);
+}
+/** Old clients and pending retries without a choice may only erase empty or already erased sessions. */
 export async function eraseConversation(database: Database | null | undefined, actorId: string,
-  input: z.infer<typeof conversationTarget>) {
-  const { sessionId } = conversationTarget.parse(input);
+  input: z.infer<typeof protectedDeletion>) {
+  const { sessionId, choice } = protectedDeletion.parse(input);
   const context = { operation: 'conversation_mark', sessionId };
   if (!database) fail(null, { ...context, reasonCode: 'DATABASE_UNCONFIGURED' });
   const finish = currentRequestTiming()?.enter('host');
@@ -97,7 +104,8 @@ export async function eraseConversation(database: Database | null | undefined, a
   try {
     let response;
     try {
-      response = await database.rpc('content_erasure_mark_session', { a: actorId, target: sessionId });
+      response = await database.rpc('opc_chat_delete', { a: actorId, sid: sessionId,
+        decision: choice?.decision ?? 'empty', expected: choice?.revision ?? null });
     } catch {
       fail(null, { ...context, reasonCode: 'TRANSPORT_FAILURE' });
     }

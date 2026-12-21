@@ -6,7 +6,7 @@ import type { ChatMeta } from './chat-history';
 export function useChatFlag(){
  const utils=trpc.useUtils(),busy=useRef(false);
  const [error,setError]=useState('');
- async function change(row:ChatMeta,flag:'archived'|'pinned'){
+ async function change(row:Pick<ChatMeta,'sessionId'|'archived'|'pinned'>,flag:'archived'|'pinned'){
   if(busy.current)return;
   busy.current=true;setError('');
   try{
@@ -17,5 +17,5 @@ export function useChatFlag(){
    busy.current=false;
   }
  }
- return {change,error};
+ return {change,error,archive:(sessionId:string)=>change({sessionId,archived:false,pinned:false},'archived')};
 }

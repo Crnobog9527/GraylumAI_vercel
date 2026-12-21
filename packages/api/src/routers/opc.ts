@@ -118,6 +118,22 @@ export const opcRouter = router({
   conversations: readProcedure.query(({ctx}) => chatHistory(ctx.supabaseAdmin, ctx.user.id, null)),
   chatSearch: readProcedure.input(z.object({search:z.string().trim().max(150)}).strict())
     .query(({ctx,input}) => chatHistory(ctx.supabaseAdmin, ctx.user.id, input.search)),
+  chatExtras: resultReadProcedure.input(z.object({sessionId:z.string().uuid()}).strict()).query(async ({ctx,input})=>{
+    const {data,error}=await ctx.supabaseAdmin.rpc('opc_chat_extras',{a:ctx.user.id,sid:input.sessionId});
+    if(error) throw new Error('OPC_DENIED');
+    return z.array(z.object({kind:z.number(),text:z.string()})).parse(data);
+  }),
+  planChat: procedure.input(z.object({
+    accountId:z.string().uuid(), draftId:z.string().uuid(), sourceVersionId:z.string().uuid(),
+    sessionId:z.string().uuid().optional(), requestId:z.string().uuid(), input:z.string().trim().min(1).max(8000),
+  }).strict()).mutation(async ({ctx,input})=>{
+    const {data,error}=await ctx.supabaseAdmin.rpc('opc_chat_plan',{
+      a:ctx.user.id,account_id:input.accountId,draft:input.draftId,source_id:input.sourceVersionId,
+      sid:input.sessionId??null,request:input.requestId,prompt:input.input,
+    });
+    if(error) throw new Error('OPC_TOPIC_SOURCE_CHANGED');
+    return {sessionId:z.string().uuid().parse(data)};
+  }),
   chatFlag: procedure.input(chatFlag)
     .mutation(({ctx,input}) => changeChatFlag(ctx.supabaseAdmin, ctx.user.id, input)),
   conversationRename: procedure

@@ -108,6 +108,14 @@ export async function resumeConversationErasure(deps: ResumeDeps, sessionId: str
       // Only a definitive refusal puts the row back. Anything else (still busy, network, timeout, rate
       // limit, sign-in expired) leaves the outcome unknown: the request from before the reload may yet
       // commit, so the row stays hidden and the record stays (ten-minute expiry; the next load retries).
+      // Recovery deliberately carries no discard or save permission. A changed
+      // preview proves the conversation is still present. Ask for fresh consent.
+      if (text.includes('CONTENT_ERASURE_PREVIEW_CHANGED')) {
+        deps.restore(sessionId);
+        deps.resync();
+        deps.notify({ tone: 'error', text: '对话没有删除，已放回列表。请重新检查内容并确认。' });
+        return 'failed' as const;
+      }
       if (!text.includes('CONTENT_NOT_FOUND')) {
         deps.notify({ tone: 'notice', text: '这个对话的删除还在处理中，稍后刷新可查看结果。' });
         return 'pending' as const;

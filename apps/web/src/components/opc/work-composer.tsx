@@ -16,6 +16,7 @@ import { HANDOFF_IMAGES_KEY, keepHandoffImages } from '@/lib/chat-image-handoff'
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { useGoldTools } from './gold-tools-context';
 import dynamic from 'next/dynamic';
+import { PlanChatDialog, type PlanContext } from './plan-chat-dialog';
 
 const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPaywallDialog').then(m => m.ReportPaywallDialog));
 
@@ -23,8 +24,9 @@ const ReportPaywallDialog = dynamic(() => import('@/components/paywall/ReportPay
  * One input surface for free conversation, positioning and topic work.
  * `attachment` is shown inside the same frame, above the text box (the mentor's open question card).
  */
-export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=false,label='消息',placeholder='消息',maxLength=20000,sessionId,skillId='',onSkillChange,note,attachment,
+export function WorkComposer({planning,value,onChange,onSend,disabled=false,sendDisabled=false,label='消息',placeholder='消息',maxLength=20000,sessionId,skillId='',onSkillChange,note,attachment,
  references=COMPOSER_REFERENCES_ENABLED,referenceList,onReferencesChange,images,tools,showSkills=true}: {
+ planning?:PlanContext;
  value:string;onChange:(value:string)=>void;onSend:(skillId?:string)=>void;disabled?:boolean;sendDisabled?:boolean;label?:string;placeholder?:string;maxLength?:number;
  sessionId?:string;skillId?:string;onSkillChange?:(id:string)=>void;note?:string;attachment?:ReactNode;
  /** UI-B (default off): `@` picks library documents. Pages whose send cannot carry them pass false. */
@@ -58,7 +60,9 @@ export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=
   if(files?.length)attachments.add(Array.from(files));setMenu(null);if(fileInput.current)fileInput.current.value='';
  }
  // The box stays enabled while a turn runs, so focus is kept after Enter; a click on send returns it.
- const sendAndFocus=()=>sendKeepingFocus(()=>onSend(selected),box.current);
+ const [confirmPlan,setConfirmPlan]=useState(false);
+ function submit(){onSend(selected);}
+ const sendAndFocus=()=>sendKeepingFocus(submit,box.current);
  // A pasted screenshot (Ctrl/⌘+V) joins the message's images instead of the text.
  useEffect(()=>{
   const node=root.current;if(!node||!images)return;
@@ -99,12 +103,16 @@ export function WorkComposer({value,onChange,onSend,disabled=false,sendDisabled=
  const imageHint=images
   ?`图片（截图、PNG、JPG、WebP，最多 ${CHAT_MAX_IMAGES} 张）随这条消息发给模型，并跟着聊天记录保存，删除对话或注销账号时一起删除；也可以直接拖进对话或粘贴。`:'';
  const attached=images?<>{attachment}<ComposerImages state={images} disabled={disabled}/></>:attachment;
- return <>{paywall&&<ReportPaywallDialog scene="coach" minLevel={paywall} onClose={()=>setPaywall(null)}/>}
- <ComposerView rootRef={root} attachment={attached} referenceMenu={referencePicker.menu} menu={menu} disabled={disabled} reading={reading} tools={tools}
+ return <>{confirmPlan&&planning&&<PlanChatDialog context={planning} input={value} close={()=>setConfirmPlan(false)}
+  ordinary={()=>{setConfirmPlan(false);onSend(selected);}} clear={()=>onChange('')}/>}
+ {paywall&&<ReportPaywallDialog scene="coach" minLevel={paywall} onClose={()=>setPaywall(null)}/>}
+ <ComposerView rootRef={root} attachment={attached} referenceMenu={referencePicker.menu} menu={menu} disabled={disabled} reading={reading} tools={<>{tools}
+  {planning&&value.trim().length>0&&value.trim().length<=8000&&!selected&&!images?.images.length&&!referenceList?.length&&
+   <button type="button" disabled={cannotSend} className="whitespace-nowrap text-xs" onClick={()=>setConfirmPlan(true)}>策划选题</button>}</>}
   onCompare={pick(gold.onCompare)} onJury={pick(gold.onJury)}
   editor={<ComposerEditor ref={box} label={label} placeholder={placeholder} value={value} maxLength={maxLength}
    disabled={disabled||reading} onChange={onChange} onEscape={()=>setMenu(null)}
-   onEnter={()=>{if(!cannotSend)onSend(selected);}} className={styles.editor} references={referencePicker.hooks} knownReferences={referenceList}/>}
+   onEnter={()=>{if(!cannotSend)submit();}} className={styles.editor} references={referencePicker.hooks} knownReferences={referenceList}/>}
   onToggleFiles={()=>setMenu(menu==='files'?null:'files')} onPickFile={()=>fileInput.current?.click()}
   fileHint={imageHint+fileHintText(references)}
   fileInput={<input ref={fileInput} type="file" aria-label="选择附件" multiple hidden

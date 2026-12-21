@@ -35,6 +35,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         if(location.hash==='#rename-slow')await new Promise(resolve=>{window.releaseRename=resolve;});
         return {sessionId:input.sessionId,name:input.name};}}}};
     export const trpc={useUtils:()=>new Proxy({},{get:(_,key)=>key==='client'?client:deep()}),
+      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
       opc:{library:{useQuery:()=>q(location.hash==='#strategy'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
@@ -51,10 +52,12 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
          state:'published'}]}:[])},
         conversations:{useQuery:()=>{
+          const [draftArchived,setDraftArchived]=React.useState(location.hash==='#drafts-archived');
           const [archived,setArchived]=React.useState(false);
-          React.useEffect(()=>{const listener=e=>{if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
+          React.useEffect(()=>{const listener=e=>{if(e.detail.sessionId==='${DRAFT_SESSION}')setDraftArchived(e.detail.value);if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
            window.addEventListener('flag',listener);return()=>window.removeEventListener('flag',listener);},[]);
           return q([{archived,sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
+          ...(draftArchived?[{category:'strategy',sessionId:'${DRAFT_SESSION}',archived:true,title:'咖啡店',lastActivityAt:'2026-12-21T00:00:00Z'}]:[]),
           ...(location.hash==='#strategy'?[{category:'topic',sessionId:'${OTHER}',title:'',lastActivityAt:'2026-10-11T00:00:00Z'},
            {category:'topic',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
           ...(location.hash==='#work'?[{category:'work',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
@@ -498,9 +501,11 @@ it('待归类: a live positioning draft deletes its conversation in one click', 
   await page.getByRole('menuitem', { name: '删除对话' }).click();
   const dialog = page.getByRole('dialog');
   await ui(dialog).toContainText('删除后无法恢复');
-  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await ui(dialog).toContainText('本机草稿无法自动入库');
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  await dialog.getByRole('button', { name: '放弃并删除', exact: true }).click();
   await ui(page.getByRole('dialog')).toHaveCount(0, { timeout: 1000 });
-  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION }]);
+  expect(await held(page)).toEqual([{ sessionId: DRAFT_SESSION,choice:{decision:'discard',revision:'a'.repeat(64)} }]);
   // Unsaved edits of this draft are kept under its draft ID; they go once the deletion succeeds.
   expect(await page.evaluate(() => sessionStorage.getItem('opc-edit:d-live'))).toBe('UNSAVED_DRAFT_EDIT');
   await answer(page, true);
@@ -639,3 +644,98 @@ for(const width of [390,1280]) it('archives and restores an ordinary conversatio
  await ui(link).toBeVisible();
  expect(await held(page)).toEqual([]);
 }));
+
+it.each([390,1280])('protects unsaved content and restores the conversation when saving fails (%ipx)',width=>open(width,async page=>{
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText('2 条消息');
+  await ui(dialog.getByRole('button',{name:'删除',exact:true})).toHaveCount(0);
+  await ui(dialog.getByRole('button',{name:'放弃并删除'})).toBeVisible();
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  expect(await held(page)).toEqual([]);
+  await dialog.getByRole('button',{name:'保存后删除'}).click();
+  expect(await held(page)).toEqual([{sessionId:SESSION,choice:{decision:'save',revision:'a'.repeat(64)}}]);
+  await answer(page,false,'CHAT_SAVE_FAILED');
+  await ui(page.getByRole('alert')).toContainText('对话没有删除');
+  await ui(more(page)).toBeAttached();
+},'#unsaved'),30000);
+
+it('待归类定位可从归档直接恢复',()=>open(1280,async page=>{
+  await page.getByText('查看归档').click();
+  const row=page.getByRole('link',{name:'咖啡店 · 定位策略'});
+  await ui(row).toBeVisible();
+  await ui(page.getByText('暂无归档记录。')).toHaveCount(0);
+  await page.getByRole('button',{name:'恢复',exact:true}).click();
+  await ui(row).toHaveCount(0);
+  await page.getByText('返回最近工作').click();
+  await ui(page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'})).toBeVisible();
+},'#drafts-archived'));
+
+it.each([
+  {infoEdits:{},activeStep:'start',mentorInput:'  ',protect:false},
+  {infoEdits:{start:{industry:{value:''}}},activeStep:'start',mentorInput:'',protect:true},
+  {infoEdits:{},activeStep:'start',mentorInput:'有待发送的消息',protect:true},
+  {infoEdits:{},activeStep:'start',mentorInputs:{start:'旧草稿'},protect:true},
+])('定位报告删除保护区分缓存和实际改动 %#',({protect,...data})=>open(1280,async page=>{
+  await page.evaluate(value=>sessionStorage.setItem('opc-edit:d-live',JSON.stringify(value)),data);
+  const more=page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'});
+  await more.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText(protect?'本机草稿无法自动入库':'1 份定位报告或对话成果');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(protect?0:1);
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  expect(await held(page)).toEqual([]);
+},'#drafts-report'));
+
+it.each(['opc-runtime-pending:', 'opc-topic-operation:', 'opc-final-turn:', 'opc-write:'])(
+ 'preserves pending content on cancel %s',prefix=>open(1280,async page=>{
+  const key=prefix+SESSION;
+  await page.evaluate(key=>{
+    const request={requestId:'test',input:'待确认原文',text:'待确认原文',at:Date.now()};
+    const store=key.startsWith('opc-write:')?sessionStorage:localStorage;
+    store.setItem(key,JSON.stringify(key.startsWith('opc-topic-operation:')?{kind:'chat',request}:request));
+  },key);
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog).toContainText('本机草稿无法自动入库');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(0);
+  await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
+  await dialog.getByRole('button',{name:'取消'}).click();
+  expect(await held(page)).toEqual([]);
+  expect(await page.evaluate(key=>(key.startsWith('opc-write:')?sessionStorage:localStorage).getItem(key),key)).toContain('待确认原文');
+},'#unsaved'));
+
+it.each(['保存后删除','放弃并删除'])('断网后恢复被拒绝的操作并要求重新确认 %s',action=>open(1280,async page=>{
+  await openMenu(page);
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:action}).click();
+  await answer(page,false,'Failed to fetch');
+  await ui.poll(()=>held(page)).toHaveLength(2);
+  expect((await held(page))[1]).toEqual({sessionId:SESSION});
+  await answer(page,false,'CONTENT_ERASURE_PREVIEW_CHANGED');
+  await ui(page.getByRole('alert')).toContainText('请重新检查内容并确认');
+  await ui(more(page)).toBeAttached();
+  expect(await page.evaluate(()=> (window as unknown as Win).cleanups)).toEqual([]);
+},'#unsaved'));
+
+it('keeps an unconfirmed positioning turn separate from empty editor preferences',()=>open(1280,async page=>{
+  const key='opc-step:d-live:step1';
+  await page.evaluate(key=>sessionStorage.setItem(key,JSON.stringify({request:{input:'待确认原文'}})),key);
+  const button=page.getByRole('button',{name:'咖啡店 · 定位分析的更多操作'});
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'删除对话'}).click();
+  const dialog=page.getByRole('dialog');
+  await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(0);
+  await dialog.getByRole('button',{name:'取消'}).click();
+  expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toContain('待确认原文');
+  expect(await held(page)).toEqual([]);
+},'#drafts-report'));

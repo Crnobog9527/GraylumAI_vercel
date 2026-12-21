@@ -112,6 +112,21 @@ export async function reportCases(t){
   assert.deepEqual([next.turnId,next.closeKind,next.delivered,next.chargedCredits,next.body],[o.turnId,'completed',true,500,body]);
   assert.match(await refusal(openReport(a,src)),/REPORT_ALREADY_EXISTS/,'one paid report per round');
   assert.equal(await balance(a),500);
+  // The paid report exists only as an invisible message until publication.
+  const deletion=(decision,revision=null)=>one('select opc_chat_delete($1,$2,$3,$4) v',[a.actor,src.session,decision,revision]);
+  const preview=await deletion('preview');
+  assert.ok(preview.results>=1);
+  assert.match(await refusal(deletion('empty')),/CONTENT_ERASURE_PREVIEW_CHANGED/);
+  const enabled=await one("select value v from system_settings where key='library_upload_enabled'");
+  await c.query("update system_settings set value='true' where key='library_upload_enabled'");
+  try{
+   await c.query('set role service_role');
+   try{await deletion('save',preview.revision);}finally{await c.query('reset role');}
+   assert.equal(await one('select count(*)::int v from library_document_segments where actor_id=$1 and strpos(body,$2)>0',
+    [a.actor,next.body]),1);
+   assert.equal(await balance(a),500);
+  }finally{await c.query("update system_settings set value=$1 where key='library_upload_enabled'",[enabled]);}
+  report.checks.push('save before deleting retains the full unpublished positioning report, without a second charge');
   // Two starts at once on another round: one opens, the other is refused; one freeze.
   const b=await account(1000),srcB=await reportSource(b),p1=await peer(),p2=await peer();
   try{

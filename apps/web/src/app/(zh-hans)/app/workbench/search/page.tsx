@@ -57,8 +57,9 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
  }
  function strategy(draft:Draft,label:string,title:string){
   if(draft.conversationDeleted||(!matches(label,title)&&!hit(draft.sessionId)))return;
-  results.push({id:draft.draftId,label,title,href:'/app/positioning/'+draft.draftId,archived:false,
-   time:chats.index.get(draft.sessionId??'')?.lastActivityAt??''});
+  const chat=chats.index.get(draft.sessionId??'');
+  results.push({id:draft.draftId,label,title,href:'/app/positioning/'+draft.draftId,archived:!!chat?.archived,
+   chat:chat?.archived?chat:undefined,time:chat?.lastActivityAt??''});
  }
  for(const a of accounts){
   if(accountId&&a.projectId!==accountId)continue;

@@ -31,11 +31,11 @@ export function indexChats(rows:ChatMeta[]){
   if(!free.has(key))free.set(key,[]);
   free.get(key)!.push(row);
  }
- function topics(draft?:HistoryDraft):ChatRow<never>[]{
+ function topics(draft?:HistoryDraft,accountId?:string):ChatRow<never>[]{
   if(!draft||draft.conversationDeleted)return [];
   return (draft.topicSessions??[]).flatMap(({sessionId,number})=>{
    const meta=index.get(sessionId);
-   if(meta?.category!=='topic')return [];
+   if(meta?.category!=='topic'||(accountId&&meta.accountId&&meta.accountId!==accountId))return [];
    return [{...meta,draftId:draft.draftId,title:meta.title||(number===1?'第一周选题':'对话 '+number)}];
   });
  }
@@ -48,7 +48,7 @@ export function indexChats(rows:ChatMeta[]){
    return [{...meta,work:item,title:item.chatName??item.title,pinned:!!item.pinned,archived:!!item.archived,
     lastActivityAt:item.lastActivityAt&&Date.parse(item.lastActivityAt)>Date.parse(meta.lastActivityAt)?item.lastActivityAt:meta.lastActivityAt}];
   });
-  return [...free.get(a.projectId)??[],...topics(draft),...work].sort(byActivity);
+  return [...free.get(a.projectId)??[],...topics(draft,a.projectId),...work].sort(byActivity);
  }
  return {free,index,account,topics};
 }

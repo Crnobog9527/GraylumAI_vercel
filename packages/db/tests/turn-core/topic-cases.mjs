@@ -33,6 +33,56 @@ function helpers({c,one,open,begin,identity,record,close,policy}){
 export async function topicCases(t){
  const {c,one,refusal,report,balance,account,open,close,peer}=t;
  const {source,read,pol,item,topicTurn,save,adopt,events,accounts}=helpers(t);
+ {
+  const a=await account(1000),src=await source(a),accountId=src.account.slice('topic-'.length),req=randomUUID();
+  const session=(await one('select opc_account_chat_start($1,$2,$3) v',[a.actor,randomUUID(),accountId])).sessionId;
+  const opening=await open(a,{session});await close(a,opening.turnId);
+  await one("select runtime_session_result_save_turn($1,$2,$3,$4,'script','保留原稿',null) v",[a.actor,session,opening.turnId,randomUUID()]);
+  const minutes=await open(a,{session,kind:'minutes',pol:pol()});
+  await t.begin(a,minutes.turnId,1);await t.record(a,minutes.turnId,1);
+  await one("select turn_close($1,$2,'completed','[]',true,false,null,$3) v",
+   [a.actor,minutes.turnId,JSON.stringify({minutes:'保留原有纪要'})]);
+  const plan=(actor,id,request=req,sid=session)=>one('select opc_chat_plan($1,$2,$3,$4,$5,$6,$7) v',
+   [actor,id,src.draft,src.version,sid,request,'请策划下一周选题']);
+  const other=await account(1000),credits=await balance(a);
+  assert.match(await refusal(plan(other.actor,accountId)),/OPC/);
+  assert.match(await refusal(plan(a.actor,randomUUID())),/OPC/);
+  assert.equal(await plan(a.actor,accountId),session);
+  assert.equal(await plan(a.actor,accountId),session);
+  assert.match(await refusal(plan(a.actor,accountId,randomUUID())),/OPC_REQUEST_CONFLICT/);
+  assert.equal((await one('select runtime_session_scope($1,$2) v',[a.actor,session])).scope.topicDraftId,src.draft);
+  assert.equal((await one('select opc_topic_read_session($1,$2,$3) v',[a.actor,src.draft,session])).opening.input,'请策划下一周选题');
+  assert.equal((await one('select topic_turn_source_session($1,$2,$3,$4) v',[a.actor,src.draft,randomUUID(),session])).sessionId,session);
+  assert.equal(await balance(a),credits);
+  const extras=await one('select opc_chat_extras($1,$2) v',[a.actor,session]);
+  assert.match(extras[0].text,/保留原有纪要/);assert.match(extras[1].text,/保留原稿/);
+  assert.match(await refusal(one('select opc_chat_extras($1,$2) v',[other.actor,session])),/CONTENT_NOT_FOUND/);
+  const freshReq=randomUUID(),fresh=await plan(a.actor,accountId,freshReq,null);
+  assert.equal(await plan(a.actor,accountId,freshReq,null),fresh);
+  assert.notEqual(fresh,session);
+  const act=async(decision,revision=null,actor=a.actor,client=c)=>{
+   await client.query('set role service_role');
+   try{return await one('select opc_chat_delete($1,$2,$3,$4) v',[actor,session,decision,revision],client);}
+   finally{await client.query('reset role');}
+  };
+  assert.match(await refusal(act('preview',null,other.actor)),/CONTENT_NOT_FOUND/);
+  const old=await act('preview');assert.ok(old.messages>=2);assert.equal(old.results,1);assert.equal(old.notes,1);
+  assert.match(await refusal(act('empty')),/CONTENT_ERASURE_PREVIEW_CHANGED/);
+  await topicTurn(a,{...src,topicSession:session},'这是要保留的选题');
+  assert.match(await refusal(act('discard',old.revision)),/CONTENT_ERASURE_PREVIEW_CHANGED/);
+  const current=await act('preview');
+  const original=await one("select value v from system_settings where key='library_upload_enabled'");
+  await c.query("update system_settings set value='false' where key='library_upload_enabled'");
+  assert.match(await refusal(act('save',current.revision)),/CHAT_SAVE_FAILED/);
+  assert.equal((await act('preview')).revision,current.revision);
+  await c.query("update system_settings set value='true' where key='library_upload_enabled'");
+  const second=await peer();
+  const [x,y]=await Promise.all([act('save',current.revision),act('save',current.revision,a.actor,second)]).finally(()=>second.end());
+  assert.notEqual(x.alreadyDeleted,y.alreadyDeleted);
+  assert.equal(await one("select count(*)::int v from library_document_segments where actor_id=$1 and body like '%这是要保留的选题%保留原有纪要%保留原稿%'",[a.actor]),1);
+  await c.query("update system_settings set value=$1 where key='library_upload_enabled'",[original]);
+  report.checks.push('chat plan: same session, consent, replay, foreign rejection; delete: changes and failed writes block, concurrent saves retain exactly one record');
+ }
  // Account-bound chat activity blocks profile archival, and a completed archive blocks paid turns.
  {
   const a=await account(1000),src=await source(a);

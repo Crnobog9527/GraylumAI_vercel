@@ -15,6 +15,7 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   const [{ src }] = await sql`select turn_test.topic_source(${actor}) src`;
   const path = '/app/positioning/' + src.draft + '/topics';
   const sent: string[] = [];
+  let suggested=randomUUID();
   await page.route('**/api/turn/topic', async route => {
     const { draftId, sessionId, requestId, input } = route.request().postDataJSON();
     expect(draftId).toBe(src.draft);
@@ -22,8 +23,13 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
     sent.push(sessionId);
     const [{ source }] = await sql`select topic_turn_source_session(${actor},${draftId},${requestId},${sessionId}) source`;
     expect(source.sessionId).toBe(sessionId);
-    const body = JSON.stringify([{ id: randomUUID(), platform: src.platform, account: src.account,
+    if(input==='帮我把第一条写成口播稿')return reply(route,sessionId,requestId,input,'请确认写稿要求。\n<!--graylum:write:'+suggested+'-->');
+    suggested=randomUUID();
+    const body = JSON.stringify([{ id: suggested, platform: src.platform, account: src.account,
       title: '如何在雨天拍街景', brief: '倒影构图', day: '2026-12-23', contentType: 'article' }]);
+    await reply(route,sessionId,requestId,input,body);
+  });
+  async function reply(route:import('@playwright/test').Route,sessionId:string,requestId:string,input:string,body:string){
     const policy = { q: 100, uTurnUsd: 0.1, gCredits: 30, minCredits: 10, uModelCredits: 30, historyItems: 100, inputBytes: 1000,
       limits: { model: 1, paidTools: 0, freeTools: 0 }, stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 } };
     const [{ opened }] = await sql`select turn_open(${actor},${sessionId},${requestId},'chat',${sql.json(policy)}) opened`;
@@ -31,7 +37,7 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
     await sql`select turn_close(${actor},${opened.turnId},'completed',${sql.json(messages)},true,false,null)`;
     const result = { type:'result', turnId:opened.turnId, body, chargedCredits:0 };
     await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify(result)+'\n\n'});
-  });
+  }
   await signIn(page, 'carol');
   await page.evaluate(id => localStorage.setItem('opc-topic-input:'+id,'原来的草稿'),src.draft);
   await page.goto(path+'?session='+src.topicSession);
@@ -94,7 +100,7 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
   await deleteSecond();
-  await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'放弃并删除',exact:true}).click();
   await expect.poll(async () => (await sql`select count(*)::int as n from opc_topic_workspaces
     where actor_id=${actor} and draft_id=${src.draft} and erased_at is null`)[0].n).toBe(1);
   await page.reload();
@@ -108,4 +114,67 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await page.goto(path+'?session='+second);
   await expect(page.getByRole('alert').filter({hasText:'当前工作空间不可用'})).toBeVisible({timeout:30000});
   expect(sent).toEqual([second]);
+  // A normal account conversation can enter planning without a separate first-week request.
+  await page.goto('/app/chats/'+src.account.slice('topic-'.length));
+  const plan='分析定位后给我一批选题，别再用上一周的主题';
+  let original='';
+  await page.route('**/api/turn',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    const {sessionId,requestId,text}=route.request().postDataJSON();
+    expect(text).toBe(plan);
+    original=sessionId;
+    await reply(route,sessionId,requestId,text,'请确认账号。\n<!--graylum:plan-->');
+  },{times:1});
+  await box.fill(plan);
+  const modal=page.getByRole('dialog');
+  await page.getByRole('button',{name:'策划选题',exact:true}).click();
+  await modal.getByRole('button',{name:'返回编辑'}).click();
+  await expect(box).toHaveText(plan);
+  await box.press('Enter');
+  await page.getByRole('button',{name:'确认策划要求'}).click({timeout:40000});
+  await expect(modal).toContainText(src.account);
+  expect(sent).toEqual([second]);
+  await modal.getByRole('button',{name:'开始策划'}).click();
+  await expect(adopt).toBeEnabled({timeout:45000});
+  await expect(page.locator('main')).toContainText(plan);
+  const next=new URL(page.url()).searchParams.get('session');
+  expect(next).toBe(original);
+  expect(sent).toEqual([second,next]);
+  await page.goto('/app/runtime?session='+next);
+  await expect(page).toHaveURL(path+'?session='+next);
+  await expect(adopt).toBeEnabled({timeout:30000});
+  expect(sent).toEqual([second,next]);
+  await box.fill('帮我把第一条写成口播稿');
+  await box.press('Enter');
+  await page.getByRole('button',{name:'确认写稿要求'}).click({timeout:40000});
+  await modal.getByRole('button',{name:'采用这个选题'}).click();
+  await expect(modal.getByRole('button',{name:'开始写稿'})).toBeEnabled({timeout:30000});
+  const writing:string[]=[];
+  await page.route('**/api/turn',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    writing.push(route.request().postData()??'');
+    await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({type:'error',code:'TURN_OPEN_FAILED'})+'\n\n'});
+  });
+  // The combined journeys share an IP. If the proxy throttles the work page's
+  // initial read, wait out its Retry-After and retry that read, never the send.
+  let retryAt=0;
+  page.on('response',response=>{
+    if(response.status()===429&&response.request().method()==='GET'
+      &&/runtime\.choices|opc\.library/.test(new URL(response.url()).pathname)){
+      const seconds=Number(response.headers()['retry-after'])||60;
+      retryAt=Math.max(retryAt,Date.now()+seconds*1000);
+    }
+  });
+  await modal.getByRole('button',{name:'开始写稿'}).click();
+  const retry=page.getByRole('alert').filter({hasText:'当前工作：'}).getByRole('button',{name:'重试',exact:true});
+  await expect.poll(async()=>writing.length>0||(retryAt>0&&await retry.isVisible()),{timeout:30000}).toBe(true);
+  if(!writing.length){
+    await page.waitForTimeout(Math.max(0,retryAt-Date.now())+1000);
+    if(!writing.length&&await retry.isVisible())await retry.click();
+  }
+  await expect.poll(()=>writing.length,{timeout:30000}).toBe(1);
+  expect(writing[0]).toContain('帮我把第一条写成口播稿');
+  await page.reload();
+  await expect(box).toBeVisible();
+  expect(writing).toHaveLength(1);
 });

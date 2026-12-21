@@ -164,7 +164,7 @@ export default function PositioningHome() {
           // The compare belongs to the new conversation now: carry the chosen Skill there and open it (the question stays in its history).
           try{sessionStorage.removeItem('opc-new-task-input');if(skillId)localStorage.setItem('opc-runtime-skill:'+session,skillId);}catch{}
           location.assign('/app/runtime?session='+session);}}/>
-      <WorkComposer value={startInput} onChange={value=>{setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}} onSend={()=>void free.send(startInput,skillId,images.images)} disabled={free.busy} images={images} referenceList={free.references} onReferencesChange={free.setReferences} label="新任务内容" placeholder="问一个问题，或描述你想做的事…" skillId={skillId} onSkillChange={setSkillId} note="直接发送即可开始对话，也可以添加资料或选择技能。"/>
+      <WorkComposer planning={{}} value={startInput} onChange={value=>{setStartInput(value);sessionStorage.setItem('opc-new-task-input',value);}} onSend={()=>void free.send(startInput,skillId,images.images)} disabled={free.busy} images={images} referenceList={free.references} onReferencesChange={free.setReferences} label="新任务内容" placeholder="问一个问题，或描述你想做的事…" skillId={skillId} onSkillChange={setSkillId} note="直接发送即可开始对话，也可以添加资料或选择技能。"/>
       {free.error&&<p role="alert">{free.error}</p>}
       {/* UI-B: topic and positioning work cannot read referenced documents; the text carries over without them. */}
       {intent&&free.references.length>0&&<p role="note">

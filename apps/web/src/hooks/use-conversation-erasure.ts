@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { trpc } from '@/trpc/client';
-import { REVIEW_NOTICE, laterNotice, runConversationErasure } from '@/lib/conversation-erasure';
+import { type DeletionChoice, REVIEW_NOTICE, laterNotice, runConversationErasure } from '@/lib/conversation-erasure';
 import {
   forgetPending, pendingRelated, rememberPending, resumeConversationErasure,
 } from '@/lib/pending-conversation-erasure';
@@ -102,12 +102,13 @@ export function useConversationErasure(leave: (sessionId: string) => void) {
     }
   }, [steps, leave]);
 
-  const erase = useCallback((sessionId: string, related: string[] = []) => {
+  const erase = useCallback((sessionId: string, related: string[] = [], choice?:DeletionChoice) => {
     if (related.length) relatedBySession.set(sessionId, related);
     void utils.opc.conversations.cancel();
     const store = useConversationErasureStore.getState();
     return runConversationErasure({
       ...steps, leave,
+      erase: id=>utils.client.account.conversationErasure.mutate({sessionId:id,...(choice?{choice}:{})}),
       // Unknown outcome: keep trying from this page; if the page is going away, the next load resumes.
       resume: (id) => {
         if (resumed.has(id)) return;

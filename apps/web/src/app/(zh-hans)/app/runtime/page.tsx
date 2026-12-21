@@ -35,7 +35,10 @@ function LegacyConversation(){
 /** CORE-PATH-V2: every free conversation and work item runs on the turn path; the conversation's scope decides the workspace. */
 function RuntimePath({routeSession}:{routeSession:string}){
  const router=useRouter();
- const view=trpc.runtime.view.useQuery({sessionId:routeSession});
+ const view=trpc.runtime.view.useQuery({sessionId:routeSession},{refetchOnMount:'always'});
+ const binding=view.data?.scope?.kind==='positioning_draft'?view.data.scope:undefined;
+ const draft=binding?.topicDraftId;
+ useEffect(()=>{if(draft)router.replace('/app/positioning/'+draft+'/topics?session='+routeSession);},[draft,router,routeSession]);
  // A deleted conversation (here, in another tab, or just before a reload) never stays open: start a new one.
  // NOT_FOUND (someone else's or a missing one, which read the same) leaves the same way.
  const erased=Boolean(view.error)&&(classifyErasureError(view.error,'preview').type==='gone'||view.error?.data?.code==='NOT_FOUND');
@@ -44,8 +47,9 @@ function RuntimePath({routeSession}:{routeSession:string}){
   scopeKind:view.data?.scope?.kind,legacy:legacyOf(view.data)});
  // The sidebar frame is up at once; only the conversation area waits, as grey bars.
  if(path==='loading')return <WorkspaceFrame area="chat"><PageSkeleton composer/></WorkspaceFrame>;
- if(path==='turn')return <TurnWorkspace sessionId={routeSession}
-  accountName={view.data?.scope.kind==='positioning_draft'?view.data.scope.chatAccountName:undefined}/>;
+ if(draft)return <WorkspaceSkeleton area="chat" label="正在打开对话"/>;
+ if(path==='turn')return <TurnWorkspace sessionId={routeSession} accountId={binding?.chatAccountId}
+  accountName={binding?.chatAccountName}/>;
  if(path==='legacy')return <LegacyConversation/>;
  const scope=view.data?.scope;
  if(path==='work'&&scope?.kind==='work_item')return <WorkItemWorkspace sessionId={routeSession} workItemId={scope.workItemId}/>;

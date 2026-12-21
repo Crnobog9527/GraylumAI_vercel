@@ -1,6 +1,6 @@
 import {
   assertUserErasable, contentTarget, contentConfirmation, previewContentErasure, confirmContentErasure,
-  conversationTarget, eraseConversation, cleanUpConversation,
+  conversationTarget, protectedDeletion, previewConversation, eraseConversation, cleanUpConversation,
 } from '../services/accountErasure/content';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
@@ -23,10 +23,14 @@ export const accountRouter = router({
   contentErasureConfirm: protectedProcedure.input(contentConfirmation).mutation(({ ctx, input }) => {
     assertUserErasable(input.kind);
     requireServiceRole(ctx.hasSupabaseAdminPrivileges);
+    if (input.kind === 'session') throw new TRPCError({ code:'CONFLICT', message:'CONTENT_ERASURE_PREVIEW_CHANGED' });
     return confirmContentErasure(ctx.supabaseAdmin, ctx.profileId, input);
   }),
-  /** One click deletes one whole conversation; the server decides the scope (Owner 2026-10-13). */
-  conversationErasure: protectedProcedure.input(conversationTarget).mutation(async ({ ctx, input }) => {
+  conversationPreview: protectedProcedure.input(conversationTarget).query(({ctx,input})=>{
+    requireServiceRole(ctx.hasSupabaseAdminPrivileges);
+    return previewConversation(ctx.supabaseAdmin,ctx.profileId,input.sessionId);
+  }),
+  conversationErasure: protectedProcedure.input(protectedDeletion).mutation(async ({ ctx, input }) => {
     requireServiceRole(ctx.hasSupabaseAdminPrivileges);
     const erased = await eraseConversation(ctx.supabaseAdmin, ctx.profileId, input);
     // The conversation's photos go with it (Owner 2026-11-13). Best effort, never fails the deletion: the 5-minute cron deletes

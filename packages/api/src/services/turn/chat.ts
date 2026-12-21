@@ -13,7 +13,7 @@ import { rowFor } from './settings/settingsRows';
 import { CORE_PATH_SETTING } from './settingKeys';
 import { readAdmissionSettings, type NewWorkGateResult, type RuntimeCallGate, type SettingsRead } from './admission/newWorkGate';
 import { DECISIONS_MODEL, judgePositioning, POSITIONING_REFUSAL_CAP, type PositioningGatePolicy } from './admission/positioningGate';
-import { freeChatInstructions } from './agent/primaryInstructions';
+import { freeChatInstructions, PLAN_OFFER_INSTRUCTIONS } from './agent/primaryInstructions';
 import { withInjectedSource } from './agent/contentSource';
 import { WORK_ITEM_INSTRUCTIONS } from './agent/workItemInstructions';
 import { assertRuntimeRequestCapacity } from './agent/context';
@@ -349,7 +349,9 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     // without a confirmed positioning, the primary model's fallback rule: "Decisions 先判断，主模型兜底"), both cached. The
     // positioning-page redirect is only for an account that has a positioning (as admission.ts).
     const gated = Boolean(gate && !gate.positioned);
-    const shared = withBrandIdentity(freeChatInstructions(!gated), guard) + (tools?.sharedInstructions(gated) ?? '') + workRule;
+    const offer = !gated && !work && !input.chosen && !input.images && !continuing && text.length <= 8000;
+    const shared = withBrandIdentity(freeChatInstructions(!gated), guard) + (tools?.sharedInstructions(gated) ?? '') + workRule
+      + (offer ? PLAN_OFFER_INSTRUCTIONS : '');
     const instructions = shared + '\n' + replySettingInstructions(effectiveReplyLocale(opened.replyLanguage))
       + (fallback ? POSITIONING_FALLBACK_INSTRUCTIONS : '') + (tools?.userInstructions ?? '');
     const promptCache = freezeSharedPromptCache({ real: true, model: quote.model, cacheWriteUsdPerMillion:

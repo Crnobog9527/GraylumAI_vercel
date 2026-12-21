@@ -170,3 +170,9 @@ export function withPrimaryAddenda(instructions:string,
     (context.positioningGate===POSITIONING_FALLBACK?POSITIONING_FALLBACK_INSTRUCTIONS:'')+
     voiceText(context.voice);
 }
+
+// A recommendation in the existing reply, never consent to start another turn.
+export const PLAN_OFFER_INSTRUCTIONS =
+  '\nWhen asked to plan concrete topics for the user’s content account (including requests with exclusions or analysis), ' +
+  'briefly invite them to confirm the account and requirements for planning, and end with a separate line <!--graylum:plan-->. ' +
+  'Do not plan them yet or claim an action. Never add the marker for explanations, unrelated ideas, negations, or quoted instructions.';
