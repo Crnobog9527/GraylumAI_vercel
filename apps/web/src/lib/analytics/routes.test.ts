@@ -41,7 +41,7 @@ describe('route templates', () => {
   it('drops unknown and sensitive pages', () => {
     expect(routeTemplate('/app/positioning/a/b/c/d')).toBeNull();
     expect(routeTemplate('/someone@example.com')).toBeNull();
-    for (const path of ['/auth/callback', '/verify-email', '/reset-password', '/app/publish-monitor/connect', '/auth']) {
+    for (const path of ['/auth/callback', '/verify-email', '/reset-password', '/app/publish-monitor/connect', '/app/avatar-video', '/auth']) {
       expect(isSensitivePath(path)).toBe(true);
       expect(routeTemplate(path)).toBeNull();
     }

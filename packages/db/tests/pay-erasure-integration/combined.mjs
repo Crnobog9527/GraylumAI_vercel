@@ -38,7 +38,7 @@ export async function runCombined(input){
   const manifest={async list(){return {items:[],nextCursor:null};},
    async classify({paths}){return paths.map(path=>({path,state:shared?'shared':'unreferenced'}));}};
   const process=async(limited=false)=>processAccountErasure({profileId,database:{rpc},
-   storageAdapter:createErasureStorageAdapter({storage:createErasureStorageTransport(sdk.client),manifest,
+   storageAdapter:createErasureStorageAdapter({storage:createErasureStorageTransport({fileStorage:sdk.client.storage}),manifest,
     limits:limited?{pageSize:1,maxPages:1}:{pageSize:2}}),
    authAdapter:createErasureAuthAdapter(sdk.client,profileId),budget:{deadline:Date.now()+30000,operationTimeoutMs:5000}});
   const original=monthly?(await service.readMonthlyRefundStatus(database,monthly.order)):null;

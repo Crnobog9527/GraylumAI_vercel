@@ -4,7 +4,7 @@
 // loopback gateway that answers /rest/v1 and /auth/v1 like a Supabase project. Per-run random JWT secret; nothing is published
 // beyond 127.0.0.1 and nothing outside this machine is contacted. Same building blocks as packages/db/tests/v3/run-workbench.mjs.
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -15,7 +15,7 @@ import { createLocalRateLimit } from '../../packages/db/tests/v3/local-rate-limi
 import { signPreviewJwt } from '../../packages/db/tests/v3/preview-lifecycle.mjs';
 
 import { createRedisShim } from './redis-shim.mjs';
-import { createLocalStorage } from './local-storage.mjs';
+import { createLocalStorage, LOCAL_BUCKET } from './local-storage.mjs';
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -83,9 +83,12 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
     redisShim = createRedisShim(bridge.UPSTASH_REDIS_REST_URL);
     await new Promise((resolve, reject) => { redisShim.once('error', reject); redisShim.listen(0, '127.0.0.1', resolve); });
     const redis = { UPSTASH_REDIS_REST_URL: `http://127.0.0.1:${redisShim.address().port}`, UPSTASH_REDIS_REST_TOKEN: bridge.UPSTASH_REDIS_REST_TOKEN };
-    const localStorage = createLocalStorage(secret);
+    // STORAGE-R2: the release preflight's bucket stand-in, on the gateway under its bucket path (path-style S3).
+    const storageKey = `sim-${randomBytes(6).toString('hex')}`;
+    const localStorage = createLocalStorage(storageKey);
     gateway = createServer(async (req, res) => {
-      if (releaseStorage && req.url?.startsWith('/storage/v1/')) return localStorage(req, res);
+      if (releaseStorage && (req.url === `/${LOCAL_BUCKET}` || req.url?.startsWith(`/${LOCAL_BUCKET}/`)
+        || req.url?.startsWith(`/${LOCAL_BUCKET}?`))) return localStorage(req, res);
       const prefix = req.url?.startsWith('/rest/v1/') ? '/rest/v1' : req.url?.startsWith('/auth/v1/') ? '/auth/v1' : null;
       if (!prefix) { res.writeHead(404).end(); return; }
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -118,6 +121,9 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
     log(`local backend ready on ${apiUrl}`);
     return {
       apiUrl, secret, redis, stop, psql, redisStats: () => redisShim.stats,
+      // The app's file store pointed at the stand-in (release preflight only; R2_ENDPOINT accepts loopback only).
+      storageEnv: releaseStorage ? { R2_ENDPOINT: apiUrl, R2_BUCKET: LOCAL_BUCKET, R2_ACCESS_KEY_ID: storageKey,
+        R2_SECRET_ACCESS_KEY: randomBytes(16).toString('hex') } : {},
       dbUrl: `postgres://postgres@127.0.0.1:${port(names.db, '5432')}/sim`,
       jwt: role => signPreviewJwt(secret, role),
       redact: text => rateLimit.redact(String(text)).replaceAll(secret, '[SIM_SECRET]').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[SIM_TOKEN]'),

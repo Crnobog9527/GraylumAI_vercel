@@ -83,3 +83,11 @@ describe('PlatformSecretsSettings', () => {
     expect(renderToStaticMarkup(createElement(PlatformSecretsSettings))).toContain('重新读取');
   });
 });
+
+it('labels the two HeyGen slots separately and never echoes the saved value', () => {
+  for (const slot of ['heygen', 'heygen_webhook'] as const) {
+    const markup = row({ ...filled, slot });
+    expect(markup).toContain(slot === 'heygen' ? 'HeyGen API 密钥' : 'HeyGen Webhook 签名密钥');
+    expect(markup).toMatch(/<input[^>]*type="password"[^>]*value=""/);
+  }
+});

@@ -27,12 +27,26 @@ beforeEach(() => {
   storage = { absent: vi.fn(async () => true), remove: vi.fn(), scan: vi.fn(async () => ({ paths: [], cursor: null })) } as never;
   mocks.storage.mockReturnValue(storage);
 });
-function client() {
-  const previous = { data: { summary: {} }, error: null };
+function client(summary: Record<string, unknown> = {}) {
+  const previous = { data: { summary }, error: null };
   const query = { select: () => query, eq: () => query, neq: () => query, not: () => query, order: () => query,
     limit: () => query, maybeSingle: async () => previous };
   return { rpc, from: () => query } as unknown as SupabaseClient;
 }
+
+// STORAGE-R2: the orphan scan continues from its own R2 token; a cursor saved before the move (Supabase's) starts over.
+it('the orphan scan resumes only from an R2 token it saved itself', async () => {
+  const finish = vi.mocked((await import('../scheduledJobRuns')).finishScheduledJobRun);
+  (storage.scan as ReturnType<typeof vi.fn>).mockResolvedValue({ paths: [], cursor: 'next-token' });
+  await runLibraryCleanup(client({ scanCursor: 'supabase-era-cursor' }));
+  expect(storage.scan).toHaveBeenLastCalledWith('', undefined);
+  expect(finish.mock.lastCall?.[0].summary).toMatchObject({ scanCursor: 'r2:next-token' });
+  await runLibraryCleanup(client({ scanCursor: 'r2:next-token' }));
+  expect(storage.scan).toHaveBeenLastCalledWith('', 'next-token');
+  (storage.scan as ReturnType<typeof vi.fn>).mockResolvedValue({ paths: [], cursor: null });
+  await runLibraryCleanup(client({ scanCursor: 'r2:next-token' }));
+  expect(finish.mock.lastCall?.[0].summary).toMatchObject({ scanCursor: null });
+});
 
 it('the 5-minute cron asks for 100 rows, the most the candidate function allows', async () => {
   expect(LIBRARY_CRON_BATCH).toBe(100);

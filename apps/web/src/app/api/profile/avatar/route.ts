@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     const file = (await request.formData()).get('file');
     if (!(file instanceof File)) return NextResponse.json({ error: '请选择一张图片' }, { status: 400 });
     if (file.size > AVATAR_MAX_BYTES) return NextResponse.json({ error: '图片不能超过 2MB' }, { status: 413 });
-    const result = await replaceProfileAvatar({ client: admin as unknown as AvatarClient, supabaseUrl: url, profileId: user.id,
+    const result = await replaceProfileAvatar({ client: admin as unknown as AvatarClient, profileId: user.id,
       bytes: new Uint8Array(await file.arrayBuffer()) });
     return NextResponse.json(result.status === 200 ? { avatarUrl: result.avatarUrl } : { error: result.error }, { status: result.status });
   } catch {

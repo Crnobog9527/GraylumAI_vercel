@@ -29,9 +29,9 @@ const RETURN = '?returnTo=%2Fapp';
 
 function shell(dataReview: boolean) {
   return renderToStaticMarkup(<>
-    <GlobalHeader area="chat"/>
+    <GlobalHeader area="chat" dataReview={dataReview}/>
     <AnnouncementBar returnParam={RETURN}/>
-    <RailView area="chat" returnParam={RETURN} dataReview={dataReview}>
+    <RailView area="chat" returnParam={RETURN}>
       <RailHistory archiveView={false}>
         {R.SAMPLE_RAIL_PLATFORMS.map(({ platform, accounts }) => <RailGroup key={platform} title={platform} open>
           {accounts.map(account => <RailAccount key={account.projectId} name={account.name} open renaming={false} renameValue={account.name}>
@@ -60,25 +60,26 @@ function anchors(html: string): Anchor[] {
     .map(([, href, prefetch, ahead]) => ({ href: href.replaceAll('&amp;', '&'), prefetch, ahead: ahead === 'yes' }));
 }
 
-const FIXED = ['/app/positioning', '/app/workbench/marketplace' + RETURN, '/app/workbench/search' + RETURN, '/app/library' + RETURN];
-const SWITCHED_ON = ['/app/publish-schedule' + RETURN, '/app/publish-monitor' + RETURN];
-// INTEGRATION-SHOTVIVA PR D: 集成, last of the rail's function links.
-const INTEGRATIONS = '/app/integrations';
+// Owner 2026-12-20 (g-graylum#1208): the rail keeps 新对话 and 搜索; the other pages are in the top bar.
+const FIXED = ['/app/positioning', '/app/workbench/search' + RETURN];
 
-it('only the fixed entries of the rail fetch ahead while pointed at: five of them, seven once 发布排期 and 数据复盘 are links', () => {
-  expect(anchors(shell(false)).filter(a => a.ahead).map(a => a.href)).toEqual([...FIXED, INTEGRATIONS]);
-  expect(anchors(shell(true)).filter(a => a.ahead).map(a => a.href)).toEqual([...FIXED, ...SWITCHED_ON, INTEGRATIONS]);
+it('only the fixed entries of the rail fetch ahead while pointed at: 新对话 and 搜索', () => {
+  expect(anchors(shell(false)).filter(a => a.ahead).map(a => a.href)).toEqual(FIXED);
+  expect(anchors(shell(true)).filter(a => a.ahead).map(a => a.href)).toEqual(FIXED);
 });
 
 it('the top bar, the announcement and every row of the lists stay links that fetch on the click', () => {
   const rest = anchors(shell(true)).filter(a => !a.ahead).map(a => a.href);
-  // Top bar (logo, 首页, 对话, 个人中心), the announcement's link, then the rows: the positioning row and its menu entry,
+  // Top bar (logo and the seven pages), the announcement's link, then the rows: the positioning row and its menu entry,
   // the work threads, a free conversation and an unassigned draft.
-  expect(rest.slice(0, 5)).toEqual(['/app', '/app', '/app/positioning', '/app/profile', '/app/workbench/marketplace' + RETURN]);
-  const rows = rest.slice(5);
+  expect(rest.slice(0, 9)).toEqual(['/app', '/app', '/app/positioning', '/app/library', '/app/publish-schedule', '/app/publish-monitor',
+    '/app/workbench/marketplace', '/app/profile', '/app/workbench/marketplace' + RETURN]);
+  const rows = rest.slice(9);
   expect(rows.filter(href => href.startsWith('/app/runtime?session=')).length).toBeGreaterThanOrEqual(3);
   expect(rows.filter(href => href.startsWith('/app/positioning/')).length).toBeGreaterThanOrEqual(2);
   expect(rows.every(href => href.startsWith('/app/runtime?session=') || href.startsWith('/app/positioning/'))).toBe(true);
+  // Without the data review switch the top bar has no 发布排期 or 数据复盘.
+  expect(anchors(shell(false)).map(a => a.href)).not.toContain('/app/publish-monitor');
 });
 
 it('at rest nothing is fetched ahead: every link of the shell is given prefetch={false}', () => {

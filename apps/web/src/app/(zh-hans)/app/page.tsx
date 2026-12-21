@@ -10,6 +10,7 @@ import styles from './home.module.css';
 import { QueryNotice } from '@/components/opc/query-notice';
 import { LanguageSwitch } from '@/components/layout/LanguageSwitch';
 import { AnnouncementBar, GlobalHeader } from '@/components/opc/rail-view';
+import { useDataReviewOn } from '@/components/opc/use-data-review-on';
 import { useAnnouncementOpen } from '@/components/opc/use-announcement';
 import { PhoneTabs } from '@/components/opc/phone-tabs';
 import { AccountAvatar } from '@/components/profile/AccountAvatar';
@@ -33,7 +34,7 @@ export default function HomePage(){
  // One click starts one draft: the intent id is the start request id (从头分析, or 我已有定位 for R15).
  const startOnce=(event:{preventDefault:()=>void},mode:StartMode)=>{event.preventDefault();if(startIntent.current)return;
   startIntent.current=crypto.randomUUID();location.assign(startEntryHref(mode,startIntent.current));};
- const profile=trpc.user.getUserProfile.useQuery();
+ const profile=trpc.user.getUserProfile.useQuery(),dataReview=useDataReviewOn();
  // DB-PERF step 2 (Owner 2026-12-10): the first screen in one read, opc.home. It answers which positioning each account carries
  // (as the library reports it) and the drafts (as opc.list), without reading every work item of the library.
  const home=trpc.opc.home.useQuery(undefined,{retry:false,refetchOnMount:'always'});
@@ -54,7 +55,7 @@ export default function HomePage(){
   {/* The page's light: it lies behind everything, the whole width of the screen (home.module.css). */}
   <div className={styles.glow} aria-hidden="true"><i/><i/><i/></div>
   {/* The shared top bar of the workbench (GlobalHeader); the home page has no rail, so its phone menu button is hidden in home.module.css. */}
-  <GlobalHeader area="search" end={<div className={styles.headerEnd}><LanguageSwitch className={styles.language} idleAfter={profile.isSuccess && libraryReady ? 'content' : undefined}/><Link href="/app/profile?tab=subscription">{credits.status==='ready'?credits.credits:'—'} 积分</Link><Link href="/app/profile" aria-label="个人中心" className={styles.avatar}><AccountAvatar url={profile.data?.avatar_url} initial={(name??'我').slice(0,1)}
+  <GlobalHeader area="home" dataReview={dataReview} end={<div className={styles.headerEnd}><LanguageSwitch className={styles.language} idleAfter={profile.isSuccess && libraryReady ? 'content' : undefined}/><Link href="/app/profile?tab=subscription">{credits.status==='ready'?credits.credits:'—'} 积分</Link><Link href="/app/profile" aria-label="个人中心" className={styles.avatar}><AccountAvatar url={profile.data?.avatar_url} initial={(name??'我').slice(0,1)}
     style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', borderRadius: 'inherit' }}/></Link></div>}/>
   {noticeOpen&&<AnnouncementBar onClose={closeNotice}/>}
   <main className={styles.page}>

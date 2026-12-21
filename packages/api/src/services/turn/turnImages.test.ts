@@ -48,7 +48,7 @@ describe('turn images: one way for every conversation turn (Owner 2026-12-15)', 
   it('keep the photos with a kept message, and take them back otherwise', async () => {
     const upload = vi.fn(async (path: string) => ({ data: { path }, error: null }));
     const remove = vi.fn(async (paths: string[]) => ({ data: paths.map(name => ({ name })), error: null }));
-    const admin = { storage: { from: () => ({ upload, remove }) } } as unknown as SupabaseClient;
+    const admin = { fileStorage: { from: () => ({ upload, remove }) } } as unknown as SupabaseClient;
     const images = turnImages([url(800, 600), url(1170, 2048)]) as Exclude<ReturnType<typeof turnImages>, 'invalid'>;
     await turnPhotos(images, { admin, actorId: ACTOR, sessionId: SESSION, turnId: 7 }).settle(true);
     expect(upload).toHaveBeenCalledTimes(2);

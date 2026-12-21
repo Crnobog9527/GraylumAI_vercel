@@ -21,25 +21,13 @@ import { JURY_REVISING_NOTE, juryChoices, juryEntryHref } from '@/components/fus
 import { goldToolEntries } from './rail-gold-tools';
 import { RailView } from './rail-view';
 
-const text = (html: string) => html.replace(/<[^>]+>/g, '|');
 
-// Owner 2026-11-12: "多模型对比" moves from beside the message box into the left rail, "评审团" joins it there, and a member whose
-// plan lacks a tool may still press its entry and gets the tool's paywall.
-describe('the rail\'s entries', () => {
-  it('stand with the other tools, after 资料库 and before 发布排期, as buttons anyone can press', () => {
-    const html = renderToStaticMarkup(<RailView area="chat" dataReview onCompare={() => {}} onJury={() => {}}><i /></RailView>);
-    const order = ['功能广场', '搜索', '资料库', '多模型对比', '评审团', '发布排期', '数据复盘'].map(label => text(html).indexOf(`|${label}|`));
-    expect(order.every(at => at >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    for (const label of ['多模型对比', '评审团']) expect(html).toMatch(new RegExp(`<button type="button">(?:<svg[\\s\\S]*?</svg>)?${label}</button>`));
-    expect(html).not.toMatch(/多模型对比[^<]*<\/button>[\s\S]{0,40}disabled|<button[^>]*disabled[^>]*>(?:<svg[\s\S]*?<\/svg>)?(多模型对比|评审团)/);
-  });
-
-  it('are absent without a handler: the landing page\'s rail and a tool switched off show none', () => {
-    const html = renderToStaticMarkup(<RailView area="chat" dataReview><i /></RailView>);
+// Owner 2026-12-20 (g-graylum#1208): 多模型对比 and 评审团 left the rail for the message box's "+" menu (composer-view.tsx).
+describe('the rail', () => {
+  it('no longer carries 多模型对比 or 评审团', () => {
+    const html = renderToStaticMarkup(<RailView area="chat"><i /></RailView>);
     expect(html).not.toContain('多模型对比');
     expect(html).not.toContain('评审团');
-    expect(renderToStaticMarkup(<RailView area="chat" dataReview onJury={() => {}}><i /></RailView>)).not.toContain('多模型对比');
   });
 });
 

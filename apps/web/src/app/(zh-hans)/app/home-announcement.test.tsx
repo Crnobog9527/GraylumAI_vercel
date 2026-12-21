@@ -12,6 +12,7 @@ vi.mock('@/trpc/client', () => ({ trpc: {
 } }));
 vi.mock('@/hooks/use-credits', () => ({ useCreditsBalance: () => ({ status: 'ready', credits: 100 }) }));
 vi.mock('@/components/layout/LanguageSwitch', () => ({ LanguageSwitch: () => <button data-language-switch="" /> }));
+vi.mock('@/components/opc/use-data-review-on', () => ({ useDataReviewOn: () => false }));
 import HomePage from './page';
 
 const SRC = join(__dirname, '../../..');

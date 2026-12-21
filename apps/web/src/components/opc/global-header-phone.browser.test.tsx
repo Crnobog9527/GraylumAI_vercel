@@ -66,7 +66,8 @@ async function measure(width: number) {
       };
       const header = document.querySelector('header')!;
       const brand = header.querySelector('a')!;
-      const links = [...header.querySelectorAll('nav a')];
+      // A phone's bar shows 首页, 对话 and 个人中心; the other pages are hidden there (wideOnly, Owner 2026-12-20).
+      const links = [...header.querySelectorAll('nav a')].filter(link => getComputedStyle(link).display !== 'none');
       return { brand: box(brand), brandName: brand.textContent, logo: box(brand.querySelector('img')), menu: box(header.querySelector('button[aria-label="打开导航"]')),
         links: links.map(box), linkFont: links.map(link => parseFloat(getComputedStyle(link).fontSize)), language: box(header.querySelector('button[aria-label^="语言"]')) };
     });
@@ -76,6 +77,7 @@ async function measure(width: number) {
 for (const width of [320, 360, 390]) {
   it(`${width}px: logo, menu button, the three links and the language switch all fit, in order, without touching`, async () => {
     const m = await measure(width);
+    expect(m.links).toHaveLength(3);
     const row = [m.brand, m.menu, ...m.links, m.language];
     expect(row.every(Boolean), 'every item of the bar is shown').toBe(true);
     const boxes = row as Box[];

@@ -48,12 +48,12 @@ export async function runManifest(input){
   // Synthetic fixture created in this local run with no prior purge; never a deployment claim.
   verifyRetainedHistory:async profile=>{assert.equal(profile,f.actor);}});
  const missing=createErasureAttachmentManifest({client:database});
- assert.equal((await createErasureStorageAdapter({manifest:missing,storage:createErasureStorageTransport(sdk.client)}).cleanSubject(f.actor)).complete,false);
+ assert.equal((await createErasureStorageAdapter({manifest:missing,storage:createErasureStorageTransport({fileStorage:sdk.client.storage})}).cleanSubject(f.actor)).complete,false);
  assert.equal(sdk.storageDeletes(),0);
  const rpc=async(name,args)=>{await db.query('SET ROLE service_role');
   try{return await database.rpc(name,args);}finally{await db.query('RESET ROLE');}};
  const result=await processAccountErasure({profileId:f.actor,database:{rpc},
-  storageAdapter:createErasureStorageAdapter({manifest,storage:createErasureStorageTransport(sdk.client)}),
+  storageAdapter:createErasureStorageAdapter({manifest,storage:createErasureStorageTransport({fileStorage:sdk.client.storage})}),
   authAdapter:createErasureAuthAdapter(sdk.client,f.actor),budget:{deadline:Date.now()+30000,operationTimeoutMs:5000}});
  assert.notEqual(result.stage,'completed');assert.equal(sdk.objects.has(f.admin+'/reply.png'),true);assert.equal(sdk.authDeletes(),0);
  assert.equal((await db.query('select count(*)::int n from tickets where id=$1',[f.ticket])).rows[0].n,1);
@@ -65,7 +65,7 @@ export async function runManifest(input){
    await db.query('select account_erasure_confirm($1,$2)',[f.actor,requestId]);
    const sdk=syntheticSdk(require('@supabase/supabase-js').createClient,f.actor);
    const config={profileId:f.actor,requestId,client:hostClient,
-    storage:createErasureStorageTransport(sdk.client),auth:createErasureAuthAdapter(sdk.client,f.actor),operationTimeoutMs:5000,
+    storage:createErasureStorageTransport({fileStorage:sdk.client.storage}),auth:createErasureAuthAdapter(sdk.client,f.actor),operationTimeoutMs:5000,
     // This test owns creation and all writers for this synthetic subject, never real history proof.
     verifyRetainedHistory:async profile=>{assert.equal(profile,f.actor);},
     verifyQuiescence:async profile=>{assert.equal(profile,f.actor);}};
@@ -73,7 +73,7 @@ export async function runManifest(input){
   };
   const adminRequest=(await db.query('select request_id from account_erasure_requests where profile_id=$1',[f.actor])).rows[0].request_id;
   const adminHost=createAccountErasureHost({profileId:f.actor,requestId:adminRequest,client:hostClient,
-   storage:createErasureStorageTransport(sdk.client),auth:createErasureAuthAdapter(sdk.client,f.actor),operationTimeoutMs:5000,
+   storage:createErasureStorageTransport({fileStorage:sdk.client.storage}),auth:createErasureAuthAdapter(sdk.client,f.actor),operationTimeoutMs:5000,
    verifyRetainedHistory:async profile=>{assert.equal(profile,f.actor);},verifyQuiescence:async profile=>{assert.equal(profile,f.actor);}});
   assert.notEqual((await adminHost.run()).stage,'completed');assert.equal(sdk.authDeletes(),0);
   assert.equal(sdk.objects.has(f.admin+'/reply.png'),true);
