@@ -9,7 +9,7 @@ import { ReportPaywallDialog } from '@/components/paywall/ReportPaywallDialog';
 import { Rehearsal } from './rehearsal';
 import s from './studio.module.css';
 
-// The deployed page keeps camera/microphone disabled. Only isolated browser fixtures opt in.
+// Only the staging studio document and isolated browser tests opt in.
 export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean }) {
   const query = trpc.avatarVideo.topics.useQuery(undefined, { retry: false, refetchOnMount: 'always', gcTime: 0 });
   const [paywall, setPaywall] = useState(true);
@@ -33,7 +33,7 @@ export function Studio({ allowRehearsal = false }: { allowRehearsal?: boolean })
       <h1><Film aria-hidden size={24} />数字分身创作</h1>
       <Link href="/app/library">资料库 <ArrowUpRight aria-hidden size={16} /></Link>
     </header>
-    <p className={s.note}>模拟体验 · 使用示例分身，不录制真实分身，不上传人像和声音，不扣积分，不生成真实视频。</p>
+    <p className={s.note}>模拟体验 · 使用示例分身，不上传人像和声音，不扣积分，不生成真实视频。</p>
     {allowRehearsal && query.data?.member && !query.isError && <Rehearsal />}
     {query.isError ? <div role="alert">选题暂时无法读取。<Button variant="outline" onClick={refresh}>重试</Button></div>
       : !query.data ? <p role="status">正在读取定稿…</p>

@@ -1,3 +1,4 @@
+import { defaultDevicePolicy } from './src/lib/device-policy';
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
@@ -77,7 +78,7 @@ const nextConfig: NextConfig = {
         { key: "X-Frame-Options", value: "DENY" },
         {
           key: "Permissions-Policy",
-          value: "camera=(), microphone=(), geolocation=(), accelerometer=(), gyroscope=(), magnetometer=(), usb=(), serial=(), hid=()",
+          value: defaultDevicePolicy,
         },
         // Start with 30 days on this host only; preload is difficult to undo.
         { key: "Strict-Transport-Security", value: "max-age=2592000" },
