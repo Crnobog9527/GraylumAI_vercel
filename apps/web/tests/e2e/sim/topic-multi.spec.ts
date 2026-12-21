@@ -155,7 +155,23 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
     writing.push(route.request().postData()??'');
     await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({type:'error',code:'TURN_OPEN_FAILED'})+'\n\n'});
   });
+  // The combined journeys share an IP. If the proxy throttles the work page's
+  // initial read, wait out its Retry-After and retry that read, never the send.
+  let retryAt=0;
+  page.on('response',response=>{
+    if(response.status()===429&&response.request().method()==='GET'
+      &&/runtime\.choices|opc\.library/.test(new URL(response.url()).pathname)){
+      const seconds=Number(response.headers()['retry-after'])||60;
+      retryAt=Math.max(retryAt,Date.now()+seconds*1000);
+    }
+  });
   await modal.getByRole('button',{name:'开始写稿'}).click();
+  const retry=page.getByRole('alert').filter({hasText:'当前工作：'}).getByRole('button',{name:'重试',exact:true});
+  await expect.poll(async()=>writing.length>0||(retryAt>0&&await retry.isVisible()),{timeout:30000}).toBe(true);
+  if(!writing.length){
+    await page.waitForTimeout(Math.max(0,retryAt-Date.now())+1000);
+    if(!writing.length&&await retry.isVisible())await retry.click();
+  }
   await expect.poll(()=>writing.length,{timeout:30000}).toBe(1);
   expect(writing[0]).toContain('帮我把第一条写成口播稿');
   await page.reload();
