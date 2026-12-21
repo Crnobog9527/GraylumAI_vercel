@@ -23,7 +23,9 @@ describe("定稿自动建账号 (Owner 2026-12-20, g-graylum#1193)", () => {
     expect(reportHandle({})).toBeNull();
   });
   it("names an account without a handle 我的 <平台> 账号, with a key of its own", () => {
-    expect(autoAccount("youtube", {}, () => "ab12cd34")).toEqual({ account: "youtube-ab12cd34", displayName: "我的 YouTube 账号" });
-    expect(autoAccount("youtube", { accountKit: { handle: "@chef.lee" } })).toEqual({ account: "chef.lee", displayName: null });
+    expect(autoAccount("youtube", {}, "AB12CD34-5678")).toEqual({ account: "youtube-ab12cd34", displayName: "我的 YouTube 账号" });
+    // The same report asks for the same account every time (a lost answer is replayed, review of #2197).
+    expect(autoAccount("youtube", {}, "AB12CD34-5678")).toEqual(autoAccount("youtube", {}, "AB12CD34-5678"));
+    expect(autoAccount("youtube", { accountKit: { handle: "@chef.lee" } }, "x")).toEqual({ account: "chef.lee", displayName: null });
   });
 });

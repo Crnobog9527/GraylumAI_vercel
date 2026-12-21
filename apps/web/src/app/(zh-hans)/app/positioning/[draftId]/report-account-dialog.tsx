@@ -19,9 +19,11 @@ type Props = {
   onConfirm: (target: ReportTarget, path: string, displayName?: string | null) => void;
   /** The report's data: its main platform and handle name the account made at 定稿 (auto-account.ts). */
   data?: Parameters<typeof reportPlatform>[0];
+  /** The report's execution id: names a new account the same way on every opening (auto-account.ts). */
+  seed: string;
 };
 
-export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfirm, data }: Props) {
+export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfirm, data, seed }: Props) {
   const platforms = ADD_PLATFORMS.filter(p => !platformComingSoon(p) && !choices?.taken.includes(p));
   // Owner 2026-12-20 (g-graylum#1193): nothing to pick — the report's platform, its account if this positioning has one there,
   // else a new account named for it. "换一个" still opens the old choice.
@@ -34,7 +36,7 @@ export function ReportAccountDialog({ choices, busy, onCancel, onRetry, onConfir
     // A platform this positioning already has another account on, or several accounts and no named platform: the user picks.
     const platform = named ? (platforms.find(p => p === named) ?? null)
       : choices.accounts.length ? null : platforms.includes("youtube") ? "youtube" : platforms[0] ?? null;
-    return platform ? { platform, ...autoAccount(platform, data) } : null;
+    return platform ? { platform, ...autoAccount(platform, data, seed) } : null;
   });
   const [selected, select] = useState(choices?.bound || (auto && "existing" in auto ? auto.existing
     : auto ? "auto" : choices?.accounts.length ? "" : "new"));

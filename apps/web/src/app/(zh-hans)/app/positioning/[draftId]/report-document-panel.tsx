@@ -158,7 +158,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
       </div>}
     {askingNow && <ReportAccountDialog choices={doc.choices} key={JSON.stringify(doc.choices)} busy={busy || working}
       onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}
-      data={doc.strategy?.data?.data}/>}
+      data={doc.strategy?.data?.data} seed={executionId}/>}
     <ChatNoticeList className="mt-4" notices={notices} />
     {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
     {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}

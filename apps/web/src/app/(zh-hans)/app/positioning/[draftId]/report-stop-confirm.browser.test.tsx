@@ -230,7 +230,7 @@ for (const width of [1280, 390]) it('files the report under its own account with
     const sent = await requests(page) as { target?: { kind: string; account?: string }; named?: { name: string } }[];
     if (create) {
       expect(sent[0].target).toMatchObject({ kind: 'new', platform: 'youtube' });
-      expect(sent[0].target!.account).toMatch(/^youtube-[0-9a-f]{8}$/);
+      expect(sent[0].target!.account).toMatch(/^youtube-[0-9a-z]{1,8}$/);
       expect(sent[1].named).toMatchObject({ accountProjectId: 'channel', expectedRevision: 1, name: '我的 YouTube 账号' });
     } else expect(sent.map(r => r.target)).toEqual([{ kind: 'existing', projectId: 'channel', revision: 2, uiRevision: 1 }]);
     expect(await page.locator('body').getAttribute('data-topics')).toBeNull();

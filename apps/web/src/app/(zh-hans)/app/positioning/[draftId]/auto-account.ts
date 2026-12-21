@@ -36,9 +36,13 @@ export function reportHandle(data: Data): string | null {
   return /^[a-z0-9][a-z0-9._-]{1,59}$/.test(raw) && ACCOUNT_KEY.test(raw) ? raw : null;
 }
 
-/** The new account's key and the name it shows. Without a handle the key is unique per call (`random` is injectable for tests). */
-export function autoAccount(platform: string, data: Data, random: () => string = () => crypto.randomUUID().slice(0, 8)) {
+/**
+ * The new account's key and the name it shows. Without a handle the key comes from `seed` (the report's execution id): the same
+ * report always asks for the same account, so a 定稿 whose answer was lost is replayed, not refused (review of #2197).
+ */
+export function autoAccount(platform: string, data: Data, seed: string) {
   const handle = reportHandle(data);
+  const tail = seed.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "account";
   return handle ? { account: handle, displayName: null }
-    : { account: `${platform}-${random()}`, displayName: `我的 ${platformName(platform)} 账号` };
+    : { account: `${platform}-${tail}`, displayName: `我的 ${platformName(platform)} 账号` };
 }
