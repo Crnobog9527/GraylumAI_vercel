@@ -20,7 +20,7 @@ export function auditSql(days = 3) {
   // including out-of-range digit strings. A missing value makes the group's corresponding total unknown.
   const tokens = key => `case when (c.usage->>'${key}') ~ '^[0-9]{1,15}$' then (c.usage->>'${key}')::bigint end`;
   // 0505 retired bill2_receipts. Match turn_admin_usage_days model attribution and preserve unknown counters.
-  return `with settled as (
+  return `with raw_calls as (
   select coalesce(t.policy->'models'->>(c.model_id::text), t.policy->>'model', 'unknown') as model,
     case t.kind when 'mentor' then 'skill' when 'chat' then 'ordinary' else t.kind end as phase,
     (c.provider_id like 'gen-load-%' or c.provider_id like 'gen-sim-%') as loadtest,
@@ -29,6 +29,12 @@ export function auditSql(days = 3) {
   from public.turn_calls c join public.turns t on t.id = c.turn_id and t.actor_id = c.actor_id
   where c.dispatched_at > now() - interval '${window} days' and c.status in ('ok','unusable')
     and c.call_kind = 'model' and not c.cost_pending and c.provider_id is not null
+), checked as (
+  select *, coalesce(reads, 0) + coalesce(writes, 0) <= inputs as valid from raw_calls
+), settled as (
+  select model, phase, loadtest, inputs, actual_usd,
+    case when valid then reads end as reads, case when valid then writes end as writes
+  from checked
 )
 select model, phase, loadtest, count(*)::int as calls,
   case when count(inputs)=count(*) then sum(inputs) end as input_tokens,
@@ -58,13 +64,19 @@ export function parseSnapshot(text) {
     : JSON.parse(text.slice(objectStart, text.lastIndexOf('}') + 1));
   const rows = Array.isArray(data) ? data : data.rows;
   if (!Array.isArray(rows)) throw new Error('快照里没有 rows 列表');
-  return rows.map((row) => ({
-    model: String(row.model ?? ''), phase: String(row.phase ?? ''),
-    loadtest: row.loadtest === true || row.loadtest === 'true' || row.loadtest === 't',
-    calls: counter(row.calls), inputTokens: tokensFromSnapshot(row.input_tokens),
-    cachedTokens: tokensFromSnapshot(row.cached_tokens), cacheWriteTokens: tokensFromSnapshot(row.cache_write_tokens),
-    costUsd: counter(row.cost_usd), callsWithoutCache: counter(row.calls_without_cache),
-  }));
+  return rows.map(row => {
+    const inputTokens = tokensFromSnapshot(row.input_tokens);
+    const reads = tokensFromSnapshot(row.cached_tokens);
+    const writes = tokensFromSnapshot(row.cache_write_tokens);
+    const valid = inputTokens != null && (reads ?? 0) + (writes ?? 0) <= inputTokens;
+    return {
+      model: String(row.model ?? ''), phase: String(row.phase ?? ''),
+      loadtest: row.loadtest === true || row.loadtest === 'true' || row.loadtest === 't',
+      calls: counter(row.calls), inputTokens,
+      cachedTokens: valid ? reads : null, cacheWriteTokens: valid ? writes : null,
+      costUsd: counter(row.cost_usd), callsWithoutCache: valid ? counter(row.calls_without_cache) : null,
+    };
+  });
 }
 
 const share = (part, whole) => (whole > 0 && part != null ? part / whole : null);

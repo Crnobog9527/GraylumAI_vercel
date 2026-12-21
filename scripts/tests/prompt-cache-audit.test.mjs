@@ -83,3 +83,13 @@ test('guards provider token casts and refuses malformed read evidence', () => {
     assert.equal(summary.verdicts[1].pass, false);
   }
 });
+
+test('impossible cache shares never certify a phase or display negative costs', () => {
+  for (const [reads, writes] of [[101, 0], [0, 101], [60, 41], [200, null]]) {
+    const bad = { model: 'anthropic/test', phase: 'skill', calls: 1, input_tokens: 100, cached_tokens: reads, cache_write_tokens: writes };
+    const report = summarize(parseSnapshot(JSON.stringify([bad])));
+    assert.equal(report.lines[0].fullPriceShare, null);
+    assert.equal(report.verdicts[0].pass, false);
+  }
+  assert.match(auditSql(), /coalesce\(reads, 0\) \+ coalesce\(writes, 0\) <= inputs/);
+});
