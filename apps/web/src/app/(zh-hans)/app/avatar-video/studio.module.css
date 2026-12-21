@@ -1,0 +1,28 @@
+.page { width: 100%; height: 100%; overflow: auto; padding: clamp(16px, 4vw, 48px); color: var(--text-primary); }
+.page > * { max-width: 1080px; margin: 0 auto 20px; }
+.header, .header h1, .page a { display: flex; align-items: center; gap: 8px; }
+.header { justify-content: space-between; flex-wrap: wrap; }
+.header h1 { font-size: 22px; font-weight: 650; }
+.page a { font-size: 14px; width: fit-content; }
+.page a:hover { text-decoration: underline; }
+.page p, .page small { color: var(--text-secondary); }
+.note { font-size: 14px; line-height: 1.6; }
+.columns { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 24px; }
+.page section { display: flex; flex-direction: column; align-items: stretch; gap: 16px; overflow-wrap: anywhere; }
+.page h2 { font-size: 18px; font-weight: 600; }
+.list { display: grid; gap: 8px; max-height: 60dvh; overflow: auto; }
+.list button, .script, .page select {
+  padding: 14px; border: 1px solid var(--border, #8885); border-radius: 12px; background: var(--bg-secondary);
+}
+.list button { text-align: left; display: grid; gap: 6px; cursor: pointer; }
+.list button:hover { border-color: currentColor; }
+.list button[aria-pressed="true"] { border-color: var(--color-primary); box-shadow: inset 3px 0 var(--color-primary); }
+.script { white-space: pre-wrap; line-height: 1.85; max-height: 36dvh; overflow: auto; }
+.page fieldset { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.page label { display: grid; gap: 6px; font-size: 14px; flex: 1; }
+.page select { padding: 10px; color: inherit; }
+@media (max-width: 800px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .list { max-height: 27dvh; }
+  .page { padding-bottom: 100px; }
+}

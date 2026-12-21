@@ -27,13 +27,14 @@ const reportOnlyCsp = [
   "frame-src 'self' https://docs.google.com https://accounts.google.com",
   "style-src 'self' 'unsafe-inline'",
   [
-    "img-src 'self' data: blob: https://*.supabase.co",
+    // STORAGE-R2: user files (ticket attachments, library previews) are presigned URLs on R2's S3 host.
+    "img-src 'self' data: blob: https://*.supabase.co https://*.r2.cloudflarestorage.com",
     "https://*.google-analytics.com https://www.googletagmanager.com",
   ].join(" "),
   "font-src 'self'",
-  "media-src 'self' blob: https://*.supabase.co",
+  "media-src 'self' blob: https://*.supabase.co https://*.r2.cloudflarestorage.com",
   [
-    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.r2.cloudflarestorage.com",
     "https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io",
     "https://vitals.vercel-insights.com",
     // ANALYTICS: GA4 collection (report-only, observed before enforcing). Termly's consent script is gone (ANALYTICS-CONSENT).

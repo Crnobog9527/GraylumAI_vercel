@@ -169,7 +169,7 @@ describe('conversation deletion takes its photos', () => {
       single: async () => ({ data: { ...profile, id: me }, error: null }), maybeSingle: async () => ({ data: { ...profile, id: me }, error: null }) }) };
     const call = accountRouter.createCaller({ headers: new Headers(), user: { id: me, email: 'u@example.com', app_metadata: {}, user_metadata: {} },
       profileId: me, isEmailVerified: true, authProvider: 'email', supabase: scoped, supabaseAuth: scoped, supabasePublic: {},
-      supabaseAdmin: { ...scoped, rpc, storage: { from } }, hasSupabaseAdminPrivileges: true } as never);
+      supabaseAdmin: { ...scoped, rpc, fileStorage: { from } }, hasSupabaseAdminPrivileges: true } as never);
     return { call, from, list, remove };
   }
 

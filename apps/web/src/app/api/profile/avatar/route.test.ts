@@ -30,16 +30,16 @@ beforeEach(() => {
   mocks.getUser.mockResolvedValue({ data: { user: { id: me } }, error: null });
   mocks.maintenance.mockResolvedValue(false);
   mocks.createClient.mockImplementation(() => ({ auth: { getUser: mocks.getUser } }));
-  mocks.replace.mockResolvedValue({ status: 200, avatarUrl: 'https://proj.supabase.co/storage/v1/object/public/profile-avatars/x' });
+  mocks.replace.mockResolvedValue({ status: 200, avatarUrl: '/api/avatars/x' });
 });
 
 describe('POST /api/profile/avatar', () => {
   it('saves the avatar for the signed-in user only, ignoring any id sent in the form', async () => {
     const response = await POST(request({ extra: { profileId: other, userId: other } }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ avatarUrl: 'https://proj.supabase.co/storage/v1/object/public/profile-avatars/x' });
-    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileId: me, supabaseUrl: 'https://proj.supabase.co',
-      bytes: png }));
+    expect(await response.json()).toEqual({ avatarUrl: '/api/avatars/x' });
+    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileId: me, bytes: png }));
+    expect(mocks.replace.mock.calls[0]![0]).not.toHaveProperty('supabaseUrl');
   });
 
   it('refuses a request without a valid sign-in', async () => {

@@ -35,7 +35,7 @@ describe('ticket attachment ownership guards', () => {
     });
 
     const supabaseAdmin = {
-      storage: {
+      fileStorage: {
         from: vi.fn().mockReturnValue({
           createSignedUrl,
         }),
@@ -60,7 +60,7 @@ describe('ticket attachment ownership guards', () => {
     }));
 
     const supabaseAdmin = {
-      storage: {
+      fileStorage: {
         from: vi.fn().mockReturnValue({
           createSignedUrl,
         }),

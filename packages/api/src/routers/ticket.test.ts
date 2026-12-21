@@ -88,7 +88,7 @@ function createTicketCaller(options: {
     supabaseAuth: supabase,
     supabasePublic: {},
     supabaseAdmin: {
-      storage: {
+      fileStorage: {
         from: () => ({
           createSignedUrl: async () => ({ data: { signedUrl: 'https://signed.example.com/file' }, error: null }),
         }),

@@ -1,9 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { storageFor } from '../../lib/fileStore';
 import { erasurePrefixCursor, isCanonicalErasureAttachment, type ErasureStorageTransport } from './storage';
 
-type Client = Pick<SupabaseClient, 'storage'>;
+/** STORAGE-R2: the files are in R2 (storageFor); a test passes its stand-in as `fileStorage`. */
+type Client = Partial<Pick<SupabaseClient, 'rpc'>> & { fileStorage?: unknown };
 const bucket = 'ticket-attachments';
 const pageSize = 1000;
 const maxPages = 10;
@@ -14,6 +16,8 @@ const listing = z.object({
   folders: z.array(z.unknown()), objects: z.array(z.object({ key: z.string().optional(), name: z.string().optional(), id: z.string().min(1) })),
 });
 const failure = () => new Error('ERASURE_STORAGE_UNKNOWN');
+/** The checkpoint's token part: the page resumes after its path (see listPrefix). */
+const RESUME_AFTER = 'start-after';
 function objectKey(row: { key?: string; name?: string }, prefix: string): string {
   const named = row.name === undefined ? undefined : row.name.includes('/') ? row.name
     : prefix.slice(0, prefix.lastIndexOf('/') + 1) + row.name;
@@ -41,7 +45,7 @@ export function createErasureStorageTransport(client: Client, options: { bounded
     for (let page = 0; page < maxPages; page++) {
       if (Date.now() - started >= readTimeoutMs) throw failure();
       check(bucket, signal);
-      const result = await client.storage.from(bucket).listV2({
+      const result = await storageFor(client).from(bucket).listV2({
         prefix, limit: pageSize, with_delimiter: false, sortBy: { column: 'name', order: 'asc' },
         ...(cursor === undefined ? {} : { cursor }),
       }, { signal, cache: 'no-store' });
@@ -97,9 +101,11 @@ export function createErasureStorageTransport(client: Client, options: { bounded
       if (options.boundedPrefix) {
         const previous = afterPath === null ? null : erasurePrefixCursor(afterPath);
         if (previous && !previous.cursor) throw failure();
-        const result = await client.storage.from(bucket).listV2({
+        // STORAGE-R2: a page resumes after the checkpoint's last path (S3 start-after), never from the provider token, so a
+        // checkpoint saved before the move (a Supabase continuation) resumes the same way.
+        const result = await storageFor(client).from(bucket).listV2({
           prefix, limit, with_delimiter: false, sortBy: { column: 'name', order: 'asc' },
-          ...(previous ? { cursor: previous.cursor } : {}),
+          ...(previous ? { startAfter: previous.path } : {}),
         }, { signal, cache: 'no-store' });
         check(target, signal);
         if (result.error) throw failure();
@@ -108,9 +114,9 @@ export function createErasureStorageTransport(client: Client, options: { bounded
         if (data.folders.length || paths.length > limit || new Set(data.objects.map(row => row.id)).size !== paths.length
           || paths.some((path, index) => !path.startsWith(prefix) || !isCanonicalErasureAttachment(path)
             || index > 0 && path <= paths[index - 1] || previous !== null && path <= previous.path)
-          || data.hasNext && (!paths.length || !data.nextCursor || data.nextCursor === previous?.cursor)
+          || data.hasNext && (!paths.length || !data.nextCursor)
           || !data.hasNext && data.nextCursor) throw failure();
-        return { paths, nextAfterPath: data.hasNext ? `${paths.at(-1)}|${encodeURIComponent(data.nextCursor!)}` : null };
+        return { paths, nextAfterPath: data.hasNext ? `${paths.at(-1)}|${encodeURIComponent(RESUME_AFTER)}` : null };
       }
       const selected = await read(prefix, signal);
       const all = selected.filter(path => afterPath === null || path > afterPath);
@@ -132,7 +138,7 @@ export function createErasureStorageTransport(client: Client, options: { bounded
         || paths.some(path => !isCanonicalErasureAttachment(path))) throw failure();
       // SDK remove has no AbortSignal parameter. An outer timeout is uncertain and must
       // be resolved by reading the original paths; no retry is implemented here.
-      const result = await client.storage.from(bucket).remove(paths);
+      const result = await storageFor(client).from(bucket).remove(paths);
       check(target, signal);
       if (result.error) throw failure();
       return result.data;

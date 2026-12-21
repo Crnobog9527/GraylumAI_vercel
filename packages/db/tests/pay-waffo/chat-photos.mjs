@@ -78,6 +78,28 @@ export async function chatPhotosCases({ admin, service, connect }) {
     await client.query('ROLLBACK');
   }
 
+  // STORAGE-R2: the files are listed in R2 and the names passed in; the same rule names the orphans among them (no age: the
+  // caller skips photos younger than ten minutes from the listing).
+  const among = async names => (await service.query('SELECT public.chat_photos_orphaned_among($1) AS name', [names])).rows
+    .map(row => row.name);
+  const r2 = readdirSync(migrations).find(name => /^\d{4}_storage_r2_file_lookups\.sql$/.test(name));
+  assert.ok(r2, 'the STORAGE-R2 lookup migration exists');
+  const asked = [keep, keepOld, ofDeleted, ofErased, ofGone, fresh, notMine, othersPhoto, ...unusual];
+  const expectedAmong = [ofDeleted, ofErased, ofGone, fresh, notMine, ...unusual].sort();
+  assert.deepEqual(await among(asked), expectedAmong, 'the same conversations as chat_photos_orphaned, by name');
+  assert.deepEqual(await among([]), []);
+  assert.deepEqual(await among([null, keep]), []);
+  assert.equal((await among(Array.from({ length: 1001 }, () => name(me, gone)))).length, 1000, 'at most 1000 names a call');
+  for (const role of ['anon', 'authenticated']) {
+    const client = await connect();
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL ROLE ${role}`);
+    await assert.rejects(() => client.query("SELECT public.chat_photos_orphaned_among('{}')"), /permission denied/, role);
+    await client.query('ROLLBACK');
+  }
+  await admin.query(readFileSync(resolve(migrations, r2), 'utf8'));
+  assert.deepEqual(await among(asked), expectedAmong, 'rerunning the STORAGE-R2 migration changes nothing');
+
   // Re-running the migration changes nothing.
   await admin.query(readFileSync(resolve(migrations, file), 'utf8'));
   assert.deepEqual(await bucket(), expected);
@@ -87,5 +109,6 @@ export async function chatPhotosCases({ admin, service, connect }) {
   await admin.query('DELETE FROM storage.objects WHERE name = ANY($1)',
     [[keep, keepOld, ofDeleted, ofErased, ofGone, fresh, notMine, othersPhoto, avatar, ...unusual]]);
   return ['chat-photos-bucket-private-1mb-jpeg', 'chat-photos-no-storage-policies', 'chat-photos-orphans-of-deleted-conversations',
-    'chat-photos-live-kept-without-time-limit', 'chat-photos-orphans-limit', 'chat-photos-orphans-service-only', 'chat-photos-migration-rerun'];
+    'chat-photos-live-kept-without-time-limit', 'chat-photos-orphans-limit', 'chat-photos-orphans-service-only', 'chat-photos-migration-rerun',
+    'chat-photos-orphans-among-listed-names', 'chat-photos-orphans-among-service-only'];
 }

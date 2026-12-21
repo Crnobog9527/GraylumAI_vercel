@@ -137,7 +137,7 @@ try {
   const appEnv = { ...baseEnv, ...stack.redis, NODE_ENV: productionUi ? 'production' : 'development', NODE_OPTIONS: devServerNodeOptions(preload),
     SIM_ORIGIN: simOrigin, ...(release ? { SIM_STRIPE_ORIGIN: stripeOrigin, SIM_REDIS_ORIGIN: stack.redis.UPSTASH_REDIS_REST_URL,
       STRIPE_SECRET_KEY: 'sk_test_synthetic_local_only' } : {}),
-    SIM_KEEP_COMPILED: '1', NEXT_PUBLIC_SUPABASE_URL: stack.apiUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: stack.jwt('anon'),
+    SIM_KEEP_COMPILED: '1', NEXT_PUBLIC_SUPABASE_URL: stack.apiUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: stack.jwt('anon'), ...stack.storageEnv,
     // Session start and view procedures admit a loopback deployment through this switch (as the workbench runs do) instead of the
     // staging window; the turn path (/api/turn) does not read it.
     V3_RUNTIME_LOCAL_ENDPOINT: stack.apiUrl,

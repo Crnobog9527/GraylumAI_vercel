@@ -94,7 +94,7 @@ try{
   }
   assert.equal(sdk.objects.size,ATTACHMENTS);
   const base=transport(service);
-  const client={...base,storage:sdk.client.storage,auth:sdk.client.auth,rpc(name,args){
+  const client={...base,fileStorage:sdk.client.storage,auth:sdk.client.auth,rpc(name,args){
    const result=base.rpc(name,args);result.abortSignal=()=>result;return result;
   }};
   const sessionsBefore=await content(sessions);
