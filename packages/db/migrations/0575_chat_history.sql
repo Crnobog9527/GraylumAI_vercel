@@ -2,6 +2,7 @@
 -- Presentation only. Neither the billing scope nor an existing message, name or link changes.
 -- Recovery: roll back the app first. Keep the additive fields and RPCs for forward recovery.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.runtime_sessions
  ADD COLUMN IF NOT EXISTS chat_archived boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS chat_pinned boolean NOT NULL DEFAULT false,
@@ -30,7 +31,7 @@ BEGIN
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('sessionId',p_session_id));
  SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND id=p_session_id FOR UPDATE;
  IF s.id IS NULL OR s.erased_at IS NOT NULL OR s.content_deleted_at IS NOT NULL
-  OR s.scope->>'kind' NOT IN ('positioning_draft','positioning_topic')
+  OR coalesce(s.scope->>'kind','') NOT IN ('positioning_draft','positioning_topic')
   OR EXISTS(SELECT 1 FROM opc_drafts d WHERE d.session_id=s.id)
   OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false)
   OR p_value IS NULL OR p_flag IS NULL OR p_flag NOT IN ('archived','pinned')
@@ -64,8 +65,9 @@ BEGIN
    AND (s.chat_account_id IS NULL OR EXISTS(SELECT 1 FROM opc_accounts a
      WHERE a.actor_id=p_actor_id AND a.project_id=s.chat_account_id AND a.erased_at IS NULL))
    AND bill2_scope_allowed(p_actor_id,s.scope)
+   AND (d.draft_id IS NULL OR turn_mentor_source_live(d.draft_id))
  ), records AS (
-  SELECT s.*,greatest(s.created_at,c.last_at,m.last_at,r.last_at) AS activity,
+  SELECT s.*,coalesce(greatest(c.last_at,m.last_at,r.last_at),s.created_at) AS activity,
    CASE WHEN s.kind='work_item' THEN 'work' WHEN s.strategy_id IS NOT NULL THEN 'strategy'
     WHEN s.draft_id IS NOT NULL THEN 'topic' ELSE 'free' END AS category,
    coalesce(s.name,CASE WHEN s.draft_id IS NULL AND s.kind='positioning_draft' AND s.strategy_id IS NULL THEN
@@ -81,7 +83,9 @@ BEGIN
   ) c
   CROSS JOIN LATERAL (
    SELECT min(created_at) FILTER(WHERE role='user') AS first_at,max(created_at) AS last_at,
-    (array_agg(left(content,256) ORDER BY seq) FILTER(WHERE role='user'))[1] AS content,
+    (SELECT left(first_msg.content,256) FROM session_messages first_msg
+      WHERE first_msg.session_id=s.id AND first_msg.role='user' AND first_msg.visible AND first_msg.deleted_at IS NULL
+      ORDER BY first_msg.seq LIMIT 1) AS content,
     bool_or(CASE WHEN length(p_search)>0 AND role IN ('user','assistant') THEN strpos(lower(content),lower(p_search))>0 END) AS hit
    FROM session_messages WHERE session_id=s.id AND visible AND deleted_at IS NULL
   ) m
@@ -119,7 +123,7 @@ BEGIN
  IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN
   RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501';
  END IF;
- IF s.scope->>'kind' NOT IN ('positioning_draft','positioning_topic')
+ IF coalesce(s.scope->>'kind','') NOT IN ('positioning_draft','positioning_topic')
   OR EXISTS(SELECT 1 FROM opc_drafts draft WHERE draft.session_id=s.id)
   OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN
   RAISE EXCEPTION 'CONVERSATION_NOT_FOUND' USING ERRCODE='42501';
@@ -145,4 +149,30 @@ REVOKE ALL ON FUNCTION public.opc_chat_flag(uuid,uuid,text,boolean) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.opc_chat_flag(uuid,uuid,text,boolean) TO service_role;
 REVOKE ALL ON FUNCTION public.opc_chat_history(uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.opc_chat_history(uuid,text) TO service_role;
+CREATE OR REPLACE FUNCTION public.runtime_session_scope(p_actor_id uuid, p_session_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE s runtime_sessions;
+BEGIN
+ -- D7 read boundary
+ IF EXISTS(SELECT 1 FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id AND (erased_at IS NOT NULL OR content_deleted_at IS NOT NULL)) THEN
+  RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501';
+ END IF;
+ PERFORM bill2_actor(p_actor_id);
+ SELECT * INTO s FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
+ IF s.id IS NULL OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
+ -- The display label is read from this actor's live account, never from the URL or the model.
+ IF s.chat_account_id IS NOT NULL THEN
+  s.scope:=s.scope||coalesce((SELECT jsonb_build_object('chatAccountName',coalesce(u.display_name,a.account_key))
+   FROM opc_accounts a LEFT JOIN opc_account_ui u ON u.account_project_id=a.project_id AND u.actor_id=p_actor_id
+   WHERE a.project_id=s.chat_account_id AND a.actor_id=p_actor_id AND a.erased_at IS NULL),'{}'::jsonb);
+ END IF;
+ RETURN jsonb_build_object('sessionId',s.id,'scope',s.scope,
+  'legacy',NOT EXISTS(SELECT 1 FROM turns t WHERE t.actor_id=p_actor_id AND t.session_id=s.id)
+    AND s.created_at < coalesce((SELECT min(opened_at) FROM turns),s.created_at) - interval '1 hour');
+END $function$;
+
 COMMIT;

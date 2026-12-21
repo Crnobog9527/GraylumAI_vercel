@@ -29,7 +29,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
       window.erasures.push({input,resolve,reject}))},
       conversationErasureCleanup:{mutate:async input=>{window.cleanups.push(input);
         return {cleaned:true,reviewRequired:location.hash==='#review'};}}},
-      opc:{conversationRename:{mutate:async input=>{window.renames.push(input);
+      opc:{chatFlag:{mutate:async input=>{window.dispatchEvent(new CustomEvent('flag',{detail:input}));return input.value;}},conversationRename:{mutate:async input=>{window.renames.push(input);
         if(location.hash==='#rename-fails')throw Object.assign(new Error('OPC_CONVERSATION_ERASED'),{data:{code:'INTERNAL_SERVER_ERROR',httpStatus:500}});
         if(location.hash==='#rename-hang')return new Promise(()=>undefined);
         if(location.hash==='#rename-slow')await new Promise(resolve=>{window.releaseRename=resolve;});
@@ -50,11 +50,15 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'},
         {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
          state:'published'}]}:[])},
-        conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
+        conversations:{useQuery:()=>{
+          const [archived,setArchived]=React.useState(false);
+          React.useEffect(()=>{const listener=e=>{if(e.detail.flag==='archived'&&e.detail.sessionId==='${SESSION}')setArchived(e.detail.value);};
+           window.addEventListener('flag',listener);return()=>window.removeEventListener('flag',listener);},[]);
+          return q([{archived,sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#strategy'?[{category:'topic',sessionId:'${OTHER}',title:'',lastActivityAt:'2026-10-11T00:00:00Z'},
            {category:'topic',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
           ...(location.hash==='#work'?[{category:'work',sessionId:'${WORK_SESSION}',title:'',lastActivityAt:'2026-10-12T00:00:00Z'}]:[]),
-          ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
+          ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])}},
         workUiChange:{useMutation:m},accountUiChange:{useMutation:m},
         editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})},
         attachDraftAccount:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push({attach:input});
@@ -620,3 +624,18 @@ for (const width of [390,1280]) it('opens distinct topic links and deletes just 
   await ui(topics).toHaveCount(1);
   await ui(topics.first()).toContainText('第一周选题');
 }, '#strategy'));
+
+for(const width of [390,1280]) it('archives and restores an ordinary conversation without deleting it at '+width,()=>open(width,async page=>{
+ const link=page.locator('a[href="/app/runtime?session='+SESSION+'"]');
+ await openMenu(page);
+ await page.getByRole('menuitem',{name:'归档',exact:true}).click();
+ await ui(link).toHaveCount(0);
+ await page.getByText('查看归档').click();
+ await ui(link).toBeVisible();
+ await openMenu(page);
+ await page.getByRole('menuitem',{name:'恢复',exact:true}).click();
+ await ui(link).toHaveCount(0);
+ await page.getByText('返回最近工作').click();
+ await ui(link).toBeVisible();
+ expect(await held(page)).toEqual([]);
+}));

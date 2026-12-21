@@ -14,7 +14,7 @@ BEGIN
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('sessionId',p_session_id));
  SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND id=p_session_id FOR UPDATE;
  IF s.id IS NULL OR s.erased_at IS NOT NULL OR s.content_deleted_at IS NOT NULL
-  OR s.scope->>'kind' NOT IN ('positioning_draft','positioning_topic')
+  OR coalesce(s.scope->>'kind','') NOT IN ('positioning_draft','positioning_topic')
   OR EXISTS(SELECT 1 FROM opc_drafts d WHERE d.session_id=s.id)
   OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false)
   OR p_value IS NULL OR p_flag IS NULL OR p_flag NOT IN ('archived','pinned')

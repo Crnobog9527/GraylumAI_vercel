@@ -46,6 +46,15 @@ export async function topicCases(t){
   const list=async()=> (await one('select opc_query($1) v',[a.actor])).drafts.find(x=>x.draftId===src.draft);
   assert.equal((await list()).topicSessionId,first);
   assert.equal((await list()).topicSessions.length,3);
+  const history=()=>one('select opc_chat_history($1,null) v',[a.actor]);
+  assert.equal((await history()).filter(r=>r.category==='topic').length,3);
+  const mark=(id,value)=>one("select opc_chat_flag($1,$2,'archived',$3) v",[a.actor,id,value]);
+  await one('select opc_conversation_rename($1,$2,$3) v',[a.actor,b.sessionId,'新讨论']);
+  await mark(b.sessionId,true);
+  assert.deepEqual((await history()).filter(r=>r.archived).map(r=>[r.sessionId,r.title]),[[b.sessionId,'新讨论']]);
+  await mark(b.sessionId,false);
+  assert.equal((await history()).some(r=>r.archived),false);
+  assert.equal(await balance(a),1000);
   const load=(actor,sid)=>one('select topic_turn_source_session($1,$2,$3,$4) v',[actor,src.draft,randomUUID(),sid]);
   assert.equal((await load(a.actor,b.sessionId)).sessionId,b.sessionId);
   assert.match(await refusal(load((await account(1000)).actor,b.sessionId)),/OPC_TOPIC_UNBOUND/);

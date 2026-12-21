@@ -44,7 +44,8 @@ function RuntimePath({routeSession}:{routeSession:string}){
   scopeKind:view.data?.scope?.kind,legacy:legacyOf(view.data)});
  // The sidebar frame is up at once; only the conversation area waits, as grey bars.
  if(path==='loading')return <WorkspaceFrame area="chat"><PageSkeleton composer/></WorkspaceFrame>;
- if(path==='turn')return <TurnWorkspace sessionId={routeSession}/>;
+ if(path==='turn')return <TurnWorkspace sessionId={routeSession}
+  accountName={view.data?.scope.kind==='positioning_draft'?view.data.scope.chatAccountName:undefined}/>;
  if(path==='legacy')return <LegacyConversation/>;
  const scope=view.data?.scope;
  if(path==='work'&&scope?.kind==='work_item')return <WorkItemWorkspace sessionId={routeSession} workItemId={scope.workItemId}/>;

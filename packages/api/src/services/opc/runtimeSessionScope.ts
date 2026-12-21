@@ -9,7 +9,7 @@ const uuid = z.string().uuid();
 const sessionScope = z.object({
   sessionId: uuid,
   scope: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('positioning_draft') }),
+    z.object({ kind: z.literal('positioning_draft'), chatAccountName: z.string().optional() }),
     z.object({ kind: z.literal('work_item'), projectId: uuid, workItemId: uuid }),
   ]),
   /** The conversation came from the removed execution model and has no turns: the page shows it as unsupported. */

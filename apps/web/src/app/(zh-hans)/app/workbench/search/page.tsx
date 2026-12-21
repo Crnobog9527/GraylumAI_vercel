@@ -1,6 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { indexChats, chatHref, type HistoryDraft, type ChatRow, type HistoryAccount, type HistoryWork } from '@/components/opc/chat-history';
 import { useChatFlag } from '@/components/opc/use-chat-flag';
@@ -19,15 +20,17 @@ type Business = { accounts:HistoryAccount[] };
 type Draft = HistoryDraft & {state?:string};
 type Result = {id:string; label:string; title:string; href:string; archived:boolean; time:string; chat?:ChatRow; work?:Work};
 export default function WorkspaceSearch(){
+ return <Suspense fallback={<PageSkeleton rows={4} label="正在读取对话"/>}><SearchRoute/></Suspense>;
+}
+function SearchRoute(){
+ const params=useSearchParams();
+ return <HistoryResults key={params.toString()} account={params.get('account')??''} archived={params.get('state')==='archived'}/>;
+}
+function HistoryResults({account,archived}:{account:string;archived:boolean}){
  const [query,setQuery]=useState(''),[returnTo,setReturnTo]=useState(''),[restoring,setRestoring]=useState(''),[error,setError]=useState('');
- const [accountId,setAccount]=useState(''),[state,setState]=useState('all'),[since,setSince]=useState(''),[count,setCount]=useState(40);
+ const [accountId,setAccount]=useState(account),[state,setState]=useState(archived?'archived':'all'),[since,setSince]=useState(''),[count,setCount]=useState(40);
  const [keyword,setKeyword]=useState('');
  const flag=useChatFlag();
- useEffect(()=>{
-  const params=new URL(location.href).searchParams;
-  setAccount(params.get('account')??'');
-  if(params.get('state')==='archived')setState('archived');
- },[]);
  useEffect(()=>{const id=setTimeout(()=>setKeyword(query.trim()),250);return()=>clearTimeout(id);},[query]);
  useEffect(()=>setCount(40),[accountId,state,since,query]);
  const history=trpc.opc.chatSearch.useQuery({search:keyword},{gcTime:0});
@@ -81,14 +84,18 @@ export default function WorkspaceSearch(){
  const filtered=results.filter(r=>(state==='all'||r.archived===(state==='archived'))&&(!since||Date.parse(r.time)>=Date.parse(since+'T00:00')))
   .sort((a,b)=>Number(a.archived)-Number(b.archived)||(Date.parse(b.time)||0)-(Date.parse(a.time)||0));
  const skills=(modules.data?.modules??[]).filter(module=>matches(module.title,module.description));
- async function restore(item:Work){
+ async function changeArchive(item:Work){
+  const action:'archive'|'restore'=item.archived?'restore':'archive';
   if(changeWorkUi.isPending)return;
   const key='opc-work-ui:'+item.workItemId,raw=sessionStorage.getItem(key);
-  const frozen=raw?JSON.parse(raw) as {workItemId:string;requestId:string;expectedRevision:number;action:'restore'}:{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedRevision:item.uiRevision??1,action:'restore' as const};
-  if(raw&&frozen.action!=='restore'){setError('上一次对这项工作的操作还不确定有没有成功。请先回到工作列表把它处理完，再来恢复。');return;}
+  const frozen: {workItemId:string;requestId:string;expectedRevision:number;action:typeof action}=raw?JSON.parse(raw)
+   :{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedRevision:item.uiRevision??1,action};
+  if(raw&&frozen.action!==action){setError('上一次对这项工作的操作还不确定有没有成功。请先回到工作列表把它处理完，再来操作。');return;}
   sessionStorage.setItem(key,JSON.stringify(frozen));setRestoring(item.workItemId);setError('');
   try{await changeWorkUi.mutateAsync(frozen);sessionStorage.removeItem(key);await library.refetch();}
-  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError(opcRejectedCopy(code,'restore'));}else setError(opcUnconfirmedCopy('restore','恢复'));}
+  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError(item.archived?opcRejectedCopy(code,'restore'):'归档未成功，请核对最新记录。');
+   }else setError(item.archived?opcUnconfirmedCopy('restore','恢复'):'归档结果未确认，请重试同一操作。');
+  }
   finally{setRestoring('');}
  }
  return <WorkspaceFrame area="search"><main {...scrollProps} className={styles.page}>
@@ -115,7 +122,8 @@ export default function WorkspaceSearch(){
      !filtered.length&&<p className={styles.empty}>没有匹配的工作。</p>}
     {filtered.slice(0,count).map(r=><div key={r.id} className={styles.workRow}>
      <Link className={styles.row} href={r.href}><strong>{r.title}</strong><small>{r.label}{r.archived?' · 已归档':''}</small></Link>
-     {r.work&&r.archived&&<button disabled={!!restoring} onClick={()=>void restore(r.work!)}>{restoring===r.work.workItemId?'恢复中…':'恢复'}</button>}
+     {r.work&&<button disabled={!!restoring} onClick={()=>void changeArchive(r.work!)}>
+      {restoring===r.work.workItemId?'处理中…':r.archived?'恢复':'归档'}</button>}
      {r.chat&&<button onClick={()=>void flag.change(r.chat!,'archived')}>{r.archived?'恢复':'归档'}</button>}
     </div>)}
     {filtered.length>count&&<button className={styles.more} onClick={()=>setCount(n=>n+40)}>加载更多对话</button>}

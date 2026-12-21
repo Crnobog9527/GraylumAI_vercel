@@ -18,7 +18,8 @@ const entry = fileURLToPath(new URL('./__frame_phone_chat_fixture__.js', import.
 const stubs: Array<[(id: string) => boolean, string]> = [
   // Every read answers at once; the few the frame and the entry look at have an answer (window.__compare is set per case).
   [id => id.endsWith('/trpc/client'), `
-    const answers = () => ({ 'opc.library': { accounts: [] }, 'opc.list': [], 'opc.conversations': [], 'user.getUserProfile': null,
+    const answers = () => ({ 'opc.library': location.search.includes('accountTest') ? { businesses:[{businessId:'b',
+       accounts:[{projectId:'a',platform:'youtube',account:'工作室甲',strategyDraftId:'draft',sourceVersionId:'v',items:[]}]}] } : { accounts: [] }, 'opc.list': [], 'opc.conversations': [], 'user.getUserProfile': null,
       'fusionReview.mine': [], 'fusionReview.available': { enabled: false }, 'fusionCompare.options': window.__compare });
     const query = data => ({ data, error: null, isPending: false, isSuccess: true, isError: false, refetch: async () => ({}) });
     const mutation = () => ({ isPending: false, mutate() {}, mutateAsync: async () => ({}) });
@@ -28,7 +29,7 @@ const stubs: Array<[(id: string) => boolean, string]> = [
     export const trpc = new Proxy({}, { get: (_, key) => key === 'useUtils' ? () => deep() : node(String(key)) });`],
   [id => id.endsWith('/hooks/use-credits'), 'export const useCreditsBalance=()=>({data:undefined});'],
   [id => id.endsWith('/lib/supabase'), 'export const createClient=()=>({auth:{signOut:async()=>{}}});'],
-  [id => id === 'next/navigation', `export const usePathname=()=>'/app/runtime';export const useRouter=()=>({push(){},replace(){}});`],
+  [id => id === 'next/navigation', `export const useParams=()=>({accountId:'a'});export const usePathname=()=>'/app/runtime';export const useRouter=()=>({push(){},replace(){}});`],
   [id => id === 'next/link', `import React from 'react';export default function Link({prefetch,...p}){return React.createElement('a',p)}`],
   [id => id.endsWith('/strategy-overview-dialog'), 'export function StrategyOverviewDialog(){return null}'],
   [id => id.endsWith('/layout/LanguageSwitch'), 'export function LanguageSwitch(){return null}'],
@@ -55,6 +56,7 @@ beforeAll(async () => {
       if (id.startsWith('\0stub')) return stubs[Number(id.slice(5))][1];
       if (id !== entry) return;
       return `import React from 'react'; import { createRoot } from 'react-dom/client';
+        import AccountStart from ${file('../../app/(zh-hans)/app/chats/[accountId]/page.tsx')};
         import { WorkspaceFrame } from ${file('./workspace-frame.tsx')};
         import { ComposerView } from ${file('./composer-view.tsx')};
         import { useGoldTools } from ${file('./gold-tools-context.ts')};
@@ -75,7 +77,7 @@ beforeAll(async () => {
             editor: h('div', { contentEditable: true, role: 'textbox', 'aria-label': '消息', suppressContentEditableWarning: true,
               style: { minHeight: 50 } }) });
         }
-        createRoot(document.getElementById('root')).render(h(WorkspaceFrame, { area: query.get('area') || 'chat',
+        createRoot(document.getElementById('root')).render(query.has('accountTest')?h(AccountStart):h(WorkspaceFrame, { area: query.get('area') || 'chat',
           right: query.has('right') ? h('div', { style: { padding: 16 } }, '定位清单的内容') : undefined }, page));`;
     } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'FramePhoneChatTest', formats: ['iife'] } },
@@ -244,3 +246,13 @@ it('1280px: the conversation page is what it was: the site bar, the rail, no bac
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
+
+for(const width of [390,1280]) it('an account opens a normal composer with a first-week shortcut at '+width,async()=>{
+  const {page,errors}=await open(width,'?accountTest=1');
+  try{
+    await ui(page.locator('main')).toContainText('工作室甲');
+    await ui(page.getByRole('link',{name:'第一周选题'})).toHaveAttribute('href','/app/positioning/draft/topics?new=1');
+    await ui(page.getByRole('textbox',{name:'消息'})).toBeEditable();
+    expect(errors).toEqual([]);
+  }finally{await page.close();}
+});

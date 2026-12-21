@@ -29,6 +29,7 @@ describe('route templates', () => {
   });
 
   it('reports record pages by their template, never the ID', () => {
+    expect(routeTemplate('/app/chats/3f2a9c1e-0000-4000-8000-000000000001')).toBe('/app/chats/[accountId]');
     expect(routeTemplate('/app/positioning/3f2a9c1e-0000-4000-8000-000000000001')).toBe('/app/positioning/[draftId]');
     expect(routeTemplate('/app/positioning/abc/review/def')).toBe('/app/positioning/[draftId]/review/[reviewId]');
     expect(routeTemplate('/app/positioning/abc/topics/')).toBe('/app/positioning/[draftId]/topics');

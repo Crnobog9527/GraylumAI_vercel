@@ -25,8 +25,9 @@ BEGIN
    AND (s.chat_account_id IS NULL OR EXISTS(SELECT 1 FROM opc_accounts a
      WHERE a.actor_id=p_actor_id AND a.project_id=s.chat_account_id AND a.erased_at IS NULL))
    AND bill2_scope_allowed(p_actor_id,s.scope)
+   AND (d.draft_id IS NULL OR turn_mentor_source_live(d.draft_id))
  ), records AS (
-  SELECT s.*,greatest(s.created_at,c.last_at,m.last_at,r.last_at) AS activity,
+  SELECT s.*,coalesce(greatest(c.last_at,m.last_at,r.last_at),s.created_at) AS activity,
    CASE WHEN s.kind='work_item' THEN 'work' WHEN s.strategy_id IS NOT NULL THEN 'strategy'
     WHEN s.draft_id IS NOT NULL THEN 'topic' ELSE 'free' END AS category,
    coalesce(s.name,CASE WHEN s.draft_id IS NULL AND s.kind='positioning_draft' AND s.strategy_id IS NULL THEN
@@ -42,7 +43,9 @@ BEGIN
   ) c
   CROSS JOIN LATERAL (
    SELECT min(created_at) FILTER(WHERE role='user') AS first_at,max(created_at) AS last_at,
-    (array_agg(left(content,256) ORDER BY seq) FILTER(WHERE role='user'))[1] AS content,
+    (SELECT left(first_msg.content,256) FROM session_messages first_msg
+      WHERE first_msg.session_id=s.id AND first_msg.role='user' AND first_msg.visible AND first_msg.deleted_at IS NULL
+      ORDER BY first_msg.seq LIMIT 1) AS content,
     bool_or(CASE WHEN length(p_search)>0 AND role IN ('user','assistant') THEN strpos(lower(content),lower(p_search))>0 END) AS hit
    FROM session_messages WHERE session_id=s.id AND visible AND deleted_at IS NULL
   ) m
