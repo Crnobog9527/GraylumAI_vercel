@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { auditSql, parseSnapshot, render, summarize, TARGET_PHASES } from '../prompt-cache-audit.mjs';
@@ -13,10 +14,11 @@ const snapshot = JSON.stringify([
     cached_tokens: 109810, cache_write_tokens: 234176, cost_usd: '0.05', calls_without_cache: 0 },
 ]);
 
-test('the query excludes nothing itself but flags load-test receipts and only counts final receipts with usage', () => {
+test('the query flags load-test receipts and counts only settled calls', () => {
   const sql = auditSql(3);
   assert.match(sql, /gen-load-%/);
-  assert.match(sql, /'final' = 'true'/);
+  assert.match(sql, /c.status in \('ok','unusable'\)/);
+  assert.match(sql, /not c.cost_pending/);
   assert.match(sql, /interval '3 days'/);
   assert.match(auditSql('oops'), /interval '3 days'/);
   assert.match(auditSql(7), /interval '7 days'/);
@@ -51,4 +53,21 @@ test('accepts the CLI output wrapped in log lines', () => {
   assert.equal(rows.length, 4);
   assert.equal(rows[0].loadtest, true);
   assert.equal(rows[2].loadtest, false);
+});
+
+test('uses current settled model calls and excludes both simulation sources', () => {
+  const sql = auditSql();
+  assert.doesNotMatch(sql, /bill2_calls|bill2_receipts/);
+  assert.match(sql, /turn_calls/);
+  assert.match(sql, /gen-sim-%/);
+  assert.match(sql, /t.actor_id = c.actor_id/);
+  assert.match(sql, /'mentor' then 'skill'/);
+  assert.match(sql, /'chat' then 'ordinary'/);
+});
+
+test('missing read evidence cannot grant a pass even when the known sample is above target', () => {
+  const one = { phase: 'skill', model: 'anthropic/one', input_tokens: 100, cached_tokens: 99, calls: 1 };
+  const summary = summarize(parseSnapshot(JSON.stringify([one, { ...one, model: 'anthropic/two', input_tokens: 1, cached_tokens: null }])));
+  assert.equal(summary.verdicts[0].pass, false);
+  assert.match(render(summary), /缺少数据/);
 });
