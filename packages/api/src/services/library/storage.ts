@@ -60,7 +60,9 @@ export function libraryStorage(client: SupabaseClient) {
       if (signed.error || !signed.data) throw failure();
       // Only a service-created URL is fetched. No user URL, redirects, parser, or image decoder.
       const response = await fetch(signed.data.signedUrl, {
-        headers: full ? {} : { Range: 'bytes=0-31' }, redirect: 'error', cache: 'no-store',
+        // identity: the stored bytes, never a gzip-encoded text file whose length would differ from its size (STORAGE-R2).
+        headers: full ? { 'Accept-Encoding': 'identity' } : { 'Accept-Encoding': 'identity', Range: 'bytes=0-31' },
+        redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok || !response.body) throw failure();

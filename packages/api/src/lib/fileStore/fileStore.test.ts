@@ -48,7 +48,10 @@ function fakeR2(pageSize = 1000) {
     }
     if (method === 'DELETE') { objects.delete(key); return new Response(null, { status: 204 }); }
     if (!found) return new Response(method === 'HEAD' ? null : '<Error/>', { status: 404 });
-    const head = { 'content-length': String(found.body.byteLength), 'content-type': found.type };
+    // As R2 does: a text object is gzipped for a client that accepts it, and HEAD then has no Content-Length.
+    const gzip = found.type.startsWith('text/') && headers.get('accept-encoding') !== 'identity';
+    const head: Record<string, string> = gzip ? { 'content-type': found.type, 'content-encoding': 'gzip' }
+      : { 'content-length': String(found.body.byteLength), 'content-type': found.type };
     return new Response(method === 'HEAD' ? null : found.body as BodyInit, { status: 200, headers: head });
   });
   const client = r2Client(r2ConfigFromEnv(ENV)!, { fetch: fetcher as typeof fetch });
@@ -102,6 +105,13 @@ describe('a folder answers as the Supabase Storage SDK did', () => {
     expect((await b.info('p/none.jpg')).error?.message).toBe('FILE_STORE_NOT_FOUND');
     expect(await b.remove(['p/one.jpg', 'p/none.jpg'])).toEqual({ data: [{ name: 'p/one.jpg' }, { name: 'p/none.jpg' }], error: null });
     expect(r2.objects.size).toBe(0);
+  });
+
+  it('reads the stored size of a text file (asks R2 for the bytes as stored, not gzipped)', async () => {
+    const r2 = fakeR2(), b = r2.from('library-documents');
+    await b.upload('u/d/text', new TextEncoder().encode('hello world'), { contentType: 'text/plain' });
+    expect((await b.info('u/d/text')).data).toMatchObject({ size: 11, contentType: 'text/plain' });
+    expect(new Headers(r2.fetcher.mock.calls.at(-1)![1]!.headers).get('accept-encoding')).toBe('identity');
   });
 
   it('refuses keys that could leave the folder', async () => {

@@ -54,7 +54,7 @@ describe('private library Storage adapter',()=>{
   vi.stubGlobal('fetch',fetch);
   const file=await store.inspect(path,false);
   expect(file.bytes.length).toBe(32);
-  expect(fetch.mock.calls[0][1]).toMatchObject({headers:{Range:'bytes=0-31'},redirect:'error',cache:'no-store'});
+  expect(fetch.mock.calls[0][1]).toMatchObject({headers:{Range:'bytes=0-31','Accept-Encoding':'identity'},redirect:'error',cache:'no-store'});
  });
  it('refuses arbitrary URL/path before making a provider call',async()=>{
   const {store,bucket}=setup();
