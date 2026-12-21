@@ -131,14 +131,16 @@ for (const width of [390, 360]) {
         hub(page).getByRole('button', { name: '在线反馈' }), hub(page).getByRole('button', { name: '退出登录' })]) {
         expect((await name.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
-      // The phone's bottom bar, on the bottom edge, with "我的" marked as where one is. The top bar's own three links and the button
-      // that opened the drawer are gone: the bottom bar is the way round, as on the other pages that show it.
+      // The three global destinations stay available alongside the bottom tabs.
       await browserExpect(tabs(page)).toBeVisible();
       expect(await tabs(page).getByRole('link').allInnerTexts()).toEqual(['首页', '对话', '功能', '我的']);
       expect(await tabs(page).getByRole('link', { name: '我的' }).getAttribute('aria-current')).toBe('page');
       const bar = await tabs(page).boundingBox();
       expect(Math.round(bar!.y + bar!.height)).toBe(780);
-      await browserExpect(topLinks(page)).toBeHidden();
+      const links = topLinks(page).getByRole('link');
+      expect(await links.allInnerTexts()).toEqual(['首页', '对话', '个人中心']);
+      expect(await topLinks(page).locator('[aria-current="page"]').innerText()).toBe('个人中心');
+      for (const link of await links.all()) await link.click({ trial: true, timeout: 2000 });
       await browserExpect(page.getByRole('button', { name: '打开导航' })).toBeHidden();
       // The last row can be brought clear of the bar.
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
