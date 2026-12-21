@@ -22,7 +22,8 @@ it('checks return links, maintenance recovery and escaped ticket previews in Chr
       library: { recognitionEnabled: endpoint(false), download: mutation,
         saveRecognizedPage: mutation, failRecognizedPage: mutation },
       // A user with a positioning: the library's link is 返回当前工作 (a new user's would offer to start one, live-positioning.ts).
-      opc: { chatSearch: endpoint([]), library: endpoint({businesses: []}), list: endpoint({drafts: [{draftId: 'd-1', state: 'published'}]}),
+      opc: { businesses: endpoint([]), chatSearch: endpoint([]),
+        library: endpoint({businesses: []}), list: endpoint({drafts: [{draftId: 'd-1', state: 'published'}]}),
         editLibrary: mutation, saveContentManual: mutation, publicationUiChange: mutation,
         workUiChange: mutation },
       fusionReview: { versionMarks: endpoint({}) },

@@ -147,8 +147,27 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await box.fill('帮我把第一条写成口播稿');
   await box.press('Enter');
   await page.getByRole('button',{name:'确认写稿要求'}).click({timeout:40000});
+  // The save succeeds, but the shared IP can hit the read limit while refreshing the dialog.
+  // Exercise that recovery deterministically. Never retry the adoption or bypass a real Retry-After.
+  let adoptions=0,readAfter=0;
+  page.on('request',request=>{if(request.method()==='POST'&&request.url().includes('opc.adoptTopics'))adoptions++;});
+  page.on('response',response=>{
+    if(response.status()===429&&response.request().method()==='GET'&&response.url().includes('opc.read'))
+      readAfter=Date.now()+(Number(response.headers()['retry-after'])||60)*1000;
+  });
+  await page.route('**/api/trpc/*opc.read*',route=>route.fulfill({status:429,contentType:'application/json',
+    headers:{'retry-after':'1'},body:JSON.stringify({error:'Too many requests'})}),{times:1});
   await modal.getByRole('button',{name:'采用这个选题'}).click();
+  const reread=page.getByRole('button',{name:'重新读取对话'});
+  await expect(reread).toBeVisible({timeout:30000});
+  for(let i=0;i<2;i++){
+    await page.waitForTimeout(Math.max(0,readAfter-Date.now())+100);
+    const refresh=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().includes('opc.read'));
+    await reread.click();
+    if((await refresh).status()!==429)break;
+  }
   await expect(modal.getByRole('button',{name:'开始写稿'})).toBeEnabled({timeout:30000});
+  expect(adoptions).toBe(1);
   const writing:string[]=[];
   await page.route('**/api/turn',async route=>{
     if(route.request().method()!=='POST')return route.continue();

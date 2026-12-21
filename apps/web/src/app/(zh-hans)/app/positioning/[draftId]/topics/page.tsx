@@ -11,6 +11,7 @@ import { WorkComposer, useFreeConversation } from '@/components/opc/work-compose
 import { WorkspaceFrame } from '@/components/opc/workspace-frame';
 import composerStyles from '@/components/opc/work-composer.module.css';
 import topicStyles from './topic-candidates.module.css';
+import { statusOf } from '@/trpc/read-retry';
 import { ReadonlyDraftView, RouteDraftArchiveGate, retryUnlessMissing } from '../readonly-draft-view';
 import { trpc } from '@/trpc/client';
 import { opcPlan, opcHandoff, opcTopicTurn, opcTopicDraft, opcAdoptTopics } from '@repo/api/src/shared/opcRequests';
@@ -31,6 +32,7 @@ import { ImageDropHint } from '@/components/opc/composer-image'; import { TopicU
 type ChatRequest = { draftId: string; requestId: string; input: string; images?: string[]; imageCount?: number };
 type CandidateSnapshot = { body: PlanItem[]; requestId: string };
 type SaveRequest = { draftId: string; requestId: string; expectedVersion: number; sourceVersionId: string; body: PlanItem[] };
+const retryTopicRead=(count:number,error:unknown)=>statusOf(error)!==429 && retryUnlessMissing(count,error);
 type AdoptRequest = { draftId: string; requestId: string; planId: string; accounts: Array<{ platform: string; account: string; expectedRevision: number | null }> };
 type DraftRequest = SaveRequest & { executionId: string };
 type AdoptTopicsRequest = SaveRequest & { sourceDraftVersionId?: string; accounts: AdoptRequest['accounts'] };
@@ -58,13 +60,13 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
   const scrollArea=useRef<HTMLDivElement>(null), scrollState=useRef({key:'',follow:true,signature:''});
   const persistedExecution = useRef('');
   const adoptedExecution = useRef('');
-
-  const read = trpc.opc.read.useQuery({ draftId }, { enabled: Boolean(draftId), retry: retryUnlessMissing, refetchOnWindowFocus: 'always' });
+  const read = trpc.opc.read.useQuery({ draftId }, { enabled: Boolean(draftId),
+    retry: retryTopicRead, refetchOnWindowFocus: 'always' });
   // Read-only draft (conversation deleted): no topic workspace, conversation, polling or write starts.
   // Never switch a mounted conversation's pending edits or replies if the oldest session is deleted elsewhere.
   const [pinned, setPinned] = useState(selected);
   const workspace = trpc.opc.topicWorkspace.useQuery({ draftId, sessionId: pinned },
-    { enabled: Boolean(draftId && read.data && !read.data.conversationDeleted), refetchInterval: 30000 });
+    { retry: retryTopicRead, enabled: Boolean(draftId && read.data && !read.data.conversationDeleted), refetchInterval: 30000 });
   const sessionId = read.data && !read.data.conversationDeleted && workspace.data?.bound ? workspace.data.sessionId : '';
   const queryUtils = trpc.useUtils();
   useEffect(() => {
@@ -86,7 +88,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
   const savePlan = trpc.opc.savePlan.useMutation(), handoff = trpc.opc.handoff.useMutation();
   const saveDraft = trpc.opc.saveTopicDraft.useMutation(), adoptTopics = trpc.opc.adoptTopics.useMutation();
   const topicDraft = trpc.opc.topicDraft.useQuery({ draftId, sessionId }, { enabled: Boolean(draftId && sessionId) });
-
   const busy = working || bind.isPending || savePlan.isPending || handoff.isPending || saveDraft.isPending || adoptTopics.isPending;
   const storageKey = sessionId ? 'opc-topic-operation:' + sessionId : '';
   const candidateKey = sessionId ? 'opc-topic-candidate:' + sessionId : '';
@@ -151,7 +152,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
    * account. The list carries the authoritative current revision.
    */
   const accounts = (accountList.data?.accounts ?? []) as Array<{ platform: string; account: string; revision: number }>;
-
   const executions = view.data?.executions as Array<{ executionId: string; state: string; input: string | null; body: string | null;
     primaryBody: string | null; contentAvailable: boolean; unavailableReason?: string | null; turnId?: number }> | undefined;
   const topicImages = useTurnImages('topic', sessionId, executions?.map(e => e.input) ?? [], executions?.filter(e => e.state === 'completed').length);
@@ -246,7 +246,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
     } catch (cause) { setError(topicFailureMessage(cause)); }
     finally { operationBusy.current = false; setWorking(false); }
   }
-
   async function send() {
     if (!sessionId || !input.trim() || pending || !turnPath.decided || stale || operationBusy.current) return;
     const visible = candidate ?? (topicDraft.data?.body?.length
@@ -264,7 +263,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
     onReleased: () => { if (pending?.kind === 'chat') stored(pending.request.requestId, pending.request.input); setPending(null); } });
   const start = useTopicRestart({ draftId, stale, sessionId, ready: Boolean(turnPath.decided && view.data && !busy && !pending), bind, setError,
     current: read.data?.report?.id, bound: workspace.data, refetch: workspace.refetch, send: request => void perform({ kind: 'chat', request }) });
-
   function adoptionRequest(snapshot: CandidateSnapshot, itemIds: string[], requestId = crypto.randomUUID()): AdoptTopicsRequest | null {
     if (stale || accountList.isFetching || accountList.error || !accountList.data) return null;
     const chosen = snapshot.body.filter(item => itemIds.includes(item.id));
@@ -279,7 +277,6 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
       })),
     };
   }
-
   async function adoptCurrent(itemIds: string[], requestId?: string) {
     if (!candidate || pending) return;
     const remaining = itemIds.filter(id => !adoptedItemIds.has(id));
@@ -349,16 +346,19 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
 
   if (read.isLoading || workspace.isLoading) return <WorkspaceSkeleton area="topics" label="选题工作空间读取中"/>;
   if (read.data?.conversationDeleted) return <ReadonlyDraftView draftId={draftId} draft={read.data}/>;
-  if (read.error || workspace.error || (pinned !== undefined && sessionId !== pinned))
-    return (
-      <main className="p-6">
-        <p role="alert">当前工作空间不可用，或你无权访问此定位草稿。</p>
-        <Link className="underline" href={`/app/positioning/${draftId}`}>
-          返回定位
-        </Link>
-      </main>
-    );
-
+  if (read.error || workspace.error || (pinned !== undefined && sessionId !== pinned)) {
+    const limited=statusOf(read.error??workspace.error)===429;
+    return <main className="p-6">
+      <p role="alert">{limited?'读取请求过多，请稍后重试。':'当前工作空间不可用，或你无权访问此定位草稿。'}</p>
+      {limited&&<button disabled={read.isFetching||workspace.isFetching} onClick={()=>{
+        if(read.error)void read.refetch();
+        if(workspace.error)void workspace.refetch();
+        if(accountList.error)void accountList.refetch();
+        if(topicDraft.error&&sessionId)void topicDraft.refetch();
+      }}>重新读取对话</button>}
+      <Link className="underline" href={`/app/positioning/${draftId}`}>返回定位</Link>
+    </main>;
+  }
   const bound = Boolean(workspace.data?.bound);
   const sourceAvailable = workspace.data?.sourceAllowed !== false;
   const lastOpen = Boolean(executions?.length && !['completed', 'cancelled'].includes(executions.at(-1)!.state));
@@ -386,14 +386,14 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
       {sessionId&&<PreviousChatNotes sessionId={sessionId}/>}
       <header><h2>已采用选题</h2><p>整体规划 · 已采用 {adoptedItemIds.size} 项 · 已创建 {handoffItems.length} 项工作</p></header>
       <div className={topicStyles.resultBody}><p>候选留在对话中；只有明确采用的选题才进入资料库。点“继续内容工作”后，AI 会接着引导你继续这条内容。</p>
-        {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>{item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
+        {adoptedTopics.length ? adoptedTopics.map(item=><div key={item.id} className={topicStyles.adoptedRow}><strong>{item.title}</strong><small>采用账号 · {item.platform} · {item.account}</small>{topicLink(item)&&<Link href={topicLink(item)!}>继续内容工作 →</Link>}</div>) : <p>还没有采用选题。先在对话中看理由、作选择。</p>}
       </div>
     </div>}><main className={`${topicStyles.main} relative`} {...topicImages.drop.props}><ImageDropHint show={topicImages.drop.dragging}/>
       {writing&&<WriteTopicDialog items={options} saved={adoptedTopics} adopted={handoffItems} input={writing.input} suggested={writing.id} notice={error}
         busy={busy||!!pending||stale} close={()=>setWriting(null)} adopt={id=>void adoptCurrent([id])}/>}
       <header className={topicStyles.top}>
         <h1>{selected ? '对话' : '第一批选题'}</h1>
-        <div><span>整体规划 · {candidate?.body[0]?.account ?? '选题工作'}</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
+        <div><span>整体规划 · 选题工作</span><button type="button" onClick={()=>setInfoOpen(true)}>工作信息</button></div>
       </header>
 
       {!bound && (
@@ -455,7 +455,7 @@ function TopicWorkspaceContent({ selected }: { selected?: string }) {
                             {(current&&candidate?candidate.body:body).map((item,index)=>{
                               const adopted=adoptedItemIds.has(item.id);
                               return <section key={item.id} className={topicStyles.card}>
-                                <p className={topicStyles.meta}>{item.platform} · {item.account} · {item.day}</p>
+                                <p className={topicStyles.meta}>选题账号 · {item.platform} · {item.account} · {item.day}</p>
                                 <h3>{index+1}. {item.title}</h3>
                                 <p className={topicStyles.brief}>{item.brief}</p>
                                 {current&&(adopted&&topicLink(item)?<Link className={topicStyles.action} href={topicLink(item)!}>继续这条内容工作</Link>:<button className={topicStyles.action} disabled={busy||Boolean(pending)||adopted||stale} onClick={()=>void adoptCurrent([item.id])}>{adopted?'已采用':'采用这个选题'}</button>)}

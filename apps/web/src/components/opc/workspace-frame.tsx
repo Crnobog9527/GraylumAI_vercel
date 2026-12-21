@@ -137,9 +137,11 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const drafts=trpc.opc.list.useQuery();
  const conversations=trpc.opc.conversations.useQuery(undefined,{staleTime:0});
  const visibleConversations=(conversations.data??[]).filter(row=>!conversationErasure.hidden.has(row.sessionId));
- const chats=indexChats(visibleConversations),flag=useChatFlag();
+ const businesses=(library.data?.businesses??[]) as Business[];
+ const draftList=(drafts.data?.drafts??[]) as Draft[];
+ const chats=indexChats(visibleConversations,draftList),flag=useChatFlag(businesses);
  const inView=(row:ChatRow)=>Boolean(row.archived)===archiveView;
- const loose=(chats.free.get('')??[]).filter(inView);
+
  const profile=trpc.user.getUserProfile.useQuery();
  const shownName=accountDisplayName(profile);
  // PUBLISH-MONITOR PR-7: 数据复盘 becomes a link once its admin switch is on (public booleans, no user data).
@@ -204,7 +206,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  async function submitFeedback(){if(createTicket.isPending)return;const title=feedbackDraft.title.trim(),description=feedbackDraft.description.trim();if(!title||!description){setFeedbackError('请填写工单标题和问题描述。');return;}setFeedbackError('');try{await createTicket.mutateAsync({title,description,category:feedbackDraft.category,attachments:[]});sessionStorage.removeItem('opc-feedback-draft');setFeedbackDraft({title:'',description:'',category:'technical_support'});setFeedbackSent(true);}catch{setFeedbackError('提交结果未确认，请在“我的工单”核对后再尝试，避免重复提交。');}}
  // To the home page, as every 退出 on a signed-in page (lib/sign-out.ts); a sign-out that failed leaves the button usable.
  async function signOut(){if(loggingOut)return;setLoggingOut(true);if(!await signOutToHome())setLoggingOut(false);}
- const businesses=(library.data?.businesses??[]) as Business[];
+
  const platforms=new Map<string,Account[]>();
  // Owner 2026-12-20 (g-graylum#1182): an account's binding can still name a strategy whose conversation was deleted; that strategy
  // is gone for the user, so it is dropped before the account is shown (or left out when nothing else lives under it).
@@ -212,13 +214,15 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const liveAccounts=(accounts:Account[])=>accounts.map(account=>({...account,strategyDraftId:live(account.strategyDraftId),
   pendingStrategyDraftId:live(account.pendingStrategyDraftId)}));
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
- for(const business of businesses)for(const account of liveAccounts(business.accounts).filter(a=>accountHasContent(a)||chats.free.has(a.projectId))){
+ for(const business of businesses)for(const account of liveAccounts(business.accounts).filter(a=>accountHasContent(a)
+  ||chats.free.has(a.projectId)||chats.bound.has(a.projectId))){
   const group=platforms.get(account.platform)??[];group.push(account);platforms.set(account.platform,group);
  }
  const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
  // A deleted positioning conversation leaves the rail (Owner 2026-12-20, replacing the read-only row of 2026-10-14).
- const draftList=(drafts.data?.drafts??[]) as Draft[];
+
  const strategyArchived=(id?:string|null)=>Boolean(chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'')?.archived);
+ const loose=chats.loose(assigned).filter(inView);
  const unassigned=draftList.filter(draft=>!assigned.has(draft.draftId)&&!draft.conversationDeleted);
  const draftRename=useDraftRename(businesses as Array<Business&{revision?:number}>,()=>Promise.all([library.refetch(),drafts.refetch()]));
  function deleteStrategy(draftId:string,accountName:string){
@@ -231,7 +235,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  function chatRow(row:ChatRow<Item>){
   if(row.work)return recordMenu(row.work);
   const id='conversation:'+row.sessionId;
-  return <ConversationRow key={id} conversation={row} menuOpen={menuId===id} menuPosition={menuPosition}
+  return <ConversationRow key={id} conversation={row} readOnly={flag.readOnly(row)} menuOpen={menuId===id} menuPosition={menuPosition}
    active={!!row.draftId&&row.draftId===activeTopics&&row.sessionId===(activeTopicId??draftList.find(d=>d.draftId===row.draftId)?.topicSessionId)}
    onOpenMenu={event=>openRowMenu(event,id)} onCloseMenu={()=>setMenuId('')} onFlag={key=>void flag.change(row,key)}
    onDelete={()=>setDeletingConversation({id:row.sessionId,name:conversationRename.titleOf(row.sessionId,row.title)})} rename={conversationRename}/>;
@@ -242,7 +246,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   return <Link className={styles.older} href={'/app/workbench/search?'+params}>查看全部对话 →</Link>;
  }
  const accountRows=new Map([...platforms.values()].flat().map(a=>[a.projectId,
-  chats.account(a,draftList.find(d=>d.draftId===a.strategyDraftId)).filter(inView)]));
+  chats.account(a).filter(inView)]));
  const archivedStrategy=(id:string,name:string)=>{
   const row=chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'');
   return row?.archived&&<div className={styles.threadRow} key={id}>
@@ -327,7 +331,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
           onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
           onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
-         {!archiveView&&<Link prefetch={false} className={styles.thread} href={'/app/chats/'+account.projectId}>＋ 新对话</Link>}
+         {!archiveView&&!flag.readOnly({accountId:account.projectId})&&
+          <Link prefetch={false} className={styles.thread} href={'/app/chats/'+account.projectId}>＋ 新对话</Link>}
          {shown.map(chatRow)}
          {allLink(account.projectId)}
         </RailAccount>;

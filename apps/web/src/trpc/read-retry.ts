@@ -21,7 +21,7 @@ type FailedCall = {
  * JSON (its 429 and its 503 when the rate-limit backend is slow), so the client has no `data` and the status is on the response it
  * keeps in `meta`. Undefined: there was no response at all (a network failure).
  */
-function statusOf(error: unknown): number | undefined {
+export function statusOf(error: unknown): number | undefined {
   const call = error as FailedCall | null;
   if (typeof call?.data?.httpStatus === 'number') return call.data.httpStatus;
   const status = call?.meta?.response?.status;
