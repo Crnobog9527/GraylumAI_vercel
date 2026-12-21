@@ -45,11 +45,15 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         :location.hash.startsWith('#drafts')?{businesses:[{businessId:'b-live',revision:4,accounts:[]}]}
         :{accounts:[]})},list:{useQuery:()=>q(location.hash.startsWith('#drafts')?{drafts:[
         {draftId:'d-live',sessionId:'${DRAFT_SESSION}',projectId:'p-live',businessId:'b-live',businessName:'咖啡店',state:'draft',topicSessionId:'t-live'},
-        {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'}]}:[])},
+        {draftId:'d-ro',sessionId:'s-ro',projectId:'${DRAFT_PROJECT}',businessName:'书店',state:'draft',conversationDeleted:true,topicSessionId:'t-ro'},
+        {draftId:'11111111-2222-4333-8444-555555555555',sessionId:'s-pub',projectId:'p-pub',businessId:'b-pub',businessName:'花店',
+         state:'published'}]}:[])},
         conversations:{useQuery:()=>q([{sessionId:'${SESSION}',title:'周末选题讨论',lastActivityAt:'2026-10-13T00:00:00Z'},
           ...(location.hash==='#rename-slow'?[{sessionId:'${OTHER}',title:'第二个对话',lastActivityAt:'2026-10-12T00:00:00Z'}]:[])])},
         workUiChange:{useMutation:m},accountUiChange:{useMutation:m},
-        editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})}},
+        editLibrary:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push(input);return {revision:5};}})},
+        attachDraftAccount:{useMutation:()=>({isPending:false,mutateAsync:async input=>{window.renames.push({attach:input});
+          return {accountProjectId:'acc-1',businessId:'b-pub',platform:input.platform,account:'youtube-11111111',created:true};}})}},
       user:{getUserProfile:{useQuery:()=>{
         // '#drafts-late-profile': the account arrives after the lists (review of #2101), as on a slow first load.
         const late=location.hash==='#drafts-late-profile',[profile,setProfile]=React.useState(late?null:location.hash==='#drafts-on-screen'?{id:'u1'}:null);
@@ -563,6 +567,29 @@ it('待归类: renames a positioning through its business name', () => open(1280
   await ui.poll(() => page.evaluate(() => (window as unknown as Win).renames)).toEqual([expect.objectContaining({
     target: 'business', targetId: 'b-live', expectedRevision: 4, patch: { name: 'AI 餐饮摄影 · YouTube' } })]);
   await ui(input).toHaveCount(0);
+}, '#drafts'));
+
+// TOPIC-MULTI (Owner 2026-12-21): a finalized positioning under 待归类 is put under an account on the chosen platform.
+it('待归类: 归到账号 on a finalized positioning asks only the platform', () => open(1280, async page => {
+  await page.evaluate(() => { const c = crypto as Crypto & { randomUUID?: () => string };
+    if (!c.randomUUID) Object.defineProperty(c, 'randomUUID', { value: () => '00000000-0000-4000-8000-000000000002' }); });
+  const button = page.getByRole('button', { name: '花店 · 定位分析的更多操作' });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: '归到账号' }).click();
+  const dialog = page.getByRole('dialog', { name: '归到账号' });
+  await ui(dialog).toContainText('我的 YouTube 账号');
+  await dialog.getByRole('button', { name: '确定' }).click();
+  await ui(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as Win).renames))
+    .toEqual([{ attach: { draftId: '11111111-2222-4333-8444-555555555555', platform: 'youtube' } }]);
+  // A positioning still in progress offers no 归到账号.
+  const live = page.getByRole('button', { name: '咖啡店 · 定位分析的更多操作' });
+  await live.focus();
+  await page.keyboard.press('Enter');
+  await ui(page.getByRole('menuitem', { name: '归到账号' })).toHaveCount(0);
 }, '#drafts'));
 
 it('reaches the ⋯ button with Tab, which makes it visible', () => open(1280, async page => {

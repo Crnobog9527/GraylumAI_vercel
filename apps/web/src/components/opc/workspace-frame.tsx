@@ -12,6 +12,7 @@ import { accountDisplayName, membershipText } from '@/lib/account-presentation';
 import dynamic from 'next/dynamic';
 import { ContentErasureDialog } from './content-erasure-dialog';
 import { ConversationDeleteDialog } from './conversation-delete-dialog';
+import { AttachAccountDialog } from './attach-account-dialog';
 import { ConversationRow } from './conversation-row';
 import { DraftRow, type UnassignedDraft } from './draft-row';
 import { activeDraftOf, activeTopicsOf, groupsHolding, useRevealActiveDraft } from './rail-active-draft';
@@ -95,6 +96,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const conversationErasure=useConversationErasure(leaveConversation);
  const conversationRename=useConversationRename();
  const [deletingConversation,setDeletingConversation]=useState<{id:string;name:string;related?:string[]}|null>(null);
+ const [attaching,setAttaching]=useState<{draftId:string;name:string}|null>(null);
  function startErasure(kind:ContentErasureTarget['kind'],id:string,name:string,related?:string[]){setMenuId('');setErasing({target:{kind,id},name,related});}
  /** The row's "⋯" menu opens below its button, kept inside the window (ChatGPT/Claude style). */
  const menuTrigger=useRef<HTMLElement|null>(null);
@@ -317,6 +319,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
        onSave:()=>void draftRename.save(draft.businessId!),onCancel:draftRename.cancel}:undefined}
       menuOpen={menuId==='draft:'+draft.draftId} menuPosition={menuPosition} onCloseMenu={()=>setMenuId('')}
       onOpenMenu={event=>openRowMenu(event,'draft:'+draft.draftId)}
+      onAttach={()=>setAttaching({draftId:draft.draftId,name:shownBusinessName(draft.businessName,draft.createdAt)+' · 定位分析'})}
       onDeleteConversation={(id,name)=>setDeletingConversation({id,name,related:[draft.draftId]})}
       onDeleteDraft={(id,name)=>startErasure('artifact',id,name+' · 稿件与成果',[draft.draftId,...(draft.topicSessionId?[draft.topicSessionId]:[])])}/>
       {draft.topicSessionId&&!draft.conversationDeleted&&<RailTopicsRow draftId={draft.draftId} note="选题"
@@ -349,6 +352,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  {deletingConversation&&<ConversationDeleteDialog name={deletingConversation.name}
   onCancel={()=>setDeletingConversation(null)}
   onConfirm={()=>{const {id,related}=deletingConversation;setDeletingConversation(null);void conversationErasure.erase(id,related);}}/>}
+ {attaching&&<AttachAccountDialog draftId={attaching.draftId} name={attaching.name} onCancel={()=>setAttaching(null)}
+  onDone={()=>{setAttaching(null);void Promise.all([library.refetch(),drafts.refetch()]);}}/>}
  {erasing&&<ContentErasureDialog target={erasing.target} name={erasing.name} relatedIds={erasing.related}
   onClose={finished=>{const target=erasing.target;setErasing(null);if(finished)leaveErased(target);}}/>}
   {goldTools.dialogs}
