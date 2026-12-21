@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser } from '@playwright/test';
@@ -20,7 +19,8 @@ beforeAll(async () => {
       load(id: string) {
         if (id.endsWith('/trpc/client')) return `
           import {useState} from 'react';
-          const slots=['firecrawl','tikhub'].map(slot=>({slot,configured:false,last4:null,revision:0,
+          const slots=['openrouter','postforme','postforme_webhook','tikhub','parallel','firecrawl','resend','shotviva',
+            'heygen','heygen_webhook'].map(slot=>({slot,configured:false,last4:null,revision:0,
             updatedAt:null,updatedByEmail:null,source:'none'}));
           window.calls=[];
           const mutateAsync=input=>new Promise((resolve,reject)=>{
@@ -43,10 +43,10 @@ beforeAll(async () => {
   });
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  // Match CI's Playwright headless shell. Desktop Chrome can leave a network helper blocking teardown.
+  browser = await chromium.launch({ headless: true });
 }, 30000);
-afterAll(async () => { await browser?.close(); });
+afterAll(async () => { await browser?.close(); }, 30000);
 
 it.each(['success', 'failure', 'metadata-failure'])('serializes slots and preserves other drafts after %s', async outcome => {
   const page = await browser.newPage();
@@ -77,5 +77,27 @@ it.each(['success', 'failure', 'metadata-failure'])('serializes slots and preser
     } else {
       expect(await firecrawl.textContent()).toContain('已保存，末 4 位 test');
     }
+  } finally { await page.close(); }
+});
+
+
+it.each(['heygen', 'heygen_webhook'])('masks a simulated %s save independently of the other key', async slot => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: code });
+    const target = page.getByTestId('platform-secret-' + slot);
+    const other = page.getByTestId('platform-secret-' + (slot === 'heygen' ? 'heygen_webhook' : 'heygen'));
+    const input = target.locator('input');
+    await input.fill('synthetic-local-test');
+    expect(await input.getAttribute('type')).toBe('password');
+    await other.locator('input').fill('unsaved-local-draft');
+    await target.getByRole('button', { name: '保存' }).click();
+    expect(await page.evaluate('window.calls')).toEqual([slot]);
+    await page.evaluate('window.finish()');
+    await target.getByText(/已保存，末 4 位 test/).waitFor();
+    expect(await input.inputValue()).toBe('');
+    expect(await other.locator('input').inputValue()).toBe('unsaved-local-draft');
+    expect(await page.locator('body').textContent()).not.toContain('synthetic-local-test');
   } finally { await page.close(); }
 });

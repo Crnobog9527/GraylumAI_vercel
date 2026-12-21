@@ -57,3 +57,15 @@ it('blocks free membership, other deployments, unauthorized testers and logged-o
   await expect(caller(false).topics()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   expect(mocks.library).not.toHaveBeenCalled();
 });
+
+it('keeps membership with no final and rejects the old id when the same topic gets a new final', async () => {
+  const api = caller();
+  const library = await mocks.library();
+  const script = library.businesses[0].accounts[0].items[0].content[0];
+  script.status = 'draft';
+  await expect(api.topics()).resolves.toEqual({ member: true, topics: [] });
+  await expect(api.simulate(input)).rejects.toMatchObject({ code: 'CONFLICT' });
+  Object.assign(script, { status: 'final', version: 2, id: crypto.randomUUID(), body: '已经更新的口播稿' });
+  await expect(api.simulate(input)).rejects.toMatchObject({ code: 'CONFLICT' });
+  await expect(api.simulate({ ...input, versionId: script.id })).resolves.toMatchObject({ seconds: 2 });
+});

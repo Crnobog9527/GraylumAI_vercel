@@ -12,9 +12,10 @@ const migrationPath = 'packages/db/migrations/0259_platform_secrets.sql';
 // PAY-NOTIFY extends the slot list in place (adds 'resend'), INTEGRATION-SHOTVIVA adds 'shotviva'; reapplying 0259 alone
 // restores six slots.
 const slotExtensions = readdirSync(new URL('../../migrations/', import.meta.url))
-  .filter(f => f.endsWith('_payment_notices.sql') || f.endsWith('_shotviva_connector.sql')).sort()
+  .filter(f => f.endsWith('_payment_notices.sql') || f.endsWith('_shotviva_connector.sql') || f.endsWith('_avatar_video_preparation.sql')).sort()
   .map(f => `packages/db/migrations/${f}`);
-const extensionSlots = slotExtensions.map(f => f.endsWith('_payment_notices.sql') ? 'resend' : 'shotviva');
+const extensionSlots = slotExtensions.flatMap(f => f.endsWith('_avatar_video_preparation.sql')
+  ? ['heygen','heygen_webhook'] : [f.endsWith('_payment_notices.sql') ? 'resend' : 'shotviva']);
 const reapply = async () => { for (const path of [migrationPath, ...slotExtensions]) await c.query(read(path)); };
 const db = await localDb(), c = db.client;
 const report = { build: db.build, migration: '0259', checks: [] };
@@ -101,7 +102,7 @@ try {
   report.checks.push('deny: user, suspended, deleted and unknown actors; invalid input refused without echoing it; no audit');
 
   const first = await set('openrouter', fake('a1b2'), 0, admin);
-  assert.equal(first.length, 6 + slotExtensions.length);
+  assert.equal(first.length, 6 + extensionSlots.length);
   assert.ok(!JSON.stringify(first).includes(CANARY));
   const s1 = await status('openrouter');
   assert.deepEqual({ ...s1, updatedAt: null }, { slot: 'openrouter', configured: true, last4: 'a1b2', revision: 1,

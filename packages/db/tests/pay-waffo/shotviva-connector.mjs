@@ -54,14 +54,22 @@ export async function shotvivaConnectorCases({ admin, service, connect }) {
 
   // The partner-key slot: listed, empty until the Owner enters it, unknown slots still refused.
   const slots = (await service.query('SELECT platform_secret_status() v')).rows[0].v.map(row => row.slot);
-  assert.equal(slots.at(-1), 'shotviva');
+  assert.deepEqual(slots.slice(-3), ['shotviva', 'heygen', 'heygen_webhook']);
   assert.equal((await service.query("SELECT platform_secret_read('shotviva') v")).rows[0].v, null);
   await assert.rejects(() => service.query("SELECT platform_secret_read('shotviva2') v"), e => e.code === '23514');
   await assert.rejects(() => admin.query("INSERT INTO platform_secrets(slot,vault_secret_id,last4,revision) VALUES('shotviva2',gen_random_uuid(),'abcd',1)"),
     e => e.code === '23514');
 
-  // Re-running the migration changes nothing.
+  // Replaying Shotviva temporarily restores the eight-slot contract. Reapply the later extension and check the upgrade.
   await admin.query(readFileSync(resolve(migrations, file), 'utf8'));
+  const status = async () => (await service.query('SELECT platform_secret_status() v')).rows[0].v;
+  const legacy = await status();
+  assert.equal(legacy.length, 8);
+  assert.equal(legacy.at(-1).slot, 'shotviva');
+  await admin.query(readFileSync(resolve(migrations, '0572_avatar_video_preparation.sql'), 'utf8'));
+  const upgraded = await status();
+  assert.deepEqual(upgraded.slice(0, 8), legacy);
+  assert.deepEqual(upgraded.map(row => row.slot), slots);
   assert.equal(await privilege('authenticated', 'UPDATE'), false);
   assert.equal((await admin.query('SELECT shotviva_account_id FROM profiles WHERE id=$1', [b])).rows[0].shotviva_account_id, account);
   return ['shotviva-id-service-write-only', 'shotviva-id-no-index', 'shotviva-id-user-direct-write-denied',
