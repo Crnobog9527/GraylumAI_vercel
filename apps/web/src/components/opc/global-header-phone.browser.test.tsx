@@ -32,11 +32,13 @@ beforeAll(async () => {
         if (id !== entry) return;
         return `import {createRoot} from 'react-dom/client';
           import {GlobalHeader} from '@/components/opc/rail-view';
-          import ${JSON.stringify(src + 'components/opc/workspace-frame.module.css')};
+          import styles from ${JSON.stringify(src + 'components/opc/workspace-frame.module.css')};
           const language=<button type="button" aria-label="语言：简体中文" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 8px',fontSize:12,lineHeight:'16px'}}>
             <svg width="16" height="16" aria-hidden="true"/><span>简</span></button>;
           // Exercise the shared header even with its optional menu button occupying space.
-          createRoot(document.getElementById('root')).render(<div><GlobalHeader area="library" onOpenNav={()=>{}} end={language}/></div>);`;
+          const studio=location.pathname==='/app/avatar-video';
+          createRoot(document.getElementById('root')).render(<div className={studio?styles.workspace:undefined} data-tabs="">
+            <GlobalHeader dataReview={studio} area={studio?'avatar-video':'library'} onOpenNav={()=>{}} end={language}/></div>);`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'GlobalHeaderPhoneTest', formats: ['iife'] } },
   });
@@ -100,3 +102,27 @@ it('1280px: the word "Graylum" shows beside the logo and there is no menu button
   expect(m.menu).toBeNull();
   expect(Math.min(...m.linkFont)).toBe(14);
 }, 20000);
+
+for (const width of [320, 360, 390, 1280]) {
+  it(`studio host at ${width}px: 数字分身 follows 资料库, fits and is the only current page`, async () => {
+    const tab = await browser.newPage({ viewport: { width, height: 700 } });
+    try {
+      await tab.route('**/*', route => route.request().isNavigationRequest()
+        ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort());
+      await tab.goto('https://auth-staging.graylum.com/app/library');
+      const nav = tab.getByRole('navigation', { name: '全局导航' });
+      const studio = nav.getByRole('link', { name: '数字分身' });
+      await studio.click({ timeout: 3000 });
+      await tab.waitForURL('https://auth-staging.graylum.com/app/avatar-video', { timeout: 3000 });
+      await studio.waitFor({ timeout: 3000 });
+      expect(await nav.getByRole('link').allInnerTexts()).toEqual([
+        '首页', '对话', '资料库', '数字分身', ...(width >= 640 ? ['发布排期', '数据复盘', '功能广场'] : []), '个人中心',
+      ]);
+      expect(await nav.locator('[aria-current="page"]').allInnerTexts()).toEqual(['数字分身']);
+      expect(await studio.getAttribute('href')).toBe('/app/avatar-video');
+      expect(await nav.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      for (const link of await nav.getByRole('link').all()) await link.click({ trial: true, timeout: 2000 });
+    } finally { await tab.close(); }
+  }, 20000);
+}

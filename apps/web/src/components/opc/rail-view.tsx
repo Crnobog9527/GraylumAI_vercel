@@ -3,6 +3,7 @@ import type { CSSProperties, KeyboardEvent, ReactNode, Ref, SyntheticEvent } fro
 import Link from 'next/link';
 import { ArrowRight, ChevronDown, Ellipsis, Grid2X2, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react';
 import { ANNOUNCEMENT } from '@/lib/announcement';
+import { useAvatarVideoNav } from './use-avatar-video-nav';
 import { HoverPrefetchLink } from './hover-prefetch-link';
 import styles from './workspace-frame.module.css';
 import { AccountAvatar } from '../profile/AccountAvatar';
@@ -18,7 +19,7 @@ import { AccountAvatar } from '../profile/AccountAvatar';
  * Which page the shell is around. `tools` is the phone's 功能 page and `history` its 对话 page (the rail's own list, shown as
  * the page): both exist for a phone's bottom bar (phone-tabs.tsx) and look like any other area on a computer.
  */
-export type RailArea = 'chat' | 'library' | 'topics' | 'marketplace' | 'search' | 'start' | 'review' | 'schedule' | 'tools' | 'history'
+export type RailArea = 'chat' | 'library' | 'avatar-video' | 'topics' | 'marketplace' | 'search' | 'start' | 'review' | 'schedule' | 'tools' | 'history'
   | 'integrations' | 'home' | 'profile';
 type Click = (event: SyntheticEvent<HTMLElement>) => void;
 
@@ -26,18 +27,20 @@ type Click = (event: SyntheticEvent<HTMLElement>) => void;
  * Top bar: logo, the main pages, and the phone menu button. `end` sits on the right of the bar (the language switch).
  * Owner 2026-12-20 (g-graylum#1205/#1208): the pages that are not one conversation moved here from the rail — 资料库, 发布排期,
  * 数据复盘 (both while the data review is switched on, `dataReview`) and 功能广场; 集成 is reached from 个人中心. A phone's bar keeps
- * 首页, 对话 and 个人中心 (wideOnly): its bottom bar's 功能 page lists the others.
+ * 首页, 对话 and 个人中心, plus 资料库 and 数字分身 together where the studio is available.
  */
 export function GlobalHeader({ area, onOpenNav, end, dataReview = false }: { area: RailArea; onOpenNav?: () => void; end?: ReactNode;
   dataReview?: boolean }) {
+  const studio = useAvatarVideoNav();
   const at = (...areas: RailArea[]) => areas.includes(area) ? 'page' as const : undefined;
   return <header className={styles.global}>
     <Link prefetch={false} href="/app" className={styles.brand}><img src="/graylum-logo.png" alt="" />Graylum</Link>
     <button type="button" className={styles.mobileGlobalMenu} aria-label="打开导航" onClick={onOpenNav}><Grid2X2 size={17}/></button>
-    <nav aria-label="全局导航"><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
+    <nav aria-label="全局导航" className={studio ? styles.studioNav : undefined}><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
       <Link prefetch={false} href="/app/positioning" aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
-      <Link prefetch={false} href="/app/library" className={styles.wideOnly} aria-current={at('library')}>
+      <Link prefetch={false} href="/app/library" className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
         资料库</Link>
+      {studio && <a href="/app/avatar-video" aria-current={at('avatar-video')}>数字分身</a>}
       {dataReview && <Link prefetch={false} href="/app/publish-schedule" className={styles.wideOnly} aria-current={at('schedule')}>
         发布排期</Link>}
       {dataReview && <Link prefetch={false} href="/app/publish-monitor" className={styles.wideOnly} aria-current={at('review')}>

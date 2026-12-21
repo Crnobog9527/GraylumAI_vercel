@@ -10,5 +10,5 @@ export const dynamic = 'force-dynamic';
 export default async function Page() {
   try { stagingRuntimeWindow(process.env, true); } catch { notFound(); }
   if ((await headers()).get('host') !== 'auth-staging.graylum.com') notFound();
-  return <WorkspaceFrame area="library"><Studio allowRehearsal /></WorkspaceFrame>;
+  return <WorkspaceFrame area="avatar-video"><Studio allowRehearsal /></WorkspaceFrame>;
 }
