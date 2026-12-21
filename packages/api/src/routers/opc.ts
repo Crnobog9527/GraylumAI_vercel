@@ -1,5 +1,6 @@
 import { listSessionMinutes, sessionMinutesList } from '../services/opc/sessionMinutes';
 import { archiveBusinessInput, archiveBusiness, listBusinesses } from '../services/opc/businessArchive';
+import { attachDraftAccount, draftAttachInput } from '../services/opc/draftAttach';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { capturePendingInput, captureResolveInput } from "../services/opc/capture";
 import { z } from "zod";
@@ -107,6 +108,9 @@ export const opcRouter = router({
     try { return await ctx.opc.catalog(ctx.pickerRead); } catch (cause) { throw stagingProcedureError(cause, path); }
   }),
   list: readProcedure.query(({ ctx }) => ctx.opc.list()),
+  // TOPIC-MULTI: a finalized positioning under 待归类 gets an account (draftAttach.ts).
+  attachDraftAccount: procedure.input(draftAttachInput)
+    .mutation(({ ctx, input }) => attachDraftAccount(() => ctx.opc.list(), ctx.supabaseAdmin, ctx.profileId, input)),
   // DB-PERF step 2: the home page's first screen (accounts' positioning drafts and the draft list) in one database call.
   home: readProcedure.query(({ ctx }) => ctx.opc.home()),
   conversations: readProcedure.query(async ({ ctx }) => {

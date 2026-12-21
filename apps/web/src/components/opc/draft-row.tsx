@@ -21,7 +21,7 @@ export type DraftRename = { editing: boolean; value: string; busy: boolean; onVa
  * row of 2026-10-14. The menu also renames the positioning.
  */
 export function DraftRow({ draft, review, active = false, menuOpen, menuPosition, onOpenMenu, onCloseMenu, onDeleteConversation, onDeleteDraft,
-  rename }: {
+  rename, onAttach }: {
   draft: UnassignedDraft;
   /** The newest jury review's mark while it runs or waits for the chapter choices (fusionReview.mine). */
   review?: string | null;
@@ -34,6 +34,8 @@ export function DraftRow({ draft, review, active = false, menuOpen, menuPosition
   onDeleteConversation: (sessionId: string, name: string) => void;
   onDeleteDraft: (projectId: string, name: string) => void;
   rename?: DraftRename;
+  /** 归到账号, offered for a finalized positioning (TOPIC-MULTI). */
+  onAttach?: () => void;
 }) {
   const name = shownBusinessName(draft.businessName, draft.createdAt) + ' · 定位分析';
   const status = (draft.conversationDeleted ? '对话已删除 · 只读' : draft.state === 'published' ? '已确认' : '进行中')
@@ -53,6 +55,8 @@ export function DraftRow({ draft, review, active = false, menuOpen, menuPosition
     {menuOpen && <div className={styles.workMenu} style={menuPosition} role="menu">
       {rename && draft.businessId && !draft.conversationDeleted
         && <button role="menuitem" onClick={() => { onCloseMenu(); rename.onStart(); }}>重命名</button>}
+      {onAttach && draft.state === 'published' && !draft.conversationDeleted
+        && <button role="menuitem" onClick={() => { onCloseMenu(); onAttach(); }}>归到账号</button>}
       {draft.conversationDeleted
         ? <button role="menuitem" className={styles.danger}
           onClick={() => { onCloseMenu(); onDeleteDraft(draft.projectId!, name); }}>永久删除稿件与成果</button>
