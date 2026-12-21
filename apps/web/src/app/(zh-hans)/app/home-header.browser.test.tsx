@@ -13,8 +13,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
  * UI-UNIFY A4 validation on staging: the /app home header at 390px hid the credits link, but the handoff needs language, credits and the
  * avatar on the right on a phone. The real GlobalHeader with the home page's own CSS in Chrome: all three show, the header does not
  * overflow at 360px and nothing overlaps; the menu button (no rail to open here) stays hidden.
- * MOBILE-UX (Owner 2026-11-12, phone plan A): a phone goes round the product by its bottom bar, so the top bar's three links
- * (首页 / 对话 / 个人中心) no longer show under 640px; the logo stands at the left and the three on the right as before.
+ * The three global links must also be visible and usable with the home page styles applied.
  */
 let browser: Browser;
 let page: string;
@@ -38,7 +37,7 @@ beforeAll(async () => {
           import {GlobalHeader} from '@/components/opc/rail-view';
           import styles from ${JSON.stringify(src + 'app/(zh-hans)/app/home.module.css')};
           const credits=new URLSearchParams(location.search).get('c')||'12,500';
-          createRoot(document.getElementById('root')).render(<div className={styles.home}><GlobalHeader area="search" end={<div className={styles.headerEnd}>
+          createRoot(document.getElementById('root')).render(<div className={styles.home}><GlobalHeader area="home" dataReview end={<div className={styles.headerEnd}>
             <button type="button" aria-label="语言" className={styles.language}>简</button><a href="/app/profile?tab=subscription">{credits} 积分</a>
             <a href="/app/profile" aria-label="个人中心" className={styles.avatar}>L</a></div>}/></div>);`;
       } }],
@@ -55,28 +54,31 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-for (const width of [390, 360]) {
+for (const width of [390, 360, 320]) {
   for (const credits of ['500', '12,500']) {
     it(`${width}px with ${credits} credits: language, credits and avatar show on the right, no overflow or overlap`, async () => {
       const tab = await browser.newPage({ viewport: { width, height: 700 } });
       try {
         await tab.setContent(page.replace(/new URLSearchParams\(location\.search\)\.get\(['"]c['"]\)\s*\|\|\s*['"]12,500['"]/, JSON.stringify(credits)));
+        const nav = tab.getByRole('navigation', { name: '全局导航' });
+        const links = nav.getByRole('link');
+        expect(await links.allInnerTexts()).toEqual(['首页', '对话', '个人中心']);
+        expect(await nav.locator('[aria-current="page"]').innerText()).toBe('首页');
+        for (const link of await links.all()) await link.click({ trial: true, timeout: 2000 });
         const measured = await tab.evaluate(() => {
           const box = (element: Element | null) => { const r = element?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, width: r.width } : null; };
           const visible = (element: Element | null | undefined) => Boolean(element) && getComputedStyle(element as Element).display !== 'none';
-          const nav = document.querySelector('header nav');
           const brand = document.querySelector('header > a');
           const language = document.querySelector('header button[aria-label="语言"]');
           const creditsLink = [...document.querySelectorAll('header a')].find(link => /积分/.test(link.textContent ?? ''));
           const avatar = document.querySelector('header a[aria-label="个人中心"]');
-          return { overflow: document.documentElement.scrollWidth - innerWidth, navShown: visible(nav), brand: box(brand), language: box(language), credits: box(creditsLink ?? null),
+          return { overflow: document.documentElement.scrollWidth - innerWidth, brand: box(brand), language: box(language), credits: box(creditsLink ?? null),
             avatar: box(avatar), menuHidden: !visible(document.querySelector('header button[aria-label="打开导航"]')), shown: [language, creditsLink, avatar].every(visible) };
         });
         expect(measured.shown, 'language, credits and avatar are all visible').toBe(true);
         expect(measured.menuHidden, 'the menu button has no rail to open on this page').toBe(true);
         expect(measured.overflow).toBeLessThanOrEqual(0);
         // In order, left to right, with no overlap and inside the viewport.
-        expect(measured.navShown, 'the three links are the bottom bar\'s on a phone').toBe(false);
         const row = [measured.brand!, measured.language!, measured.credits!, measured.avatar!];
         for (let index = 1; index < row.length; index++) expect(row[index].left, `item ${index} overlaps the previous one`).toBeGreaterThanOrEqual(row[index - 1].right - 0.5);
         expect(row[row.length - 1].right).toBeLessThanOrEqual(width);

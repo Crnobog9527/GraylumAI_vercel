@@ -162,12 +162,11 @@
 @media(max-width:639px){.bottomPopover:has(.profileHead){width:auto}}
 /*
  * A phone with the bottom bar (PhoneTabs; Owner 2026-11-12, phone plan A: every area but the conversation and topics pages, marked
- * data-tabs). The bar is the way round the product, so the top bar keeps only the logo and what stands at its right, the button that
- * opened the drawer goes, and the page ends above the bar (56px and the home indicator's inset).
+ * data-tabs). Hide only the drawer button. Keep the three global links and end the page above the bottom bar.
  */
 .phoneTitle{display:none}
 @media(max-width:639px){
- .workspace[data-tabs] .mobileGlobalMenu,.workspace[data-tabs] .global nav{display:none}
+ .workspace[data-tabs] .mobileGlobalMenu{display:none}
  .workspace[data-tabs] .shell,.workspace[data-tabs] .shell.withRight{height:calc(100dvh - 96px - 56px - env(safe-area-inset-bottom, 0px) - var(--consent-bar-space, 0px))}
  .workspace[data-tabs] .shell.noNotice{height:calc(100dvh - 56px - 56px - env(safe-area-inset-bottom, 0px) - var(--consent-bar-space, 0px))}
  /* The 对话 page: the rail's own list of platforms, accounts and work is the page. Its function links are the 功能 page's, and its

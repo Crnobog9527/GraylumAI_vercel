@@ -224,6 +224,9 @@ it('the new-conversation page on a phone keeps the site bar and the bottom bar: 
   try {
     await ui(page.locator('header').first()).toBeVisible();
     await ui(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+    const top = page.getByRole('navigation', { name: '全局导航' });
+    expect(await top.getByRole('link').allInnerTexts()).toEqual(['首页', '对话', '个人中心']);
+    expect(await top.locator('[aria-current="page"]').innerText()).toBe('对话');
     await ui(page.getByRole('link', { name: '对话', exact: true }).and(page.locator('[href="/app/chats"]:not([aria-current])'))).toHaveCount(0);
     expect((await box(page, 'main')).bottom).toBeLessThanOrEqual(800 - 56);
     expect(errors).toEqual([]);
