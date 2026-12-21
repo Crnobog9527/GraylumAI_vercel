@@ -11,7 +11,10 @@ AS $function$
 DECLARE scope jsonb;bid uuid;pid uuid;did uuid;
 BEGIN
  IF t->>'sessionId' IS NOT NULL THEN
-  SELECT s.scope INTO scope FROM runtime_sessions s WHERE s.id=(t->>'sessionId')::uuid AND s.actor_id=a;
+  SELECT s.scope,s.chat_account_id INTO scope,pid FROM runtime_sessions s WHERE s.id=(t->>'sessionId')::uuid AND s.actor_id=a;
+  IF pid IS NOT NULL THEN
+   RETURN (SELECT ac.business_id FROM opc_accounts ac WHERE ac.actor_id=a AND ac.project_id=pid);
+  END IF;
  ELSE scope:=t; END IF;
  did:=coalesce(scope->>'draftId',t->>'draftId')::uuid;
  pid:=coalesce(scope->>'workItemId',scope->>'projectId')::uuid;

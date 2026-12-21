@@ -94,6 +94,16 @@ BEGIN
     IF EXISTS (SELECT 1 FROM account_erasure_requests WHERE profile_id = p_actor_id) THEN
       RAISE EXCEPTION 'TURN_ACCOUNT_ERASING' USING ERRCODE='42501';
     END IF;
+    -- Account chats retain their ordinary billing scope. The profile lock serializes admission
+    -- with opc_business_archive. Guard every new turn (including resume) before any reserve.
+    IF s.chat_account_id IS NOT NULL THEN
+      IF NOT EXISTS (SELECT 1 FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+        WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id
+          AND ac.erased_at IS NULL AND b.erased_at IS NULL) THEN
+        RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501';
+      END IF;
+      PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('sessionId',p_session_id));
+    END IF;
     IF p_resume_of IS NULL THEN
       -- A jury (or its adoption) runs on the report's draft conversation without occupying it (V2-7b): the conversation stays
       -- usable while a review advances or waits, as before; one review per user is the review record's own rule.

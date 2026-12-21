@@ -33,6 +33,22 @@ function helpers({c,one,open,begin,identity,record,close,policy}){
 export async function topicCases(t){
  const {c,one,refusal,report,balance,account,open,close,peer}=t;
  const {source,read,pol,item,topicTurn,save,adopt,events,accounts}=helpers(t);
+ // Account-bound chat activity blocks profile archival, and a completed archive blocks paid turns.
+ {
+  const a=await account(1000),src=await source(a);
+  const accountId=await one('select project_id v from opc_accounts where actor_id=$1 and account_key=$2',[a.actor,src.account]);
+  const {sessionId:session}=await one('select opc_account_chat_start($1,$2,$3) v',[a.actor,randomUUID(),accountId]);
+  const archive=()=>one('select opc_business_archive($1,$2) v',[a.actor,src.business]);
+  const turn=await open(a,{session});
+  assert.match(await refusal(archive()),/OPC_BUSINESS_BUSY/);
+  await close(a,turn.turnId);
+  await archive();
+  const credits=await balance(a);
+  assert.match(await refusal(open(a,{session})),/OPC_BUSINESS_ARCHIVED/);
+  assert.equal(await balance(a),credits);
+  assert.equal((await one('select turn_session_view($1,$2) v',[a.actor,session])).messages.length,2);
+  report.checks.push('account chat: busy archive refused, archived messages readable, new turn refused before charging');
+ }
  // TOPIC-MULTI: a pre-migration session and two simultaneous new conversations on the same draft.
  {
   const a=await account(1000),src=await source(a),first=src.topicSession;

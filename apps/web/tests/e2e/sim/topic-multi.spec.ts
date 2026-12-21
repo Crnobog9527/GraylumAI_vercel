@@ -83,13 +83,17 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await page.getByRole('link',{name:/第一周选题/}).first().click();
   await expect(box).toHaveText('原来的草稿');
   await page.goto('/app/chats');
-  await page.getByRole('button',{name:'对话 2的更多操作'}).focus();
-  await page.keyboard.press('Enter');
-  await page.getByRole('menuitem',{name:'删除对话',exact:true}).click();
+  async function deleteSecond(){
+    // The rail closes menus on scroll. Bring the trigger fully into view before opening it.
+    const trigger=page.getByRole('button',{name:'对话 2的更多操作'});
+    await trigger.evaluate(node=>node.scrollIntoView({block:'center'}));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await trigger.click();
+    await page.getByRole('menuitem',{name:'删除对话',exact:true}).click();
+  }
+  await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'对话 2的更多操作'}).focus();
-  await page.keyboard.press('Enter');
-  await page.getByRole('menuitem',{name:'删除对话',exact:true}).click();
+  await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
   await expect.poll(async () => (await sql`select count(*)::int as n from opc_topic_workspaces
     where actor_id=${actor} and draft_id=${src.draft} and erased_at is null`)[0].n).toBe(1);
