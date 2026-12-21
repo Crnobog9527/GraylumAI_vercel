@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { heygen, type Render, type Identity } from './heygen';
 import { cleanup, collect, train, type Receipt } from './workflow';
-import { estimate, previewOutcome } from './estimate';
+import { simulationRecovery } from './recovery';
+import { estimate } from './estimate';
 import { media } from './storage';
 
 // Run the adapter against isolated in-memory fixtures. No user recording, Vault, bucket, network or credit operations.
@@ -54,10 +55,19 @@ export async function simulate(input: Render & { kind: Identity['kind'] }) {
   }, async receipt => { if ('resource' in receipt) receipts.push(receipt); });
   const id = await api.render(job, identity, input);
   receipts.push({ resource: 'videos', id });
-  const result = await collect(api, id, store, send);
-  if (result.status !== 'completed' || !blobs.has(result.path)) throw new Error('INCOMPLETE_SIMULATION');
+  let storedSeconds = 0;
+  const recovery = simulationRecovery({
+    videoId: id, startedAt: Date.now(), quote,
+    collect: async () => {
+      const result = await collect(api, id, store, send);
+      if (result.status === 'completed' && blobs.has(result.path)) storedSeconds = result.seconds;
+      return result;
+    },
+  });
+  const preview = await recovery.poll();
+  if (preview.action !== 'settle' || !storedSeconds) {
+    throw new Error('INCOMPLETE_SIMULATION');
+  }
   await cleanup(api, receipts);
-  const preview = previewOutcome(quote, result, 0);
-  if (preview.action !== 'settle') throw new Error('INCOMPLETE_SIMULATION');
-  return { seconds: result.seconds, credits: preview.credits };
+  return { seconds: storedSeconds, credits: preview.credits };
 }
