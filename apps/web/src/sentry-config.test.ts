@@ -8,6 +8,7 @@ vi.mock('@sentry/nextjs', () => ({
   init,
   replayIntegration,
   httpIntegration: vi.fn(() => ({ name: 'Http' })),
+  withStaticSpan: vi.fn(callback => callback),
   captureRouterTransitionStart: vi.fn(),
 }));
 afterEach(() => {
@@ -30,7 +31,15 @@ describe('Sentry runtime sampling and replay privacy', () => {
     expect(replayIntegration).not.toHaveBeenCalled();
     expect(init.mock.calls[2][0]).toMatchObject({ replaysOnErrorSampleRate: 0, replaysSessionSampleRate: 0 });
     for (const [options] of init.mock.calls) {
-      expect(options).toMatchObject({ sendDefaultPii: false });
+      // Sentry 11 collects these unless each one is turned off (it replaced sendDefaultPii: false).
+      expect(options.dataCollection).toMatchObject({
+        userInfo: false, cookies: false, httpHeaders: { request: false, response: false }, httpBodies: [], urlQueryParams: false,
+        genAI: { inputs: false, outputs: false }, mcp: { inputs: false, outputs: false }, databaseQueryData: false, queues: false,
+      });
+      // Span streaming would skip beforeSendTransaction.
+      expect(options.traceLifecycle).toBe('static');
+      expect(typeof options.beforeSendSpan).toBe('function');
+      expect(options.integrations).toContainEqual(expect.objectContaining({ name: 'ScrubTraceHeader' }));
       expect(typeof options.beforeSend).toBe('function');
       expect(typeof options.beforeSendTransaction).toBe('function');
       expect(typeof options.beforeBreadcrumb).toBe('function');

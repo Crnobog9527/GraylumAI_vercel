@@ -7,7 +7,7 @@ const { withSentryConfig, validateRedisEnvForBuild } = vi.hoisted(() => ({
   withSentryConfig: vi.fn((config, _options) => config),
   validateRedisEnvForBuild: vi.fn(),
 }));
-vi.mock('@sentry/nextjs', () => ({ withSentryConfig }));
+vi.mock('@sentry/nextjs/config', () => ({ withSentryConfig }));
 vi.mock('../../packages/api/src/lib/envValidator', () => ({ validateRedisEnvForBuild }));
 
 afterEach(() => {
