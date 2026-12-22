@@ -98,17 +98,17 @@ const routes = (channel = 'stripe', version = 4) => ({version, newPurchaseChanne
 it('switches to Waffo and back with the exact read version through the audited endpoint', async () => {
   const { page, errors } = await open(routes());
   try {
-    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Stripe（主渠道）');
+    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Stripe（备用渠道）');
     await browserExpect(page.getByTestId('admin-payment-readiness')).toHaveCount(0);
     await browserExpect(page.getByText('切换只影响新建订单；商品映射、准入和支付结果仍按原订单核对。')).toBeVisible();
     await page.getByTestId('admin-payment-channel-option-waffo').click();
-    await browserExpect(page.getByText('切到 Waffo 后，所有新购买均为一次性付款', {exact:false})).toBeVisible();
+    await browserExpect(page.getByText('测试站 Waffo 银行卡订阅自动续费', {exact:false})).toBeVisible();
     await page.getByTestId('admin-payment-channel-save').click();
     await browserExpect(page.getByText('已保存，重新读取确认无误。')).toBeVisible();
-    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Waffo（应急，一次性付款）');
+    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Waffo（主渠道）');
     await page.getByTestId('admin-payment-channel-option-stripe').click();
     await page.getByTestId('admin-payment-channel-save').click();
-    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Stripe（主渠道）');
+    await browserExpect(page.getByTestId('admin-payment-channel-current')).toContainText('Stripe（备用渠道）');
     expect(await page.evaluate('window.saves')).toEqual([
       {expectedVersion:4,channel:'waffo'}, {expectedVersion:5,channel:'stripe'},
     ]);

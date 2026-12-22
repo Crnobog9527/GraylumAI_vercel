@@ -20,6 +20,11 @@ describe('Waffo checkout intent', () => {
     expect(request.orderMerchantExternalId).toBe(input.order.id);
     expect(buildWaffoCheckoutRequest({ ...input, order: { ...input.order, offer_kind: 'standard' } }).withTrial).toBe(false);
   });
+  it('uses a monthly regular price and disables the historical 30-day trial for exclusive pricing', () => {
+    const request = buildWaffoCheckoutRequest({ ...input, order: { ...input.order,
+      purchase_snapshot: { ...snapshot, tax_behavior: 'exclusive' } } });
+    expect(request).toMatchObject({ withTrial: false, priceSnapshot: { amount: '69.00', taxIncluded: false } });
+  });
   it('blocks live and changed founder prices', () => {
     expect(() => buildWaffoCheckoutRequest({ ...input, order: { ...input.order, payment_mode: 'live' } })).toThrow();
     expect(() => buildWaffoCheckoutRequest({ ...input, order: { ...input.order, offer_kind: 'founder' } })).toThrow();

@@ -18,12 +18,21 @@ BEGIN
  SELECT * INTO t FROM tickets WHERE id=p_ticket FOR SHARE;
  IF NOT FOUND OR t.user_id IS DISTINCT FROM o.user_id OR t.category<>'billing'
    OR t.is_deleted IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'PAY_REFUND_TICKET_MISMATCH'; END IF;
+ IF o.payment_channel='waffo' AND o.mode='subscription' AND o.payment_mode='test' AND o.auto_renew AND o.payment_method='card' THEN
+  IF o.item_type IS DISTINCT FROM 'membership_plan' OR o.purchase_snapshot->>'tax_behavior' IS DISTINCT FROM 'exclusive'
+    OR EXISTS(SELECT 1 FROM payment_orders earlier WHERE earlier.subscription_id=o.subscription_id
+      AND earlier.entitlement_start<o.entitlement_start AND earlier.fulfilled_at IS NOT NULL)
+    OR o.entitlement_end<=now() OR EXISTS(SELECT 1 FROM payment_orders later WHERE later.subscription_id=o.subscription_id
+      AND later.entitlement_start>o.entitlement_start AND later.fulfilled_at IS NOT NULL)
+   THEN RAISE EXCEPTION 'PAY_REFUND_ORDER_UNAVAILABLE'; END IF;
+ ELSE
  IF o.item_type IS DISTINCT FROM 'credit_package' AND NOT (o.item_type='membership_plan' AND (o.payment_channel='stripe' AND o.payment_method IN ('wechat_pay','alipay') OR o.payment_channel='waffo'
      AND o.mode='payment' AND o.provider_payment_method IN ('card','alipay'))
    AND o.auto_renew IS NOT TRUE) THEN RAISE EXCEPTION 'PAY_REFUND_TYPE_NOT_IMPLEMENTED'; END IF;
  IF NOT (o.payment_channel='stripe' OR o.payment_channel='waffo' AND o.mode='payment'
      AND NOT o.auto_renew AND o.provider_payment_method IN ('card','alipay')) OR NOT pay_method_mode_allowed(o.payment_channel,o.payment_mode)
    OR o.merchant_namespace IS NULL THEN RAISE EXCEPTION 'PAY_REFUND_TEST_STRIPE_ONLY'; END IF;
+ END IF;
  IF o.status IS DISTINCT FROM 'completed' OR o.payment_status IS DISTINCT FROM 'paid'
    OR o.fulfilled_at IS NULL OR o.purchase_snapshot IS NULL OR o.amount_total<=0
    OR o.refund_approval->>'status' IN ('dispatching','pending','succeeded','failed','review_required')
@@ -32,7 +41,7 @@ BEGIN
    OR p_cash->>'merchant' IS DISTINCT FROM o.merchant_namespace OR p_cash->>'mode' IS DISTINCT FROM o.payment_mode
    OR p_cash->>'currency' IS DISTINCT FROM o.currency
    OR (p_cash->>'paidMinor')::integer IS DISTINCT FROM o.amount_total
-   OR coalesce((p_cash->>'taxMinor')::integer,0)<>0 AND o.payment_method IS DISTINCT FROM 'card'
+   OR coalesce((p_cash->>'taxMinor')::integer,0)<>0 AND o.payment_method IS DISTINCT FROM 'card' AND o.payment_channel<>'waffo'
    OR p_cash->>'refundedMinor' IS DISTINCT FROM '0'
    OR p_cash->>'refundCount' IS DISTINCT FROM '0' OR p_cash->>'disputed' IS DISTINCT FROM 'false'
    OR nullif(p_cash->>'chargeId','') IS NULL
@@ -43,7 +52,8 @@ BEGIN
    THEN RAISE EXCEPTION 'PAY_REFUND_CASH_EVIDENCE_INVALID'; END IF;
  -- PAY-STRIPE-MP: an international card pack (Managed Payments) charged the pre-tax amount plus the tax recorded
  -- for its payment (0237); the Stripe evidence must carry exactly that tax, and it is refunded in full.
- IF o.payment_channel='stripe' AND o.payment_method='card' THEN
+ IF (o.payment_channel='stripe' AND o.payment_method='card') OR
+    (o.payment_channel='waffo' AND o.purchase_snapshot->>'tax_behavior'='exclusive') THEN
   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(o.payment_amount_facts,'[]'::jsonb)) f
     WHERE f->>'kind'='tax' AND f->>'evidence_ref'=p_cash->>'paymentIntentId') THEN RAISE EXCEPTION 'PAY_REFUND_TAX_PENDING'; END IF;
   SELECT coalesce(sum(round((f->>'amount')::numeric*100)),0)::integer INTO tax

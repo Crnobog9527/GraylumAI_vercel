@@ -23,6 +23,21 @@ describe('Pancake test operation transport', () => {
       detail: { category: 'timeout', path: '/v1/actions/subscription-order/cancel-order' } });
     expect(request).toHaveBeenCalledTimes(2);
   });
+  it('limits the first-month coupon to one product, one redemption and test mode', async () => {
+    const order = '00000000-0000-4000-8000-000000000001';
+    const coupon = { id: 'CPN_fixture', storeId: config.storeId, status: 'active', duration: 'once',
+      productIds: ['PROD_fixture'], discountType: 'fixed_amount', amountOff: { USD: '20.00' }, maxRedemptions: 1 };
+    const request = vi.fn().mockResolvedValue(Response.json({ data: { coupon } }));
+    await expect(createWaffoOperationsClient({ ...config, mode: 'live' }, request)
+      .createIntroCoupon('PROD_fixture', order)).rejects.toThrow('OPERATION_SCOPE');
+    expect(request).not.toHaveBeenCalled();
+    const client = createWaffoTestOperationsClient(config, request);
+    expect(await client.createIntroCoupon('PROD_fixture', order)).toBe('CPN_fixture');
+    expect(JSON.parse(request.mock.calls[0]![1].body)).toMatchObject({ productIds: ['PROD_fixture'], duration: 'once',
+      maxRedemptions: 1, discount: { type: 'fixed_amount', amountOff: { USD: '20.00' } } });
+    request.mockResolvedValue(Response.json({ data: { coupon: { ...coupon, duration: 'forever' } } }));
+    await expect(client.createIntroCoupon('PROD_fixture', order)).rejects.toThrow();
+  });
   it('checks product store ownership and fails closed on GraphQL partial errors', async () => {
     const request = vi.fn().mockResolvedValue(Response.json({ data: { store: { id: 'STO_wrong', subscriptionProducts: [] } } }));
     const client = createWaffoTestOperationsClient(config, request);

@@ -36,10 +36,10 @@ export function AdminPackageRefunds() {
       <div>
         <h2 className="text-xl font-bold md:text-2xl" style={{ color: 'var(--text-primary)' }}>积分包和一次性会员退款</h2>
         <p className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-          付款 7 天内、而且付款后整个账户没有用过任何积分才可退：积分包整包积分扣回；一次性买的会员（含 Waffo 银行卡），扣回这笔订单已发放的积分，退款成功后会员立即结束。国际卡（Managed Payments）的税全额退还，6% 手续费只按税前金额算。
+          付款 7 天内、而且付款后整个账户没有用过任何积分才可退：积分包整包积分扣回；一次性会员和测试站 Waffo 银行卡订阅，扣回这笔订单已发放的积分，退款成功后会员立即结束。国际卡（Managed Payments）的税全额退还，6% 手续费只按税前金额算。
         </p>
         <p className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-          Waffo 会员月付、年付和创始会员均在这里处理；Stripe 银行卡自动续费月付使用上方的月付退款入口。
+          Waffo 会员月付、年付和创始会员在这里处理，银行卡订阅仅限符合条件的首期，自动续费不退款；Stripe 银行卡自动续费月付使用上方的月付退款入口。
           退款始终沿原订单渠道执行，当前新购买渠道不会改变它。
         </p>
       </div>

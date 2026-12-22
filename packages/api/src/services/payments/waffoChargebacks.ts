@@ -35,8 +35,8 @@ async function mark(db: Db, disputeId: string, values: Record<string, unknown>) 
   if (result.error) throw new Error('PAY_DISPUTE_ACTION_RECORD_UNAVAILABLE');
 }
 
-/** Waffo sends no chargeback webhook, so this daily scan is how a chargeback reaches us (up to about a day late).
- * Every chargeback on our one-time payment takes the same reversible source hold as a Stripe dispute (0308 via 0335):
+/** Both the signed webhook and daily recovery scan query provider chargebacks.
+ * Every chargeback on a mapped payment takes the same reversible source hold as a Stripe dispute (0308 via 0335):
  * repeats are idempotent, an administrator withdraws the hold after a won case, and a lost case stays held for
  * CHARGEBACK. Each case is reported and alerted once, like Stripe's alerted_at. */
 export async function holdWaffoChargebacks(db: Db, provider: Provider, deadline: number, alert?: DisputeAlert) {

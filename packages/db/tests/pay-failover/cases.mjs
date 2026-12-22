@@ -2,6 +2,7 @@
 import {addUtcMonths} from '../utc-months.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {recurringCases} from './recurring.mjs';
 import {advancedCases} from './advanced.mjs';
 import {disputeCases} from './disputes.mjs';
 import {seedLegacyPurchase,legacyFailoverCases} from './legacy-admission.mjs';
@@ -66,6 +67,7 @@ export async function runCases({admin,service,connect}) {
   return(await db.query('SELECT pay_failover_fulfill('+args.map((_,i)=>'$'+(i+1)).join(',')+') v',args)).rows[0].v;
  };
  cases.push(...await legacyFailoverCases({admin,service,connect,actor,legacy,current,switchTo,create,bind}));
+ cases.push(...await recurringCases({admin,service,second,plan,actor,version:(await current()).version}));
  const first=await create();assert.equal(first.purchase_snapshot.tax_behavior,'inclusive','Waffo one-time price is tax inclusive');assert.equal(first.payment_channel,'waffo');assert.equal(first.mode,'payment');assert.equal(first.auto_renew,false);
  await assert.rejects(()=>admin.query("UPDATE payment_orders SET provider_payment_method='card' WHERE id=$1",[first.id]),/WRITE_DENIED/);
  await bind(first);

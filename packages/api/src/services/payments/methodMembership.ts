@@ -148,7 +148,7 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
       if (source.error) throw new Error('PAY_WAFFO_MEMBERSHIP_UNAVAILABLE');
       const order = source.data as { item_id?: unknown; subscription_id?: unknown; payment_method?: unknown;
         payment_channel?: unknown; offer_kind?: unknown; auto_renew?: unknown } | null;
-      if (order && (order.payment_channel === 'waffo' && order.auto_renew === false
+      if (order && (order.payment_channel === 'waffo' && (order.auto_renew === false || status.state === 'grace')
         || order.payment_channel === 'stripe' && ['wechat_pay', 'alipay'].includes(String(order.payment_method)))
         && ['founder', 'founder_renewal'].includes(String(order.offer_kind))
         && typeof order.item_id === 'string' && typeof order.subscription_id === 'string') {
@@ -161,7 +161,7 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
       }
     }
   }
-  return { mode, routes, purchaseChannel: newPurchaseChannel(routes),
+  return { mode, routes, waffoPrimary: mode === 'test' && newPurchaseChannel(routes) === 'waffo', purchaseChannel: newPurchaseChannel(routes),
     // Staging wallet routes can also expose the entry; production readiness stays on the card path.
     checkoutReady: methodCheckoutReady(env, routes, undefined, mode),
     checkoutMethods,

@@ -4,7 +4,7 @@ const m = vi.hoisted(() => ({ http: vi.fn(async () => new Response(null, { statu
 vi.mock('@repo/api/src/services/payments/waffoWebhookHttp', () => ({ handleWaffoWebhookHttp: m.http }));
 vi.mock('@repo/api/src/services/ownerAlerts', () => ({ notifyOwner: m.notify }));
 vi.mock('@repo/api/src/services/stripe', () => ({ createServiceRoleSupabaseClient: vi.fn() }));
-vi.mock('@repo/api/src/services/payments/waffoPaymentDelivery', () => ({ processWaffoReceipt: vi.fn() }));
+vi.mock('@repo/api/src/services/payments/waffoEvents', () => ({ handleWaffoEvent: vi.fn() }));
 vi.mock('@repo/api/src/services/payments/waffoTestOperationsClient', () => ({ getWaffoOperationsClient: vi.fn() }));
 vi.mock('@repo/api/src/services/payments/methodCheckoutGate', () => ({ paymentDeploymentMode: vi.fn(), assertWaffoWebhookEnvironment: vi.fn() }));
 vi.mock('@repo/api/src/services/payments/failoverAfterFulfillment', () => ({ afterWaffoFulfillment: vi.fn() }));

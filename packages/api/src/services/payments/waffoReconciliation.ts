@@ -43,26 +43,30 @@ const refunded = (p: WaffoPayment) => p.refundStatus !== 'none' || p.isFullyRefu
 
 const settledRefundSchema = z.object({
   id: z.string(), payment_channel: z.literal('waffo'), merchant_namespace: z.string(), payment_mode: z.enum(['test', 'live']),
+  source_order_id: z.string().nullish(),
   amount_total: z.number().int().positive(), currency: z.literal('usd'), status: z.enum(['refunded', 'partially_refunded']),
   payment_status: z.enum(['refunded', 'partially_refunded']),
   refund_approval: z.object({ id: z.uuid(), orderId: z.string(), status: z.literal('succeeded'),
-    currency: z.literal('usd'), netMinor: z.number().int().positive(), refundId: z.string().min(1), idempotencyKey: z.string(),
+    currency: z.literal('usd'), taxMinor: z.number().int().nonnegative().optional(),
+    netMinor: z.number().int().positive(), refundId: z.string().min(1), idempotencyKey: z.string(),
     cash: z.object({ paymentIntentId: z.string(), chargeId: z.string() }) }),
 });
 function locallySettledRefund(payment: WaffoPayment, value: unknown, provider: Provider, refundRefs: Set<string>) {
   const checked = settledRefundSchema.safeParse(value);
   if (!checked.success) return false;
   const order = checked.data, approval = order.refund_approval;
-  const full = approval.netMinor === order.amount_total;
+  const charged = order.amount_total + (approval.taxMinor ?? 0);
+  const full = approval.netMinor === charged;
   try {
     return order.merchant_namespace === provider.merchant && order.payment_mode === provider.mode
       && approval.orderId === order.id && approval.cash.paymentIntentId === payment.id && approval.cash.chargeId === payment.id
       && approval.idempotencyKey === `pay-common:refund:${approval.id}`
-      && approval.netMinor <= order.amount_total && payment.orderMerchantExternalId === order.id
+      && approval.netMinor <= charged && payment.orderMerchantExternalId === (payment.subscriptionOrder && payment.periodNumber !== 1
+        ? order.source_order_id : order.id)
       && order.status === (full ? 'refunded' : 'partially_refunded') && order.payment_status === order.status
       && payment.amount.currency === 'USD' && /^[1-9][0-9]{0,8}$/.test(payment.amount.amount)
-      && Number(payment.amount.amount) === order.amount_total && payment.pspAmountDetails?.currency === 'USD'
-      && majorToCents(payment.pspAmountDetails.amount) === order.amount_total
+      && Number(payment.amount.amount) === charged && payment.pspAmountDetails?.currency === 'USD'
+      && majorToCents(payment.pspAmountDetails.amount) === charged
       && payment.refundedAmount?.currency === 'USD' && /^[1-9][0-9]{0,8}$/.test(payment.refundedAmount.amount)
       && Number(payment.refundedAmount.amount) === approval.netMinor && payment.isFullyRefunded === full
       && Boolean(payment.refundStatus) && payment.refundStatus !== 'none'
@@ -92,7 +96,7 @@ export async function reconcileWaffoPayments(db: Db, provider: Provider, options
   const paid = scanned.filter(p => p.status === 'succeeded' && p.testMode === (provider.mode === 'test'));
   if (options?.recover) {
     if (!provider.readPayment || !provider.storeId || !provider.listChargebacks) throw new Error('PAY_WAFFO_OPERATION_SCOPE');
-    // First, on its own: this is the only way a chargeback reaches us, so per-payment recovery below must not starve it.
+    // First, on its own: the full scan backs up individual event deliveries, so per-payment recovery below must not starve it.
     if (Date.now() < deadline) try {
       const held = await holdWaffoChargebacks(db, { merchant: provider.merchant, mode: provider.mode, storeId: provider.storeId,
         listChargebacks: provider.listChargebacks }, deadline, options.disputeAlert);
@@ -138,7 +142,7 @@ export async function reconcileWaffoPayments(db: Db, provider: Provider, options
   const orderOf = new Map(refs.map(r => [r.external_id!, r.order_id!]));
   const readOrders = (ids: string[]) => chunked(ids, part => db.from('payment_orders')
     .select('id,fulfilled_at,qualification_state,method_review_reason,payment_channel,merchant_namespace,payment_mode,'
-      + 'amount_total,currency,status,payment_status,refund_approval,mode,auto_renew,qualified_paid_at').in('id', part));
+      + 'source_order_id,amount_total,currency,status,payment_status,refund_approval,mode,auto_renew,qualified_paid_at').in('id', part));
   const orderById = new Map((await readOrders([...new Set(orderOf.values())])).map(o => [o.id!, o]));
   const refundIds = [...orderById.values()].flatMap(order => {
     const checked = settledRefundSchema.safeParse(order);

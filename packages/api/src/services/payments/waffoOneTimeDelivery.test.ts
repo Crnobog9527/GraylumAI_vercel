@@ -35,7 +35,7 @@ describe('Waffo one-time payment report (ANALYTICS-A7S)', () => {
   afterEach(() => { registerStatsScheduler(null); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
   const snapshot = { version: 1, item_type: 'credit_package', item_id: '00000000-0000-4000-8000-0000000000cc',
     item_updated_at: '2026-11-01T00:00:00.000Z', billing_cycle: 'one_time', currency: 'usd', unit: 'major', price: '69.00',
-    discount: '0', tax_behavior: 'exclusive', credits: 1000, bonus_credits: 200 };
+    discount: '0', tax_behavior: 'inclusive', credits: 1000, bonus_credits: 200 };
 
   it('queues one purchase per payment id after a delivered one-time payment, without making the receipt wait', async () => {
     vi.stubEnv('A7S_SECRET_KEY', 'a7s_sk_test_value');

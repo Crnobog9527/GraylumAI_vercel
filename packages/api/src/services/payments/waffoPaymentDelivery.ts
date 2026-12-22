@@ -48,13 +48,18 @@ async function single(query: PromiseLike<{ data: unknown; error: unknown }>) {
 
 async function firstPayment(db: Db, provider: Provider, facts: PaymentFacts): Promise<Decision | null> {
   if (!facts.externalId || !z.uuid().safeParse(facts.externalId).success) return null;
-  const order = await single(db.from('payment_orders').select('id,fulfilled_at,subscription_id').eq('id', facts.externalId)
+  const order = await single(db.from('payment_orders').select('id,fulfilled_at,subscription_id,purchase_snapshot').eq('id', facts.externalId)
     .eq('payment_channel', 'waffo').eq('payment_method', 'card').eq('merchant_namespace', provider.merchant).eq('payment_mode', provider.mode).maybeSingle());
   if (!order) return null;
   if (order.fulfilled_at && await secondFirstPayment(db, provider, order, facts)) return { state: 'review', reason: 'duplicate_order_payment' };
   const checkout = await single(db.from('payment_provider_refs').select('external_id').eq('order_id', order.id)
     .eq('object_type', 'checkout').eq('channel', 'waffo').eq('merchant_namespace', provider.merchant).eq('mode', provider.mode).maybeSingle());
   if (!checkout) return { state: 'review', reason: 'checkout_unmapped' };
+  if (exclusive(order)) {
+    const decision = await applyCard(db, provider, facts, order.id!, checkout.external_id!);
+    if (decision.state === 'applied') reportA7sDelivery(db as SupabaseClient, order.id!, facts.paymentId);
+    return decision;
+  }
   const decision = await decide(db, 'pay_waffo_fulfill_payment', {
     p_order: order.id, p_merchant: provider.merchant, p_checkout: checkout.external_id, p_payment: facts.paymentId,
     p_amount: facts.amountCents, p_currency: facts.currency, p_paid_at: facts.createdAt, p_subscription: facts.waffoOrderId,
@@ -80,10 +85,36 @@ async function secondFirstPayment(db: Db, provider: Provider, order: Record<stri
   return delivered?.external_id !== facts.waffoOrderId;
 }
 
+function exclusive(order: Record<string, unknown>) {
+  return (order.purchase_snapshot as { tax_behavior?: string } | null)?.tax_behavior === 'exclusive';
+}
+
+async function applyCard(db: Db, provider: Provider, facts: PaymentFacts, order: string, checkout: string | null): Promise<Decision> {
+  if (provider.mode !== 'test' || facts.taxCents === undefined || !facts.productId || !provider.readChargebacks) {
+    return { state: 'review', reason: 'charge_unproven' };
+  }
+  if ((await provider.readChargebacks(facts.paymentId)).length) return { state: 'review', reason: 'chargeback_observed' };
+  return decide(db, 'pay_waffo_apply_charge', {
+    p_order: order, p_merchant: provider.merchant, p_checkout: checkout, p_payment: facts.paymentId,
+    p_method: 'card', p_amount: facts.amountCents - facts.taxCents, p_currency: facts.currency,
+    p_paid_at: facts.createdAt, p_start: facts.periodStart, p_end: facts.periodEnd, p_review: null,
+    p_provider: facts.waffoOrderId, p_product: facts.productId, p_period: facts.periodNumber, p_tax: facts.taxCents,
+  });
+}
+
 async function renewal(db: Db, provider: Provider, facts: PaymentFacts): Promise<Decision | null> {
   const ref = await single(db.from('payment_provider_refs').select('subscription_id').eq('object_type', 'subscription')
     .eq('external_id', facts.waffoOrderId).eq('channel', 'waffo').eq('merchant_namespace', provider.merchant).eq('mode', provider.mode).maybeSingle());
   if (!ref?.subscription_id) return null;
+  const original = await single(db.from('payment_orders').select('id,purchase_snapshot').eq('subscription_id', ref.subscription_id)
+    .eq('payment_channel', 'waffo').eq('payment_mode', provider.mode).eq('merchant_namespace', provider.merchant)
+    .eq('auto_renew', true).order('entitlement_start', { ascending: true }).limit(1).maybeSingle());
+  if (original && exclusive(original)) {
+    if (facts.externalId !== original.id) return { state: 'review', reason: 'renewal_identity_conflict' };
+    const decision = await applyCard(db, provider, facts, original.id!, null);
+    if (decision.state === 'applied') reportA7sRenewal(facts.paymentId, facts.amountCents - facts.taxCents!);
+    return decision;
+  }
   // Amount authority is the database's recorded order price (49 then 69, founder 496), not the catalog.
   const decision = await decide(db, 'pay_waffo_renew_subscription', {
     p_subscription: ref.subscription_id, p_merchant: provider.merchant, p_payment: facts.paymentId, p_amount: facts.amountCents,
@@ -114,7 +145,7 @@ const STOPPED = ['canceling', 'canceled'];
  * with nothing delivered. Stop its renewal and confirm by reading it back BEFORE the receipt is resolved;
  * the payment itself stays with manual refund handling. A failed or unconfirmed stop throws so the receipt
  * stays open for provider redelivery; the daily reconciliation reports any subscription still renewing. */
-async function stopRenewal(provider: Provider, waffoOrderId: string) {
+export async function stopRenewal(provider: Pick<Provider, 'readSubscription' | 'cancelSubscription'>, waffoOrderId: string) {
   try {
     // Start from the authoritative read: an earlier attempt may have stopped it before its response was lost.
     let observed = await provider.readSubscription(waffoOrderId);
@@ -160,6 +191,7 @@ export async function processWaffoReceipt(db: Db, provider: Provider, receipt: W
   // Read-after-write visibility is not guaranteed; let the provider redeliver.
   if (!payment) throw new Transient('PAY_WAFFO_PAYMENT_NOT_VISIBLE');
   const reading = readPaymentFacts(payment, provider.storeId, provider.mode);
+  if (payment.id !== paymentId) throw new Transient('PAY_WAFFO_OPERATION_SCOPE');
   if (reading.kind === 'not_paid') return { state: 'ignored', reason: 'not_paid' };
   if (reading.kind === 'unknown') {
     await stopUnknownRenewal(db, provider, payment, reading.reason);
@@ -172,6 +204,9 @@ export async function processWaffoReceipt(db: Db, provider: Provider, receipt: W
     return resolve(db, receipt, decision.state, decision.reason);
   }
   const decision = facts.periodNumber === 1 ? await firstPayment(db, provider, facts) : await renewal(db, provider, facts);
+  if (decision?.state === 'applied' && facts.periodNumber === 1 && facts.externalId && afterFulfillment) {
+    await afterFulfillment(facts.externalId);
+  }
   if (!decision) {
     // No site order or subscription: offsite cash. Stop first; the offsite RPC resolves the receipt itself.
     await stopRenewal(provider, facts.waffoOrderId);

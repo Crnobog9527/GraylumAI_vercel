@@ -4,6 +4,7 @@ import { z } from 'zod';
 /** Only fields measured against the test store (#802 evidence). `createdAt` is Waffo's record time,
  * used solely inside the database time-window checks; it is not claimed as the PSP settlement time. */
 export const WAFFO_PAYMENT_FIELDS = `id orderId status testMode orderMerchantExternalId periodNumber createdAt
+  snapshotAmountDetails { total currency taxAmount }
   amount { amount currency } refundedAmount { amount currency } refundStatus isFullyRefunded
   pspAmountDetails { amount currency } paymentMethod { type }
   onetimeOrder { id storeId status testMode orderMerchantExternalId onetimeProduct { id } }
@@ -15,6 +16,7 @@ const money = z.object({ amount: z.string(), currency: z.string() });
 export const waffoPaymentSchema = z.object({
   id, orderId: id, status: z.string(), testMode: z.boolean(), orderMerchantExternalId: z.string().nullable(),
   periodNumber: z.number().int().positive().nullable(), createdAt: z.string().datetime(),
+  snapshotAmountDetails: z.object({ total: z.string(), currency: z.string(), taxAmount: z.string() }).nullish(),
   amount: money, refundedAmount: money.nullable(), refundStatus: z.string().nullable(), isFullyRefunded: z.boolean().nullable(),
   pspAmountDetails: money.nullable(), paymentMethod: z.object({ type: z.string() }).nullable(),
   onetimeOrder: z.object({ id, storeId: z.string(), status: z.string(), testMode: z.boolean(),
@@ -38,7 +40,7 @@ export type WaffoTestPayments = {
 
 export type PaymentFacts = {
   paymentId: string; waffoOrderId: string; externalId: string | null; productId: string | null;
-  amountCents: number; currency: 'usd'; createdAt: string; periodNumber: number | null;
+  taxCents?: number; amountCents: number; currency: 'usd'; createdAt: string; periodNumber: number | null;
   periodStart: string | null; periodEnd: string | null;
   purchaseMode: 'payment' | 'subscription'; method: 'card' | 'alipay' | 'unknown';
 };
@@ -52,6 +54,16 @@ const majorToCents = (value: string) => {
   const match = /^([0-9]{1,7})\.([0-9]{2})$/.exec(value);
   return match ? Number(match[1]) * 100 + Number(match[2]) : null;
 };
+
+export function waffoTax(payment: WaffoPayment): number | undefined {
+  const detail = payment.snapshotAmountDetails;
+  if (!detail) return undefined;
+  const tax = majorToCents(detail.taxAmount);
+  const total = majorToCents(detail.total);
+  if (tax === null || total === null || tax >= total || detail.currency !== 'USD'
+    || total !== cents(payment.amount.amount)) throw new Error('PAY_WAFFO_AMOUNT_UNPROVEN');
+  return tax;
+}
 
 /** Normal path only. Anything missing or inconsistent is "unknown" for daily reconciliation;
  * catalog prices or nested metadata never fill a gap. */
@@ -75,9 +87,11 @@ export function readPaymentFacts(payment: WaffoPayment, storeId: string, mode: '
     || payment.refundedAmount?.amount !== '0' || payment.refundedAmount?.currency !== 'USD') {
     return { kind: 'unknown', reason: 'refund_observed' };
   }
+  let taxCents: number | undefined;
+  try { taxCents = waffoTax(payment); } catch { return { kind: 'unknown', reason: 'amount_unproven' }; }
   if (oneTime) return { kind: 'paid', facts: {
     paymentId: payment.id, waffoOrderId: payment.orderId, externalId: payment.orderMerchantExternalId,
-    productId: oneTime.onetimeProduct?.id ?? null, amountCents: amount, currency: 'usd', createdAt: payment.createdAt,
+    productId: oneTime.onetimeProduct?.id ?? null, taxCents, amountCents: amount, currency: 'usd', createdAt: payment.createdAt,
     periodNumber: null, periodStart: null, periodEnd: null, purchaseMode: 'payment',
     method: payment.paymentMethod?.type === 'card' ? 'card' : payment.paymentMethod?.type === 'alipay' ? 'alipay' : 'unknown',
   } };
@@ -87,7 +101,7 @@ export function readPaymentFacts(payment: WaffoPayment, storeId: string, mode: '
     || !subscription.currentPeriodStart || !subscription.currentPeriodEnd) return { kind: 'unknown', reason: 'period_not_current' };
   return { kind: 'paid', facts: {
     paymentId: payment.id, waffoOrderId: payment.orderId, externalId: payment.orderMerchantExternalId,
-    productId: subscription.subscriptionProduct?.id ?? null, amountCents: amount, currency: 'usd', createdAt: payment.createdAt,
+    productId: subscription.subscriptionProduct?.id ?? null, taxCents, amountCents: amount, currency: 'usd', createdAt: payment.createdAt,
     purchaseMode: 'subscription', method: 'card',
     periodNumber: payment.periodNumber, periodStart: subscription.currentPeriodStart, periodEnd: subscription.currentPeriodEnd,
   } };

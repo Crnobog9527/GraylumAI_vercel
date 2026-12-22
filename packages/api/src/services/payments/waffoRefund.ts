@@ -6,12 +6,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { RefundRequest } from './packageRefund';
-import type { WaffoPayment } from './waffoPayments';
+import { stopRenewal } from './waffoPaymentDelivery';
+import { waffoTax, type WaffoPayment } from './waffoPayments';
 import type { WaffoOperationsClient, WaffoRefund } from './waffoTestOperationsClient';
 
 type Db = Pick<SupabaseClient, 'from' | 'rpc'>;
 export type RefundWaffo = Pick<WaffoOperationsClient, 'merchant' | 'mode' | 'storeId' | 'readPayment'
-  | 'hasChargeback' | 'findRefunds' | 'findRefundTickets' | 'createRefundTicket'>;
+  | 'hasChargeback' | 'findRefunds' | 'findRefundTickets' | 'createRefundTicket'>
+  & Partial<Pick<WaffoOperationsClient, 'readSubscription' | 'cancelSubscription'>>;
 const approvalSchema = z.object({
   id: z.uuid(), orderId: z.uuid(), ticketId: z.uuid(), status: z.string(), netMinor: z.number().int().positive(),
   currency: z.literal('usd'), idempotencyKey: z.string().optional(),
@@ -20,7 +22,8 @@ const approvalSchema = z.object({
 type Approval = z.infer<typeof approvalSchema>;
 type Order = { id: string; payment_channel: string; payment_mode: string; merchant_namespace: string;
   mode: string; auto_renew: boolean; amount_total: number; currency: string; refund_approval: unknown;
-  provider_payment_method: string | null };
+  source_order_id?: string; subscription_id?: string; payment_method?: string;
+  purchase_snapshot?: { tax_behavior?: string }; provider_payment_method: string | null };
 const minor = (value: string) => /^[0-9]{1,9}$/.test(value) ? Number(value) : NaN;
 function major(value: string) {
   const parts = /^([0-9]{1,7})\.([0-9]{2})$/.exec(value);
@@ -34,12 +37,15 @@ async function rpc(db: Db, name: string, args: Record<string, unknown>) {
 }
 async function scopedOrder(db: Db, provider: RefundWaffo, orderId: string): Promise<Order> {
   const result = await db.from('payment_orders').select('id,payment_channel,payment_mode,merchant_namespace,mode,'
-    + 'auto_renew,amount_total,currency,refund_approval,provider_payment_method').eq('id', orderId).single();
+    + 'auto_renew,amount_total,currency,refund_approval,provider_payment_method,'
+    + 'source_order_id,subscription_id,payment_method,purchase_snapshot').eq('id', orderId).single();
   const order = result.data as unknown as Order | null;
   if (result.error || !order) throw new Error('PAY_REFUND_ORDER_UNKNOWN');
   if (order.payment_channel !== 'waffo' || order.payment_mode !== provider.mode
-    || order.merchant_namespace !== provider.merchant || order.mode !== 'payment' || order.auto_renew !== false
-    || !['card', 'alipay'].includes(order.provider_payment_method ?? '') || order.currency !== 'usd') {
+    || order.merchant_namespace !== provider.merchant || !(order.mode === 'payment' && order.auto_renew === false
+      && ['card', 'alipay'].includes(order.provider_payment_method ?? '')
+      || order.mode === 'subscription' && order.auto_renew && order.payment_method === 'card'
+      && provider.mode === 'test' && order.subscription_id && order.purchase_snapshot?.tax_behavior === 'exclusive') || order.currency !== 'usd') {
     throw new Error('PAY_WAFFO_REFUND_SCOPE');
   }
   return order;
@@ -55,14 +61,25 @@ async function paymentId(db: Db, order: Order) {
 async function originalPayment(db: Db, provider: RefundWaffo, order: Order) {
   const id = await paymentId(db, order);
   const payment = await provider.readPayment(id);
-  const one = payment?.onetimeOrder;
-  if (!payment || payment.id !== id || payment.status !== 'succeeded' || !one || payment.subscriptionOrder
-    || payment.periodNumber !== null || payment.testMode !== (provider.mode === 'test')
+  const one = order.auto_renew ? payment?.subscriptionOrder : payment?.onetimeOrder;
+  const external = order.auto_renew && payment?.periodNumber !== 1 ? order.source_order_id : order.id;
+  const tax = order.purchase_snapshot?.tax_behavior === 'exclusive' && payment ? waffoTax(payment) : 0;
+  if (tax === undefined || !external) throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
+  if (order.auto_renew) {
+    if (payment?.periodNumber !== 1) throw new Error('PAY_REFUND_TYPE_NOT_IMPLEMENTED');
+    const ref = await db.from('payment_provider_refs').select('external_id').eq('subscription_id', order.subscription_id)
+      .eq('channel', 'waffo').eq('merchant_namespace', provider.merchant).eq('mode', 'test').eq('object_type', 'subscription').single();
+    if (ref.error || !one || ref.data?.external_id !== one.id || !payment?.periodNumber || payment.onetimeOrder) {
+      throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
+    }
+  }
+  if (!payment || payment.id !== id || payment.status !== 'succeeded' || !one
+    || (!order.auto_renew && (payment.subscriptionOrder || payment.periodNumber !== null)) || payment.testMode !== (provider.mode === 'test')
     || one.testMode !== payment.testMode || one.storeId !== provider.storeId || one.id !== payment.orderId
-    || one.orderMerchantExternalId !== order.id || payment.orderMerchantExternalId !== order.id
-    || payment.paymentMethod?.type !== order.provider_payment_method || payment.amount.currency !== 'USD'
-    || minor(payment.amount.amount) !== order.amount_total || payment.pspAmountDetails?.currency !== 'USD'
-    || major(payment.pspAmountDetails.amount) !== order.amount_total
+    || one.orderMerchantExternalId !== external || payment.orderMerchantExternalId !== external
+    || payment.paymentMethod?.type !== (order.auto_renew ? 'card' : order.provider_payment_method) || payment.amount.currency !== 'USD'
+    || minor(payment.amount.amount) !== order.amount_total + tax || payment.pspAmountDetails?.currency !== 'USD'
+    || major(payment.pspAmountDetails.amount) !== order.amount_total + tax
     || !Number.isFinite(Date.parse(payment.createdAt))) throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
   return payment;
 }
@@ -75,7 +92,7 @@ export async function readWaffoRefundCash(db: Db, provider: RefundWaffo, orderId
     || payment.refundedAmount?.currency !== 'USD' || payment.refundedAmount.amount !== '0'
     || await provider.hasChargeback(payment.id)) throw new Error('PAY_REFUND_PRIOR_REFUND_OR_DISPUTE');
   return { orderId: order.id, merchant: provider.merchant, mode: provider.mode, currency: order.currency,
-    paymentIntentId: payment.id, chargeId: payment.id, paidMinor: order.amount_total, taxMinor: 0,
+    paymentIntentId: payment.id, chargeId: payment.id, paidMinor: order.amount_total, taxMinor: minor(payment.amount.amount) - order.amount_total,
     paidAt: payment.createdAt, refundedMinor: 0, refundCount: 0, disputed: false };
 }
 function quoteArgs(actorId: string, input: RefundRequest, cash: unknown) {
@@ -95,7 +112,7 @@ export async function decideWaffoRefund(db: Db, provider: RefundWaffo, actorId: 
 const review = (intentId: string) => ({ status: 'review_required', intentId, reason: 'PAY_REFUND_LOOKUP_REQUIRED' });
 function executionIdentity(approval: Approval, order: Order, payment: WaffoPayment) {
   if (approval.orderId !== order.id || approval.cash.paymentIntentId !== payment.id || approval.cash.chargeId !== payment.id
-    || approval.idempotencyKey !== `pay-common:refund:${approval.id}` || approval.netMinor > order.amount_total) {
+    || approval.idempotencyKey !== `pay-common:refund:${approval.id}` || approval.netMinor > minor(payment.amount.amount)) {
     throw new Error('PAY_REFUND_INTENT_MISMATCH');
   }
 }
@@ -110,7 +127,7 @@ export async function executeWaffoRefund(db: Db, provider: RefundWaffo, actorId:
     // no fallible read may strand its reserved credits before the one permitted dispatch.
     const claimed = approvalSchema.parse(rawClaim);
     if (claimed.id !== input.intentId || claimed.orderId !== cash.orderId || claimed.cash.chargeId !== cash.chargeId
-      || claimed.cash.paymentIntentId !== cash.paymentIntentId || claimed.netMinor > cash.paidMinor
+      || claimed.cash.paymentIntentId !== cash.paymentIntentId || claimed.netMinor > cash.paidMinor + cash.taxMinor
       || claimed.idempotencyKey !== `pay-common:refund:${claimed.id}`) throw new Error('PAY_REFUND_INTENT_MISMATCH');
     const ticket = await provider.createRefundTicket({ paymentId: cash.paymentIntentId,
       reason: `Approved Graylum refund ${claimed.id}`, requestedAmount: { amount: (claimed.netMinor / 100).toFixed(2), currency: 'USD' },
@@ -125,9 +142,9 @@ export async function executeWaffoRefund(db: Db, provider: RefundWaffo, actorId:
     return review(input.intentId);
   }
 }
-function refundMatches(refund: WaffoRefund, approval: Approval, order: Order, payment: WaffoPayment, ticketId: string) {
+function refundMatches(refund: WaffoRefund, approval: Approval, payment: WaffoPayment, ticketId: string) {
   return refund.status === 'succeeded' && refund.paymentId === payment.id && refund.ticketId === ticketId
-    && refund.testMode === payment.testMode && refund.orderMerchantExternalId === order.id
+    && refund.testMode === payment.testMode && refund.orderMerchantExternalId === payment.orderMerchantExternalId
     && refund.refundTicketMerchantExternalId === approval.idempotencyKey
     && refund.amount.currency === 'USD' && minor(refund.amount.amount) === approval.netMinor
     && refund.pspAmountDetails.currency === 'USD' && major(refund.pspAmountDetails.amount) === approval.netMinor
@@ -144,10 +161,18 @@ export async function reconcileWaffoRefund(db: Db, provider: RefundWaffo, _actor
   const ticket = tickets.length === 1 ? tickets[0] : null;
   const refund = refunds.length === 1 ? refunds[0] : null;
   if (!ticket || ticket.subjectId !== payment.id || ticket.refundTicketMerchantExternalId !== approval.idempotencyKey
-    || !refund || !refundMatches(refund, approval, order, payment, ticket.id)
+    || !refund || !refundMatches(refund, approval, payment, ticket.id)
     || payment.refundedAmount?.currency !== 'USD' || minor(payment.refundedAmount.amount) !== approval.netMinor
-    || payment.isFullyRefunded !== (approval.netMinor === order.amount_total)
+    || payment.isFullyRefunded !== (approval.netMinor === minor(payment.amount.amount))
     || !payment.refundStatus || payment.refundStatus === 'none') return review(approval.id);
+  if (order.auto_renew) {
+    const { readSubscription, cancelSubscription } = provider;
+    if (!readSubscription || !cancelSubscription) throw new Error('PAY_WAFFO_CANCEL_UNAVAILABLE');
+    await stopRenewal({ readSubscription, cancelSubscription }, payment.orderId);
+    const synced = await db.rpc('pay_waffo_sync_stop', { p_merchant: provider.merchant, p_provider: payment.orderId,
+      p_status: 'canceling' });
+    if (synced.error || !synced.data) throw new Error('PAY_WAFFO_CANCEL_UNAVAILABLE');
+  }
   return rpc(db, 'pay_common_package_refund_result', { p_order: order.id, p_intent: approval.id,
     p_refund: { id: refund.id, intentId: approval.id, orderId: order.id, paymentIntentId: payment.id,
       chargeId: payment.id, currency: order.currency, amount: approval.netMinor, status: 'succeeded',

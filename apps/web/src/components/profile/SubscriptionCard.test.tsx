@@ -305,6 +305,7 @@ describe('membership page in a local browser', () => {
         payments: {
           methodMembership: { useQuery: () => { useRefetchable(); return query(state.membership); } },
           getMembershipEligibilityMatrix: { useQuery: () => query({ entries: state.eligibility ?? [] }) },
+          methodCancel: mutation(async input => { state.syncs.push(input); return { state: 'confirmed' }; }),
           methodCheckout: mutation(async input => { state.checkouts.push(input); window.recordCheckout?.(input);
             if (state.checkoutError) throw Object.assign(new Error(state.checkoutError.message), { data: { code: state.checkoutError.code } });
             if (state.recovery) return { orderId: 'o1', state: 'recovery_required', url: null };
@@ -469,6 +470,33 @@ describe('membership page in a local browser', () => {
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30_000);
+
+  it('shows the Waffo renewal contract, added tax and sends explicit recurring consent', async () => {
+    const membership = { ...ENTRY, purchaseChannel:'waffo', waffoPrimary:true, checkoutMethods:['card'] };
+    const checkoutUrl = 'https://pancake.waffo.ai/store/test-store/checkout/cs_123?test=true';
+    const {page,errors} = await open({membership,checkoutUrl});
+    try {
+      await page.getByTestId('profile-membership-plan-pro').getByRole('button',{name:'开通'}).click();
+      await browserExpect(page.getByTestId('method-checkout-method-card')).toContainText('银行卡自动续费');
+      await browserExpect(page.getByTestId('method-checkout-tax')).toContainText('税费另计');
+      await page.getByTestId('method-checkout-terms').check();
+      await page.getByTestId('method-checkout-pay').click();
+      await browserExpect(page).toHaveURL(checkoutUrl);
+      expect(sentByPage.get(page)).toEqual([expect.objectContaining({waffoBilling:'recurring',method:'card'})]);
+      expect(errors).toEqual([]);
+    } finally {await page.close();}
+  },30000);
+
+  it('keeps a Waffo cancellation entry when new purchases use Stripe', async () => {
+    const current = { ...proMember, payment_channel:'waffo',payment_method:'card',auto_renew:true };
+    const {page,errors} = await open({level:'pro',membership:{ ...ENTRY,purchaseChannel:'stripe',memberships:[current] }});
+    try {
+      await page.getByTestId('waffo-cancel').getByRole('button').click();
+      await browserExpect(page.getByTestId('waffo-cancel')).toContainText('已付会员可用到本期结束');
+      await page.getByRole('button',{name:'确认停止续费'}).click();
+      expect(errors).toEqual([]);
+    } finally {await page.close();}
+  },30000);
 
   it.each(['stripe', 'waffo'])('extends an existing %s one-time membership through emergency Waffo card checkout', async source => {
     const current = { ...proMember, payment_channel: source, payment_method: source === 'stripe' ? 'alipay' : 'card',

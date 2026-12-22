@@ -13,6 +13,7 @@ import { canceledReturnNotice, invalidatePostCheckoutMembershipQueries } from '.
 import { formatUsd, getCreditPackagePrice } from './creditPackagePrice';
 import { ProfileCatalogState } from './ProfileCatalogState';
 import { EligibilityNotices } from './EligibilityNotices';
+import { WaffoCancellation } from './WaffoCancellation';
 import { CreditPackagesSection } from './CreditPackagesSection';
 import { MembershipPlanCard, type PlanConfig } from './MembershipPlanCard';
 import { MethodMembershipSummary } from './MethodMembershipSummary';
@@ -278,6 +279,9 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
           <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>会员订阅</h3>
         </div>
 
+        {checkout.entry?.memberships?.filter(row => row.payment_channel === 'waffo' && row.auto_renew)
+          .map(row => <WaffoCancellation key={row.subscription_id} subscriptionId={row.subscription_id}
+            level={row.purchase_membership_level === 'gold' ? 'Gold' : 'Pro'} />)}
         {subscriptionManagement.data?.available && (
           <Button
             type="button"
@@ -350,8 +354,9 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
           const planMethods = action?.kind === 'wallet_renewal' && checkout.entry?.purchaseChannel !== 'waffo'
             ? methods.filter(method => method === 'wechat_pay' || method === 'alipay') : methods;
           return <MembershipPlanCard key={plan.id} plan={plan} billingCycle={billingCycle}
-            action={action} taxNote={planMethods.length > 0 ? methodTaxSummary(planMethods, checkout.entry?.purchaseChannel) : null}
-            oneTime={checkout.entry?.purchaseChannel === 'waffo'}
+            action={action} taxNote={checkout.entry?.waffoPrimary ? '税费另计，以结账页为准'
+              : planMethods.length > 0 ? methodTaxSummary(planMethods, checkout.entry?.purchaseChannel) : null}
+            oneTime={checkout.entry?.purchaseChannel === 'waffo' && !checkout.entry.waffoPrimary}
             firstMonth={action?.kind !== 'wallet_renewal' && goldFirstMonth && plan.level === 'gold' && billingCycle === 'monthly'}
             founderSeats={plan.level === 'gold' && billingCycle === 'yearly' && checkout.open ? founderSeats : 0}
             founderRenewal={plan.level === 'gold' && billingCycle === 'yearly' && action?.kind === 'founder_renewal'}

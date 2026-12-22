@@ -20,8 +20,8 @@ BEGIN
  PERFORM 1 FROM profiles WHERE id=(SELECT user_id FROM payment_orders WHERE id=p_order) FOR UPDATE;
  SELECT * INTO o FROM payment_orders WHERE id=p_order FOR UPDATE;
  IF o.id IS NULL OR o.payment_channel IS DISTINCT FROM 'waffo' OR o.payment_mode IS DISTINCT FROM p_mode
-  OR o.merchant_namespace IS DISTINCT FROM p_merchant OR o.mode IS DISTINCT FROM 'payment'
-  OR o.auto_renew IS DISTINCT FROM false OR o.qualified_paid_at IS NULL
+  OR o.merchant_namespace IS DISTINCT FROM p_merchant OR NOT (o.mode='payment' AND o.auto_renew=false OR o.mode='subscription' AND o.auto_renew
+    AND o.payment_mode='test' AND o.payment_method='card') OR o.qualified_paid_at IS NULL
   OR p_amount IS NOT NULL AND (p_amount<=0 OR p_currency=o.currency AND p_amount>o.amount_total)
   OR p_currency IS NOT NULL AND p_currency !~ '^[a-z]{3}$'
   OR o.dispute_payment_key IS NOT NULL AND o.dispute_payment_key IS DISTINCT FROM key_
@@ -33,7 +33,7 @@ BEGIN
   provider_charge_id,provider_payment_intent_id,original_payment_at,last_event_at,order_id,subscription_id,
   amount,currency,reason,status,opened_at,renewal_stop_state)
  VALUES('waffo',p_merchant,p_mode,p_dispute,key_,p_payment,p_payment,o.qualified_paid_at,p_observed_at,
-  o.id,o.subscription_id,p_amount,p_currency,'waffo_chargeback_observed','under_review',p_observed_at,'not_applicable')
+  o.id,o.subscription_id,p_amount,p_currency,'waffo_chargeback_observed','under_review',p_observed_at,CASE WHEN o.auto_renew THEN 'pending' ELSE 'not_applicable' END)
  ON CONFLICT ON CONSTRAINT payment_disputes_identity DO NOTHING;
  SELECT * INTO d FROM payment_disputes WHERE merchant_namespace=p_merchant AND mode=p_mode
   AND provider_dispute_id=p_dispute FOR UPDATE;

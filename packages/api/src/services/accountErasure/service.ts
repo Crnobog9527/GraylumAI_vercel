@@ -39,11 +39,11 @@ const RENEWING = 'ACCOUNT_ERASURE_SUBSCRIPTION_RENEWING';
 /**
  * Where to stop each renewing subscription; channels come from account_erasure_renewal_channels (0224).
  * Legacy Stripe and PAY-STRIPE-MP card subscriptions (mapped through their 'subscription' reference) both stop in the
- * Stripe portal behind "管理订阅 / 取消续费"; Waffo subscriptions have no stop-renewal button yet, so support stops them.
+ * Stripe portal behind "管理订阅 / 取消续费"; Waffo uses the membership page.
  */
 const CANCEL_ENTRY: Record<string, string> = {
   stripe_portal: '在个人中心点“管理订阅 / 取消续费”，到 Stripe 订阅管理里取消',
-  waffo: '银行卡自动续费目前请联系客服停止续费',
+  waffo: '在个人中心的会员订阅页取消 Waffo 自动续费，找不到入口请联系客服停止续费',
   stripe: '银行卡自动续费目前请联系客服停止续费',
 };
 const FALLBACK_ENTRY = '如果找不到停止续费的入口，请联系客服协助';

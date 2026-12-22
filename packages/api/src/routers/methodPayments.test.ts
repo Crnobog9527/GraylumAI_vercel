@@ -8,7 +8,7 @@ import { WaffoFailure } from '../services/payments/waffoFailure';
 import { RateLimitError } from '../lib/rateLimitError';
 import { assertCheckoutRateLimit } from '../services/stripe';
 const mocks = vi.hoisted(() => ({ cancel: vi.fn(), provider: vi.fn(), oneTime: vi.fn(), wallet: vi.fn(), card: vi.fn(), gateOpen: { value: false },
-  membership: vi.fn(), scope: vi.fn(), stripeConfigured: { value: false } }));
+  recurring: vi.fn(), membership: vi.fn(), scope: vi.fn(), stripeConfigured: { value: false } }));
 // CHARGEBACK G4 is covered by disputePurchaseBlock.test.ts; these cases are about other purchase rules.
 const disputeBlock = vi.hoisted(() => ({ assert: vi.fn(async () => {}) }));
 vi.mock('../services/payments/disputePurchaseBlock', async original => ({ ...(await original<object>()), assertNoDisputePurchaseBlock: disputeBlock.assert }));
@@ -22,6 +22,7 @@ vi.mock('../services/payments/methodCheckoutGate', async (load) => {
     if (!mocks.gateOpen.value) real.assertMethodCheckoutEnvironment(env, method);
   } };
 });
+vi.mock('../services/payments/waffoCardCheckout', () => ({ createWaffoCardCheckout: mocks.recurring }));
 vi.mock('../services/payments/waffoOneTimeCheckout', () => ({ createWaffoOneTimeCheckout: mocks.oneTime }));
 vi.mock('../services/payments/walletCheckout', () => ({ createWalletCheckout: mocks.wallet }));
 vi.mock('../services/payments/stripeMethodCheckout', () => ({ createStripeCardCheckout: mocks.card }));
@@ -297,10 +298,18 @@ describe('R7: member page reads in the connected Stripe account mode', () => {
 it('switches only new purchases to Waffo and restores Stripe without touching the legacy channel', async () => {
   stubStaging();
   const emergency = { ...settings(true), payment_method_routes: { ...routes(true), newPurchaseChannel: 'waffo' } };
-  await expect(fixture('user', emergency).caller.methodCheckout(card)).resolves.toMatchObject({ orderId: 'waffo-order' });
+  mocks.recurring.mockResolvedValue({ orderId: 'waffo-sub', state: 'open', url: 'https://pancake.waffo.ai' });
+  const checkout = fixture('user', emergency).caller.methodCheckout;
+  await expect(checkout(card)).rejects.toThrow();
+  await expect(checkout({ ...card, waffoBilling: 'once' })).rejects.toThrow();
+  expect(mocks.recurring).not.toHaveBeenCalled();
+  await expect(checkout({ ...card, waffoBilling: 'recurring' })).resolves.toMatchObject({ orderId: 'waffo-sub' });
+  expect(mocks.recurring).toHaveBeenCalledWith(expect.objectContaining({ purchase: card, primary: true }));
+  const pack = { ...card, itemType: 'credit_package' as const, billingCycle: 'one_time' as const };
+  await expect(checkout({ ...pack, waffoBilling: 'once' })).resolves.toMatchObject({ orderId: 'waffo-order' });
   expect(mocks.oneTime).toHaveBeenCalledTimes(1);
   expect(mocks.card).not.toHaveBeenCalled();
-  expect(mocks.oneTime).toHaveBeenCalledWith(expect.objectContaining({ purchase: card }));
+  expect(mocks.oneTime).toHaveBeenCalledWith(expect.objectContaining({ purchase: pack }));
   await expect(fixture('user', settings(true)).caller.methodCheckout(card)).resolves.toMatchObject({ orderId: 'card-order' });
   expect(mocks.card).toHaveBeenCalledTimes(1);
   await expect(fixture('user', emergency).caller.methodCheckout(wallet)).rejects.toThrow();

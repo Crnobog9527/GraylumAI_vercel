@@ -21,6 +21,7 @@ export type MethodPurchase = {
 export type MethodMembershipEntry = {
   /** Payment mode the server sells in; only 'test' (Stripe test mode, no real money) may use the interim refund link. */
   mode?: string;
+  waffoPrimary?: boolean;
   purchaseChannel?: 'stripe' | 'waffo';
   checkoutReady: boolean;
   termsVersion: string | null;
@@ -151,7 +152,12 @@ export function isMethodCheckoutUrl(value: unknown, channel: 'stripe' | 'waffo' 
   return channel === 'waffo' ? isWaffoCheckoutUrl(value) : isStripeCheckoutUrl(value);
 }
 
-export function methodCopy(method: CheckoutMethod, channel?: 'stripe' | 'waffo') {
+export function methodCopy(method: CheckoutMethod, channel?: 'stripe' | 'waffo', primary = false, recurring = false) {
+  if (channel === 'waffo' && primary) return {
+    label: recurring ? '银行卡自动续费' : '一次性付款',
+    note: recurring ? '可在会员页取消下期续费' : '可用方式以 Waffo 结账页为准',
+    tax: '税费另计，以结账页为准',
+  };
   return channel === 'waffo' && method === 'card'
     ? { label: 'Waffo 结账页', note: '一次性付款，可用方式以结账页为准', tax: '不另收税' }
     : METHOD_COPY[method];
