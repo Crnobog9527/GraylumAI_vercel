@@ -444,7 +444,7 @@
         },
         {
           "name": "MODERATION",
-          "plain": "内容审核（目前暂缓，只留了接口）。"
+          "plain": "内容审核：发送前拦截色情和血腥内容，不扣费。"
         },
         {
           "name": "LEGACY-CLOSE",
@@ -493,10 +493,6 @@
         }
       ],
       "waitingForOwner": [
-        {
-          "task": "MODERATION",
-          "text": "等你：公开上线前决定内容审核什么时候做。"
-        },
         {
           "task": "REL-1",
           "text": "等你：上线前升级 Vercel Pro、准备客服邮箱、生成隐私条款和服务条款，在 OpenRouter 账号和各 workspace 关闭“允许用于训练”，批准开启 Stripe Tax 门槛监控，在正式环境后台填好 6 把业务密钥，过渡期结束后在 Vercel 删掉对应的 6 个环境变量，最后批准上线。"

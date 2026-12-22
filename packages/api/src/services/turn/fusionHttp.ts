@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { swallow } from '../../lib/swallow';
+import { withContentScreen, type ContentScreen } from '../moderation/screen';
 import { assertCompareAllowed } from '../fusion/compareAdmission';
 import { compareSkillInput, loadCompareTurnParts } from '../fusion/compareLoad';
 import { workspaceDependencies } from '../fusion/compareSnapshot';
@@ -99,12 +100,13 @@ export async function handleTurnEstimate(request: Request, deps: FusionHttpDeps)
   }
 }
 
-export async function handleCompareStart(request: Request, deps: FusionHttpDeps): Promise<Response> {
+export async function handleCompareStart(request: Request, deps: FusionHttpDeps & { screen: ContentScreen }): Promise<Response> {
   let input;
   try { input = compareStartRequest.parse(storable(await request.json())); } catch { return json(400, { error: 'TURN_REQUEST_INVALID' }); }
   const actorId = await admitted(request, deps);
   if (actorId instanceof Response) return actorId;
   const { sessionId, question, skill, requestId, modelIds, shown } = input;
-  return eventStream(emit => runCompareTurn(deps.chat, { actorId, sessionId, requestId, modelIds, shown,
+  const chat = withContentScreen(deps.chat, deps.screen, { actorId, requestId, kind: 'compare', text: question });
+  return eventStream(emit => runCompareTurn(chat, { actorId, sessionId, requestId, modelIds, shown,
     parts: () => loadCompareTurnParts({ admin: deps.chat.admin, user: deps.userClient(request), actorId }, { sessionId, question, skill }) }, emit));
 }

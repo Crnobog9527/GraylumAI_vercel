@@ -18,7 +18,7 @@ describe('turn notices', () => {
   // The old admission refusals -> the same refusals on the turn path (the codes the server sends before anything is stored).
   it.each([
     ['TURN_RATE_LIMITED', '发送太频繁'], ['TURN_NEW_CALLS_PAUSED', '暂停了新请求'], ['TURN_LIMIT_UNAVAILABLE', '暂时无法确认用量'],
-    ['TURN_INPUT_TOO_LARGE', '太长'], ['TURN_REFERENCES_UNAVAILABLE', '引用的资料'], ['POSITIONING_REQUIRED', '账号定位'],
+    ['TURN_CONTENT_BLOCKED', '不符合使用规范'], ['TURN_INPUT_TOO_LARGE', '太长'], ['TURN_REFERENCES_UNAVAILABLE', '引用的资料'], ['POSITIONING_REQUIRED', '账号定位'],
   ])('keeps the text of the refusal %s and says why', (code, words) => {
     expect(turnCodeNotice(code)).toMatchObject({ kept: true, text: expect.stringContaining(words) });
   });

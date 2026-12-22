@@ -27,6 +27,7 @@ const valid = { kind: 'chat', sessionId: SESSION, requestId: REQUEST, text: 'Hel
 const deps = (over: Partial<TurnHttpDeps> = {}): TurnHttpDeps => ({
   authenticate: async () => 'actor-1', rateLimited: async () => false,
   databaseHost: { declared: 'db.test', actual: 'db.test' }, chat: { newWork: {} } as ChatDeps,
+  screen: async () => ({ blocked: false }),
   userClient: () => ({}) as never, handReview: () => {}, ...over,
 });
 
@@ -222,5 +223,29 @@ describe('POST /api/turn entry (CORE-PATH-V2 2.2, 2.8)', () => {
     await handleTurnRequest(post(valid), deps({ authenticate: async () => null }));
     expect(info.mock.calls.filter(call => call[1] === 'turn_stage_timing')).toHaveLength(0);
     info.mockRestore();
+  });
+
+  // MODERATION: every kind with the user's own words goes to its turn with a gate that refuses blocked content; the others are not checked.
+  it('checks the words and images of chat, mentor, plan and compare, and nothing else', async () => {
+    const seen: unknown[] = [], gates: unknown[] = [];
+    const chat = { newWork: { message: async () => ({ ok: true }) } } as unknown as ChatDeps;
+    const over = deps({ chat, screen: async content => { seen.push(content); return { blocked: true }; } });
+    for (const turn of [run, mentor, plan, compare]) turn.mockImplementation(async (d: ChatDeps) => {
+      gates.push(await d.newWork.message('actor-1', Promise.resolve({ ok: false }))); });
+    juryStart.mockRejectedValue(new Error('FUSION_REVIEW_ESTIMATE_CHANGED'));
+    const ids = { sessionId: SESSION, requestId: REQUEST }, image = 'data:image/jpeg;base64,AA==';
+    for (const body of [{ ...valid, images: [image] },
+      { kind: 'mentor', ...ids, moduleId: DRAFT, stepId: 'step', text: 'Mentor words', organizeAfter: false },
+      { kind: 'plan', ...ids, moduleId: DRAFT, stepId: 'step', text: 'Plan words' },
+      { kind: 'compare', ...ids, question: 'Which?', modelIds: [DRAFT] },
+      { kind: 'jury', requestId: REQUEST, draftId: DRAFT, sourceVersionId: VERSION }]) {
+      const res = await handleTurnRequest(post(body), over);
+      expect(res.status).toBe(200);
+      await res.text();
+    }
+    const base = { actorId: 'actor-1', requestId: REQUEST };
+    expect(seen).toEqual([{ ...base, kind: 'chat', text: 'Hello', images: [image] }, { ...base, kind: 'mentor', text: 'Mentor words' },
+      { ...base, kind: 'plan', text: 'Plan words' }, { ...base, kind: 'compare', text: 'Which?' }]);
+    expect(gates).toEqual(Array(4).fill({ ok: false, reason: 'content_blocked' }));
   });
 });

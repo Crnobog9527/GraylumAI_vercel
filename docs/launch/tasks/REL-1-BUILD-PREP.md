@@ -74,7 +74,7 @@
 | 29 | ★ Owner 做（站点恢复，单独一次批准） | Vercel 取消暂停，部署访问保护保持开 | 未登录公众被挡住 | S-1 |
 | 30 | ★ Owner 做 | 域名：先撤 www→app 的 307，再把 `graylum.com` 改回 308→www；生成冒烟专用的回调绕过口令，只加在 Stripe 和 Post for Me 回调上；验证通过后放 `app.graylum.com`→www 的 308 | 没有链式跳转；Stripe 测试事件成功、错误签名 400 | S-2–S-4 |
 | 30a | ★ Owner 注册 → ★ 批准 → 总控 | **管理员**：站点已部署并恢复（第 28、29 步），在受保护访问下 Owner 在新库注册自己的管理员账号，总控授予管理员角色 | 管理员能进后台、普通账号被拒 | B10 |
-| 30b | ★ Owner 做 | **后台密钥槽**：`openrouter`、`postforme`、`postforme_webhook`（至少 16 位，末 4 位和 Post for Me 一致）、`tikhub`、`parallel`、`firecrawl`、`resend`；`support_email` 填**可以公开**的客服邮箱（会显示在公开页面）；后台"成本止损"页填每用户每日、全站每日、告警线、供应商余额提醒线（空着就一封告警都不发） | 槽位显示"已填写"；止损页读回 | B11、P4 |
+| 30b | ★ Owner 做 | **后台密钥槽**：`openrouter`、`postforme`、`postforme_webhook`（至少 16 位，末 4 位和 Post for Me 一致）、`tikhub`、`parallel`、`firecrawl`、`openai`（内容审核，免费接口，不填就不审核）、`resend`；`support_email` 填**可以公开**的客服邮箱（会显示在公开页面）；后台"成本止损"页填每用户每日、全站每日、告警线、供应商余额提醒线（空着就一封告警都不发） | 槽位显示"已填写"；止损页读回 | B11、P4 |
 | 30c | ★ 批准 → 总控 | **读取价格**：`openrouter` 槽已填后，在后台模型页给第 13 步导入的 6 个模型点"读取价格"；读回价格行；`billing_payg_start_thresholds` 按下方四项清单及其他已启用用途逐一与有效价格核对 | 后台模型页价格读回 | B3 |
 | 30d | ★ Owner 做（正式管理员） | `research_tools_config` 三家 `enabled`，`hardCapAttested` 由**正式管理员**在后台重新勾（第 5 步设好各家上限之后）；TikHub 价格手工刷新留到冒烟 K12 | 后台研究工具页读回 | B7 |
 | 30e | ★ 批准（Owner 看样例） | **首批创作 Skill 正式发布**：Owner 看过样例后对具体 Skill 和版本单独确认，才在正式库发布；运营教练复盘 Skill（`review-coach`，冻结时清单里的最新版本）同样要 Owner 定稿：它的 `SKILL.md` 正文就是教练方法，对话加载和每周复盘读同一份，所以不发布或发布错了，教练复盘都不能用。确认前保持未发布；它只会列给有作品窗口的会员（Pro/Gold），免费账号看不到 | Owner 原话；后台版本读回 | B3a |

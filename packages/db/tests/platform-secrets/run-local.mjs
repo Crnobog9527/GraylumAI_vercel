@@ -12,10 +12,11 @@ const migrationPath = 'packages/db/migrations/0259_platform_secrets.sql';
 // PAY-NOTIFY extends the slot list in place (adds 'resend'), INTEGRATION-SHOTVIVA adds 'shotviva'; reapplying 0259 alone
 // restores six slots.
 const slotExtensions = readdirSync(new URL('../../migrations/', import.meta.url))
-  .filter(f => f.endsWith('_payment_notices.sql') || f.endsWith('_shotviva_connector.sql') || f.endsWith('_avatar_video_preparation.sql')).sort()
+  .filter(f => f.endsWith('_payment_notices.sql') || f.endsWith('_shotviva_connector.sql') || f.endsWith('_avatar_video_preparation.sql')
+    || f.endsWith('_openai_moderation_secret.sql')).sort()
   .map(f => `packages/db/migrations/${f}`);
-const extensionSlots = slotExtensions.flatMap(f => f.endsWith('_avatar_video_preparation.sql')
-  ? ['heygen','heygen_webhook'] : [f.endsWith('_payment_notices.sql') ? 'resend' : 'shotviva']);
+const extensionSlots = slotExtensions.flatMap(f => f.endsWith('_openai_moderation_secret.sql') ? ['openai']
+  : f.endsWith('_avatar_video_preparation.sql') ? ['heygen','heygen_webhook'] : [f.endsWith('_payment_notices.sql') ? 'resend' : 'shotviva']);
 const reapply = async () => { for (const path of [migrationPath, ...slotExtensions]) await c.query(read(path)); };
 const db = await localDb(), c = db.client;
 const report = { build: db.build, migration: '0259', checks: [] };

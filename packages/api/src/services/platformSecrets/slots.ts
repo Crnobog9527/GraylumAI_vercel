@@ -9,6 +9,8 @@ export const PLATFORM_SECRET_SLOTS = [
   'openrouter', 'postforme', 'postforme_webhook', 'tikhub', 'parallel', 'firecrawl', 'resend',
   // INTEGRATION-SHOTVIVA: the partner key Shotviva issues to Graylum (sv_test_ outside production, sv_live_ in production).
   'shotviva', 'heygen', 'heygen_webhook',
+  // MODERATION: the free content check of what users send (services/moderation/openaiScreen.ts).
+  'openai',
 ] as const;
 export type PlatformSecretSlot = typeof PLATFORM_SECRET_SLOTS[number];
 
@@ -25,6 +27,8 @@ const FORMAT: Record<PlatformSecretSlot, RegExp> = {
   resend: /^re_[A-Za-z0-9_]{8,}$/,
   heygen: BASE,
   heygen_webhook: BASE,
+  // An OpenRouter key pasted here by mistake is refused.
+  openai: /^sk-(?!or-)/,
   shotviva: /^sv_(live|test)_[!-~]{8,}$/,
 };
 

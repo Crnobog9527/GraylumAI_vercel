@@ -9,6 +9,7 @@ import { checkRateLimit } from '@repo/api/src/services/redisRateLimiter';
 import { handReviewToServer } from '@repo/api/src/services/fusion/background';
 import { chatToolDeps } from '@repo/api/src/services/turn/chatToolDeps';
 import { handleTurnRequest } from '@repo/api/src/services/turn/http';
+import { openaiScreen } from '@repo/api/src/services/moderation/openaiScreen';
 import { handleTurnView } from '@repo/api/src/services/turn/view';
 import { redisCounterStore } from '@repo/api/src/services/turn/limiter';
 import { turnClients } from '@repo/api/src/services/turn/db';
@@ -47,6 +48,7 @@ export async function POST(request: NextRequest) {
     authenticate: authenticator(request, url, anon),
     rateLimited: async actorId => !(await checkRateLimit(actorId, 'ai_stream')).success,
     databaseHost: { declared: databaseHost, actual: new URL(url).host },
+    screen: openaiScreen(admin),
     chat: { admin, clients: turnClients(admin), slots: redisCounterStore(), newWork: newWorkGate(admin, environment),
       tools: chatToolDeps(admin, () => userClient(request, url, anon), new URL(request.url).origin) },
     userClient: () => userClient(request, url, anon),
