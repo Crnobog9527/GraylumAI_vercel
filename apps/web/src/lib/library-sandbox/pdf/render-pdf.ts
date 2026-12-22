@@ -25,6 +25,10 @@ class OffscreenCanvasFactory {
     const canvas = new OffscreenCanvas(width, height);
     return { canvas, context: canvas.getContext('2d', { willReadFrequently: true }) };
   }
+  /** Called by pdf.js 6.5+ for page and tile surfaces that carry no transparency. */
+  getNoAlphaContext(canvas: OffscreenCanvas) {
+    return canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  }
   reset(entry: { canvas: OffscreenCanvas }, width: number, height: number) {
     if (!(width > 0 && height > 0) || width * height > PDF_RENDER_LIMITS.maxCanvasPixels) throw new SandboxError('INPUT_TOO_LARGE');
     entry.canvas.width = width;

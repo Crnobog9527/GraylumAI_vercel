@@ -148,7 +148,7 @@ export async function readMonthlyProvider(stripe: MonthlyStripe, intent: Monthly
     && charge.amount_refunded <= t.netMinor && sub.collection_method === 'charge_automatically'
     && (sub.cancel_at === null || sub.cancel_at === item.current_period_end);
   return { checkedAt: new Date().toISOString(), merchant: scope.merchant, mode: scope.mode,
-    subscription: { id: sub.id, status: (sub.status === 'active' || sub.status === 'canceled' ? sub.status : 'unknown'),
+    subscription: { id: sub.id, status: sub.status === 'active' ? 'active' : sub.status === 'canceled' ? 'canceled' : 'unknown',
       periodEnd: t.periodEnd, cancelAtPeriodEnd: sub.cancel_at_period_end,
       renewalOwnership: ownership, preflight: clear ? 'clear' as const : 'conflict' as const },
     refunds: { complete: true, rows },

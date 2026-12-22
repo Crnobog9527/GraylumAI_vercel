@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Real @upstash/ratelimit code with an offline Redis command adapter.
 const redis = vi.hoisted(() => ({ evalsha: vi.fn(), zincrby: vi.fn(), config: vi.fn() }));
 vi.mock('@upstash/redis', () => ({ Redis: class {
-  constructor(options: unknown) { redis.config(options); }
+  // The SDK takes its EVALSHA path only for an Upstash host, which it reads from the client.
+  client: { baseUrl: string };
+  constructor(options: { url: string }) { redis.config(options); this.client = { baseUrl: options.url }; }
   evalsha = redis.evalsha;
   zincrby = redis.zincrby;
 } }));
@@ -15,7 +17,7 @@ for (const [name, load] of [
   describe(`${name} real SDK / fake Redis`, () => {
     beforeEach(() => {
       vi.resetModules(); vi.clearAllMocks();
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://fixture-invalid.upstash.io');
       vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic');
       redis.zincrby.mockResolvedValue(1);
     });

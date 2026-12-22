@@ -81,7 +81,7 @@ describe('LIB-1 dependency qualification (test-only, no upload or OOXML implemen
   it('loads the exact selected versions under Node 24', () => {
     expect(process.versions.node.split('.')[0]).toBe('24');
     expect(require('yauzl/package.json').version).toBe('3.4.0');
-    expect(require('sax/package.json').version).toBe('1.6.1');
+    expect(require('sax/package.json').version).toBe('2.0.0');
   });
   it('streams a benign namespaced XML member, including UTF-8 text and CRC', async () => {
     const result = await run(zipFixture([{ body: '<w:document xmlns:w="urn:test"><w:t>中文</w:t></w:document>', deflate: true }]));

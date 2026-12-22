@@ -20,5 +20,7 @@ export const PDF_DOCUMENT_OPTIONS = {
   disableRange: true,
   disableStream: true,
   disableAutoFetch: true,
+  // pdf.js 6.5 can draw in a second Worker; the sandbox draws in its own Worker and may start no other.
+  disableWorkerRendering: true,
   verbosity: 0,
 } as const;
