@@ -33,7 +33,7 @@ const statusSchema = z.array(z.object({
   updatedBy: z.string().uuid().nullable(),
   updatedAt: z.string().nullable(),
 }).strict()).refine(rows => {
-  // Until migration 0577 adds 'openai', the database answers the ten slots before it.
+  // Until the migration that adds 'openai' is applied, the database answers the ten slots before it.
   const before = PLATFORM_SECRET_SLOTS.filter(slot => slot !== 'openai');
   const expected = rows.length === before.length ? before : PLATFORM_SECRET_SLOTS;
   return rows.length === expected.length && rows.every((row, index) => row.slot === expected[index]);

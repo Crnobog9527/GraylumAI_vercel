@@ -1,7 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 -- MODERATION (Owner 2026-12-22): one more key slot, 'openai', for the free content check. No row is written or changed.
--- The new code reads both the ten and the eleven slots; the code before it cannot show the admin key page once this is
--- applied (AI calls do not use that list), so deploy right after. Safe to repeat.
+-- Apply only after the reader of both ten and eleven slots (#2231) is deployed. Safe to repeat.
 -- Recovery: clear the key in the admin page and the check is off; leave the slot in place.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
