@@ -35,7 +35,8 @@ function fixture() {
     return { data: { status: name.endsWith('_result') ? 'succeeded' : 'quoted' }, error: null };
   });
   const from = vi.fn((table: string) => {
-    const query = { select: () => query, eq: () => query, single: async () => ({ data: order, error: null }),
+    const query = { select: () => query, eq: () => query, single: async () => ({
+      data: table === 'payment_provider_refs' ? { external_id: payment.orderId } : order, error: null }),
       limit: async () => ({ data: table === 'payment_provider_refs' ? [{ external_id: payment.id }] : [], error: null }) };
     return query;
   });
@@ -51,6 +52,23 @@ function fixture() {
 const input = { orderId, ticketId: orderId, feePermitted: 'confirmed' as const, feeEvidence: 'documented fee policy' };
 
 describe('Waffo one-time refund cash evidence', () => {
+  it('identifies a verified card subscription first period without changing quote evidence', async () => {
+    const f = fixture();
+    Object.assign(f.order, { mode: 'subscription', auto_renew: true, subscription_id: 'sub',
+      payment_method: 'card', purchase_snapshot: { tax_behavior: 'exclusive' } });
+    f.payment.periodNumber = 1;
+    f.payment.subscriptionOrder = { ...f.payment.onetimeOrder!, currentPeriodNumber: 1, currentPeriodStart: null,
+      currentPeriodEnd: null, subscriptionProduct: { id: 'PROD_fixture' } };
+    f.payment.onetimeOrder = null;
+    f.payment.snapshotAmountDetails = { total: '100.00', taxAmount: '0.00', currency: 'USD' };
+    const quote = { status: 'quoted', versionHash: 'v1', treatment: 'wallet_membership', netMinor: 9400 };
+    f.rpc.mockResolvedValueOnce({ data: quote, error: null });
+    expect(await previewWaffoRefund(f.db, f.client, orderId, input)).toEqual({ ...quote, waffoSubscription: true });
+    expect(f.rpc).toHaveBeenCalledOnce();
+    Object.assign(f.order, { source_order_id: '33333333-3333-4333-8333-333333333333' });
+    f.payment.periodNumber = 2;
+    await expect(previewWaffoRefund(f.db, f.client, orderId, input)).rejects.toThrow('PAY_REFUND_TYPE_NOT_IMPLEMENTED');
+  });
   it('quotes and decides from complete payment, refund and chargeback facts with no Stripe dependency', async () => {
     const f = fixture();
     expect(await readWaffoRefundCash(f.db, f.client, orderId)).toMatchObject({ paidMinor: 10000, taxMinor: 0,
