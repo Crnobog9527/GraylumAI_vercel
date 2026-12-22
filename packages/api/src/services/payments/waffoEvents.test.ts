@@ -10,7 +10,8 @@ function setup(period = 2) {
   const charge = payment({ periodNumber: period, amount: { amount: '7452', currency: 'USD' },
     snapshotAmountDetails: { total: '74.52', taxAmount: '5.52', currency: 'USD' },
     pspAmountDetails: { amount: '74.52', currency: 'USD' } }, { currentPeriodNumber: period });
-  const rpc = vi.fn(async (name: string) => ({ data: name === 'pay_waffo_sync_stop' ? true : { state: 'fulfilled', id: 'case', freeze_state: 'frozen' }, error: null }));
+  const rpc = vi.fn(async (name: string) => ({ data: name === 'pay_waffo_sync_stop' ? true : { state: 'fulfilled', id: 'case', freeze_state: 'frozen',
+    subscription_id: 'sub', renewal_stop_state: 'pending' }, error: null }));
   const db = fakeDb({
     waffo_event_receipts: [{ ...scope, id: 'receipt', status: 'received' }],
     payment_orders: [{ id, ...scope, payment_channel: 'waffo', payment_mode: 'test', payment_method: 'card',

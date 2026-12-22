@@ -161,7 +161,18 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
       }
     }
   }
-  return { mode, routes, waffoPrimary: mode === 'test' && newPurchaseChannel(routes) === 'waffo', purchaseChannel: newPurchaseChannel(routes),
+  // A failed renewal can still be retried after local access expires. Keep cancellation
+  // independent of purchased time, including when new sales have switched to Stripe.
+  const cancellable = mode === 'test' ? await db.from('user_subscriptions').select('id,membership_plan_id')
+    .eq('user_id', userId).eq('payment_channel', 'waffo').eq('payment_mode', mode)
+    .eq('cancel_at_period_end', 'false').is('method_cancel_confirmed_at', null)
+    .in('status', ['active', 'past_due', 'trialing', 'unpaid', 'incomplete']) : { data: [], error: null };
+  if (cancellable.error || !Array.isArray(cancellable.data)) throw new Error('PAY_WAFFO_MEMBERSHIP_UNAVAILABLE');
+  const waffoCancellations = cancellable.data.map(row => ({
+    subscription_id: String(row.id), purchase_membership_level: goldPlans.includes(row.membership_plan_id) ? 'gold' : 'pro',
+  }));
+  return { mode, routes, waffoCancellations, waffoPrimary: mode === 'test' && newPurchaseChannel(routes) === 'waffo',
+    purchaseChannel: newPurchaseChannel(routes),
     // Staging wallet routes can also expose the entry; production readiness stays on the card path.
     checkoutReady: methodCheckoutReady(env, routes, undefined, mode),
     checkoutMethods,

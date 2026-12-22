@@ -25,7 +25,7 @@ function fixture(orders: unknown[], subscriptions: unknown[], holds: unknown[] =
     visible.filter(row => row.subscription_id === id).map(row => row.entitlement_end).sort().at(-1) }));
   const responses: unknown[] = [null, orders, [], [], ...(orders.length ? [holds,
     ...(visible.length ? [subscriptions, ...latestTerms] : [])] : []),
-    { value: { version: 'terms' } }, [{ id: 'gold-plan' }], []];
+    { value: { version: 'terms' } }, [{ id: 'gold-plan' }], [], []];
   const from = vi.fn(() => {
     const result = { data: responses.shift(), error: null };
     const q = { select: vi.fn(), eq: vi.fn(), not: vi.fn(), gt: vi.fn(), or: vi.fn(), is: vi.fn(), in: vi.fn(), order: vi.fn(), limit: vi.fn(),

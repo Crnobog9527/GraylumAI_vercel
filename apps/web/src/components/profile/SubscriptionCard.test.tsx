@@ -489,7 +489,7 @@ describe('membership page in a local browser', () => {
 
   it('keeps a Waffo cancellation entry when new purchases use Stripe', async () => {
     const current = { ...proMember, payment_channel:'waffo',payment_method:'card',auto_renew:true };
-    const {page,errors} = await open({level:'pro',membership:{ ...ENTRY,purchaseChannel:'stripe',memberships:[current] }});
+    const {page,errors} = await open({level:'free',membership:{ ...ENTRY,purchaseChannel:'stripe',memberships:[],waffoCancellations:[current] }});
     try {
       await page.getByTestId('waffo-cancel').getByRole('button').click();
       await browserExpect(page.getByTestId('waffo-cancel')).toContainText('已付会员可用到本期结束');

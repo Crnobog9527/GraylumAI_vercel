@@ -14,7 +14,7 @@ const routes = (card: boolean) => ({ version: 2, card: { enabled: card },
 function fixture(counts: Array<number | null> = [40, 3, 2], route: unknown = null,
   memberships: unknown[] = [], subscriptions: unknown[] | null = [], goldOrders: unknown[] = [], options: {
     founderStatus?: unknown; renewalOrder?: unknown; deadline?: string | null; laterTerms?: unknown[]; termsError?: boolean;
-    refundedOrders?: unknown[];
+    refundedOrders?: unknown[]; cancellable?: unknown[];
   } = {}) {
   const results: Array<{ data: unknown; error: unknown }> = [{ data: route === null ? null : { value: route }, error: null },
     { data: memberships, error: null },
@@ -35,6 +35,7 @@ function fixture(counts: Array<number | null> = [40, 3, 2], route: unknown = nul
   results.push({ data: { value: { version: 'terms-2026-10' } }, error: null }, { data: [{ id: 'plan-gold' }], error: null },
     { data: goldOrders, error: null });
   if (options.renewalOrder !== undefined) results.push({ data: options.renewalOrder, error: null });
+  results.push({ data: options.cancellable ?? [], error: null });
   const queries: Array<{ eq: ReturnType<typeof vi.fn>; not: ReturnType<typeof vi.fn>; or: ReturnType<typeof vi.fn>; gt: ReturnType<typeof vi.fn> }> = [];
   const from = vi.fn(() => {
     const result = results.shift();
@@ -50,6 +51,16 @@ function fixture(counts: Array<number | null> = [40, 3, 2], route: unknown = nul
   return { db: { from, rpc } as unknown as SupabaseClient, queries, rpc };
 }
 describe('method membership read projection', () => {
+  it('allows the owner to cancel after grace without granting expired access', async () => {
+    const f = fixture(undefined, null, [], [], [], { cancellable: [{ id: 'late', membership_plan_id: 'plan-gold' }] });
+    const result = await readMethodMembership(f.db, 'actor', Date.now(), staging);
+    expect(result.memberships).toEqual([]);
+    expect(result.waffoCancellations).toEqual([{ subscription_id: 'late', purchase_membership_level: 'gold' }]);
+    const query = f.queries.at(-1)!;
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'actor');
+    expect(query.eq).toHaveBeenCalledWith('payment_channel', 'waffo');
+    expect(query.eq).toHaveBeenCalledWith('cancel_at_period_end', 'false');
+  });
   it('R7: reads paid memberships, founder seats and Gold history in the Stripe account mode it is given', async () => {
     const f = fixture(); const result = await readMethodMembership(f.db, 'actor', 1791676800000, staging, 'live');
     expect(result.mode).toBe('live');
@@ -125,7 +136,7 @@ describe('method membership read projection', () => {
     expect([first.termsVersion, first.goldFirstMonthEligible]).toEqual(['terms-2026-10', true]);
     const f = fixture(undefined, null, [], [], [{ id: 'gold-order' }]);
     expect((await readMethodMembership(f.db, 'actor', 0, staging)).goldFirstMonthEligible).toBe(false);
-    const gold = f.queries.at(-1)!;
+    const gold = f.queries.at(-2)!;
     expect(gold.eq).toHaveBeenCalledWith('user_id', 'actor');
     // Legacy Gold orders (before 0170) count too, by metadata or plan, as 0222 admission does.
     expect(gold.or).toHaveBeenCalledWith('and(or(purchase_membership_level.eq.gold,metadata->>membershipLevel.eq.gold,'

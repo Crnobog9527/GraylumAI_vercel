@@ -28,19 +28,10 @@ export async function handleWaffoEvent(db: SupabaseClient, provider: WaffoOperat
     if (!rows.length || rows.some(row => row.paymentId !== refs.paymentId || row.orderId !== refs.orderId)) {
       throw new Error('PAY_WAFFO_DISPUTE_UNAVAILABLE');
     }
-    const held = await holdWaffoChargebacks(db, { ...provider, listChargebacks: async () => rows }, deadline);
+    const held = await holdWaffoChargebacks(db, { ...provider, listChargebacks: async () => rows },
+      deadline, undefined, id => stopRenewal(provider, id));
     if (!held.complete || held.findings.some(row => ['recovery_failed','chargeback_unmatched'].includes(row.kind))) {
       throw new Error('PAY_WAFFO_DISPUTE_UNAVAILABLE');
-    }
-    if (mode === 'test') {
-      const payment = await provider.readPayment(refs.paymentId);
-      if (!payment || payment.orderId !== refs.orderId || payment.id !== refs.paymentId || !payment.testMode) {
-        throw new Error('PAY_WAFFO_OPERATION_SCOPE');
-      }
-      if (payment.subscriptionOrder?.storeId === provider.storeId && payment.subscriptionOrder.testMode) {
-        await stopRenewal(provider, refs.orderId);
-        await syncStop(db, merchant, refs.orderId, 'canceling');
-      }
     }
     return resolve('chargeback_observed');
   }

@@ -5,12 +5,15 @@ import { readPaymentFacts, type WaffoPayment, type WaffoTestPayments } from './w
 import type { WaffoChargeback } from './waffoTestOperationsClient';
 import { majorToCents } from './purchaseFacts';
 import { deliverWaffoOneTime } from './waffoOneTimeDelivery';
+import { stopRenewal } from './waffoPaymentDelivery';
+import type { WaffoTestOperations } from './waffoOperations';
 import { holdWaffoChargebacks } from './waffoChargebacks';
 import type { DisputeAlert } from './disputes';
 import { logSwallowed } from '../../lib/swallow';
 
 type Db = Pick<SupabaseClient, 'from' | 'rpc'>;
 type Provider = Pick<WaffoTestPayments, 'listPayments'> & Partial<Pick<WaffoTestPayments, 'readPayment' | 'storeId'>>
+  & Partial<Pick<WaffoTestOperations, 'readSubscription' | 'cancelSubscription'>>
   & { merchant: string; mode: 'test' | 'live'; readChargebacks?: (paymentId: string, deadline?: number) => Promise<WaffoChargeback[]>;
     listChargebacks?: (deadline?: number) => Promise<WaffoChargeback[]> };
 export type WaffoFinding = {
@@ -99,7 +102,10 @@ export async function reconcileWaffoPayments(db: Db, provider: Provider, options
     // First, on its own: the full scan backs up individual event deliveries, so per-payment recovery below must not starve it.
     if (Date.now() < deadline) try {
       const held = await holdWaffoChargebacks(db, { merchant: provider.merchant, mode: provider.mode, storeId: provider.storeId,
-        listChargebacks: provider.listChargebacks }, deadline, options.disputeAlert);
+        listChargebacks: provider.listChargebacks }, deadline, options.disputeAlert,
+      provider.readSubscription && provider.cancelSubscription ? id => stopRenewal({
+        readSubscription: provider.readSubscription!, cancelSubscription: provider.cancelSubscription!,
+      }, id) : undefined);
       findings.push(...held.findings);
       disputedPayments = held.disputedPayments;
       if (!held.complete) complete = false;

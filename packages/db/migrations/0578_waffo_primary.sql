@@ -320,7 +320,12 @@ BEGIN
  IF p_start IS NULL OR p_end IS DISTINCT FROM expected_end OR p_start<original.entitlement_end
   OR p_start IS DISTINCT FROM (anchor_at+make_interval(months=>month_index)) AT TIME ZONE 'UTC'
   OR term='year' AND month_index%12<>0
-  OR p_paid IS NULL OR p_paid<p_start-interval '5 minutes' OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  OR p_paid IS NULL OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  -- In the sandbox a simulated charge is made today for the next full calendar period.
+  -- Only append to a contiguous paid term. Never grant credits before the period starts.
+  OR (original.purchase_snapshot->>'tax_behavior'='exclusive' AND p_start IS DISTINCT FROM s.current_period_end)
+  OR (p_paid<p_start-interval '5 minutes' AND (original.purchase_snapshot->>'tax_behavior' IS DISTINCT FROM 'exclusive'
+    OR original.qualified_paid_at IS NULL OR p_paid<original.qualified_paid_at OR p_start IS DISTINCT FROM s.current_period_end))
   OR p_amount IS DISTINCT FROM cents OR p_currency IS DISTINCT FROM 'usd'
   OR coalesce(p_payment,'') !~ '^[A-Za-z0-9_:-]{1,160}$'
   OR EXISTS(SELECT 1 FROM payment_orders WHERE subscription_id=s.id AND payment_status='paid'
@@ -348,7 +353,8 @@ BEGIN
  INSERT INTO payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,order_id)
  VALUES('waffo',p_merchant,'test','payment',p_payment,o.id);
  IF review THEN RETURN jsonb_build_object('state','review','orderId',o.id,'refundRequired',true); END IF;
- UPDATE user_subscriptions SET current_period_start=p_start,current_period_end=p_end,founder_failed_at=NULL
+ UPDATE user_subscriptions SET current_period_start=CASE WHEN p_start>clock_timestamp()
+  THEN current_period_start ELSE p_start END,current_period_end=p_end,founder_failed_at=NULL
   WHERE id=s.id AND current_period_end<p_end;
  FOR i IN 1..CASE original.billing_cycle WHEN 'yearly' THEN 12 ELSE 1 END LOOP n:=n+pay_waffo_grant_period(o.id,i); END LOOP;
  IF p_start<=clock_timestamp() AND p_end>clock_timestamp() THEN
@@ -611,3 +617,30 @@ BEGIN
 END $function$;
 REVOKE ALL ON FUNCTION public.pay_waffo_sync_stop(text,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pay_waffo_sync_stop(text,text,text) TO service_role;
+
+-- Release prepaid monthly card credits only when the paid month starts.
+CREATE OR REPLACE FUNCTION public.pay_waffo_release_due(p_limit integer DEFAULT 100)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE row record; i integer; n integer:=0;
+BEGIN
+ IF p_limit<1 OR p_limit>500 THEN RAISE EXCEPTION 'PAY_WAFFO_LIMIT_INVALID'; END IF;
+ FOR row IN SELECT o.id,o.billing_cycle FROM payment_orders o JOIN user_subscriptions s ON s.id=o.subscription_id
+   WHERE o.payment_method IS NOT NULL AND pay_method_mode_allowed(o.payment_channel,o.payment_mode) AND (o.billing_cycle='yearly' OR o.billing_cycle='monthly' AND (o.method_transition='wallet_renewal'
+     OR (o.payment_channel='waffo' AND o.payment_mode='test' AND o.auto_renew
+       AND o.purchase_snapshot->>'tax_behavior'='exclusive')))
+   AND o.payment_status='paid' AND o.status='completed' AND o.fulfilled_at IS NOT NULL
+   AND s.credit_release_terminated_at IS NULL
+   AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=o.user_id AND p.status='active' AND p.is_deleted='false')
+   AND NOT EXISTS(SELECT 1 FROM account_erasure_requests WHERE profile_id=o.user_id) AND EXISTS(SELECT 1 FROM generate_series(1,CASE o.billing_cycle WHEN 'yearly' THEN 12 ELSE 1 END) idx
+     WHERE ((o.entitlement_start AT TIME ZONE 'UTC')+make_interval(months=>idx-1)) AT TIME ZONE 'UTC'<=pay_stripe_test_clock_now(o.id)
+     AND NOT EXISTS(SELECT 1 FROM subscription_credit_grants g WHERE g.source_order_id=o.id AND (g.period_index=idx OR o.billing_cycle='monthly'
+       AND g.grant_period_key='payment:'||o.id::text||':01')))
+   ORDER BY o.entitlement_start,o.id LIMIT p_limit LOOP
+  FOR i IN 1..CASE row.billing_cycle WHEN 'yearly' THEN 12 ELSE 1 END LOOP n:=n+pay_waffo_grant_period(row.id,i); END LOOP;
+ END LOOP;
+ RETURN n;
+END $function$;

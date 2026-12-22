@@ -279,8 +279,7 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
           <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>会员订阅</h3>
         </div>
 
-        {checkout.entry?.memberships?.filter(row => row.payment_channel === 'waffo' && row.auto_renew)
-          .map(row => <WaffoCancellation key={row.subscription_id} subscriptionId={row.subscription_id}
+        {checkout.entry?.waffoCancellations?.map(row => <WaffoCancellation key={row.subscription_id} subscriptionId={row.subscription_id}
             level={row.purchase_membership_level === 'gold' ? 'Gold' : 'Pro'} />)}
         {subscriptionManagement.data?.available && (
           <Button

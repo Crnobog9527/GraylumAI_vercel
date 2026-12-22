@@ -51,6 +51,22 @@ export async function recurringCases({admin,service,second,plan,actor,version}) 
  const delivered=await service.query(`SELECT pay_waffo_apply_charge($1,'fixture',$2,'PAY_tax','card',2900,'usd',
   $3,$3,$3::timestamptz+interval '1 month',NULL,'ORD_tax',$4,1,232) v`,[fresh.id,session,now,price]);
  assert.equal(delivered.rows[0].v.state,'fulfilled');
+ // Waffo's simulation charges now for the next, still future, calendar period.
+ await service.query('BEGIN');
+ try {
+  const simulate=async(n,id)=>(await service.query(`SELECT pay_waffo_apply_charge($1,'fixture',NULL,$2,'card',2900,'usd',
+   $3,$3::timestamptz+make_interval(months=>$4::int-1),$3::timestamptz+make_interval(months=>$4::int),
+   NULL,'ORD_tax',$5,$4,232) v`,[fresh.id,id,now,n,price])).rows[0].v;
+  const advanced=await simulate(2,'PAY_early');
+  assert.equal(advanced.state,'fulfilled');
+  assert.equal(advanced.credits,0);
+  assert.equal((await simulate(2,'PAY_early')).duplicate,true);
+  const sub=(await service.query(`SELECT current_period_start<=now() AS active,
+   current_period_end=$1::timestamptz+interval '2 months' AS extended FROM user_subscriptions WHERE id=$2`,
+   [now,delivered.rows[0].v.subscriptionId])).rows[0];
+  assert.deepEqual(sub,{active:true,extended:true});
+  await assert.rejects(()=>simulate(4,'PAY_gap'),/RENEW_CONFLICT/);
+ } finally {await service.query('ROLLBACK');}
  await admin.query("INSERT INTO tickets(id,user_id,title,description,category) VALUES($1,$2,'Test','Synthetic','billing')",[ticket,user]);
  const cash={orderId:fresh.id,merchant:'fixture',mode:'test',currency:'usd',paidMinor:2900,taxMinor:232,
   refundedMinor:0,refundCount:0,disputed:false,chargeId:'PAY_tax',paymentIntentId:'PAY_tax',paidAt:now};
@@ -68,5 +84,5 @@ export async function recurringCases({admin,service,second,plan,actor,version}) 
  for(let i=0;i<2;i++)await service.query('SELECT pay_common_package_refund_result($1,$2,$3)',[fresh.id,approved.id,refund]);
  assert.equal((await admin.query('SELECT credits FROM profiles WHERE id=$1',[user])).rows[0].credits,0);
  assert.equal((await admin.query('SELECT status FROM user_subscriptions WHERE id=$1',[delivered.rows[0].v.subscriptionId])).rows[0].status,'canceled');
- return ['waffo-tax-refund-replay','waffo-test-only','waffo-concurrent-checkout','waffo-renewal-tax-replay','waffo-stopped-renewal-review','waffo-subscription-dispute'];
+ return ['waffo-simulated-next-term','waffo-tax-refund-replay','waffo-test-only','waffo-concurrent-checkout','waffo-renewal-tax-replay','waffo-stopped-renewal-review','waffo-subscription-dispute'];
 }

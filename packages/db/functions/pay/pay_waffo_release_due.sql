@@ -12,7 +12,9 @@ DECLARE row record; i integer; n integer:=0;
 BEGIN
  IF p_limit<1 OR p_limit>500 THEN RAISE EXCEPTION 'PAY_WAFFO_LIMIT_INVALID'; END IF;
  FOR row IN SELECT o.id,o.billing_cycle FROM payment_orders o JOIN user_subscriptions s ON s.id=o.subscription_id
-   WHERE o.payment_method IS NOT NULL AND pay_method_mode_allowed(o.payment_channel,o.payment_mode) AND (o.billing_cycle='yearly' OR o.billing_cycle='monthly' AND o.method_transition='wallet_renewal')
+   WHERE o.payment_method IS NOT NULL AND pay_method_mode_allowed(o.payment_channel,o.payment_mode) AND (o.billing_cycle='yearly' OR o.billing_cycle='monthly' AND (o.method_transition='wallet_renewal'
+     OR (o.payment_channel='waffo' AND o.payment_mode='test' AND o.auto_renew
+       AND o.purchase_snapshot->>'tax_behavior'='exclusive')))
    AND o.payment_status='paid' AND o.status='completed' AND o.fulfilled_at IS NOT NULL
    AND s.credit_release_terminated_at IS NULL
    AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=o.user_id AND p.status='active' AND p.is_deleted='false')

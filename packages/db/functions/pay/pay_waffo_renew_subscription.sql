@@ -39,7 +39,12 @@ BEGIN
  IF p_start IS NULL OR p_end IS DISTINCT FROM expected_end OR p_start<original.entitlement_end
   OR p_start IS DISTINCT FROM (anchor_at+make_interval(months=>month_index)) AT TIME ZONE 'UTC'
   OR term='year' AND month_index%12<>0
-  OR p_paid IS NULL OR p_paid<p_start-interval '5 minutes' OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  OR p_paid IS NULL OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  -- In the sandbox a simulated charge is made today for the next full calendar period.
+  -- Only append to a contiguous paid term. Never grant credits before the period starts.
+  OR (original.purchase_snapshot->>'tax_behavior'='exclusive' AND p_start IS DISTINCT FROM s.current_period_end)
+  OR (p_paid<p_start-interval '5 minutes' AND (original.purchase_snapshot->>'tax_behavior' IS DISTINCT FROM 'exclusive'
+    OR original.qualified_paid_at IS NULL OR p_paid<original.qualified_paid_at OR p_start IS DISTINCT FROM s.current_period_end))
   OR p_amount IS DISTINCT FROM cents OR p_currency IS DISTINCT FROM 'usd'
   OR coalesce(p_payment,'') !~ '^[A-Za-z0-9_:-]{1,160}$'
   OR EXISTS(SELECT 1 FROM payment_orders WHERE subscription_id=s.id AND payment_status='paid'
@@ -67,7 +72,8 @@ BEGIN
  INSERT INTO payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,order_id)
  VALUES('waffo',p_merchant,'test','payment',p_payment,o.id);
  IF review THEN RETURN jsonb_build_object('state','review','orderId',o.id,'refundRequired',true); END IF;
- UPDATE user_subscriptions SET current_period_start=p_start,current_period_end=p_end,founder_failed_at=NULL
+ UPDATE user_subscriptions SET current_period_start=CASE WHEN p_start>clock_timestamp()
+  THEN current_period_start ELSE p_start END,current_period_end=p_end,founder_failed_at=NULL
   WHERE id=s.id AND current_period_end<p_end;
  FOR i IN 1..CASE original.billing_cycle WHEN 'yearly' THEN 12 ELSE 1 END LOOP n:=n+pay_waffo_grant_period(o.id,i); END LOOP;
  IF p_start<=clock_timestamp() AND p_end>clock_timestamp() THEN

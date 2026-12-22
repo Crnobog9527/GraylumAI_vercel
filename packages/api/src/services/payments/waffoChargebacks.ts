@@ -6,7 +6,8 @@ import type { WaffoChargeback } from './waffoTestOperationsClient';
 type Db = Pick<SupabaseClient, 'from' | 'rpc'>;
 type Provider = { merchant: string; mode: 'test' | 'live'; storeId: string;
   listChargebacks: (deadline?: number) => Promise<WaffoChargeback[]> };
-type Saved = { id: string; freeze_state: string; source_review_required: boolean; alerted_at: string | null;
+type Saved = { id: string; subscription_id?: string; renewal_stop_state?: string;
+  freeze_state: string; source_review_required: boolean; alerted_at: string | null;
   evidence_due_by: string | null };
 export type ChargebackFinding = { kind: 'chargeback_observed' | 'chargeback_amount_unknown' | 'chargeback_unmatched' | 'recovery_failed';
   paymentId?: string; orderId?: string; refundCandidate: false };
@@ -39,7 +40,8 @@ async function mark(db: Db, disputeId: string, values: Record<string, unknown>) 
  * Every chargeback on a mapped payment takes the same reversible source hold as a Stripe dispute (0308 via 0335):
  * repeats are idempotent, an administrator withdraws the hold after a won case, and a lost case stays held for
  * CHARGEBACK. Each case is reported and alerted once, like Stripe's alerted_at. */
-export async function holdWaffoChargebacks(db: Db, provider: Provider, deadline: number, alert?: DisputeAlert) {
+export async function holdWaffoChargebacks(db: Db, provider: Provider, deadline: number, alert?: DisputeAlert,
+  stop?: (orderId: string) => Promise<void>) {
   const findings: ChargebackFinding[] = [];
   const disputes = await provider.listChargebacks(deadline);
   if (disputes.some(d => d.storeId !== provider.storeId || d.testMode !== (provider.mode === 'test')
@@ -72,6 +74,22 @@ export async function holdWaffoChargebacks(db: Db, provider: Provider, deadline:
       continue;
     }
     const row = saved.data as Saved;
+    // The same pending stop is recoverable by the daily scan if webhook retries run out.
+    if (provider.mode === 'test' && row.renewal_stop_state === 'pending') {
+      try {
+        if (!row.subscription_id || !stop || !dispute.orderId) throw new Error('PAY_WAFFO_CANCEL_SCOPE');
+        const mapped = await db.from('payment_provider_refs').select('external_id').eq('channel', 'waffo')
+          .eq('merchant_namespace', provider.merchant).eq('mode', 'test').eq('object_type', 'subscription')
+          .eq('subscription_id', row.subscription_id).maybeSingle();
+        if (mapped.error || mapped.data?.external_id !== dispute.orderId) throw new Error('PAY_WAFFO_CANCEL_SCOPE');
+        await stop(dispute.orderId);
+        const sync = await db.rpc('pay_waffo_sync_stop', { p_merchant: provider.merchant, p_provider: dispute.orderId,
+          p_status: 'canceling' });
+        if (sync.error || sync.data !== true) throw new Error('PAY_WAFFO_CANCEL_UNAVAILABLE');
+      } catch {
+        findings.push({ kind: 'recovery_failed', paymentId, orderId, refundCandidate: false });
+      }
+    }
     const dueBy = Number.isFinite(Date.parse(dispute.expiryDateTime ?? '')) ? new Date(dispute.expiryDateTime!).toISOString() : null;
     if (dueBy && Date.parse(row.evidence_due_by ?? '') !== Date.parse(dueBy)) await mark(db, row.id, { evidence_due_by: dueBy });
     if (row.alerted_at) continue;
