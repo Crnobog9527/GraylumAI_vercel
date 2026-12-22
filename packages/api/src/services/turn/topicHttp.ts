@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { opcTopicTurn } from '../../shared/opcRequests';
 import { swallow } from '../../lib/swallow';
+import { withContentScreen, type ContentScreen } from '../moderation/screen';
 import type { ChatDeps } from './chat';
 import { eventStream } from './sse';
 import { storable } from './storableText';
@@ -12,6 +13,8 @@ export type TopicHttpDeps = {
   rateLimited: (actorId: string) => Promise<boolean>;
   databaseHost: { declared: string | undefined; actual: string };
   chat: ChatDeps;
+  /** The check of what the user sends, before a turn opens (services/moderation). */
+  screen: ContentScreen;
 };
 const json = (status: number, code: string) =>
   new Response(JSON.stringify({ error: code }), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -24,7 +27,9 @@ export async function handleTopicTurn(request: Request, deps: TopicHttpDeps): Pr
   if (!actorId) return json(401, 'TURN_UNAUTHENTICATED');
   // A limiter that cannot answer refuses (fails closed).
   if (await swallow('turn_rate_limit_unavailable', deps.rateLimited(actorId), true, { category: 'api' })) return json(429, 'TURN_RATE_LIMITED');
-  return eventStream(emit => runTopicTurn(deps.chat, { actorId, draftId: input.draftId, requestId: input.requestId, text: input.input,
+  const chat = withContentScreen(deps.chat, deps.screen, { actorId, requestId: input.requestId, kind: 'topic', text: input.input,
+    ...(input.images ? { images: input.images } : {}) });
+  return eventStream(emit => runTopicTurn(chat, { actorId, draftId: input.draftId, requestId: input.requestId, text: input.input,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.images ? { images: input.images } : {}) }, emit));
 }

@@ -11,7 +11,7 @@ import { readAdmissionConfiguration, type ConfigurationRows } from './admission/
 import { readOverdraftCredits } from './settings/overdraftSetting';
 import { rowFor } from './settings/settingsRows';
 import { CORE_PATH_SETTING } from './settingKeys';
-import { readAdmissionSettings, type NewWorkGateResult, type RuntimeCallGate, type SettingsRead } from './admission/newWorkGate';
+import { readAdmissionSettings, type MessageGateResult, type RuntimeCallGate, type SettingsRead } from './admission/newWorkGate';
 import { DECISIONS_MODEL, judgePositioning, POSITIONING_REFUSAL_CAP, type PositioningGatePolicy } from './admission/positioningGate';
 import { freeChatInstructions, PLAN_OFFER_INSTRUCTIONS } from './agent/primaryInstructions';
 import { withInjectedSource } from './agent/contentSource';
@@ -70,7 +70,7 @@ export type ChatDeps = {
   admin: SupabaseClient; clients: TurnClients; slots: CounterStore;
   /** The runtime rate limits and the one-switch pause (runtime/newWorkGate.ts), checked before the turn opens (message) and
    *  before each model call (calls), as the old path does (CORE-PATH-V2 4.1). */
-  newWork: { message: (actorId: string, read: Promise<SettingsRead>) => Promise<NewWorkGateResult>; calls: RuntimeCallGate };
+  newWork: { message: (actorId: string, read: Promise<SettingsRead>) => Promise<MessageGateResult>; calls: RuntimeCallGate };
   /** OpenRouter transport (tests and the load-test stub); production uses fetch. */
   transport?: typeof fetch; pricing?: PricingDeps; gate?: PositioningGatePolicy;
   /** V2-6: the tools a free chat offers; absent, the turn has none (V2-4a). */

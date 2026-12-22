@@ -15,6 +15,8 @@ export type GateRejection = 'call_limited' | 'paused' | 'limit_unavailable' | 'u
 export type NewWorkGateResult = { ok: true } | {
   ok: false; reason: GateRejection; retryAfter: number; window?: 'minute' | 'day';
 };
+/** A message's gate may also refuse for the content check of the user's words or images (services/moderation/screen.ts). */
+export type MessageGateResult = NewWorkGateResult | { ok: false; reason: 'content_blocked' };
 export type RuntimeCallGate = (actorId: string, maxCalls: number, contractVersion?: 'bill2.v1' | 'bill2.v2',
   reserve?: boolean, checkPause?: boolean) => Promise<NewWorkGateResult>;
 /** identityGuard: MODEL-IDENTITY-GUARD switch, read in the same query (absent = on).

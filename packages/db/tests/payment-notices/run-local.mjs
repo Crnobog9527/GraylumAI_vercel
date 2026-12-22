@@ -211,7 +211,7 @@ try {
   await c.query('SET ROLE service_role');
   const slots = (await v('SELECT platform_secret_status() v')).map(item => item.slot);
   assert.deepEqual(slots, ['openrouter', 'postforme', 'postforme_webhook', 'tikhub', 'parallel', 'firecrawl', 'resend',
-    'shotviva', 'heygen', 'heygen_webhook']);
+    'shotviva', 'heygen', 'heygen_webhook', 'openai']);
   await v("SELECT platform_secret_set('resend','re_fakefakefake_0000',0,$1) v", [admin]);
   assert.equal(await v("SELECT platform_secret_read('resend') v"), 're_fakefakefake_0000');
   await code(v("SELECT platform_secret_read('sendgrid') v"), '23514');

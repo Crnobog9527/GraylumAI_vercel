@@ -100,7 +100,7 @@ describe('POST /api/turn/estimate', () => {
 });
 
 describe('POST /api/turn/compare', () => {
-  const start = (body: unknown, d = deps()) => handleCompareStart(post(body), d);
+  const start = (body: unknown, d = deps(), blocked = false) => handleCompareStart(post(body), { ...d, screen: async () => ({ blocked }) });
   const valid = { sessionId: SESSION, question: ' Which? ', modelIds: [MODEL_A, MODEL_B], requestId: REQUEST, shown };
 
   it('needs the quote the user saw, and the entry checks', async () => {
@@ -124,5 +124,16 @@ describe('POST /api/turn/compare', () => {
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     expect(await res.text()).toContain('event: result');
     expect(m.parts.mock.calls[0]![1]).toEqual({ sessionId: SESSION, question: 'Which?', skill: undefined });
+  });
+
+  it('gives the turn a gate that refuses a blocked question', async () => {
+    const newWork = { message: async () => ({ ok: true }) } as unknown as ChatDeps['newWork'];
+    m.compare.mockImplementation(async (d: ChatDeps, _input, emit) => {
+      const gate = await d.newWork.message('actor-1', Promise.resolve({ ok: false }));
+      emit({ type: 'error', code: gate.ok ? 'OPENED' : gate.reason });
+      expect(gate).toEqual({ ok: false, reason: 'content_blocked' });
+    });
+    await (await start(valid, deps({ chat: { newWork } as ChatDeps }), true)).text();
+    expect(m.compare).toHaveBeenCalledOnce();
   });
 });

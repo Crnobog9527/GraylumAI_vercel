@@ -54,7 +54,7 @@ export async function shotvivaConnectorCases({ admin, service, connect }) {
 
   // The partner-key slot: listed, empty until the Owner enters it, unknown slots still refused.
   const slots = (await service.query('SELECT platform_secret_status() v')).rows[0].v.map(row => row.slot);
-  assert.deepEqual(slots.slice(-3), ['shotviva', 'heygen', 'heygen_webhook']);
+  assert.deepEqual(slots.slice(-4), ['shotviva', 'heygen', 'heygen_webhook', 'openai']);
   assert.equal((await service.query("SELECT platform_secret_read('shotviva') v")).rows[0].v, null);
   await assert.rejects(() => service.query("SELECT platform_secret_read('shotviva2') v"), e => e.code === '23514');
   await assert.rejects(() => admin.query("INSERT INTO platform_secrets(slot,vault_secret_id,last4,revision) VALUES('shotviva2',gen_random_uuid(),'abcd',1)"),
@@ -66,7 +66,8 @@ export async function shotvivaConnectorCases({ admin, service, connect }) {
   const legacy = await status();
   assert.equal(legacy.length, 8);
   assert.equal(legacy.at(-1).slot, 'shotviva');
-  await admin.query(readFileSync(resolve(migrations, '0572_avatar_video_preparation.sql'), 'utf8'));
+  for (const name of ['0572_avatar_video_preparation.sql', '0577_openai_moderation_secret.sql'])
+    await admin.query(readFileSync(resolve(migrations, name), 'utf8'));
   const upgraded = await status();
   assert.deepEqual(upgraded.slice(0, 8), legacy);
   assert.deepEqual(upgraded.map(row => row.slot), slots);

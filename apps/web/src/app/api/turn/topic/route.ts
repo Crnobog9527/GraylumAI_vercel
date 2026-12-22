@@ -7,6 +7,7 @@ import { checkRateLimit } from '@repo/api/src/services/redisRateLimiter';
 import { redisCounterStore } from '@repo/api/src/services/turn/limiter';
 import { turnClients } from '@repo/api/src/services/turn/db';
 import { handleTopicTurn } from '@repo/api/src/services/turn/topicHttp';
+import { openaiScreen } from '@repo/api/src/services/moderation/openaiScreen';
 import { turnEnvironment } from '../environment';
 
 export const runtime = 'nodejs';
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
   const { admin, authenticate, databaseHost } = env;
   return withPlatformSecretRequest(() => withCatalogRequest(() => handleTopicTurn(request, { authenticate, databaseHost,
     rateLimited: async actorId => !(await checkRateLimit(actorId, 'ai_stream')).success,
+    screen: openaiScreen(admin),
     chat: { admin, clients: turnClients(admin), slots: redisCounterStore(), newWork: newWorkGate(admin, readTurnRouteEnv().environment) },
   })));
 }

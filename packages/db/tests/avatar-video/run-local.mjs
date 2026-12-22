@@ -20,7 +20,9 @@ try {
   const admin = await profile('admin'), user = await profile('user'), other = await profile('user');
   await c.query(read('packages/db/tests/platform-secrets/vault_stub.sql'));
   await set('openrouter', fake('e5f6'), 0, admin);
-  const preparation = read('packages/db/migrations/0572_avatar_video_preparation.sql');
+  // 0577 adds the 'openai' slot in place; reapplying 0572 alone would drop it.
+  const preparation = read('packages/db/migrations/0572_avatar_video_preparation.sql')
+    + read('packages/db/migrations/0577_openai_moderation_secret.sql');
   const audit = read('packages/db/tests/erasure-coverage-audit.sql');
   assert.deepEqual((await c.query(audit)).rows, []);
   const previous = await v('SELECT platform_secret_status() v');
@@ -30,7 +32,7 @@ try {
   assert.deepEqual(extended.slice(0, 8).map(row => row.slot),
     ['openrouter','postforme','postforme_webhook','tikhub','parallel','firecrawl','resend','shotviva']);
   assert.ok(extended.slice(8).every(row => !row.configured && row.revision === 0 && row.last4 === null));
-  assert.deepEqual(extended.slice(8).map(row => row.slot), ['heygen', 'heygen_webhook']);
+  assert.deepEqual(extended.slice(8).map(row => row.slot), ['heygen', 'heygen_webhook', 'openai']);
   await c.query('SET ROLE service_role');
   for (const slot of ['heygen', 'heygen_webhook']) {
     await code(set(slot, fake('abcd'), 0, user), '42501');

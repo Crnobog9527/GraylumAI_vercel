@@ -252,7 +252,7 @@
 | B8 | 总控（只读 staging，需批准读新库） | （排在部署并恢复站点之后）**种子配置全量核对**：列出 staging 全部 `system_settings` 键、套餐、积分包、模型、Skill 发布状态、`payment_provider_refs`，和新库逐项对照；每个差异补上或写明为什么不需要 | 差异表没有未处理项，附在执行记录 |
 | B9 | 总控（需批准只读） | Vault 已装、0259 已应用；没有"付款方式为空、未关闭、未付款"的旧路径订单；两个资料库桶私有、`storage.objects` / `storage.buckets` 上没有策略 | 只读 SQL |
 | B10 | ★ Owner 注册；授权 Owner 批准 → 总控 | （排在部署并恢复站点之后）Owner 在新项目注册自己的管理员账号，总控授予管理员角色 | 管理员能进后台、普通账号被拒 |
-| B11 | ★ Owner 操作 | （排在部署并恢复站点之后）正式后台填密钥槽：`openrouter`、`postforme`、`postforme_webhook`（至少 16 位，和 Post for Me 一侧末 4 位一致）、`tikhub`、`parallel`、`firecrawl`、`resend`（付款提醒和止损告警共用）；后台"客服邮箱" `support_email` 填收止损告警和专家预约提醒的邮箱；**注意它也会公开显示**在关于我们、无障碍、博客、维护页等页面，所以要填可以对外公开的客服邮箱（2026-10-26 建库准备核对更正） | 每个槽位显示"后台已填写"（只看状态和末 4 位） |
+| B11 | ★ Owner 操作 | （排在部署并恢复站点之后）正式后台填密钥槽：`openrouter`、`postforme`、`postforme_webhook`（至少 16 位，和 Post for Me 一侧末 4 位一致）、`tikhub`、`parallel`、`firecrawl`、`openai`（内容审核，免费接口，不填就不审核）、`resend`（付款提醒和止损告警共用）；后台"客服邮箱" `support_email` 填收止损告警和专家预约提醒的邮箱；**注意它也会公开显示**在关于我们、无障碍、博客、维护页等页面，所以要填可以对外公开的客服邮箱（2026-10-26 建库准备核对更正） | 每个槽位显示"后台已填写"（只看状态和末 4 位） |
 | B12 | ★ Owner 批准 → 总控 | 主路径设置（第 3.0a 节）：按 **E4 连接池数字 → `core_path_v2.stopLoss` 的 `poolSize`／`p` → 日限 `limitUsd`** 的顺序写 `core_path_v2`（含 `uFastUsd`、`uBigUsd`、`decisionUpperUsd`），再写 `runtime_payg`；每个数字 Owner 当次批准 | 逐项读回，且 `poolSize` ＝ `p` ≥ 正式库实际连接池大小；日限 ≥ 10×B |
 
 ### 3.4 部署前：Vercel 正式变量（只对新部署生效）
