@@ -33,9 +33,9 @@ const statusSchema = z.array(z.object({
   updatedBy: z.string().uuid().nullable(),
   updatedAt: z.string().nullable(),
 }).strict()).refine(rows => {
-  // During rollout the original eight slots must remain usable until both HeyGen slots are installed.
-  const legacy = PLATFORM_SECRET_SLOTS.filter(slot => slot !== 'heygen' && slot !== 'heygen_webhook');
-  const expected = rows.length === legacy.length ? legacy : PLATFORM_SECRET_SLOTS;
+  // Until migration 0577 adds 'openai', the database answers the ten slots before it.
+  const before = PLATFORM_SECRET_SLOTS.filter(slot => slot !== 'openai');
+  const expected = rows.length === before.length ? before : PLATFORM_SECRET_SLOTS;
   return rows.length === expected.length && rows.every((row, index) => row.slot === expected[index]);
 });
 

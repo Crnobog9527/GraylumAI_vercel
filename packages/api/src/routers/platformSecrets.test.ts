@@ -120,6 +120,8 @@ it.each([
   ['openrouter', `pfm_test_${CANARY}abc`],
   ['postforme', `sk-or-v1-${CANARY}-fake`],
   ['tikhub', `short${CANARY}`.slice(0, 10)],
+  ['openai', OPENROUTER],
+  ['openai', `pfm_test_${CANARY}abcdef`],
   ['tikhub', `has space ${CANARY}-fake`],
   ['unknown', `whatever-${CANARY}-fake-value`],
 ])('rejects a malformed %s key without echoing it', async (slot, value) => {
@@ -176,6 +178,13 @@ it('accepts exactly the old slot set before migration and refuses a partial upgr
   const { platformSecretsView } = await import('../services/platformSecrets/admin');
   const rows = PLATFORM_SECRET_SLOTS.map(slot => ({ slot, configured: false, last4: null, revision: 0, updatedAt: null, updatedBy: null }));
   const db = harness('admin').db as never;
-  expect((await platformSecretsView(db, rows.slice(0, -2))).slots).toHaveLength(8);
-  await expect(platformSecretsView(db, rows.slice(0, -1))).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+  expect((await platformSecretsView(db, rows.slice(0, -1))).slots).toHaveLength(10);
+  await expect(platformSecretsView(db, rows.slice(0, -2))).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+});
+
+it('saves the OpenAI moderation key in its own slot, project keys included', async () => {
+  const f = harness('admin');
+  const after = await f.caller.set({ slot: 'openai', value: `sk-proj-${CANARY}-fake-q7r8`, expectedRevision: 0 });
+  expect(after.slots.find(s => s.slot === 'openai')).toMatchObject({ configured: true, last4: 'q7r8' });
+  expect(JSON.stringify([after, logged])).not.toContain(CANARY);
 });

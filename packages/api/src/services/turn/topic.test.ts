@@ -222,7 +222,8 @@ describe('POST /api/turn/topic', () => {
   const post = (body: unknown) => new Request('https://app.test/api/turn/topic', { method: 'POST', body: JSON.stringify(body) });
   const good = { draftId: input.draftId, requestId: input.requestId, input: input.text };
   const deps = (over: Partial<TopicHttpDeps> = {}) => ({ authenticate: async () => 'actor', rateLimited: async () => false,
-    databaseHost: { declared: 'db', actual: 'db' }, chat: harness({ source: { error: { message: 'OPC_TOPIC_UNBOUND' } } }).deps, ...over }) as TopicHttpDeps;
+    databaseHost: { declared: 'db', actual: 'db' }, chat: harness({ source: { error: { message: 'OPC_TOPIC_UNBOUND' } } }).deps,
+    screen: async () => ({ blocked: false }), ...over }) as TopicHttpDeps;
 
   it('refuses before streaming: shape, wrong database, no account, the rate limit, a limiter that cannot answer', async () => {
     expect((await handleTopicTurn(post({ ...good, extra: 1 }), deps())).status).toBe(400);
@@ -236,6 +237,14 @@ describe('POST /api/turn/topic', () => {
     const res = await handleTopicTurn(post(good), deps());
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     expect(await res.text()).toContain('OPC_TOPIC_UNBOUND');
+  });
+
+  it('refuses what the content check blocks before the topic turn opens', async () => {
+    const t = harness({}), seen: unknown[] = [];
+    const res = await handleTopicTurn(post(good), deps({ chat: t.deps, screen: async content => { seen.push(content); return { blocked: true }; } }));
+    expect(await res.text()).toContain('"code":"TURN_CONTENT_BLOCKED"');
+    expect(seen).toEqual([expect.objectContaining({ actorId: 'actor', kind: 'topic', text: good.input })]);
+    expect(t.names()).not.toContain('turn_open');
   });
 });
 

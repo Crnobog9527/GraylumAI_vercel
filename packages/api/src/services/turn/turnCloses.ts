@@ -28,6 +28,7 @@ export const CLOSES: Record<string, { kind: CloseKind; refundAll: boolean }> = {
 export function noteUnsavedAnswer(kind: string, turnId: number, code: string): void {
   logger.error('ai', 'turn_answer_unsaved', { kind, turnId, code });
 }
-/** A refusal of the new-work gate as a turn code: the administrator's pause, a minute or day limit, or limits unavailable. */
+/** A refusal of the new-work gate as a turn code: the administrator's pause, a minute or day limit, limits unavailable, or the
+ * content check. */
 export const GATE_CODES = { paused: 'TURN_NEW_CALLS_PAUSED', call_limited: 'TURN_RATE_LIMITED', limit_unavailable: 'TURN_LIMIT_UNAVAILABLE',
-  usage_configuration_required: 'TURN_USAGE_CONFIGURATION_REQUIRED' } as const;
+  usage_configuration_required: 'TURN_USAGE_CONFIGURATION_REQUIRED', content_blocked: 'TURN_CONTENT_BLOCKED' } as const;

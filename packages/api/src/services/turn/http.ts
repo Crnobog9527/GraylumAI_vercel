@@ -17,6 +17,7 @@ import { storable } from './storableText';
 import { eventStream, type StreamEvent } from './sse';
 import { markStage, reportStages, withStageTimer } from './stageTiming';
 import { swallow } from '../../lib/swallow';
+import { withContentScreen, type ContentScreen } from '../moderation/screen';
 
 /*
  * CORE-PATH-V2 2.2: POST /api/turn, one turn per request, answered as one event stream. Before anything opens: the request
@@ -64,6 +65,8 @@ export type TurnHttpDeps = {
   rateLimited: (actorId: string) => Promise<boolean>;
   databaseHost: { declared: string | undefined; actual: string };
   chat: ChatDeps;
+  /** The check of what the user sends, before a turn opens (services/moderation). */
+  screen: ContentScreen;
   /** The signed-in user's own client: a compare's Skill goes through the user-scoped checks of an ordinary turn. */
   userClient: (request: Request) => SupabaseClient;
   /** After the response, the server advances a started review (fusion/background.ts). */
@@ -131,22 +134,25 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
       projectId: input.projectId, roundId: input.roundId, acceptedCredits: input.acceptedCredits };
     return stream(emit => runReportTurn(deps.chat, report, emit, gone.signal), () => gone.abort());
   }
-  if (input.kind === 'plan') return stream(emit => runPlanTurn(deps.chat, { actorId, sessionId: input.sessionId, requestId: input.requestId,
-    moduleId: input.moduleId, stepId: input.stepId, text: input.text }, emit));
-  if (input.kind === 'compare') {
-    const { sessionId, question, skill } = input;
-    return stream(emit => runCompareTurn(deps.chat, { actorId, sessionId, requestId: input.requestId, modelIds: input.modelIds,
-      parts: () => loadCompareTurnParts({ admin: deps.chat.admin, user: deps.userClient(request), actorId }, { sessionId, question, skill }) }, emit));
-  }
   if (input.kind === 'jury') return stream(emit => runJuryStart(deps, actorId, input, emit));
   if (input.kind === 'minutes') return stream(emit => runMinutesTurn(deps.chat, { actorId, sessionId: input.sessionId,
     requestId: input.requestId }, emit));
-  if (input.kind === 'mentor') return stream(emit => runMentorTurn(deps.chat, { actorId, sessionId: input.sessionId,
+  // Every kind from here on carries the user's own words.
+  const chat = withContentScreen(deps.chat, deps.screen, { actorId, requestId: input.requestId, kind: input.kind,
+    text: input.kind === 'compare' ? input.question : input.text, ...('images' in input && input.images ? { images: input.images } : {}) });
+  if (input.kind === 'plan') return stream(emit => runPlanTurn(chat, { actorId, sessionId: input.sessionId, requestId: input.requestId,
+    moduleId: input.moduleId, stepId: input.stepId, text: input.text }, emit));
+  if (input.kind === 'compare') {
+    const { sessionId, question, skill } = input;
+    return stream(emit => runCompareTurn(chat, { actorId, sessionId, requestId: input.requestId, modelIds: input.modelIds,
+      parts: () => loadCompareTurnParts({ admin: deps.chat.admin, user: deps.userClient(request), actorId }, { sessionId, question, skill }) }, emit));
+  }
+  if (input.kind === 'mentor') return stream(emit => runMentorTurn(chat, { actorId, sessionId: input.sessionId,
     requestId: input.requestId, moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
     ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
     ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) }, emit));
   const chosen = { ...(input.moduleId ? { moduleId: input.moduleId } : {}), ...(input.references ? { references: input.references } : {}) };
-  return stream(emit => runChatTurn(deps.chat, { actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
+  return stream(emit => runChatTurn(chat, { actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
     ...(input.workItem ? { workItem: true } : {}), ...(Object.keys(chosen).length ? { chosen } : {}),
     ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}) }, emit));
 }

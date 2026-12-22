@@ -18,6 +18,8 @@ const REFUSED: Record<string, string> = {
   TURN_NEW_CALLS_PAUSED: '服务暂时暂停了新请求，这条消息没有发送，也没有扣费。',
   TURN_LIMIT_UNAVAILABLE: '暂时无法确认用量，这条消息没有发送，也没有扣费。请稍后再试。',
   STOP_LOSS_REACHED: '今天服务的用量已达上限，这条消息没有发送，也没有扣费。请稍后再试。',
+  // MODERATION: refused before the turn opened; it does not name the category.
+  TURN_CONTENT_BLOCKED: '这条内容不符合使用规范，没有发送，也没有扣费。请修改后再试。',
   TURN_SESSION_BUSY: '这个对话还有一轮回复没结束，请等它完成后再发送。',
   TURN_INPUT_TOO_LARGE: '这条消息太长，超过了模型的输入上限。请缩短后再发送。',
   TURN_IMAGE_INVALID: '这张截图读不了（需要压缩后不超过 600 KB、边长不超过 2048 像素），这条消息没有发送，也没有扣费。请换一张截图再试。',

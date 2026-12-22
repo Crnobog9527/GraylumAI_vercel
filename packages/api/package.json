@@ -82,6 +82,7 @@
     "./opc/positioningWorkflow": "./src/services/opc/positioningWorkflow.ts",
     "./skills/modulePublication": "./src/services/skills/modulePublication.ts",
     "./skills/promptPackage": "./src/services/skills/promptPackage.ts",
+    "./src/services/moderation/openaiScreen": "./src/services/moderation/openaiScreen.ts",
     "./src/services/platformSecrets/request": "./src/services/platformSecrets/request.ts",
     "./src/services/turn/settings/pageSettings": "./src/services/turn/settings/pageSettings.ts",
     "./src/services/turn/settings/catalogCache": "./src/services/turn/settings/catalogCache.ts",
