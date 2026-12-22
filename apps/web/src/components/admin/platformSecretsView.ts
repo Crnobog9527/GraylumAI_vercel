@@ -2,7 +2,7 @@
 // Pure helpers for the ADMIN-SECRETS page (write-only third-party keys).
 
 export type PlatformSecretSlot = 'openrouter' | 'postforme' | 'postforme_webhook' | 'tikhub' | 'parallel' | 'firecrawl'
-  | 'resend' | 'shotviva' | 'heygen' | 'heygen_webhook';
+  | 'resend' | 'shotviva' | 'heygen' | 'heygen_webhook' | 'openai';
 export interface PlatformSecretItem {
   slot: PlatformSecretSlot;
   configured: boolean;
@@ -24,6 +24,7 @@ export const SLOT_INFO: Record<PlatformSecretSlot, { name: string; usage: string
   resend: { name: 'Resend', usage: '付款相关提醒邮件（续费、到期等）', hint: '以 re_ 开头' },
   heygen: { name: 'HeyGen API 密钥', usage: '数字分身和口播视频', hint: '保存后不会自动开启付费生成' },
   heygen_webhook: { name: 'HeyGen Webhook 签名密钥', usage: '校验视频完成通知', hint: '注册通知地址时由 HeyGen 提供，与 API 密钥不同' },
+  openai: { name: 'OpenAI 内容审核', usage: '拦截用户发送的色情和血腥内容（免费接口）', hint: '以 sk- 开头；不填就不审核' },
   shotviva: { name: 'Shotviva 伙伴密钥', usage: 'Shotviva 连接器（连接账号、出图）',
     hint: '测试环境以 sv_test_ 开头，正式环境以 sv_live_ 开头，和 Shotviva 那边设置的一致' },
 };

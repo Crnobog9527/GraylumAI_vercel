@@ -20,7 +20,7 @@ beforeAll(async () => {
         if (id.endsWith('/trpc/client')) return `
           import {useState} from 'react';
           const slots=['openrouter','postforme','postforme_webhook','tikhub','parallel','firecrawl','resend','shotviva',
-            'heygen','heygen_webhook'].map(slot=>({slot,configured:false,last4:null,revision:0,
+            'heygen','heygen_webhook','openai'].map(slot=>({slot,configured:false,last4:null,revision:0,
             updatedAt:null,updatedByEmail:null,source:'none'}));
           window.calls=[];
           const mutateAsync=input=>new Promise((resolve,reject)=>{
