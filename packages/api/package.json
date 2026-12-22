@@ -138,7 +138,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.6.0",
-    "@openai/agents": "0.18.0",
+    "@openai/agents": "0.25.0",
     "@supabase/supabase-js": "^2.121.0",
     "@trpc/server": "^11.37.2",
     "@upstash/ratelimit": "^2.2.4",
@@ -146,7 +146,7 @@
     "ajv": "8.20.0",
     "dotenv": "^18.0.10",
     "js-tiktoken": "1.0.21",
-    "openai": "7.15.0",
+    "openai": "7.80.0",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",
     "sax": "2.0.0",
