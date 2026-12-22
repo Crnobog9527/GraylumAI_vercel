@@ -94,6 +94,8 @@ Owner 原话：
 
 Owner 同时在选项里选定：全部新购走 Waffo；税另加，和 Stripe 一致。
 
+2026-12-22 补充（g-graylum#2086）：Waffo 自动续费“现在就做到测试站”，不等客服答复。正式启用仍另行批准。
+
 取代（Waffo 部分在开发、测试站验收和正式环境批准之前，线上行为不变）：
 
 - 2026-10-12“银行卡订阅走 Stripe Managed Payments，Waffo 停用新购、PAY-WAFFO 冻结”。
