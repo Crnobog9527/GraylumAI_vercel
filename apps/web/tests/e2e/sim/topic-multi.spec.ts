@@ -94,8 +94,12 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
     const trigger=page.getByRole('button',{name:'对话 2的更多操作'});
     await trigger.evaluate(node=>node.scrollIntoView({block:'center'}));
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    await trigger.click();
-    await page.getByRole('menuitem',{name:'删除对话',exact:true}).click();
+    // The list can still move once when its data arrives, which closes the menu again: open it until it stays open.
+    const remove=page.getByRole('menuitem',{name:'删除对话',exact:true});
+    await expect(async()=>{
+      if(!await remove.isVisible())await trigger.click({timeout:2000});
+      await remove.click({timeout:2000});
+    }).toPass({timeout:30000});
   }
   await deleteSecond();
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
@@ -174,26 +178,34 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
     writing.push(route.request().postData()??'');
     await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({type:'error',code:'TURN_OPEN_FAILED'})+'\n\n'});
   });
-  // The combined journeys share an IP. If the proxy throttles the work page's
-  // initial read, wait out its Retry-After and retry that read, never the send.
+  // The combined journeys share an IP. If the proxy throttles one of the work page's
+  // reads, wait out its Retry-After and retry that read, never the send.
   let retryAt=0;
   page.on('response',response=>{
     if(response.status()===429&&response.request().method()==='GET'
-      &&/runtime\.choices|opc\.library/.test(new URL(response.url()).pathname)){
+      &&/runtime\.(choices|view)|opc\.library/.test(new URL(response.url()).pathname)){
       const seconds=Number(response.headers()['retry-after'])||60;
       retryAt=Math.max(retryAt,Date.now()+seconds*1000);
     }
   });
+  // The page offers one of two ways to read again: beside the work's name, or alone when the conversation itself was not read.
+  const retry=page.getByRole('alert').filter({hasText:'当前工作：'}).getByRole('button',{name:'重试',exact:true})
+    .or(page.getByRole('button',{name:'重新读取',exact:true})).first();
+  const waitOut=()=>page.waitForTimeout(Math.max(0,retryAt-Date.now())+1000);
   await modal.getByRole('button',{name:'开始写稿'}).click();
-  const retry=page.getByRole('alert').filter({hasText:'当前工作：'}).getByRole('button',{name:'重试',exact:true});
-  await expect.poll(async()=>writing.length>0||(retryAt>0&&await retry.isVisible()),{timeout:30000}).toBe(true);
-  if(!writing.length){
-    await page.waitForTimeout(Math.max(0,retryAt-Date.now())+1000);
+  for(let i=0;i<3&&!writing.length;i++){
+    await expect.poll(async()=>writing.length>0||(retryAt>0&&await retry.isVisible()),{timeout:30000}).toBe(true);
+    if(writing.length)break;
+    await waitOut();
     if(!writing.length&&await retry.isVisible())await retry.click();
+    await expect(retry).toBeHidden({timeout:30000});
   }
   await expect.poll(()=>writing.length,{timeout:30000}).toBe(1);
   expect(writing[0]).toContain('帮我把第一条写成口播稿');
+  retryAt=0;
   await page.reload();
+  await expect(box.or(retry).first()).toBeVisible({timeout:30000});
+  if(retryAt>0&&await retry.isVisible()){await waitOut();await retry.click();}
   await expect(box).toBeVisible();
   expect(writing).toHaveLength(1);
 });
