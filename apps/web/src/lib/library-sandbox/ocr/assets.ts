@@ -8,7 +8,7 @@
 export const OCR_WORKER_PATH = '/library-sandbox/ocr-worker.js';
 export const OCR_ASSET_BASE = '/library-sandbox/ocr/';
 export const OCR_ASSET_SHA256 = {
-  wasm: ['ort.wasm', '3398c10d07d229bd91b364548e130e0e51a8e5704b88c7c083ebbeb78842dee2'],
+  wasm: ['ort.wasm', '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d'],
   det: ['det.onnx', '193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8'],
   rec: ['rec.onnx', '9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6'],
   dict: ['dict.txt', '34d139222b6e8d84830f57476e39f01e76be3baffde3e9df75a079e251140598'],

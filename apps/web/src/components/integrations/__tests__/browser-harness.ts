@@ -3,6 +3,8 @@
 // app's CSS (globals.css through Tailwind, the CSS modules) and a stand-in for the server, served to a real browser together
 // with the pictures of the app's public folder. Not a test itself: test support, kept under __tests__ like the library sandbox's.
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import tailwind from '@tailwindcss/postcss';
@@ -76,7 +78,7 @@ export async function buildIntegrationsPage(withFeishu = false): Promise<string>
 
 export type Opened = {
   page: Page; errors: string[];
-  /** The small sample pictures the page has asked the server for, in order, by file name. */
+  /** The small sample pictures the server has sent the page, in order, by file name. */
   asked: string[];
   /** The large ones, the same way. */
   askedLarge: string[];
@@ -95,26 +97,34 @@ export async function openIntroduction(browser: Browser, html: string, state: St
   const asked: string[] = [];
   const askedLarge: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/app/integrations') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+  // A real server, not page.route: interception turns the browser's cache off, and whether a file is downloaded twice is one of
+  // the things measured here. Chromium 161 checks a shown picture again (If-None-Match); "not changed" is not a download.
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url!, 'http://localhost').pathname;
+    const send = (type: string, body: string | Buffer) => {
+      // The caching header the site itself sends for its public files.
+      response.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=0, must-revalidate', etag: `"${path}"` });
+      response.end(body);
+    };
+    if (path === '/app/integrations') return send('text/html; charset=utf-8', html);
     // The two marks, as the app serves them from its public folder.
-    if (path === '/integrations/shotviva.png' || path === '/graylum-logo.png') {
-      return route.fulfill({ contentType: 'image/png', body: readFileSync(PUBLIC + path) });
-    }
+    if (path === '/integrations/shotviva.png' || path === '/graylum-logo.png') return send('image/png', readFileSync(PUBLIC + path));
     // Shotviva's sample pictures, the same way: the small ones, and the large ones of the large view.
     const sample = /^\/integrations\/shotviva\/(large\/)?([a-z-]+)\.webp$/.exec(path);
     if (sample) {
+      if (request.headers['if-none-match'] === `"${path}"`) { response.writeHead(304).end(); return; }
       (sample[1] ? askedLarge : asked).push(sample[2]!);
       if (sample[1] && options.slowLarge) await new Promise(resolve => setTimeout(resolve, options.slowLarge));
-      return route.fulfill({ contentType: 'image/webp', body: readFileSync(PUBLIC + path) });
+      return send('image/webp', readFileSync(PUBLIC + path));
     }
-    return route.abort();
+    response.writeHead(404).end();
   });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  page.on('close', () => { server.closeAllConnections(); server.close(); });
   const status = state === 'loading' ? { data: undefined, isLoading: true } : state === 'failed' ? { data: undefined, isLoading: false }
     : { data: STATES[state], isLoading: false };
   await page.addInitScript(value => { (window as unknown as { __status: unknown }).__status = value; }, status);
-  await page.goto('https://app.test/app/integrations');
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/app/integrations`);
   // Nothing of the introduction is fetched for a page whose card has not been opened.
   expect([asked, askedLarge]).toEqual([[], []]);
   await page.getByRole('button', { name: options.card ?? /Shotviva/ }).click();

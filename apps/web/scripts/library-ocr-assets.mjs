@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 export const OCR_ASSETS = {
   'det.onnx': ['assets/library-ocr/PP-OCRv6_tiny_det.onnx', '193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8'],
   'rec.onnx': ['assets/library-ocr/PP-OCRv6_tiny_rec.onnx', '9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6'],
-  'ort.wasm': [require.resolve('onnxruntime-web/ort-wasm-simd-threaded.wasm'), '3398c10d07d229bd91b364548e130e0e51a8e5704b88c7c083ebbeb78842dee2'],
+  'ort.wasm': [require.resolve('onnxruntime-web/ort-wasm-simd-threaded.wasm'), '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d'],
 };
 const REC_CONFIG = ['assets/library-ocr/PP-OCRv6_tiny_rec.inference.yml',
   '66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1'];
