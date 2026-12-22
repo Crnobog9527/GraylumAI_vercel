@@ -1,6 +1,6 @@
 import { defaultDevicePolicy } from './src/lib/device-policy';
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
+import { withSentryConfig } from "@sentry/nextjs/config";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
 import { validateRedisEnvForBuild } from "../../packages/api/src/lib/envValidator";
 import { buildRobotsHeaderRules, SITE_INDEXING_ENV } from "./src/lib/robots-policy";

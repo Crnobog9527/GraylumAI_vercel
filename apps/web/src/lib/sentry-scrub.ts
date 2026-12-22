@@ -1,5 +1,7 @@
 import type { Breadcrumb, ErrorEvent, Event } from '@sentry/nextjs';
 
+type StaticSpan = NonNullable<Event['spans']>[number];
+
 /**
  * DATA-ERASURE E7 / L9: Sentry keeps events up to 90 days (Owner 2026-10-12: third-party exception), so
  * an event is rebuilt from an allowlist instead of patching known leaks: only the fields listed here
@@ -236,4 +238,26 @@ export function scrubTransactionEvent<T extends Event>(event: T): T {
     })) as Event['spans'];
   }
   return out;
+}
+
+/**
+ * Spans Sentry sends on their own (INP) skip scrubTransactionEvent and carry element names, the page name and the user
+ * agent. Only the measured numbers and the templated route stay. A transaction's own root span passes through unchanged:
+ * scrubTransactionEvent rebuilds that transaction right after.
+ */
+export function scrubStaticSpan(span: StaticSpan): StaticSpan {
+  const data = (span.data ?? {}) as AnyRecord;
+  if (span.is_segment && data['sentry.trace_lifecycle'] !== 'stream') return span;
+  const kept = scrubSpanData(data);
+  for (const [key, value] of Object.entries(data)) {
+    if (/^browser\.web_vital\.[a-z]+\.[a-z_]+$/.test(key) && typeof value === 'number') kept[key] = value;
+    if ((key === 'sentry.transaction' || key === 'sentry.segment.name') && typeof value === 'string') kept[key] = scrubUrl(value);
+    if (['sentry.trace_lifecycle', 'sentry.segment.id', 'sentry.sdk.name', 'sentry.sdk.version', 'sentry.release',
+      'sentry.environment', 'sentry.exclusive_time'].includes(key)) kept[key] = value;
+  }
+  return {
+    ...pick(span, ['span_id', 'trace_id', 'parent_span_id', 'op', 'status', 'origin', 'start_timestamp', 'timestamp', 'is_segment']),
+    description: span.op?.startsWith('http') && span.description ? scrubUrl(span.description) : span.op,
+    data: kept,
+  } as StaticSpan;
 }

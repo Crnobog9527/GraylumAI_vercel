@@ -81,7 +81,7 @@ async function signsIn(email: string, password: string) {
   return !error && Boolean(data.user?.email_confirmed_at);
 }
 
-describe.skipIf(!authUrl || !mailUrl).sequential('confirmation link that cannot be exchanged where it is opened', () => {
+describe.skipIf(!authUrl || !mailUrl)('confirmation link that cannot be exchanged where it is opened', () => {
   const password = `Pw-${randomUUID()}`;
   const id = randomUUID().slice(0, 8);
 

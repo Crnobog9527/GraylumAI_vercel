@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
-import { scrubBreadcrumb, scrubErrorEvent, scrubTransactionEvent } from "./lib/sentry-scrub";
+import { SENTRY_PRIVACY_OPTIONS } from "./lib/sentry-privacy";
+import { scrubErrorEvent } from "./lib/sentry-scrub";
 
 function getSentryEnvironment() {
   return (
@@ -64,10 +65,8 @@ Sentry.init({
     /^moz-extension:\/\//i,
   ],
 
-  // DATA-ERASURE E7: never send personal data or user content (see lib/sentry-scrub.ts).
-  sendDefaultPii: false,
-  beforeBreadcrumb: scrubBreadcrumb,
-  beforeSendTransaction: scrubTransactionEvent,
+  // DATA-ERASURE E7: never send personal data or user content (see lib/sentry-privacy.ts and lib/sentry-scrub.ts).
+  ...SENTRY_PRIVACY_OPTIONS,
 
   beforeSend(event) {
     // Don't send events in development
