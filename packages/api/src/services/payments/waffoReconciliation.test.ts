@@ -162,6 +162,20 @@ describe('chargebacks in daily reconciliation', () => {
     expect(f.rpc).toHaveBeenCalledWith('pay_failover_dispute_observed', expect.objectContaining({
       p_dispute: 'CBK_after_refund', p_amount: null, p_currency: null }));
   });
+  it('recovers a pending stop on a verified subscription without requiring another webhook', async () => {
+    const f = withDisputes(false);
+    f.provider.listPayments.mockResolvedValue({ rows: [], complete: true });
+    const cancelSubscription = vi.fn().mockResolvedValue({ orderId: dispute.orderId, status: 'canceling' });
+    Object.assign(f.provider, { cancelSubscription,
+      readSubscription: vi.fn().mockResolvedValue({ orderId: dispute.orderId, status: 'active' }) });
+    f.rpc.mockResolvedValueOnce({ data: { id: 'case', renewal_stop_state: 'pending', subscription_id: 'sub',
+      freeze_state: 'frozen', alerted_at: 'prior' }, error: null }).mockResolvedValueOnce({ data: true, error: null });
+    const refs = [...f.tables.payment_provider_refs, { channel: 'waffo', merchant_namespace: 'fixture', mode: 'test',
+      object_type: 'subscription', subscription_id: 'sub', external_id: dispute.orderId }];
+    await reconcileWaffoPayments(fakeDb({ ...f.tables, payment_provider_refs: refs }, f.rpc), f.provider, { recover: true });
+    expect(cancelSubscription).toHaveBeenCalledWith(dispute.orderId);
+    expect(f.rpc).toHaveBeenCalledWith('pay_waffo_sync_stop', expect.objectContaining({ p_provider: dispute.orderId }));
+  });
   it('reports a failed chargeback list instead of treating it as no chargebacks', async () => {
     const f = withDisputes(true);
     f.provider.listChargebacks.mockRejectedValueOnce(new Error('PAY_WAFFO_PROVIDER_UNAVAILABLE'));

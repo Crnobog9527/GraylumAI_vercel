@@ -25,7 +25,7 @@ function setup(found: WaffoPayment | null, rpcResult: unknown = { data: { state:
     readPayment: vi.fn().mockResolvedValue(found), listPayments: vi.fn(),
     cancelSubscription: vi.fn(async (id: string) => ({ orderId: id, status: 'canceling' })),
     readSubscription: vi.fn(async (id: string) => ({ orderId: id, status: 'active' })) };
-  return { db, rpc, provider, run: () => processWaffoReceipt(db, provider, receipt) };
+  return { db, rpc, provider, run: () => processWaffoReceipt(db, provider, { ...receipt, refs: { ...receipt.refs, paymentId: found?.id ?? receipt.refs.paymentId } }) };
 }
 const resolved = (rpc: ReturnType<typeof setup>['rpc']) => rpc.mock.calls.find(([fn]) => fn === 'pay_waffo_resolve_receipt')?.[1];
 

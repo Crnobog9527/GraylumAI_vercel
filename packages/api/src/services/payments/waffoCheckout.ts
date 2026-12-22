@@ -34,7 +34,10 @@ export function buildWaffoCheckoutRequest(input: {
     throw new Error('PAY_WAFFO_CHECKOUT_INVALID');
   }
   return {
-    productId: input.productId, currency: 'USD', withTrial: first30,
+    productId: input.productId, currency: 'USD', withTrial: first30 && snapshot.tax_behavior === 'inclusive',
+    ...(snapshot.tax_behavior === 'exclusive' ? { priceSnapshot: {
+      amount: first30 ? '69.00' : centsToMajor(snapshotAmountDue(snapshot)), taxIncluded: false, taxCategory: 'saas',
+    } } : {}),
     // Opaque, per-merchant account identity; no email/contact data or reusable authentication secret.
     buyerIdentity: createHash('sha256').update(`waffo:test:${input.merchantNamespace}:${order.user_id}`).digest('hex'),
     includePaymentMethods: ['card'], orderMerchantExternalId: order.id,
@@ -52,7 +55,7 @@ export function buildWaffoOneTimeCheckoutRequest(input: Parameters<typeof buildW
   if (order.merchant_namespace !== input.merchantNamespace || !['test', 'live'].includes(order.payment_mode)
     || order.payment_channel !== 'waffo' || !['card', 'card_cn', 'alipay'].includes(order.payment_method)
     || !['membership_plan', 'credit_package'].includes(snapshot.item_type) || snapshot.currency !== 'usd'
-    || snapshot.tax_behavior !== 'inclusive'
+    || (snapshot.tax_behavior !== 'inclusive' && order.payment_mode !== 'test')
     || origin.protocol !== 'https:' || origin.username || origin.password
     || !/^PROD_[A-Za-z0-9]+$/.test(input.productId) || !z.string().uuid().safeParse(order.id).success
     || !z.string().uuid().safeParse(order.user_id).success || !/^[A-Za-z0-9_-]{1,64}$/.test(input.merchantNamespace)
@@ -62,7 +65,7 @@ export function buildWaffoOneTimeCheckoutRequest(input: Parameters<typeof buildW
     throw new Error('PAY_WAFFO_CHECKOUT_INVALID');
   }
   return { productId: input.productId, currency: 'USD', withTrial: false,
-    priceSnapshot: { amount: centsToMajor(snapshotAmountDue(snapshot)), taxIncluded: true, taxCategory: 'saas' },
+    priceSnapshot: { amount: centsToMajor(snapshotAmountDue(snapshot)), taxIncluded: snapshot.tax_behavior === 'inclusive', taxCategory: 'saas' },
     buyerIdentity: createHash('sha256').update(`waffo:${order.payment_mode}:${input.merchantNamespace}:${order.user_id}`).digest('hex'),
     orderMerchantExternalId: order.id, metadata: { orderId: order.id }, expiresInSeconds: WAFFO_CHECKOUT_TTL_SECONDS,
     successUrl: `${origin.origin}/app/profile?tab=subscription&order_id=${encodeURIComponent(order.id)}` };

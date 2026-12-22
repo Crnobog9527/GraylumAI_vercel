@@ -55,8 +55,11 @@ export function MethodCheckoutForm(props: Props) {
   const termsVersion = checkout.entry?.termsVersion ?? null;
   const accepted = acceptedVersion !== null && acceptedVersion === termsVersion;
   const method = methods.includes(picked) ? picked : methods[0];
+  const primary = checkout.entry?.waffoPrimary === true;
+  const recurring = (item: CheckoutMethod) => primary && item === 'card' && itemType === 'membership_plan'
+    && purchase?.transition !== 'wallet_renewal' && purchase?.transition !== 'founder_renewal';
   const oneTimeWalletMembership = purchase?.itemType === 'membership_plan'
-    && (checkout.entry?.purchaseChannel === 'waffo' || method === 'wechat_pay' || method === 'alipay');
+    && (checkout.entry?.purchaseChannel === 'waffo' && (!method || !recurring(method)) || method === 'wechat_pay' || method === 'alipay');
   const renewal = oneTimeWalletMembership && purchase?.offer !== 'founder_renewal'
     ? checkout.entry?.purchaseChannel === 'waffo' ? CHECKOUT_COPY.waffoMembershipOneTime
       : CHECKOUT_COPY.walletMembershipOneTime : props.renewal;
@@ -102,13 +105,13 @@ export function MethodCheckoutForm(props: Props) {
         <legend className="mb-1 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>付款方式</legend>
         <div role="radiogroup" aria-label="付款方式" className={props.footer ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
           {methods.map(item => {
-            const copy = methodCopy(item, checkout.entry?.purchaseChannel);
+            const copy = methodCopy(item, checkout.entry?.purchaseChannel, primary, recurring(item));
             return (
               <label key={item} data-testid={`${id}-method-${item}`}
                 className="flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm sm:min-h-0"
                 style={{ borderColor: method === item ? 'var(--text-primary)' : 'var(--border-primary)' }}>
                 <input type="radio" name={`${id}-method`} className="mt-1" value={item} checked={method === item}
-                  onChange={() => setPicked(item)} />
+                  onChange={() => { setPicked(item); if (primary) setAcceptedVersion(null); }} />
                 <span className="grid min-w-0 gap-0.5">
                   <b style={{ color: 'var(--text-primary)' }}>{copy.label}</b>
                   {copy.note ? <span style={{ color: 'var(--warning)' }}>{copy.note}</span> : null}
@@ -121,9 +124,10 @@ export function MethodCheckoutForm(props: Props) {
 
       <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
         <b className="text-base" style={{ color: 'var(--text-primary)' }}>{props.price}</b>
-        <span data-testid={`${id}-tax`} style={{ color: 'var(--text-secondary)' }}>{methodCopy(method, checkout.entry?.purchaseChannel).tax}</span>
+        <span data-testid={`${id}-tax`} style={{ color: 'var(--text-secondary)' }}>
+          {methodCopy(method, checkout.entry?.purchaseChannel, primary, recurring(method)).tax}</span>
       </p>
-      {!props.footer && <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>}
+      {(!props.footer || primary) && <p className="text-xs" data-testid={`${id}-renewal`} style={muted}>{renewal}</p>}
       {fineprint ? <p className="text-xs" data-testid={`${id}-fineprint`} style={muted}>{fineprint}</p> : null}
       <p className="text-xs" data-testid={`${id}-refund`} style={muted}>{CHECKOUT_COPY.refundSummary}</p>
 

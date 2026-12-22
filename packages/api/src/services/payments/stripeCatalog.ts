@@ -155,7 +155,7 @@ export async function legacyStripeCatalogReady(db: Pick<SupabaseClient, 'from'>,
     && newPurchaseChannel(await readPaymentMethodRoutes(db)) === 'stripe';
 }
 
-/** Waffo membership entry readiness uses the same one-time, original-mode mapping that admission selects.
+/** Use the standard card product for the current checkout contract. Each actual method is checked again at admission.
  * null retains the existing Stripe catalog path; duplicate or absent mappings cannot open a purchase. */
 export async function loadWaffoMembershipReadiness(db: Pick<SupabaseClient, 'from'>, ids: string[]) {
   if (newPurchaseChannel(await readPaymentMethodRoutes(db)) !== 'waffo') return null;
@@ -165,7 +165,7 @@ export async function loadWaffoMembershipReadiness(db: Pick<SupabaseClient, 'fro
   const result = await db.from('payment_provider_refs').select('external_id,membership_plan_id,billing_cycle')
     .eq('channel', 'waffo').eq('merchant_namespace', scope.merchant).eq('mode', scope.mode)
     .eq('object_type', 'price').eq('offer_kind', 'standard').eq('is_current', true)
-    .eq('price_usage', 'one_time').in('billing_cycle', ['monthly', 'yearly']).in('membership_plan_id', ids);
+    .eq('price_usage', scope.mode === 'test' ? 'subscription' : 'one_time').in('billing_cycle', ['monthly', 'yearly']).in('membership_plan_id', ids);
   if (result.error || !Array.isArray(result.data)) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: result.error });
   for (const ref of result.data) {
     const key = `${ref.membership_plan_id}:${ref.billing_cycle}`;

@@ -34,10 +34,18 @@ try {
  const apply=input=>{try{sql(input);return {ok:true};}catch(e){return {ok:false,error:e.message};}};
  const read=p=>readFileSync(resolve(root,p),'utf8');
  const fingerprint=()=>JSON.parse(sql(read('packages/db/tests/baseline/fingerprint.sql')));
- const report=buildFromFiles(root,{applyFile:path=>apply(read(path)),applyServerOnly:apply,
+ const report=buildFromFiles(root,{applyFile:path=>{
+  const result=apply(read(path));
+  // 0578 supersedes the 0335 function bodies. Test the historical patch on its own schema.
+  if(result.ok && path.endsWith('/0335_pay_failover.sql')){
+   const previous=fingerprint();sql(read(path));
+   assert.deepEqual(fingerprint(),previous,'0335 repeat preserves complete structure');
+  }
+  return result;
+ },applyServerOnly:apply,
   fingerprint:process.argv.includes('--quick')?undefined:fingerprint});
  assert.equal(report.failed,null,JSON.stringify(report));
- const before=fingerprint();sql(read('packages/db/migrations/0335_pay_failover.sql'));
+ const before=fingerprint();sql(read('packages/db/migrations/0578_waffo_primary.sql'));
  assert.deepEqual(fingerprint(),before,'repeat migration preserves complete structure');
  const port=Number(docker(['port',name,'5432/tcp']).split(':').at(-1));
  const connect=async()=>{

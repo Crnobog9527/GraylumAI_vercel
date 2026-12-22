@@ -13,6 +13,7 @@ import { protectedProcedure, adminProcedure } from '../trpc';
 import { createSafeServiceUnavailableError } from '../lib/publicError';
 import { RateLimitError } from '../lib/rateLimitError';
 import { readMethodMembership } from '../services/payments/methodMembership';
+import { createWaffoCardCheckout } from '../services/payments/waffoCardCheckout';
 import { createWaffoOneTimeCheckout } from '../services/payments/waffoOneTimeCheckout';
 import { assertMethodCheckoutEnvironment, assertWaffoCheckoutEnvironment, paymentDeploymentMode } from '../services/payments/methodCheckoutGate';
 import { describeWaffoFailure } from '../services/payments/waffoFailure';
@@ -49,7 +50,7 @@ export const methodPaymentProcedures = {
   }),
   methodCheckout: protectedProcedure.input(methodCheckoutInputSchema).mutation(async ({ ctx, input: request }) => {
     // GA ids never reach the purchase (checkout_request, Stripe metadata); they are kept beside the order.
-    const { analytics, a7sVisitor, stripeTestClockCustomerId, ...input } = request;
+    const { analytics, a7sVisitor, stripeTestClockCustomerId, waffoBilling, ...input } = request;
     // Stamped before the provider is called: ids are refused if consent was withdrawn after this moment.
     const requestedAt = new Date();
     try {
@@ -59,6 +60,10 @@ export const methodPaymentProcedures = {
       const routes = await readPaymentMethodRoutes(ctx.supabaseAdmin);
       const route = assertPaymentMethodRoute({ routes, expectedVersion: input.routingVersion, method: input.method,
         annual: input.billingCycle === 'yearly', itemType: input.itemType });
+      const primary = route.channel === 'waffo' && paymentDeploymentMode() === 'test';
+      const recurring = primary && input.itemType === 'membership_plan' && input.method === 'card'
+        && input.transition !== 'wallet_renewal' && input.transition !== 'founder_renewal';
+      if (primary && waffoBilling !== (recurring ? 'recurring' : 'once')) throw new Error('PAY_WAFFO_ROUTE_VERSION_CONFLICT');
       if (route.channel === 'waffo') {
         assertWaffoCheckoutEnvironment(process.env, input.method);
         if (stripeTestClockCustomerId) throw new Error('PAY_WAFFO_METHOD_DENIED');
@@ -76,8 +81,11 @@ export const methodPaymentProcedures = {
         await observeFailoverUpgrade(ctx.supabaseAdmin, ctx.profileId, input.priorSubscriptionId);
       }
       // Resolve only the chosen provider. A Stripe risk outage cannot prevent Waffo checkout.
-      const result = route.channel === 'waffo'
-        ? await createWaffoOneTimeCheckout({ ...common, provider: getWaffoOperationsClient(paymentDeploymentMode()),
+      const result = recurring
+        ? await createWaffoCardCheckout({ ...common, provider: getWaffoTestOperationsClient(), primary,
+          checkoutOrigin: 'https://pancake.waffo.ai' })
+        : route.channel === 'waffo'
+        ? await createWaffoOneTimeCheckout({ ...common, primary, provider: getWaffoOperationsClient(paymentDeploymentMode()),
           checkoutOrigin: 'https://pancake.waffo.ai' })
         : await (isCardMethod(input.method)
           ? createStripeCardCheckout({ ...common, stripe: getStripeClient(), stripeTestClockCustomerId })

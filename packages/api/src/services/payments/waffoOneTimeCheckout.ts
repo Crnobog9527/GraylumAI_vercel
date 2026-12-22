@@ -18,14 +18,14 @@ import { closeExpiredWaffoCheckouts } from './waffoCardCheckout';
 export async function createWaffoOneTimeCheckout(input: {
   db: SupabaseClient; provider: Pick<WaffoOperationsClient, 'merchant' | 'mode' | 'storeId' | 'createCheckout' | 'readOneTimeProduct'
     | 'findOneTimeOrders' | 'findOrderPayments' | 'readChargebacks'>;
-  userId: string; appUrl: string; termsVersion: string; checkoutOrigin: string | undefined;
+  primary?: boolean; userId: string; appUrl: string; termsVersion: string; checkoutOrigin: string | undefined;
   purchase: z.infer<typeof methodPurchaseInputSchema>;
 }) {
   const { db, provider, purchase, userId } = input;
   if (!['card', 'card_cn', 'alipay'].includes(purchase.method) || !input.checkoutOrigin) throw new Error('PAY_WAFFO_METHOD_DENIED');
   await recoverWaffoOneTimeCheckouts(db, provider, userId);
   await closeExpiredWaffoCheckouts(db, provider.merchant, userId, provider.mode);
-  const order = await prepareMethodPurchase({ admin: db, userId, purchase,
+  const order = await prepareMethodPurchase({ admin: db, userId, purchase, waffoPrimary: input.primary,
     merchantNamespace: provider.merchant, paymentMode: provider.mode, termsVersion: input.termsVersion });
   let providerRequest: ReturnType<typeof buildWaffoOneTimeCheckoutRequest>;
   try {
@@ -39,7 +39,8 @@ export async function createWaffoOneTimeCheckout(input: {
     let validPrice = false;
     try { validPrice = usd.length === 1 && usd[0]!.priceInfo.taxCategory === 'saas'
       && majorToCents(usd[0]!.priceInfo.amount) === majorToCents(snapshot.price)
-      && order.amount_total === snapshotAmountDue(snapshot) && snapshot.tax_behavior === 'inclusive'; } catch { /* unknown price stays closed */ }
+      && order.amount_total === snapshotAmountDue(snapshot) && snapshot.tax_behavior === (input.primary ? 'exclusive' : 'inclusive')
+      && order.auto_renew !== true; } catch { /* unknown price stays closed */ }
     if (actual.id !== product.data.external_id || actual.storeId !== provider.storeId || actual.status !== 'active' || !validPrice) {
       throw new Error('PAY_WAFFO_PRICE_UNAVAILABLE');
     }

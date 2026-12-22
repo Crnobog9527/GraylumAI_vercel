@@ -2,7 +2,7 @@
 import '@/lib/analytics/a7s-scheduler';
 import { createServiceRoleSupabaseClient } from '@repo/api/src/services/stripe';
 import { handleWaffoWebhookHttp } from '@repo/api/src/services/payments/waffoWebhookHttp';
-import { processWaffoReceipt } from '@repo/api/src/services/payments/waffoPaymentDelivery';
+import { handleWaffoEvent } from '@repo/api/src/services/payments/waffoEvents';
 import { getWaffoOperationsClient } from '@repo/api/src/services/payments/waffoTestOperationsClient';
 
 import { paymentDeploymentMode, assertWaffoWebhookEnvironment } from '@repo/api/src/services/payments/methodCheckoutGate';
@@ -23,8 +23,8 @@ export async function POST(request: Request) {
     },
     process: receipt => {
       const db = createServiceRoleSupabaseClient();
-      return processWaffoReceipt(db, getWaffoOperationsClient(receipt.mode),
-        { id: receipt.receiptId, merchant: receipt.merchant, mode: receipt.mode, refs: receipt.refs },
+      return handleWaffoEvent(db, getWaffoOperationsClient(receipt.mode),
+        receipt,
         orderId => afterWaffoFulfillment(db, orderId));
     },
     // ALERT-FEISHU: Waffo redelivers; the Owner hears once per receipt, and at most hourly while callbacks cannot be stored.

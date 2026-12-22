@@ -55,10 +55,14 @@ export async function deliverWaffoOneTime(db: Db, provider: Scope, facts: Paymen
       catch { review = 'term_invalid'; }
     }
   }
-  const result = await db.rpc('pay_failover_fulfill', { p_order: order.id, p_merchant: provider.merchant,
+  const primary = order.purchase_snapshot?.tax_behavior === 'exclusive';
+  if (primary && facts.taxCents === undefined) return { state: 'review' as const, reason: 'tax_unproven' };
+  const result = await db.rpc(primary ? 'pay_waffo_apply_charge' : 'pay_failover_fulfill', {
+    ...(primary ? { p_tax: facts.taxCents, p_period: null, p_provider: null, p_product: facts.productId } : {}),
+    p_order: order.id, p_merchant: provider.merchant,
     p_checkout: checkout.data.external_id, p_payment: facts.paymentId, p_method: facts.method,
     p_review: chargebacks.length ? 'chargeback_observed' : review,
-    p_amount: facts.amountCents, p_currency: facts.currency, p_paid_at: facts.createdAt,
+    p_amount: facts.amountCents - (primary ? facts.taxCents! : 0), p_currency: facts.currency, p_paid_at: facts.createdAt,
     p_start: term?.start ?? null, p_end: term?.end ?? null });
   if (result.error) {
     const reason = /\b(PAY_(?:WAFFO|FAILOVER)_[A-Z_]{1,50})\b/.exec(result.error.message ?? '')?.[1];

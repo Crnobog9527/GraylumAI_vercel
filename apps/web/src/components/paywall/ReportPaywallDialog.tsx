@@ -165,7 +165,7 @@ export function ReportPaywallView({ checkout: fullCheckout, debate = false, onCl
                 {(inlinePurchase || upgrade) && <PaywallPlanPicker plans={checkout.plans} billing={billing} selected={plan?.level ?? selected}
                   upgrade={upgrade} quoteOptions={checkout.quoteOptions}
                   yearlyCheckoutAvailable={checkout.method.methodsFor('membership_plan', 'yearly').length > 0}
-                  disabled={checkout.method.pending} oneTime={checkout.method.entry?.purchaseChannel === 'waffo'}
+                  disabled={checkout.method.pending} oneTime={checkout.method.entry?.purchaseChannel === 'waffo' && !checkout.method.entry.waffoPrimary}
                   onBilling={chooseBilling} onSelect={setSelected} />}
                 <PaywallCompareTable plans={fullCheckout.plans} highlight={scene === 'data' ? 'data' : tool ?? 'jury'} current={pro}/>
                 {upgrade && <p className={layout.note}><b>升级后：</b>Gold 立即生效，原来的 Pro 到本期结束后停止续费，不退差价。剩下的积分都保留。</p>}

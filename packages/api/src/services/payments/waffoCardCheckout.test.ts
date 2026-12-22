@@ -15,7 +15,7 @@ const order = { id, user_id: user, payment_mode: 'test', payment_channel: 'waffo
 let claimLeft = 600_000;
 function setup(dispatch: boolean, session: unknown = {
   sessionId, checkoutUrl: `https://pay.test.invalid/checkout/${sessionId}`, expiresAt: new Date(Date.now() + 1_800_000).toISOString() },
-bound = false) {
+bound = false, primary = false) {
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => (fn === 'pay_waffo_claim_checkout'
     ? { data: { dispatch, request: dispatch ? args.p_request : { providerRequest: { stored: true } },
       expiresAt: dispatch ? args.p_expires : new Date(Date.now() + claimLeft).toISOString() }, error: null }
@@ -23,8 +23,9 @@ bound = false) {
   const db = fakeDb({ payment_provider_refs: [{ id: 'ref-1', channel: 'waffo', merchant_namespace: 'fixture', mode: 'test',
     object_type: 'price', external_id: 'PROD_gold' }, ...(bound ? [{ order_id: id, channel: 'waffo', merchant_namespace: 'fixture',
     mode: 'test', object_type: 'checkout', external_id: sessionId }] : [])] }, rpc);
-  const provider = { merchant: 'fixture', mode: 'test' as const, createCheckout: vi.fn().mockResolvedValue(session) };
-  const run = (origin: string | null = 'https://pay.test.invalid') => createWaffoCardCheckout({ db, provider, userId: user,
+  const provider = { readRecurringProduct: vi.fn().mockResolvedValue({ id: 'PROD_gold', status: 'active', billingPeriod: 'monthly',
+    prices: [{ currency: 'USD', priceInfo: { amount: '69.00', taxCategory: 'saas' } }] }), merchant: 'fixture', mode: 'test' as const, createCheckout: vi.fn().mockResolvedValue(session) };
+  const run = (origin: string | null = 'https://pay.test.invalid') => createWaffoCardCheckout({ db, primary, provider, userId: user,
     appUrl: 'https://app.test.invalid', termsVersion: 'terms-1', checkoutOrigin: origin ?? undefined,
     purchase: { itemType: 'membership_plan', itemId: id, billingCycle: 'monthly', method: 'card', offer: 'standard',
       acceptedTerms: true, routingVersion: 1 } });
@@ -39,6 +40,23 @@ describe('Waffo card checkout (normal path)', () => {
     expect(request).toMatchObject({ productId: 'PROD_gold', orderMerchantExternalId: id, includePaymentMethods: ['card'] });
     expect(key).toBe(`graylum-checkout-${id}`);
     expect(f.rpc).toHaveBeenCalledWith('pay_waffo_bind_checkout', expect.objectContaining({ p_checkout: sessionId }));
+  });
+  it('checks the remote regular price and never recreates a lost primary session', async () => {
+    mocks.prepare.mockResolvedValue({ ...order, auto_renew: true, mode: 'subscription',
+      purchase_snapshot: { ...order.purchase_snapshot, tax_behavior: 'exclusive' } });
+    const f = setup(true, undefined, false, true);
+    await f.run();
+    expect(f.provider.createCheckout).toHaveBeenCalledWith(expect.objectContaining({
+      priceSnapshot: { amount: '69.00', taxIncluded: false, taxCategory: 'saas' },
+    }), expect.any(String));
+    const replay = setup(false, undefined, false, true);
+    expect(await replay.run()).toMatchObject({ state: 'recovery_required' });
+    expect(replay.provider.createCheckout).not.toHaveBeenCalled();
+    const bad = setup(true, undefined, false, true);
+    bad.provider.readRecurringProduct.mockResolvedValue({ id: 'PROD_gold', status: 'active', billingPeriod: 'monthly',
+      prices: [{ currency: 'USD', priceInfo: { amount: '79.00', taxCategory: 'saas' } }] });
+    await expect(bad.run()).rejects.toThrow('PRICE_UNAVAILABLE');
+    expect(bad.provider.createCheckout).not.toHaveBeenCalled();
   });
   it('reports which database step failed after Waffo created the session', async () => {
     const f = setup(true);

@@ -3,7 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { prepareMethodPurchase, methodPurchaseInputSchema } from './methodPurchase';
 import { buildWaffoCheckoutRequest, dispatchWaffoCheckout, WAFFO_CHECKOUT_TTL_SECONDS, type WaffoCheckoutOrder } from './waffoCheckout';
-import type { WaffoCheckoutCreate } from './waffoTestOperationsClient';
+import { majorToCents } from './purchaseFacts';
+import type { WaffoCheckoutCreate, WaffoOperationsClient } from './waffoTestOperationsClient';
 import { WaffoFailure } from './waffoFailure';
 import { MethodPurchaseRejected } from './methodPurchaseError';
 
@@ -44,7 +45,9 @@ function databaseFailure(stage: string, error: { code?: string; message?: string
 }
 
 export async function createWaffoCardCheckout(input: {
-  db: SupabaseClient; provider: WaffoCheckoutCreate & { merchant: string; mode: 'test' }; userId: string;
+  primary?: boolean; db: SupabaseClient; userId: string;
+  provider: WaffoCheckoutCreate & Partial<Pick<WaffoOperationsClient, 'readRecurringProduct' | 'createIntroCoupon'>>
+    & { merchant: string; mode: 'test' };
   appUrl: string; termsVersion: string; checkoutOrigin: string | undefined;
   purchase: z.infer<typeof methodPurchaseInputSchema>;
 }) {
@@ -52,13 +55,32 @@ export async function createWaffoCardCheckout(input: {
   if (purchase.method !== 'card' || purchase.itemType !== 'membership_plan') throw new Error('PAY_WAFFO_METHOD_DENIED');
   if (provider.mode !== 'test' || !input.checkoutOrigin) throw new Error('PAY_WAFFO_TEST_CONFIG_UNAVAILABLE');
   await closeExpiredWaffoCheckouts(db, provider.merchant, userId);
-  const order = await prepareMethodPurchase({ admin: db, userId, purchase,
+  const order = await prepareMethodPurchase({ admin: db, userId, purchase, waffoPrimary: input.primary,
     merchantNamespace: provider.merchant, paymentMode: 'test', termsVersion: input.termsVersion });
   const product = await db.from('payment_provider_refs').select('external_id').eq('id', order.price_ref_id)
     .eq('channel', 'waffo').eq('merchant_namespace', provider.merchant).eq('mode', 'test').eq('object_type', 'price').maybeSingle();
   if (product.error || !product.data) throw new Error('PAY_WAFFO_PRICE_UNAVAILABLE');
   const providerRequest = buildWaffoCheckoutRequest({ order: order as WaffoCheckoutOrder, productId: product.data.external_id,
     merchantNamespace: provider.merchant, appUrl: input.appUrl });
+  if (input.primary) {
+    try {
+      const actual = await provider.readRecurringProduct?.(providerRequest.productId);
+      const prices = actual?.prices.filter(price => price.currency === 'USD');
+      const price = prices?.[0]?.priceInfo;
+      if (!order.auto_renew || order.mode !== 'subscription' || !providerRequest.priceSnapshot
+        || !actual || actual.id !== providerRequest.productId || actual.status !== 'active'
+        || actual.billingPeriod !== purchase.billingCycle || !price || prices?.length !== 1
+        || price.taxCategory !== 'saas' || majorToCents(price.amount) !== majorToCents(providerRequest.priceSnapshot.amount)
+        || providerRequest.withTrial || (order.offer_kind === 'gold_first30' && !provider.createIntroCoupon)) {
+        throw new Error('PAY_WAFFO_PRICE_UNAVAILABLE');
+      }
+    } catch (error) {
+      const closed = await db.rpc('pay_waffo_abort_before_dispatch', { p_user: userId, p_order: order.id,
+        p_merchant: provider.merchant, p_expected: null });
+      if (closed.error) throw databaseFailure('abort', closed.error);
+      throw error;
+    }
+  }
   const latestExpiry = Date.now() + CLAIM_WINDOW_MS;
   let stored: Record<string, unknown> = providerRequest;
   let claimExpiry = latestExpiry;
@@ -68,7 +90,11 @@ export async function createWaffoCardCheckout(input: {
   // can only reach one payment page; a duplicate first payment is still caught at delivery.
   const idempotencyKey = `graylum-checkout-${order.id}`;
   const create = async (request: Record<string, unknown>) => {
-    try { return await provider.createCheckout(request, idempotencyKey); } catch (error) {
+    try {
+      const couponId = input.primary && order.offer_kind === 'gold_first30'
+        ? await provider.createIntroCoupon!(providerRequest.productId, order.id) : undefined;
+      return await provider.createCheckout(couponId ? { ...request, couponId } : request, idempotencyKey);
+    } catch (error) {
       if (error instanceof Error && error.message === 'PAY_WAFFO_PROVIDER_REJECTED') {
         const closed = await db.rpc('pay_waffo_close_card_checkout', { p_user: userId, p_order: order.id,
           p_merchant: provider.merchant, p_rejected: true });
@@ -100,6 +126,7 @@ export async function createWaffoCardCheckout(input: {
       if (bound.data) throw new MethodPurchaseRejected('PAY_WAFFO_CHECKOUT_OPEN');
       // The claim's expiry is fixed at the first dispatch and bind refuses anything later, so the replacement
       // gets only the remaining lifetime; too little left means the order is simply released later.
+      if (input.primary) return null; // Never recreate an uncertain payable session.
       const remaining = Math.floor((claimExpiry - REPLAY_MARGIN_MS - Date.now()) / 1000);
       return remaining >= MIN_RECREATE_SECONDS ? create({ ...stored, expiresInSeconds: remaining }) : null;
     },

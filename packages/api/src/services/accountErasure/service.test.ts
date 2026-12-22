@@ -160,7 +160,7 @@ describe('account erasure confirm', () => {
     expect(error?.message).toContain('管理订阅 / 取消续费');
     expect(error?.message).toContain('联系客服停止续费');
     expect(renewalCancelHint(['waffo', 'stripe'])).toBe(
-      'ACCOUNT_ERASURE_SUBSCRIPTION_RENEWING: 请先停止自动续费，再申请注销。银行卡自动续费目前请联系客服停止续费');
+      'ACCOUNT_ERASURE_SUBSCRIPTION_RENEWING: 请先停止自动续费，再申请注销。在个人中心的会员订阅页取消 Waffo 自动续费，找不到入口请联系客服停止续费；银行卡自动续费目前请联系客服停止续费');
     expect(renewalCancelHint(['other'])).toContain('联系客服');
   });
 

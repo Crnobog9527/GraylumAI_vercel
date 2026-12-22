@@ -119,6 +119,7 @@
     "./src/services/accountErasure/executor": "./src/services/accountErasure/executor.ts",
     "./src/services/accountErasure/content": "./src/services/accountErasure/content.ts",
     "./src/services/library/cleanup": "./src/services/library/cleanup.ts",
+    "./src/services/payments/waffoEvents": "./src/services/payments/waffoEvents.ts",
     "./src/services/payments/waffoWebhookHttp": "./src/services/payments/waffoWebhookHttp.ts",
     "./src/services/payments/waffoCardCheckout": "./src/services/payments/waffoCardCheckout.ts",
     "./src/services/payments/waffoPaymentDelivery": "./src/services/payments/waffoPaymentDelivery.ts",

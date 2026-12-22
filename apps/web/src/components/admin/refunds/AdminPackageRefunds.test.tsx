@@ -23,7 +23,7 @@ describe('admin credit-pack refund section (PAY-STRIPE-MP 4b-1)', () => {
     }
     expect(html).toContain('付款 7 天内、而且付款后整个账户没有用过任何积分才可退');
     expect(html).toContain('6% 手续费只按税前金额算');
-    expect(html).toContain('Waffo 会员月付、年付和创始会员均在这里处理');
+    expect(html).toContain('Waffo 会员月付、年付和创始会员在这里处理，银行卡订阅仅限符合条件的首期，自动续费不退款');
     expect(html).toContain('退款始终沿原订单渠道执行');
     // Fee defaults to "not permitted" with the location-unknown basis (Owner 2026-10-22).
     expect(html).toContain('所在地不确定时选不扣；只有确认当地法律允许才选扣 6%');

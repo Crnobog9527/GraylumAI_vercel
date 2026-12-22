@@ -26,6 +26,9 @@ export type WaffoChargeback = { id: string; paymentId: string | null; storeId: s
   expiryDateTime?: string | null };
 export type WaffoOneTimeOrder = { id: string; storeId: string; status: string; testMode: boolean; orderMerchantExternalId: string | null };
 export type WaffoOperationsClient = Omit<WaffoTestClient, 'mode'> & { mode: 'test' | 'live';
+  createIntroCoupon: (productId: string, orderId: string) => Promise<string>;
+  readRecurringProduct: (id: string) => Promise<{ id: string; status: string; billingPeriod: string;
+    prices: { currency: string; priceInfo: { amount: string; trialAmount?: string | null; taxCategory: string } }[] }>;
   findOneTimeOrders: (orderId: string, deadline?: number) => Promise<WaffoOneTimeOrder[]>;
   findOrderPayments: (orderId: string, deadline?: number) => Promise<import('./waffoPayments').WaffoPayment[]>;
   readOneTimeProduct: (id: string) => Promise<{ id: string; status: string; storeId: string;
@@ -98,6 +101,34 @@ export function createWaffoOperationsClient(config: {
     async cancelSubscription(orderId) {
       return z.object({ orderId: z.string(), status: z.string() }).parse(
         await post('/v1/actions/subscription-order/cancel-order', { orderId }));
+    },
+    // The old product trial lasts 30 days, not a calendar month. Lock the discount to
+    // the first monthly invoice on this product and never accept a buyer-entered code.
+    async createIntroCoupon(productId, orderId) {
+      if (config.mode !== 'test' || !/^PROD_[A-Za-z0-9]+$/.test(productId) || !z.uuid().safeParse(orderId).success) {
+        throw new Error('PAY_WAFFO_OPERATION_SCOPE');
+      }
+      const data = await post('/v1/actions/coupon/create-coupon', {
+        storeId: config.storeId, name: 'Gold first month', productIds: [productId], duration: 'once',
+        maxRedemptions: 1, redeemBy: new Date(Date.now() + 3600000).toISOString(),
+        discount: { type: 'fixed_amount', amountOff: { USD: '20.00' } },
+      }, `graylum-intro-${orderId}`);
+      return z.object({
+        id: z.string().regex(/^CPN_[A-Za-z0-9]+$/), storeId: z.literal(config.storeId), status: z.literal('active'),
+        duration: z.literal('once'), discountType: z.literal('fixed_amount'), amountOff: z.object({ USD: z.literal('20.00') }),
+        maxRedemptions: z.literal(1), productIds: z.tuple([z.literal(productId)]),
+      }).parse(data.coupon).id;
+    },
+    async readRecurringProduct(id) {
+      const data = await post('/v1/graphql', { query: `query($storeId: String!, $id: String!) {
+        subscriptionProducts(storeId: $storeId, filter: { id: { in: [$id] } }, limit: 2, offset: 0) {
+          id status billingPeriod prices { currency priceInfo { amount trialAmount taxCategory } }
+        }
+      }`, variables: { storeId: config.storeId, id } });
+      const rows = z.array(product.extend({ billingPeriod: z.string(), prices: z.array(z.object({
+        currency: z.string(), priceInfo: z.object({ amount: z.string(), trialAmount: z.string().nullish(), taxCategory: z.string() }),
+      })) })).length(1).parse(data.subscriptionProducts);
+      return rows[0]!;
     },
     async readProduct(id) {
       // Shapes measured against the test store (#802 evidence): the schema has no `ID` scalar, and

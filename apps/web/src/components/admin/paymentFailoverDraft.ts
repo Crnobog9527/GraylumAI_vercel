@@ -7,8 +7,8 @@
 export type PaymentChannel = 'stripe' | 'waffo';
 export type PaymentChannelSetting = { channel: PaymentChannel; version: number };
 export const PAYMENT_CHANNEL_OPTIONS: ReadonlyArray<{ channel: PaymentChannel; label: string; note: string }> = [
-  { channel: 'stripe', label: 'Stripe', note: '默认主渠道' },
-  { channel: 'waffo', label: 'Waffo', note: '应急：一次性付款' },
+  { channel: 'stripe', label: 'Stripe', note: '备用渠道' },
+  { channel: 'waffo', label: 'Waffo', note: '主渠道，测试站支持银行卡续费' },
 ];
 
 /** The absence of the new field is the migration-compatible Stripe default. Invalid reads never become defaults. */

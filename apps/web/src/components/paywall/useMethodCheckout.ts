@@ -51,6 +51,9 @@ export function useMethodCheckout() {
       const customerId = new URLSearchParams(window.location.search).get('stripe_test_clock_customer');
       const stripeTestClockCustomerId = customerId && /^cus_[A-Za-z0-9]{6,128}$/.test(customerId) ? customerId : undefined;
       const result = await mutation.mutateAsync({ ...purchase, method, routingVersion: entry.routes.version,
+        ...(entry.waffoPrimary ? { waffoBilling: purchase.itemType === 'membership_plan' && method === 'card'
+          && purchase.transition !== 'wallet_renewal' && purchase.transition !== 'founder_renewal'
+          ? 'recurring' as const : 'once' as const } : {}),
         acceptedTerms: true, termsVersion: acceptedTermsVersion,
         ...(stripeTestClockCustomerId ? { stripeTestClockCustomerId } : {}), ...(analytics ? { analytics } : {}),
         ...(a7sVisitor ? { a7sVisitor } : {}) });

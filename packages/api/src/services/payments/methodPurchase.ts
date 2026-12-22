@@ -27,6 +27,7 @@ export const methodPurchaseInputSchema = z.object(methodPurchaseShape).strict()
  * separately and dropped when malformed, never refusing the purchase; they never reach the purchase itself. */
 export const methodCheckoutInputSchema = z.object({ ...methodPurchaseShape,
   stripeTestClockCustomerId: z.string().regex(/^cus_[A-Za-z0-9]{6,128}$/).optional(),
+  waffoBilling: z.enum(['recurring','once']).optional(),
   analytics: z.unknown().optional(),
   // ANALYTICS-A7S: the browser's A7s visitor id, checked and dropped when malformed (never refuses the purchase).
   a7sVisitor: z.unknown().optional() }).strict()
@@ -36,7 +37,7 @@ export const methodCheckoutInputSchema = z.object({ ...methodPurchaseShape,
  * authoritative published terms version; caller input cannot set prices or provider scope. */
 export async function prepareMethodPurchase(input: {
   admin: SupabaseClient; userId: string; purchase: z.infer<typeof methodPurchaseInputSchema>;
-  merchantNamespace: string; paymentMode: 'test' | 'live'; termsVersion: string;
+  waffoPrimary?: boolean; merchantNamespace: string; paymentMode: 'test' | 'live'; termsVersion: string;
 }) {
   const purchase = methodPurchaseInputSchema.parse(input.purchase);
   // The mode is the server Stripe scope's (R7): admission accepts live for Stripe only (0296); Waffo passes 'test'.
@@ -49,7 +50,10 @@ export async function prepareMethodPurchase(input: {
     p_merchant: input.merchantNamespace, p_mode: input.paymentMode,
     p_version: purchase.routingVersion, p_terms: input.termsVersion, p_digests: digests,
   };
-  const result = purchase.transition
+  const result = input.waffoPrimary
+    ? await input.admin.rpc('pay_waffo_purchase_v2', { ...args, p_primary: true,
+      p_transition: purchase.transition ?? null, p_prior: purchase.priorSubscriptionId ?? null })
+    : purchase.transition
     ? await input.admin.rpc('pay_waffo_create_transition', { p_user: args.p_user, p_item: args.p_item,
       p_cycle: args.p_cycle, p_method: args.p_method, p_offer: args.p_offer, p_merchant: args.p_merchant,
       p_version: args.p_version, p_terms: args.p_terms, p_digests: args.p_digests,

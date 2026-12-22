@@ -29,7 +29,7 @@ async function withinSaveWait<T>(work: Promise<T>): Promise<T> {
 const cardStyle = { background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' };
 
 /**
- * 新购买应急渠道（PAY-FAILOVER）。只影响之后的新购买；已有订单、订阅和凭证仍走原渠道。
+ * 新购买渠道（PAY-FAILOVER）。只影响之后的新购买；已有订单、订阅和凭证仍走原渠道。
  * 保存带上“读到的版本”，被别人抢先保存时服务端返回 CONFLICT：只提示重新读取，不自动重试或覆盖。
  */
 export function PaymentFailoverSetting() {
@@ -111,10 +111,10 @@ export function PaymentFailoverSetting() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
           <CreditCard className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
-          新购买应急渠道
+          新购买渠道
         </CardTitle>
         <CardDescription style={{ color: 'var(--text-tertiary)' }}>
-          Stripe 为主渠道；风控期间可切到 Waffo，解除后可切回。只影响新购买；已有订单和订阅继续使用原渠道。
+          测试站使用 Waffo 时可切回 Stripe。只影响新购买；已有订单和订阅继续使用原渠道。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -126,13 +126,13 @@ export function PaymentFailoverSetting() {
           </p>
         ) : (
           <p data-testid="admin-payment-channel-current" style={{ color: 'var(--text-secondary)' }}>
-            当前选择：{currentLabel?.label}{current.channel === 'waffo' ? '（应急，一次性付款）' : '（主渠道）'} · 版本 {current.version}
+            当前选择：{currentLabel?.label}{current.channel === 'waffo' ? '（主渠道）' : '（备用渠道）'} · 版本 {current.version}
           </p>
         )}
         <p style={{ color: 'var(--text-tertiary)' }}>
           切换只影响新建订单；商品映射、准入和支付结果仍按原订单核对。
         </p>
-        <div role="radiogroup" aria-label="新购买应急渠道" className="flex flex-col gap-2 sm:flex-row">
+        <div role="radiogroup" aria-label="新购买渠道" className="flex flex-col gap-2 sm:flex-row">
           {PAYMENT_CHANNEL_OPTIONS.map(option => (
             <button
               key={option.channel}
@@ -180,7 +180,7 @@ export function PaymentFailoverSetting() {
               {PAYMENT_CHANNEL_SAVE_ERROR_TEXT.failed}
             </p>
           ) : draft === 'waffo' && current?.channel !== 'waffo' ? (
-            <p style={{ color: 'var(--warning)' }}>切到 Waffo 后，所有新购买均为一次性付款，会员不自动续费。结果不明的原付款必须查清后才能再次购买。</p>
+            <p style={{ color: 'var(--warning)' }}>测试站 Waffo 银行卡订阅自动续费，积分包和单次购买不续费。结果不明的原付款必须查清后才能再次购买。</p>
           ) : draft !== null && draft !== current?.channel ? (
             <p style={{ color: 'var(--text-tertiary)' }}>有未保存的修改</p>
           ) : readOk ? (

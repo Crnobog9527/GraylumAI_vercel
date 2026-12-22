@@ -17,8 +17,8 @@ BEGIN
  SELECT * INTO s FROM user_subscriptions WHERE id=p_subscription FOR UPDATE;
  IF s.id IS NULL OR s.payment_channel IS DISTINCT FROM 'waffo' OR s.payment_mode IS DISTINCT FROM 'test'
   OR s.merchant_namespace IS DISTINCT FROM p_merchant THEN RAISE EXCEPTION 'PAY_WAFFO_RENEW_SCOPE'; END IF;
- SELECT * INTO original FROM payment_orders WHERE subscription_id=s.id AND payment_method='card' AND purchase_action='checkout'
-  AND fulfilled_at IS NOT NULL ORDER BY created_at LIMIT 1 FOR UPDATE;
+ SELECT * INTO original FROM payment_orders WHERE subscription_id=s.id AND payment_method='card' AND purchase_action='checkout' AND auto_renew
+  AND fulfilled_at IS NOT NULL ORDER BY entitlement_start,created_at LIMIT 1 FOR UPDATE;
  IF original.id IS NULL THEN RAISE EXCEPTION 'PAY_WAFFO_RENEW_SCOPE'; END IF;
  SELECT po.* INTO prior FROM payment_provider_refs r JOIN payment_orders po ON po.id=r.order_id
   WHERE r.channel='waffo' AND r.merchant_namespace=p_merchant AND r.mode='test' AND r.object_type='payment' AND r.external_id=p_payment;
@@ -39,13 +39,20 @@ BEGIN
  IF p_start IS NULL OR p_end IS DISTINCT FROM expected_end OR p_start<original.entitlement_end
   OR p_start IS DISTINCT FROM (anchor_at+make_interval(months=>month_index)) AT TIME ZONE 'UTC'
   OR term='year' AND month_index%12<>0
-  OR p_paid IS NULL OR p_paid<p_start-interval '5 minutes' OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  OR p_paid IS NULL OR p_paid>=p_end OR p_paid>clock_timestamp()+interval '5 minutes'
+  -- In the sandbox a simulated charge is made today for the next full calendar period.
+  -- Only append to a contiguous paid term. Never grant credits before the period starts.
+  OR (original.purchase_snapshot->>'tax_behavior'='exclusive' AND p_start IS DISTINCT FROM s.current_period_end)
+  OR (p_paid<p_start-interval '5 minutes' AND (original.purchase_snapshot->>'tax_behavior' IS DISTINCT FROM 'exclusive'
+    OR original.qualified_paid_at IS NULL OR p_paid<original.qualified_paid_at OR p_start IS DISTINCT FROM s.current_period_end))
   OR p_amount IS DISTINCT FROM cents OR p_currency IS DISTINCT FROM 'usd'
   OR coalesce(p_payment,'') !~ '^[A-Za-z0-9_:-]{1,160}$'
   OR EXISTS(SELECT 1 FROM payment_orders WHERE subscription_id=s.id AND payment_status='paid'
     AND entitlement_start<p_end AND entitlement_end>p_start) THEN RAISE EXCEPTION 'PAY_WAFFO_RENEW_CONFLICT'; END IF;
  snapshot:=original.purchase_snapshot||jsonb_build_object('price',(cents::numeric/100)::numeric(20,2)::text);
- review:=s.method_cancel_requested_at IS NOT NULL OR s.credit_release_terminated_at IS NOT NULL
+ review:=s.status='canceled' OR s.cancel_at_period_end='true'
+  OR EXISTS(SELECT 1 FROM payment_disputes WHERE subscription_id=s.id AND freeze_state='frozen')
+  OR s.method_cancel_requested_at IS NOT NULL OR s.credit_release_terminated_at IS NOT NULL
   OR EXISTS(SELECT 1 FROM account_erasure_requests WHERE profile_id=actor)
   OR NOT EXISTS(SELECT 1 FROM profiles WHERE id=actor AND status='active' AND is_deleted='false');
  INSERT INTO payment_orders(user_id,item_type,item_id,billing_cycle,amount_total,currency,mode,status,payment_status,
@@ -65,7 +72,8 @@ BEGIN
  INSERT INTO payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,order_id)
  VALUES('waffo',p_merchant,'test','payment',p_payment,o.id);
  IF review THEN RETURN jsonb_build_object('state','review','orderId',o.id,'refundRequired',true); END IF;
- UPDATE user_subscriptions SET current_period_start=p_start,current_period_end=p_end
+ UPDATE user_subscriptions SET current_period_start=CASE WHEN p_start>clock_timestamp()
+  THEN current_period_start ELSE p_start END,current_period_end=p_end,founder_failed_at=NULL
   WHERE id=s.id AND current_period_end<p_end;
  FOR i IN 1..CASE original.billing_cycle WHEN 'yearly' THEN 12 ELSE 1 END LOOP n:=n+pay_waffo_grant_period(o.id,i); END LOOP;
  IF p_start<=clock_timestamp() AND p_end>clock_timestamp() THEN
