@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unstable_getResponseFromNextConfig } from 'next/experimental/testing/server';
-vi.mock('@sentry/nextjs', () => ({
+vi.mock('@sentry/nextjs/config', () => ({
   // Resolve the phase callback explicitly; do not depend on the test helper's
   // support for functional Next configs or invoke production env validation.
   withSentryConfig: (config: unknown) =>
