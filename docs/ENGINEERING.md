@@ -11,17 +11,17 @@
 
 | 领域 | 技术 | 位置 |
 | --- | --- | --- |
-| 仓库 | pnpm 10 workspaces + Turborepo 2，Node 24 | 根目录 `package.json`、`turbo.json` |
+| 仓库 | pnpm 10 workspaces + Turborepo 2，Node 26 | 根目录 `package.json`、`turbo.json` |
 | 网站 | Next.js 16（App Router）+ React 19 + TypeScript 6 | `apps/web` |
 | 接口 | tRPC 11 + zod 4，前端缓存用 TanStack Query 5 | `packages/api`；前端客户端在 `apps/web/src/trpc` |
 | 界面 | Tailwind CSS 4 + CSS Modules；shadcn（new-york）基础组件，基于 Radix UI；图标 lucide-react；图表 recharts | `apps/web/src/components/ui`；视觉规范见 [DESIGN.md](../DESIGN.md) |
 | 前端本地状态 | zustand 5 | `apps/web/src/stores` |
 | 数据库与登录 | Supabase（PostgreSQL 17 + Auth），`@supabase/supabase-js` 2、`@supabase/ssr` | 结构以 `packages/db/baseline` 和 `packages/db/migrations` 为准 |
-| AI | `@openai/agents` 0.18.0（精确锁定）+ `openai` 7；模型经 OpenRouter 调用，计费走 BILL2 | `packages/api/src/services/runtime`、`services/bill2` |
+| AI | `@openai/agents` 0.25.0（精确锁定）+ `openai` 7；模型经 OpenRouter 调用，计费走 BILL2 | `packages/api/src/services/runtime`、`services/bill2` |
 | 支付 | Stripe | `packages/api/src/services/stripe*.ts`、`routers/payments.ts` |
 | 限流 | Upstash Redis（`@upstash/ratelimit`） | `packages/api` |
 | 日志与监控 | pino、Sentry、Vercel Analytics | `packages/api/src/lib/logger.ts` |
-| 测试 | Vitest 4、Playwright、node:test、Ruby minitest（CI 合约）、SQL 测试 | 见第 7 节 |
+| 测试 | Vitest 5、Playwright、node:test、Ruby minitest（CI 合约）、SQL 测试 | 见第 7 节 |
 | 部署 | Vercel；staging 与 production 使用各自独立的 Vercel 和 Supabase 项目 | AGENTS.md 第 0 节 |
 
 ## 2. 代码放在哪里
@@ -240,7 +240,7 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 - 这两个基线和第 3 节的代码大小基线一样，自动检查不和目标分支比较：用 `--suppress-all`
   或手工调大计数来放过新的 ESLint 问题，或者把新文件同时加进 `exclude` 和
   `type-check-baseline.json`，CI 都发现不了。这些都等于调高基线，是审查阻断项。
-- typescript-eslint 8.71.0 要求 TypeScript 低于 6.1.0。以后把 TypeScript 升到 6.1 或更高时，
+- typescript-eslint 8.77.0 要求 TypeScript 低于 6.1.0。以后把 TypeScript 升到 6.1 或更高时，
   要同时升级 typescript-eslint（`apps/web` 和 `packages/api` 两处）。
 - 新逻辑要配单元测试，放在源码旁边的 `*.test.ts`；已经使用 `__tests__/` 的目录沿用
   原来的写法。修 bug 时先写一个能复现问题的测试。
