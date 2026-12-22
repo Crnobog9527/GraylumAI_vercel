@@ -78,8 +78,8 @@ async function rejects(input: Buffer, message: RegExp) {
 }
 
 describe('LIB-1 dependency qualification (test-only, no upload or OOXML implementation)', () => {
-  it('loads the exact selected versions under Node 24', () => {
-    expect(process.versions.node.split('.')[0]).toBe('24');
+  it('loads the exact selected versions under Node 26', () => {
+    expect(process.versions.node.split('.')[0]).toBe('26');
     expect(require('yauzl/package.json').version).toBe('3.4.0');
     expect(require('sax/package.json').version).toBe('2.0.0');
   });
