@@ -85,7 +85,9 @@ async function originalPayment(db: Db, provider: RefundWaffo, order: Order) {
 }
 /** Zero is evidence only after complete provider refund and chargeback lookups, never a missing-field default. */
 export async function readWaffoRefundCash(db: Db, provider: RefundWaffo, orderId: string) {
-  const order = await scopedOrder(db, provider, orderId);
+  return refundCashForOrder(db, provider, await scopedOrder(db, provider, orderId));
+}
+async function refundCashForOrder(db: Db, provider: RefundWaffo, order: Order) {
   const payment = await originalPayment(db, provider, order);
   const refunds = await provider.findRefunds({ paymentId: payment.id });
   if (refunds.length || payment.refundStatus !== 'none' || payment.isFullyRefunded !== false
@@ -100,7 +102,11 @@ function quoteArgs(actorId: string, input: RefundRequest, cash: unknown) {
     p_fee: input.feePermitted, p_fee_evidence: input.feeEvidence };
 }
 export async function previewWaffoRefund(db: Db, provider: RefundWaffo, actorId: string, input: RefundRequest) {
-  return rpc(db, 'pay_common_package_refund_quote', quoteArgs(actorId, input, await readWaffoRefundCash(db, provider, input.orderId)));
+  const order = await scopedOrder(db, provider, input.orderId);
+  const cash = await refundCashForOrder(db, provider, order);
+  const quote = await rpc(db, 'pay_common_package_refund_quote', quoteArgs(actorId, input, cash));
+  // Display only. Approval still uses the original quote hash and cash evidence.
+  return order.mode === 'subscription' ? { ...quote, waffoSubscription: true } : quote;
 }
 export async function decideWaffoRefund(db: Db, provider: RefundWaffo, actorId: string,
   input: RefundRequest & { versionHash: string; decision: 'approve' | 'reject' }) {
