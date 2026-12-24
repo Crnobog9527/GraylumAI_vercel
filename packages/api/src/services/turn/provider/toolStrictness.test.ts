@@ -27,11 +27,11 @@ async function sentFor(model: string): Promise<string> {
   const db = { begin: async () => ({ state: 'running', status: 'dispatched', ...quiet }), identity: async () => ({ status: 'identified' }),
     record: async () => ({ status: 'ok', creditsLow: false, ...quiet }) } as unknown as TurnDatabase;
   const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
-  const transport = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({ id: 'gen-1', object: 'chat.completion',
+  const transport = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ id: 'gen-1', object: 'chat.completion',
     created: 1, model, choices: [{ index: 0, message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }],
     usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14, cost: '0.003' } }), { headers: { 'x-generation-id': 'gen-1' } }));
   await modelCall({ db, slots, actorId: 'a', turnId: 1, nextSeq: () => 1, sleep: async () => {},
-    adapter: openRouterAdapter({ credential: async () => 'KEY', transport: transport as unknown as typeof fetch, allowAgentTools: true }) }, call, bodyFor(model));
+    adapter: openRouterAdapter({ credential: async () => 'KEY', transport, allowAgentTools: true }) }, call, bodyFor(model));
   return String(transport.mock.calls[0]![1]!.body);
 }
 
