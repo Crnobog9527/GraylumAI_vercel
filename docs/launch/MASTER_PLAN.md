@@ -82,7 +82,17 @@
 <a id="changes"></a><a id="conflicts"></a>
 ## 2. 本版的新决定和被取代的旧规则
 
-### 2.1 Owner 的新决定（2026-09-27 起，2026-12-22 更新）
+### 2.1 Owner 的新决定（2026-09-27 起，2026-12-24 更新）
+
+**2026-12-24 定位对话改用 Claude Sonnet 5.6，定位报告改用 Claude Opus 5.6（CORE-PATH-V2，Owner 在 Mira 群 g-graylum#2439）**
+
+Owner 原话：
+
+> 不用测， 对话模型改成最新的sonnet 5.6， 报告用opus 5.6
+
+取代此前测试站上定位对话和定位报告都用 Claude Opus 5.5 的配置。Owner 决定不做新旧模型的质量对比测试。
+
+范围（执行方的理解，不是 Owner 原话）：只改账号定位的对话和报告；自由对话、复盘等其他用途的模型不变。同一用途下免费用户和会员仍用同一个模型。发给 Claude 5.6 的工具格式要先兼容（5.6 会拒绝现有的严格格式），兼容代码上测试站后再切换；正式站仍按 AGENTS 第 1 节单独批准。
 
 **2026-12-22 Waffo 改为主力支付，内容审核先接 OpenAI（MODERATION、PAY-WAFFO、PAY-FAILOVER，Owner 在 Mira 群 g-graylum#2028、#2063）**
 
