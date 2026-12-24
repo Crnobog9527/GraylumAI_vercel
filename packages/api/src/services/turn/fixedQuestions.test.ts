@@ -224,6 +224,16 @@ describe('Owner 2026-11-28 (J, pay4 seq 20/22): the keyword card waits for the q
     expect(held(host('step-2'), [step2Reply(22, kindCard, 'r0')])).toBe(KEYWORDS_BEFORE_KIND);
   });
 
+  it('staging turns 7250-7251: every step confirmed, the page is back on step 1, and 继续找对标 gets its keyword card', () => {
+    const reopened = (status: string) => captureHostContext(steps, {
+      'step-1': state(STEP1, 'user_fact', Object.fromEntries(STEP1.map(id => [id, 'x']))),
+      'step-2': { ...state(STEP2, 'agent_proposal', {}), values: Object.fromEntries(STEP2.map(id => [id, { value: 'x', status }])) },
+    }, 'step-1', false, undefined, { 'step-1': true, 'step-2': status === 'confirmed' });
+    expect(held(reopened('confirmed'))).toBeNull();
+    // Findings only drafted: the benchmark step is still ahead, so the card keeps waiting for it.
+    expect(held(reopened('provisional'))).toBe(KEYWORDS_BEFORE_STEP);
+  });
+
   it('never holds a search that already started, written findings, an import, or a later step', () => {
     const searching = { ...host('step-2'), research: { note: 'n', cards: [{ kind: 'keywords' as const,
       cardId: '10000000-0000-4000-8000-000000000001', confirmationId: null, keywords: [] }],
