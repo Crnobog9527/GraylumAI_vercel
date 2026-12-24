@@ -14,6 +14,7 @@ import { logger } from '../../lib/logger';
 import { notifyOwner, OWNER_ALERT_TURN_BUDGET_MS } from '../ownerAlerts/notify';
 import { actualCallBound, ActualBoundError, requestOutputLimit, withOutputLimit } from './provider/actualBound';
 import { openRouterBound } from './provider/openRouterPolicy';
+import { withAcceptedTools } from './provider/toolStrictness';
 
 /*
  * CORE-PATH-V2 2.5.2: one paid model call is three writes. turn_call_begin before anything is sent (no row, no request);
@@ -138,8 +139,9 @@ export function ceil12(value: string): string {
 }
 
 /** One logical model call. Returns the SDK completion to hand to the runner; throws TurnStop when the turn must stop. */
-export async function modelCall(deps: CallDeps, call: ModelCall, body: string, onChunk?: (chunk: string) => void,
+export async function modelCall(deps: CallDeps, call: ModelCall, built: string, onChunk?: (chunk: string) => void,
   options: CallOptions = {}): Promise<string> {
+  const body = withAcceptedTools(call.identity.model, built);
   // The begin is keyed by the request as built (its max_tokens at the use's limit), so a repeated begin of the same seq matches.
   const requestHash = sha256(body);
   // BILL-ACTUAL: the request's own measures; refused locally (nothing written, nothing sent) when it cannot be measured or fit.
