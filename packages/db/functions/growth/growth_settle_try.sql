@@ -27,7 +27,8 @@ BEGIN
    IF g.platform<>t.platform THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
   END IF;
   -- Better, same or worse needs the next work's own numbers on the same platform; without them the only honest result is "insufficient".
-  IF o<>'insufficient' AND (g.id IS NULL OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
+  -- A pretend publish proves nothing, whatever numbers it carries.
+  IF o<>'insufficient' AND (g.id IS NULL OR g.simulated OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
     AND m.metrics ? CASE WHEN g.platform='x' THEN 'impressions' ELSE 'views' END)) THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
   UPDATE growth_tries SET state='settled',outcome=o,carried_out=(r->>'carriedOut')::boolean,result_publication_id=g.id,revision=revision+1,
    updated_at=clock_timestamp() WHERE id=t.id RETURNING * INTO t;
