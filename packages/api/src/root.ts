@@ -44,6 +44,7 @@ import { fusionReviewRouter } from './routers/fusionReview';
 import { fusionCompareRouter } from './routers/fusionCompare';
 import { connectorsRouter } from './routers/connectors';
 import { chatPhotosRouter } from './routers/chatPhotos';
+import { growthRouter } from './routers/growth';
 
 /**
  * 主路由器
@@ -96,6 +97,8 @@ export const appRouter = router({
   // INTEGRATION-SHOTVIVA: the user's own connector state.
   connectors: connectorsRouter,
   chatPhotos: chatPhotosRouter,
+  // GROWTH-LOOP (unfinished): off outside the workspace_v3 list.
+  growth: growthRouter,
 });
 
 /**
