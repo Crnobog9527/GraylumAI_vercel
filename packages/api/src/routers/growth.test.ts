@@ -6,7 +6,7 @@ import { GROWTH_ERRORS } from '../shared/growth/contract';
 import { growthRouter } from './growth';
 
 const id = (n: number) => `41000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00:00.123456+00:00', stage: null, goals: [], slots: [], days: [],
+const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00:00.123456+00:00', today: '2026-12-26', stage: null, goals: [], slots: [], days: [],
   daysFrom: '2026-12-01', undated: [], waiting: [], connections: [], publications: [], tries: [], lessons: [] };
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { coachFacts, growthSummary, PLATFORM_METRIC, type GrowthPlatform, type GrowthPublication, type GrowthSummary } from './index';
 
-// X3, the part without a model: 48 made-up accounts (Chinese and English, conflicting, missing, out of date, very long). What the coach is told must
+// X3, the part without a model: 52 readings of made-up accounts (Chinese and English, conflicting, missing, out of date, very long). What the coach is told must
 // hold every fact it needs, inside the asked platform only, and must say so where nothing can be concluded.
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const START = '2026-12-01';
@@ -25,11 +25,11 @@ const slot = (n: number, plannedOn: string, words: (typeof WORDS)[Lang], over: P
 const lesson = (n: number, statement: string, over: Partial<GrowthSummary['lessons'][number]> = {}): GrowthSummary['lessons'][number] =>
   ({ id: id(600 + n), revision: 1, platform: null, statement, origin: 'review', choice: 'auto', better: 4, same: 0, worse: 0, sourceDeleted: false, ...over });
 const connection = (platform: GrowthPlatform, n: number, over: Partial<GrowthSummary['connections'][number]> = {}): GrowthSummary['connections'][number] =>
-  ({ id: id(10 + n), platform, status: 'connected', lastSuccessAt: '2026-12-15T00:00:00Z', ...over });
+  ({ id: id(10 + n), platform, status: 'connected', lastSuccessAt: '2026-12-15T12:00:00Z', readThrough: '2026-12-14', ...over });
 
 function account(lang: Lang): GrowthSummary {
   const words = WORDS[lang];
-  return { contractVersion: 1, businessId: id(1), asOf: '2026-12-16T03:00:00Z', daysFrom: START, undated: [], waiting: [],
+  return { contractVersion: 1, businessId: id(1), asOf: '2026-12-16T03:00:00Z', today: '2026-12-15', daysFrom: START, undated: [], waiting: [],
     stage: { id: id(2), number: 1, startsOn: START, timeZone: 'America/New_York', revision: 1, planRevision: 3 },
     goals: [goal('tiktok', [1000, 1000, 1000, 1000], 1), goal('x', [500, 500, 500, 500], 2)],
     slots: [slot(1, '2026-12-10', words), slot(2, '2026-12-17', words), slot(3, '2026-12-18', words, { state: 'taken', workItemId: id(301) }),
@@ -69,7 +69,7 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
     expect(codes(facts)).toEqual(['numbers_incomplete:tiktok']);
   }],
   ['a disconnected and a never read account', summary => { summary.days = [];
-    summary.connections = [connection('tiktok', 1, { status: 'disconnected' }), connection('x', 2, { lastSuccessAt: null })]; }, facts => {
+    summary.connections = [connection('tiktok', 1, { status: 'disconnected' }), connection('x', 2, { lastSuccessAt: null, readThrough: null })]; }, facts => {
     expect(codes(facts)).toEqual(['not_connected:tiktok', 'never_read:x']);
     expect(facts.goal).toMatchObject({ state: 'unknown', met: 0 });
   }],
@@ -79,8 +79,14 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
     expect(facts.published).toEqual({ works: 2, publications: 3, atLeast: false });
     expect(codes(facts)).toEqual(['numbers_incomplete:x', 'publish_unconfirmed:x']);
   }],
-  ['an ended stage', summary => { summary.asOf = '2027-01-09T12:00:00Z'; }, facts => {
+  ['an ended stage', summary => { summary.asOf = '2027-01-09T12:00:00Z'; summary.today = '2027-01-09';
+    summary.connections = [connection('tiktok', 1, { readThrough: '2027-01-08' }), connection('x', 2, { readThrough: '2027-01-08' })]; }, facts => {
     expect(facts.stage).toMatchObject({ week: null }); expect(codes(facts)).toEqual(['stage_over']);
+    expect(facts.goal).toMatchObject({ state: 'not_met' });
+  }],
+  ['an ended stage whose last days were never read', summary => { summary.asOf = '2027-01-09T12:00:00Z'; summary.today = '2027-01-09'; }, facts => {
+    expect(codes(facts)).toEqual(['stage_over', 'numbers_incomplete:tiktok', 'numbers_incomplete:x']);
+    expect(facts.goal).toMatchObject({ state: 'unknown' });
   }],
   ['a stage that starts next week', summary => { summary.stage = { ...summary.stage!, startsOn: '2026-12-22' }; summary.days = []; }, facts => {
     expect(facts.stage).toMatchObject({ week: null }); expect(codes(facts)).toEqual(['stage_not_started']);

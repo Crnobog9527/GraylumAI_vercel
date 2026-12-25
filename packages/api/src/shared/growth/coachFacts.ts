@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { platformActual } from './actuals';
-import { addDays, localDate, STAGE_DAYS, stageWeek } from './calendar';
+import { addDays, STAGE_DAYS, stageWeek } from './calendar';
 import type { GrowthSummary } from './contract';
 import { goalProgress, type GoalWeeks, type GoalProgress } from './goals';
 import { lessonGrade, lessonInUse } from './lessons';
@@ -20,7 +20,7 @@ const PUBLICATIONS = 200;
  * stays in its own fields and is data, never an instruction. Bounded: long lists are cut and `omitted` says how much was left out.
  */
 export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all' = 'all') {
-  const { stage } = summary, zone = stage?.timeZone ?? 'UTC', today = localDate(summary.asOf, zone);
+  const { stage, today } = summary;
   const inScope = (platform: GrowthPlatform | null) => scope === 'all' || platform === null || platform === scope;
   const unknown: { code: CoachUnknown; platform: GrowthPlatform | null }[] = [];
   let progress: GoalProgress | null = null;
