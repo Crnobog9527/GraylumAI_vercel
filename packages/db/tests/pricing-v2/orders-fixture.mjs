@@ -37,7 +37,7 @@ export async function testOrders(c) {
    assert.equal((await run('select count(*)::int n from payment_orders where user_id=$1',[buyer])).n,0);
    return 'PASS catalog with no duration ledger refuses purchase. Full payment simulation requires the companion migration.';
  }
- async function checkout(channel,user,id,cycle,amount,tier='legacy',prior=null){
+ async function checkout(channel,user,id,cycle,amount,tier='legacy',prior=null,fresh=false){
    const pack=cycle==='one_time',method=channel==='waffo'&&pack?'alipay':'card';
    const kind=pack?'credit_package':'membership_plan';
    await run(`insert into payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,
@@ -61,7 +61,7 @@ export async function testOrders(c) {
         ...(channel==='waffo'&&pack?{purchaseMode:'payment'}:{})},expiry]);
    await run('SELECT pay_waffo_bind_checkout($1,$2,$3,$4,$5)',[user,o.id,'fixture',checkout,expiry]);
    const annual=cycle==='yearly';
-   const start=new Date(Math.floor(Date.now()/1000)*1000-(annual?35*86400000:60000));
+   const start=new Date(Math.floor(Date.now()/1000)*1000-(annual&&!fresh?35*86400000:60000));
    if(annual) await run("update payment_orders set created_at=$2 where id=$1",[o.id,new Date(start.getTime()-60000)]);
    const fulfill=()=>channel==='waffo' && pack ? run(
     "select pay_failover_fulfill($1,'fixture',$2,$3,'alipay',$4,'usd',$5,null,null) v",
@@ -72,6 +72,55 @@ export async function testOrders(c) {
    assert.equal((await fulfill()).v.duplicate,true);
    return o;
  }
+ // Keep each matrix row inside its own savepoint so existing price references are untouched.
+ for(const tier of ['pro','gold']) for(const cycle of ['monthly','yearly']){
+   await c.query('SAVEPOINT card_case');
+   const actor=randomUUID(),user=randomUUID(),seconds=tier==='pro'?600:1800;
+   const amount=(tier==='pro'?19900:59900)*(cycle==='yearly'?10:1);
+   await run("insert into profiles(id,role) values($1,'admin')",[actor]);
+   await run('insert into profiles(id,credits) values($1,0)',[user]);
+   const {id}=await checkout('stripe',user,ids[tier],cycle,amount,'legacy',null,true);
+   const invoice='payment_'+id;
+   await run("select pay_stripe_mp_record_tax($1,'fixture',$2,0)",[id,invoice]);
+   const order=await run('select * from payment_orders where id=$1',[id]);
+   const ticket=await run("insert into tickets(user_id,title,category) values($1,'refund','billing') returning id,created_at::text",[user]);
+   const terms={kind:'monthly_first_purchase',orderId:id,userId:user,ticketId:ticket.id,subscriptionId:order.subscription_id,
+     providerSubscriptionId:'sub_'+id,paymentIntentId:'pi_'+id,chargeId:'ch_'+id,invoiceId:invoice,merchant:'fixture',
+     mode:'test',currency:'usd',plan:tier,paidAt:order.qualified_paid_at.toISOString(),submittedAt:ticket.created_at,
+     periodEnd:order.entitlement_end.toISOString(),originalCancelAtPeriodEnd:false,paidMinor:amount,basisMinor:amount,
+     feeMinor:0,taxMinor:0,netMinor:amount,credits:tier==='pro'?10000:30000,feePermitted:'not_permitted',
+     feeEvidence:'legal:location-unknown:2026-10',evidenceRefs:['a','b','c','d'],snapshot:order.purchase_snapshot};
+   const approve=async()=>{
+     const args=[actor,id,terms,'a'.repeat(64)];
+     const {q}=await run('select pay_common_monthly_refund_approve($1,$2,$3,$4) q',args);
+     return (await run('select pay_common_monthly_refund_approve($1,$2,$3,$4,$5) i',[...args,q.localVersion])).i;
+   };
+   const claim=i=>run('select pay_common_monthly_refund_claim($1,$2,$3,$4) i',[actor,id,i.id,terms]);
+   const block=async action=>{
+     await c.query('SAVEPOINT rejected');
+     await assert.rejects(action,/PAY_REFUND_GRANT_UNRESOLVED/);
+     await c.query('ROLLBACK TO rejected; RELEASE rejected');
+   };
+   const hold=intent=>run("select avatar_hold($1,$2,'turbo',$3,$3)",[user,intent,seconds]);
+   const change=(intent,action,n=null)=>run("select avatar_transition($1,$2,$3,$4,$5)",[user,intent,action,n,randomUUID()]);
+   await c.query('SAVEPOINT unused');
+   assert.equal((await claim(await approve())).i.hold,'held');
+   await c.query('ROLLBACK TO unused');
+   const job=randomUUID();
+   await hold(job);
+   await block(approve);
+   await change(job,'send');
+   await change(job,'success',seconds);
+   await block(approve);
+   await c.query('ROLLBACK TO unused');
+   const approval=await approve();
+   await hold(job);
+   await block(()=>claim(approval));
+   await change(job,'failure');
+   assert.equal((await claim(approval)).i.hold,'held');
+   await c.query('ROLLBACK TO card_case; RELEASE card_case');
+ }
+ console.log('PASS Stripe Pro/Gold monthly and annual unused, reserved, spent, post-approval hold and released');
  for(const channel of ['stripe','waffo']){
    if(channel==='waffo'){
      await run("select set_config('graylum.pay_failover_actor',$1,true)",[randomUUID()]);
