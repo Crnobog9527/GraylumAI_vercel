@@ -53,7 +53,7 @@ export function DraftSteps({ topic, draft, onSave }: {
       onSave(saveScript(draft, current, value, crypto.randomUUID()));
     }}>
       <h2>脚本</h2>
-      <p>按已确认的「{current.title}」写稿，开头先呈现结果。</p>
+      <p>按已确认的「{current.title}」写稿。</p>
       {script && !matchesPackaging(current, script) && <p role="status">包装已变，下面保留原稿。请核对后重新保存。</p>}
       <label>视频稿<textarea name="script" rows={7} required maxLength={8000} defaultValue={script?.text} /></label>
       <button type="submit">保存稿子</button> <button type="reset">放弃编辑</button>
