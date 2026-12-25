@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+const mocks = vi.hoisted(() => ({ member: vi.fn() }));
+vi.mock('../services/membershipEntitlements', async original => ({ ...await original<object>(), readPositioningProfileEntitlement: mocks.member }));
 import { appRouter } from '../root';
 import { logger } from '../lib/logger';
 import { GROWTH_ERRORS } from '../shared/growth/contract';
@@ -10,10 +12,18 @@ const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00
   daysFrom: '2026-12-01', undated: [], waiting: [], connections: [], publications: [], tries: [], lessons: [] };
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
-function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply } = {}) {
+function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
+  current?: string | null; usable?: string[] } = {}) {
   const calls: { client: string; name: string; args: unknown }[] = [];
   const client = (name: string) => ({
-    rpc: async (fn: string, args: unknown) => { calls.push({ client: name, name: fn, args }); return options.reply ?? { data: summary, error: null }; },
+    rpc: async (fn: string, args: unknown) => {
+      calls.push({ client: name, name: fn, args });
+      const current = options.current === undefined ? id(20) : options.current;
+      if (fn === 'opc_businesses_list') return { data: [{ businessId: id(2), name: 'b', archivedAt: null, isArchived: false, createdAt: 'x', drafts: [],
+        currentSourceVersionId: current }], error: null };
+      if (fn === 'opc_workspace_sources') return { data: options.usable ?? [id(20)], error: null };
+      return options.reply ?? { data: summary, error: null };
+    },
     from: (table: string) => {
       const row = table === 'system_settings' ? { value: { version: 1, enabled: true, userIds: options.listed === false ? [id(9)] : [id(1)] } }
         : { id: id(1), role: 'user', status: 'active', credits: 0, nickname: 'n' };
@@ -30,6 +40,11 @@ function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolea
 }
 const write = { requestId: id(50), businessId: id(2) };
 const take = { ...write, slotId: id(3), workItemId: id(4), expectedRevision: 0 };
+
+const accept = (positioningVersionId: string | null, businessId = id(2)) => ({ requestId: id(50), businessId,
+  stage: { number: 1, startsOn: '2026-12-26', timeZone: 'Asia/Shanghai', expectedRevision: 0 },
+  goals: [{ platform: 'x' as const, weeks: [1, 1, 1, 1], expectedVersion: 0, source: 'suggested' as const, positioningVersionId }] });
+beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' }); });
 
 describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
@@ -61,7 +76,8 @@ describe('growth router', () => {
     expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_take_slot', args: { a: id(1), p: take } }]);
   });
   it('turns every database refusal into its own stable code', async () => {
-    const expected: Partial<Record<string, string>> = { GROWTH_NOT_FOUND: 'NOT_FOUND', GROWTH_OFF: 'FORBIDDEN', GROWTH_INPUT_INVALID: 'BAD_REQUEST',
+    const expected: Partial<Record<string, string>> = { GROWTH_NOT_FOUND: 'NOT_FOUND', GROWTH_OFF: 'FORBIDDEN',
+      GROWTH_MEMBERSHIP_REQUIRED: 'FORBIDDEN', GROWTH_INPUT_INVALID: 'BAD_REQUEST',
       GROWTH_GOAL_INVALID: 'BAD_REQUEST', GROWTH_REASON_REQUIRED: 'BAD_REQUEST', GROWTH_TEXT_NAMES_WORK: 'BAD_REQUEST', GROWTH_UNAVAILABLE: 'INTERNAL_SERVER_ERROR' };
     for (const message of GROWTH_ERRORS) {
       await expect(fixture({ reply: { data: null, error: { message, code: 'PT409' } } }).caller.takeSlot(take))
@@ -69,6 +85,37 @@ describe('growth router', () => {
     }
     await expect(fixture({ reply: { data: null, error: { message: 'PUBLISH_MONITOR_ACCOUNT_CLOSED', code: '42501' } } }).caller.takeSlot(take))
       .rejects.toMatchObject({ code: 'FORBIDDEN', message: 'GROWTH_OFF' });
+  });
+  it('lets only members start something new, and lets everyone keep the books of what already happened', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const f = fixture({ reply: { data: { ok: true }, error: null } });
+    const refused = { code: 'FORBIDDEN', message: 'GROWTH_MEMBERSHIP_REQUIRED' };
+    await expect(f.caller.acceptGoals(accept(id(20)))).rejects.toMatchObject(refused);
+    await expect(f.caller.takeSlot(take)).rejects.toMatchObject(refused);
+    await expect(f.caller.saveSlots({ ...write, stageId: id(5), expectedPlanRevision: 0, changes: [{ op: 'skip', slotId: id(3) }] })).rejects.toMatchObject(refused);
+    await expect(f.caller.decideReview({ ...write, publicationId: id(6), variable: 'opening', change: 'c', metric: 'impressions',
+      basis: { watchedVideo: false, comparedPosts: 0, asOf: '2026-12-26T00:00:00Z', facts: [] }, decision: 'accepted',
+      target: { kind: 'slot', id: id(3) }, lessonId: null })).rejects.toMatchObject(refused);
+    expect(f.growthCalls()).toEqual([]);
+    await f.caller.recordPublication({ ...write, source: 'job', jobId: id(7), contentVersionId: null });
+    await f.caller.attachPost({ ...write, publicationId: id(6), postId: null, expectedRevision: 0, reason: 'r' });
+    expect(f.growthCalls().map(call => call.name)).toEqual(['growth_record_publication', 'growth_attach_post']);
+    mocks.member.mockRejectedValue(new Error('down'));
+    await expect(f.caller.takeSlot(take)).rejects.toMatchObject({ message: 'GROWTH_UNAVAILABLE' });
+  });
+  it('accepts goals only from the current, usable positioning of that brand', async () => {
+    const refused = { code: 'CONFLICT', message: 'GROWTH_POSITIONING_REQUIRED' };
+    for (const [version, options] of [[null, {}], [id(19), {}], [id(20), { current: null }], [null, { current: null }], [id(20), { usable: [] }]] as const) {
+      const f = fixture({ ...options, usable: 'usable' in options ? [] : undefined });
+      await expect(f.caller.acceptGoals(accept(version))).rejects.toMatchObject(refused);
+      expect(f.growthCalls()).toEqual([]);
+    }
+    const other = fixture();
+    await expect(other.caller.acceptGoals(accept(id(20), id(8)))).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'GROWTH_NOT_FOUND' });
+    expect(other.growthCalls()).toEqual([]);
+    const f = fixture({ reply: { data: { stageId: id(5), revision: 1, goals: [] }, error: null } });
+    await f.caller.acceptGoals(accept(id(20)));
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_accept_goals', args: { a: id(1), p: accept(id(20)) } }]);
   });
   it('hides unknown failures and logs neither the message nor ids', async () => {
     const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
