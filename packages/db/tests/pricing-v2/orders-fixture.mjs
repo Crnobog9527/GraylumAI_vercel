@@ -44,10 +44,14 @@ export async function testOrders(c) {
      ${kind}_id,billing_cycle,is_current,offer_kind,price_usage,package_tier,pricing_version)
      values ($1,'fixture','test','price',$2,$3,$4,true,'standard',$5,$6,2)`,
     [channel,'price_'+randomUUID(),id,cycle,pack?'package':'subscription',tier]);
+   if(!pack) await run(`insert into payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,
+       membership_plan_id,billing_cycle,is_current,offer_kind,price_usage)
+     values ($1,'fixture','test','price',$2,$3,$4,true,'standard','subscription')`,[channel,'price_'+randomUUID(),id,cycle]);
    const args=[user,kind,id,cycle,method,'standard',version,
     JSON.stringify([{kind:'email',key_version:'test-v1',digest:randomBytes(32).toString('hex')}]),channel==='waffo',prior?'upgrade':null,prior];
    const buy=()=>run("select o.* from pay_waffo_purchase_v2($1,$2,$3,$4,$5,$6,'fixture','test',$7,'terms-v1',$8,$10,$11,$9) o",args);
    const o=await buy();
+   assert.equal((await run('select pricing_version n from payment_provider_refs where id=$1',[o.price_ref_id])).n,2);
    assert.equal(o.amount_total,amount);
    assert.equal(o.purchase_snapshot.pricingVersion,2);
    assert.equal((await buy()).id,o.id);

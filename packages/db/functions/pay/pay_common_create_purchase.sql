@@ -97,7 +97,8 @@ BEGIN
       grant_credits:=(product->>'credits_amount')::integer;
       bonus:=coalesce((product->>'bonus_credits')::integer,0);
     END IF;
-    IF product IS NULL OR price_cents IS NULL OR price_cents<=0 OR grant_credits IS NULL
+    -- Legacy checkout has no versioned grant path. Never admit a new product through it.
+    IF product->>'pricing_version'='2' OR product IS NULL OR price_cents IS NULL OR price_cents<=0 OR grant_credits IS NULL
       OR grant_credits<0 OR bonus<0 OR grant_credits::bigint+bonus<=0
       OR grant_credits::bigint+bonus>2147483647 THEN
       RAISE EXCEPTION 'PAY_COMMON_PRODUCT_UNAVAILABLE' USING ERRCODE='23514';
@@ -105,7 +106,7 @@ BEGIN
     -- Zero/ambiguous current mappings are domain failures, never P0002/P0003.
     FOR mapped IN SELECT * FROM public.payment_provider_refs r
       WHERE r.channel='stripe' AND r.merchant_namespace=p_merchant_namespace AND r.mode=p_payment_mode
-      AND r.object_type='price' AND r.billing_cycle=p_billing_cycle AND r.is_current AND r.offer_kind='standard'
+      AND r.object_type='price' AND r.billing_cycle=p_billing_cycle AND r.is_current AND r.pricing_version=1 AND r.offer_kind='standard'
       AND CASE p_item_type WHEN 'membership_plan' THEN r.membership_plan_id=p_item_id ELSE r.credit_package_id=p_item_id AND r.package_tier='legacy' END
       FOR SHARE LOOP
       mapping_count:=coalesce(mapping_count,0)+1;
