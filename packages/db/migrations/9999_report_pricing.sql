@@ -550,3 +550,60 @@ END $$;
 REVOKE ALL ON FUNCTION public.report_erasure() FROM PUBLIC,anon,authenticated;
 CREATE OR REPLACE TRIGGER report_erasure AFTER UPDATE OF status ON public.profiles
  FOR EACH ROW WHEN (NEW.status='deleted' AND OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION public.report_erasure();
+
+-- turn_stop(uuid,bigint,boolean,integer)
+CREATE OR REPLACE FUNCTION public.turn_stop(p_actor_id uuid, p_turn_id bigint, p_confirmed boolean, p_stop_at integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE t turns; n integer;
+BEGIN
+  IF p_stop_at IS NOT NULL AND p_stop_at < 0 THEN RAISE EXCEPTION 'TURN_STOP_INVALID' USING ERRCODE='22023'; END IF;
+  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
+  IF t.id IS NULL THEN RAISE EXCEPTION 'TURN_DENIED' USING ERRCODE='42501'; END IF;
+  -- Free readers only receive the diagnosis on completion. Closing the UI leaves generation running.
+  IF t.kind <> 'report' OR t.policy->'freeReport' = 'true'::jsonb THEN RAISE EXCEPTION 'TURN_STOP_NOT_ALLOWED' USING ERRCODE='42501'; END IF;
+  -- Lock order as turn_open, turn_close and the erasure functions: the account, the session, the turn. The account row also
+  -- serializes this account's stops, so two stops at once never both count as free.
+  PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;
+  IF t.session_id IS NOT NULL THEN PERFORM 1 FROM runtime_sessions WHERE id = t.session_id FOR UPDATE; END IF;
+  SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id FOR UPDATE;
+  -- Pressed again, or the report ended first: what happened, unchanged.
+  IF t.state IN ('stopping','closed') THEN
+    RETURN jsonb_build_object('turnId', t.id, 'state', t.state, 'closeKind', t.close_kind, 'chargedCredits', t.charged_credits,
+      'chargeable', coalesce((t.policy->>'stopChargeable')::boolean, false), 'replay', true);
+  END IF;
+  IF t.state <> 'running' THEN RAISE EXCEPTION 'TURN_NOT_RUNNING' USING ERRCODE='55000'; END IF;
+  SELECT count(*) INTO n FROM turns r WHERE r.actor_id = p_actor_id AND r.kind = 'report' AND r.stopped_by_user AND r.id <> p_turn_id
+    AND coalesce(r.closed_at, (r.policy->>'stoppedAt')::timestamptz) > now() - interval '24 hours';
+  IF n >= 2 AND NOT coalesce(p_confirmed, false) THEN
+    RETURN jsonb_build_object('turnId', t.id, 'state', 'confirmation_required', 'chargeable', true,
+      'fixedCredits', (t.policy->>'fixedCredits')::int, 'replay', false);
+  END IF;
+  UPDATE turns SET state = 'stopping', stopped_by_user = true, updated_at = now(),
+      policy = policy || jsonb_build_object('stoppedAt', now(), 'stopChargeable', n >= 2)
+        || CASE WHEN p_stop_at IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stopAt', p_stop_at) END
+    WHERE actor_id = p_actor_id AND id = p_turn_id;
+  RETURN jsonb_build_object('turnId', t.id, 'state', 'stopping', 'closeKind', NULL, 'chargedCredits', NULL,
+    'chargeable', n >= 2, 'replay', false);
+END $function$;
+
+-- turn_report_settlement(turns,text,boolean,integer,integer,timestamp with time zone)
+CREATE OR REPLACE FUNCTION public.turn_report_settlement(t turns, p_kind text, p_delivered boolean, p_credits integer, p_held integer, p_at timestamp with time zone, OUT charge integer, OUT settle_now boolean)
+ RETURNS record
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE fixed integer := coalesce((t.policy->>'fixedCredits')::int, p_held); chargeable boolean := (t.policy->>'stopChargeable')::boolean;
+BEGIN
+  IF p_kind = 'completed' THEN charge := CASE WHEN p_delivered THEN least(fixed, p_held) ELSE 0 END; settle_now := true;
+  -- Also cover in-flight stops recorded before admission of stops was disabled.
+  ELSIF p_kind <> 'stopped' OR t.policy->'freeReport' = 'true'::jsonb THEN charge := 0; settle_now := true;
+  ELSIF chargeable IS NULL THEN
+    charge := public.turn_user_charge(t.actor_id, t.id, 'stopped', false, false, p_credits, p_held, fixed, p_at); settle_now := false;
+  ELSE charge := CASE WHEN chargeable THEN least(p_credits, p_held, fixed) ELSE 0 END; settle_now := NOT chargeable;
+  END IF;
+END $function$;

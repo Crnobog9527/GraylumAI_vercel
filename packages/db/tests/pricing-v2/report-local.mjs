@@ -48,7 +48,7 @@ try{
   const policy={reportV2:true,freeReport:true,q:100,gCredits:1000,minCredits:1000,fixedCredits:1000,uTurnUsd:4,uModelCredits:2000,
    historyItems:0,inputBytes:1000,limits:{model:1,paidTools:0,freeTools:0},
    stopLoss:{limitUsd:1000,p:8,poolSize:8,uFastUsd:1,uBigUsd:5},report:{projectId:s.project,roundId:s.round,moduleId:s.module}};
-  cases.push({id,policy,open:()=>one("select turn_open($1,$2,$3,'report',$4) v",[id,s.session,request,policy],pool)});
+  cases.push({id,session:s.session,policy,open:()=>one("select turn_open($1,$2,$3,'report',$4) v",[id,s.session,request,policy],pool)});
  }
  const results=await Promise.allSettled(cases.map(x=>x.open()));
  const successes=results.filter(x=>x.status==='fulfilled');
@@ -60,6 +60,18 @@ try{
  assert.equal((await winner.open()).replay,true);
  assert.equal(await balance(winner.id),700);
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
+ // Even an explicit confirmation cannot make a free user's undeliverable partial report chargeable.
+ const stop=(actor,turn,confirmed)=>one('select turn_stop($1,$2,$3,1) v',[actor,turn,confirmed]);
+ for(const confirmed of [false,true,true]){
+  await assert.rejects(stop(winner.id,t.turnId,confirmed),/TURN_STOP_NOT_ALLOWED/);
+  assert.equal(await one('select state v from turns where id=$1',[t.turnId]),'running');
+  assert.equal(await balance(winner.id),700);
+  assert.equal(await one("select (report_allowance($1)->>'dailyRemaining')::int v",[winner.id]),0);
+ }
+ // A stale stop already marked chargeable must never take the free reader's earmark.
+ assert.equal(await one(`select charge v from turns r cross join lateral turn_report_settlement(
+   jsonb_populate_record(r,'{"policy":{"freeReport":true,"stopChargeable":true,"fixedCredits":1000}}'),
+   'stopped',false,2000,1000,now()) where r.id=$1`,[t.turnId]),0);
  const close=()=>one("select turn_close($1,$2,'failed','[]',false,false,null) v",[winner.id,t.turnId]);
  await close();await close();
  assert.equal(await balance(winner.id),700);
@@ -88,6 +100,17 @@ try{
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
 
  assert.equal(await balance(winner.id),700);
+ // Membership keeps the ordinary two free stops and third-stop confirmation.
+ await setting('pricing_v2_enabled',true);
+ const member=cases.find(x=>x!==winner&&x!==next);
+ member.policy.freeReport=false;
+ await c.query("update profiles set membership_level='pro' where id=$1",[member.id]);
+ for(let i=1;i<=3;i++){
+  const o=await one("select turn_open($1,$2,$3,'report',$4) v",[member.id,member.session,randomUUID(),member.policy]);
+  if(i===3) assert.equal((await stop(member.id,o.turnId,false)).state,'confirmation_required');
+  assert.equal((await stop(member.id,o.turnId,true)).chargeable,i===3);
+  await one("select turn_close($1,$2,'stopped','[]',false,false,null) v",[member.id,o.turnId]);
+ }
  // The subscription part of a failed report hold cannot be returned after a refund.
  await setting('pricing_v2_enabled',true);
  for(const amount of [1000,400]){
