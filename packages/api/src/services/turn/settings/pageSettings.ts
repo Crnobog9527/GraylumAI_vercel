@@ -52,9 +52,13 @@ export function pageSettingsForRequest(admin: Pick<SupabaseClient, 'from'> | nul
   });
 }
 
+/** One settings row on its own, for a switch that no page's shared read above carries. */
+export const readSettingRow = (admin: Pick<SupabaseClient, 'from'>, key: string) =>
+  admin.from('system_settings').select('value').eq('key', key).maybeSingle();
+
 export async function readPageMaintenanceSetting(admin: SupabaseClient, paths: readonly string[]) {
   const settings = pageSettingsForRequest(admin, paths);
   return settings
     ? rowFor(await settings, 'maintenance_mode')
-    : await admin.from('system_settings').select('value').eq('key', 'maintenance_mode').maybeSingle();
+    : await readSettingRow(admin, 'maintenance_mode');
 }

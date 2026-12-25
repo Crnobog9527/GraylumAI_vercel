@@ -26,4 +26,9 @@ AS $function$
  +(SELECT count(*) FROM social_post_diagnostics WHERE actor_id=a)
  +(SELECT count(*) FROM social_review_experiments WHERE actor_id=a)
  +(SELECT count(*) FROM social_coach_profiles WHERE actor_id=a)
+ -- GROWTH-LOOP: removed by publish_monitor_erasure_scrub.
+ +(SELECT count(*) FROM growth_stages WHERE actor_id=a)+(SELECT count(*) FROM growth_goals WHERE actor_id=a)
+ +(SELECT count(*) FROM growth_plan_slots WHERE actor_id=a)+(SELECT count(*) FROM growth_publications WHERE actor_id=a)
+ +(SELECT count(*) FROM growth_tries WHERE actor_id=a)+(SELECT count(*) FROM growth_lessons WHERE actor_id=a)
+ +(SELECT count(*) FROM growth_requests WHERE actor_id=a)+(SELECT count(*) FROM growth_erased_posts WHERE actor_id=a)
 $function$;

@@ -50,6 +50,7 @@ const STUBS: Record<string, string> = {
   '@/components/layout/LanguageSwitch': `import { createElement } from 'react';
     export const LanguageSwitch = () => createElement('button', { type: 'button', 'aria-label': '语言：简体中文' }, '简');`,
   '@/components/layout/GlobalBanner': `export default () => null;`,
+  '@/components/workspace-v3/try-workspace-link': `export const TryWorkspaceLink = () => null;`,
   '@/components/founder/FounderBadge': `export const FounderBadge = () => null;`,
   '@/components/founder/FounderProfileCard': `export const FounderProfileCard = () => null;`,
   '@/components/profile/PersonalInfoCard': named('UserProfileHeader', 'CreditsAndSubscriptionCards', 'UsageStatsCard', 'QuickActionsCard'),
