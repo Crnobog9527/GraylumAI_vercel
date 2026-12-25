@@ -104,22 +104,6 @@ describe('kind=report on the turn core (CORE-PATH-V2 V2-7a)', () => {
   beforeEach(() => { h.request.length = 0; h.transports.length = 0; h.call.mockReset(); h.runtime.mockReset();
     chatQuote.mockReset(); chatQuote.mockResolvedValue(quote); });
 
-  it('never streams a free report or charges for a missing diagnostic block', async () => {
-    const source = await import('./reportSource');
-    const original = source.readReportSource;
-    const stub = vi.spyOn(source, 'readReportSource').mockImplementation(async (...args) => ({
-      ...await original(...args), freeReport: true,
-    }));
-    try {
-      const t = harness();
-      runs(COMPLETE);
-      await runReportTurn(t.deps, input, t.emit);
-      expect(t.events.some(e => e.type === 'text')).toBe(false);
-      expect(t.events.at(-1)).toMatchObject({ type: 'result', delivered: false, body: '' });
-      expect(t.args('turn_close').p_delivered).toBe(false);
-    } finally { stub.mockRestore(); }
-  });
-
   it('refuses a start at a price other than the one the button showed, before anything opens', async () => {
     const t = harness();
     await runReportTurn(t.deps, { ...input, acceptedCredits: 400 }, t.emit);
@@ -160,6 +144,29 @@ describe('kind=report on the turn core (CORE-PATH-V2 V2-7a)', () => {
       expect(t.args('turn_close')).toMatchObject({ p_close_kind: 'completed', p_delivered: false });
       expect(t.events.at(-1)).toMatchObject({ type: 'result', chargedCredits: 0, delivered: false });
     }
+  });
+
+  it.each([true, false])('keeps free strategy off the wire and only delivers a complete diagnosis (%s)', async valid => {
+    const topic = { title: '样例', forWhom: 'A', pain: 'B', howToShoot: 'LOCKED', tests: 'C', watch: 'D' };
+    const row = (field: string, value: unknown) => JSON.stringify({ v: 1, field, value });
+    const raw = ['LOCKED', '```graylum-report-data',
+      row('platforms', [{ platform: 'Instagram', role: 'main', reasons: ['用户在这里'] }]),
+      row('positioning', { statement: '定位', value: 'v', differentiators: [], notClaims: [], verdict: '结论' }),
+      row('topics', [topic, { ...topic, title: 'LOCKED' }]), row('thisWeek', ['LOCKED']), '```'].join('\n');
+    const source = await import('./reportSource');
+    const original = source.readReportSource;
+    const stub = vi.spyOn(source, 'readReportSource').mockImplementation(async (...args) => ({
+      ...await original(...args), freeReport: true,
+    }));
+    try {
+      const t = harness();
+      runs(valid ? COMPLETE + '\n' + raw : COMPLETE);
+      await runReportTurn(t.deps, input, t.emit);
+      expect(t.events.some(e => e.type === 'text')).toBe(false);
+      expect(t.events.at(-1)).toMatchObject({ type: 'result', delivered: valid, body: valid ? expect.stringContaining('样例') : '' });
+      expect(JSON.stringify(t.events)).not.toMatch(/LOCKED|graylum-report-data|Second part/);
+      expect(t.args('turn_close').p_delivered).toBe(valid);
+    } finally { stub.mockRestore(); }
   });
 
   it('a failure closes as failed, an unknown provider outcome as interrupted; a replayed request runs nothing', async () => {
