@@ -99,3 +99,12 @@ it('does not show duplicate TikTok Business counts or present an unverified fiel
   expect(metricColumns([{ metrics: { favorites: 2 }, missingFields: [] }])).toEqual(['favorites']);
   expect(metricLabel('undocumented_field')).toContain('未核实');
 });
+
+it('deduplicates documented aliases including scaled values and separates truncation from unavailability', () => {
+  const snap = { metrics: { 'public_metrics.like_count': 0, likes: 0, view_count: 100, views: 100, saved: 3, saves: 3,
+    ig_reels_avg_watch_time: 1500, avg_watch_seconds: 1.5 }, missingFields: ['breakdowns.truncated'] };
+  expect(metricColumns([snap])).toEqual(['views', 'likes', 'saves', 'avg_watch_seconds', 'breakdowns.truncated']);
+  expect(metricCell('breakdowns.truncated', snap)).toBe('是');
+  expect(metricLabel('public_metrics.like_count')).toBe('点赞');
+  expect(metricColumns([{ metrics: {}, missingFields: ['likes', 'public_metrics.like_count'] }])).toEqual(['likes']);
+});

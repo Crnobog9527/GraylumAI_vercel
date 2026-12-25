@@ -3,14 +3,14 @@
  * REVIEW-COACH RC-2: long-run scorecards per content pillar and platform, against the account's own baseline, and the
  * platform-wide shift check. Only the same platform and the same basis are ever compared.
  */
-import { platformMetrics } from '../postForMe/metrics';
+import { reviewMetrics } from '../../../shared/publishMonitorMetrics';
 import type { Fact } from './rows';
 import { audienceMetric, day7Values, rateMedians, DAY_MS, SHIFT_RATIO, day7Metric, median, round, utcDay } from './stats';
 
 export type ScoreRow = { pillar: string; platform: string; basis: 'day7'; weeks: number; samples: number;
   /** Posts that really have a day-7 view count; the median and the ratio rest on these only. */
   views_samples: number; impressions_samples?: number; impressions_median?: number | null;
-  er_includes_saves: boolean | null; er_without_saves_median?: number;
+  er_includes_saves: boolean | null; er_samples: number; er_without_saves_samples?: number; er_without_saves_median?: number;
   views_median: number | null; er_median: number | null; vs_platform_median: number | null };
 export type HistoryRow = { pillar: string; platform: string; basis: 'cumulative_at_import'; samples: number;
   views_median: number | null; impressions_median?: number | null };
@@ -47,8 +47,9 @@ export function scoreboard(facts: Fact[], now: number, weeks: number): ScoreRow[
     return { pillar, platform, basis: 'day7' as const, weeks, samples: rows.length,
       views_samples: impressions ? 0 : viewValues.length, views_median: impressions ? null : mid,
       ...(impressions ? { impressions_samples: viewValues.length, impressions_median: mid } : {}),
-      er_median: er.withSaves ?? er.withoutSaves, er_includes_saves: er.withSaves !== null ? true : er.withoutSaves !== null ? false : null,
-      ...(er.withSaves !== null && er.withoutSaves !== null ? { er_without_saves_median: er.withoutSaves } : {}),
+      er_samples: er.withCount || er.withoutCount, er_median: er.withSaves ?? er.withoutSaves,
+      er_includes_saves: er.withSaves !== null ? true : er.withoutSaves !== null ? false : null,
+      ...(er.withSaves !== null && er.withoutSaves !== null ? { er_without_saves_median: er.withoutSaves, er_without_saves_samples: er.withoutCount } : {}),
       vs_platform_median: views !== null && base ? round(views / base, 2) : null };
   }).sort((a, b) => a.platform.localeCompare(b.platform) || a.pillar.localeCompare(b.pillar));
 }
@@ -59,7 +60,7 @@ export function historyScoreboard(facts: Fact[]): HistoryRow[] {
   for (const f of facts) {
     // Posts first seen after day 7 stay history for good, also once their day-30 snapshot arrived (basis then reads day30).
     if (f.day7 || !f.importCumulative) continue;
-    const views = platformMetrics(f.platform, f.importCumulative).metrics[audienceMetric(f.platform)];
+    const views = reviewMetrics(f.platform, f.importCumulative).metrics[audienceMetric(f.platform)];
     // The import snapshot's own value decides: fact.missing also carries the day-30 snapshot's gaps, which cannot void it.
     if (typeof views !== 'number') continue;
     const key = `${f.pillarKey ?? UNTAGGED}\u0000${f.platform}`;

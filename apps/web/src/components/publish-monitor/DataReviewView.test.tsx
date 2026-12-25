@@ -162,7 +162,7 @@ describe('posts on one list for every width', () => {
   it('names every number by its own label (the phone card and a screen reader have no header row), and marks a gap as a gap', () => {
     const html = renderToStaticMarkup(<PostsPanel windowDays={30} posts={[post()]} connections={[{ id: 'c1', platform: 'x' }]}
       accountOf={() => undefined} onLinked={() => {}} />);
-    expect(html).toContain('<dt>播放/浏览</dt><dd data-missing="false">30</dd>');
+    expect(html).toContain('<dt>展示</dt><dd data-missing="false">30</dd>');
     expect(html).toContain('<dt>分享</dt><dd data-missing="true">未取到</dd>');
     // A real 0 is a number, not a gap.
     expect(html).toContain('<dt>点赞</dt><dd data-missing="false">0</dd>');

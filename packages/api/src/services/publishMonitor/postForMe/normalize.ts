@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { platformMetrics } from './metrics';
+import { platformMetrics } from '../../../shared/publishMonitorMetrics';
 import { z } from 'zod';
 import { publicHttpsUrl } from './http';
 

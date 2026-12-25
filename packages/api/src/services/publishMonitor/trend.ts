@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { platformMetrics } from './postForMe/metrics';
+import { notProvided, reviewMetrics } from '../../shared/publishMonitorMetrics';
 import { DAY_MS, audienceMetric, rateMedians, isoDay, median, utcDay } from './coach/stats';
 import { DataError } from './data';
 
@@ -51,7 +51,7 @@ export function trendSeries(rows: Rows, now: number): TrendSeries[] {
     for (let i = count - 1; i >= 0; i--) {
       const end = last - 7 * i, start = end - 6;
       const inWeek = c.posts.filter(p => utcDay(p.postedAt) >= start && utcDay(p.postedAt) <= end);
-      const values = inWeek.flatMap(p => p.day7 ? [platformMetrics(c.platform, p.day7).metrics] : []);
+      const values = inWeek.flatMap(p => p.day7 ? [reviewMetrics(c.platform, p.day7).metrics] : []);
       const counts = (key: string) => values.map(v => v[key]).filter((v): v is number => v !== undefined && v >= 0);
       const views = counts('views'), impressions = counts('impressions');
       const rates = rateMedians(values, c.platform);
@@ -71,8 +71,9 @@ export function trendSeries(rows: Rows, now: number): TrendSeries[] {
     // Followers: whether the platform gives them depends on the source alone; a snapshot taken today (after the last week)
     // still means accumulating, not "not provided".
     const followers = gapOf(weeks.map(w => w.followers), 0, c.source !== 'postforme');
-    const views = gapOf(weeks.map(w => metric === 'impressions' ? w.impressionsMedian : w.viewsMedian), settled, true);
-    const engagement = gapOf(weeks.map(w => w.engagementMedian), settled, true);
+    const views = gapOf(weeks.map(w => metric === 'impressions' ? w.impressionsMedian : w.viewsMedian), settled, !notProvided(c.platform, c.source, metric));
+    const engagement = gapOf(weeks.map(w => w.engagementMedian), settled,
+      ![metric, 'likes', 'comments', 'shares'].some(key => notProvided(c.platform, c.source, key)));
     if (followers) gaps.followers = followers;
     if (views) gaps[metric] = views;
     if (engagement) gaps.engagement = engagement;

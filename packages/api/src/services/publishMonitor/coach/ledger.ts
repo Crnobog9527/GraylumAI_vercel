@@ -29,9 +29,10 @@ export function freezeBaseline(match: Match, metric: string, facts: Fact[], prop
   // Platforms are never mixed: an experiment that names no platform has a baseline only when its pillar lives on one.
   if (!match.platform && new Set(pool.map(f => f.platform)).size > 1) return null;
   if (metric === 'engagement_rate') {
-    const rates = pool.map(f => engagement(day7Values(f), audienceMetric(f.platform))).filter(r => r !== null);
-    const include = rates.some(r => r.includeSaves);
-    const group = rates.filter(r => r.includeSaves === include);
+    // Use the widest comparable sample. Count saves only when every eligible post reports them.
+    const eligible = pool.filter(f => engagement(day7Values(f), audienceMetric(f.platform), false));
+    const include = eligible.every(f => engagement(day7Values(f), audienceMetric(f.platform), true));
+    const group = eligible.map(f => engagement(day7Values(f), audienceMetric(f.platform), include)!);
     if (!group.length) return null;
     return { metric, median: round(median(group.map(r => r.rate))!, 4), samples: group.length, window_weeks: 8,
       basis: ['day7', group[0]!.denominator, include ? 'with_saves' : 'without_saves'].join(':') };
@@ -127,7 +128,7 @@ export function conclude(e: Experiment, facts: Fact[], diagnostics: Diagnostic[]
     if (e.metric !== 'engagement_rate') return day7Metric(f, e.metric);
     // Pre-upgrade baselines were always three parts per view. Compute exactly that formula for legacy experiments.
     const basis = e.baseline?.basis, denominator = audienceMetric(f.platform);
-    if (basis === 'day7') return engagement(day7Values(f), 'views', false)?.rate ?? null;
+    if (basis === 'day7') return engagement(f.day7, 'views', false)?.rate ?? null;
     if (basis !== 'day7:' + denominator + ':with_saves' && basis !== 'day7:' + denominator + ':without_saves') return null;
     return engagement(day7Values(f), denominator, basis.endsWith(':with_saves'))?.rate ?? null;
   }).filter((v): v is number => v !== null);

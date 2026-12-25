@@ -64,14 +64,18 @@ const ok = (value: number, l: Line) => (l.max === undefined || value <= l.max) &
 export function withDerived(d: Pick<Diagnostic, 'rates' | 'videoSeconds'>) {
   const rates = { ...d.rates }, derived: string[] = [];
   const set = (key: string, value: number) => { rates[key] = round(value, 4); derived.push(key); };
-  const views = rates.views;
+  // A capture can mix counts and percentages. Keep supplied rates and sum before rounding any derived part.
+  const exact = { ...rates }, views = rates.views;
   if (views !== undefined && views > 0) {
-    for (const [count, rate] of Object.entries(PER_VIEW))
-      if (rates[rate] === undefined && rates[count] !== undefined) set(rate, rates[count]! / views);
+    for (const [count, rate] of Object.entries(PER_VIEW)) {
+      if (rates[rate] !== undefined || rates[count] === undefined) continue;
+      exact[rate] = rates[count]! / views;
+      set(rate, exact[rate]);
+    }
   }
-  // Use counts before rounding. A three-part total cannot be judged against the handbook's four-part line.
-  const total = engagement(d.rates) ?? engagement({ views: 1, likes: rates.like_rate!, comments: rates.comment_rate!,
-    shares: rates.share_rate!, saves: rates.save_rate! });
+  // A three-part total cannot be judged against the handbook's four-part line.
+  const total = engagement({ views: 1, likes: exact.like_rate!, comments: exact.comment_rate!,
+    shares: exact.share_rate!, saves: exact.save_rate! });
   if (rates.engage_rate === undefined && total)
     set(total.includeSaves ? 'engage_rate' : 'engage_rate_without_saves', total.rate);
   if (rates.avg_watch_pct === undefined && rates.avg_watch_seconds !== undefined && d.videoSeconds)

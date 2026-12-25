@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /** REVIEW-COACH RC-2: the few numbers every coach module shares. Numbers are code; the model only judges them. */
-import { platformMetrics } from '../postForMe/metrics';
+import { reviewMetrics } from '../../../shared/publishMonitorMetrics';
 import { PLATFORM_METRIC, type GrowthPlatform } from '../../../shared/growth/platforms';
 import type { Fact } from './rows';
 
@@ -60,12 +60,13 @@ export function rateMedians(values: Values[], platform: string) {
     if (er) (er.includeSaves ? withSaves : withoutSaves).push(er.rate);
   }
   const mid = (a: number[]) => a.length ? round(median(a)!, 4) : null;
-  return { withSaves: mid(withSaves), withoutSaves: mid(withoutSaves) };
+  return { withSaves: mid(withSaves), withoutSaves: mid(withoutSaves),
+    withCount: withSaves.length, withoutCount: withoutSaves.length };
 }
 
 // Earlier snapshots only have the provider keys. Never use merged day-7/day-30 gaps to erase a day-7 value.
 export function day7Values(fact: Fact) {
-  return fact.day7 ? platformMetrics(fact.platform, fact.day7).metrics : null;
+  return fact.day7 ? reviewMetrics(fact.platform, fact.day7).metrics : null;
 }
 
 export function day7Metric(fact: Fact, metric: string): number | null {

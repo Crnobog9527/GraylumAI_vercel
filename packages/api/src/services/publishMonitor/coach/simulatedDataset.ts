@@ -137,7 +137,7 @@ function finalValues(spec: AccountSpec, platform: PlatformSpec, post: Draft, rng
   }
   views *= lognormal(rng, 0.3);
   const rate = platform.engagement * (1 + 0.15 * (effect - 1)) * lognormal(rng, 0.15);
-  const all: Record<string, number> = { views, likes: views * rate * 0.8, comments: views * rate * 0.12,
+  const all: Record<string, number> = { views, impressions: views, likes: views * rate * 0.8, comments: views * rate * 0.12,
     shares: views * rate * 0.08, saves: views * rate * 0.3, followers_gained: views * 0.004 };
   return Object.fromEntries(platform.metrics.map(key => [key, all[key] ?? 0]));
 }

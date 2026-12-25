@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /** REVIEW-COACH RC-2: the review pack's data sections, all computed by code from the pack rows. */
+import { notProvided } from '../../../shared/publishMonitorMetrics';
 import type { Fact, PackRows } from './rows';
 import { platformShift } from './scoreboard';
 import { audienceMetric, day7Values, engagement, DAY_MS, SCORE_WEEKS, day7Metric, isoDay, median, round, utcDay } from './stats';
@@ -123,8 +124,14 @@ export function gaps(rows: PackRows) {
     for (const key of [audienceMetric(platform), 'likes', 'comments', 'shares', 'saves'])
       if (settled.length && !missing.includes(key) && settled.every(f => day7Metric(f, key) === null)) missing.push(key);
     if (!withFollowers.has(platform)) missing.unshift('followers');
-    if (!own.length) missing.push('posts');
-    if (missing.length) out.push({ platform, missing, note: !own.length ? '数据积累中' : '本次未取到' });
+    const sources = new Set([...own.map(f => f.source), ...rows.followers.filter(f => f.platform === platform).map(f => f.source)]);
+    sources.delete(undefined);
+    const source = sources.size === 1 ? [...sources][0] : undefined;
+    const unavailable = missing.filter(key => notProvided(platform, source, key));
+    if (unavailable.length) out.push({ platform, missing: unavailable, note: '平台不提供' });
+    const gaps = missing.filter(key => !unavailable.includes(key));
+    if (!own.length) gaps.push('posts');
+    if (gaps.length) out.push({ platform, missing: gaps, note: !own.length ? '数据积累中' : source ? '本次未取到' : '未取到，原因未知' });
   }
   return out;
 }

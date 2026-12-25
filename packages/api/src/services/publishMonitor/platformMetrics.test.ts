@@ -7,7 +7,8 @@ import { scoreboard } from './coach/scoreboard';
 import { conclude, freezeBaseline } from './coach/ledger';
 import { withDerived } from './coach/funnel';
 import { day7Metric } from './coach/stats';
-import type { Experiment, Fact } from './coach/rows';
+import { gaps } from './coach/sections';
+import type { Experiment, Fact, PackRows } from './coach/rows';
 import { trendSeries } from './trend';
 
 const x = { public_metrics: { impression_count: 100, retweet_count: 3, quote_count: 9, reply_count: 2, like_count: 0, bookmark_count: 4 },
@@ -92,9 +93,42 @@ describe('comparable rates', () => {
     expect(review.rows.some(r => r.comparisons.engagement_rate)).toBe(false);
     const match = { pillar_key: 'a', platform: 'instagram' };
     const baseline = freezeBaseline(match, 'engagement_rate', [fact('instagram', a), fact('instagram', b)], '2026-12-25');
-    expect(baseline).toMatchObject({ median: 0.2, samples: 1 });
+    expect(baseline).toMatchObject({ median: 0.05, samples: 2, basis: 'day7:views:without_saves' });
     const e = { metric: 'engagement_rate', layer: null, match, baseline: { basis: 'day7', median: 0.05 },
       period_start: '2026-12-13', period_end: '2026-12-18' } as Experiment;
     expect(conclude(e, [1,2,3].map(i => ({ ...fact('instagram', b), postId: String(i) })), []).verdict).not.toBe('worked');
   });
+});
+
+it('freezes all ten comparable three-part rates when only one post has saves, and counts both score samples', () => {
+  const base = { views: 100, ...parts, likes: 10 };
+  const facts = [...Array.from({ length: 9 }, () => fact('instagram', base)), fact('instagram', { ...base, likes: 1, saves: 2 })];
+  const match = { pillar_key: 'a', platform: 'instagram' };
+  const baseline = freezeBaseline(match, 'engagement_rate', facts, '2026-12-25');
+  expect(baseline).toMatchObject({ median: 0.15, samples: 10, basis: 'day7:views:without_saves' });
+  expect(scoreboard(facts, now, 8)[0]).toMatchObject({ samples: 10, er_samples: 1, er_without_saves_samples: 9 });
+  const e = { metric: 'engagement_rate', layer: null, match, baseline, period_start: '2026-12-13', period_end: '2026-12-18' } as Experiment;
+  const after = [1,2,3,4].map(i => ({ ...fact('instagram', { ...base, saves: 5 }), postId: String(i) }));
+  expect(conclude(e, after, [])).toMatchObject({ verdict: 'inconclusive', vs_baseline: 1 });
+  expect(freezeBaseline(match, 'engagement_rate', after, '2026-12-25')).toMatchObject({ median: 0.2, samples: 4 });
+});
+
+it('reads legacy X and LinkedIn counts without summing or reclassifying explicit video plays', () => {
+  for (const platform of ['x', 'linkedin']) {
+    const old = fact(platform, { views: 100, ...parts });
+    expect(scoreboard([old], now, 8)[0]).toMatchObject({ impressions_median: 100, views_median: null, er_median: 0.05 });
+    expect(day7Metric(fact(platform, { ...old.day7, impressions: 42 }), 'impressions')).toBe(42);
+  }
+  expect(day7Metric(fact('linkedin', { videoView: 10, views: 10 }), 'impressions')).toBeNull();
+});
+
+it('distinguishes provider omissions, unsupported metrics and unknown sources', () => {
+  const missing = (platform: string, source?: string) => gaps({ accounts: [{ platform }], followers: [],
+    facts: [{ ...fact(platform, { likes: 2 }), source, missing: [] }] } as unknown as PackRows).filter(g => g.platform);
+  expect(missing('tiktok', 'postforme')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ note: '平台不提供', missing: expect.arrayContaining(['followers', 'saves']) }),
+    expect.objectContaining({ note: '本次未取到', missing: expect.arrayContaining(['views']) })]));
+  expect(missing('bluesky', 'postforme')).toContainEqual(expect.objectContaining({ note: '平台不提供', missing: expect.arrayContaining(['views']) }));
+  expect(missing('tiktok')[0]?.note).toBe('未取到，原因未知');
+  expect(missing('tiktok', 'manual').some(g => g.note === '平台不提供')).toBe(false);
 });

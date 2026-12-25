@@ -11,7 +11,8 @@ const median = (values: number[]) => {
   const a = values.toSorted((x, y) => x - y), mid = Math.floor(a.length / 2);
   return a.length % 2 ? a[mid]! : (a[mid - 1]! + a[mid]!) / 2;
 };
-const day7 = (a: SimAccount, post: SimPost) => a.settled.find(s => s.postKey === post.key)?.day7?.views;
+const day7 = (a: SimAccount, post: SimPost) =>
+  a.settled.find(s => s.postKey === post.key)?.day7?.[post.platform === 'x' ? 'impressions' : 'views'];
 const views = (a: SimAccount, posts: SimPost[]) => posts.map(p => day7(a, p)).filter((v): v is number => v !== undefined);
 const daysAgo = (date: string) => (Date.parse(AS_OF) - Date.parse(date)) / 86_400_000;
 
@@ -37,6 +38,9 @@ describe('simulated review-coach dataset (RC-0)', () => {
   });
 
   it('covers four accounts, six months or more, several platforms and every source', () => {
+    const x = account('C').snapshots.filter(s => s.platform === 'x' && s.postKey);
+    expect(x.length).toBeGreaterThan(0);
+    expect(x.every(s => s.metrics.impressions! > 0 && s.metrics.views === undefined)).toBe(true);
     expect(data.accounts.map(a => a.key)).toEqual(['A', 'B', 'C', 'D']);
     for (const a of data.accounts) expect(Math.max(...a.posts.map(p => p.postedDaysAgo))).toBeGreaterThanOrEqual(180);
     const platforms = new Set(data.accounts.flatMap(a => a.connections.map(c => c.platform)));
@@ -81,7 +85,7 @@ describe('simulated review-coach dataset (RC-0)', () => {
     for (const a of data.accounts) {
       const byPost = new Map<string, number[]>();
       for (const s of a.snapshots.filter(x => x.postKey).sort((x, y) => x.capturedOn.localeCompare(y.capturedOn)))
-        byPost.set(s.postKey!, [...(byPost.get(s.postKey!) ?? []), s.metrics.views!]);
+        byPost.set(s.postKey!, [...(byPost.get(s.postKey!) ?? []), s.metrics[s.platform === 'x' ? 'impressions' : 'views']!]);
       for (const series of byPost.values()) expect(series).toEqual(series.toSorted((x, y) => x - y));
     }
   });

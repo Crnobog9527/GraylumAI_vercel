@@ -10,7 +10,8 @@ export type CoachSummary = { start: string; end: string; published: number | nul
   tooNew: number;
   /** The pack was cut to fit: the listed post counts are what the review saw, not every post. */
   trimmed: boolean };
-export type MetricDetails = { impressions?: number | null; includesSaves?: boolean; source?: string; withoutSaves?: number | null };
+export type MetricDetails = { erSamples?: number | null; withoutSamples?: number | null; impressions?: number | null;
+  includesSaves?: boolean; source?: string; withoutSaves?: number | null };
 export type CoachPick = MetricDetails & { postId: string; title: string; platform: string; views: number | null; relative: number | null; er: number | null };
 export type CoachDiagnosis = { postId: string; title: string; platform: string; capturedOn: string | null; avgWatchSeconds: number | null;
   videoSeconds: number | null; avgWatchPct: number | null; completeRate: number | null; dropSecond: number | null; stuck: string | null;
@@ -154,13 +155,15 @@ export function metricDetails(row: Record<string, unknown>, score = false): Metr
   const key = score ? 'impressions_median' : 'impressions';
   return { ...(key in row ? { impressions: num(row[key]) } : {}),
     includesSaves: typeof row.er_includes_saves === 'boolean' ? row.er_includes_saves : undefined,
-    withoutSaves: num(row.er_without_saves_median),
+    withoutSaves: num(row.er_without_saves_median), erSamples: num(row.er_samples), withoutSamples: num(row.er_without_saves_samples),
     source: typeof row.source === 'string' ? SOURCE_LABEL[row.source] ?? '来源未核实' : undefined };
 }
 export function erText(v: number | null, details: MetricDetails) {
   const label = details.includesSaves === undefined ? '' : details.includesSaves ? '（含收藏）' : '（不含收藏）';
   const pct = (n: number) => (n * 100).toFixed(2) + '%';
-  return dash(v, n => pct(n) + label) + (details.withoutSaves == null ? '' : ' / ' + pct(details.withoutSaves) + '（不含收藏）');
+  const samples = (count?: number | null) => count == null ? '' : ' · ' + count + ' 条';
+  return dash(v, n => pct(n) + label + samples(details.erSamples))
+    + (details.withoutSaves == null ? '' : ' / ' + pct(details.withoutSaves) + '（不含收藏）' + samples(details.withoutSamples));
 }
 const pct = (v: number | null) => dash(v, asPct);
 const seconds = (v: number | null) => dash(v, n => `${Number(n.toFixed(1))} 秒`);

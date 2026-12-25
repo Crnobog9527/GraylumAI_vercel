@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { audienceMetric, engagement } from './coach/stats';
-import { platformMetrics } from './postForMe/metrics';
+import { reviewMetrics } from '../../shared/publishMonitorMetrics';
 import {z} from 'zod';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {readData,readPostHistory,type PublishMonitorData} from './data';
@@ -18,7 +18,7 @@ export type AgeRow={postId:string;connectionId:string;platform:string;source:str
  engagement_basis?:{includeSaves:boolean;denominator:string;source:'calculated'};
  comparisons:Record<string,{value:number;median:number;samples:number;relative:'above'|'below'|'same'}>};
 const usable=(snapshot:History[number]|undefined,platform:string)=>{
- const {metrics}=platformMetrics(platform,snapshot?.metrics??{},snapshot?.missingFields);
+ const {metrics}=reviewMetrics(platform,snapshot?.metrics??{},snapshot?.missingFields);
  delete metrics.engagement_rate;
  return metrics;
 };

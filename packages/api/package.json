@@ -53,6 +53,7 @@
     "./src/shared/opcRequests": "./src/shared/opcRequests.ts",
     "./src/shared/mainlandPhone": "./src/shared/mainlandPhone.ts",
     "./src/shared/publishMonitorManual": "./src/shared/publishMonitorManual.ts",
+    "./src/shared/publishMonitorMetrics": "./src/shared/publishMonitorMetrics.ts",
     "./src/services/phoneAuth": "./src/services/phoneAuth/index.ts",
     "./src/services/phoneAuth/phoneErrors": "./src/services/phoneAuth/phoneErrors.ts",
     "./src/services/signupGuard": "./src/services/signupGuard/index.ts",

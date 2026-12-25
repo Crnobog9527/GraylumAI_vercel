@@ -137,6 +137,7 @@ function SeriesView({ series, gold, named }: { series: TrendSeries; gold: boolea
         {series.weeks.some(week => week.note === 'before_connected')
           && <li>连接之前的周没有{unit}、互动和粉丝记录，没有记录的发布频率也留空，不算 0 条。</li>}
         {series.source && <li>数据来源为{SOURCE_LABEL[series.source] ?? '未核实'}，中位数和互动率由系统计算。</li>}
+        {series.platform === 'facebook' && <li>点赞只统计赞，不含其他表情。</li>}
         <li>互动率 = (点赞 + 评论 + {series.platform === 'x' ? '转发' : '分享'}{withSaves && ' + 收藏'}) ÷ {unit}（{coverage}）。
           {mixed && '未取到收藏的作品单独按不含收藏计算。'}缺少赞、评、转或分母无效时不计算。</li>
       </ul>
