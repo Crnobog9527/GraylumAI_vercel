@@ -22,6 +22,21 @@ try{
  await setting('signup_gift_daily_cap',100);
  assert.equal(await balance(await user()),500);
  await setting('pricing_v2_enabled',true);
+ // Switch pricing exactly between grant insertion and earmarking in this isolated fixture.
+ await c.query('begin');
+ await c.query(`create function turn_test.flip_price() returns trigger language plpgsql as $$
+ begin
+  update system_settings set value=to_jsonb(not pricing_v2_active()) where 'pricing_v2_enabled'=key;
+  return new;
+ end $$;
+ create trigger flip_price after insert on credit_transactions for each row
+ when (new.idempotency_key like 'opening_grant:%') execute function turn_test.flip_price()`);
+ for(const [total,available] of [[1700,700],[500,500]]){
+  const id=await user();
+  assert.equal(await one('select credits v from profiles where id=$1',[id]),total);
+  assert.equal(await balance(id),available);
+ }
+ await c.query('rollback');
  await setting('free_report_daily_limit',1);
  const cases=[];
  for(let i=0;i<20;i++){

@@ -43,6 +43,7 @@ DECLARE
   decided boolean;
   balance integer;
   gift jsonb;
+  use_v2 boolean;
   refusal text;
 BEGIN
   IF p_digests IS NULL OR jsonb_typeof(p_digests) <> 'array' THEN
@@ -125,9 +126,10 @@ BEGIN
       RETURN false;
     END IF;
     -- Existing monetary writer, same transaction; no change to purchases/refunds/settlement.
-    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, CASE WHEN pricing_v2_active() THEN 1700 ELSE 500 END, 'addition',
+    use_v2 := public.pricing_v2_active();
+    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, CASE WHEN use_v2 THEN 1700 ELSE 500 END, 'addition',
       'Opening grant for new user profile bootstrap', 'opening_grant:' || p_profile_id::text);
-    IF pricing_v2_active() THEN
+    IF use_v2 THEN
       INSERT INTO report_reservations(actor_id,credits) VALUES(p_profile_id,1000);
     END IF;
     SELECT created_at INTO first_grant FROM public.credit_transactions
@@ -208,7 +210,7 @@ CREATE OR REPLACE FUNCTION public.turn_report_admit(p_actor_id uuid, p_session_i
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE rep jsonb := p_policy->'report'; fixed integer; lvl text; draft uuid;
+DECLARE rep jsonb := p_policy->'report'; fixed integer; lvl text; draft uuid; use_v2 boolean;
 BEGIN
   -- The stop's frozen fields are written by turn_stop only.
   IF rep IS NULL OR jsonb_typeof(rep) <> 'object' OR p_policy ?| ARRAY['stoppedAt','stopChargeable','stopAt']
@@ -219,7 +221,7 @@ BEGIN
     RAISE EXCEPTION 'REPORT_DISABLED' USING ERRCODE='P0001';
   END IF;
   -- The price the button showed (acceptedCredits, checked by Node against fixedCredits) must be today's price.
-  fixed := public.report_fixed_price();
+  SELECT public.report_fixed_price(), public.pricing_v2_active() INTO fixed, use_v2;
   IF jsonb_typeof(p_policy->'fixedCredits') <> 'number' OR (p_policy->>'fixedCredits')::numeric <> fixed THEN
     RAISE EXCEPTION 'REPORT_PRICE_CHANGED' USING ERRCODE='P0001';
   END IF;
@@ -232,10 +234,10 @@ BEGIN
   END IF;
   -- Membership (Pro or Gold), from the account row turn_open holds: the same cached level as the jury's Gold gate (V2-7b).
   SELECT membership_level INTO lvl FROM profiles WHERE id = p_actor_id;
-  IF public.pricing_v2_active() IS DISTINCT FROM (p_policy->'reportV2' IS NOT DISTINCT FROM 'true'::jsonb) THEN
+  IF use_v2 IS DISTINCT FROM (p_policy->'reportV2' IS NOT DISTINCT FROM 'true'::jsonb) THEN
     RAISE EXCEPTION 'REPORT_PRICE_CHANGED';
   END IF;
-  IF public.pricing_v2_active() THEN
+  IF use_v2 THEN
     IF (p_policy->>'gCredits')::int IS DISTINCT FROM fixed OR p_policy ? 'holdCredits'
        OR (p_policy->>'minCredits')::int IS DISTINCT FROM fixed THEN RAISE EXCEPTION 'TURN_POLICY_INVALID'; END IF;
     IF (lvl = 'free') IS DISTINCT FROM (p_policy->'freeReport' IS NOT DISTINCT FROM 'true'::jsonb)
