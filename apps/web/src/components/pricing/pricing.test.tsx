@@ -188,7 +188,7 @@ it('follows the Owner copy rules across the whole page', () => {
 });
 
 describe('second catalog', () => {
-  const gold = { ...plan('gold', 599, 5990), pricingVersion: 2, avatarSeconds: 1800 };
+  const gold = { ...plan('gold', 599, 5990), level: 'gold' as const, pricingVersion: 2, avatarSeconds: 1800 };
   it('never combines old Gold offers with new terms', () => {
     expect(paywallQuote(gold, 'monthly', { goldFirstMonthUsd: 49 })?.amount).toBe(599);
     expect(paywallQuote(gold, 'yearly', { founderUsd: 496 })?.amount).toBe(5990);

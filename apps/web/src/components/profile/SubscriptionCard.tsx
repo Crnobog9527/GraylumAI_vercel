@@ -198,7 +198,7 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
   const current = currentMethodMembership(memberships);
   const walletRenewal = walletRenewalSource(memberships, current);
   const methods = checkout.methodsFor('membership_plan', billingCycle);
-  const v2 = apiPlans.some(p => p.pricingVersion === 2);
+  const v2 = apiPlans.some(p => 'pricingVersion' in p && p.pricingVersion === 2);
   const goldFirstMonth = !v2 && checkout.entry?.goldFirstMonthEligible === true && !firstMonthDeclined;
   const founderSeats = v2 || founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(checkout.entry);
   const sellable = useMemo(() => pickPaywallPlans(apiPlans), [apiPlans]);
