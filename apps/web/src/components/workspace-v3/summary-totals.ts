@@ -31,6 +31,19 @@ function publishedThisMonth(brand: BrandSummary, asOf: string, wanted: (platform
   return brand.works.map(work => work.publications.filter(counts)).filter(posts => posts.length > 0);
 }
 
+/** A partial or older read cannot confirm that this month is empty today. */
+export function unreadPlatforms(brand: BrandSummary, scope: PlatformScope, asOf: string): PlatformId[] {
+  return brand.platforms.filter(({ platform, readOn }) => (scope === 'all' || platform === scope) && readOn !== asOf)
+    .map(account => account.platform);
+}
+/** What a month without a post says: not known, or none up to the day it was read. */
+export function noPosts(brand: BrandSummary, platform: PlatformId, asOf: string): string {
+  const readOn = brand.platforms.find(account => account.platform === platform)?.readOn ?? null;
+  const { prefix } = monthRange(asOf);
+  if (!prefix || !readOn?.startsWith(prefix) || readOn > asOf) return `这个月的作品${NO_DATA}`;
+  return readOn < asOf ? `截至${Number(readOn.slice(5, 7))}月${Number(readOn.slice(8))}日还没发` : '这个月还没发';
+}
+
 /** One platform's card: its posts of this month and what they have so far. */
 export function platformMonth(brand: BrandSummary, platform: PlatformId, asOf: string): { posts: number; reach: Total; likes: Total } {
   const posts = publishedThisMonth(brand, asOf, id => id === platform).flat();

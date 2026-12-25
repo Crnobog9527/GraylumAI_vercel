@@ -52,7 +52,7 @@ describe('who sees it', () => {
 
 const LIVE = '5a000000-0000-4000-8000-000000000001';
 const live = (brands = [{ id: LIVE, name: '我的手作', asOf: '2026-12-26',
-  platforms: [{ platform: 'instagram', name: '我的手作', handle: null, fans: 321, weekNewFans: null }],
+  platforms: [{ platform: 'instagram', name: '我的手作', handle: null, fans: 321, weekNewFans: null, readOn: '2026-12-26' }],
   works: [{ id: 'w1', publications: [{ platform: 'instagram', status: 'published', publishedOn: '2026-12-05', reach: 777, likes: null }] }] }]) =>
   ({ source: 'live', brands });
 
@@ -62,12 +62,36 @@ describe('whose data it is', () => {
     await page.goto(URL_);
     await browserExpect(page.getByRole('heading', { level: 1 })).toHaveText('我的手作');
     await browserExpect(page.getByText('777').first()).toBeVisible();
-    expect(await page.locator('body').innerText()).not.toMatch(/示例数据|阿宁|小禾|@sample|null/);
+    expect(await page.locator('body').innerText()).not.toMatch(/示例|阿宁|小禾|@sample|null/);
     await tabs(page).getByRole('link', { name: '作品' }).click();
     await browserExpect(page).toHaveURL(`${URL_}?business=${LIVE}&tab=works&platform=all`);
     expect(errors).toEqual([]);
     await close();
   }, 20000);
+  it('does not claim zero works for a brand without any platform', async () => {
+    const [mine] = live().brands;
+    const summary = { source: 'live', brands: [{ ...mine, works: [], platforms: [] }] };
+    const { page, close } = await openTab(browser, html, { summary });
+    await page.goto(URL_);
+    const totals = page.getByRole('region', { name: '本月数字' });
+    await browserExpect(totals).toContainText('暂无数据');
+    expect(await totals.innerText()).not.toMatch(/0 条|还没发/);
+    await close();
+  });
+  it.each<[string, string | null, object[], RegExp, RegExp]>([
+    ['last read earlier this month', '2026-12-03', [], /截至12月3日还没发[^]*发布的作品\s*暂无数据/, /0 条/],
+    ['nothing was read yet', null, [], /这个月的作品暂无数据[^]*发布的作品\s*暂无数据[^]*还没读全，不代表没有发过/, /0 条|还没发/],
+    ['only some of it was read', null, live().brands[0].works, /作品还没读全，可能偏少[^]*发布的作品\s*1 条[^]*还没读全，上面的数字可能偏少/, /还没发/],
+    ['it was read, and there is none', '2026-12-26', [], /这个月还没发[^]*发布的作品\s*0 条/, /没读全/]])('%s', async (_n, readOn, works, says, never) => {
+    const [mine] = live().brands;
+    const { page, close } = await openTab(browser, html, { summary: { source: 'live', brands: [{ ...mine, works, platforms: [{ ...mine.platforms[0], readOn }] }] } });
+    await page.goto(URL_);
+    await browserExpect(tabs(page)).toBeVisible();
+    const text = await page.locator('body').innerText();
+    expect(text).toMatch(says);
+    expect(text).not.toMatch(never);
+    await close();
+  });
   it('keeps the invented brands behind an address that names one, marked as a sample', async () => {
     const { page, close } = await openTab(browser, html, { summary: live() });
     await page.goto(`${URL_}?business=sample-plants&tab=goals&platform=all`);

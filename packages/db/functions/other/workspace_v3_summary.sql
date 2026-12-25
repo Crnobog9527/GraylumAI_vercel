@@ -28,6 +28,12 @@ BEGIN
   LEFT JOIN social_connections c ON c.account_project_id=o.project_id AND c.actor_id=a AND c.role='own'
    AND c.status IN ('connected','reauth_required','quarantined')
   ORDER BY o.business_id,o.platform,(c.id IS NULL),o.account_key
+ ), reads AS (
+  -- The day the platform's accounts were last read to their end. None while one of them was never read, or older posts are still being read:
+  -- then no posts means "not known", not "none".
+  SELECT c.business_id,c.platform,CASE WHEN bool_and(c.last_success_at IS NOT NULL AND c.refresh_cursor IS NULL)
+   THEN min((c.last_success_at AT TIME ZONE b.tz)::date) END AS read_on
+  FROM brands b JOIN social_connections c ON c.business_id=b.id AND c.actor_id=a AND c.role='own' AND c.status<>'deleting' GROUP BY 1,2
  ), fans AS (
   -- The newest follower number of the last 31 days, and the last one before this week began (Monday, looking back one week at most).
   SELECT x.business_id,x.platform,now_.value AS fans,CASE WHEN now_.captured_on>=wk.monday THEN now_.value-old_.value END AS week_new
@@ -61,9 +67,9 @@ BEGIN
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',b.id,'name',b.name,'asOf',b.today,
   'platforms',(SELECT coalesce(jsonb_agg(jsonb_build_object('platform',x.platform,'name',coalesce(x.display_name,x.account_key),
-    'handle',CASE WHEN x.display_name IS NOT NULL AND x.display_name<>x.account_key THEN x.account_key END,'fans',f.fans,'weekNewFans',f.week_new)
+    'handle',CASE WHEN x.display_name IS NOT NULL AND x.display_name<>x.account_key THEN x.account_key END,'fans',f.fans,'weekNewFans',f.week_new,'readOn',r.read_on)
     ORDER BY array_position(ARRAY['instagram','tiktok','youtube','x'],x.platform)),'[]')
-   FROM accounts x JOIN fans f USING(business_id,platform) WHERE x.business_id=b.id),
+   FROM accounts x JOIN fans f USING(business_id,platform) LEFT JOIN reads r USING(business_id,platform) WHERE x.business_id=b.id),
   'sent',(SELECT coalesce(jsonb_agg(jsonb_build_object('work',s.work,'platform',s.platform,'on',s.on_day,'reach',s.reach,'likes',s.likes)
     ORDER BY s.on_day,s.platform,s.work),'[]') FROM sent s WHERE s.business_id=b.id)) ORDER BY b.created_at,b.id),'[]') INTO result FROM brands b;
  RETURN jsonb_build_object('brands',result);

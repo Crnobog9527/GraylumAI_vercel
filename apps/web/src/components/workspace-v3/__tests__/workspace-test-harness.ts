@@ -28,14 +28,14 @@ const STUBS: Record<string, string> = {
       return props => createElement(Suspense, { fallback: createElement(loading) }, createElement(Part, props));
     }`,
   '@/trpc/client': `import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
-    import { useState } from 'react';
+    import { useState as useSummaryState } from 'react';
     const answer = data => ({ data, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
       workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, error: new Error('x') }
         : answer(window.testAccess) },
         summary: { useQuery: (_, options) => {
           // What the server sends: the sample stands in for it (with its mark) unless the test gives an answer of its own.
-          const [tries, setTries] = useState(0), given = window.testSummary;
+          const [tries, setTries] = useSummaryState(0), given = window.testSummary;
           if (options.enabled === false) return { data: undefined, isPending: true };
           const rest = { isFetching: false, refetch: () => setTries(tries + 1) };
           if (given === 'failed' && !tries) return { data: undefined, isPending: false, error: new Error('x'), ...rest };

@@ -11,7 +11,9 @@ const count = z.number().nullable();
 const platform = z.enum(GROWTH_PLATFORMS);
 export const workspaceV3Rows = z.object({ brands: z.array(z.object({
   id: z.string().uuid(), name: z.string(), asOf: day,
-  platforms: z.array(z.object({ platform, name: z.string(), handle: z.string().nullable(), fans: count, weekNewFans: count }).strict()),
+  platforms: z.array(z.object({ platform, name: z.string(), handle: z.string().nullable(), fans: count, weekNewFans: count,
+    /** The day the platform was last read to its end. null: never, or not finished, so no posts in `sent` means "not known". */
+    readOn: day.nullable() }).strict()),
   /** This month's posts, and publications whose post has not been found (no numbers). `work` is the post's own id when no work is known. */
   sent: z.array(z.object({ work: z.string().uuid(), platform, on: day, reach: count, likes: count }).strict()),
 }).strict()) }).strict();

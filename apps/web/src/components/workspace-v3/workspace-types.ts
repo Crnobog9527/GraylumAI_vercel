@@ -31,6 +31,8 @@ export interface PlatformAccount {
   fans: number | null;
   /** Change since the start of this week; may be negative. null: not known. */
   weekNewFans: number | null;
+  /** The day its posts were last read to the end, YYYY-MM-DD. null: never, or not finished: then no posts means "not known", not "none". */
+  readOn: string | null;
 }
 
 export interface BrandSummary {

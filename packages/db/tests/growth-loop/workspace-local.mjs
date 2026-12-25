@@ -27,7 +27,7 @@ try {
   const source = read(migration);
   await db.client.query(source);
   await db.client.query(source);
-  const { c, v, svc, refused, run, summary, member, connect, work, job, receipt, post, goals, manual, erase } = await tools(db);
+  const { c, v, svc, refused, run, summary, member, connect, work, job, receipt, post, today, goals, manual, erase } = await tools(db);
   const raw = m => svc('SELECT workspace_v3_summary($1) v', [m.a]);
   const brands = async m => workspaceV3Rows.parse(await raw(m)).brands;
   const brand = async m => (await brands(m)).find(row => row.id === m.business);
@@ -116,6 +116,21 @@ try {
     assert.deepEqual((await brand(e)).platforms.map(p => [p.platform, p.fans]).at(-1), ['x', null]);
     e.connections.x = await connect(e, 'x');
     assert.equal((await brand(e)).platforms.length, 4);
+  });
+  await it('the day a platform was read to its end: none before the first read and while older posts are still being read', async () => {
+    const r = await member(), day = async () => (await brand(r)).platforms.find(p => p.platform === 'x').readOn;
+    const set = (sql, args = []) => c.query(`UPDATE social_connections SET ${sql} WHERE id=$1`, [r.connections.x, ...args]);
+    assert.equal(await day(), null);
+    await set("last_success_at=now()");
+    assert.equal(await day(), await today());
+    await set("refresh_cursor='next'");
+    assert.equal(await day(), null);
+    await set("refresh_cursor=NULL");
+    const second = await v("SELECT growth_test.account($1,$2,'x') v", [r.a, r.seedAccount]);
+    await connect({ ...r, accounts: { x: second } }, 'x');
+    assert.equal(await day(), null, 'a second account of the platform was not read');
+    await svc('SELECT publish_monitor_disconnect($1,$2) v', [r.a, r.connections.tiktok]);
+    assert.equal((await brand(r)).platforms.find(p => p.platform === 'tiktok').readOn, null);
   });
   await it('nobody sees another user\'s brand; an archived, an erased or a closed one is not sent', async () => {
     const mine = await brands(m), theirs = await brands(other);

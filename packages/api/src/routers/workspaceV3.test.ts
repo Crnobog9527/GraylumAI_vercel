@@ -50,7 +50,7 @@ describe('workspaceV3.access', () => {
 describe('workspaceV3.summary', () => {
   const post = (work: number, platform: string, on: string, reach: number | null) => ({ work: id(work), platform, on, reach, likes: null });
   const answer = { brands: [{ id: id(10), name: 'b', asOf: '2026-12-26',
-    platforms: [{ platform: 'x', name: 'n', handle: null, fans: null, weekNewFans: null }],
+    platforms: [{ platform: 'x', name: 'n', handle: null, fans: null, weekNewFans: null, readOn: null }],
     sent: [post(20, 'x', '2026-12-02', 5), post(21, 'x', '2026-12-03', null), post(20, 'tiktok', '2026-12-04', 0)] }] };
   const asked = (read: string[]) => read.filter(entry => entry.includes('workspace_v3_summary'));
 

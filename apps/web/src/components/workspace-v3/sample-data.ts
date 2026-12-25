@@ -17,9 +17,9 @@ export const SAMPLE_WORKSPACE: WorkspaceSummary = {
       name: '阿宁的私房烘焙',
       asOf: '2026-12-26',
       platforms: [
-        { platform: 'instagram', name: '阿宁的私房烘焙', handle: '@sample.bakery', fans: 1379, weekNewFans: 16 },
-        { platform: 'tiktok', name: '阿宁做蛋糕', handle: '@sample.bakery', fans: 2143, weekNewFans: 22 },
-        { platform: 'x', name: '阿宁', handle: '@sample_bakery', fans: 146, weekNewFans: 0 },
+        { platform: 'instagram', name: '阿宁的私房烘焙', handle: '@sample.bakery', fans: 1379, weekNewFans: 16, readOn: '2026-12-26' },
+        { platform: 'tiktok', name: '阿宁做蛋糕', handle: '@sample.bakery', fans: 2143, weekNewFans: 22, readOn: '2026-12-26' },
+        { platform: 'x', name: '阿宁', handle: '@sample_bakery', fans: 146, weekNewFans: 0, readOn: '2026-12-26' },
       ],
       works: [
         { id: 'bakery-1', publications: [
@@ -38,7 +38,7 @@ export const SAMPLE_WORKSPACE: WorkspaceSummary = {
       id: 'sample-plants',
       name: '小禾的阳台植物',
       asOf: '2026-12-26',
-      platforms: [{ platform: 'youtube', name: '小禾的阳台植物', handle: '@SampleBalcony', fans: null, weekNewFans: null }],
+      platforms: [{ platform: 'youtube', name: '小禾的阳台植物', handle: '@SampleBalcony', fans: null, weekNewFans: null, readOn: '2026-12-26' }],
       works: [
         { id: 'plants-1', publications: [published('youtube', '2026-12-12', 1860, null)] },
       ],
