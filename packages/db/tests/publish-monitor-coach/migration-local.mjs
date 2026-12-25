@@ -254,6 +254,12 @@ try {
   const pack = await svc('SELECT publish_monitor_review_pack_rows($1,$2,30) v', [sim, businesses.A]);
   const sources = await v('SELECT jsonb_object_agg(id,source) v FROM social_posts WHERE actor_id=$1', [sim]);
   assert.ok(pack.facts.every(f => f.source === sources[f.postId] && f.source !== undefined));
+  const chatSession = await v(`INSERT INTO runtime_sessions(id,actor_id,start_request_id,start_payload,scope)
+    VALUES(gen_random_uuid(),$1,gen_random_uuid(),'{}','{"kind":"positioning_draft"}') RETURNING id v`, [sim]);
+  const chat = await svc('SELECT coach_pack_turn_read($1,$2,$3) v', [sim, chatSession, businesses.A]);
+  assert.ok(chat.rows.facts.length && chat.rows.facts.every(f => f.source === sources[f.postId] && f.source !== undefined));
+  assert.equal((await svc('SELECT coach_pack_turn_read($1,$2,$3) v', [gold, chatSession, businesses.A])).kind, 'unavailable');
+  report.checks.push('scheduled and chat reviews preserve post sources and reject another actor’s session');
   assert.ok(pack.facts.some(f => Date.parse(f.postedAt) < Date.now() - 100 * 86_400_000));
   assert.equal(pack.experiments.length, 1); assert.equal(pack.diagnostics[0].openingText, '开头第一句');
   assert.equal(pack.diagnostics[0].dropSecond, null);
