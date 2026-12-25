@@ -7,7 +7,7 @@ import { growthRouter } from './growth';
 
 const id = (n: number) => `41000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00:00.123456+00:00', stage: null, goals: [], slots: [], days: [],
-  daysFrom: '2026-12-01', undated: [], connections: [], publications: [], tries: [], lessons: [] };
+  daysFrom: '2026-12-01', undated: [], waiting: [], connections: [], publications: [], tries: [], lessons: [] };
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
 function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply } = {}) {
@@ -62,7 +62,7 @@ describe('growth router', () => {
   });
   it('turns every database refusal into its own stable code', async () => {
     const expected: Partial<Record<string, string>> = { GROWTH_NOT_FOUND: 'NOT_FOUND', GROWTH_OFF: 'FORBIDDEN', GROWTH_INPUT_INVALID: 'BAD_REQUEST',
-      GROWTH_GOAL_INVALID: 'BAD_REQUEST', GROWTH_REASON_REQUIRED: 'BAD_REQUEST', GROWTH_UNAVAILABLE: 'INTERNAL_SERVER_ERROR' };
+      GROWTH_GOAL_INVALID: 'BAD_REQUEST', GROWTH_REASON_REQUIRED: 'BAD_REQUEST', GROWTH_TEXT_NAMES_WORK: 'BAD_REQUEST', GROWTH_UNAVAILABLE: 'INTERNAL_SERVER_ERROR' };
     for (const message of GROWTH_ERRORS) {
       await expect(fixture({ reply: { data: null, error: { message, code: 'PT409' } } }).caller.takeSlot(take))
         .rejects.toMatchObject({ code: expected[message] ?? 'CONFLICT', message });

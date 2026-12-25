@@ -29,7 +29,7 @@ const connection = (platform: GrowthPlatform, n: number, over: Partial<GrowthSum
 
 function account(lang: Lang): GrowthSummary {
   const words = WORDS[lang];
-  return { contractVersion: 1, businessId: id(1), asOf: '2026-12-16T03:00:00Z', daysFrom: START, undated: [],
+  return { contractVersion: 1, businessId: id(1), asOf: '2026-12-16T03:00:00Z', daysFrom: START, undated: [], waiting: [],
     stage: { id: id(2), number: 1, startsOn: START, timeZone: 'America/New_York', revision: 1, planRevision: 3 },
     goals: [goal('tiktok', [1000, 1000, 1000, 1000], 1), goal('x', [500, 500, 500, 500], 2)],
     slots: [slot(1, '2026-12-10', words), slot(2, '2026-12-17', words), slot(3, '2026-12-18', words, { state: 'taken', workItemId: id(301) }),
@@ -74,7 +74,8 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
     expect(facts.goal).toMatchObject({ state: 'unknown', met: 0 });
   }],
   ['a publish nobody could confirm, and a pretend one', summary => { summary.publications.push(sent(5, 'x', { state: 'unknown', publishedAt: null, postId: null }),
-    sent(6, 'x', { simulated: true, postId: null })); }, facts => {
+    sent(6, 'x', { simulated: true, postId: null }));
+    summary.waiting = [{ platform: 'x', on: null, publications: 1 }]; }, facts => {
     expect(facts.published).toEqual({ works: 2, publications: 3, atLeast: false });
     expect(codes(facts)).toEqual(['numbers_incomplete:x', 'publish_unconfirmed:x']);
   }],

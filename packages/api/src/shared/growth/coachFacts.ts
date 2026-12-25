@@ -41,9 +41,7 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
     }
   }
   const sent = summary.publications.filter(row => !row.simulated);
-  for (const platform of new Set(sent.filter(row => row.state === 'unknown').map(row => row.platform))) {
-    unknown.push({ code: 'publish_unconfirmed', platform });
-  }
+  for (const row of summary.waiting) if (row.on === null) unknown.push({ code: 'publish_unconfirmed', platform: row.platform });
   const slots = summary.slots.filter(slot => slot.state === 'open' || slot.state === 'taken')
     .filter(slot => scope === 'all' || slot.platforms.includes(scope)).sort((a, b) => a.plannedOn < b.plannedOn ? -1 : a.plannedOn > b.plannedOn ? 1 : 0);
   const done = new Set(sent.filter(row => row.state === 'published').map(row => row.workItemId));

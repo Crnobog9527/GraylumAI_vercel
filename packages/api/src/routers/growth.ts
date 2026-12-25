@@ -10,7 +10,8 @@ import { goalsAcceptInput, growthSummaryInput, lessonSaveInput, publicationAttac
  * GROWTH-LOOP (unfinished): goals, plan slots, publications, review decisions and lessons for the new workspace. Off for everyone who is
  * not on the workspace_v3 list. Writes are only made after the user confirmed them; the coach may suggest, it never calls these itself.
  */
-const BAD_REQUEST: ReadonlySet<GrowthError> = new Set(['GROWTH_INPUT_INVALID', 'GROWTH_GOAL_INVALID', 'GROWTH_REASON_REQUIRED']);
+const BAD_REQUEST: ReadonlySet<GrowthError> = new Set(['GROWTH_INPUT_INVALID', 'GROWTH_GOAL_INVALID', 'GROWTH_REASON_REQUIRED',
+  'GROWTH_TEXT_NAMES_WORK']);
 function toTrpc(cause: unknown): TRPCError {
   const message: GrowthError = cause instanceof GrowthRefused ? cause.code : 'GROWTH_UNAVAILABLE';
   const code = message === 'GROWTH_UNAVAILABLE' ? 'INTERNAL_SERVER_ERROR' : message === 'GROWTH_OFF' ? 'FORBIDDEN'
