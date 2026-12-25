@@ -67,7 +67,8 @@ export function ConversationDeleteDialog({ sessionId, related=[], name, onConfir
         <div className="space-y-2 text-sm">
           <p>对话中有 {data.messages} 条消息、{data.drafts} 版选题草稿、{data.results} 份定位报告或对话成果、{data.notes} 条纪要、{data.comparisons} 次对比。已入库的成果会保留。</p>
 
-           <p>保存后删除会将上述文字存为资料库参考文档，不含图片、仅在本机修改的内容和未发送的输入。要保留完整对话，请改为归档。</p>
+          {data.restrictedReport && <p role="alert">未订阅，保存后删除只会留下受限报告的记录，不会保存正文。要保留报告，请取消并改为归档。</p>}
+          <p>可保存的文字会存为资料库参考文档，不含图片、仅在本机修改的内容和未发送的输入。要保留完整对话，请改为归档。</p>
         </div>}
       {local&&<p className="text-sm">本机草稿无法自动入库。请取消并先处理草稿，或改为归档。放弃并删除会清除草稿。</p>}
       <DialogFooter className="gap-2 sm:flex-wrap">

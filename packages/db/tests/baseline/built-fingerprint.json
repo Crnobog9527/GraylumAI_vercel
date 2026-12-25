@@ -3645,7 +3645,7 @@
   "fn:opc_businesses_list(uuid)": "d312a001bc03",
   "fn:opc_capture_apply(uuid,uuid,uuid)": "6de9a644b53b",
   "fn:opc_capture_resolve(uuid,uuid,uuid,text,text,uuid,text,text,integer)": "8cb58e17c807",
-  "fn:opc_chat_delete(uuid,uuid,text,text)": "9fee20d7b30b",
+  "fn:opc_chat_delete(uuid,uuid,text,text)": "3f2e9cf3486d",
   "fn:opc_chat_extras(uuid,uuid)": "18ebfe0d7b49",
   "fn:opc_chat_flag(uuid,uuid,text,boolean)": "71d82a4b18b4",
   "fn:opc_chat_history(uuid,text)": "f57a2f0d433f",
