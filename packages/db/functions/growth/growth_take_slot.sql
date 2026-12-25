@@ -21,6 +21,9 @@ BEGIN
   IF EXISTS(SELECT 1 FROM growth_plan_slots WHERE work_item_id=w) THEN PERFORM growth_refuse('GROWTH_WORK_PLANNED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE target_slot_id=sl.id AND state='accepted')
    AND EXISTS(SELECT 1 FROM growth_tries WHERE target_work_item_id=w AND state='accepted') THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
+  -- The same rule as when advice is accepted: the reviewed work itself, or one already out there, cannot be the next step.
+  IF EXISTS(SELECT 1 FROM growth_tries t JOIN growth_publications g ON g.work_item_id=w AND g.platform=t.platform AND g.state IN ('published','unknown')
+    WHERE t.target_slot_id=sl.id AND t.state='accepted') THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   UPDATE growth_plan_slots SET state='taken',work_item_id=w,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id RETURNING * INTO sl;
   -- The change planned for this step goes with the work that takes it, and the other way round.
   UPDATE growth_tries SET target_work_item_id=w,target_slot_id=sl.id,revision=revision+1,updated_at=clock_timestamp()

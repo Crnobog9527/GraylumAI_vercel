@@ -27,6 +27,7 @@ BEGIN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
    IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF sl.state NOT IN ('open','taken') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   IF g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
    w:=sl.work_item_id;
   ELSE
    w:=growth_work(a,b,target);

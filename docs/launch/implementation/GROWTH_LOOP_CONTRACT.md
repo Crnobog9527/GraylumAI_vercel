@@ -51,11 +51,11 @@
 | `growth.summary` | 一次读完整现状，页面和教练读同一份 | 不是自己的品牌 |
 | `growth.publications` | 分页读更早的投放（现状里只带最近 200 条） | 不是自己的品牌 |
 | `growth.acceptGoals` | 确认目标；第一次同时建阶段 | 改了过去的周、版本已变、阶段时间重叠、阶段已结束；开始日只能在昨天到 60 天后，开始以后不能改 |
-| `growth.saveSlots` | 加、改、跳过、恢复计划槽位；跳过会撤回放在那里的试验 | 已有作品的槽位只能改日期；日期不在阶段内 |
-| `growth.takeSlot` | 把已有作品放进槽位 | 槽位已有别的作品、作品已在别的槽位、作品已删除 |
+| `growth.saveSlots` | 加、改、跳过、恢复计划槽位；跳过，或改成不发那个平台，会撤回放在那里的试验 | 已有作品的槽位只能改日期；日期不在阶段内 |
+| `growth.takeSlot` | 把已有作品放进槽位 | 槽位已有别的作品、作品已在别的槽位、作品已删除；槽位上有待试的改动，而这条作品在那个平台已经发出（`GROWTH_TARGET_PUBLISHED`） |
 | `growth.recordPublication` | 登记投放：来自发布任务，或手动发布；同时记下发的是哪一版稿子 | 平台和连接对不上 |
 | `growth.attachPost` | 把平台帖连到投放，或取下、换绑 | 帖子已属于别的投放、账号或平台不一致、取下或换绑没写原因；用户取下后不再自动对上 |
-| `growth.decideReview` | 采纳或不采纳一条复盘建议 | 采纳时没指明下一个槽位或作品；那里已有一项在试；那条作品在这个平台已经发出（`GROWTH_TARGET_PUBLISHED`）；文字里带了原作品标题（`GROWTH_TEXT_NAMES_WORK`）；沿用旧经验但改动不是同一句话、同一处（`GROWTH_LESSON_DIFFERS`） |
+| `growth.decideReview` | 采纳或不采纳一条复盘建议 | 采纳时没指明下一个槽位或作品；那个槽位不发这个平台；那里已有一项在试；那条作品在这个平台已经发出（`GROWTH_TARGET_PUBLISHED`）；文字里带了原作品标题（`GROWTH_TEXT_NAMES_WORK`）；沿用旧经验但改动不是同一句话、同一处（`GROWTH_LESSON_DIFFERS`） |
 | `growth.settleTry` | 记结果，或撤回采纳 | 没照做却记成"更好"；下一条在同平台还没有真实数字，或那次是模拟发布（`GROWTH_NO_DATA`）；同一次投放已经算过一次胜负（`GROWTH_RESULT_COUNTED`） |
 | `growth.saveLesson` | 加、改、开关、删除经验 | 版本已变；已经试过的经验不能换内容（`GROWTH_LESSON_TESTED`），页面应另加一条新经验，由用户决定要不要关掉旧的 |
 

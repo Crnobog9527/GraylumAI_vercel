@@ -429,6 +429,9 @@ BEGIN
   IF x->>'op'='edit' THEN
    UPDATE growth_plan_slots SET platforms=plats,planned_on=(f->>'plannedOn')::date,direction=f->>'direction',title=f->>'title',
     revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
+   -- A step that no longer goes to that platform cannot test its change either.
+   UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp()
+    WHERE target_slot_id=sl.id AND state='accepted' AND platform<>ALL(plats);
   ELSE
    UPDATE growth_plan_slots SET state=CASE x->>'op' WHEN 'skip' THEN 'skipped' ELSE 'open' END,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
    -- A skipped step tries nothing: the accepted change is free for another one.
@@ -455,6 +458,9 @@ BEGIN
   IF EXISTS(SELECT 1 FROM growth_plan_slots WHERE work_item_id=w) THEN PERFORM growth_refuse('GROWTH_WORK_PLANNED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE target_slot_id=sl.id AND state='accepted')
    AND EXISTS(SELECT 1 FROM growth_tries WHERE target_work_item_id=w AND state='accepted') THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
+  -- The same rule as when advice is accepted: the reviewed work itself, or one already out there, cannot be the next step.
+  IF EXISTS(SELECT 1 FROM growth_tries t JOIN growth_publications g ON g.work_item_id=w AND g.platform=t.platform AND g.state IN ('published','unknown')
+    WHERE t.target_slot_id=sl.id AND t.state='accepted') THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   UPDATE growth_plan_slots SET state='taken',work_item_id=w,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id RETURNING * INTO sl;
   -- The change planned for this step goes with the work that takes it, and the other way round.
   UPDATE growth_tries SET target_work_item_id=w,target_slot_id=sl.id,revision=revision+1,updated_at=clock_timestamp()
@@ -565,6 +571,7 @@ BEGIN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
    IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF sl.state NOT IN ('open','taken') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   IF g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
    w:=sl.work_item_id;
   ELSE
    w:=growth_work(a,b,target);
