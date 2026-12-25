@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /*
  * WORKSPACE-V3 (unfinished): the frame of the new workspace, after prototype v2.22 (src2/05-app.css, 08-desk.css, 18-v219.css). The
- * top bar is the site's own (GlobalHeader). Above 767px a white panel with the account's row on top; a phone gets the whole width.
+ * top bar is the site's own (GlobalHeader). From 1200px on there is a left column with the platforms' cards (platform-cards.module.css);
+ * below it the cards are on 目标. Up to 767px the panel fills the screen and the pages are in a bar at its foot.
  */
 .frame {
   display: flex; flex-direction: column; height: calc(100dvh - var(--consent-bar-space, 0px)); overflow: hidden;
@@ -28,7 +29,7 @@
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px 8px; }
 .center {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
-  border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(2, 4, 26, .04);
+  border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(2, 4, 26, .04); container-type: inline-size;
 }
 .pane { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 32px; }
 
@@ -42,13 +43,18 @@
 }
 .back:hover { background: #f4f4f5; }
 .divider { flex: none; width: 1px; height: 20px; background: #e0e0e0; }
-.accountName {
-  min-width: 0; margin: 0; overflow: hidden; font-size: 15px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap;
+.accountName { display: none; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.accountName button {
+  display: flex; align-items: center; gap: 4px; max-width: 100%; height: 34px; padding: 0 4px; border: 0; border-radius: 8px;
+  background: transparent; color: inherit; font: inherit;
 }
-.tabs { display: flex; flex: none; align-self: stretch; }
+.accountName button:hover { background: #f4f4f5; }
+.accountName span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accountName svg { flex: none; }
+.tabs { display: flex; flex: 0 1 auto; min-width: 0; align-self: stretch; overflow-x: auto; scrollbar-width: none; }
 .tabs a {
   display: inline-flex; align-items: center; padding: 0 12px; border-bottom: 2px solid transparent;
-  color: #6b6b6b; font-size: 14px; white-space: nowrap;
+  flex: none; color: #6b6b6b; font-size: 14px; white-space: nowrap;
 }
 .tabs a:hover { color: #262626; }
 .tabs a[aria-current] { border-bottom-color: #262626; color: #262626; font-weight: 500; }
@@ -61,38 +67,94 @@
 .oldVersion:hover { background: #faf9f5; }
 
 .placeholder { padding: 20px 22px; border: 1px solid #e9e6de; border-radius: 14px; }
-.placeholder h2 { margin: 0 0 4px; font-size: 17px; font-weight: 600; line-height: 1.4; }
+.placeholder :is(h2, h3) { margin: 0 0 4px; font-size: 17px; font-weight: 600; line-height: 1.4; }
 .placeholder p { margin: 0; color: #6b6b6b; }
 
-/* The phone's sheets. They render outside .frame. */
+
+.month { margin-top: 14px; padding: 16px 22px; border: 1px solid #e9e6de; border-radius: 14px; }
+.month h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.month h3 small { margin-left: 8px; color: #6b6b6b; font-size: 13px; font-weight: 400; }
+.month dl { display: flex; flex-wrap: wrap; gap: 10px 40px; margin: 0; }
+.month dt { color: #6b6b6b; font-size: 13px; }
+.month dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.4; }
+.month dd.note { color: #6b6b6b; font-size: 12px; font-weight: 400; }
+.month p { margin: 10px 0 0; color: #6b6b6b; font-size: 13px; }
+.compactOnly, .bottomTabs { display: none; }
+
+/* The sheets: at the foot of a phone, a small dialog on a wider screen. They render outside .frame. */
 .sheet { border-radius: 18px 18px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
 .sheetTitle { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.sheetNote { margin: 0 0 10px; color: #6b6b6b; font-size: 14px; line-height: 1.6; }
 .sheetList { display: grid; }
-.sheetList a {
-  display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 4px; border-radius: 8px;
-  color: #262626; font-size: 15px; text-decoration: none;
+.sheetList :is(a, button) {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 4px; border: 0; border-radius: 8px;
+  background: transparent; color: #262626; font-size: 15px; text-align: left; text-decoration: none; cursor: pointer;
 }
-.sheetList a:active { background: #f4f4f5; }
-.sheetList a + a { border-top: 1px solid #f0ede5; border-radius: 0; }
+.sheetList :is(a, button):hover { background: #faf9f5; }
+.sheetList :is(a, button) + :is(a, button) { border-top: 1px solid #f0ede5; border-radius: 0; }
+.sheetList button { min-height: 60px; }
+.sheetList button > span { display: grid; flex: 1; min-width: 0; line-height: 1.45; }
+.sheetList button b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.sheetList button small { color: #6b6b6b; font-size: 13px; }
+.sheetPlatforms { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }
+.sheetPlatforms li {
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid #e9e6de; border-radius: 10px;
+  color: #444; font-size: 14px;
+}
+.sheetAction {
+  display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 10px;
+  background: #262626; color: #fff; font-size: 15px; font-weight: 500; text-decoration: none;
+}
+@media (min-width: 768px) {
+  .sheet { inset: 18vh auto auto max(16px, calc(50% - 220px)); width: 440px; border: 0; border-radius: 16px; padding: 20px; }
+}
 
-@media (max-width: 1023px) {
+/* A computer: the left column, and a header that gives up labels as its panel gets narrower. */
+@media (min-width: 1200px) { .body { grid-template-columns: 292px minmax(0, 1fr); } }
+@container (max-width: 980px) {
   .accountHeader { gap: 10px; padding: 0 14px; }
-  .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .tabs a { padding: 0 9px; }
+}
+/* No left column: the account's name is in the row (press it to change the account), and the cards are on 目标. */
+@media (max-width: 1199px) {
+  .accountHeader { flex-wrap: wrap; gap: 0 10px; min-height: 0; padding: 6px 14px 0; }
+  .accountName { display: block; flex: 1; }
+  .headerEnd { order: 1; }
+  /* The line between the two rows. */
+  .divider { order: 2; flex: 1 0 100%; height: 0; background: none; }
+  .accountHeader > [role='group'] { order: 3; margin: 2px 0 6px; }
+  .tabs { order: 4; min-height: 44px; }
+  .compactOnly { display: block; }
+  .frame > header nav { gap: 2px; }
+  .frame > header nav a { padding: 0 9px; }
+  .compactOnly > section { margin: 14px 0; }
 }
 @media (max-width: 767px) {
   .body { gap: 0; padding: 0; }
   .center { border-radius: 0; box-shadow: none; }
-  .pane { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); }
-  /* Two rows: back and the right side, then the pages. */
-  .accountHeader { flex-wrap: wrap; gap: 0 8px; min-height: 0; padding: 4px 12px 0; }
+  .pane { padding: 14px 16px 24px; }
+  .accountHeader { gap: 0 8px; padding: 4px 12px 0; }
   .back { height: 44px; }
-  .divider { display: none; }
-  .accountName { flex: 1; order: 1; font-size: 14px; }
-  .headerEnd { order: 2; }
+  .accountName { font-size: 14px; }
+  .accountName button { height: 44px; }
   .oldVersion { height: 44px; border-color: transparent; padding: 0 4px; }
-  .tabs { order: 3; flex: 1 0 100%; }
-  .tabs a { flex: 1 0 auto; justify-content: center; min-height: 44px; }
+  .tabs { display: none; }
+  .bottomTabs {
+    flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(max-content, 1fr); padding: 5px 4px env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid rgba(31, 30, 28, .09); background: #fff;
+  }
+  .bottomTabs a {
+    display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0; min-height: 50px; border-radius: 12px;
+    color: #6b6b6b; font-size: 11px; line-height: 1.3; -webkit-tap-highlight-color: transparent;
+  }
+  .bottomTabs a[aria-current] { color: #262626; font-weight: 600; }
+  .bottomTabs a:focus-visible { outline-offset: -2px; }
+  .bottomTabs span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* The smallest phones: the account's name needs the room (回到旧版 is in the menu too). */
+@media (max-width: 374px) {
+  .oldVersion { position: relative; justify-content: center; min-width: 44px; }
+  .oldVersion span { position: absolute; clip-path: inset(50%); }
 }
 /* Where the site's top bar shows its menu button (639px and below), the button's sheet holds every page of the site. */
 @media (max-width: 639px) {
