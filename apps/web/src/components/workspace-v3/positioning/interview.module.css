@@ -1,0 +1,27 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.shell { display: grid; grid-template-columns: minmax(180px, 28%) minmax(0, 1fr); gap: clamp(18px, 4vw, 56px);
+  max-width: 1040px; margin: 0 auto; color: #262626; line-height: 1.6; overflow-wrap: anywhere; }
+.shell h2, .shell h3, .question label { font-weight: 600; font-size: 18px; }
+.shell aside { display: grid; align-content: start; gap: 4px; }
+.shell aside button { text-align: left; border-radius: 10px; padding: 9px 12px; font-size: 14px; }
+.shell aside span { display: block; color: #64615b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell aside button[aria-current], .shell aside button:hover:enabled { background: #f7f4ed; }
+.main, .question, .block { display: grid; min-width: 0; gap: 18px; align-content: start; }
+.main { padding-block: 8px 24px; }
+.notice { color: #68645d; font-size: 14px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.choices button, .primary, .main > button { padding: 9px 17px; min-height: 44px; border-radius: 24px; border: 1px solid #dad6cf; }
+.choices [aria-pressed="true"] { background: #fff3d4; border-color: #976515; }
+.primary, .main button.primary { justify-self: start; color: white; background: #262626; border-color: #262626; }
+.main button:disabled { opacity: .55; cursor: default; }
+.main a, .main [role="alert"] button { text-decoration: underline; text-underline-offset: 4px; }
+.question textarea { padding: 12px; width: 100%; border-radius: 12px; border: 1px solid #dad6cf; font: inherit; resize: vertical; }
+.block { gap: 8px; padding: 18px 0; border-bottom: 1px solid #e9e6de; }
+.shell :focus-visible, .primary:focus-visible { outline: 2px solid #91650e; outline-offset: 2px; }
+@media (max-width: 767px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell aside { display: flex; overflow-x: auto; align-items: center; }
+  .shell aside > * { flex: 0 0 132px; min-width: 0; }
+  .shell aside h2 { flex-basis: 78px; font-size: 15px; }
+  .question textarea { font-size: 16px; }
+}
