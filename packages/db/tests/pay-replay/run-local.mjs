@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-// Local-only: re-applies the payment migrations 0308, 0310 and 0335 on the final catalog (each together with every later
-// migration, tail-replay.mjs) and proves the complete catalog comes out unchanged. 0298 is not replayable on the final
-// catalog: it patches function text that later migrations rewrote, so it must refuse and leave the catalog untouched.
+// Local-only: re-applies the payment migrations 0308 and 0310 on the final catalog (each together with every later
+// migration, tail-replay.mjs) and proves the complete catalog comes out unchanged. 0298 and 0335 are not replayable on the final
+// catalog: they patch function text that later migrations rewrote (0578 rewrote pay_waffo_admit_purchase whole, which 0335 anchors on),
+// so they must refuse and leave the catalog untouched.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -53,7 +54,7 @@ try {
   '0310_pay_dispute_wallet_refund_serialization.sql':"RAISE EXCEPTION 'PAY_DISPUTE_WALLET_REFUND_SCOPE_PATCH'"};
  const rewritten=Object.fromEntries(Object.entries(supersededBlocks).map(([name,needle])=>[name,withoutPatchBlock(read('packages/db/migrations/'+name),needle)]));
  report.skipped.push('0308, 0310: wallet-pack scope patch of pay_stripe_mp_record_external_refund left out (superseded by 0522)');
- for(const file of ['0308_pay_dispute_guard','0310_pay_dispute_wallet_refund_serialization','0335_pay_failover']){
+ for(const file of ['0308_pay_dispute_guard','0310_pay_dispute_wallet_refund_serialization']){
   const migrationPath=`packages/db/migrations/${file}.sql`;
   const {sql,snapshot}=copy(file.slice(0,4));
   // 0308 also patches two functions of the old BILL2 path (bill2_payg_claim, bill2_payg_compensate) that 0505 dropped; those rows are left out
@@ -63,12 +64,15 @@ try {
   await replayTail({root,read,sql,ok,snapshot,finalCatalog,report,migrationPath,first,rewritten});
   report.checks.push(`${file.slice(0,4)} reapplication with all later migrations preserves full catalog`);
  }
- const {sql,snapshot}=copy('0298');
- const refused=sql(read('packages/db/migrations/0298_pay_wallet_membership_refund.sql'));
- assert.notEqual(refused.status,0,'0298 refuses on the final catalog');
- assert.match(refused.stderr,/PAY_WALLET_REFUND_PATCH_MISSING/);
- assert.deepEqual(snapshot(),finalCatalog,'refused 0298 leaves the catalog unchanged');
- report.checks.push('0298 refuses on the final catalog (anchors rewritten by later migrations) and changes nothing');
+ for(const [file,refusal] of [['0298_pay_wallet_membership_refund',/PAY_WALLET_REFUND_PATCH_MISSING/],
+  ['0335_pay_failover',/PAY_FAILOVER_PATCH_MISMATCH pay_waffo_admit_purchase\(/]]){
+  const tag=file.slice(0,4),{sql,snapshot}=copy(tag);
+  const refused=sql(read(`packages/db/migrations/${file}.sql`));
+  assert.notEqual(refused.status,0,tag+' refuses on the final catalog');
+  assert.match(refused.stderr,refusal);
+  assert.deepEqual(snapshot(),finalCatalog,`refused ${tag} leaves the catalog unchanged`);
+  report.checks.push(tag+' refuses on the final catalog (anchors rewritten by later migrations) and changes nothing');
+ }
  console.log(JSON.stringify(report,null,1));
 } finally {
  docker(['rm','-f','-v',name]);
