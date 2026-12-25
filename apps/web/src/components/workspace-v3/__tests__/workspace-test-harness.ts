@@ -8,7 +8,7 @@ import type { Browser, Page } from '@playwright/test';
  * For the browser tests of this folder: the real gate and shell with the app's own CSS in one page, with only the server's answers,
  * the language switch and Next's own parts replaced. Nothing here is part of the app.
  */
-const src = fileURLToPath(new URL('../../', import.meta.url));
+const src = fileURLToPath(new URL('../../../', import.meta.url));
 const entry = fileURLToPath(new URL('./__workspace_v3_fixture__.js', import.meta.url));
 export const ORIGIN = 'https://workspace.test';
 

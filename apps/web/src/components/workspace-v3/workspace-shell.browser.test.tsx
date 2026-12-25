@@ -4,7 +4,7 @@
 import { mkdirSync } from 'node:fs';
 import { chromium, expect as browserExpect, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildWorkspacePage, openTab, ORIGIN, type Access } from './workspace-test-harness';
+import { buildWorkspacePage, openTab, ORIGIN, type Access } from './__tests__/workspace-test-harness';
 
 const shots = process.env.WORKSPACE_V3_SHOTS;
 let browser: Browser;
