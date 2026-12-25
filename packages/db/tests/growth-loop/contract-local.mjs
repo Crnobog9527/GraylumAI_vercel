@@ -437,6 +437,11 @@ try {
     assert.equal((await row('growth_tries', d.tryId)).state, 'accepted');
     await change(['instagram']);
     assert.equal((await row('growth_tries', d.tryId)).state, 'withdrawn');
+    // Accepted for a work, before or after it took a step planned for another platform: a new day for the step does not lose it.
+    const w = await work(m), later = await decide(m, from.id, { kind: 'work', id: w });
+    await take(m, slotId, w);
+    await change(['instagram']);
+    assert.deepEqual([(await row('growth_tries', later.tryId)).state, (await row('growth_tries', later.tryId)).target_work_item_id], ['accepted', w]);
   });
   await it('45 the sentence of a tested lesson cannot be swapped under its count', async () => {
     const l = await row('growth_lessons', d1.lessonId), edit = statement => run('save_lesson', u, { change: { op: 'edit', lessonId: l.id, expectedRevision: l.revision, statement } });
