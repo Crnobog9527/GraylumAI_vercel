@@ -4,11 +4,11 @@ import { SAMPLE_WORKSPACE } from './sample-data';
 import { fansTotal, formatChange, formatNumber, leftOut, monthRange, NO_DATA, platformMonth, scopeMonth } from './summary-totals';
 import type { BrandSummary, PlatformPublication } from './workspace-types';
 
-const { asOf, brands: [bakery, plants] } = SAMPLE_WORKSPACE;
+const { brands: [bakery, plants] } = SAMPLE_WORKSPACE, asOf = bakery.asOf;
 const post = (platform: PlatformPublication['platform'], change: Partial<PlatformPublication> = {}): PlatformPublication =>
   ({ platform, status: 'published', publishedOn: '2026-12-05', reach: 100, likes: 1, ...change });
 const brand = (works: PlatformPublication[][], platforms: BrandSummary['platforms'] = bakery.platforms): BrandSummary =>
-  ({ id: 'b', name: 'b', platforms, works: works.map((publications, index) => ({ id: `w${index}`, title: 't', publications })) });
+  ({ id: 'b', name: 'b', asOf, platforms, works: works.map((publications, index) => ({ id: `w${index}`, publications })) });
 
 describe('the month', () => {
   it.each([['2026-12-26', '12月1日–12月31日'], ['2026-02-03', '2月1日–2月28日'], ['2028-02-29', '2月1日–2月29日'], ['2026-04-01', '4月1日–4月30日']])(

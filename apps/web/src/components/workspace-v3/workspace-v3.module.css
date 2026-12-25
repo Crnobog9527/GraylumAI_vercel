@@ -70,6 +70,13 @@
 .placeholder :is(h2, h3) { margin: 0 0 4px; font-size: 17px; font-weight: 600; line-height: 1.4; }
 .placeholder p { margin: 0; color: #6b6b6b; }
 
+.failed { display: grid; min-height: 100dvh; place-content: center; justify-items: center; gap: 14px; padding: 24px; color: #262626; font: 400 14px/1.6 var(--font-primary); }
+.failed p { margin: 0; }
+.failed div { display: flex; align-items: center; gap: 16px; }
+.failed button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: #262626; color: #fff; cursor: pointer; }
+.failed button:disabled { opacity: .6; cursor: default; }
+.failed a { padding: 10px 4px; color: #262626; text-decoration: underline; }
+.failed :is(a, button):focus-visible { outline: 2px solid #262626; outline-offset: 2px; }
 
 .month { margin-top: 14px; padding: 16px 22px; border: 1px solid #e9e6de; border-radius: 14px; }
 .month h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }

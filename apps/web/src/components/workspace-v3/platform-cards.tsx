@@ -33,7 +33,7 @@ function PlatformCard({ account, brand, asOf, on, small, onPick }: {
       aria-label={`${label}。${on ? '正在只看它，再点一次回到全部平台' : '点一下只看它'}`}>
       <span className={styles.top}>
         <span className={styles.face}><i>{Array.from(name)[0] ?? ''}</i><em><PlatformIcon platform={platform} size={10} /></em></span>
-        <span className={styles.who}><b>{name}</b><small>{handle}</small></span>
+        <span className={styles.who}><b>{name}</b>{handle && <small>{handle}</small>}</span>
         <span className={styles.fans}><b data-none={fans === null ? '' : undefined}>{formatNumber(fans)}</b><small>{words.fans}</small></span>
       </span>
       <span className={styles.numbers}>

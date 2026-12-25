@@ -19,24 +19,31 @@ export interface PlatformPublication {
   likes: number | null;
 }
 
-export interface WorkSummary { id: string; title: string; publications: PlatformPublication[] }
+/** One work that went out (or was tried) this month. A post the platform has and Graylum knows no work for stands for itself. */
+export interface WorkSummary { id: string; publications: PlatformPublication[] }
 
 export interface PlatformAccount {
   platform: PlatformId;
   name: string;
-  handle: string;
+  /** null: the same as the name, or not known. */
+  handle: string | null;
   /** null: not known. */
   fans: number | null;
   /** Change since the start of this week; may be negative. null: not known. */
   weekNewFans: number | null;
 }
 
-export interface BrandSummary { id: string; name: string; platforms: PlatformAccount[]; works: WorkSummary[] }
+export interface BrandSummary {
+  id: string;
+  name: string;
+  /** The brand's local day the numbers were read, YYYY-MM-DD: "this month" is the calendar month of this day. */
+  asOf: string;
+  platforms: PlatformAccount[];
+  works: WorkSummary[];
+}
 
 export interface WorkspaceSummary {
   /** `sample` puts the 示例数据 mark on every page of the shell. */
   source: 'sample' | 'live';
-  /** The user's local day the numbers were read, YYYY-MM-DD: "this month" is the calendar month of this day. */
-  asOf: string;
   brands: BrandSummary[];
 }

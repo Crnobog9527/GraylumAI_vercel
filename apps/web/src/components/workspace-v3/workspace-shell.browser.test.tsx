@@ -50,6 +50,54 @@ describe('who sees it', () => {
   });
 });
 
+const LIVE = '5a000000-0000-4000-8000-000000000001';
+const live = (brands = [{ id: LIVE, name: '我的手作', asOf: '2026-12-26',
+  platforms: [{ platform: 'instagram', name: '我的手作', handle: null, fans: 321, weekNewFans: null }],
+  works: [{ id: 'w1', publications: [{ platform: 'instagram', status: 'published', publishedOn: '2026-12-05', reach: 777, likes: null }] }] }]) =>
+  ({ source: 'live', brands });
+
+describe('whose data it is', () => {
+  it('shows the account\'s own brands without the sample mark or anything of the sample', async () => {
+    const { page, errors, close } = await openTab(browser, html, { summary: live() });
+    await page.goto(URL_);
+    await browserExpect(page.getByRole('heading', { level: 1 })).toHaveText('我的手作');
+    await browserExpect(page.getByText('777').first()).toBeVisible();
+    expect(await page.locator('body').innerText()).not.toMatch(/示例数据|阿宁|小禾|@sample|null/);
+    await tabs(page).getByRole('link', { name: '作品' }).click();
+    await browserExpect(page).toHaveURL(`${URL_}?business=${LIVE}&tab=works&platform=all`);
+    expect(errors).toEqual([]);
+    await close();
+  }, 20000);
+  it('keeps the invented brands behind an address that names one, marked as a sample', async () => {
+    const { page, close } = await openTab(browser, html, { summary: live() });
+    await page.goto(`${URL_}?business=sample-plants&tab=goals&platform=all`);
+    await browserExpect(page.getByText('示例数据')).toBeVisible();
+    await browserExpect(page.getByText('我的手作')).toHaveCount(0);
+    await close();
+  });
+  it('says there is no account yet, and does not fill the page with the sample', async () => {
+    const { page, close } = await openTab(browser, html, { summary: live([]) });
+    await page.goto(URL_);
+    await browserExpect(page.getByText('还没有账号')).toBeVisible();
+    expect(await page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await close();
+  });
+  it('waits with the empty frame, says when the read failed, and reads again on 重试', async () => {
+    const waiting = await openTab(browser, html, { summary: 'pending' });
+    await waiting.page.goto(URL_);
+    await browserExpect(waiting.page.getByTestId('signed-in-shell')).toBeVisible();
+    await waiting.close();
+    const { page, close } = await openTab(browser, html, { summary: 'failed' });
+    await page.goto(URL_);
+    await browserExpect(page.getByRole('alert')).toHaveText('账号数据没有读到，请再试一次。');
+    await browserExpect(page.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    expect(await page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await page.getByRole('button', { name: '重试' }).click();
+    await browserExpect(tabs(page)).toBeVisible();
+    await close();
+  }, 20000);
+});
+
 describe('the five pages', () => {
   it('changes the page and the address, and the browser goes back and forward through them', async () => {
     const { page, errors, close } = await openTab(browser, html);
