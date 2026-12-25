@@ -30,7 +30,8 @@ export function TopicStep({ slot, topic, onChoose }: {
   return <form onSubmit={event => {
     event.preventDefault();
     const value = String(new FormData(event.currentTarget).get('topic') ?? '').trim();
-    if (value && value !== topic) onChoose(value);
+    if (value === topic) event.currentTarget.reset();
+    else if (value) onChoose(value);
   }}>
     <h2>选题</h2>
     <p>{slot.plannedOn} · {slot.direction ?? '自选方向'} · Instagram</p>
@@ -39,5 +40,6 @@ export function TopicStep({ slot, topic, onChoose }: {
     </label>
     {topic && <p>换题后需重新确认包装、稿子和成片。已发布版本保留。</p>}
     <button type="submit">{topic ? '确认换题' : '用这个选题'}</button>
+    <button type="reset">放弃编辑</button>
   </form>;
 }

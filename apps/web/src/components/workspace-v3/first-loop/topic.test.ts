@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
-import { takeTopic } from './topic';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { takeTopic, TopicStep } from './topic';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
 
 const id = () => crypto.randomUUID();
@@ -26,4 +28,14 @@ it('blocks incomplete, stale, inaccessible and multi-platform plans', () => {
   expect(takeTopic({...plan, slots: [{...slot, platforms: ['instagram','x']}]}, input).kind).toBe('locked');
   expect(takeTopic(plan, {...input, revision: 2}).kind).toBe('conflict');
   expect(takeTopic({...plan, slots: [{...slot, state:'skipped'}]}, input).kind).toBe('conflict');
+});
+
+it('offers a native reset even after the topic has been chosen', () => {
+  const html = renderToStaticMarkup(createElement(TopicStep, { slot, topic: '已选题目', onChoose: () => {} }));
+  expect(html).toContain('type="reset">放弃编辑');
+});
+it('does not take another platform or reuse a work already assigned elsewhere', () => {
+  expect(takeTopic({ ...plan, slots: [{ ...slot, platforms: ['tiktok'] }] }, input).kind).toBe('locked');
+  const occupied = { ...slot, id: id(), state: 'taken' as const, workItemId: input.workItemId };
+  expect(takeTopic({ ...plan, slots: [slot, occupied] }, input).kind).toBe('conflict');
 });
