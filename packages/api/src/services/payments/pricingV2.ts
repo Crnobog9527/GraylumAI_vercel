@@ -30,9 +30,8 @@ export function planDetails(row: Record<string, unknown>) {
 
 export async function activePacks(rows: { pricing_version?: number }[], db: SupabaseClient | null | undefined) {
   if (!rows.some(row => row.pricing_version === 2)) return false;
-  const activation = 'pricing_v2_enabled';
-  const flag = await db?.from('system_settings').select('value').eq('key', activation).maybeSingle();
-  if (!flag || flag.error || flag.data?.value !== true || !rows.every(row => row.pricing_version === 2)) {
+  const flag = await db?.rpc('pricing_v2_active');
+  if (!flag || flag.error || flag.data !== true || !rows.every(row => row.pricing_version === 2)) {
     throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: '套餐服务暂不可用，请稍后重试' });
   }
   return true;
