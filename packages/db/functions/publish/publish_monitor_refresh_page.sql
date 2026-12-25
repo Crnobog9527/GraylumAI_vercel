@@ -23,9 +23,13 @@ BEGIN
   posted:=(item->>'postedAt')::timestamptz;
   src:=CASE WHEN posted IS NULL THEN NULL ELSE item->>'postedAtSource' END;
   INSERT INTO social_posts AS p(actor_id,connection_id,source,platform_post_id,post_url,posted_at,posted_at_source,
-   title_excerpt,snapshot_day)
-  VALUES(c.actor_id,c.id,'postforme',item->>'platformPostId',item->>'url',posted,src,item->>'titleExcerpt',today)
+   title_excerpt,snapshot_day,provider_publish_id)
+  VALUES(c.actor_id,c.id,'postforme',item->>'platformPostId',item->>'url',posted,src,item->>'titleExcerpt',today,
+   CASE WHEN jsonb_typeof(item->'providerPublishId')='string' AND item->>'providerPublishId' ~ '^[A-Za-z0-9_-]{1,128}$'
+    THEN item->>'providerPublishId' END)
   ON CONFLICT(connection_id,source,platform_post_id) DO UPDATE SET post_url=COALESCE(EXCLUDED.post_url,p.post_url),
+   -- Feed refreshes can omit the task ID or supply it late. Never re-bind a known post on a conflicting receipt.
+   provider_publish_id=COALESCE(p.provider_publish_id,EXCLUDED.provider_publish_id),
    -- A provider date replaces a derived one; an absent date never erases a known one.
    posted_at=COALESCE(EXCLUDED.posted_at,p.posted_at),posted_at_source=CASE WHEN EXCLUDED.posted_at IS NULL
     THEN p.posted_at_source ELSE EXCLUDED.posted_at_source END,
