@@ -54,7 +54,30 @@ it.each([390, 1280])('recovers the simulation and respects the decision at width
     await file.setInputFiles({name:'broken.mp4',mimeType:'video/mp4',buffer:Buffer.from('bad')});
     await visible('视频无法播放');
     await file.setInputFiles({name:'example.webm',mimeType:'video/webm',buffer:video});
+    const caption = page.locator('form').filter({ has: page.locator('[name=caption]') });
+    await caption.locator('textarea').fill('未保存的简介');
     await click('绑定到当前稿子');
+    await visible('请先保存或放弃');
+    await check(button('绑定到当前稿子')).toBeEnabled();
+    await check(page.getByLabel('自录成片预览')).toHaveJSProperty('videoWidth', 80);
+    await caption.getByText('放弃编辑').click();
+    if (width > 500) {
+      // Fail the next browser write after the UI has accepted the selection.
+      await page.evaluate(() => {
+        const original = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          IDBObjectStore.prototype.put = original;
+          const request = original.apply(this, args);
+          this.transaction.abort();
+          return request;
+        };
+      });
+      await click('绑定到当前稿子');
+      await check(page.getByRole('alert')).toBeVisible();
+      await check(button('绑定到当前稿子')).toBeEnabled();
+    }
+    await click('绑定到当前稿子');
+    await check(button('绑定到当前稿子')).toHaveCount(0);
     await click('预览模拟发布');
     await click('返回修改');
     await click('预览模拟发布');
@@ -77,6 +100,11 @@ it.each([390, 1280])('recovers the simulation and respects the decision at width
     await script.fill('改过的文稿');
     await click('保存稿子');
     await visible('成片对应旧稿');
+    await click('成片就是现在这一版');
+    await visible('已绑定当前稿子');
+    await page.reload();
+    await visible('已绑定当前稿子');
+    await check(script).toHaveValue('改过的文稿');
     await page.locator('summary').filter({ hasText: '查看锁定版' }).click();
     await check(page.locator('pre')).toHaveText('第一版先展示结果');
     await click('预览第二条');
@@ -88,6 +116,13 @@ it.each([390, 1280])('recovers the simulation and respects the decision at width
     await check(page.locator('aside')).toHaveCount(width < 500 ? 0 : 1);
     if (width > 500) await visible('来自第一条');
     await check(page.locator('[name=topic]')).toHaveValue('出炉后别急着脱模');
+    await click('用这个选题');
+    await page.locator('[name=cover]').fill('出炉照');
+    await page.locator('[name=caption]').fill('注意事项');
+    await click('确认包装');
+    await check(script).toBeEditable();
+    await check(page.getByText('开头先呈现结果', { exact: false })).toHaveCount(0);
+    await check(page.locator('aside')).toHaveCount(width < 500 ? 0 : 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.goto(path + '?another');
     await check(button('用这个选题')).toBeVisible();
@@ -107,9 +142,40 @@ it('protects concurrent edits and never overwrites the newer tab', async () => {
     await page.locator('[name=topic]').fill('保留我先写的');
     await page.getByText('用这个选题').click();
     await check(page.locator('[name=cover]')).toBeVisible();
+    await other.locator('[name=topic]').fill('还没保存的内容');
     await other.getByText('用这个选题').click();
     await check(other.getByRole('alert')).toContainText('另一页已修改');
+    await check(other.locator('[name=topic]')).toHaveValue('还没保存的内容');
+    expect(await other.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+    await other.getByText('放弃编辑').click();
+    expect(await other.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
     await other.reload();
     await check(other.locator('[name=topic]')).toHaveValue('保留我先写的');
+  } finally { await close(); }
+}, 15000);
+
+it('allows reverting a topic by hand or reset before saving the script', async () => {
+  const { page, close } = await openTab(browser, html);
+  try {
+    await page.goto(ORIGIN + '/app/workspace/first-loop');
+    await page.getByText('用这个选题').click();
+    await page.locator('[name=cover]').fill('封面');
+    await page.locator('[name=caption]').fill('简介');
+    await page.getByRole('button', { name: '确认包装', exact: true }).click();
+    const topic = page.locator('[name=topic]');
+    const original = await topic.inputValue();
+    const script = page.locator('[name=script]');
+    await topic.fill('另一个题目');
+    await page.locator('form').filter({ has: topic }).getByText('放弃编辑').click();
+    await check(topic).toHaveValue(original);
+    await topic.fill(original + '字');
+    await topic.press('End');
+    await topic.press('Backspace');
+    await script.fill('保留脚本');
+    await page.getByText('保存稿子').click();
+    await check(page.locator('[type=file]')).toBeVisible();
+    expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+    await page.reload();
+    await check(script).toHaveValue('保留脚本');
   } finally { await close(); }
 }, 15000);

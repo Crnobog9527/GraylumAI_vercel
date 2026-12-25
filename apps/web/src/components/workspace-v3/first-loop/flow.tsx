@@ -42,9 +42,9 @@ export function Flow({ actor }: { actor: string }) {
     };
   }, [actor]);
 
-  const save = useCallback(async (patch: Partial<Exercise>, automatic = false) => {
+  const save = useCallback(async (patch: Partial<Exercise>, source: 'form' | 'automatic' | 'action' = 'action') => {
     if (!data || busy.current) return;
-    if (!automatic && dirty.current.size) {
+    if (source === 'action' && dirty.current.size) {
       setIssue('请先保存或放弃其他正在编辑的内容。');
       return;
     }
@@ -53,6 +53,8 @@ export function Flow({ actor }: { actor: string }) {
     setIssue('');
     try {
       const saved = await sampleFile(actor, { ...data, ...patch });
+      // Submit capture already refused a second dirty form. A receipt never commits draft edits.
+      if (source === 'form') dirty.current.clear();
       setData(saved);
     } catch (error) {
       setIssue(error instanceof Error && error.message === 'VERSION_CONFLICT'
@@ -67,7 +69,7 @@ export function Flow({ actor }: { actor: string }) {
   const sim = data?.sim;
   const replay = useCallback((automatic: boolean) => {
     if (!sim) return;
-    void save({ sim: mockReceipt(sim, sim.providerId, at(), sim.publication.postId ?? id()) }, automatic);
+    void save({ sim: mockReceipt(sim, sim.providerId, at(), sim.publication.postId ?? id()) }, automatic ? 'automatic' : 'action');
   }, [sim, save]);
 
   useEffect(() => {
@@ -85,12 +87,12 @@ export function Flow({ actor }: { actor: string }) {
   const selectedDraft = second ? data.nextDraft : draft;
 
   function choose(value: string) {
-    if (second) return void save({ nextTopic: value });
-    if (workItemId) return void save({ topic: value });
+    if (second) return void save({ nextTopic: value }, 'form');
+    if (workItemId) return void save({ topic: value }, 'form');
     const result = takeTopic(plan, { businessId, slotId: first.id, revision: first.revision,
       workItemId: id(), requestId: id(), positioned: !!plan.goals[0]?.positioningVersionId, canProduce: true });
     if (result.kind !== 'take') return setIssue('计划已变化，请刷新后再试。');
-    void save({ topic: value, workItemId: result.command.workItemId });
+    void save({ topic: value, workItemId: result.command.workItemId }, 'form');
   }
 
   return <main className={s.page}>
@@ -110,7 +112,9 @@ export function Flow({ actor }: { actor: string }) {
           const field = event.target;
           if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.form) {
             field.setCustomValidity('');
-            dirty.current.add(field.form);
+            const fields = field.form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea');
+            if (Array.from(fields).some(el => el.value !== el.defaultValue)) dirty.current.add(field.form);
+            else dirty.current.delete(field.form);
           }
         }}
         onResetCapture={event => {
@@ -138,7 +142,6 @@ export function Flow({ actor }: { actor: string }) {
             event.stopPropagation();
             return;
           }
-          dirty.current.delete(form);
         }}>
         {issue && sim?.publication.state === 'unknown' && <button onClick={() => replay(true)}>重新核对回执</button>}
         {second && sim && decision && <>
@@ -148,7 +151,7 @@ export function Flow({ actor }: { actor: string }) {
         <TopicStep key={String(second) + selectedTopic} slot={second ? next : first} topic={selectedTopic} onChoose={choose} />
         {selectedTopic && <DraftSteps key={JSON.stringify([second, selectedTopic, selectedDraft.packaging, selectedDraft.script?.id])}
           topic={selectedTopic} draft={selectedDraft}
-          onSave={value => save(second ? { nextDraft: value } : { draft: value })} />}
+          onSave={value => save(second ? { nextDraft: value } : { draft: value }, 'form')} />}
         {!second && <>
           {sim && data.publishedVideo && <details>
             <summary>查看已锁定的自录成片</summary>
