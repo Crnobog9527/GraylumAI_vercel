@@ -123,8 +123,9 @@ describe('publications', () => {
     expect(mergePublicationState('unknown', 'published')).toBe('published');
   });
   it('counts one work on several platforms once and waiting or failed ones never', () => {
-    expect(countPublished([{ workItemId: 'a', state: 'published' }, { workItemId: 'a', state: 'published' }, { workItemId: 'b', state: 'failed' },
-      { workItemId: 'c', state: 'pending' }])).toEqual({ works: 1, publications: 2 });
+    const row = (workItemId: string, state: 'published' | 'failed' | 'pending', simulated = false) => ({ workItemId, state, simulated });
+    expect(countPublished([row('a', 'published'), row('a', 'published'), row('b', 'failed'), row('c', 'pending'), row('d', 'published', true)]))
+      .toEqual({ works: 1, publications: 2 });
   });
 });
 
