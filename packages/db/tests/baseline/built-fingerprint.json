@@ -3748,7 +3748,7 @@
   "fn:growth_record_publication(uuid,jsonb)": "3a730edf0990",
   "fn:growth_refuse(text)": "34d145eb7bd9",
   "fn:growth_save_lesson(uuid,jsonb)": "d474bffebe9b",
-  "fn:growth_save_slots(uuid,jsonb)": "103ad97adb3c",
+  "fn:growth_save_slots(uuid,jsonb)": "004521bb5614",
   "fn:growth_settle_try(uuid,jsonb)": "45f278800b5a",
   "fn:growth_summary(uuid,uuid,date)": "570c90b33f63",
   "fn:growth_sync_job(social_publish_jobs)": "b82f66e64dc3",
