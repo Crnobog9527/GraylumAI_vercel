@@ -267,7 +267,11 @@ for(const width of [390,1280]) it('an account opens a composer with a first-week
     await editor.fill('乙的未发送消息');
     await revisit(1);
     await ui(editor).toHaveText('甲的未发送消息');
-    await editor.fill('');
+    // By key, as a person does: fill('') selects by script and presses Delete at once, and on a busy machine the editor has not seen
+    // that selection yet and keeps the text (4 of 40 with a slowed CPU; 0 of 40 this way).
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Delete');
+    await ui(editor).toHaveText('');
     await revisit(1);
     await ui(editor).toHaveText('');
     await revisit(2);
