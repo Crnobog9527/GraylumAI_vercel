@@ -26,6 +26,14 @@ describe('first goal from a confirmed positioning version', () => {
     expect(html).toContain('2027-01-21');
     expect(accept).not.toHaveBeenCalled();
   });
+  it('keeps the same editable form across reads but resets it for another positioning version', () => {
+    const props = { ...input, accept: vi.fn() };
+    const refreshed = { ...props, summary: { ...input.summary, asOf: '2026-12-26T03:01:00Z' } };
+    const key = FirstGoal(props).key;
+    expect(FirstGoal(refreshed).key).toBe(key);
+    const next = crypto.randomUUID();
+    expect(FirstGoal({ ...refreshed, positioningVersionId: next, currentVersionId: next }).key).not.toBe(key);
+  });
   it('binds user adjustments to the preview and refuses stale, cross-brand or free starts', () => {
     const request = crypto.randomUUID();
     const command = firstGoal(input, 7250, request)!;

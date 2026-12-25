@@ -99,7 +99,7 @@ function Interview() {
         {query.isFetching && <p role="status">正在核对最新进度…</p>}
         {query.isError && <p role="alert">更新失败，已保留输入。<button onClick={() => void query.refetch()}>重新读取进度</button></p>}
         {error && <div role="alert">{error} <button onClick={() => { setError(''); void query.refetch(); }}>重新读取</button></div>}
-        {busy && <p role="status">正在保存，请稍候…</p>}
+        {mutation.isPending && <p role="status">正在保存，请稍候…</p>}
         {state.stale && <p role="status">之前的报告已过期，重新确认后才能启用目标。</p>}
         {current ? <Answer key={current.field} item={current} value={answers[current.field] ?? ''} busy={busy}
           submit={text => void apply({ kind: 'answer', field: current.field, text })} cancel={edit ? () => setEdit(undefined) : undefined}/>

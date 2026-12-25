@@ -10,10 +10,10 @@ let update;
 trpc.positioningTrial = {
   read: { useQuery() {
     const [data, set] = useState();
-    update = set;
-    const refetch = () => window.readTrial().then(set);
-    useEffect(() => { void refetch(); }, []);
     const [status, setStatus] = useState({});
+    update = set;
+    const refetch = () => window.readTrial().then(next => { set(next); setStatus({}); });
+    useEffect(() => { void refetch(); }, []);
     window.readStatus = setStatus;
     return { data, refetch, ...status };
   } },
@@ -29,7 +29,7 @@ it('walks the free diagnosis, edit, reload, upgrade and interrupted first plan i
   try {
     const { page, errors } = await openTab(browser, html, { width: 390, height: 844, touch: true });
     page.setDefaultTimeout(4000);
-    const now = '2026-12-26T09:00:00Z';
+    let now = '2026-12-26T09:00:00Z';
     let state = initialTrial(now);
     let paid = false, attempts = 0;
     const read = () => trialView(state, paid, now);
@@ -84,16 +84,27 @@ it('walks the free diagnosis, edit, reload, upgrade and interrupted first plan i
     await click('确认这版报告');
     await check(page.getByText('定位已定稿。')).toBeVisible();
     await check(page.getByText('1,200 次播放')).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await check(page.getByText('这一页还在制作。', { exact: true })).toBeVisible();
+    const goal = page.getByLabel('四周播放目标');
+    await goal.fill('8000');
+    await page.evaluate(() => (window as unknown as {readStatus: (s:object)=>void}).readStatus({isError:true}));
+    await check(page.getByText(/更新失败，已保留输入/)).toBeVisible();
+    const savingOnReadError = await page.getByText('正在保存，请稍候…').isVisible();
+    now = '2026-12-26T09:01:00Z';
+    await click('重新读取进度');
+    await check(page.getByText('重新读取进度')).toHaveCount(0);
+    expect({ savingOnReadError, total: await goal.inputValue() }).toEqual({ savingOnReadError: false, total: '8000' });
     await click('确认目标，预览计划');
     await click('采用这个安排');
     await click('先不采用');
     expect(state.facts.slots).toHaveLength(0);
-    await page.setViewportSize({width:1280,height:800});
     await click('采用这个安排');
     await click('确认计划和第一条');
     await click('重试原计划');
     await check(page.getByText(/已确认 12 个模拟计划位/)).toBeVisible();
     expect(state.facts.goals).toHaveLength(1);
+    expect(state.facts.goals[0]!.weeks.reduce((sum, week) => sum + week, 0)).toBe(8000);
     expect(state.facts.slots).toHaveLength(12);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }

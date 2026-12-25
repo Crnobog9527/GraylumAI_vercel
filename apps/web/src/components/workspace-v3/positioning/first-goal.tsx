@@ -40,8 +40,8 @@ export function firstGoal(context: Context, total: number, requestId: string) {
 }
 
 export function FirstGoal(props: Props) {
-  const { platform, summary, positioningVersionId, timeZone } = props;
-  const scope = [props.businessId, platform, positioningVersionId, timeZone, summary.asOf, props.subscribed].join(':');
+  const { platform, positioningVersionId, timeZone } = props;
+  const scope = [props.businessId, platform, positioningVersionId, timeZone, props.subscribed].join(':');
   return <GoalForm key={scope} {...props} />;
 }
 
