@@ -252,6 +252,8 @@ try {
    confirmed_at,review_run_id) VALUES($1,$2,$3,'xiaohongshu','manual','{"bounce_2s":0.6}','开头第一句',current_date,now(),$4)`,
   [sim, businesses.A, anyPost, runId]);
   const pack = await svc('SELECT publish_monitor_review_pack_rows($1,$2,30) v', [sim, businesses.A]);
+  const sources = await v('SELECT jsonb_object_agg(id,source) v FROM social_posts WHERE actor_id=$1', [sim]);
+  assert.ok(pack.facts.every(f => f.source === sources[f.postId] && f.source !== undefined));
   assert.ok(pack.facts.some(f => Date.parse(f.postedAt) < Date.now() - 100 * 86_400_000));
   assert.equal(pack.experiments.length, 1); assert.equal(pack.diagnostics[0].openingText, '开头第一句');
   assert.equal(pack.diagnostics[0].dropSecond, null);

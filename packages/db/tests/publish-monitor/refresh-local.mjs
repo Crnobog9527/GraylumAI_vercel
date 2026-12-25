@@ -87,10 +87,21 @@ try {
   report.checks.push('daily claim: connected, read and auto-track consent, leased once (plan §9 item 12)');
 
   // Page writes are idempotent: re-reading the same page adds no post and no second snapshot for the day.
-  const p1 = [post('v1', ago(1)), post('v2', null)];
+  const p1 = [post('v1', ago(1), { providerPublishId: 'sp_first' }), post('v2', null)];
+  const idsForPage = () => v(`SELECT jsonb_object_agg(platform_post_id,provider_publish_id) v FROM social_posts
+    WHERE connection_id=$1`, [cu]);
   assert.deepEqual(await page(k, p1, 'c2'), { stale: false, inserted: 2, existing: 0 });
   assert.equal((await row(cu)).refresh_cursor, 'c2');
-  assert.deepEqual(await page(k, p1, 'c2'), { stale: false, inserted: 0, existing: 2 });
+  assert.deepEqual(await idsForPage(), { v1: 'sp_first', v2: null });
+  const repeated = [post('v1', ago(1)), post('v2', null, { providerPublishId: 'sp_late' })];
+  assert.deepEqual(await page(k, repeated, 'c2'), { stale: false, inserted: 0, existing: 2 });
+  assert.deepEqual(await idsForPage(), { v1: 'sp_first', v2: 'sp_late' });
+  await c.query('BEGIN');
+  try {
+    await page(k, [post('v1', ago(1), { providerPublishId: 'sp_other' }), post('v3', null, { providerPublishId: 'invalid id' })]);
+    assert.deepEqual(await idsForPage(), { v1: 'sp_first', v2: 'sp_late', v3: null });
+  } finally { await c.query('ROLLBACK'); }
+  report.checks.push('separate publication ID survives old clients, late delivery, conflicting and malformed receipts');
   assert.equal(await v('SELECT count(*)::int v FROM social_posts WHERE connection_id=$1', [cu]), 2);
   assert.equal(await v('SELECT count(*)::int v FROM social_metric_snapshots WHERE connection_id=$1', [cu]), 2);
   assert.equal((await row(cu)).refresh_cursor, null, 'discovery ends at a known post: tomorrow starts from the newest page');
