@@ -58,11 +58,12 @@ export const slotsSaveInput = z.object({
 export const slotTakeInput = z.object({ ...write, slotId: id, workItemId: id, expectedRevision: revision }).strict();
 
 export const publicationRecordInput = z.discriminatedUnion('source', [
-  /** One publication per target of an existing publish job; safe to repeat at any time. */
-  z.object({ ...write, source: z.literal('job'), jobId: id }).strict(),
+  /** One publication per target of an existing publish job; safe to repeat at any time.
+   *  `contentVersionId`: the saved text that was sent. */
+  z.object({ ...write, source: z.literal('job'), jobId: id, contentVersionId: id.nullable() }).strict(),
   /** The user published it outside Graylum and says so. */
-  z.object({ ...write, source: z.literal('manual'), workItemId: id, connectionId: id, publishedAt: z.string().datetime({ offset: true }),
-    url: httpsUrl.nullable() }).strict(),
+  z.object({ ...write, source: z.literal('manual'), workItemId: id, connectionId: id,
+    publishedAt: z.string().datetime({ offset: true }), url: httpsUrl.nullable(), contentVersionId: id.nullable() }).strict(),
 ]);
 /** `postId: null` takes the post off again. `reason` is required when a post moves from one publication to another. */
 export const publicationAttachInput = z.object({
@@ -121,10 +122,20 @@ export type GrowthError = (typeof GROWTH_ERRORS)[number];
 const at = z.string().datetime({ offset: true });
 const publication = z.object({
   id, revision, workItemId: id, platform, connectionId: id.nullable(), jobId: id.nullable(), source: z.enum(['job', 'manual']),
-  /** A pretend publish of a test site: always labelled, never presented as sent. */
-  simulated: z.boolean(), state: z.enum(PUBLICATION_STATES), publishedAt: at.nullable(), url: z.string().nullable(), postId: id.nullable(),
+  /** A pretend publish of a test site (its provider id starts with `sim_`): always labelled, never presented as sent. */
+  simulated: z.boolean(), contentVersionId: id.nullable(), state: z.enum(PUBLICATION_STATES),
+  publishedAt: at.nullable(), url: z.string().nullable(), postId: id.nullable(),
 }).strict();
 export type GrowthPublication = z.infer<typeof publication>;
+
+export const growthSummaryInput = z.object({
+  businessId: id,
+  /** First day of `days`; by default the stage start or the first of this month, whichever is earlier. */
+  from: day.nullable().default(null),
+}).strict();
+/** Older publications than the summary carries, newest first; `cursor` is the last id of the previous page. */
+export const publicationsPageInput = z.object({ businessId: id, cursor: id.nullable(), limit: z.number().int().min(1).max(100) }).strict();
+export const publicationsPage = z.object({ rows: z.array(publication), nextCursor: id.nullable() }).strict();
 
 /** One read for the account pages and for the coach: both see the same facts at the same moment. */
 export const growthSummary = z.object({
@@ -134,10 +145,15 @@ export const growthSummary = z.object({
     source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), confirmedAt: at }).strict()),
   slots: z.array(z.object({ id, revision, platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),
     title: z.string().nullable(), state: z.enum(['open', 'taken', 'skipped', 'removed']), workItemId: id.nullable() }).strict()),
-  /** Own posts by the day they went out (stage time zone), each with its latest cumulative number. `unread` posts have no number. */
+  /** Own posts by the day they went out (stage time zone), each with its latest cumulative number. `unread` posts have no number.
+   *  Posts of deleted works are left out for good. */
   days: z.array(z.object({ platform, metric: z.enum(GROWTH_METRICS), on: day, posts: z.number().int(), unread: z.number().int(),
     value: z.number().nullable() }).strict()),
+  daysFrom: day,
+  /** Own posts whose publishing day is unknown: in no week, so the platform's numbers cannot be called complete. */
+  undated: z.array(z.object({ platform, posts: z.number().int().min(1) }).strict()),
   connections: z.array(z.object({ id, platform, status: z.string(), lastSuccessAt: at.nullable() }).strict()),
+  /** The newest 200; the rest through growth.publications. */
   publications: z.array(publication),
   tries: z.array(z.object({ id, revision, platform, variable: z.enum(TRY_VARIABLES), change: z.string(), metric: z.string(),
     state: z.enum(['accepted', 'rejected', 'withdrawn', 'settled']), sourceDeleted: z.boolean(), publicationId: id.nullable(),

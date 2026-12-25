@@ -25,7 +25,8 @@ describe('growth contract', () => {
     expect(ok(slotsSaveInput, { ...write, stageId: id(4), expectedPlanRevision: 1, changes: [skip, skip] })).toBe(false);
   });
   it('takes only https links for a manual publication', () => {
-    const manual = { ...write, source: 'manual', workItemId: id(3), connectionId: id(4), publishedAt: '2026-12-02T10:00:00+08:00', url: null };
+    const manual = { ...write, source: 'manual', workItemId: id(3), connectionId: id(4), publishedAt: '2026-12-02T10:00:00+08:00', url: null,
+      contentVersionId: null };
     expect(ok(publicationRecordInput, manual)).toBe(true);
     expect(ok(publicationRecordInput, { ...manual, url: 'http://example.com/p' })).toBe(false);
     expect(ok(publicationRecordInput, { ...manual, url: 'javascript:alert(1)' })).toBe(false);
