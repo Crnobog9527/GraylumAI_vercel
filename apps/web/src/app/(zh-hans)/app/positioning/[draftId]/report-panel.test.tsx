@@ -265,3 +265,16 @@ it("only renders the free diagnosis and title, never the document or export fall
   expect(html).toContain("查看会员方案");
   expect(html).not.toMatch(/PRIVATE|导出报告|编辑报告|定稿/);
 });
+it("renders the returned sections and distinguishes waiting from an unavailable diagnosis", async () => {
+  const { ReportDialog } = await import("./report-panel");
+  const render = (extra: object) => renderToStaticMarkup(<ReportDialog limited
+    report={dialogReport({ status: { executionId: saved, state: "completed", restricted: true, ...extra } }) as never}
+    busy={false} onClose={() => {}} onTopics={() => {}} />);
+  expect(render({})).toContain("重新读取诊断");
+  const waiting = render({ state: "running" });
+  expect(waiting).toContain("正在生成定位诊断");
+  expect(waiting).not.toMatch(/完整报告|正在准备|0\/14/);
+  const html = render({ diagnosis: { sections: [{ title: "现状盘点", lines: ["周末"] }], sample: "只读示例" } });
+  expect(html).toContain("现状盘点");
+  expect(html).toContain("周末");
+});

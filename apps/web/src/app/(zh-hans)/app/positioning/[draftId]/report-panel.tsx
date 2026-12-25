@@ -185,6 +185,7 @@ export function ReportDialog({ limited, report, savedBody, savedStrategy, edit, 
   const working = report.streaming;
   const body = report.live?.text || (view && (view.kind === "report" || view.kind === "progress") ? view.body : null) || savedBody;
   const notices: ChatNotice[] = [];
+  const diagnosing = limited || status?.restricted;
   const writing = Boolean(report.live || view?.kind === "progress" && status?.state !== "cost_pending");
   if (!report.live && view?.kind === "progress" && !writing)
     notices.push({ id: "report-progress", tone: "status", busy: true, text: view.notice });
@@ -223,7 +224,7 @@ export function ReportDialog({ limited, report, savedBody, savedStrategy, edit, 
     <div ref={root} tabIndex={-1} className={layout.dialog} data-writing={writing}
       onKeyDown={event => { if (event.key === "Escape" && !confirmClose) close(); }}>
       <header>
-        <h2>{writing ? "正在写你的完整报告" : status?.restricted ? "定位诊断" : REPORT_TITLE}
+        <h2>{writing ? diagnosing ? "正在生成定位诊断" : "正在写你的完整报告" : status?.restricted ? "定位诊断" : REPORT_TITLE}
           <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>
         <Button variant="ghost" aria-label={"关闭" + REPORT_TITLE} onClick={close}><X size={18} aria-hidden="true" /></Button>
       </header>
@@ -232,9 +233,10 @@ export function ReportDialog({ limited, report, savedBody, savedStrategy, edit, 
           ? "本次生成可查看诊断、理由和一条只读选题样例。执行方案需订阅后查看。" : REPORT_INTRO}</p>}
         <ReportWithOutline bodyRef={outline.bodyRef} chapters={outline.chapters} activeId={outline.activeId} onSelect={outline.select}>
           {/* A finished report (R5): its current version, editing and 定稿. While writing: the live text. */}
-          {writing ? <ReportProgress text={body ?? ""} onClose={close}/>
+          {writing && diagnosing ? <p role="status">正在整理诊断和对标资料，可以先关闭，稍后回来查看。</p>
+            : writing ? <ReportProgress text={body ?? ""} onClose={close}/>
             : status?.restricted
-            ? status.diagnosis && <ReportDiagnosis value={status.diagnosis} refresh={() => void report.refreshReport()} />
+            ? <ReportDiagnosis key={report.executionId} value={status.diagnosis} refresh={report.refreshReport} />
             : view?.kind === "report" && report.executionId
             ? <ReportDocumentPanel actions={actions} key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
               generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics}
