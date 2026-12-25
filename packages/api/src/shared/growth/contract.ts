@@ -116,7 +116,7 @@ export const GROWTH_ERRORS = [
   'GROWTH_STAGE_OVERLAP', 'GROWTH_STAGE_ENDED', 'GROWTH_PAST_WEEK_CHANGED', 'GROWTH_GOAL_INVALID', 'GROWTH_GOAL_BELOW_PAST',
   'GROWTH_SLOT_TAKEN', 'GROWTH_WORK_PLANNED', 'GROWTH_WORK_DELETED', 'GROWTH_PLATFORM_MISMATCH', 'GROWTH_NOT_PUBLISHED',
   'GROWTH_POST_TAKEN', 'GROWTH_POST_DELETED', 'GROWTH_REASON_REQUIRED', 'GROWTH_TARGET_TAKEN', 'GROWTH_TRY_CLOSED', 'GROWTH_NO_DATA',
-  'GROWTH_LESSON_DIFFERS', 'GROWTH_TEXT_NAMES_WORK',
+  'GROWTH_LESSON_DIFFERS', 'GROWTH_LESSON_TESTED', 'GROWTH_RESULT_COUNTED', 'GROWTH_TARGET_PUBLISHED', 'GROWTH_TEXT_NAMES_WORK',
   'GROWTH_UNAVAILABLE',
 ] as const;
 export type GrowthError = (typeof GROWTH_ERRORS)[number];
@@ -142,6 +142,8 @@ export const publicationsPage = z.object({ rows: z.array(publication), nextCurso
 /** One read for the account pages and for the coach: both see the same facts at the same moment. */
 export const growthSummary = z.object({
   contractVersion: z.literal(GROWTH_CONTRACT_VERSION), businessId: id, asOf: at,
+  /** Today in the stage time zone (UTC without a stage). */
+  today: day,
   stage: z.object({ id, number: z.number().int(), startsOn: day, timeZone: z.string(), revision, planRevision: revision }).strict().nullable(),
   goals: z.array(z.object({ id, platform, version: z.number().int().min(1), weeks: z.array(z.number().int()).length(4),
     source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), confirmedAt: at }).strict()),
@@ -156,7 +158,8 @@ export const growthSummary = z.object({
   undated: z.array(z.object({ platform, posts: z.number().int().min(1) }).strict()),
   /** Went out (or perhaps did: `on` is null) but its numbers have not been found, counted over all publications. Pretend ones are left out. */
   waiting: z.array(z.object({ platform, on: day.nullable(), publications: z.number().int().min(1) }).strict()),
-  connections: z.array(z.object({ id, platform, status: z.string(), lastSuccessAt: at.nullable() }).strict()),
+  /** `readThrough`: the last day that was over when the account was read to its end; null while never read or still reading older posts. */
+  connections: z.array(z.object({ id, platform, status: z.string(), lastSuccessAt: at.nullable(), readThrough: day.nullable() }).strict()),
   /** The newest 200; the rest through growth.publications. */
   publications: z.array(publication),
   tries: z.array(z.object({ id, revision, platform, variable: z.enum(TRY_VARIABLES), change: z.string(), metric: z.string(),

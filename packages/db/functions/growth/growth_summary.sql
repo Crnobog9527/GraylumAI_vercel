@@ -36,7 +36,7 @@ BEGIN
   (SELECT coalesce(jsonb_agg(jsonb_build_object('platform',platform,'posts',n) ORDER BY platform),'[]')
    FROM (SELECT platform,count(*) AS n FROM posts WHERE on_day IS NULL GROUP BY platform) u)
  INTO days,undated;
- RETURN jsonb_build_object('contractVersion',1,'businessId',b,'asOf',now(),
+ RETURN jsonb_build_object('contractVersion',1,'businessId',b,'asOf',now(),'today',today,
   'stage',CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id',s.id,'number',s.number,'startsOn',s.starts_on,'timeZone',s.time_zone,
    'revision',s.revision,'planRevision',s.plan_revision) END,
   'goals',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',g.id,'platform',g.platform,'version',g.version,'weeks',to_jsonb(g.weeks),'source',g.source,
@@ -46,7 +46,9 @@ BEGIN
     'direction',l.direction,'title',l.title,'state',l.state,'workItemId',l.work_item_id) ORDER BY l.planned_on,l.id),'[]')
    FROM growth_plan_slots l WHERE l.stage_id=s.id),
   'days',days,'daysFrom',since,'undated',undated,
-  'connections',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,'lastSuccessAt',c.last_success_at)
+  'connections',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,'lastSuccessAt',c.last_success_at,
+    -- The last day that was over when the account was read to its end. None while older posts are still being read page by page.
+    'readThrough',CASE WHEN c.refresh_cursor IS NULL THEN (c.last_success_at AT TIME ZONE tz)::date-1 END)
     ORDER BY c.platform,c.id),'[]') FROM social_connections c WHERE c.business_id=b AND c.actor_id=a AND c.role='own' AND c.status<>'deleting'
     AND c.platform IN ('instagram','tiktok','youtube','x')),
   'publications',(SELECT coalesce(jsonb_agg(growth_publication_view(x) ORDER BY x.created_at DESC,x.id DESC),'[]')

@@ -20,6 +20,9 @@ BEGIN
  ELSE
   IF l.id IS NULL OR l.business_id<>b THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF l.revision IS DISTINCT FROM (x->>'expectedRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  -- What was tested is this very sentence: another sentence starts its own count as another lesson.
+  IF x->>'op'='edit' AND l.statement IS DISTINCT FROM x->>'statement' AND (l.better+l.same+l.worse>0
+    OR EXISTS(SELECT 1 FROM growth_tries WHERE lesson_id=k AND state IN ('accepted','settled'))) THEN PERFORM growth_refuse('GROWTH_LESSON_TESTED'); END IF;
   IF x->>'op'='edit' THEN UPDATE growth_lessons SET statement=x->>'statement',revision=revision+1,updated_at=clock_timestamp() WHERE id=k RETURNING * INTO l;
   ELSIF x->>'op'='choose' THEN UPDATE growth_lessons SET choice=x->>'choice',revision=revision+1,updated_at=clock_timestamp() WHERE id=k RETURNING * INTO l;
   ELSIF x->>'op'='remove' THEN DELETE FROM growth_lessons WHERE id=k;
