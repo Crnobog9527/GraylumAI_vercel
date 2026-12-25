@@ -1,0 +1,158 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+// The new workspace shell in a real browser (WORKSPACE-V3, unfinished): who may see it, the five pages, the address, and back.
+// WORKSPACE_V3_SHOTS=<dir> saves screenshots.
+import { mkdirSync } from 'node:fs';
+import { chromium, expect as browserExpect, type Browser, type Page } from '@playwright/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN, type Access } from './workspace-test-harness';
+
+const shots = process.env.WORKSPACE_V3_SHOTS;
+let browser: Browser;
+let html = '';
+beforeAll(async () => {
+  html = await buildWorkspacePage();
+  browser = await chromium.launch({ headless: true });
+  if (shots) mkdirSync(shots, { recursive: true });
+}, 60000);
+afterAll(async () => { await browser?.close(); }, 30000);
+
+const URL_ = `${ORIGIN}/app/workspace`;
+const tabs = (page: Page) => page.getByRole('navigation', { name: '账号页面' });
+const back = (page: Page) => page.getByRole('button', { name: /^返回/ });
+const SAMPLE_WORDS = /示例数据|阿宁|小禾|@sample/;
+
+describe('who sees it', () => {
+  it.each<[string, Access]>([['not listed', { enabled: false }], ['the check failed', 'failed']])('%s: the 404 and no sample content', async (_n, access) => {
+    const tab = await openTab(browser, html, { access });
+    await tab.page.goto(URL_);
+    await browserExpect(tab.page.locator('#stopped')).toHaveText('NOT_FOUND');
+    expect(await tab.page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await tab.close();
+  });
+  it('shows only the empty frame while the answer is on its way', async () => {
+    const tab = await openTab(browser, html, { access: undefined });
+    await tab.page.goto(URL_);
+    await browserExpect(tab.page.getByTestId('signed-in-shell')).toBeVisible();
+    expect(await tab.page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await tab.close();
+  });
+  it('puts the way in on 个人中心 for a listed account only', async () => {
+    const listed = await openTab(browser, html);
+    await listed.page.goto(`${ORIGIN}/app/profile`);
+    await browserExpect(listed.page.getByRole('link', { name: '试用新版工作区' })).toHaveAttribute('href', '/app/workspace');
+    await listed.close();
+    for (const access of [{ enabled: false }, 'failed', undefined] as Access[]) {
+      const other = await openTab(browser, html, { access });
+      await other.page.goto(`${ORIGIN}/app/profile`);
+      await browserExpect(other.page.locator('#root')).toBeEmpty();
+      await other.close();
+    }
+  });
+});
+
+describe('the five pages', () => {
+  it('changes the page and the address, and the browser goes back and forward through them', async () => {
+    const { page, errors, close } = await openTab(browser, html);
+    await page.goto(URL_);
+    await browserExpect(tabs(page).getByRole('link')).toHaveText(['目标', '选题', '作品', '发布排期', '全平台复盘']);
+    await browserExpect(page.getByText('示例数据')).toBeVisible();
+    await tabs(page).getByRole('link', { name: '作品' }).click();
+    await browserExpect(page).toHaveURL(URL_ + '?business=sample-bakery&tab=works&platform=all');
+    await browserExpect(back(page)).toHaveText('返回目标');
+    await tabs(page).getByRole('link', { name: '全平台复盘' }).click();
+    await browserExpect(page.getByRole('heading', { level: 2 })).toHaveText('全平台复盘');
+    await browserExpect(back(page)).toHaveText('返回作品');
+    await page.goBack();
+    await browserExpect(tabs(page).locator('[aria-current=page]')).toHaveText('作品');
+    await browserExpect(back(page)).toHaveText('返回目标');
+    await page.goForward();
+    await browserExpect(back(page)).toHaveText('返回作品');
+    await page.reload();
+    await browserExpect(back(page)).toHaveText('返回作品');
+    await back(page).click();
+    await browserExpect(tabs(page).locator('[aria-current=page]')).toHaveText('作品');
+    expect(errors).toEqual([]);
+    await close();
+  }, 20000);
+
+  it('opens a shared link as it is and goes up when there is nothing behind it', async () => {
+    const { page, close } = await openTab(browser, html);
+    // The tab's first page, as a link opened in a new tab has it (no blank page before it).
+    await page.goto(URL_ + '?business=sample-bakery&tab=review&platform=tiktok');
+    await browserExpect(tabs(page).locator('[aria-current=page]')).toHaveText('TikTok 复盘');
+    await browserExpect(back(page)).toHaveText('返回目标');
+    await back(page).click();
+    await browserExpect(tabs(page).locator('[aria-current=page]')).toHaveText('目标');
+    await browserExpect(back(page)).toHaveText('返回首页');
+    await back(page).click();
+    await browserExpect(page).toHaveURL(ORIGIN + '/app');
+    await close();
+  }, 20000);
+
+  it('says 返回上一页 when it was opened from another page of the site, and returns there', async () => {
+    const { page, close } = await openTab(browser, html);
+    await page.goto(`${ORIGIN}/app/profile`);
+    await page.getByRole('link', { name: '试用新版工作区' }).click();
+    await browserExpect(back(page)).toHaveText('返回上一页');
+    await back(page).click();
+    await browserExpect(page).toHaveURL(`${ORIGIN}/app/profile`);
+    await close();
+  }, 20000);
+
+  it('leads to the old workspace and every page of the site', async () => {
+    const { page, close } = await openTab(browser, html);
+    await page.goto(URL_);
+    await browserExpect(page.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    await browserExpect(page.getByRole('navigation', { name: '全局导航' }).getByRole('link'))
+      .toHaveText(['首页', '对话', '资料库', '功能广场', '个人中心']);
+    await browserExpect(page.getByRole('link', { name: '12345 积分' })).toBeVisible();
+    await browserExpect(page.getByRole('button', { name: /^语言/ })).toBeVisible();
+    await close();
+  });
+});
+
+describe('a phone', () => {
+  it('has the pages of the site in a sheet, which back closes before it leaves the page', async () => {
+    const { page, errors, close } = await openTab(browser, html, { width: 390, height: 844, touch: true });
+    await page.goto(`${ORIGIN}/app/profile`);
+    await page.getByRole('link', { name: '试用新版工作区' }).click();
+    const sheet = page.getByRole('dialog', { name: '全部入口' });
+    const open = page.getByRole('button', { name: '打开导航' });
+    await open.click();
+    await browserExpect(sheet.getByRole('link')).toHaveText(['首页', '对话', '资料库', '功能广场', '个人中心', '回到旧版']);
+    for (const link of await sheet.getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.goBack();
+    await browserExpect(sheet).toBeHidden();
+    await browserExpect(page).toHaveURL(/\/app\/workspace/);
+    // Closed by Esc, the sheet leaves no entry behind: one more back leaves the page.
+    await open.click();
+    await browserExpect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(sheet).toBeHidden();
+    await browserExpect(page).toHaveURL(/\/app\/workspace/);
+    // A page opened from the sheet takes the sheet's place: back shows the workspace without it.
+    await open.click();
+    await sheet.getByRole('link', { name: '资料库' }).click();
+    await browserExpect(page).toHaveURL(`${ORIGIN}/app/library`);
+    await page.goBack();
+    await browserExpect(open).toBeVisible();
+    await browserExpect(sheet).toBeHidden();
+    await page.goBack();
+    await browserExpect(page).toHaveURL(`${ORIGIN}/app/profile`);
+    expect(errors).toEqual([]);
+    await close();
+  }, 30000);
+});
+
+it.each([[1440, 900], [1280, 640], [768, 900], [390, 844], [320, 640]])('%ix%i: nothing is wider than the screen', async (width, height) => {
+  const { page, close } = await openTab(browser, html, { width, height });
+  await page.goto(URL_ + '?tab=works');
+  await tabs(page).getByRole('link', { name: '全平台复盘' }).click();
+  await browserExpect(back(page)).toHaveText('返回作品');
+  const wide = await page.evaluate(() => [...document.querySelectorAll('[data-workspace-v3] :is(header, main, h1, h2, button, a)')]
+    .filter(element => !element.closest('nav')).map(element => ({ name: element.textContent?.slice(0, 20), box: element.getBoundingClientRect() }))
+    .filter(({ box }) => box.width > 0 && (box.left < 0 || box.right > innerWidth + 0.5)).map(({ name }) => name));
+  expect(wide).toEqual([]);
+  if (shots) await page.screenshot({ path: `${shots}/a-${width}x${height}.png` });
+  await close();
+}, 20000);

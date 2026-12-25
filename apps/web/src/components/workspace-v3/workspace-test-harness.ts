@@ -1,0 +1,86 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import tailwind from '@tailwindcss/postcss';
+import type { Browser, Page } from '@playwright/test';
+
+/**
+ * For the browser tests of this folder: the real gate and shell with the app's own CSS in one page, with only the server's answers,
+ * the language switch and Next's own parts replaced. Nothing here is part of the app.
+ */
+const src = fileURLToPath(new URL('../../', import.meta.url));
+const entry = fileURLToPath(new URL('./__workspace_v3_fixture__.js', import.meta.url));
+export const ORIGIN = 'https://workspace.test';
+
+const STUBS: Record<string, string> = {
+  'next/link': `import { createElement } from 'react';
+    export default function Link({ prefetch, replace, ...props }) {
+      return createElement('a', { ...props, onClick: event => {
+        if (!replace) return;
+        event.preventDefault(); window.location.replace(props.href);
+      } });
+    }`,
+  'next/navigation': `export const useRouter = () => ({ push: href => { window.location.href = href; } });
+    export const notFound = () => { throw new Error('NOT_FOUND'); };`,
+  'next/dynamic': `import { createElement, lazy, Suspense } from 'react';
+    export default function dynamic(load, { loading }) {
+      const Part = lazy(() => load().then(part => ({ default: part })));
+      return props => createElement(Suspense, { fallback: createElement(loading) }, createElement(Part, props));
+    }`,
+  '@/trpc/client': `const answer = data => ({ data, isPending: data === undefined, isSuccess: data !== undefined, error: null });
+    export const trpc = {
+      workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, error: new Error('x') }
+        : answer(window.testAccess) } },
+      user: { getUserProfile: { useQuery: () => answer({ id: 'u1', nickname: '小王', avatar_url: null }) } },
+    };`,
+  '@/hooks/use-credits': `export const useCreditsBalance = () => ({ credits: 12345, status: 'ready' });`,
+  '@/components/layout/LanguageSwitch': `import { createElement } from 'react';
+    export const LanguageSwitch = () => createElement('button', { type: 'button', 'aria-label': '语言：简体中文',
+      style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
+};
+
+export async function buildWorkspacePage(): Promise<string> {
+  const require = createRequire(import.meta.url);
+  const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
+  const bundle = await build({
+    configFile: false, logLevel: 'silent', define: { 'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },
+    oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
+    plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
+      if (id === entry) return id;
+      const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
+      return key ? `\0stub:${key}` : undefined;
+    }, load(id: string) {
+      if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
+      if (id !== entry) return undefined;
+      return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';
+        import '@/app/globals.css'; import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
+        import { TryWorkspaceLink } from '@/components/workspace-v3/try-workspace-link';
+        class Boundary extends Component { state = {}; static getDerivedStateFromError(error) { return { error }; }
+          render() { return this.state.error ? createElement('p', { id: 'stopped' }, this.state.error.message) : this.props.children; } }
+        createRoot(document.getElementById('root')).render(createElement(Boundary, null,
+          createElement(window.location.pathname === '/app/workspace' ? WorkspaceGate : TryWorkspaceLink)));`;
+    } }],
+    build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'WorkspaceV3Test', formats: ['iife'] } },
+  });
+  const output: { type: string; fileName: string; code?: string; source?: string }[] = Array.isArray(bundle) ? bundle[0].output : bundle.output;
+  const code = output.find(item => item.type === 'chunk')?.code ?? '';
+  const css = output.filter(item => item.type === 'asset' && item.fileName.endsWith('.css')).map(item => item.source).join('\n');
+  return '<!doctype html><html lang="zh-Hans" data-first-paint="light"><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + `<style>${css}</style><body><div id="root"></div><script>${code.replaceAll('</script', '<\\/script')}</script></body></html>`;
+}
+
+export type Access = { enabled: boolean } | 'failed' | undefined;
+
+/** A tab of the fixture site; every address of it answers with the same page. Script errors are collected in `errors`. */
+export async function openTab(browser: Browser, html: string, options: { width?: number; height?: number; access?: Access; touch?: boolean } = {}) {
+  const context = await browser.newContext({ viewport: { width: options.width ?? 1440, height: options.height ?? 900 }, hasTouch: options.touch });
+  const page: Page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => route.request().isNavigationRequest()
+    ? route.fulfill({ contentType: 'text/html', body: html }) : route.fulfill({ status: 204, body: '' }));
+  const access = 'access' in options ? options.access : { enabled: true };
+  await page.addInitScript(value => { (window as { testAccess?: unknown }).testAccess = value; }, access);
+  return { page, errors, close: () => context.close() };
+}

@@ -44,6 +44,7 @@ import { fusionReviewRouter } from './routers/fusionReview';
 import { fusionCompareRouter } from './routers/fusionCompare';
 import { connectorsRouter } from './routers/connectors';
 import { chatPhotosRouter } from './routers/chatPhotos';
+import { workspaceV3Router } from './routers/workspaceV3';
 
 /**
  * 主路由器
@@ -96,6 +97,7 @@ export const appRouter = router({
   // INTEGRATION-SHOTVIVA: the user's own connector state.
   connectors: connectorsRouter,
   chatPhotos: chatPhotosRouter,
+  workspaceV3: workspaceV3Router,
 });
 
 /**
