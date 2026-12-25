@@ -36,7 +36,9 @@ export const goalsAcceptInput = z.object({
     platform, weeks: z.array(z.number().int().min(0).max(1_000_000_000)).length(4),
     /** 0 = this platform has no goal in this stage yet. */
     expectedVersion: revision,
-    source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(),
+    source: z.enum(GOAL_SOURCES),
+    /** The finalized positioning the goal was made from. Nothing, or one that is no longer the current one: `GROWTH_POSITIONING_REQUIRED`. */
+    positioningVersionId: id.nullable(),
   }).strict()).min(1).max(GROWTH_PLATFORMS.length).refine(rows => unique(rows.map(row => row.platform))),
 }).strict();
 
@@ -113,6 +115,7 @@ export const lessonSaveInput = z.object({
 /** Stable error codes. A conflict comes with nothing changed: read the summary again and show the user what is different. */
 export const GROWTH_ERRORS = [
   'GROWTH_INPUT_INVALID', 'GROWTH_NOT_FOUND', 'GROWTH_OFF', 'GROWTH_REQUEST_REUSED', 'GROWTH_VERSION_CONFLICT',
+  'GROWTH_MEMBERSHIP_REQUIRED', 'GROWTH_POSITIONING_REQUIRED',
   'GROWTH_STAGE_OVERLAP', 'GROWTH_STAGE_ENDED', 'GROWTH_PAST_WEEK_CHANGED', 'GROWTH_GOAL_INVALID', 'GROWTH_GOAL_BELOW_PAST',
   'GROWTH_SLOT_TAKEN', 'GROWTH_WORK_PLANNED', 'GROWTH_WORK_DELETED', 'GROWTH_PLATFORM_MISMATCH', 'GROWTH_NOT_PUBLISHED',
   'GROWTH_POST_TAKEN', 'GROWTH_POST_DELETED', 'GROWTH_REASON_REQUIRED', 'GROWTH_TARGET_TAKEN', 'GROWTH_TRY_CLOSED', 'GROWTH_NO_DATA',

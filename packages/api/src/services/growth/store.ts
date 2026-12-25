@@ -1,0 +1,69 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { z } from 'zod';
+import { logger } from '../../lib/logger';
+import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
+  type lessonSaveInput, type publicationAttachInput, type publicationRecordInput, type publicationsPageInput, type reviewDecideInput,
+  type slotsSaveInput, type slotTakeInput, type trySettleInput } from '../../shared/growth/contract';
+
+/**
+ * GROWTH-LOOP (docs/launch/implementation/GROWTH_LOOP_CONTRACT.md): the only code that calls the growth_* database functions. Ownership,
+ * versions and repeated requests are decided inside those functions; this file only names them and turns refusals into stable codes.
+ */
+export class GrowthRefused extends Error {
+  constructor(readonly code: GrowthError) { super(code); this.name = 'GrowthRefused'; }
+}
+
+type Db = Pick<SupabaseClient, 'rpc'>;
+type WriteInputs = {
+  growth_accept_goals: z.output<typeof goalsAcceptInput>;
+  growth_save_slots: z.output<typeof slotsSaveInput>;
+  growth_take_slot: z.output<typeof slotTakeInput>;
+  growth_record_publication: z.output<typeof publicationRecordInput>;
+  growth_attach_post: z.output<typeof publicationAttachInput>;
+  growth_decide_review: z.output<typeof reviewDecideInput>;
+  growth_settle_try: z.output<typeof trySettleInput>;
+  growth_save_lesson: z.output<typeof lessonSaveInput>;
+};
+export type GrowthWrite = keyof WriteInputs;
+/** Ids and new versions only: the page reads the summary again for everything else. */
+type WriteResults = {
+  growth_accept_goals: { stageId: string; revision: number; goals: { id: string; platform: string; version: number }[] };
+  growth_save_slots: { stageId: string; planRevision: number };
+  growth_take_slot: { slotId: string; revision: number; workItemId: string };
+  growth_record_publication: { publications: { id: string; platform: string; state: string; revision: number }[] };
+  growth_attach_post: { publicationId: string; revision: number; postId: string | null; movedFrom: string | null };
+  growth_decide_review: { tryId: string; revision: number; lessonId: string | null; targetSlotId: string | null; targetWorkItemId: string | null };
+  growth_settle_try: { tryId: string; revision: number; state: string; lessonId: string | null };
+  growth_save_lesson: { lessonId: string; revision: number };
+};
+
+const KNOWN: ReadonlySet<string> = new Set(GROWTH_ERRORS);
+/** Only the function's name and the database's error code are logged: messages may carry ids or text. */
+function refused(call: string, error: { message?: string; code?: string } | null): GrowthRefused {
+  if (error?.message && KNOWN.has(error.message)) return new GrowthRefused(error.message as GrowthError);
+  if (error?.message === 'PUBLISH_MONITOR_ACCOUNT_CLOSED') return new GrowthRefused('GROWTH_OFF');
+  logger.error('api', 'growth_call_failed', { call, errorCode: error?.code?.slice(0, 20) ?? null });
+  return new GrowthRefused('GROWTH_UNAVAILABLE');
+}
+
+export async function writeGrowth<K extends GrowthWrite>(db: Db, actorId: string, call: K, input: WriteInputs[K]): Promise<WriteResults[K]> {
+  const { data, error } = await db.rpc(call, { a: actorId, p: input });
+  if (error || !data) throw refused(call, error);
+  return data as WriteResults[K];
+}
+
+export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
+  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from });
+  const parsed = error ? null : growthSummary.safeParse(data);
+  if (!parsed?.success) throw refused('growth_summary', error);
+  return parsed.data;
+}
+
+export async function readGrowthPublications(db: Db, actorId: string, input: z.output<typeof publicationsPageInput>) {
+  const { data, error } = await db.rpc('growth_publications_page',
+    { a: actorId, b: input.businessId, p_cursor: input.cursor, p_limit: input.limit });
+  const parsed = error ? null : publicationsPage.safeParse(data);
+  if (!parsed?.success) throw refused('growth_publications_page', error);
+  return parsed.data;
+}
