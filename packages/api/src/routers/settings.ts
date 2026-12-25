@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { validateReportPrice } from '../services/report/fees';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { planDetails, isNewPack } from '../services/payments/pricingV2';
+import { planDetails, isNewPack, activePacks } from '../services/payments/pricingV2';
 import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPackReadiness, legacyStripeCatalogReady, loadWaffoMembershipReadiness }
   from '../services/payments/stripeCatalog';
 import {
@@ -48,11 +48,12 @@ const creditPackageCatalogRowSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1),
   price: z.number().int().nonnegative(),
+  pricing_version: z.union([z.literal(1),z.literal(2)]).optional(),
   credits_amount: z.number().int().nonnegative(),
   bonus_credits: z.number().int().nonnegative().nullable(),
   is_popular: z.enum(['true', 'false']).nullable(),
   sort_order: z.number().int().nonnegative(),
-}).refine(row => row.credits_amount > 0 || isNewPack(row));
+}).refine(row => row.pricing_version === 2 ? isNewPack(row) : row.credits_amount > 0);
 
 const membershipPlanCatalogRowSchema = z.object({
   ...entitlementRowShape,
@@ -357,7 +358,7 @@ export const settingsRouter = router({
     try {
       result = await readClient
         .from('credit_packages')
-        .select('id, name, price, credits_amount, bonus_credits, is_popular, sort_order')
+        .select('*')
         .eq('active', 'true')
         .order('sort_order', { ascending: true })
         .order('price', { ascending: true });
@@ -392,15 +393,7 @@ export const settingsRouter = router({
         logger.warn('billing', 'settings_member_pack_prices_unavailable', {});
         return new Map<string, boolean>();
       }) : new Map<string, boolean>();
-    const activation = 'pricing_v2_enabled';
-    const v2 = packages.some(isNewPack);
-    if (v2) {
-      const flag = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin && await ctx.supabaseAdmin
-        .from('system_settings').select('value').eq('key', activation).maybeSingle();
-      if (!flag || flag.error || flag.data?.value !== true || !packages.every(isNewPack)) {
-        throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: CATALOG_UNAVAILABLE_MESSAGE });
-      }
-    }
+    const v2 = await activePacks(packages, ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return packages.map(pkg => ({
       ...(v2 && pkg.credits_amount === 0 ? { avatarSeconds: 600 } : {}),
       id: pkg.id,
