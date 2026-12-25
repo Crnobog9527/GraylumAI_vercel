@@ -126,7 +126,8 @@ function PaidPlanCard({ plan, billing, membershipHref, offers, founderUsd, strat
       <h3 className="font-medium">策略与报告</h3>
       <PointList points={[`每月 ${monthlyCredits(plan).toLocaleString('en-US')} 积分`, '可以生成完整运营策略报告', ...strategy]} />
       <h3 className="font-medium">数据与工具</h3>
-      <PointList points={[...tools, '可以购买积分包，享会员折扣']} />
+      <PointList points={[...tools, plan.pricingVersion !== 2 ? '可以购买积分包，享会员折扣'
+        : plan.level === 'gold' ? '积分包享九折，数字人加量包按原价购买' : '积分包按原价购买']} />
       {quote ? <p data-testid={`pricing-renewal-${plan.level}`} className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
         {quote.founder ? founderRenewal(quote.amount) : quote.renewal}</p> : null}
       {quote ? <p data-testid={`pricing-tax-${plan.level}`} className="text-xs" style={{ color: 'var(--text-tertiary)' }}>

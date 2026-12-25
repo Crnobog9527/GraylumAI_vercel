@@ -196,6 +196,13 @@ describe('second catalog', () => {
     expect(html).toContain('30 分钟，当月清零');
     expect(html).toContain('1,000 专供定位报告');
   });
+  it('limits the new credit pack discount to Gold and names the eligible product', () => {
+    const pro = { ...plan('pro', 199, 1990), pricingVersion: 2, avatarSeconds: 600, discount: 0 };
+    const html = renderToStaticMarkup(createElement(PricingPlans, { plans: [pro, gold], links: LINKS }));
+    expect(html).not.toContain('享会员折扣');
+    expect(html).toContain('积分包按原价购买');
+    expect(html).toContain('积分包享九折，数字人加量包按原价购买');
+  });
   it('keeps pack validity separate', () => {
     const html = renderToStaticMarkup(createElement(PricingCreditPacks, { plans: [gold], failed: false,
       packages: [{ id: 'addon', price: 69, credits: 0, bonus_credits: 0, avatarSeconds: 600 }] }));
