@@ -85,7 +85,7 @@ describe('changing a goal', () => {
 });
 
 describe('gap', () => {
-  const base = { startsOn: START, today: '2026-12-15', weeks: [900, 900, 900, 900] as GoalWeeks,
+  const base = { startsOn: START, today: '2026-12-15', weeks: [900, 900, 900, 900] as GoalWeeks, complete: true,
     slots: ['2026-12-02', '2026-12-04', '2026-12-06', '2026-12-09', '2026-12-11', '2026-12-13', '2026-12-16'] };
   it('splits a shortfall into fewer posts and weaker posts', () => {
     const gap = goalGap({ ...base, posts: [{ value: 200 }, { value: 200 }, { value: 200 }, { value: 200 }] });
@@ -98,6 +98,9 @@ describe('gap', () => {
   it('does not split without a due post or with a missing number', () => {
     expect(goalGap({ ...base, posts: [{ value: null }] })).toMatchObject({ dueValue: 1800, fromCount: null, fromResult: null });
     expect(goalGap({ ...base, today: START, posts: [] })).toMatchObject({ dueValue: 0, duePosts: 0, fromCount: null });
+  });
+  it('never calls data that has not arrived "posted too few"', () => {
+    expect(goalGap({ ...base, posts: [], complete: false })).toEqual({ dueValue: 1800, duePosts: 6, published: 0, fromCount: null, fromResult: null });
   });
   it('still expects a finished week that had no slots', () => {
     expect(goalGap({ ...base, slots: [], posts: [] }).dueValue).toBe(1800);

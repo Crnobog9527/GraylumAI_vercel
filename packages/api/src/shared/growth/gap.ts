@@ -8,6 +8,8 @@ export type GapInput = {
   slots: readonly string[];
   /** This platform's published posts; `breakout` posts count for the goal but say nothing about the usual level. */
   posts: readonly { value: number | null; breakout?: boolean }[];
+  /** `platformActual(...).complete`: false when posts may be missing altogether, which must never read as "posted too few". */
+  complete: boolean;
 };
 export type Gap = {
   dueValue: number; duePosts: number; published: number;
@@ -29,7 +31,7 @@ export function goalGap(input: GapInput): Gap {
   }
   const usual = input.posts.filter(post => !post.breakout), breakouts = input.posts.length - usual.length;
   const base = { dueValue: Math.round(dueValue), duePosts, published: input.posts.length };
-  if (duePosts === 0 || usual.some(post => post.value === null)) return { ...base, fromCount: null, fromResult: null };
+  if (duePosts === 0 || !input.complete || usual.some(post => post.value === null)) return { ...base, fromCount: null, fromResult: null };
   const each = dueValue / duePosts, expected = Math.max(0, duePosts - breakouts);
   const actual = usual.reduce((sum, post) => sum + (post.value ?? 0), 0);
   const fromCount = (usual.length - expected) * each;
