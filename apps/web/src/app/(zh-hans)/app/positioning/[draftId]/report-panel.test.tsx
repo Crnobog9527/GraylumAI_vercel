@@ -252,3 +252,16 @@ it("asks before closing a report with unsaved edits in the light dialog, never w
   expect(source).toContain("closeFocus.remember(); setConfirmClose(true)");
   expect(source).toContain("onCloseAutoFocus={closeFocus.onCloseAutoFocus}");
 });
+
+it("only renders the free diagnosis and title, never the document or export fallback", async () => {
+  const { ReportDialog } = await import("./report-panel");
+  const status = { executionId: saved, state: "completed", body: "PRIVATE", completeness: "complete", candidate: true,
+    restricted: true, diagnosis: { statement: "诊断结论", verdict: "可行", platform: "Instagram", reasons: ["平台理由"], sample: "一个题目" } };
+  const html = renderToStaticMarkup(<ReportDialog report={dialogReport({ status }) as never}
+    busy={false} onClose={() => {}} onTopics={() => {}} />);
+  expect(html).toContain("诊断结论");
+  expect(html).toContain("平台理由");
+  expect(html.split("一个题目")).toHaveLength(2);
+  expect(html).toContain("查看会员方案");
+  expect(html).not.toMatch(/PRIVATE|导出报告|编辑报告|定稿/);
+});

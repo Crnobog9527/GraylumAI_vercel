@@ -55,6 +55,7 @@ const startRefusals: Record<string, string> = {
   REPORT_BENCHMARKS_REQUIRED: "合格的对标账号还不到 3 个，报告没有开始生成。请回到对话里补充对标账号（换关键词或贴主页链接）；至少有 1 个合格对标、并且找过两轮仍不够时，可以在对话里选择用现有对标先生成。",
   REPORT_ALREADY_EXISTS: REPORT_ALREADY_EXISTS_NOTICE,
   REPORT_CREDITS: REPORT_CREDITS_NOTICE,
+  REPORT_DAILY_LIMIT: "今天的免费报告名额已满，请明天再来。没有扣积分。",
   REPORT_PRICE_CHANGED: "报告价格刚刚调整了，报告没有开始生成。请刷新页面看一下新的价格再生成。",
   REPORT_PRICE_REQUIRED: "报告价格还没有显示出来，报告没有开始生成。请刷新页面看到价格后再生成。",
 };
@@ -79,12 +80,16 @@ export function reportStartRefusal(cause: unknown): StartRefusal {
  */
 export function reportResultRefusal(result: unknown): StartRefusal | null {
   const code = result && typeof result === "object" ? (result as { code?: unknown }).code : null;
-  return typeof code === "string" && ["REPORT_MEMBERSHIP_REQUIRED", "REPORT_ENTITLEMENTS_UNAVAILABLE", "REPORT_SOURCE_CONFLICT"].includes(code)
+  return typeof code === "string" && [
+    "REPORT_MEMBERSHIP_REQUIRED", "REPORT_ENTITLEMENTS_UNAVAILABLE", "REPORT_SOURCE_CONFLICT", "REPORT_PRICE_CHANGED", "REPORT_DAILY_LIMIT",
+  ].includes(code)
     ? reportStartRefusal(new Error(code)) : null;
 }
 
 /** What the page reads of a report (use-turn-report.ts `turnReportStatus`). */
 export type ReportStatus = {
+  restricted?: boolean;
+  diagnosis?: import("./report-diagnosis").Diagnosis | null;
   executionId: string; state: string; cursor?: number | null; epoch?: number | null;
   body: string | null; completeness: string | null; candidate: boolean; code?: string | null;
   /** The fixed price of this report and whether it was charged or refunded (0295); null before it. */

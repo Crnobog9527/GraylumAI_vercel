@@ -215,3 +215,10 @@ describe("reportReadyAfter", async () => {
     }
   });
 });
+
+it("reports exhausted free capacity and changed quotes before and after admission", () => {
+  for (const code of ["REPORT_DAILY_LIMIT", "REPORT_PRICE_CHANGED"]) {
+    expect(reportResultRefusal({ code })).toEqual(reportStartRefusal(new Error(code)));
+    expect(reportResultRefusal({ code })?.text).toMatch(/名额已满|价格刚刚调整/);
+  }
+});

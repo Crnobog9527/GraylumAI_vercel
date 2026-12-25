@@ -15,7 +15,8 @@ import { reportTurnTracker } from "./turn-id-wait";
  */
 const READ_MS = 3000;
 const fetcher: typeof fetch = (...args) => globalThis.fetch(...args);
-export type TurnReport = { turnId: number; requestId: string; state: string; closeKind: string | null; delivered: boolean;
+export type TurnReport = Pick<ReportStatus, "restricted" | "diagnosis"> & {
+  turnId: number; requestId: string; state: string; closeKind: string | null; delivered: boolean;
   chargedCredits: number | null; settlement: string | null; fixedCredits: number | null; body: string | null };
 
 /** The report as the page reads a status: open states, then how it closed, and whether its fixed price was charged. */
@@ -26,6 +27,7 @@ export function turnReportStatus(report: TurnReport): ReportStatus {
   const fee = report.fixedCredits === null ? null : { credits: report.fixedCredits, chargedCredits: report.chargedCredits,
     state: report.settlement !== "done" ? "held" as const : report.chargedCredits ? "charged" as const : "refunded" as const };
   return { executionId: report.requestId, state, body: report.body, candidate: report.delivered, fee,
+    ...(report.restricted ? { restricted: true, diagnosis: report.diagnosis } : {}),
     completeness: report.delivered ? "complete" : stopped ? "stopped" : null };
 }
 
