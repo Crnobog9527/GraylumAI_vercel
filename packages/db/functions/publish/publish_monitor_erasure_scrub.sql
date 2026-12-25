@@ -8,9 +8,16 @@ CREATE OR REPLACE FUNCTION public.publish_monitor_erasure_scrub(a uuid)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE n integer; total integer:=0;
+DECLARE n integer; total integer:=0; t text;
 BEGIN
  PERFORM account_erasure_assert_closed(a);
+ -- GROWTH-LOOP: goals, plans, lessons and what links them hold no money and no provider state, so they go at once instead of
+ -- waiting for the brand row.
+ FOREACH t IN ARRAY ARRAY['growth_tries','growth_lessons','growth_publications','growth_plan_slots','growth_goals','growth_stages',
+  'growth_requests','growth_erased_posts'] LOOP
+  EXECUTE format('DELETE FROM public.%I WHERE actor_id=$1',t) USING a;
+  GET DIAGNOSTICS n=ROW_COUNT;total:=total+n;
+ END LOOP;
  -- Posts and snapshots go first through the prune loop; detach retained rows from the brand now. Deletion is a new
  -- cleanup episode (as in publish_monitor_disconnect): it must not inherit an exhausted takeover-disconnect retry count.
  UPDATE social_connections SET status='deleting',business_id=NULL,account_project_id=NULL,display_hint=NULL,
