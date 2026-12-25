@@ -54,6 +54,7 @@ const STUBS: Record<string, string> = {
     handleFileUpload() {}, removeAttachment() {} });`,
   '@/components/profile/ProfileShell': `export const ProfileShell = ({ children }) => children;`,
   '@/components/layout/GlobalBanner': `export default () => null;`,
+  '@/components/workspace-v3/try-workspace-link': `export const TryWorkspaceLink = () => null;`,
   '@/components/profile/ProfileSidebar': `export default () => null;`,
   '@/components/profile/PersonalInfoCard': `
     import { createElement } from 'react';

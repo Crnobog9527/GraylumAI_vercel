@@ -36,7 +36,7 @@ const LOGIN_ENTRY = ['/login', '/register', '/verify-email', '/forgot-password',
 const LOOKALIKES = ['/zh-twx', '/zh-tw-admin', '/aboutx', '/about-us', '/refunds', '/refund-policy-x', '/founders-x',
   '/graylum-vs-chatgptx', '/featuresx', '/features-admin', '/feature', '/blogs', '/blog-admin', '/apps', '/application'];
 const LOGGED_IN = ['/app', '/app/', '/app/profile', '/app/positioning', '/app/positioning/draft-1/topics', '/app/library',
-  '/app/runtime', '/app/workbench/search', '/app/publish-monitor/connect', '/app/expert-consult', '/admin', '/admin/users'];
+  '/app/runtime', '/app/workbench/search', '/app/publish-monitor/connect', '/app/expert-consult', '/app/workspace', '/admin', '/admin/users'];
 
 beforeEach(() => {
   getUser.mockResolvedValue({ data: { user: null } });
