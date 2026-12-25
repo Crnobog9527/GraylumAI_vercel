@@ -20,10 +20,10 @@ function caller(signedIn = true) {
     supabaseAdmin: client, hasSupabaseAdminPrivileges: true } as never);
 }
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
-it('allows only the staging binding and its integration preview', () => {
+it('requires staging bindings on a deployment', () => {
   expect(allowsFirstLoopHost({})).toBe(false);
   expect(allowsFirstLoopHost(env)).toBe(true);
-  expect(allowsFirstLoopHost({ ...env, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/w6-d7-flow' })).toBe(true);
+  expect(allowsFirstLoopHost({ ...env, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/w6-d7-flow' })).toBe(false);
   for (const key of Object.keys(env)) expect(allowsFirstLoopHost({ ...env, [key]: 'other' }), key).toBe(false);
 });
 it('requires authentication, an explicit listing and fresh paid access', async () => {
@@ -38,4 +38,13 @@ it('requires authentication, an explicit listing and fresh paid access', async (
   paid.mockResolvedValue({ level: 'pro' });
   expect(await caller().access()).toEqual({ actor: id });
   expect(paid).toHaveBeenCalledWith(expect.anything(), id);
+});
+
+it('accepts only the isolated local simulator with all origins on loopback', () => {
+  const local = { NODE_ENV: 'development', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:3011',
+    NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:3012', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3013' };
+  expect(allowsFirstLoopHost(local)).toBe(true);
+  for (const key of Object.keys(local)) expect(allowsFirstLoopHost({ ...local, [key]: 'https://external.example' })).toBe(false);
+  expect(allowsFirstLoopHost({ ...local, VERCEL: '1' })).toBe(false);
+  expect(allowsFirstLoopHost({ ...local, V3_RUNTIME_PRODUCTION_DATABASE_HOST: 'other' })).toBe(false);
 });

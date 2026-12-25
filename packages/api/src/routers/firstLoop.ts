@@ -5,6 +5,14 @@ import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 
 // Read-only sample. No production target, provider call, publish job or real work mutation.
 export function allowsFirstLoopHost(env: Record<string, string | undefined>) {
+  // The isolated acceptance runner has three different loopback origins. It still needs the
+  // workspace allowlist and a subscribed test user, exactly as on staging.
+  if (!env.VERCEL && env.NODE_ENV === 'development' && env.SIM_KEEP_COMPILED === '1'
+    && !env.V3_RUNTIME_PRODUCTION_PROJECT_ID && !env.V3_RUNTIME_PRODUCTION_DATABASE_HOST
+    && !env.V3_RUNTIME_STAGING_PROJECT_ID && !env.V3_RUNTIME_STAGING_DATABASE_HOST) {
+    return [env.SIM_ORIGIN, env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_APP_URL]
+      .every(origin => /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin ?? ''));
+  }
   const database = env.V3_RUNTIME_STAGING_DATABASE_HOST;
   return env.VERCEL === '1' && env.VERCEL_PROJECT_PRODUCTION_URL === 'auth-staging.graylum.com'
     && env.VERCEL_GIT_REPO_OWNER === 'Crnobog9527' && env.VERCEL_GIT_REPO_SLUG === 'GraylumAI_vercel'
@@ -12,8 +20,7 @@ export function allowsFirstLoopHost(env: Record<string, string | undefined>) {
     && !env.V3_RUNTIME_PRODUCTION_PROJECT_ID && !env.V3_RUNTIME_PRODUCTION_DATABASE_HOST
     && !!database && /^[a-z0-9]+\.supabase\.co$/.test(database)
     && [`https://${database}`, `https://${database}/`].includes(env.NEXT_PUBLIC_SUPABASE_URL ?? '')
-    && (env.VERCEL_GIT_COMMIT_REF === 'staging'
-      || (env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'codex/w6-d7-flow'));
+    && env.VERCEL_GIT_COMMIT_REF === 'staging';
 }
 
 export const firstLoopRouter = router({
