@@ -33,6 +33,9 @@ BEGIN
    SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
   END IF;
   IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  -- Advice can only be carried out by something that is not out yet.
+  IF EXISTS(SELECT 1 FROM growth_publications WHERE work_item_id=w AND platform=g.platform AND state IN ('published','unknown'))
+   THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE state='accepted' AND (target_slot_id=sl.id OR target_work_item_id=w
     OR (publication_id=g.id AND variable=p->>'variable'))) THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
   l:=(p->>'lessonId')::uuid;

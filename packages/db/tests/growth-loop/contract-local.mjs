@@ -287,15 +287,14 @@ try {
     const m = await member();
     const bench = await v("INSERT INTO social_connections(actor_id,business_id,role,source,platform,profile_ref,status,consent_read) VALUES($1,$2,'benchmark','tikhub','tiktok','rival','connected',true) RETURNING id v", [m.a, m.business]);
     await post(m, 'tiktok', { connection: bench, source: 'tikhub', metrics: { views: 1e6 } });
-    const j = await job(m, await work(m), ['tiktok']);
+    const target = await work(m), from = await manual(m, await work(m), 'tiktok');
+    const d = await decide(m, from.id, { kind: 'work', id: target }), j = await job(m, target, ['tiktok']);
     await record(m, j);
     await receipt(j, { state: 'completed', provider: 'sim_g27', results: { [m.connections.tiktok]: { status: 'published' } } });
     const s = await post(m, 'tiktok', { publishId: 'sim_g27', metrics: { views: 5000 } });
     const all = await summary(m);
     assert.deepEqual(all.days, []);
     assert.deepEqual([all.publications[0].simulated, all.publications[0].postId], [true, s]);
-    const from = await manual(m, await work(m), 'tiktok'), target = all.publications[0].workItemId;
-    const d = await decide(m, from.id, { kind: 'work', id: target });
     await refused(settle(m, d.tryId, { kind: 'settled', carriedOut: true, publicationId: all.publications[0].id, outcome: 'better' }), 'GROWTH_NO_DATA');
   });
   await it('28 a disconnected platform keeps its goal and its publication; its numbers are gone, not zero', async () => {
@@ -328,6 +327,18 @@ try {
     const { id: found } = await c.query("SELECT id FROM social_posts WHERE post_url='https://www.youtube.com/watch?v=g42'").then(x => x.rows[0]);
     await run('attach_post', m, { publicationId: old.id, postId: found, expectedRevision: old.revision, reason: null });
     assert.deepEqual((await summary(m)).waiting.map(x => x.platform), ['tiktok']);
+  });
+
+  await it('43 an account still being read page by page has no day it is read through, however recent its last success', async () => {
+    const m = await member();
+    const set = (cursor, days) => c.query('UPDATE social_connections SET refresh_cursor=$2,last_success_at=now()-make_interval(days=>$3) WHERE id=$1', [m.connections.x, cursor, days]);
+    const through = async () => { const s = await summary(m); return [s.today, s.connections.find(x => x.platform === 'x').readThrough]; };
+    const day = back => v("SELECT to_char((now() AT TIME ZONE 'UTC')::date-$1::int,'YYYY-MM-DD') v", [back]);
+    assert.deepEqual(await through(), [await day(0), null], 'never read');
+    await set('older-posts', 0);
+    assert.deepEqual(await through(), [await day(0), null], 'stopped at the daily page cap');
+    await set(null, 2);
+    assert.deepEqual(await through(), [await day(0), await day(3)], 'read to its end two days ago');
   });
 
   // ---------------------------------------------------------------- review to the next step
@@ -395,8 +406,28 @@ try {
     await refused(save(other, { op: 'add', platform: null, statement: 'same id' }), 'GROWTH_INPUT_INVALID');
     await save(u, { op: 'choose', expectedRevision: 1, choice: 'off' });
     await refused(save(u, { op: 'edit', expectedRevision: 1, statement: 'late' }), 'GROWTH_VERSION_CONFLICT');
-    await save(u, { op: 'remove', expectedRevision: 2 });
+    await save(u, { op: 'edit', expectedRevision: 2, statement: 'my own better rule' });
+    await save(u, { op: 'remove', expectedRevision: 3 });
     assert.equal(count((await summary(u)).lessons, l => l.id === lessonId), 0);
+  });
+  await it('44 one real publication is one sample, and advice for something already out is refused', async () => {
+    const m = await member(), from = await manual(m, await work(m), 'x'), w = await work(m), url = 'https://x.com/i/status/44';
+    await goals(m, [['x', [1, 1, 1, 1]]]);
+    const d = await decide(m, from.id, { kind: 'work', id: w }), p = await manual(m, w, 'x', { url });
+    await post(m, 'x', { url, metrics: { impressions: 90 } });
+    const win = async tryId => settle(m, tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: 'better' }, { expectedRevision: (await row('growth_tries', tryId)).revision });
+    await win(d.tryId);
+    await refused(decide(m, from.id, { kind: 'work', id: w }, { lessonId: d.lessonId }), 'GROWTH_TARGET_PUBLISHED');
+    const s = await slot(m), again = await decide(m, from.id, { kind: 'slot', id: s }, { lessonId: d.lessonId });
+    await take(m, s, w);
+    await refused(win(again.tryId), 'GROWTH_RESULT_COUNTED');
+    assert.equal((await row('growth_lessons', d.lessonId)).better, 1);
+  });
+  await it('45 the sentence of a tested lesson cannot be swapped under its count', async () => {
+    const l = await row('growth_lessons', d1.lessonId), edit = statement => run('save_lesson', u, { change: { op: 'edit', lessonId: l.id, expectedRevision: l.revision, statement } });
+    await refused(edit('use another cover'), 'GROWTH_LESSON_TESTED');
+    const now = await row('growth_lessons', l.id);
+    assert.deepEqual([now.statement, now.better, now.revision], [l.statement, l.better, l.revision]);
   });
 
   // ---------------------------------------------------------------- deleting a work

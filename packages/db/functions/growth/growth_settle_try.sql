@@ -22,7 +22,7 @@ BEGIN
   IF r->>'kind' IS DISTINCT FROM 'settled' OR o IS NULL OR (r->>'carriedOut')::boolean IS NULL OR (o<>'insufficient' AND NOT (r->>'carriedOut')::boolean) THEN
    PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   IF r->>'publicationId' IS NOT NULL THEN
-   SELECT * INTO g FROM growth_publications WHERE id=(r->>'publicationId')::uuid AND business_id=b;
+   SELECT * INTO g FROM growth_publications WHERE id=(r->>'publicationId')::uuid AND business_id=b FOR UPDATE;
    IF g.id IS NULL OR g.work_item_id IS DISTINCT FROM t.target_work_item_id THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF g.platform<>t.platform THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
   END IF;
@@ -30,6 +30,9 @@ BEGIN
   -- A pretend publish proves nothing, whatever numbers it carries.
   IF o<>'insufficient' AND (g.id IS NULL OR g.simulated OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
     AND m.metrics ? CASE WHEN g.platform='x' THEN 'impressions' ELSE 'views' END)) THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
+  -- One real publication is one sample, however many decisions name it.
+  IF o<>'insufficient' AND EXISTS(SELECT 1 FROM growth_tries WHERE result_publication_id=g.id AND state='settled' AND outcome<>'insufficient')
+   THEN PERFORM growth_refuse('GROWTH_RESULT_COUNTED'); END IF;
   UPDATE growth_tries SET state='settled',outcome=o,carried_out=(r->>'carriedOut')::boolean,result_publication_id=g.id,revision=revision+1,
    updated_at=clock_timestamp() WHERE id=t.id RETURNING * INTO t;
   UPDATE growth_lessons SET better=better+(o='better')::int,same=same+(o='same')::int,worse=worse+(o='worse')::int,revision=revision+1,

@@ -571,6 +571,9 @@ BEGIN
    SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
   END IF;
   IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  -- Advice can only be carried out by something that is not out yet.
+  IF EXISTS(SELECT 1 FROM growth_publications WHERE work_item_id=w AND platform=g.platform AND state IN ('published','unknown'))
+   THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE state='accepted' AND (target_slot_id=sl.id OR target_work_item_id=w
     OR (publication_id=g.id AND variable=p->>'variable'))) THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
   l:=(p->>'lessonId')::uuid;
@@ -606,7 +609,7 @@ BEGIN
   IF r->>'kind' IS DISTINCT FROM 'settled' OR o IS NULL OR (r->>'carriedOut')::boolean IS NULL OR (o<>'insufficient' AND NOT (r->>'carriedOut')::boolean) THEN
    PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   IF r->>'publicationId' IS NOT NULL THEN
-   SELECT * INTO g FROM growth_publications WHERE id=(r->>'publicationId')::uuid AND business_id=b;
+   SELECT * INTO g FROM growth_publications WHERE id=(r->>'publicationId')::uuid AND business_id=b FOR UPDATE;
    IF g.id IS NULL OR g.work_item_id IS DISTINCT FROM t.target_work_item_id THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF g.platform<>t.platform THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
   END IF;
@@ -614,6 +617,9 @@ BEGIN
   -- A pretend publish proves nothing, whatever numbers it carries.
   IF o<>'insufficient' AND (g.id IS NULL OR g.simulated OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
     AND m.metrics ? CASE WHEN g.platform='x' THEN 'impressions' ELSE 'views' END)) THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
+  -- One real publication is one sample, however many decisions name it.
+  IF o<>'insufficient' AND EXISTS(SELECT 1 FROM growth_tries WHERE result_publication_id=g.id AND state='settled' AND outcome<>'insufficient')
+   THEN PERFORM growth_refuse('GROWTH_RESULT_COUNTED'); END IF;
   UPDATE growth_tries SET state='settled',outcome=o,carried_out=(r->>'carriedOut')::boolean,result_publication_id=g.id,revision=revision+1,
    updated_at=clock_timestamp() WHERE id=t.id RETURNING * INTO t;
   UPDATE growth_lessons SET better=better+(o='better')::int,same=same+(o='same')::int,worse=worse+(o='worse')::int,revision=revision+1,
@@ -636,6 +642,9 @@ BEGIN
  ELSE
   IF l.id IS NULL OR l.business_id<>b THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF l.revision IS DISTINCT FROM (x->>'expectedRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  -- What was tested is this very sentence: another sentence starts its own count as another lesson.
+  IF x->>'op'='edit' AND l.statement IS DISTINCT FROM x->>'statement' AND (l.better+l.same+l.worse>0
+    OR EXISTS(SELECT 1 FROM growth_tries WHERE lesson_id=k AND state IN ('accepted','settled'))) THEN PERFORM growth_refuse('GROWTH_LESSON_TESTED'); END IF;
   IF x->>'op'='edit' THEN UPDATE growth_lessons SET statement=x->>'statement',revision=revision+1,updated_at=clock_timestamp() WHERE id=k RETURNING * INTO l;
   ELSIF x->>'op'='choose' THEN UPDATE growth_lessons SET choice=x->>'choice',revision=revision+1,updated_at=clock_timestamp() WHERE id=k RETURNING * INTO l;
   ELSIF x->>'op'='remove' THEN DELETE FROM growth_lessons WHERE id=k;
@@ -700,7 +709,7 @@ BEGIN
   (SELECT coalesce(jsonb_agg(jsonb_build_object('platform',platform,'posts',n) ORDER BY platform),'[]')
    FROM (SELECT platform,count(*) AS n FROM posts WHERE on_day IS NULL GROUP BY platform) u)
  INTO days,undated;
- RETURN jsonb_build_object('contractVersion',1,'businessId',b,'asOf',now(),
+ RETURN jsonb_build_object('contractVersion',1,'businessId',b,'asOf',now(),'today',today,
   'stage',CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id',s.id,'number',s.number,'startsOn',s.starts_on,'timeZone',s.time_zone,
    'revision',s.revision,'planRevision',s.plan_revision) END,
   'goals',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',g.id,'platform',g.platform,'version',g.version,'weeks',to_jsonb(g.weeks),'source',g.source,
@@ -710,7 +719,9 @@ BEGIN
     'direction',l.direction,'title',l.title,'state',l.state,'workItemId',l.work_item_id) ORDER BY l.planned_on,l.id),'[]')
    FROM growth_plan_slots l WHERE l.stage_id=s.id),
   'days',days,'daysFrom',since,'undated',undated,
-  'connections',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,'lastSuccessAt',c.last_success_at)
+  'connections',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,'lastSuccessAt',c.last_success_at,
+    -- The last day that was over when the account was read to its end. None while older posts are still being read page by page.
+    'readThrough',CASE WHEN c.refresh_cursor IS NULL THEN (c.last_success_at AT TIME ZONE tz)::date-1 END)
     ORDER BY c.platform,c.id),'[]') FROM social_connections c WHERE c.business_id=b AND c.actor_id=a AND c.role='own' AND c.status<>'deleting'
     AND c.platform IN ('instagram','tiktok','youtube','x')),
   'publications',(SELECT coalesce(jsonb_agg(growth_publication_view(x) ORDER BY x.created_at DESC,x.id DESC),'[]')
