@@ -1,0 +1,66 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {localDb,root} from '../runtime-view-perf/local-db.mjs';
+const db=await localDb(),c=db.client;
+const {Pool}=createRequire(resolve(root,'package.json'))('pg');
+const pool=new Pool({host:c.host,port:c.port,user:'postgres',database:c.database,max:20});
+const one=async(sql,args=[],client=c)=>(await client.query(sql,args)).rows[0]?.v;
+const setting=(key,v)=>c.query('insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value',[key,JSON.stringify(v)]);
+const actor=randomUUID(),plan=randomUUID(),pack=randomUUID();
+const total=()=>one('select sum(available)::int v from avatar_balance($1)',[actor]);
+const hold=(intent,duration,quality='turbo',confirmed=duration,conn=c)=>
+ one('select avatar_hold($1,$2,$3,$4,$5) v',[actor,intent,quality,duration,confirmed],conn);
+const step=(intent,action,duration=null,receipt=null,conn=c)=>
+ one('select avatar_transition($1,$2,$3,$4,$5) v',[actor,intent,action,duration,receipt],conn);
+try{
+ await c.query('insert into profiles(id,credits) values ($1,0)',[actor]);
+ const issue=()=>c.query("select avatar_issue($1,$2,1,current_date-10,current_date+20,600)",[actor,plan]);
+ await issue();await issue();
+ assert.equal(await total(),600);
+ await assert.rejects(hold(randomUUID(),10),/DISABLED/);
+ await setting('pricing_v2_enabled',true);
+ const first=randomUUID();
+ await assert.rejects(hold(first,255,'pro'),/CONFIRM/);
+ await hold(first,255,'pro',510);
+ await step(first,'send');
+ await step(first,'success',255,randomUUID());
+ assert.equal(await total(),90);
+ const intents=Array.from({length:20},()=>randomUUID());
+ const results=await Promise.allSettled(intents.map(id=>hold(id,90,'turbo',90,pool)));
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1,JSON.stringify(results));
+ assert.ok(results.every(r=>r.status==='fulfilled'||/INSUFFICIENT/.test(r.reason.message)));
+ const winner=intents[results.findIndex(x=>x.status==='fulfilled')];
+ assert.equal(await total(),0);
+ const dispatches=await Promise.all(intents.map(()=>step(winner,'send',null,null,pool)));
+ assert.equal(dispatches.filter(x=>x.dispatch).length,1);
+ await step(winner,'timeout');
+ assert.equal((await step(winner,'send')).dispatch,false);
+ assert.equal(await hold(winner,90),'unknown');
+ await assert.rejects(hold(winner,80),/CONFLICT/);
+ await assert.rejects(step(winner,'failure'),/EVIDENCE/);
+ await assert.rejects(step(winner,'success',91,randomUUID()),/LIMIT/);
+ await c.query("update avatar_lots set ends=now()-interval '1second' where order_id=$1",[plan]);
+ await c.query("select avatar_issue($1,$2,0,current_date-10,null,600)",[actor,pack]);
+ await c.query("select avatar_issue($1,$2,2,current_date,current_date+30,600)",[actor,plan]);
+ const receipt=randomUUID();
+ await step(winner,'failure',null,receipt);
+ await step(winner,'failure',null,receipt);
+ assert.equal(await total(),1200);
+ assert.equal(await one("select ends=starts+interval '12 months' v from avatar_lots where order_id=$1",[pack]),true);
+ const later=randomUUID(),proof=randomUUID();
+ await hold(later,350,'pro',700);
+ assert.equal(await one('select available v from avatar_balance($1) where pack',[actor]),500);
+ await step(later,'send');
+ await setting('pricing_v2_enabled',false);
+ await step(later,'success',320,proof);
+ await step(later,'success',320,proof);
+ assert.equal(await total(),560);
+ await assert.rejects(step(later,'failure',null,proof),/CONFLICT/);
+ await c.query('update avatar_lots set revoked=now() where order_id=$1',[pack]);
+ assert.equal(await total(),0);
+ assert.equal(await one('select sum(charged)::int v from avatar_allocations'),1150);
+ console.log('PASS 20 clients, 90 seconds, duplicate dispatch, expiry, late reversal, cap, plan before pack, refund exclusion');
+}finally{await pool.end();await db.close();}
