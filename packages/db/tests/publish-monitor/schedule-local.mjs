@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { localDb, read, root } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
+import { growthMigration } from '../growth-loop/fixtures.mjs';
 import { fixtureSql, scheduleMigrationPath } from './fixtures.mjs';
 
 const entry = ['publish_monitor_schedule_prepare(uuid,uuid,timestamp with time zone,text,integer)',
@@ -101,6 +102,7 @@ try {
   const before = await v(catalogSql);
   await c.query(read(scheduleMigrationPath()));
   await c.query(read(scheduleMigrationPath()));
+  await c.query(read(growthMigration())); // GROWTH-LOOP redefines its two erasure functions
   assert.deepEqual(await v(catalogSql), before);
   report.checks.push('the migration runs twice on the built database with an unchanged catalog');
   for (const f of [...entry, ...internal]) {

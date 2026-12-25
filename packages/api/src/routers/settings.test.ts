@@ -65,6 +65,9 @@ describe('billing unit setting validation', () => {
   };
 
   it.each([
+    ['pricing_v2_enabled', true], ['free_report_daily_limit', -1], ['free_report_daily_limit', 1.1],
+    ['free_report_daily_limit', '1e4'], ['free_report_daily_limit', null], ['free_report_daily_limit', '1000000'],
+    ['free_report_daily_limit', []], ['free_report_daily_limit', ''],
     ['billing_credits_per_usd', '0'], ['billing_credits_per_usd', '-1'], ['billing_credits_per_usd', '1e3'],
     ['billing_token_price_multiplier', '0'], ['billing_token_price_multiplier', '20.01'],
     ['billing_token_price_multiplier', '1.234'], ['billing_token_price_multiplier', ''], ['billing_token_price_multiplier', null],
@@ -75,6 +78,13 @@ describe('billing unit setting validation', () => {
     const caller = callerWithFailingWriterRead(upsert);
     await expect(caller.updateSystemSettingsBulk([{ key, value }])).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(caller.updateSystemSettings({ key, value })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([0, '0', '50', 999999])('accepts a report limit of %j only after writer validation', async value => {
+    const upsert = vi.fn();
+    const caller = callerWithFailingWriterRead(upsert);
+    await expect(caller.updateSystemSettings({key:'free_report_daily_limit',value})).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
     expect(upsert).not.toHaveBeenCalled();
   });
 
