@@ -449,11 +449,13 @@ export const settingsRouter = router({
       'membership_plans',
     );
 
+    const versioned = plans.some(plan => plan.pricing_version === 2);
+    const planIds = plans.map(plan => plan.id);
     const priceRefs = stripeReady && ctx.hasSupabaseAdminPrivileges
       ? await swallow('stripe_prices_read_failed', loadConfiguredStripePrices({ db: ctx.supabaseAdmin,
-        kind: 'membership_plan', ids: plans.map(plan => plan.id) }), new Map<string, string>()) : new Map<string, string>();
+        kind: 'membership_plan', versioned, ids: planIds }), new Map<string, string>()) : new Map<string, string>();
     const emergencyReady = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
-      ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, plans.map(plan => plan.id)), undefined) : undefined;
+      ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, planIds, versioned), undefined) : undefined;
     // Site-wide switches, the same on every plan: only these two booleans of fusion_settings are public (off when unreadable).
     const fusion = await readFusionSwitches(ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return plans.map(plan => ({

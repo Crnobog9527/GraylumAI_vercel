@@ -7,6 +7,8 @@
  * `transition: 'upgrade'` and the Pro subscription id (#847 MIGRATION-PLAN §3).
  */
 export type MethodMembershipRow = {
+  pricingVersion?: number | null;
+  renewalPrice?: { monthly: number; yearly: number };
   subscription_id: string;
   purchase_membership_level: string;
   payment_method: string;
