@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_WORKSPACE } from './sample-data';
-import { fansTotal, formatChange, formatNumber, monthRange, NO_DATA, platformMonth, scopeMonth } from './summary-totals';
+import { fansTotal, formatChange, formatNumber, leftOut, monthRange, NO_DATA, platformMonth, scopeMonth } from './summary-totals';
 import type { BrandSummary, PlatformPublication } from './workspace-types';
 
 const { asOf, brands: [bakery, plants] } = SAMPLE_WORKSPACE;
@@ -64,6 +64,13 @@ describe('missing is not zero', () => {
   });
   it('a total says how many posts it leaves out', () => {
     expect(scopeMonth(brand([[post('tiktok')], [post('tiktok', { reach: null })]]), 'all', asOf).views).toEqual({ value: 100, posts: 2, missing: 1 });
+  });
+  it('a card says which of its numbers leaves posts out, each on its own', () => {
+    const note = (...posts: Partial<PlatformPublication>[]) => leftOut('tiktok', platformMonth(brand(posts.map(over => [post('tiktok', over)])), 'tiktok', asOf));
+    expect(note({ likes: 10 }, { likes: null })).toBe('本月获赞有 1 条暂无数据，没算进去');
+    expect(note({ likes: 10 }, { reach: null, likes: null }, { likes: null })).toBe('本月播放有 1 条、本月获赞有 2 条暂无数据，没算进去');
+    expect(note({ likes: 10 }, { likes: 0 })).toBeNull();
+    expect(note({ likes: null })).toBeNull();
   });
   it('followers are summed over the platforms that gave them', () => {
     expect(fansTotal(bakery)).toEqual({ value: 1379 + 2143 + 146, known: 3 });

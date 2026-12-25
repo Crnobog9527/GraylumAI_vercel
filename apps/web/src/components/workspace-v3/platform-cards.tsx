@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react';
 import { PlatformIcon } from './platform-icon';
 import { PLATFORM_IDS, PLATFORMS } from './platforms';
 import styles from './platform-cards.module.css';
-import { formatChange, formatNumber, monthRange, platformMonth } from './summary-totals';
+import { formatChange, formatNumber, leftOut, monthRange, platformMonth } from './summary-totals';
 import { workspaceHistory } from './workspace-history';
 import type { BrandSummary, PlatformAccount, PlatformId, PlatformScope } from './workspace-types';
 
@@ -24,7 +24,7 @@ function PlatformCard({ account, brand, asOf, on, small, onPick }: {
   const numbers = [
     [formatNumber(reach.value), words.monthReach], [formatNumber(likes.value), words.monthLikes], [formatNumber(posts), words.monthPosts],
   ].slice(posts ? 0 : 3).concat([[formatChange(weekNewFans), '本周新增']]);
-  const left = reach.value !== null && reach.missing > 0 ? `有 ${reach.missing} 条暂无数据，没算进去` : null;
+  const left = leftOut(platform, { reach, likes });
   const label = [`${words.name}，${name}，${words.fans} ${formatNumber(fans)}`, `本月 ${monthRange(asOf).label}`, posts ? null : '这个月还没发',
     ...numbers.map(([value, what]) => `${what} ${value}`), left].filter(Boolean).join('，');
   return (

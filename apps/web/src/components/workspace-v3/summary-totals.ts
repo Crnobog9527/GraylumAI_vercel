@@ -58,4 +58,10 @@ export function formatNumber(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return NO_DATA;
   return Math.abs(value) < 100_000 ? value.toLocaleString('en-US') : `${Math.trunc(value / 1000) / 10} 万`;
 }
+/** What a platform's month leaves out, by the platform's own words for its numbers. null: every number shown is whole (or says 暂无数据 itself). */
+export function leftOut(platform: PlatformId, { reach, likes }: { reach: Total; likes: Total }): string | null {
+  const parts = ([[reach, PLATFORMS[platform].monthReach], [likes, PLATFORMS[platform].monthLikes]] as const)
+    .filter(([total]) => total.value !== null && total.missing > 0).map(([total, what]) => `${what}有 ${total.missing} 条`);
+  return parts.length ? `${parts.join('、')}${NO_DATA}，没算进去` : null;
+}
 export const formatChange = (value: number | null) => typeof value === 'number' && value > 0 ? `+${formatNumber(value)}` : formatNumber(value);
