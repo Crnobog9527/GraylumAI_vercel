@@ -9,6 +9,21 @@ CREATE OR REPLACE FUNCTION public.pay_common_snapshot_valid(v jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+  IF v ? 'pricingVersion' THEN
+    IF v->'pricingVersion' IS DISTINCT FROM '2'::jsonb OR v->'bonus_credits' IS DISTINCT FROM '0'::jsonb
+       OR v->>'currency' IS DISTINCT FROM 'usd' OR v->'price' IS NULL OR v->'discount' IS NULL THEN RETURN false; END IF;
+    IF v->>'item_type'='membership_plan' THEN
+      IF NOT (coalesce((v->'avatarSeconds',v->'credits') IN (
+          ('600'::jsonb, to_jsonb(CASE v->>'billing_cycle' WHEN 'yearly' THEN 120000 ELSE 10000 END)),
+          ('1800'::jsonb,to_jsonb(CASE v->>'billing_cycle' WHEN 'yearly' THEN 360000 ELSE 30000 END))),false)) THEN RETURN false; END IF;
+    ELSIF v->>'packKind'='avatar' THEN
+      IF v->'avatarSeconds' IS DISTINCT FROM '600'::jsonb OR v->'credits' IS DISTINCT FROM '0'::jsonb
+       OR (v->>'price')::numeric<>69 OR (v->>'discount')::numeric<>0 THEN RETURN false; END IF;
+      v:=v-'packKind';
+    ELSIF v ? 'avatarSeconds' OR coalesce(v->>'credits','') NOT IN ('2900','9900') THEN RETURN false;
+    END IF;
+    v:=v-'pricingVersion'-'avatarSeconds';
+  END IF;
   IF v IS NULL THEN RETURN true; END IF;
   IF jsonb_typeof(v) <> 'object' OR NOT v ?& ARRAY['version','item_type','item_id','item_updated_at','billing_cycle',
     'currency','unit','price','discount','tax_behavior','credits','bonus_credits']
