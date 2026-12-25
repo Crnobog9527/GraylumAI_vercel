@@ -21,5 +21,6 @@ BEGIN
   AND g.accounting_state='trusted' AND credit_grant_quarantined(g);
  -- Held refund packs and in-flight dispute holds. A new kind of hold is added here, and only here.
  held:=held+credit_package_refund_hold(p_user)+pay_dispute_pending_hold(p_user);
- RETURN (balance-held)::integer;
+ -- A grant's restriction survives a rollout pause. Only admission removes the earmark, under the profile lock.
+ RETURN (balance-held-coalesce((SELECT credits FROM public.report_reservations WHERE request_id IS NULL AND actor_id=p_user),0))::integer;
 END $function$;

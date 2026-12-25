@@ -1,0 +1,77 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {localDb,read,root} from '../runtime-view-perf/local-db.mjs';
+const db=await localDb(),c=db.client;
+const {Pool}=createRequire(resolve(root,'package.json'))('pg');
+const pool=new Pool({host:c.host,port:c.port,user:'postgres',database:c.database,max:20});
+const one=async(sql,args=[],client=c)=>(await client.query(sql,args)).rows[0]?.v;
+const setting=(key,v)=>c.query('insert into system_settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value',[key,JSON.stringify(v)]);
+async function user(){
+ const id=randomUUID();
+ await c.query('insert into profiles(id,credits) values($1,0)',[id]);
+ await c.query('select opening_grant_claim($1,$2)',[id,JSON.stringify([{kind:'email',key_version:'one',digest:randomBytes(32).toString('hex')}])]);
+ return id;
+}
+const balance=id=>one("select credit_available($1) v",[id]);
+try{
+ db.sql(read('packages/db/tests/content-erasure/fixture.sql'));
+ db.sql(read('packages/db/tests/turn-core/report-fixture.sql'));
+ await setting('signup_gift_daily_cap',100);
+ assert.equal(await balance(await user()),500);
+ await setting('pricing_v2_enabled',true);
+ await setting('free_report_daily_limit',1);
+ const cases=[];
+ for(let i=0;i<20;i++){
+  const id=await user(), request=randomUUID();
+  assert.equal(await balance(id),700);
+  assert.equal(await one('select credits v from profiles where id=$1',[id]),1700);
+  const s=await one('select turn_test.report_source($1) v',[id]);
+  await c.query("update profiles set membership_level='free' where id=$1",[id]);
+  const policy={reportV2:true,freeReport:true,q:100,gCredits:1000,minCredits:1000,fixedCredits:1000,uTurnUsd:4,uModelCredits:2000,
+   historyItems:0,inputBytes:1000,limits:{model:1,paidTools:0,freeTools:0},
+   stopLoss:{limitUsd:1000,p:8,poolSize:8,uFastUsd:1,uBigUsd:5},report:{projectId:s.project,roundId:s.round,moduleId:s.module}};
+  cases.push({id,open:()=>one("select turn_open($1,$2,$3,'report',$4) v",[id,s.session,request,policy],pool)});
+ }
+ const results=await Promise.allSettled(cases.map(x=>x.open()));
+ const successes=results.filter(x=>x.status==='fulfilled');
+ if(!successes.length) throw results[0].reason;
+ assert.equal(successes.length,1);
+ for(const r of results) if(r.status==='rejected')assert.match(r.reason.message,/REPORT_DAILY_LIMIT/);
+ const winner=cases[results.indexOf(successes[0])],t=successes[0].value;
+ assert.equal(t.reservedCredits,1000);
+ assert.equal((await winner.open()).replay,true);
+ assert.equal(await balance(winner.id),700);
+ assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
+ const close=()=>one("select turn_close($1,$2,'failed','[]',false,false,null) v",[winner.id,t.turnId]);
+ await close();await close();
+ assert.equal(await balance(winner.id),700);
+ assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),0);
+ assert.equal(await one('select credits v from report_reservations where request_id is null and actor_id=$1',[winner.id]),1000);
+ const identityOf=async(a,turn)=>{
+  const {session_id:session,policy}=(await c.query('select session_id,policy from turns where id=$1',[turn])).rows[0];
+  const source=await one('select report_source($1,$2,$3,$4) v',[a.actor,session,policy.report.projectId,policy.report.roundId]);
+  return {version:1,projectId:policy.report.projectId,roundId:policy.report.roundId,evidenceIds:[],snapshotHash:source.snapshotHash,
+   packageHash:'b'.repeat(64),workflowHash:'c'.repeat(64),templateHash:'d'.repeat(64),sections:['One','Two'],maxCharacters:12000};
+ };
+ const closeReport=async(a,turn,kind,{text=null,delivered=false}={})=>
+  one("select turn_close($1,$2,$3,'[]',$4,false,null,$5) v",[a.actor,turn,kind,delivered,
+   text===null?null:JSON.stringify({body:text,reportGeneration:await identityOf(a,turn)})]);
+ const body='## One\nFirst part of the report.\n## Two\nSecond part.';
+
+ const next=cases.find(x=>x!==winner),a={actor:next.id};
+ await assert.rejects(c.query("select atomic_pre_deduct($1,701,'test',$2)",[a.actor,randomUUID()]));
+ const o=await next.open();
+ await c.query("select turn_call_begin($1,$2,1,'model',$3,null,null,$4,4,5)",[a.actor,o.turnId,randomUUID(),'e'.repeat(64)]);
+ await c.query("select turn_call_record($1,$2,1,'ok',0.5,0.5,'{}',null,$3,'ok')",[a.actor,o.turnId,'d'.repeat(64)]);
+ await setting('pricing_v2_enabled',false);
+ const done=await closeReport(a,o.turnId,'completed',{text:body,delivered:true});
+ assert.equal(done.chargedCredits,1000);
+ assert.equal(await balance(a.actor),700);
+ assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
+
+ assert.equal(await balance(winner.id),700);
+ console.log('PASS report quota x20, rollback, replay and earmark');
+}finally{await pool.end();await db.close();}

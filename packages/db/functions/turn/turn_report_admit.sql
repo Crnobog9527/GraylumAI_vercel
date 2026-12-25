@@ -32,7 +32,15 @@ BEGIN
   END IF;
   -- Membership (Pro or Gold), from the account row turn_open holds: the same cached level as the jury's Gold gate (V2-7b).
   SELECT membership_level INTO lvl FROM profiles WHERE id = p_actor_id;
-  IF lvl IS DISTINCT FROM 'pro' AND lvl IS DISTINCT FROM 'gold' THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501'; END IF;
+  IF public.pricing_v2_active() IS DISTINCT FROM (p_policy->'reportV2' IS NOT DISTINCT FROM 'true'::jsonb) THEN
+    RAISE EXCEPTION 'REPORT_PRICE_CHANGED';
+  END IF;
+  IF public.pricing_v2_active() THEN
+    IF (p_policy->>'gCredits')::int IS DISTINCT FROM fixed OR p_policy ? 'holdCredits'
+       OR (p_policy->>'minCredits')::int IS DISTINCT FROM fixed THEN RAISE EXCEPTION 'TURN_POLICY_INVALID'; END IF;
+    IF (lvl = 'free') IS DISTINCT FROM (p_policy->'freeReport' IS NOT DISTINCT FROM 'true'::jsonb)
+       OR lvl NOT IN ('free','pro','gold') OR lvl IS NULL THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED'; END IF;
+  ELSIF lvl IS DISTINCT FROM 'pro' AND lvl IS DISTINCT FROM 'gold' THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501'; END IF;
   -- The round is this conversation's draft and of the module Node quoted (the model, so the call's bound, is the module's).
   -- Its confirmed facts and benchmarks were read by Node just before (report_source, research_benchmark_rows) and are not read
   -- again here (controller 10-30, B1): turn_open re-checks only what its locks must hold.

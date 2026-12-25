@@ -3,7 +3,7 @@ import { reportDocumentInput, reportEditInput, reportFinalizeInput,
   reportFinalizationService } from '../services/report/finalization';
 import {reportRevisionService,revisionApplyInput,revisionProposeInput} from '../services/report/revisionSync';
 import {reportEnabled} from '../services/report/service';
-import {reportPrice} from '../services/report/fees';
+import {reportOffer} from '../services/report/fees';
 import {reportPreflight,reportPreflightInput} from '../services/report/preflight';
 import {readRuntimeSessionScope} from '../services/opc/runtimeSessionScope';
 import {runtimeStart} from '../services/opc/runtimeStart';
@@ -67,7 +67,8 @@ export const runtimeRouter=router({
  // Display only: whether the report entry is shown. reportStart checks the same switch again.
  // The fixed price (0295) is shown on the button; null when it cannot be read (the button then shows no number).
  reportAvailable:maintenanceProcedure.query(async({ctx})=>({enabled:await reportEnabled(ctx.supabaseAdmin!),
-  priceCredits:await swallow('report_price_read_failed',reportPrice(ctx.supabaseAdmin!),null)})),
+  ...await swallow('report_price_read_failed',reportOffer(ctx.supabaseAdmin!,ctx.user.id),
+   {priceCredits:null,pricingV2:false,reservedReportCredits:0,dailyRemaining:null})})),
  reportPreflight:maintenanceProcedure.input(reportPreflightInput).query(({ctx,input})=>
   reportPreflight(ctx.userScopedSupabase,ctx.supabaseAdmin!,input)),
  // Saved reports stay discoverable whatever the switch or membership is now.

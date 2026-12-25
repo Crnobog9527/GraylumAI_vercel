@@ -25,5 +25,11 @@ BEGIN
     CASE WHEN idx = 1 AND t.policy->>'holdId' IS NULL AND t.policy->>'billing' = 'actual' THEN 0 ELSE idx END);
   left_charge := left_charge - part;
  END LOOP;
+ IF t.kind = 'report' AND t.policy->'reportV2'='true'::jsonb THEN
+  IF p_charge=0 THEN DELETE FROM report_reservations WHERE actor_id=p_actor_id AND request_id=t.request_id; END IF;
+  IF (t.policy->>'reportEarmark')::int>p_charge AND EXISTS(SELECT FROM profiles WHERE id=p_actor_id AND status<>'deleted') THEN
+    INSERT INTO report_reservations(actor_id,credits) VALUES(p_actor_id,(t.policy->>'reportEarmark')::int-p_charge);
+  END IF;
+ END IF;
  IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
 END $function$;
