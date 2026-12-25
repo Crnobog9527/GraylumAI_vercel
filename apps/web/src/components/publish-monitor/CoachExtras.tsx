@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { formatMetric, platformName } from './labels';
+import { SOURCE_LABEL, formatMetric, platformName } from './labels';
 
 /**
  * The rest of the brand review's numbers, so every number the written part quotes can be found on the page (Codex check of #1697,
@@ -10,7 +10,8 @@ export type CoachSummary = { start: string; end: string; published: number | nul
   tooNew: number;
   /** The pack was cut to fit: the listed post counts are what the review saw, not every post. */
   trimmed: boolean };
-export type CoachPick = { postId: string; title: string; platform: string; views: number | null; relative: number | null; er: number | null };
+export type MetricDetails = { impressions?: number | null; includesSaves?: boolean; source?: string; withoutSaves?: number | null };
+export type CoachPick = MetricDetails & { postId: string; title: string; platform: string; views: number | null; relative: number | null; er: number | null };
 export type CoachDiagnosis = { postId: string; title: string; platform: string; capturedOn: string | null; avgWatchSeconds: number | null;
   videoSeconds: number | null; avgWatchPct: number | null; completeRate: number | null; dropSecond: number | null; stuck: string | null;
   /** Every rate or count of the capture, in words, with its reference line (any layer the handbook judged) and the own-median ratio when known. */
@@ -48,6 +49,7 @@ const NEXT_TEXT: Record<string, string> = { extended: '再观察一期', conclud
 /** The diagnosis keys (funnel.ts RATE_KEYS and COUNT_KEYS) in words; a key not listed here is not shown rather than shown as a code. */
 const METRIC_TEXT: Record<string, string> = { impressions_ctr: '曝光点击率', bounce_2s: '2 秒跳出率', retain_3s: '3 秒留存', retain_5s: '5 秒留存',
   retain_30s: '30 秒留存', like_rate: '点赞率', comment_rate: '评论率', save_rate: '收藏率', share_rate: '分享率', follow_rate: '关注率',
+  engage_rate_without_saves: '互动率（不含收藏）',
   profile_visit_rate: '主页访问率', engage_rate: '互动率', avg_watch_seconds: '平均观看', avg_watch_pct: '平均观看比例', complete_rate: '完播率',
   views: '播放', likes: '点赞', comments: '评论', saves: '收藏', shares: '分享',
   followers_gained: '涨粉', profile_visits: '主页访问' };
@@ -73,14 +75,16 @@ function linesOf(d: Record<string, unknown>): Record<string, unknown> {
 function metricsOf(d: Record<string, unknown>): string[] {
   const rates = rec(d.rates), lines = linesOf(d), own = rec(d.vs_own_median);
   return Object.entries(rates).flatMap(([key, value]) => {
-    const label = METRIC_TEXT[key];
+    const calculated = Array.isArray(d.derived) && d.derived.includes(key);
+    const label = key === 'engage_rate' && calculated ? '互动率（含收藏）' : METRIC_TEXT[key];
     if (!label || typeof value !== 'number' || !Number.isFinite(value)) return [];
     const show = (n: number) => (COUNTS.has(key) ? String(n) : key === 'avg_watch_seconds' ? `${Number(n.toFixed(1))} 秒` : asPct(n));
     const line = rec(lines[key]), min = num(line.min), max = num(line.max);
     const ref = [max !== null ? `≤${show(max)}` : null, min !== null ? `≥${show(min)}` : null].filter(Boolean).join('、');
     const ratio = num(own[key]);
     // A metric the handbook has no line for says so, and keeps the comparison with the user's own posts when there is one.
-    const notes = [ref ? `参考线 ${ref}` : COUNTS.has(key) ? null : '无参考线', ratio !== null ? `自己中位数的 ${ratio.toFixed(2)} 倍` : null].filter(Boolean);
+    const source = calculated ? '系统计算' : d.source === 'screenshot' ? '截图' : d.source === 'manual' ? '手动填写' : null;
+    const notes = [source, ref ? `参考线 ${ref}` : COUNTS.has(key) ? null : '无参考线', ratio !== null ? `自己中位数的 ${ratio.toFixed(2)} 倍` : null].filter(Boolean);
     if (OWN_COLUMNS.has(key) && !ref && ratio === null) return [];
     return [`${label} ${show(value)}${notes.length ? `（${notes.join('，')}）` : ''}`];
   });
@@ -104,7 +108,7 @@ export function coachExtras(pack: Record<string, unknown>): CoachExtrasData {
     const p = typeof id === 'string' ? byId.get(id) : undefined;
     if (!p || typeof p.platform !== 'string') return [];
     const day7 = rec(p.day7);
-    return [{ postId: id as string, title: titles.get(id as string) ?? '', platform: p.platform, views: num(day7.views),
+    return [{ ...metricDetails(day7), postId: id as string, title: titles.get(id as string) ?? '', platform: p.platform, views: num(day7.views),
       relative: num(day7.vs_platform_median), er: num(day7.er) }];
   });
   const diagnoses = list(rec(pack.diagnostics).posts).flatMap(d => {
@@ -146,7 +150,18 @@ export function coachExtras(pack: Record<string, unknown>): CoachExtrasData {
 export const shortDay = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}` : iso ?? '—');
 const dash = (v: number | null, f: (n: number) => string) => (v === null ? '—' : f(v));
 /** Engagement rate as the written part quotes it: two decimals (5.29%). */
-export const erText = (v: number | null) => dash(v, n => `${(n * 100).toFixed(2)}%`);
+export function metricDetails(row: Record<string, unknown>, score = false): MetricDetails {
+  const key = score ? 'impressions_median' : 'impressions';
+  return { ...(key in row ? { impressions: num(row[key]) } : {}),
+    includesSaves: typeof row.er_includes_saves === 'boolean' ? row.er_includes_saves : undefined,
+    withoutSaves: num(row.er_without_saves_median),
+    source: typeof row.source === 'string' ? SOURCE_LABEL[row.source] ?? '来源未核实' : undefined };
+}
+export function erText(v: number | null, details: MetricDetails) {
+  const label = details.includesSaves === undefined ? '' : details.includesSaves ? '（含收藏）' : '（不含收藏）';
+  const pct = (n: number) => (n * 100).toFixed(2) + '%';
+  return dash(v, n => pct(n) + label) + (details.withoutSaves == null ? '' : ' / ' + pct(details.withoutSaves) + '（不含收藏）');
+}
 const pct = (v: number | null) => dash(v, asPct);
 const seconds = (v: number | null) => dash(v, n => `${Number(n.toFixed(1))} 秒`);
 const times = (v: number | null) => dash(v, n => `${n.toFixed(2)} 倍`);
@@ -183,13 +198,14 @@ export function TableBlock({ title, label, min, children }: { title: string; lab
 function PickTable({ label, picks }: { label: string; picks: CoachPick[] }) {
   return (
     <TableBlock title={label} label={label} min="min-w-[520px]">
-      <thead><tr><th className={th}>作品</th><th className={th}>平台</th><th className={th}>第 7 天浏览</th><th className={th}>相对该平台中位数</th>
+      <thead><tr><th className={th}>作品</th><th className={th}>平台</th><th className={th}>第 7 天播放或展示</th><th className={th}>相对该平台中位数</th>
         <th className={th}>互动率</th></tr></thead>
       <tbody>{picks.map(p => (
         <tr key={p.postId} className="border-t align-top" style={row}>
           <td className={`max-w-[200px] ${cell}`}>{p.title || '（没有标题）'}</td><td className={cell}>{platformName(p.platform)}</td>
-          <td className={cell}>{dash(p.views, v => formatMetric('views', v))}</td><td className={cell}>{times(p.relative)}</td>
-          <td className={cell}>{erText(p.er)}</td></tr>))}</tbody>
+          <td className={cell}>{p.impressions !== undefined ? dash(p.impressions, v => formatMetric('impressions', v) + ' 展示')
+            : dash(p.views, v => formatMetric('views', v) + ' 播放')}</td><td className={cell}>{times(p.relative)}</td>
+          <td className={cell}>{erText(p.er, p)}</td></tr>))}</tbody>
     </TableBlock>
   );
 }

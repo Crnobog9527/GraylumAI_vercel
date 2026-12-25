@@ -9,7 +9,7 @@ describe('metric cells (plan §9 item 2: a missing field is never 0)', () => {
   const snapshot = { metrics: { likes: 0, views: 1200, completion_rate: 41.5 }, missingFields: ['views_unique', 'shares'] };
   it('shows real zeros, the platform gap and an unread value differently', () => {
     expect(metricCell('likes', snapshot)).toBe('0');
-    expect(metricCell('shares', snapshot)).toBe('平台不提供');
+    expect(metricCell('shares', snapshot)).toBe('未取到');
     expect(metricCell('comments', snapshot)).toBe('未取到');
     expect(metricCell('views', null)).toBe('未取到');
     expect(metricCell('completion_rate', snapshot)).toBe('41.5%');

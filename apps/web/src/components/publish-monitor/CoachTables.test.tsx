@@ -194,3 +194,12 @@ describe('the brand review tables', () => {
     expect(renderToStaticMarkup(<CoachTables coach={coachTable({})} />)).not.toContain('table');
   });
 });
+
+it('displays X impressions, separate rates and provenance from the pack', () => {
+  const input = { ...pack, scoreboard: [{ platform: 'x', pillar: 'p1', samples: 2, impressions_median: 125, er_median: 0.09,
+    er_includes_saves: true, er_without_saves_median: 0.05 }], this_period: {
+    settled_posts: [{ post_id: 'x', platform: 'x', day7: { impressions: 150, er: 0.12, er_includes_saves: true, source: 'postforme' } }],
+    day7_impressions_median_vs_prev: { x: { current: 150, previous: 100 } } } };
+  const html = renderToStaticMarkup(<CoachTables coach={coachTable(input)} />);
+  for (const label of ['展示', '150', '125', '授权读取', '含收藏', '不含收藏', '5.00%']) expect(html).toContain(label);
+});

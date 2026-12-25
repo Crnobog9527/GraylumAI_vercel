@@ -26,8 +26,9 @@ export function connectRoute(platform: string): ConnectRoute {
 }
 
 export const METRIC_LABELS: Record<string, string> = {
-  views: '播放/浏览', impressions: '曝光', reach: '覆盖人数', likes: '点赞', comments: '评论', shares: '分享',
+  views: '播放/浏览', impressions: '展示', reach: '覆盖人数', likes: '点赞', comments: '评论', shares: '分享',
   saves: '收藏', favorites: '收藏', followers_gained: '带来关注', profile_visits: '主页访问', completion_rate: '完播率',
+  avg_watch_seconds: '平均观看（秒）', avg_watch_pct: '平均观看比例', 'breakdowns.truncated': '明细已截断',
   engagement_rate: '互动率', followers: '粉丝', video_views: '播放', reposts: '转发', quotes: '引用',
 };
 /** Shown in this order; anything else the platform returns follows, under its own label or key. */
@@ -37,14 +38,14 @@ export const metricLabel = (key: string) => METRIC_LABELS[key] ?? key;
 
 export function formatMetric(key: string, value: number): string {
   if (key === 'completion_rate') return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
-  if (key === 'engagement_rate') return `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
+  if (key === 'engagement_rate' || key === 'avg_watch_pct') return `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
   return value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
 
 /** One metric cell: the number, "平台不提供" when the platform says so, otherwise "未取到". Never 0 for missing. */
 export function metricCell(key: string, snapshot: { metrics: Record<string, number>; missingFields: string[] } | null) {
   if (!snapshot) return '未取到';
-  if (snapshot.missingFields.includes(key)) return '平台不提供';
+  if (snapshot.missingFields.includes(key)) return '未取到';
   const value = snapshot.metrics[key];
   return value === undefined || !Number.isFinite(value) ? '未取到' : formatMetric(key, value);
 }

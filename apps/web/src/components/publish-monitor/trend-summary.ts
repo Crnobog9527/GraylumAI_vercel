@@ -9,7 +9,7 @@ import { formatMetric } from './labels';
  */
 export type SummaryWeek = { end: string; posts: number | null; viewsMedian: number | null; engagementMedian: number | null;
   followers: number | null };
-export type SummaryGap = 'not_provided' | 'accumulating';
+export type SummaryGap = 'not_provided' | 'accumulating' | 'missing';
 export type SummaryGaps = Partial<Record<'followers' | 'views' | 'engagement', SummaryGap>>;
 export type Delta = { direction: 'up' | 'down' | 'same'; text: string };
 export type Kpi = { key: 'followers' | 'views' | 'engagement' | 'posts'; label: string; value: string | null;
