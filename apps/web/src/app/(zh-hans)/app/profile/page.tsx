@@ -34,6 +34,7 @@ import { isProfileTab, withProfileTab, type ProfileTab } from '@/lib/profile-tab
 import { ProfileLoadError } from '@/components/profile/ProfileLoadError';
 import { PaymentNoticeInbox } from '@/components/profile/PaymentNoticeInbox';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
+import { TryWorkspaceLink } from '@/components/workspace-v3/try-workspace-link';
 
 const TicketsPanel = lazy(() => import('@/components/profile/TicketsPanel'));
 const CreditRecordsCard = lazy(() => import('@/components/profile/CreditRecordsCard').then(m => ({ default: m.CreditRecordsCard })));
@@ -181,6 +182,7 @@ function ProfilePageContent() {
             </Button>
           </div>
         )}
+        <TryWorkspaceLink />
         <div className="flex flex-col md:flex-row gap-4 md:gap-8">
           {userProfile && onHub && <ProfileMobileHub
             name={accountDisplayName({ data: userProfile }) ?? '用户'} avatarUrl={effectiveUser.avatar_url}

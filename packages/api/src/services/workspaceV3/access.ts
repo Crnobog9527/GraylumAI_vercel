@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { readSettingRow } from '../turn/settings/pageSettings';
 
 /**
  * WORKSPACE-V3 (unfinished): who may open the new workspace shell. One existing system_settings row, no new table; the row is
@@ -30,7 +31,7 @@ export function workspaceV3Allows(value: unknown, userId: string): boolean {
 /** Never throws and never returns the setting itself: the list of users stays on the server. */
 export async function readWorkspaceV3Access(admin: SupabaseClient, userId: string): Promise<{ enabled: boolean }> {
   try {
-    const { data, error } = await admin.from('system_settings').select('value').eq('key', WORKSPACE_V3_KEY).maybeSingle();
+    const { data, error } = await readSettingRow(admin, WORKSPACE_V3_KEY);
     return { enabled: !error && workspaceV3Allows(data?.value, userId) };
   } catch { return { enabled: false }; }
 }
