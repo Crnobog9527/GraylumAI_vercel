@@ -35,7 +35,7 @@ export type PackView = { mode: string; cadence: string; limits: { experiments_ma
   diagnostics: { posts: Array<{ post_id: string; stuck_layer: string | null; rates: Record<string, number> }> };
   ledger: { to_review: Array<{ id: string; result?: { matched_posts: string[] } }> };
   scoreboard?: Array<{ pillar: string; platform: string }>; history_scoreboard?: Array<{ pillar: string; platform: string }>;
-  stage: { followers: Array<{ platform: string }> };
+  stage: { day7_impressions_trend?: Record<string, unknown> | null; followers: Array<{ platform: string }> };
   /** Platform code -> the only name the prose may use (absent in a pack built before this field: no name check). */
   platforms?: Record<string, string>;
   this_period?: { settled_posts: Array<{ post_id: string }>; too_new: Array<{ post_id: string }> };
@@ -61,6 +61,7 @@ export function evidenceRefs(p: PackView) {
     ...p.stage.followers.map(f => `stage:followers:${f.platform}`),
     ...p.diagnostics.posts.flatMap(d => Object.keys(d.rates).map(k => `diagnostics:${d.post_id}:${k}`)),
     ...p.ledger.to_review.map(e => `ledger:${e.id}`), 'stage:posts_8w', 'stage:day7_views_trend']);
+  if (p.stage.day7_impressions_trend && Object.keys(p.stage.day7_impressions_trend).length) metrics.add('stage:day7_impressions_trend');
   return { posts, metrics };
 }
 

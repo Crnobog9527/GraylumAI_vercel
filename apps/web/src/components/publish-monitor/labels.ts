@@ -34,7 +34,7 @@ export const METRIC_LABELS: Record<string, string> = {
 /** Shown in this order; anything else the platform returns follows, under its own label or key. */
 export const METRIC_ORDER = ['views', 'impressions', 'reach', 'likes', 'comments', 'shares', 'saves', 'favorites',
   'followers_gained', 'profile_visits', 'completion_rate'];
-export const metricLabel = (key: string) => METRIC_LABELS[key] ?? key;
+export const metricLabel = (key: string) => METRIC_LABELS[key] ?? (key + '（口径未核实）');
 
 export function formatMetric(key: string, value: number): string {
   if (key === 'completion_rate') return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
@@ -57,6 +57,11 @@ export function metricColumns(snapshots: Array<{ metrics: Record<string, number>
     if (!snapshot) continue;
     for (const key of Object.keys(snapshot.metrics)) keys.add(key);
     for (const key of snapshot.missingFields) keys.add(key);
+  }
+  // Preserve a raw column if any older row needs it. New TikTok Business snapshots also carry the standard aliases.
+  for (const [raw, alias] of [['favorites', 'saves'], ['video_views', 'views']] as const) {
+    if (keys.has(alias) && snapshots.every(s => !s || (!s.missingFields.includes(raw)
+      && (s.metrics[raw] === undefined || (!s.missingFields.includes(alias) && s.metrics[alias] === s.metrics[raw]))))) keys.delete(raw);
   }
   return [...METRIC_ORDER.filter(key => keys.has(key)), ...[...keys].filter(key => !METRIC_ORDER.includes(key)).sort()];
 }

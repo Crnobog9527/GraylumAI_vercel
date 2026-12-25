@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import { brandsFromLibrary } from './brands';
-import { connectRoute, dataErrorMessage, errorCode, formatDay, metricCell, metricColumns, platformName } from './labels';
+import { connectRoute, dataErrorMessage, errorCode, formatDay, metricCell, metricColumns, metricLabel, platformName } from './labels';
 import { EMPTY_COACH } from './CoachTables';
 import { reviewTable, reviewTitle } from './ReviewPanel';
 
@@ -91,4 +91,11 @@ describe('calendar days', () => {
     expect(formatDay(null)).toBe('未提供');
     expect(formatDay('not a date')).toBe('未提供');
   });
+});
+
+it('does not show duplicate TikTok Business counts or present an unverified field as a known metric', () => {
+  const raw = { views: 7, video_views: 7, saves: 0, favorites: 0 };
+  expect(metricColumns([{ metrics: raw, missingFields: [] }])).toEqual(['views', 'saves']);
+  expect(metricColumns([{ metrics: { favorites: 2 }, missingFields: [] }])).toEqual(['favorites']);
+  expect(metricLabel('undocumented_field')).toContain('未核实');
 });
