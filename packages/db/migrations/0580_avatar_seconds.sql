@@ -1,4 +1,6 @@
 -- Avatar seconds are not fungible with model credits. Only completed payment events can issue lots.
+BEGIN;
+SET LOCAL lock_timeout='5s';
 CREATE TABLE IF NOT EXISTS public.avatar_lots(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor_id uuid NOT NULL, order_id uuid NOT NULL,
  period integer NOT NULL CHECK(period BETWEEN 0 AND 12), -- 0 = purchased pack
@@ -184,3 +186,4 @@ END $$;
 CREATE OR REPLACE TRIGGER avatar_erasure AFTER UPDATE OF status ON public.profiles FOR EACH ROW
  WHEN (NEW.status='deleted' AND NEW.status IS DISTINCT FROM OLD.status) EXECUTE FUNCTION public.avatar_erasure();
 REVOKE ALL ON FUNCTION public.avatar_erasure(),public.avatar_period_grant(),public.avatar_payment_event() FROM PUBLIC,anon,authenticated;
+COMMIT;
