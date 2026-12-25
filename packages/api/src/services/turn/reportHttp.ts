@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { diagnosisText, reportDiagnosis } from '../report/diagnosis';
 import { z } from 'zod';
 import { swallow } from '../../lib/swallow';
 import { turnDatabase, TurnDatabaseError, type TurnClients } from './db';
@@ -66,6 +67,17 @@ export async function handleReportRead(request: Request, deps: ReportHttpDeps): 
   try {
     const turn = await turnDatabase(deps.clients).reportRead({ actorId, sessionId: input.sessionId, roundId: input.roundId ?? null,
       turnId: input.turnId ?? null });
-    return json(200, { report: turn });
+    if (!turn || turn.restrictedBody === undefined) return json(200, { report: turn });
+    const { restrictedBody, ...status } = turn;
+    if (restrictedBody && turn.delivered) {
+      try {
+        await turnDatabase(deps.clients).reportMembership({ actorId });
+        return json(200, { report: { ...status, body: restrictedBody } });
+      } catch (cause) {
+        if (!(cause instanceof TurnDatabaseError && cause.code === 'REPORT_MEMBERSHIP_REQUIRED')) throw cause;
+      }
+    }
+    const diagnosis = restrictedBody && turn.delivered ? reportDiagnosis(restrictedBody) : null;
+    return json(200, { report: { ...status, restricted: true, diagnosis, body: diagnosisText(diagnosis) || null } });
   } catch (error) { return failed(error); }
 }

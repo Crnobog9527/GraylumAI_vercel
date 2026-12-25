@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { reportDiagnosis, diagnosisText } from '../report/diagnosis';
 import { memberLevelDenied } from '../skills/memberOnly';
 import { z } from 'zod';
 import { openRouterAdapter } from './provider/openRouterAdapter';
@@ -151,6 +152,8 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
 
   let text = '', stopped: TurnStop | undefined, finish: unknown;
   const { frozen } = source;
+  // Set by report admission only. Legacy paid reports have no flag.
+  const restricted = 'freeReport' in source && source.freeReport === true;
   try {
     // 4. The prompt: the Skill text (site-wide per package) then the report's own instructions with the confirmed facts and the
     // benchmark table read before opening.
@@ -177,7 +180,7 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
       model: quote.model, instructions, input: REPORT_REQUEST_INPUT, session: turnSession([]),
       maxOutputTokens: quote.outputLimit, maxTurns: 1, reasoning: quote.reasoning, tools: [], stream: true,
       selectHistory: async (items, incoming) => [...items, ...incoming],
-      onText: delta => { text += delta; emit({ type: 'text', delta }); },
+      onText: delta => { text += delta; if (!restricted) emit({ type: 'text', delta }); },
       exchange: async (_sequence, body, onChunk) => {
         const request = openRouterRequestBody(body, { context, policy: callPolicy as never, phase: 'report', primaryDialogue: true });
         try { assertRuntimeRequestCapacity(request, quote.inputLimit); }
@@ -195,10 +198,12 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
     const { body, complete } = applyConfirmedCopy(output || text, source.facts);
     // 5. Close: a complete report (every heading, within the limit, finished by the model) pays the fixed price; one cut off
     // pays nothing and is kept to read. A stop recorded meanwhile makes it the stopped report (turn_close).
-    const delivered = complete && completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
+    const diagnosis = restricted ? reportDiagnosis(body) : null;
+    const delivered = (!restricted || diagnosis !== null) && complete && completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
     const closed = await close('completed', { body, delivered });
     if (closed.closeKind === 'erased') return emit({ type: 'error', code: 'TURN_TOMBSTONED', turnId });
-    emit({ type: 'result', turnId, body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,
+    const visible = delivered && closed.closeKind === 'completed' ? diagnosisText(diagnosis) : '';
+    emit({ type: 'result', turnId, body: restricted ? visible : body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,
       closeKind: closed.closeKind, delivered: delivered && closed.closeKind === 'completed' });
   } catch (error) {
     const code = stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError ? error.code
@@ -207,7 +212,7 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
     // user saw; its provider cost is looked up by recovery). Anything else delivered nothing and pays nothing (turn_close).
     if (abort.signal.aborted) {
       const closed = await swallow('turn_report_stop_close_failed', close('stopped', { body: text }), null, { category: 'api' });
-      if (closed) return emit({ type: 'result', turnId, body: text, chargedCredits: closed.chargedCredits,
+      if (closed) return emit({ type: 'result', turnId, body: restricted ? '' : text, chargedCredits: closed.chargedCredits,
         settlement: closed.settlement, closeKind: closed.closeKind, delivered: false });
     } else {
       const kind: CloseKind = code === 'TURN_TOMBSTONED' ? 'erased' : code === 'TURN_CALL_UNKNOWN' ? 'interrupted' : 'failed';

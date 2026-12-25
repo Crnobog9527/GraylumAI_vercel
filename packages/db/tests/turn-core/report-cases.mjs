@@ -243,6 +243,20 @@ export async function reportCases(t){
   assert.equal(policy.reportGeneration.roundId,src.round,'the report identity is frozen with the closed turn');
   const read=await doc(a,request,'read');
   assert.deepEqual([read.body,read.candidate,read.finalized,read.completeness,read.revision],[body,true,false,'complete',0]);
+  // Simulate the free admission flag without enabling the pricing switch.
+  await c.query(`update turns set policy=policy||'{"freeReport":true}'::jsonb where id=$1`,[o.turnId]);
+  await c.query("update profiles set membership_level='free' where id=$1",[a.actor]);
+  const hidden=await one('select turn_report_read($1,$2,$3,$4) v',[a.actor,src.session,src.round,o.turnId]);
+  assert.equal(hidden.body,null);
+  assert.equal(hidden.restrictedBody,body);
+  await c.query('set role service_role');
+  try{for(const action of ['read','save','finalize']){
+   assert.match(await refusal(doc(a,request,action,randomUUID(),0,'overwrite')),/REPORT_MEMBERSHIP_REQUIRED/);
+  }}finally{await c.query('reset role');}
+  await c.query("update profiles set membership_level='gold' where id=$1",[a.actor]);
+  await c.query('set role service_role');
+  try{assert.equal((await doc(a,request,'read')).body,body);}finally{await c.query('reset role');}
+  await c.query("update turns set policy=policy-'freeReport' where id=$1",[o.turnId]);
   const edited=body.replace('Second part.','Second part, edited.');
   const saved=await doc(a,request,'save',randomUUID(),0,edited);
   assert.deepEqual([saved.body,saved.revision,saved.manuallyEdited],[edited,1,true]);

@@ -104,6 +104,22 @@ describe('kind=report on the turn core (CORE-PATH-V2 V2-7a)', () => {
   beforeEach(() => { h.request.length = 0; h.transports.length = 0; h.call.mockReset(); h.runtime.mockReset();
     chatQuote.mockReset(); chatQuote.mockResolvedValue(quote); });
 
+  it('never streams a free report or charges for a missing diagnostic block', async () => {
+    const source = await import('./reportSource');
+    const original = source.readReportSource;
+    const stub = vi.spyOn(source, 'readReportSource').mockImplementation(async (...args) => ({
+      ...await original(...args), freeReport: true,
+    }));
+    try {
+      const t = harness();
+      runs(COMPLETE);
+      await runReportTurn(t.deps, input, t.emit);
+      expect(t.events.some(e => e.type === 'text')).toBe(false);
+      expect(t.events.at(-1)).toMatchObject({ type: 'result', delivered: false, body: '' });
+      expect(t.args('turn_close').p_delivered).toBe(false);
+    } finally { stub.mockRestore(); }
+  });
+
   it('refuses a start at a price other than the one the button showed, before anything opens', async () => {
     const t = harness();
     await runReportTurn(t.deps, { ...input, acceptedCredits: 400 }, t.emit);

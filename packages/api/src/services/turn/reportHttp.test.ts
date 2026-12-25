@@ -64,3 +64,27 @@ describe('report stop and read (CORE-PATH-V2 V2-7a)', () => {
     expect((await handleReportRead(new Request('https://app.test/api/turn/report?sessionId=bad'), d.deps)).status).toBe(400);
   });
 });
+
+describe('free report access', () => {
+  const topic = { title: '样例', forWhom: 'A', pain: 'B', howToShoot: 'LOCKED', tests: 'C', watch: 'D' };
+  const row = (field: string, value: unknown) => JSON.stringify({ v: 1, field, value });
+  const raw = ['LOCKED', '```graylum-report-data',
+    row('platforms', [{ platform: 'Instagram', role: 'main', reasons: ['用户在这里'] }]),
+    row('positioning', { statement: '定位', value: 'v', differentiators: [], notClaims: [], verdict: '结论' }),
+    row('topics', [topic, { ...topic, title: 'LOCKED' }]), row('thisWeek', ['LOCKED']), '```'].join('\n');
+  const read = (error?: string, restrictedBody = raw, delivered = true) => {
+    const d = deps(name => name === 'report_membership_check' ? error ? { error: { message: error } } : { data: null } :
+      { data: { turnId: 9, requestId: ROUND, state: 'closed', closeKind: 'completed', delivered, chargedCredits: 1000,
+        settlement: 'done', fixedCredits: 1000, stopChargeable: false, report: {}, body: null, restrictedBody, openedAt: 'a', closedAt: 'b' } });
+    return handleReportRead(new Request(`https://app.test/api/turn/report?sessionId=${SESSION}`), d.deps);
+  };
+  it('sends only diagnosis fields and one title, rechecks upgraded members and fails closed', async () => {
+    const free = await (await read('REPORT_MEMBERSHIP_REQUIRED')).json();
+    expect(free.report.diagnosis).toMatchObject({ sample: '样例', verdict: '结论', reasons: ['用户在这里'] });
+    expect(JSON.stringify(free)).not.toMatch(/LOCKED|restrictedBody|graylum-report-data/);
+    expect((await (await read()).json()).report.body).toBe(raw);
+    expect((await read('REPORT_ENTITLEMENTS_UNAVAILABLE')).status).toBe(503);
+    expect(await (await read(undefined, raw, false)).text()).not.toContain('LOCKED');
+    expect(await (await read('REPORT_MEMBERSHIP_REQUIRED', 'LOCKED')).text()).not.toContain('LOCKED');
+  });
+});
