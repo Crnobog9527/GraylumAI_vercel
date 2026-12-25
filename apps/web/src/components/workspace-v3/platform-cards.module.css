@@ -1,0 +1,117 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+/*
+ * WORKSPACE-V3 (unfinished): the platforms' cards, the left column they stand in and the header's platform switch, after prototype
+ * v2.22 (src2/18-v219.css, 22-v221.css). Each card has its platform's own colours; the followers are the largest number.
+ */
+.rail { display: none; }
+.account { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; }
+.all {
+  display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 4px 6px 4px 3px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; text-align: left;
+}
+.all:hover { background: rgba(255, 255, 255, .7); }
+.all i {
+  display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: linear-gradient(135deg, #f4e6cc, #eed8cb); font-size: 13px; font-style: normal; font-weight: 600;
+}
+.all span { display: grid; min-width: 0; line-height: 1.4; }
+.all :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all b { font-size: 14px; font-weight: 600; }
+.all small { color: #6b6b6b; font-size: 12px; }
+.all small svg { display: inline-block; margin: -2px 1px 0 -2px; vertical-align: middle; }
+.swap {
+  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 8px; border: 1px solid #e5e5e5;
+  border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 13px; white-space: nowrap;
+}
+.swap:hover { background: #faf9f5; }
+
+.month { margin: 0; padding: 0 4px; color: #6b6b6b; font-size: 12px; }
+.cards { display: grid; gap: 5px; }
+.card {
+  --mark: #262626;
+  display: grid; gap: 5px; width: 100%; min-width: 0; padding: 7px 12px; border: 1px solid #e9e5db; border-radius: 14px; background: #fff;
+  color: #262626; font: inherit; text-align: left; transition: border-color .18s, box-shadow .18s, transform .18s;
+}
+.card:hover { border-color: #d9c08a; box-shadow: 0 2px 10px rgba(60, 48, 20, .1); transform: translateY(-1px); }
+.card[aria-pressed='true'] { border-color: #cfa95a; box-shadow: 0 0 0 1px #cfa95a; }
+.top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.face { position: relative; display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; }
+.face i {
+  display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%;
+  background: linear-gradient(135deg, #f4e6cc, #eed8cb); font-size: 13px; font-style: normal; font-weight: 600;
+}
+.face em {
+  position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center; width: 19px; height: 19px; border: 2px solid #fff;
+  border-radius: 50%; background: var(--mark); color: #fff;
+}
+.who { display: grid; flex: 1; min-width: 0; line-height: 1.35; }
+.who :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who b { font-size: 14px; font-weight: 600; }
+.card small { color: #6b6b6b; font-size: 12px; }
+.fans { display: grid; flex: none; justify-items: end; line-height: 1.2; }
+.fans b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.fans b[data-none] { font-size: 14px; font-weight: 500; }
+.numbers { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding-top: 5px; border-top: 1px solid #f0ede5; }
+.numbers > span { display: grid; line-height: 1.35; }
+.numbers b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.numbers [data-up] b { color: #4d6b3c; }
+.none { align-self: center; }
+.left { flex: 1 0 100%; }
+.add {
+  display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; height: 30px; border: 1px dashed #d8d2c3;
+  border-radius: 10px; background: transparent; color: #6b6b6b; font: inherit; font-size: 13px;
+}
+.add:hover { background: #fff; color: #262626; }
+
+/* Each platform's own look: Instagram's ring, TikTok's two shifted colours, YouTube's wide mark, X's square one. */
+.card[data-platform='instagram'] {
+  --mark: linear-gradient(45deg, #e8a24c, #d2527a 52%, #8a57b8);
+  background: linear-gradient(100deg, #fff8f3, #fdf5f8 55%, #faf6fc);
+}
+.card[data-platform='instagram'] .face { padding: 2px; background: var(--mark); }
+.card[data-platform='instagram'] .face i { border: 2px solid #fff; }
+.card[data-platform='instagram'] .numbers > span { justify-items: center; }
+.card[data-platform='tiktok'] { --mark: #161616; background: linear-gradient(100deg, #f3fafa, #fff 45%, #fdf6f7); }
+.card[data-platform='tiktok'] .face i { box-shadow: -1.5px -1px 0 #7cd3d3, 1.5px 1px 0 #e58a99; }
+.card[data-platform='tiktok'] .numbers > span { justify-items: center; }
+.card[data-platform='youtube'] { --mark: #cf3b33; background: linear-gradient(100deg, #fff7f6, #fff 50%); }
+.card[data-platform='youtube'] .face em { right: -7px; width: 23px; height: 17px; border-radius: 6px; }
+.card[data-platform='x'] { --mark: #0f1419; }
+.card[data-platform='x'] .face em { border-radius: 6px; }
+
+.switch { display: inline-flex; flex: none; gap: 2px; max-width: 100%; padding: 3px; border-radius: 10px; background: #f5f3ee; }
+.switch button {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: transparent; color: #5b5b5b; font: inherit; font-size: 13px; white-space: nowrap;
+}
+.switch button:hover { background: rgba(255, 255, 255, .8); color: #262626; }
+.switch button[aria-pressed='true'] {
+  background: #fff; box-shadow: 0 0 0 1px rgba(214, 176, 100, .55), 0 1px 3px rgba(60, 48, 20, .08); color: #262626; font-weight: 500;
+}
+
+@media (min-width: 1200px) {
+  .rail { display: grid; align-content: start; gap: 6px; min-height: 0; overflow: auto; padding: 0 1px 8px 5px; scrollbar-width: thin; }
+  /* More than two platforms on a short screen: the ones not chosen take one line. */
+  @media (max-height: 1000px) {
+    .card[data-small] { padding: 6px 12px; }
+    .card[data-small] .numbers { display: none; }
+    .card[data-small] .face { width: 32px; height: 32px; }
+    .card[data-small] .fans b:not([data-none]) { font-size: 17px; }
+  }
+}
+/* The header's panel gets narrower: the platforms keep their marks, then the chosen one gives up its name too. */
+@media (min-width: 768px) {
+  @container (max-width: 1100px) { .switch button[aria-pressed='false'] span { display: none; } }
+  @container (max-width: 900px) { .switch button span { display: none; } }
+}
+@media (max-width: 1199px) {
+  .cards { display: flex; gap: 10px; margin: 6px -24px 0; padding: 2px 24px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .card { flex: 0 0 282px; scroll-snap-align: center; }
+  .add { flex: 0 0 112px; height: auto; min-height: 44px; }
+}
+@media (max-width: 767px) {
+  .cards { margin-inline: -16px; padding-inline: 16px; }
+  .switch { overflow-x: auto; scrollbar-width: none; }
+  .switch button { height: 44px; padding: 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .card, .card:hover { transition: none; transform: none; } }
