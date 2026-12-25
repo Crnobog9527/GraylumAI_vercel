@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import {invoiceFirst} from './invoice-first.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -16,6 +17,7 @@ const hold=(intent,duration,quality='turbo',confirmed=duration,conn=c)=>
 const step=(intent,action,duration=null,receipt=null,conn=c)=>
  one('select avatar_transition($1,$2,$3,$4,$5) v',[actor,intent,action,duration,receipt],conn);
 try{
+ await invoiceFirst(c);
  await c.query('insert into profiles(id,credits) values ($1,0)',[actor]);
  const issue=()=>c.query("select avatar_issue($1,$2,1,current_date-10,current_date+20,600)",[actor,plan]);
  await issue();await issue();

@@ -14,7 +14,11 @@ BEGIN
  IF o.purchase_snapshot->>'pricingVersion' IS DISTINCT FROM '2' THEN RETURN NEW; END IF;
  n:=CASE NEW.credits_granted WHEN 10000 THEN 600 WHEN 30000 THEN 1800 END;
  IF n IS NULL OR n IS DISTINCT FROM (o.purchase_snapshot->>'avatarSeconds')::int OR NEW.user_id<>o.user_id
-  OR o.payment_status IS DISTINCT FROM 'paid' OR o.item_type<>'membership_plan' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
+  OR o.item_type<>'membership_plan' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
+ -- Stripe can insert the grant before marking this invoice's checkout paid in the same transaction.
+ IF o.payment_channel='stripe' AND o.payment_status='unpaid' AND NEW.stripe_invoice_id IS NOT NULL
+   AND o.stripe_invoice_id=NEW.stripe_invoice_id THEN RETURN NEW; END IF;
+ IF o.payment_status IS DISTINCT FROM 'paid' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
  PERFORM avatar_issue(NEW.user_id,o.id,coalesce(NEW.period_index,1),NEW.period_start,NEW.period_end,n);
  RETURN NEW;
 END $function$;

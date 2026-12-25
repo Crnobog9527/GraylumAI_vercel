@@ -133,7 +133,11 @@ BEGIN
  IF o.purchase_snapshot->>'pricingVersion' IS DISTINCT FROM '2' THEN RETURN NEW; END IF;
  n:=CASE NEW.credits_granted WHEN 10000 THEN 600 WHEN 30000 THEN 1800 END;
  IF n IS NULL OR n IS DISTINCT FROM (o.purchase_snapshot->>'avatarSeconds')::int OR NEW.user_id<>o.user_id
-  OR o.payment_status IS DISTINCT FROM 'paid' OR o.item_type<>'membership_plan' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
+  OR o.item_type<>'membership_plan' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
+ -- Stripe can insert the grant before marking this invoice's checkout paid in the same transaction.
+ IF o.payment_channel='stripe' AND o.payment_status='unpaid' AND NEW.stripe_invoice_id IS NOT NULL
+   AND o.stripe_invoice_id=NEW.stripe_invoice_id THEN RETURN NEW; END IF;
+ IF o.payment_status IS DISTINCT FROM 'paid' THEN RAISE EXCEPTION 'AVATAR_PERIOD_INVALID'; END IF;
  PERFORM avatar_issue(NEW.user_id,o.id,coalesce(NEW.period_index,1),NEW.period_start,NEW.period_end,n);
  RETURN NEW;
 END $$;
@@ -142,10 +146,19 @@ CREATE OR REPLACE TRIGGER avatar_period_grant AFTER INSERT ON public.subscriptio
 
 CREATE OR REPLACE FUNCTION public.avatar_payment_event() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=public,pg_temp AS $$
+DECLARE g subscription_credit_grants;
 BEGIN
  IF NEW.payment_status='refunded' OR NEW.refund_approval->>'status'='succeeded' OR NEW.status='refunded' THEN
    PERFORM 1 FROM profiles WHERE id=NEW.user_id FOR UPDATE;
    UPDATE avatar_lots SET revoked=clock_timestamp() WHERE order_id=NEW.id AND revoked IS NULL;
+ ELSIF TG_OP='UPDATE' AND OLD.payment_status='unpaid' AND NEW.payment_status='paid'
+   AND NEW.payment_channel='stripe' AND NEW.item_type='membership_plan' AND NEW.stripe_invoice_id IS NOT NULL THEN
+   -- Only the already validated grant for this exact invoice. Checkout-first uses avatar_period_grant directly.
+   FOR g IN SELECT * FROM subscription_credit_grants WHERE source_order_id=NEW.id AND user_id=NEW.user_id
+     AND stripe_invoice_id=NEW.stripe_invoice_id AND status='granted' LOOP
+     PERFORM avatar_issue(g.user_id,NEW.id,coalesce(g.period_index,1),g.period_start,g.period_end,
+       (NEW.purchase_snapshot->>'avatarSeconds')::int);
+   END LOOP;
  ELSIF NEW.purchase_snapshot->>'packKind'='avatar' AND NEW.status='completed' AND NEW.payment_status='paid'
    AND NEW.qualification_state='sold' AND NEW.fulfilled_at IS NOT NULL THEN
    IF NEW.purchase_snapshot->>'credits' IS DISTINCT FROM '0' OR NEW.purchase_snapshot->>'bonus_credits' IS DISTINCT FROM '0'

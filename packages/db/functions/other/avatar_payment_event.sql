@@ -8,10 +8,19 @@ CREATE OR REPLACE FUNCTION public.avatar_payment_event()
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+DECLARE g subscription_credit_grants;
 BEGIN
  IF NEW.payment_status='refunded' OR NEW.refund_approval->>'status'='succeeded' OR NEW.status='refunded' THEN
    PERFORM 1 FROM profiles WHERE id=NEW.user_id FOR UPDATE;
    UPDATE avatar_lots SET revoked=clock_timestamp() WHERE order_id=NEW.id AND revoked IS NULL;
+ ELSIF TG_OP='UPDATE' AND OLD.payment_status='unpaid' AND NEW.payment_status='paid'
+   AND NEW.payment_channel='stripe' AND NEW.item_type='membership_plan' AND NEW.stripe_invoice_id IS NOT NULL THEN
+   -- Only the already validated grant for this exact invoice. Checkout-first uses avatar_period_grant directly.
+   FOR g IN SELECT * FROM subscription_credit_grants WHERE source_order_id=NEW.id AND user_id=NEW.user_id
+     AND stripe_invoice_id=NEW.stripe_invoice_id AND status='granted' LOOP
+     PERFORM avatar_issue(g.user_id,NEW.id,coalesce(g.period_index,1),g.period_start,g.period_end,
+       (NEW.purchase_snapshot->>'avatarSeconds')::int);
+   END LOOP;
  ELSIF NEW.purchase_snapshot->>'packKind'='avatar' AND NEW.status='completed' AND NEW.payment_status='paid'
    AND NEW.qualification_state='sold' AND NEW.fulfilled_at IS NOT NULL THEN
    IF NEW.purchase_snapshot->>'credits' IS DISTINCT FROM '0' OR NEW.purchase_snapshot->>'bonus_credits' IS DISTINCT FROM '0'
