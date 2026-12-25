@@ -10,8 +10,8 @@ import type { Origin } from './workspace-pages';
  *
  * Next's router keeps its own keys in history.state; its pushState and replaceState add them to what is given here.
  */
-export type WorkspaceSheet = 'menu';
-const SHEETS: readonly WorkspaceSheet[] = ['menu'];
+const SHEETS = ['menu', 'brands', 'platforms'] as const;
+export type WorkspaceSheet = (typeof SHEETS)[number];
 type Entry = { from?: unknown; sheet?: unknown };
 const KEY = 'workspaceV3';
 
@@ -56,6 +56,8 @@ export const workspaceHistory = {
   /** The same page seen differently (a platform filter), or going up with nothing behind: no new entry. */
   replace: (href: string, entry: { keepOrigin: boolean }) =>
     write('replaceState', href, entry.keepOrigin ? { from: readEntry().from } : {}),
+  /** A page chosen in a sheet takes the sheet's own entry: back returns to the page the sheet was opened on, without the sheet. */
+  openFromSheet: (href: string, from: Origin) => write('replaceState', href, { from }),
   openSheet: (sheet: WorkspaceSheet) => {
     if (readEntry().sheet !== sheet) write('pushState', window.location.href, { from: readEntry().from, sheet });
   },
