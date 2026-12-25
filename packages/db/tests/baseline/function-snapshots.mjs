@@ -25,6 +25,8 @@ export const GROUPS = {
   voice: '^voice_',
   // CORE-PATH-V2: the per-turn core functions (turn_open, turn_call_*, turn_close, turn_settle_credits, turn_tombstones).
   turn: '^turn_',
+  // GROWTH-LOOP: goals, plan slots, publications, review decisions and lessons.
+  growth: '^growth_',
 };
 
 const groupOf = () => `CASE ${Object.entries(GROUPS).map(([key, pattern]) => `WHEN p.proname ~ '${pattern}' THEN '${key}'`).join(' ')}
