@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { validateReportPrice } from '../services/report/fees';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { planDetails, isNewPack } from '../services/payments/pricingV2';
 import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPackReadiness, legacyStripeCatalogReady, loadWaffoMembershipReadiness }
   from '../services/payments/stripeCatalog';
 import {
@@ -47,11 +48,11 @@ const creditPackageCatalogRowSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1),
   price: z.number().int().nonnegative(),
-  credits_amount: z.number().int().positive(),
+  credits_amount: z.number().int().nonnegative(),
   bonus_credits: z.number().int().nonnegative().nullable(),
   is_popular: z.enum(['true', 'false']).nullable(),
   sort_order: z.number().int().nonnegative(),
-});
+}).refine(row => row.credits_amount > 0 || isNewPack(row));
 
 const membershipPlanCatalogRowSchema = z.object({
   ...entitlementRowShape,
@@ -391,7 +392,17 @@ export const settingsRouter = router({
         logger.warn('billing', 'settings_member_pack_prices_unavailable', {});
         return new Map<string, boolean>();
       }) : new Map<string, boolean>();
+    const activation = 'pricing_v2_enabled';
+    const v2 = packages.some(isNewPack);
+    if (v2) {
+      const flag = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin && await ctx.supabaseAdmin
+        .from('system_settings').select('value').eq('key', activation).maybeSingle();
+      if (!flag || flag.error || flag.data?.value !== true || !packages.every(isNewPack)) {
+        throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: CATALOG_UNAVAILABLE_MESSAGE });
+      }
+    }
     return packages.map(pkg => ({
+      ...(v2 && pkg.credits_amount === 0 ? { avatarSeconds: 600 } : {}),
       id: pkg.id,
       name: pkg.name,
       credits: pkg.credits_amount,
@@ -399,10 +410,10 @@ export const settingsRouter = router({
       price: (pkg.price ?? 0) / 100, // 从分转换为美元
       is_popular: pkg.is_popular === 'true',
       paymentChannel: routeChannel, // the audited failover switch users buy through, not the legacy key
-      checkout_ready: stripeReady && pkg.price > 0 && hasConfiguredStripePriceId(priceRefs.get(`${pkg.id}:one_time`) ?? null),
+      checkout_ready: !v2 && stripeReady && pkg.price > 0 && hasConfiguredStripePriceId(priceRefs.get(`${pkg.id}:one_time`) ?? null),
       member_checkout_ready: {
-        pro: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:pro`) === true,
-        gold: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:gold`) === true,
+        pro: (v2 || isSellableMemberPack(pkg)) && memberReady.get(`${pkg.id}:pro`) === true,
+        gold: (v2 || isSellableMemberPack(pkg)) && memberReady.get(`${pkg.id}:gold`) === true,
       },
     }));
   }),
@@ -453,7 +464,7 @@ export const settingsRouter = router({
     // Site-wide switches, the same on every plan: only these two booleans of fusion_settings are public (off when unreadable).
     const fusion = await readFusionSwitches(ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return plans.map(plan => ({
-      id: plan.id, name: plan.name, level: plan.level,
+      ...planDetails(plan), id: plan.id, name: plan.name, level: plan.level,
       allowFusionReview: plan.allow_fusion_review, fusionReviewEnabled: fusion.review,
       allowFusionCompare: plan.allow_fusion_compare, fusionCompareEnabled: fusion.compare,
       libraryStorageBytes: plan.library_storage_bytes, positioningProfileLimit: plan.positioning_profile_limit,

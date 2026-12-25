@@ -34,10 +34,13 @@ function PricingPlansInner({ plans: source, links, offers }: {
   plans: readonly PaywallPlanSource[]; links: PricingLinks; offers?: PricingOffers;
 }) {
   const plans = pickPaywallPlans(source);
+  const v2 = plans.some(p => p.pricingVersion === 2);
+  const freePoints = v2 ? ['符合条件的新用户可领 1,700 积分，其中 1,000 专供定位报告',
+    '每日名额有限，生成前确认扣分', '可读诊断、理由和一条选题样例，订阅后解锁打法与带练'] : COPY.freePoints;
   const features = trpc.publishMonitor.features.useQuery(undefined, { retry: false, staleTime: 300_000 }).data;
   const [billing, setBilling] = useState<PaywallBilling>('monthly');
   const founderUsd = useFounderPrice(offers?.founder);
-  const badge = yearlyBadge(plans, founderUsd);
+  const badge = yearlyBadge(plans, v2 ? null : founderUsd);
   const yearly = plans.some(plan => paywallQuote(plan, 'yearly'));
   // The free tier's own number from the catalog ("1 个"), when the catalog sends it; the paid plans' are in the comparison table.
   const freeLimit = profileLimitLabel(source.find(plan => plan.level === 'free'));
@@ -68,14 +71,15 @@ function PricingPlansInner({ plans: source, links, offers }: {
           <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>{COPY.freeName}</h2>
           <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>{COPY.freeFit}</p>
           <p><b className="text-3xl" style={{ color: 'var(--text-primary)' }}>$0</b></p>
-          <PointList points={freeLimit ? [COPY.freePoints[0], `${freeLimit}定位档案`, ...COPY.freePoints.slice(1)] : COPY.freePoints} />
+          <PointList points={freeLimit ? [freePoints[0], `${freeLimit}定位档案`, ...freePoints.slice(1)] : freePoints} />
           <Link className={cn('mt-2 rounded-full border px-4 py-2.5 text-center text-sm font-medium', PHONE_CTA)} style={{ borderColor: 'var(--border-primary)',
             color: 'var(--text-primary)' }} href={links.signup} data-a7s-event="cta_clicked" data-a7s-prop-location="pricing_free">{COPY.freeCta}</Link>
         </section>
         {plans.map(plan => <PaidPlanCard key={plan.id} plan={plan} billing={billing} membershipHref={links.membership} offers={offers}
           founderUsd={founderUsd}
-          strategy={[...(profileLimitLabel(plan) ? [profileLimitLabel(plan) + '定位档案'] : []),
-            ...(fusionRowShown(plans, 'review') && plan.allowFusionReview ? ['多模型专家评审团'] : [])]}
+          strategy={[...(plan.avatarSeconds ? [`数字人每月 ${plan.avatarSeconds / 60} 分钟，当月清零`] : []),
+            ...(profileLimitLabel(plan) ? [profileLimitLabel(plan) + '定位档案'] : []),
+            ...(fusionRowShown(plans, 'review') && plan.allowFusionReview ? [v2 ? '多模型专家评审团，每次 3,000 积分' : '多模型专家评审团'] : [])]}
           tools={[...(features?.ownData ? ['自有账号近 30 天作品数据'] : []),
             ...(features?.weeklyReview && plan.level === 'gold' ? ['90 天趋势、对标账号监控、每周自动复盘'] : []),
             ...(fusionRowShown(plans, 'compare') && plan.allowFusionCompare ? ['多模型对比'] : [])]} />)}

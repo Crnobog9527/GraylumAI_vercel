@@ -119,7 +119,7 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
                   color: 'var(--text-primary)',
                 }}
               >
-                {pkg.credits.toLocaleString()}
+                {pkg.avatarSeconds ? `Turbo ${pkg.avatarSeconds / 60} 分钟` : pkg.credits.toLocaleString()}
               </span>
             </div>
             {pkg.bonus_credits > 0 && (
@@ -127,13 +127,13 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
                 +{pkg.bonus_credits} 赠送
               </div>
             )}
-            <CreditPackagePriceTag listUsd={pkg.price} membershipLevel={priceLevel} />
+            <CreditPackagePriceTag listUsd={pkg.price} membershipLevel={pkg.avatarSeconds ? null : priceLevel} />
             <div
               data-testid="profile-credit-package-name"
               className="text-sm font-medium mb-3"
               style={{ color: 'var(--text-primary)' }}
             >
-              {'name' in pkg && typeof pkg.name === 'string' ? pkg.name : `${pkg.credits.toLocaleString()} 积分包`}
+              {'name' in pkg && typeof pkg.name === 'string' ? pkg.name : pkg.avatarSeconds ? '数字人加量包' : '积分包'}
             </div>
             <Button
               onClick={() => { if (!buy.disabled) onBuyClick?.(pkg, priceLevel ?? null); }}
