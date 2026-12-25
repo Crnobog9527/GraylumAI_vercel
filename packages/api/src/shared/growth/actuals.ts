@@ -1,10 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { localDate } from './calendar';
 import type { PlatformActual } from './goals';
 import type { GrowthSummary } from './contract';
 import type { GrowthPlatform } from './platforms';
 
-type Facts = Pick<GrowthSummary, 'days' | 'daysFrom' | 'undated' | 'connections' | 'publications' | 'stage'>;
+type Facts = Pick<GrowthSummary, 'days' | 'daysFrom' | 'undated' | 'connections' | 'waiting'>;
 
 /**
  * What a platform reached between two days (both included), and whether that is everything. Used for goals, weeks and the calendar
@@ -16,14 +15,7 @@ export function platformActual(facts: Facts, platform: GrowthPlatform, from: str
   const days = facts.days.filter(row => row.platform === platform && row.on >= from && row.on <= to);
   const known = days.filter(row => row.value !== null);
   const connected = facts.connections.some(row => row.platform === platform && row.status === 'connected' && row.lastSuccessAt !== null);
-  const zone = facts.stage?.timeZone ?? 'UTC';
-  const waiting = facts.publications.some(row => {
-    if (row.platform !== platform || row.simulated || row.postId !== null) return false;
-    if (row.state === 'unknown') return true;
-    if (row.state !== 'published') return false;
-    const on = row.publishedAt === null ? null : localDate(row.publishedAt, zone);
-    return on === null || (on >= from && on <= to);
-  });
+  const waiting = facts.waiting.some(row => row.platform === platform && (row.on === null || (row.on >= from && row.on <= to)));
   const complete = connected && !waiting && facts.daysFrom <= from && days.every(row => row.unread === 0)
     && !facts.undated.some(row => row.platform === platform);
   const value = known.reduce((sum, row) => sum + (row.value ?? 0), 0);

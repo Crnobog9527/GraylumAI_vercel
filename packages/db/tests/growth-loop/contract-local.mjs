@@ -279,6 +279,10 @@ try {
     assert.deepEqual(s.days.map(d => [d.on, d.value]), [[local, 8]]);
     assert.deepEqual(s.undated, [{ platform: 'instagram', posts: 1 }]);
   });
+  const decide = (m, publicationId, target, extra = {}) => run('decide_review', m, { publicationId, variable: 'ending', change: 'end with one question', metric: 'comments',
+    basis: { watchedVideo: false, comparedPosts: 3, asOf: new Date().toISOString(), facts: [{ name: 'views', value: 7653, source: 'platform' }] },
+    decision: target ? 'accepted' : 'rejected', target, lessonId: null, ...extra });
+  const settle = (m, id, result, extra = {}) => run('settle_try', m, { tryId: id, expectedRevision: 1, result, ...extra });
   await it('27 benchmark accounts, other brands and pretend publishes never count as own results', async () => {
     const m = await member();
     const bench = await v("INSERT INTO social_connections(actor_id,business_id,role,source,platform,profile_ref,status,consent_read) VALUES($1,$2,'benchmark','tikhub','tiktok','rival','connected',true) RETURNING id v", [m.a, m.business]);
@@ -290,6 +294,9 @@ try {
     const all = await summary(m);
     assert.deepEqual(all.days, []);
     assert.deepEqual([all.publications[0].simulated, all.publications[0].postId], [true, s]);
+    const from = await manual(m, await work(m), 'tiktok'), target = all.publications[0].workItemId;
+    const d = await decide(m, from.id, { kind: 'work', id: target });
+    await refused(settle(m, d.tryId, { kind: 'settled', carriedOut: true, publicationId: all.publications[0].id, outcome: 'better' }), 'GROWTH_NO_DATA');
   });
   await it('28 a disconnected platform keeps its goal and its publication; its numbers are gone, not zero', async () => {
     const m = await member();
@@ -306,11 +313,24 @@ try {
     assert.deepEqual([s.publications.length, s.publications[0].postId, s.publications[0].connectionId], [1, back, m.connections.youtube], 'the same account connected again');
   });
 
+  await it('42 a publication without numbers stays visible as waiting however many newer ones there are', async () => {
+    const m = await member(), w = await work(m), old = await manual(m, w, 'youtube');
+    await c.query(`INSERT INTO growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at,post_id)
+      SELECT $1,$2,$3,'x','manual','failed',NULL,NULL FROM generate_series(1,250)`, [m.a, m.business, w]);
+    const j = await job(m, w, ['tiktok']);
+    await record(m, j);
+    await receipt(j, { state: 'unknown' });
+    const s = await summary(m);
+    assert.equal(s.publications.length, 200);
+    assert.ok(!s.publications.some(p => p.id === old.id));
+    assert.deepEqual(s.waiting.map(x => [x.platform, x.on === null, x.publications]), [['tiktok', true, 1], ['youtube', false, 1]]);
+    await post(m, 'youtube', { url: 'https://www.youtube.com/watch?v=g42', metrics: { views: 1 } });
+    const { id: found } = await c.query("SELECT id FROM social_posts WHERE post_url='https://www.youtube.com/watch?v=g42'").then(x => x.rows[0]);
+    await run('attach_post', m, { publicationId: old.id, postId: found, expectedRevision: old.revision, reason: null });
+    assert.deepEqual((await summary(m)).waiting.map(x => x.platform), ['tiktok']);
+  });
+
   // ---------------------------------------------------------------- review to the next step
-  const decide = (m, publicationId, target, extra = {}) => run('decide_review', m, { publicationId, variable: 'ending', change: 'end with one question', metric: 'comments',
-    basis: { watchedVideo: false, comparedPosts: 3, asOf: new Date().toISOString(), facts: [{ name: 'views', value: 7653, source: 'platform' }] },
-    decision: target ? 'accepted' : 'rejected', target, lessonId: null, ...extra });
-  const settle = (m, id, result, extra = {}) => run('settle_try', m, { tryId: id, expectedRevision: 1, result, ...extra });
   const src = await manual(u, await work(u, 'the very private title'), 'instagram');
   const next = await slot(u);
   const d1 = await decide(u, src.id, { kind: 'slot', id: next });
@@ -333,7 +353,7 @@ try {
     const theirs = await manual(other, await work(other), 'tiktok');
     await refused(decide(other, theirs.id, { kind: 'slot', id: await slot(u) }), 'GROWTH_NOT_FOUND');
     await refused(decide(other, theirs.id, { kind: 'work', id: await work(u) }), 'GROWTH_NOT_FOUND');
-    await refused(decide(u, src.id, null, { change: 'like the very private title, but shorter' }), 'GROWTH_INPUT_INVALID');
+    await refused(decide(u, src.id, null, { change: 'like the very private title, but shorter' }), 'GROWTH_TEXT_NAMES_WORK');
     const unsent = (await record(u, await job(u, await work(u), ['instagram']))).publications[0];
     await refused(decide(u, unsent.id, null), 'GROWTH_NOT_PUBLISHED');
   });
@@ -363,6 +383,9 @@ try {
     assert.equal((await row('growth_tries', again.tryId)).state, 'withdrawn');
     const l = await row('growth_lessons', d1.lessonId);
     assert.deepEqual([l.better, l.same, l.worse], [1, 0, 0]);
+    const to = { kind: 'slot', id: await slot(u) };
+    await refused(decide(u, p.id, to, { lessonId: d1.lessonId, change: 'use another cover' }), 'GROWTH_LESSON_DIFFERS');
+    await refused(decide(u, p.id, to, { lessonId: d1.lessonId, variable: 'cover' }), 'GROWTH_LESSON_DIFFERS');
   });
   await it("34 lessons: another user's is not found, a stale edit is refused, a removed one is gone", async () => {
     const lessonId = randomUUID();

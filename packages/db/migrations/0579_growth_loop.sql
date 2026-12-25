@@ -153,7 +153,7 @@ END $$;
 CREATE OR REPLACE FUNCTION public.growth_refuse(code text) RETURNS void LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 BEGIN
  RAISE EXCEPTION '%',code USING ERRCODE=CASE WHEN code='GROWTH_NOT_FOUND' THEN 'P0002'
-  WHEN code IN ('GROWTH_INPUT_INVALID','GROWTH_GOAL_INVALID','GROWTH_REASON_REQUIRED') THEN '22023' ELSE 'PT409' END;
+  WHEN code IN ('GROWTH_INPUT_INVALID','GROWTH_GOAL_INVALID','GROWTH_REASON_REQUIRED','GROWTH_TEXT_NAMES_WORK') THEN '22023' ELSE 'PT409' END;
 END $$;
 
 -- Opens one write: the account is open and locked, the brand is this user's. Returns the first result of a repeated request, else NULL.
@@ -547,7 +547,7 @@ END $$;
 CREATE OR REPLACE FUNCTION public.growth_decide_review(a uuid,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE done jsonb:=growth_begin(a,p,'decide_review'); b uuid:=(p->>'businessId')::uuid; g growth_publications; sl growth_plan_slots; w uuid; l uuid;
- accepted boolean:=p->>'decision'='accepted'; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
+ accepted boolean:=p->>'decision'='accepted'; said text; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
 BEGIN
  IF done IS NOT NULL THEN RETURN done; END IF;
  IF accepted IS NULL OR accepted<>(target IS NOT NULL) OR (NOT accepted AND p->>'lessonId' IS NOT NULL)
@@ -559,7 +559,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM (SELECT title FROM opc_item_edits WHERE work_item_id=g.work_item_id UNION SELECT work_title FROM artifact_projects
   WHERE id=g.work_item_id
    UNION SELECT title FROM growth_plan_slots WHERE work_item_id=g.work_item_id) x WHERE char_length(title)>=4 AND position(title IN p->>'change')>0) THEN
-  PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  PERFORM growth_refuse('GROWTH_TEXT_NAMES_WORK'); END IF;
  IF accepted THEN
   IF p#>>'{target,kind}'='slot' THEN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
@@ -577,8 +577,13 @@ BEGIN
   IF l IS NULL THEN
    INSERT INTO growth_lessons(id,actor_id,business_id,platform,statement,origin) VALUES(gen_random_uuid(),a,b,g.platform,p->>'change',
     'review') RETURNING id INTO l;
-  ELSIF NOT EXISTS(SELECT 1 FROM growth_lessons WHERE id=l AND business_id=b AND (platform IS NULL OR platform=g.platform)) THEN
-   PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  ELSE
+   SELECT statement INTO said FROM growth_lessons WHERE id=l AND business_id=b AND (platform IS NULL OR platform=g.platform);
+   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   -- A lesson is only tested again by the very same change; anything else is another lesson.
+   IF said IS DISTINCT FROM p->>'change' OR EXISTS(SELECT 1 FROM growth_tries WHERE lesson_id=l AND variable IS DISTINCT FROM p->>'variable') THEN
+    PERFORM growth_refuse('GROWTH_LESSON_DIFFERS'); END IF;
+  END IF;
  END IF;
  INSERT INTO growth_tries(actor_id,business_id,platform,publication_id,variable,change,metric,basis,state,target_slot_id,target_work_item_id,lesson_id)
  VALUES(a,b,g.platform,g.id,p->>'variable',p->>'change',p->>'metric',p->'basis',p->>'decision',sl.id,w,l) RETURNING * INTO t;
@@ -606,7 +611,8 @@ BEGIN
    IF g.platform<>t.platform THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
   END IF;
   -- Better, same or worse needs the next work's own numbers on the same platform; without them the only honest result is "insufficient".
-  IF o<>'insufficient' AND (g.id IS NULL OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
+  -- A pretend publish proves nothing, whatever numbers it carries.
+  IF o<>'insufficient' AND (g.id IS NULL OR g.simulated OR g.state<>'published' OR NOT EXISTS(SELECT 1 FROM social_metric_snapshots m WHERE m.post_id=g.post_id
     AND m.metrics ? CASE WHEN g.platform='x' THEN 'impressions' ELSE 'views' END)) THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
   UPDATE growth_tries SET state='settled',outcome=o,carried_out=(r->>'carriedOut')::boolean,result_publication_id=g.id,revision=revision+1,
    updated_at=clock_timestamp() WHERE id=t.id RETURNING * INTO t;
@@ -709,10 +715,15 @@ BEGIN
     AND c.platform IN ('instagram','tiktok','youtube','x')),
   'publications',(SELECT coalesce(jsonb_agg(growth_publication_view(x) ORDER BY x.created_at DESC,x.id DESC),'[]')
    FROM (SELECT * FROM growth_publications g WHERE g.business_id=b ORDER BY g.created_at DESC,g.id DESC LIMIT 200) x),
+  -- Sent (or perhaps sent) without numbers yet: over all publications, not only the newest ones above. "on" is null while nobody can confirm it.
+  'waiting',(SELECT coalesce(jsonb_agg(jsonb_build_object('platform',platform,'on',on_day,'publications',n) ORDER BY platform,on_day),'[]')
+   FROM (SELECT platform,CASE WHEN state='published' THEN (published_at AT TIME ZONE tz)::date END AS on_day,count(*) AS n FROM growth_publications
+    WHERE business_id=b AND NOT simulated AND post_id IS NULL AND (state='unknown' OR (state='published' AND published_at>=since::timestamp AT TIME ZONE tz))
+    GROUP BY 1,2) w),
   'tries',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',t.id,'revision',t.revision,'platform',t.platform,'variable',t.variable,'change',t.change,
     'metric',t.metric,'state',t.state,'sourceDeleted',t.source_deleted,'publicationId',t.publication_id,'targetSlotId',t.target_slot_id,
     'targetWorkItemId',t.target_work_item_id,'lessonId',t.lesson_id,'outcome',t.outcome,'decidedAt',t.decided_at) ORDER BY t.decided_at DESC,t.id),'[]')
-   FROM (SELECT * FROM growth_tries WHERE business_id=b ORDER BY decided_at DESC,id LIMIT 100) t),
+   FROM (SELECT * FROM growth_tries WHERE business_id=b ORDER BY state='accepted' DESC,decided_at DESC,id LIMIT 100) t),
   'lessons',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'revision',l.revision,'platform',l.platform,'statement',l.statement,'origin',l.origin,
     'choice',l.choice,'better',l.better,'same',l.same,'worse',l.worse,'sourceDeleted',l.source_deleted) ORDER BY l.updated_at DESC,l.id),'[]')
    FROM (SELECT * FROM growth_lessons WHERE business_id=b ORDER BY updated_at DESC,id LIMIT 200) l));

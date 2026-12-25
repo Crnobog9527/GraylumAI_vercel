@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_decide_review(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE done jsonb:=growth_begin(a,p,'decide_review'); b uuid:=(p->>'businessId')::uuid; g growth_publications; sl growth_plan_slots; w uuid; l uuid;
- accepted boolean:=p->>'decision'='accepted'; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
+ accepted boolean:=p->>'decision'='accepted'; said text; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
 BEGIN
  IF done IS NOT NULL THEN RETURN done; END IF;
  IF accepted IS NULL OR accepted<>(target IS NOT NULL) OR (NOT accepted AND p->>'lessonId' IS NOT NULL)
@@ -21,7 +21,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM (SELECT title FROM opc_item_edits WHERE work_item_id=g.work_item_id UNION SELECT work_title FROM artifact_projects
   WHERE id=g.work_item_id
    UNION SELECT title FROM growth_plan_slots WHERE work_item_id=g.work_item_id) x WHERE char_length(title)>=4 AND position(title IN p->>'change')>0) THEN
-  PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  PERFORM growth_refuse('GROWTH_TEXT_NAMES_WORK'); END IF;
  IF accepted THEN
   IF p#>>'{target,kind}'='slot' THEN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
@@ -39,8 +39,13 @@ BEGIN
   IF l IS NULL THEN
    INSERT INTO growth_lessons(id,actor_id,business_id,platform,statement,origin) VALUES(gen_random_uuid(),a,b,g.platform,p->>'change',
     'review') RETURNING id INTO l;
-  ELSIF NOT EXISTS(SELECT 1 FROM growth_lessons WHERE id=l AND business_id=b AND (platform IS NULL OR platform=g.platform)) THEN
-   PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  ELSE
+   SELECT statement INTO said FROM growth_lessons WHERE id=l AND business_id=b AND (platform IS NULL OR platform=g.platform);
+   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   -- A lesson is only tested again by the very same change; anything else is another lesson.
+   IF said IS DISTINCT FROM p->>'change' OR EXISTS(SELECT 1 FROM growth_tries WHERE lesson_id=l AND variable IS DISTINCT FROM p->>'variable') THEN
+    PERFORM growth_refuse('GROWTH_LESSON_DIFFERS'); END IF;
+  END IF;
  END IF;
  INSERT INTO growth_tries(actor_id,business_id,platform,publication_id,variable,change,metric,basis,state,target_slot_id,target_work_item_id,lesson_id)
  VALUES(a,b,g.platform,g.id,p->>'variable',p->>'change',p->>'metric',p->'basis',p->>'decision',sl.id,w,l) RETURNING * INTO t;
