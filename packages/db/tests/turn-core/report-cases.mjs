@@ -138,6 +138,8 @@ export async function reportCases(t){
   report.checks.push('a complete report pays 500 once, its text is stored hidden from history and read back; same request replays, a double click and two concurrent starts freeze once; a standing report blocks a second paid start, on either path, both ways (old-path held or charged blocks a turn; a turn going or delivered blocks the old hold; refunded or stopped do not)');
  }
  // A free report must not silently disappear from save-before-delete. A change of access invalidates the preview.
+ await c.query(`insert into membership_plans(name,level,allow_fusion_review,allow_fusion_compare,library_storage_bytes)
+  values('Report export fixture','free',false,false,1048576) on conflict(level) do nothing`);
  for(const upgraded of [false,true]){
   const a=await account(1000),src=await reportSource(a),o=await openReport(a,src);
   await begin(a,o.turnId,1,{upper:0.05});await record(a,o.turnId,1,{n:0.03});
