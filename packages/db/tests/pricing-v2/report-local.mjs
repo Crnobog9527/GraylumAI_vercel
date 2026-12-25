@@ -48,7 +48,7 @@ try{
   const policy={reportV2:true,freeReport:true,q:100,gCredits:1000,minCredits:1000,fixedCredits:1000,uTurnUsd:4,uModelCredits:2000,
    historyItems:0,inputBytes:1000,limits:{model:1,paidTools:0,freeTools:0},
    stopLoss:{limitUsd:1000,p:8,poolSize:8,uFastUsd:1,uBigUsd:5},report:{projectId:s.project,roundId:s.round,moduleId:s.module}};
-  cases.push({id,open:()=>one("select turn_open($1,$2,$3,'report',$4) v",[id,s.session,request,policy],pool)});
+  cases.push({id,policy,open:()=>one("select turn_open($1,$2,$3,'report',$4) v",[id,s.session,request,policy],pool)});
  }
  const results=await Promise.allSettled(cases.map(x=>x.open()));
  const successes=results.filter(x=>x.status==='fulfilled');
@@ -88,5 +88,34 @@ try{
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
 
  assert.equal(await balance(winner.id),700);
+ // The subscription part of a failed report hold cannot be returned after a refund.
+ await setting('pricing_v2_enabled',true);
+ for(const amount of [1000,400]){
+  const test=cases.find(x=>x!==winner&&x!==next&&x.policy.freeReport);
+  const actor=test.id,grant=randomUUID(),subscription='sub_'+randomUUID(),invoice='in_'+randomUUID();
+  const day=24*3600e3,start=new Date(Date.now()-day).toISOString(),end=new Date(Date.now()+day).toISOString();
+  await c.query(`insert into membership_plans(id,name,level,allow_fusion_review,allow_fusion_compare,library_storage_bytes)
+   values($1,'Local fixture','pro',true,true,500000000) on conflict(level) do nothing`,[randomUUID()]);
+  const plan=await one("select id v from membership_plans where level='pro'");
+  await c.query(`insert into user_subscriptions(user_id,stripe_subscription_id,membership_plan_id,billing_cycle,current_period_start,
+   current_period_end,status) values($1,$2,$3,'monthly',$4,$5,'active')`,[actor,subscription,plan,start,end]);
+  await c.query(`insert into subscription_credit_grants(id,user_id,stripe_subscription_id,membership_plan_id,billing_cycle,grant_type,
+   grant_period_key,period_start,period_end,total_periods,stripe_invoice_id,credits_granted,consumed_amount,idempotency_key)
+   values($1,$2,$3,$4,'monthly','monthly_invoice',$5,$6,$7,1,$8,$10,0,$9)`,
+  [grant,actor,subscription,plan,'invoice:'+invoice,start,end,invoice,'grant:'+invoice,amount]);
+  await c.query("update profiles set membership_level='pro',credits=credits+$2 where id=$1",[actor,amount]);
+  test.policy.freeReport=false;
+  const o=await test.open();
+  assert.equal(await one("select metadata->>'chargedGrantId' v from billing_history where id=(select (policy->>'holdId')::uuid from turns where id=$1)",[o.turnId]),grant);
+  await pool.query("select atomic_pre_deduct($1,$2,'parallel spend',$3)",[actor,700+amount,randomUUID()]);
+  assert.equal(await balance(actor),0);
+  await c.query("update subscription_credit_grants set status='reversed' where id=$1",[grant]);
+  const fail=()=>one("select turn_close($1,$2,'failed','[]',false,false,null) v",[actor,o.turnId]);
+  await fail();await fail();
+  assert.equal(await balance(actor),0);
+  assert.equal(await one("select credits v from profiles where id=$1",[actor]),1000-amount);
+  assert.equal(await one("select (report_allowance($1)->>'reservedReportCredits')::int v",[actor]),1000-amount);
+ }
+ console.log('PASS intercepted full and partial refund with concurrent spend');
  console.log('PASS report quota x20, rollback, replay and earmark');
 }finally{await pool.end();await db.close();}

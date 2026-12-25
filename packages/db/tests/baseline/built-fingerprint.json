@@ -4199,7 +4199,7 @@
   "fn:turn_session_minutes(uuid,uuid)": "3364f201a3d6",
   "fn:turn_session_view(uuid,uuid,integer)": "c2c6a28d7a34",
   "fn:turn_settle_credits(uuid,uuid,integer,bigint,integer)": "6633feacd065",
-  "fn:turn_settle_holds(uuid,turns,integer)": "7c573b91e6aa",
+  "fn:turn_settle_holds(uuid,turns,integer)": "a4da027e7a45",
   "fn:turn_stop(uuid,bigint,boolean,integer)": "0d2aa4bf0602",
   "fn:turn_tombstones(uuid,uuid,jsonb)": "794b9d808628",
   "fn:turn_user_charge(uuid,bigint,text,boolean,boolean,integer,integer,integer,timestamp with time zone)": "4a508f9e21bf",
