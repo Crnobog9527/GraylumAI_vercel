@@ -126,6 +126,20 @@ describe('coach facts', () => {
     expect(coachFacts(summary)).toEqual(facts);
     expect(JSON.stringify(facts).length).toBeLessThan(24_000);
   });
+  it('a work that is out on one platform still has to go out on the other one it was planned for', () => {
+    const summary = account('zh');
+    summary.publications = [sent(1, 'tiktok')];
+    const taken = (scope?: GrowthPlatform) => coachFacts(summary, scope).plan.slots.find(row => row.id === id(503));
+    expect(taken('tiktok')).toBeUndefined();
+    expect(taken('x')).toMatchObject({ platforms: ['tiktok', 'x'], unpublished: ['x'] });
+    expect(taken()).toMatchObject({ unpublished: ['x'] });
+    expect(coachFacts(summary).plan).toMatchObject({ late: 1, next7Days: 2 });
+    // Neither a pretend post nor one nobody could confirm takes it off the plan.
+    summary.publications.push(sent(1, 'x', { simulated: true }), sent(1, 'x', { state: 'unknown', publishedAt: null, postId: null }));
+    expect(taken('x')).toBeDefined();
+    summary.publications.push(sent(1, 'x'));
+    expect(taken()).toBeUndefined();
+  });
   it.each(SCENARIOS.map(([name, change]) => ({ name, change })))('$name: one platform only shows that platform, and the whole goal', ({ change }) => {
     const summary = account('zh'); change(summary);
     const facts = coachFacts(summary, 'x');

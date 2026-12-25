@@ -44,8 +44,11 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   for (const row of summary.waiting) if (row.on === null) unknown.push({ code: 'publish_unconfirmed', platform: row.platform });
   const slots = summary.slots.filter(slot => slot.state === 'open' || slot.state === 'taken')
     .filter(slot => scope === 'all' || slot.platforms.includes(scope)).sort((a, b) => a.plannedOn < b.plannedOn ? -1 : a.plannedOn > b.plannedOn ? 1 : 0);
-  const done = new Set(sent.filter(row => row.state === 'published').map(row => row.workItemId));
-  const ahead = slots.filter(slot => slot.workItemId === null || !done.has(slot.workItemId));
+  const done = new Set(sent.filter(row => row.state === 'published').map(row => `${row.workItemId}:${row.platform}`));
+  // One work goes out per platform: published on TikTok says nothing about the X post that was planned with it.
+  const left = (slot: GrowthSummary['slots'][number]) => slot.platforms.filter(platform => inScope(platform)
+    && (slot.workItemId === null || !done.has(`${slot.workItemId}:${platform}`)));
+  const ahead = slots.filter(slot => left(slot).length > 0);
   // Only advice the user accepted, and only lessons that count right now: a rejected or switched-off one must not come back.
   const tries = summary.tries.filter(row => row.state === 'accepted' && inScope(row.platform));
   const lessons = summary.lessons.filter(row => inScope(row.platform) && lessonInUse(row, row.choice));
@@ -59,8 +62,8 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
     plan: {
       late: ahead.filter(slot => slot.plannedOn < today).length,
       next7Days: ahead.filter(slot => slot.plannedOn >= today && slot.plannedOn < addDays(today, 7)).length,
-      slots: ahead.slice(0, SLOTS).map(({ id, plannedOn, platforms, direction, title, state, workItemId }) =>
-        ({ id, plannedOn, platforms, direction, title, state, workItemId })),
+      slots: ahead.slice(0, SLOTS).map(slot => ({ id: slot.id, plannedOn: slot.plannedOn, platforms: slot.platforms, unpublished: left(slot),
+        direction: slot.direction, title: slot.title, state: slot.state, workItemId: slot.workItemId })),
     },
     published: { ...countPublished(sent.filter(row => inScope(row.platform))), atLeast: summary.publications.length >= PUBLICATIONS },
     tries: tries.slice(0, TRIES).map(({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId }) =>
