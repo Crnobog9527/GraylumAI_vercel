@@ -500,6 +500,25 @@
       ]
     },
     {
+      "id": "growth-loop",
+      "name": "新工作区：从定位走到下一条作品",
+      "plain": "按定稿原型重做工作区，让目标、作品、发布和复盘连成一条线。",
+      "tasks": [
+        {
+          "name": "GROWTH-LOOP",
+          "plain": "目标、作品、发布和复盘连起来，复盘学到的能用到下一条。"
+        },
+        {
+          "name": "WORKSPACE-V3",
+          "plain": "新的导航、左侧栏、账号卡片和平台切换。"
+        },
+        {
+          "name": "PRICING-V3",
+          "plain": "新套餐、积分包和数字人分钟。"
+        }
+      ]
+    },
+    {
       "id": "shotviva",
       "name": "连上 Shotviva 出图",
       "plain": "在 Graylum 里连上自家的 Shotviva 直接出图，\"功能\"里能看到自家产品的集成介绍。",
