@@ -43,6 +43,10 @@ const defaultSettings: Record<string, { value: string; type: 'string' | 'number'
 
   // Credits & Billing
   new_user_credits: { value: '500', type: 'number', label: '新用户赠送积分', description: '新用户注册时赠送的积分数量' },
+  free_report_daily_limit: {
+    value: '', type: 'number', label: '新版 · 免费用户每日报告上限（份）',
+    description: '按北京时间零点重置，所有免费用户共用。填 0 暂停，未设置时不开放。失败退回名额。保存不启用新版，也不免除报告积分。',
+  },
   report_fixed_price_credits: {
     value: '500', type: 'number', label: '生成完整报告的价格（积分）',
     description: '用户点"生成完整报告"时冻结、生成出完整报告才扣；没生成出完整报告全额退回；重新生成照收（整数 1–999999）',
@@ -64,7 +68,7 @@ const defaultSettings: Record<string, { value: string; type: 'string' | 'number'
 // 设置分组
 const settingGroups = {
   general: ['site_name', 'support_email', 'maintenance_mode'],
-  billing: ['new_user_credits', 'report_fixed_price_credits', 'billing_credits_per_usd', 'billing_token_price_multiplier'],
+  billing: ['free_report_daily_limit', 'new_user_credits', 'report_fixed_price_credits', 'billing_credits_per_usd', 'billing_token_price_multiplier'],
   experience: ['home_show_onboarding', 'home_show_featured_modules'],
   features: ['primary_model_id', 'v3_summary_model_id', 'v3_summary_max_tokens', 'search_surcharge_credits', 'max_input_characters'],
 };
