@@ -54,10 +54,10 @@ function Interview() {
   const mutation = trpc.positioningTrial.advance.useMutation({ retry: false });
   const pending = useRef(false);
   const quote = trpc.runtime.reportAvailable.useQuery(undefined, { enabled: state?.phase === 'quote', retry: false });
-  if (query.isError) return <button onClick={() => void query.refetch()}>暂时读不到进度，点此重试</button>;
-  if (!state || query.isFetching) return <p role="status">正在核对定位进度…</p>;
+  if (!state && query.isError) return <button onClick={() => void query.refetch()}>暂时读不到进度，点此重试</button>;
+  if (!state) return <p role="status">正在核对定位进度…</p>;
   const { phase, answers, report, facts, strategy, paid, timeZone } = state;
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || query.isFetching || query.isError;
   const apply = async (action: Action) => {
     if (pending.current) return false;
     pending.current = true;
@@ -96,6 +96,8 @@ function Interview() {
       </aside>
       <div className={styles.main}>
         <p className={styles.notice}>模拟体验 · 单账号 · 不扣积分。示例作答保留 24 小时，请勿填写私人资料。</p>
+        {query.isFetching && <p role="status">正在核对最新进度…</p>}
+        {query.isError && <p role="alert">更新失败，已保留输入。<button onClick={() => void query.refetch()}>重新读取进度</button></p>}
         {error && <div role="alert">{error} <button onClick={() => { setError(''); void query.refetch(); }}>重新读取</button></div>}
         {busy && <p role="status">正在保存，请稍候…</p>}
         {state.stale && <p role="status">之前的报告已过期，重新确认后才能启用目标。</p>}
@@ -134,7 +136,7 @@ function Interview() {
               <button onClick={() => void query.refetch()}>重新核对会员资格</button>
             </>}
             {strategy && <p>{strategy.method}</p>}
-            {phase === 'report' && <button className={styles.primary} disabled={busy}
+            {paid && phase === 'report' && <button className={styles.primary} disabled={busy}
               onClick={() => void apply({ kind: 'finalize', versionId: report.id })}>确认这版报告</button>}
             {phase === 'final' && <p role="status">定位已定稿。</p>}
             {phase === 'final' && facts && <FirstGoal summary={facts} businessId={facts.businessId} subscribed={paid}

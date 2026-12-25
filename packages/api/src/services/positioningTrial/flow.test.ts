@@ -42,7 +42,8 @@ it('requires paid status and the live version for both confirmations, keeps one 
     goals: [{ platform: 'instagram' as const, weeks: [1200,1380,1620,1800], source: 'suggested' as const,
       positioningVersionId: versionId, expectedVersion: 0 }] } };
   expect(() => submit(goal, true)).toThrow();
-  submit({ kind: 'finalize', versionId });
+  expect(() => submit({ kind: 'finalize', versionId })).toThrow();
+  submit({ kind: 'finalize', versionId }, true);
   expect(() => submit(goal)).toThrow();
   expect(() => submit({ ...goal, input: { ...goal.input, businessId: randomUUID() } }, true)).toThrow();
   expect(() => submit({ ...goal, input: { ...goal.input, goals: [{ ...goal.input.goals[0]!, positioningVersionId: randomUUID() }] } }, true)).toThrow();
@@ -57,6 +58,13 @@ it('requires paid status and the live version for both confirmations, keeps one 
   expect(() => submit({ ...plan, input: { ...plan.input, expectedPlanRevision: 1 } }, true)).toThrow();
   expect(state.facts.goals).toHaveLength(1);
   expect(state.facts.slots).toHaveLength(0);
+  const later = '2027-01-02T09:00:00Z';
+  const shortened = changes.slice(0, 9).map((change, i) => ({
+    ...change, slot: { ...change.slot, plannedOn: changes[i + 3]!.slot.plannedOn },
+  }));
+  expect(() => advanceTrial(accepted, { revision: accepted.revision, action: plan }, true, offer, later)).toThrow();
+  expect(advanceTrial(accepted, { revision: accepted.revision, action: {
+    ...plan, input: { ...plan.input, changes: shortened } } }, true, offer, later).facts.slots).toHaveLength(9);
   const saved = submit(plan, true);
   expect(advanceTrial(saved, { revision: accepted.revision, action: plan }, true, offer, now)).toBe(saved);
   expect(saved.facts.slots).toHaveLength(12);

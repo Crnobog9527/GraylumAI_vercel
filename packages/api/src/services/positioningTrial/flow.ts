@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { addDays, goalsAcceptInput, localDate, slotsSaveInput, type GrowthSummary } from '../../shared/growth';
+import { firstPlanDates } from '../../shared/firstPlanDates';
+import { goalsAcceptInput, localDate, slotsSaveInput, type GrowthSummary } from '../../shared/growth';
 
 const fields = ['goal', 'niche', 'audience', 'platform', 'benchmark', 'resources', 'assets'] as const;
 type Phase = 'interview' | 'diagnosis' | 'positioning' | 'quote' | 'report' | 'final' | 'plan' | 'done';
@@ -68,7 +69,7 @@ export function advanceTrial(previous: Trial, input: TrialInput, paid: boolean, 
       state.stale = false;
       break;
     case 'finalize':
-      if (phase !== 'report' || !report || report.id !== action.versionId || state.stale) return conflict();
+      if (!paid || phase !== 'report' || !report || report.id !== action.versionId || state.stale) return conflict();
       state.phase = 'final';
       facts.asOf = now;
       break;
@@ -90,11 +91,13 @@ export function advanceTrial(previous: Trial, input: TrialInput, paid: boolean, 
       const { stageId, expectedPlanRevision, changes } = action.input;
       const { stage } = facts;
       if (!paid || !report || state.stale || phase !== 'plan' || !stage || action.input.businessId !== businessId ||
-          stage.id !== stageId || stage.planRevision !== expectedPlanRevision || changes.length !== 12 ||
-          facts.goals[0]?.positioningVersionId !== report.id || localDate(now, timeZone) > addDays(stage.startsOn, 1)) return conflict();
+          stage.id !== stageId || stage.planRevision !== expectedPlanRevision ||
+          facts.goals[0]?.positioningVersionId !== report.id) return conflict();
+      const dates = firstPlanDates(stage.startsOn, localDate(now, timeZone));
+      if (!dates.length || changes.length !== dates.length) return conflict();
       facts.slots = changes.map((change, i) => {
         if (change.op !== 'add' || change.slot.platforms.length !== 1 || change.slot.platforms[0] !== 'instagram' ||
-            change.slot.plannedOn !== addDays(stage.startsOn, Math.floor(i / 3) * 7 + 1 + i % 3 * 2) ||
+            change.slot.plannedOn !== dates[i] ||
             change.slot.title !== (i === 0 ? report.sample : null) ||
             change.slot.direction !== (i < 6 ? directions[i % directions.length] : null)) return conflict();
         return { id: change.slotId, revision: 1, state: 'open', workItemId: null, ...change.slot };

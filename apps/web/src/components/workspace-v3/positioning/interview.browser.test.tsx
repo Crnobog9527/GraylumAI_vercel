@@ -13,7 +13,9 @@ trpc.positioningTrial = {
     update = set;
     const refetch = () => window.readTrial().then(set);
     useEffect(() => { void refetch(); }, []);
-    return { data, refetch };
+    const [status, setStatus] = useState({});
+    window.readStatus = setStatus;
+    return { data, refetch, ...status };
   } },
   advance: { useMutation: () => ({ mutateAsync: input => window.advanceTrial(input) }) },
 };
@@ -49,6 +51,15 @@ it('walks the free diagnosis, edit, reload, upgrade and interrupted first plan i
       await check(page.getByText(/只读选题样例 ·/)).toBeVisible();
     };
     await open();
+    const field = page.locator('#trial-answer');
+    await field.fill('没提交的草稿');
+    await page.evaluate(() => (window as unknown as {readStatus: (s:object)=>void}).readStatus({isFetching:true}));
+    await check(page.getByText('正在核对最新进度…')).toBeVisible();
+    await page.evaluate(() => (window as unknown as {readStatus: (s:object)=>void}).readStatus({isError:true}));
+    await check(page.getByText('重新读取进度')).toBeVisible();
+    await page.evaluate(() => (window as unknown as {readStatus: (s:object)=>void}).readStatus({}));
+    await check(field).toHaveValue('没提交的草稿');
+    await field.fill('');
     await click('换个问法');
     for (const item of ['给生意带客户','家庭烘焙','湾区办庆典的家庭','Instagram','本地同行','不露脸','有熟客和基本设备']) {
       await page.locator('form').getByRole('button', { name: item, exact: true }).click();
@@ -62,15 +73,16 @@ it('walks the free diagnosis, edit, reload, upgrade and interrupted first plan i
     await click('保存并继续');
     await check(page.getByText(/报告已过期/)).toBeVisible();
     await generate();
-    await click('确认这版报告');
-    await check(page.getByText('定位已定稿。')).toBeVisible();
+    await check(page.getByText('确认这版报告')).toHaveCount(0);
     const version = state.report!.id;
     await open();
-    await check(page.getByText('定位已定稿。')).toBeVisible();
+    await check(page.getByText(/只读选题样例 ·/)).toBeVisible();
     expect(state.report!.id).toBe(version);
     expect(state.facts.stage).toBeNull();
     paid = true;
     await click('重新核对会员资格');
+    await click('确认这版报告');
+    await check(page.getByText('定位已定稿。')).toBeVisible();
     await check(page.getByText('1,200 次播放')).toBeVisible();
     await click('确认目标，预览计划');
     await click('采用这个安排');
