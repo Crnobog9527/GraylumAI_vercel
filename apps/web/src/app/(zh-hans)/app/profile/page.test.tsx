@@ -27,6 +27,7 @@ vi.mock('@/hooks/use-banner', () => ({ useBanner: () => ({ banners: [] }) }));
 vi.mock('@/hooks/use-profile-prefetch', () => ({ useProfilePrefetch: () => undefined }));
 vi.mock('@/components/profile/ProfileShell', () => ({ ProfileShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@/components/layout/GlobalBanner', () => ({ default: () => null }));
+vi.mock('@/components/workspace-v3/try-workspace-link', () => ({ TryWorkspaceLink: () => null }));
 vi.mock('@/components/profile/ProfileSidebar', () => ({
   default: ({ activeTab, onTabChange, isAdmin }: { activeTab: string; onTabChange: (tab: string) => void; isAdmin?: boolean }) => {
     state.onTabChange = onTabChange;
