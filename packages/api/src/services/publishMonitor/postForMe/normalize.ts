@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { platformMetrics } from './metrics';
 import { z } from 'zod';
 import { publicHttpsUrl } from './http';
 
@@ -6,6 +7,7 @@ import { publicHttpsUrl } from './http';
 // per platform; X never returns posted_at. Missing values are listed, never written as zero (plan §3.2).
 export type NormalizedPost = {
   platformPostId: string;
+  providerPublishId?: string | null;
   postedAt: string | null;
   postedAtSource: 'provider' | 'x_snowflake' | null;
   url: string | null;
@@ -19,6 +21,14 @@ export type Breakdown = Array<Record<string, string | number | boolean | null> |
 
 const MAX_METRIC_KEYS = 200;
 const MAX_BREAKDOWN_ITEMS = 100;
+export const RETENTION_KEYS = new Set(['video_view_retention', 'video_retention_graph_clicked_to_play',
+  'video_retention_graph_autoplayed', 'retention']);
+export const BREAKDOWNS_TRUNCATED = 'breakdowns.truncated';
+/** Keep real samples with the original times, including both ends. No interpolated values. */
+export function samplePoints<T>(points: T[], limit: number) {
+  if (points.length <= limit) return points;
+  return Array.from({ length: limit }, (_, i) => points[Math.round(i * (points.length - 1) / (limit - 1))]!);
+}
 const MAX_BREAKDOWN_FIELDS = 20;
 const METRIC_KEY = /^[A-Za-z0-9_.]{1,96}$/;
 const TWITTER_EPOCH_MS = 1288834974657n;
@@ -55,7 +65,7 @@ export function xSnowflakeTime(id: string): string | null {
 
 /** Flattens nested provider metrics into dotted keys; only finite, non-negative numbers survive. */
 function breakdown(value: unknown[]): Breakdown | null {
-  if (value.length > MAX_BREAKDOWN_ITEMS) return null;
+
   const out: Breakdown = [];
   for (const item of value) {
     if (typeof item === 'number' && Number.isFinite(item)) { out.push(item); continue; }
@@ -81,7 +91,7 @@ export function flattenMetrics(raw: unknown): {
   const metrics: Record<string, number> = {};
   const breakdowns: Record<string, Breakdown> = {};
   const missing: string[] = [];
-  let truncated = false;
+  let truncated = false, sampled = false;
   const walk = (value: unknown, prefix: string, depth: number) => {
     if (Object.keys(metrics).length + Object.keys(breakdowns).length + missing.length >= MAX_METRIC_KEYS) {
       truncated = true;
@@ -98,7 +108,11 @@ export function flattenMetrics(raw: unknown): {
     }
     if (!prefix) return;
     if (Array.isArray(value)) {
-      const kept = breakdown(value);
+      const retention = RETENTION_KEYS.has(prefix);
+      if (!retention && value.length > MAX_BREAKDOWN_ITEMS) { missing.push(prefix); return; }
+      const points = retention ? samplePoints(value, 600) : value;
+      sampled ||= points.length < value.length;
+      const kept = breakdown(points);
       if (kept) breakdowns[prefix] = kept; else missing.push(prefix);
       return;
     }
@@ -106,6 +120,7 @@ export function flattenMetrics(raw: unknown): {
     else missing.push(prefix);
   };
   walk(raw, '', 0);
+  if (sampled) missing.push(BREAKDOWNS_TRUNCATED);
   if (truncated) missing.push(METRICS_TRUNCATED);
   // An empty or unusable metrics payload ({} or a non-object) means analytics were not supplied.
   if (!Object.keys(metrics).length && !Object.keys(breakdowns).length && !missing.length) missing.push(ALL_METRICS_MISSING);
@@ -140,8 +155,10 @@ export function normalizePost(raw: unknown, platform: string): NormalizedPost | 
   }
   const flat = item.metrics === undefined || item.metrics === null
     ? { metrics: {}, breakdowns: {}, missingFields: [ALL_METRICS_MISSING] } : flattenMetrics(item.metrics);
-  return { platformPostId: id, postedAt, postedAtSource, url: publicHttpsUrl(item.platform_url),
-    titleExcerpt: postTitle(item, platform), ...flat };
+  const providerPublishId = typeof item.social_post_id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(item.social_post_id)
+    ? item.social_post_id : null;
+  return { platformPostId: id, providerPublishId, postedAt, postedAtSource, url: publicHttpsUrl(item.platform_url),
+    titleExcerpt: postTitle(item, platform), breakdowns: flat.breakdowns, ...platformMetrics(platform, flat.metrics, flat.missingFields) };
 }
 
 export type FeedPage = { posts: NormalizedPost[]; rejected: number; nextCursor: string | null; hasMore: boolean };

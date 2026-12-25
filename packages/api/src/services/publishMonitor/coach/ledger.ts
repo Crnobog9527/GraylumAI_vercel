@@ -6,7 +6,7 @@
 import { isRateMetric, lowerIsBetter, withDerived } from './funnel';
 import type { Diagnostic, Experiment, Fact } from './rows';
 import { platformShift } from './scoreboard';
-import { DAY_MS, DEFAULT_TARGET_MULT, FAILED_AT_OR_BELOW, LOW_VOLUME_PER_WEEK, MIN_SAMPLES, day7Metric, median, round,
+import { audienceMetric, day7Values, engagement, DAY_MS, DEFAULT_TARGET_MULT, FAILED_AT_OR_BELOW, LOW_VOLUME_PER_WEEK, MIN_SAMPLES, day7Metric, median, round,
   utcDay } from './stats';
 
 export type Match = Experiment['match'];
@@ -28,6 +28,14 @@ export function freezeBaseline(match: Match, metric: string, facts: Fact[], prop
     && !(tags.length && tags.every(t => f.formatTags.includes(t))) && utcDay(f.postedAt) >= start && utcDay(f.postedAt) < end);
   // Platforms are never mixed: an experiment that names no platform has a baseline only when its pillar lives on one.
   if (!match.platform && new Set(pool.map(f => f.platform)).size > 1) return null;
+  if (metric === 'engagement_rate') {
+    const rates = pool.map(f => engagement(day7Values(f), audienceMetric(f.platform))).filter(r => r !== null);
+    const include = rates.some(r => r.includeSaves);
+    const group = rates.filter(r => r.includeSaves === include);
+    if (!group.length) return null;
+    return { metric, median: round(median(group.map(r => r.rate))!, 4), samples: group.length, window_weeks: 8,
+      basis: ['day7', group[0]!.denominator, include ? 'with_saves' : 'without_saves'].join(':') };
+  }
   const values = pool.map(f => day7Metric(f, metric)).filter((v): v is number => v !== null);
   const mid = median(values);
   return mid === null ? null : { metric, median: round(mid, 4), samples: values.length, window_weeks: 8, basis: 'day7' };
@@ -115,7 +123,14 @@ export function conclude(e: Experiment, facts: Fact[], diagnostics: Diagnostic[]
     return decide(e, rows.map(d => d.postId), values, { shift: false, lowVolume, meets: v => meetsLine(v) ?? false, ratio: null,
       executed: matchedFacts.length > 0, ...(line ? {} : { trend: { ratio, lean } }) });
   }
-  const values = matchedFacts.map(f => day7Metric(f, e.metric)).filter((v): v is number => v !== null);
+  const values = matchedFacts.map(f => {
+    if (e.metric !== 'engagement_rate') return day7Metric(f, e.metric);
+    // Pre-upgrade baselines were always three parts per view. Compute exactly that formula for legacy experiments.
+    const basis = e.baseline?.basis, denominator = audienceMetric(f.platform);
+    if (basis === 'day7') return engagement(day7Values(f), 'views', false)?.rate ?? null;
+    if (basis !== 'day7:' + denominator + ':with_saves' && basis !== 'day7:' + denominator + ':without_saves') return null;
+    return engagement(day7Values(f), denominator, basis.endsWith(':with_saves'))?.rate ?? null;
+  }).filter((v): v is number => v !== null);
   const mid = median(values);
   const baseline = e.baseline?.median ?? null;
   const ratio = mid !== null && baseline ? mid / baseline : null;

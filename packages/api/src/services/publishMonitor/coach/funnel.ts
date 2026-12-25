@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 import type { Diagnostic } from './rows';
-import { median, round } from './stats';
+import { engagement, median, round } from './stats';
 
 /** Normalized back-office rate keys (tech plan v2 section 2.2). Fractions are 0..1; *_seconds are seconds. */
 export const RATE_KEYS = ['impressions_ctr', 'bounce_2s', 'retain_3s', 'retain_5s', 'retain_30s', 'avg_watch_seconds',
@@ -16,8 +16,6 @@ export const RATE_KEYS = ['impressions_ctr', 'bounce_2s', 'retain_3s', 'retain_5
 export const COUNT_KEYS = ['views', 'likes', 'comments', 'saves', 'shares', 'followers_gained', 'profile_visits'] as const;
 const PER_VIEW: Record<string, string> = { likes: 'like_rate', comments: 'comment_rate', saves: 'save_rate', shares: 'share_rate',
   followers_gained: 'follow_rate', profile_visits: 'profile_visit_rate' };
-/** The engagement total (Owner 2026-11-04): likes + comments + saves + shares per view, only when all four are known. */
-const ENGAGE_PARTS = ['like_rate', 'comment_rate', 'save_rate', 'share_rate'];
 const LOWER_IS_BETTER = new Set(['bounce_2s']);
 const NOT_FRACTION = new Set<string>(['avg_watch_seconds', ...COUNT_KEYS]);
 /** The own "excellent" line (Owner 2026-11-04): the top 20% of the user's own last 10 posts; fewer than 5 is too few to rank. */
@@ -47,7 +45,7 @@ export type LayerResult = { layer: string; name: string; status: 'pass' | 'fail'
   /** Keys of this layer outside their reference line (handbook `low`), present only when there is one. */
   low_keys?: string[] };
 export type PostDiagnosis = { post_id: string; diagnostic_id: string; platform: string; captured_on: string;
-  rates: Record<string, number>; derived: string[]; opening_text: string | null; video_seconds: number | null;
+  source: Diagnostic['source']; rates: Record<string, number>; derived: string[]; opening_text: string | null; video_seconds: number | null;
   drop_second: number | null; stuck_layer: string | null; layer_results: LayerResult[]; inconsistent: string[];
   vs_own_median: Record<string, number>;
   /** Keys at or beyond the top 20% of the user's own last 10 posts on this platform (the own excellent line). */
@@ -71,8 +69,11 @@ export function withDerived(d: Pick<Diagnostic, 'rates' | 'videoSeconds'>) {
     for (const [count, rate] of Object.entries(PER_VIEW))
       if (rates[rate] === undefined && rates[count] !== undefined) set(rate, rates[count]! / views);
   }
-  if (rates.engage_rate === undefined && ENGAGE_PARTS.every(k => rates[k] !== undefined))
-    set('engage_rate', ENGAGE_PARTS.reduce((sum, k) => sum + rates[k]!, 0));
+  // Use counts before rounding. A three-part total cannot be judged against the handbook's four-part line.
+  const total = engagement(d.rates) ?? engagement({ views: 1, likes: rates.like_rate!, comments: rates.comment_rate!,
+    shares: rates.share_rate!, saves: rates.save_rate! });
+  if (rates.engage_rate === undefined && total)
+    set(total.includeSaves ? 'engage_rate' : 'engage_rate_without_saves', total.rate);
   if (rates.avg_watch_pct === undefined && rates.avg_watch_seconds !== undefined && d.videoSeconds)
     set('avg_watch_pct', Math.min(1, rates.avg_watch_seconds / d.videoSeconds));
   return { rates, derived };
@@ -130,7 +131,7 @@ export function diagnosePost(d: Diagnostic, handbook: Handbook | null, history: 
     return { layer: l.layer, name: l.name, status: judged.every(([k, v]) => ok(v, lines[k]!)) ? 'pass' : 'fail', value,
       line: Object.fromEntries(judged.map(([k]) => [k, lines[k]!])), line_status: 'handbook', ...extra };
   });
-  return { post_id: d.postId, diagnostic_id: d.id, platform: d.platform, captured_on: d.capturedOn, rates, derived,
+  return { source: d.source, post_id: d.postId, diagnostic_id: d.id, platform: d.platform, captured_on: d.capturedOn, rates, derived,
     opening_text: d.openingText, video_seconds: d.videoSeconds, drop_second: d.dropSecond ?? null,
     stuck_layer: results.find(r => r.status === 'fail')?.layer ?? null, layer_results: results,
     inconsistent: inconsistencies(rates), vs_own_median: vsOwn, own_excellent: ownExcellent, ...(tooFew ? { too_few_views: true as const } : {}) };

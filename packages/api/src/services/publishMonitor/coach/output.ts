@@ -4,11 +4,12 @@
  * against the pack it read. A suggestion without evidence from that pack, or outside what this cadence may decide, is
  * dropped item by item; the prose is kept. The model never re-runs for a rejected item.
  */
+import { audienceMetric } from './stats';
 import { z } from 'zod';
 import { isRateMetric } from './funnel';
 import { foreignPlatforms } from './platformNames';
 
-const DAY7_METRICS = ['views', 'likes', 'comments', 'shares', 'saves', 'followers_gained', 'engagement_rate'];
+const DAY7_METRICS = ['views', 'impressions', 'likes', 'comments', 'shares', 'saves', 'followers_gained', 'engagement_rate'];
 const STAGES = ['starting', 'growing', 'mature'];
 const short = (max: number) => z.string().trim().min(1).max(max);
 const evidence = z.object({ post_ids: z.array(z.string()).max(10).default([]), metrics: z.array(z.string()).max(10).default([]) });
@@ -112,6 +113,8 @@ export function checkOutput(text: string, pack: PackView): CheckedOutput {
     if (!pillars.has(x.match.pillar_key)) return reject(path, 'unknown_pillar');
     // Same platform only: an experiment names the platform it runs on (rates and views differ by platform).
     if (!x.match.platform) return reject(path, 'platform_required');
+    if ((x.metric === 'views' || x.metric === 'impressions') && x.metric !== audienceMetric(x.match.platform))
+      return reject(path, 'metric_or_target');
     // One long-run experiment per pillar per period (tech plan v1); basics experiments are about the opening, not the pillar.
     if (x.kind !== 'basics' && usedPillars.has(x.match.pillar_key)) return reject(path, 'pillar_repeated');
     if (!cited(x.evidence)) return reject(path, 'no_evidence');

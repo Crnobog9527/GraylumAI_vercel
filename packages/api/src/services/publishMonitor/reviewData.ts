@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { audienceMetric, engagement } from './coach/stats';
+import { platformMetrics } from './postForMe/metrics';
 import {z} from 'zod';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {readData,readPostHistory,type PublishMonitorData} from './data';
@@ -13,13 +15,12 @@ const median=(values:number[])=>{
 };
 export type AgeRow={postId:string;connectionId:string;platform:string;source:string;title:string;ageDays:number;
  posted_at:string;captured_on:string|null;status:'available'|'too_new'|'insufficient_samples';metrics:Record<string,number>;missing_fields:string[];
+ engagement_basis?:{includeSaves:boolean;denominator:string;source:'calculated'};
  comparisons:Record<string,{value:number;median:number;samples:number;relative:'above'|'below'|'same'}>};
-const usable=(snapshot:History[number]|undefined)=>{
- const values=Object.fromEntries(Object.entries(snapshot?.metrics??{})
-  .filter(([key,value])=>!snapshot?.missingFields.includes(key)&&Number.isFinite(value)));
- if(values.views!==undefined&&values.views>0&&['likes','comments','shares'].every(key=>values[key]!==undefined))
-  values.engagement_rate=(values.likes!+values.comments!+values.shares!)/values.views;
- return values;
+const usable=(snapshot:History[number]|undefined,platform:string)=>{
+ const {metrics}=platformMetrics(platform,snapshot?.metrics??{},snapshot?.missingFields);
+ delete metrics.engagement_rate;
+ return metrics;
 };
 /** UTC calendar days match captured_on. No nearest-snapshot substitution and no missing-to-zero conversion. */
 export function alignedReview(data:PublishMonitorData,histories:Map<string,History>,now=Date.now()){
@@ -30,16 +31,21 @@ export function alignedReview(data:PublishMonitorData,histories:Map<string,Histo
   const published=utcDay(p.postedAt);
   for(const ageDays of [1,3,7]){
    const snapshot=histories.get(p.id)?.find(s=>utcDay(s.capturedOn)===published+ageDays);
-   rows.push({postId:p.id,connectionId:p.connectionId,platform:platforms.get(p.connectionId)??'unknown',source:p.source,
+   const platform=platforms.get(p.connectionId)??'unknown',metrics=usable(snapshot,platform);
+   const er=engagement(metrics,audienceMetric(platform));
+   if(er)metrics.engagement_rate=er.rate;
+   rows.push({postId:p.id,connectionId:p.connectionId,platform,source:p.source,
+    ...(er?{engagement_basis:{includeSaves:er.includeSaves,denominator:er.denominator,source:'calculated' as const}}:{}),
     title:Array.from(p.titleExcerpt??'').slice(0,120).join(''),ageDays,posted_at:p.postedAt,captured_on:snapshot?.capturedOn??null,
     status:today<published+ageDays?'too_new':snapshot?'available':'insufficient_samples',
-    metrics:usable(snapshot),missing_fields:snapshot?.missingFields??[],comparisons:{}});
+    metrics,missing_fields:snapshot?.missingFields??[],comparisons:{}});
   }
  }
  for(const row of rows){
   if(row.status!=='available')continue;
   for(const [metric,value] of Object.entries(row.metrics)){
    const samples=rows.filter(p=>p.connectionId===row.connectionId&&p.source===row.source&&p.ageDays===row.ageDays
+    &&(metric!=='engagement_rate'||p.engagement_basis?.includeSaves===row.engagement_basis?.includeSaves)
     &&p.status==='available'&&p.metrics[metric]!==undefined).map(p=>p.metrics[metric]!);
    if(samples.length<2)continue;
    const mid=median(samples);
@@ -50,7 +56,8 @@ export function alignedReview(data:PublishMonitorData,histories:Map<string,Histo
  // Rankings never mix accounts, sources, age days or unlike metrics. Too-new and missing samples stay outside.
  const rankings:Record<string,Array<{postId:string;value:number}>>=Object.create(null);
  for(const row of rows)for(const [metric,c] of Object.entries(row.comparisons)){
-  const key=[row.connectionId,row.source,row.ageDays,metric].join(':');
+  const key=[row.connectionId,row.source,row.ageDays,metric].join(':')
+   +(metric==='engagement_rate'?(row.engagement_basis?.includeSaves?':with_saves':':without_saves'):'');
   (rankings[key]??=[]).push({postId:row.postId,value:c.value});
  }
  for(const ranking of Object.values(rankings))ranking.sort((a,b)=>b.value-a.value||a.postId.localeCompare(b.postId));
@@ -62,7 +69,8 @@ export function alignedReview(data:PublishMonitorData,histories:Map<string,Histo
   for(const p of data.posts){
    const history=histories.get(p.id)??[],before=history.find(s=>utcDay(s.capturedOn)===start),after=history.find(s=>utcDay(s.capturedOn)===end);
    if(!before||!after)continue;
-   const b=usable(before),a=usable(after),group=p.connectionId+':'+p.source;
+   const platform=platforms.get(p.connectionId)??'unknown';
+   const b=usable(before,platform),a=usable(after,platform),group=p.connectionId+':'+p.source;
    let shared=false;
    for(const [metric,n] of Object.entries(a))if(ADDITIVE.has(metric)&&b[metric]!==undefined){
     const target=totals[group]??=(Object.create(null) as Record<string,number>);
@@ -79,7 +87,8 @@ export function alignedReview(data:PublishMonitorData,histories:Map<string,Histo
   const history=histories.get(p.id)??[];
   const points=[14,7,0].map(days=>history.find(s=>utcDay(s.capturedOn)===today-days));
   if(points.some(point=>!point))continue;
-  const [old,previous,current]=points.map(usable) as [Record<string,number>,Record<string,number>,Record<string,number>];
+  const [old,previous,current]=points.map(point=>usable(point,platforms.get(p.connectionId)??'unknown')) as
+   [Record<string,number>,Record<string,number>,Record<string,number>];
   for(const [metric,n] of Object.entries(current)){
    if(!ADDITIVE.has(metric)||previous[metric]===undefined||old[metric]===undefined)continue;
    const group=changes[p.connectionId+':'+p.source]??=Object.create(null);

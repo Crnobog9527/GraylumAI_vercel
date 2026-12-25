@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { DAY_MS, engagementRate, isoDay, median, round, utcDay } from './coach/stats';
+import { platformMetrics } from './postForMe/metrics';
+import { DAY_MS, audienceMetric, rateMedians, isoDay, median, utcDay } from './coach/stats';
 import { DataError } from './data';
 
 /**
@@ -26,15 +27,17 @@ type Rows = z.infer<typeof rowsSchema>;
 /** Why a week has no number: before the connection (data is recorded from that day), or its posts are not 7 days old yet. */
 export type WeekNote = 'before_connected' | 'too_new' | null;
 export type TrendWeek = { start: string; end: string; posts: number | null; viewsMedian: number | null; viewsSamples: number;
-  engagementMedian: number | null; followers: number | null; note: WeekNote };
+  impressionsMedian: number | null; impressionsSamples: number;
+  engagementWithSaves: number | null; engagementWithoutSaves: number | null; engagementMedian: number | null; followers: number | null; note: WeekNote };
 /** not_provided: the platform does not give it; accumulating: nothing recorded yet. */
-export type Gap = 'not_provided' | 'accumulating';
-export type TrendSeries = { connectionId: string; platform: string; businessName: string | null; connectedOn: string;
-  weeks: TrendWeek[]; gaps: Partial<Record<'followers' | 'views' | 'engagement', Gap>> };
+export type Gap = 'not_provided' | 'accumulating' | 'missing';
+export type TrendSeries = { source: string; metric: 'views' | 'impressions'; connectionId: string; platform: string;
+  businessName: string | null; connectedOn: string;
+  weeks: TrendWeek[]; gaps: Partial<Record<'followers' | 'views' | 'impressions' | 'engagement', Gap>> };
 
 function gapOf(values: Array<number | null>, settled: number, provided: boolean): Gap | undefined {
   if (values.some(v => v !== null)) return undefined;
-  return !provided || settled > 0 ? 'not_provided' : 'accumulating';
+  return !provided ? 'not_provided' : settled > 0 ? 'missing' : 'accumulating';
 }
 
 export function trendSeries(rows: Rows, now: number): TrendSeries[] {
@@ -42,20 +45,24 @@ export function trendSeries(rows: Rows, now: number): TrendSeries[] {
   // Whole weeks inside the window only (Pro 30 days: 4, Gold 90 days: 12): a cut week would undercount its posts.
   const count = Math.max(1, Math.floor(rows.windowDays / 7));
   return rows.connections.map(c => {
+    const metric = audienceMetric(c.platform);
     const connected = utcDay(c.connectedAt);
     const weeks: TrendWeek[] = [];
     for (let i = count - 1; i >= 0; i--) {
       const end = last - 7 * i, start = end - 6;
       const inWeek = c.posts.filter(p => utcDay(p.postedAt) >= start && utcDay(p.postedAt) <= end);
-      const views = inWeek.map(p => p.day7?.views).filter((v): v is number => v !== undefined);
-      const rates = inWeek.map(p => engagementRate(p.day7)).filter((v): v is number => v !== null);
-      const viewsMid = median(views), rateMid = median(rates);
+      const values = inWeek.flatMap(p => p.day7 ? [platformMetrics(c.platform, p.day7).metrics] : []);
+      const counts = (key: string) => values.map(v => v[key]).filter((v): v is number => v !== undefined && v >= 0);
+      const views = counts('views'), impressions = counts('impressions');
+      const rates = rateMedians(values, c.platform);
+      const mid = (nums: number[]) => nums.length ? Math.round(median(nums)!) : null;
       const followers = c.followers.filter(f => utcDay(f.date) >= start && utcDay(f.date) <= end).at(-1)?.value ?? null;
-      const note: WeekNote = end < connected ? 'before_connected' : end > today - 8 && inWeek.length > 0 && views.length === 0 ? 'too_new' : null;
+      const note: WeekNote = end < connected ? 'before_connected' : end > today - 8 && inWeek.length > 0 && !values.length ? 'too_new' : null;
       // Before the connection an empty week is "not recorded", not "nothing posted": left missing, never drawn as 0.
       weeks.push({ start: isoDay(start), end: isoDay(end), posts: note === 'before_connected' && inWeek.length === 0 ? null : inWeek.length,
-        viewsMedian: viewsMid === null ? null : Math.round(viewsMid), viewsSamples: views.length,
-        engagementMedian: rateMid === null ? null : round(rateMid, 4), followers, note });
+        viewsMedian: mid(views), viewsSamples: views.length, impressionsMedian: mid(impressions), impressionsSamples: impressions.length,
+        engagementWithSaves: rates.withSaves, engagementWithoutSaves: rates.withoutSaves,
+        engagementMedian: rates.withSaves ?? rates.withoutSaves, followers, note });
     }
     // Only posts inside the shown weeks decide a gap: a settled post in the window's cut-off first days says nothing about them.
     const shownFrom = last - 7 * count + 1;
@@ -64,12 +71,12 @@ export function trendSeries(rows: Rows, now: number): TrendSeries[] {
     // Followers: whether the platform gives them depends on the source alone; a snapshot taken today (after the last week)
     // still means accumulating, not "not provided".
     const followers = gapOf(weeks.map(w => w.followers), 0, c.source !== 'postforme');
-    const views = gapOf(weeks.map(w => w.viewsMedian), settled, true);
+    const views = gapOf(weeks.map(w => metric === 'impressions' ? w.impressionsMedian : w.viewsMedian), settled, true);
     const engagement = gapOf(weeks.map(w => w.engagementMedian), settled, true);
     if (followers) gaps.followers = followers;
-    if (views) gaps.views = views;
+    if (views) gaps[metric] = views;
     if (engagement) gaps.engagement = engagement;
-    return { connectionId: c.id, platform: c.platform, businessName: c.businessName, connectedOn: isoDay(connected), weeks, gaps };
+    return { metric, source: c.source, connectionId: c.id, platform: c.platform, businessName: c.businessName, connectedOn: isoDay(connected), weeks, gaps };
   });
 }
 
