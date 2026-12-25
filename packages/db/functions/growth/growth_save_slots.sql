@@ -38,6 +38,9 @@ BEGIN
   IF x->>'op'='edit' THEN
    UPDATE growth_plan_slots SET platforms=plats,planned_on=(f->>'plannedOn')::date,direction=f->>'direction',title=f->>'title',
     revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
+   -- A step that no longer goes to that platform cannot test its change either.
+   UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp()
+    WHERE target_slot_id=sl.id AND state='accepted' AND platform<>ALL(plats);
   ELSE
    UPDATE growth_plan_slots SET state=CASE x->>'op' WHEN 'skip' THEN 'skipped' ELSE 'open' END,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
    -- A skipped step tries nothing: the accepted change is free for another one.

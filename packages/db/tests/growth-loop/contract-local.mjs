@@ -418,10 +418,25 @@ try {
     const win = async tryId => settle(m, tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: 'better' }, { expectedRevision: (await row('growth_tries', tryId)).revision });
     await win(d.tryId);
     await refused(decide(m, from.id, { kind: 'work', id: w }, { lessonId: d.lessonId }), 'GROWTH_TARGET_PUBLISHED');
-    const s = await slot(m), again = await decide(m, from.id, { kind: 'slot', id: s }, { lessonId: d.lessonId });
-    await take(m, s, w);
+    const s = await slot(m, { platforms: ['x'] }), again = await decide(m, from.id, { kind: 'slot', id: s }, { lessonId: d.lessonId });
+    await refused(take(m, s, w), 'GROWTH_TARGET_PUBLISHED');
+    await refused(take(m, s, (await row('growth_publications', from.id)).work_item_id), 'GROWTH_TARGET_PUBLISHED');
+    assert.equal((await row('growth_plan_slots', s)).state, 'open');
+    // Even if the two ever met (a receipt arriving in between), the second count is refused.
+    await c.query('UPDATE growth_tries SET target_work_item_id=$2 WHERE id=$1', [again.tryId, w]);
     await refused(win(again.tryId), 'GROWTH_RESULT_COUNTED');
     assert.equal((await row('growth_lessons', d.lessonId)).better, 1);
+  });
+  await it('46 advice for one platform needs a step on that platform, and leaves with it', async () => {
+    const m = await member(), from = await manual(m, await work(m), 'x');
+    await goals(m, [['x', [1, 1, 1, 1]]]);
+    await refused(decide(m, from.id, { kind: 'slot', id: await slot(m) }), 'GROWTH_PLATFORM_MISMATCH');
+    const slotId = await slot(m, { platforms: ['instagram', 'x'] }), d = await decide(m, from.id, { kind: 'slot', id: slotId });
+    const change = platforms => plan(m, [{ op: 'edit', slotId, slot: { platforms, plannedOn: start, direction: null, title: null } }]);
+    await change(['x']);
+    assert.equal((await row('growth_tries', d.tryId)).state, 'accepted');
+    await change(['instagram']);
+    assert.equal((await row('growth_tries', d.tryId)).state, 'withdrawn');
   });
   await it('45 the sentence of a tested lesson cannot be swapped under its count', async () => {
     const l = await row('growth_lessons', d1.lessonId), edit = statement => run('save_lesson', u, { change: { op: 'edit', lessonId: l.id, expectedRevision: l.revision, statement } });
@@ -503,7 +518,7 @@ try {
     await goals(m, [['x', [1, 1, 1, 1]]]);
     const w = await work(m), p = await manual(m, w, 'x', { url: 'https://x.com/i/status/40' });
     await post(m, 'x', { url: 'https://x.com/i/status/40', metrics: { impressions: 1 } });
-    await decide(m, p.id, { kind: 'slot', id: await slot(m) });
+    await decide(m, p.id, { kind: 'slot', id: await slot(m, { platforms: ['x'] }) });
     await erase(m, await work(m));
     await closeAccount(c, { actor: m.a });
     await refused(manual(m, w, 'x'), 'PUBLISH_MONITOR_ACCOUNT_CLOSED');
