@@ -16,9 +16,12 @@ export const workspaceV3Rows = z.object({ brands: z.array(z.object({
   sent: z.array(z.object({ work: z.string().uuid(), platform, on: day, reach: count, likes: count }).strict()),
 }).strict()) }).strict();
 
+type Sent = z.infer<typeof workspaceV3Rows>['brands'][number]['sent'][number];
+type Publication = Pick<Sent, 'platform' | 'reach' | 'likes'> & { status: 'published'; publishedOn: string };
+
 export function workspaceV3Summary({ brands }: z.infer<typeof workspaceV3Rows>) {
   return { source: 'live' as const, brands: brands.map(({ sent, ...brand }) => {
-    const works = new Map<string, { platform: (typeof sent)[number]['platform']; status: 'published'; publishedOn: string; reach: number | null; likes: number | null }[]>();
+    const works = new Map<string, Publication[]>();
     for (const { work, platform: on, on: publishedOn, reach, likes } of sent) {
       works.set(work, [...works.get(work) ?? [], { platform: on, status: 'published', publishedOn, reach, likes }]);
     }
