@@ -9,7 +9,7 @@ import { countPublished } from './publications';
 
 /** Why the coach may not conclude something. A page or a prompt shows these instead of filling the gap with a guess. */
 export type CoachUnknown = 'no_stage' | 'stage_not_started' | 'stage_over' | 'no_goal' | 'not_connected' | 'never_read' | 'numbers_incomplete'
-  | 'publish_unconfirmed';
+  | 'publish_unconfirmed' | 'plan_unconfirmed';
 const SLOTS = 12, LESSONS = 20, TRIES = 12;
 /** The summary carries this many publications at most (GROWTH_LOOP_CONTRACT.md section 3); a full list may have older ones behind it. */
 const PUBLICATIONS = 200;
@@ -48,7 +48,11 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   // One work goes out per platform: published on TikTok says nothing about the X post that was planned with it.
   const left = (slot: GrowthSummary['slots'][number]) => slot.platforms.filter(platform => inScope(platform)
     && (slot.workItemId === null || !done.has(`${slot.workItemId}:${platform}`)));
-  const ahead = slots.filter(slot => left(slot).length > 0);
+  const atLeast = summary.publications.length >= PUBLICATIONS;
+  // With older publications behind a full list, a work that is not in it may well be out already: said as unknown, never as late.
+  const unsure = (slot: GrowthSummary['slots'][number]) => atLeast && slot.workItemId !== null;
+  const open = slots.filter(slot => left(slot).length > 0), ahead = open.filter(slot => !unsure(slot));
+  if (open.length > ahead.length) unknown.push({ code: 'plan_unconfirmed', platform: null });
   // Only advice the user accepted, and only lessons that count right now: a rejected or switched-off one must not come back.
   const tries = summary.tries.filter(row => row.state === 'accepted' && inScope(row.platform));
   const lessons = summary.lessons.filter(row => inScope(row.platform) && lessonInUse(row, row.choice));
@@ -65,7 +69,7 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
       slots: ahead.slice(0, SLOTS).map(slot => ({ id: slot.id, plannedOn: slot.plannedOn, platforms: slot.platforms, unpublished: left(slot),
         direction: slot.direction, title: slot.title, state: slot.state, workItemId: slot.workItemId })),
     },
-    published: { ...countPublished(sent.filter(row => inScope(row.platform))), atLeast: summary.publications.length >= PUBLICATIONS },
+    published: { ...countPublished(sent.filter(row => inScope(row.platform))), atLeast },
     tries: tries.slice(0, TRIES).map(({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId }) =>
       ({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId })),
     lessons: lessons.slice(0, LESSONS).map(row => ({ id: row.id, platform: row.platform, statement: row.statement, chosenByUser: row.choice === 'on',

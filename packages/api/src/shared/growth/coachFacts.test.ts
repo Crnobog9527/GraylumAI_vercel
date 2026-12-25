@@ -140,6 +140,17 @@ describe('coach facts', () => {
     summary.publications.push(sent(1, 'x'));
     expect(taken()).toBeUndefined();
   });
+  it('does not call a taken slot late when older publications are not in the list', () => {
+    const summary = account('zh');
+    summary.publications = Array.from({ length: 199 }, (_, n) => sent(n + 50, 'x'));
+    expect(coachFacts(summary).plan.slots.map(row => row.id)).toEqual([id(501), id(502), id(503)]);
+    summary.publications.push(sent(40, 'x'));
+    expect(coachFacts(summary).plan.slots.map(row => row.id)).toEqual([id(501), id(502)]);
+    expect(codes(coachFacts(summary))).toEqual(['plan_unconfirmed']);
+    // A work whose posts are all in the list is known to be out: nothing to say about it.
+    summary.publications.splice(0, 2, sent(1, 'x'), sent(1, 'tiktok'));
+    expect(codes(coachFacts(summary))).toEqual([]);
+  });
   it.each(SCENARIOS.map(([name, change]) => ({ name, change })))('$name: one platform only shows that platform, and the whole goal', ({ change }) => {
     const summary = account('zh'); change(summary);
     const facts = coachFacts(summary, 'x');
