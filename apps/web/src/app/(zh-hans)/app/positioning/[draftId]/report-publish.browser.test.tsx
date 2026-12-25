@@ -217,3 +217,68 @@ it('offers a new review next to an ended one of the same version', async () => {
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 20000);
+
+it('offers a plan only for the current finalized brand and resumes after saving the goal', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  const version = crypto.randomUUID(), businessId = crypto.randomUUID(), stageId = crypto.randomUUID();
+  const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '开箱' }], content: { pillars: ['场景'] } };
+  const published = { ...read('published', true), report: { available: true, id: version, report: { generatedReport: { data: { data } } } } };
+  const brand = { name: '示例品牌', businessId, drafts: [{ draftId: 'draft' }], currentSourceVersionId: version, isArchived: false };
+  let member = false, current = false;
+  const writes: string[] = [];
+  const snapshot: Record<string, unknown> = { asOf: '2026-12-26T05:00:00Z', businessId, stage: null, goals: [], slots: [] };
+  try {
+    await page.route('**/*', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+      if (path === '/api/turn/report') return route.fulfill({ json: { report: null } });
+      const op = path.split('/').at(-1)!;
+      const input = route.request().postDataJSON();
+      if (op === 'growth.acceptGoals') {
+        writes.push(op);
+        expect(input.businessId).toBe(businessId);
+        expect(input.goals[0].positioningVersionId).toBe(version);
+        snapshot.stage = { ...input.stage, id: stageId, revision: 1, planRevision: 0 };
+        snapshot.goals = [{ ...input.goals[0], version: 1 }];
+      }
+      if (op === 'growth.saveSlots') {
+        writes.push(op);
+        expect(input.stageId).toBe(stageId);
+        expect(input.changes).toHaveLength(12);
+        expect(input.changes[0].slot.title).toBe('开箱');
+        snapshot.stage = { ...snapshot.stage as object, planRevision: 1 };
+        snapshot.slots = input.changes.map((c: {slot: object}) => c.slot);
+      }
+      const answers: Record<string, unknown> = {
+        'workspaceV3.access': { enabled: true }, 'opc.read': published, 'runtime.view': { executions: [] },
+        'user.getEntitlements': { level: member ? 'gold' : 'free' }, 'opc.topicWorkspace': { bound: false },
+        'opc.businesses': [current ? brand : { ...brand, currentSourceVersionId: null }], 'opc.list': { drafts: [] },
+        'opc.library': { businesses: [] }, 'opc.capturePending': { processed: [] }, 'fusionReview.available': { enabled: false },
+        'growth.summary': snapshot, 'growth.acceptGoals': { stageId }, 'growth.saveSlots': { revision: 1 },
+      };
+      await route.fulfill({ json: { result: { data: answers[op] ?? null } } });
+    });
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
+    const open = async () => {
+      // Saving uses crypto.randomUUID, which requires a secure origin.
+      await page.goto('https://report.test/');
+      await page.addScriptTag({ content: code.replaceAll('http://report.test/', 'https://report.test/') });
+      await click('查看首月目标和计划');
+    };
+    await open();
+    await ui(page.getByText('请打开当前品牌最新定稿的报告。')).toBeVisible();
+    current = true;
+    await open();
+    await ui(page.getByText('订阅后可启用首月目标和计划。')).toBeVisible();
+    member = true;
+    await open();
+    expect(writes).toEqual([]);
+    await click('确认目标，预览计划');
+    await ui(page.getByText('采用这个安排')).toBeVisible();
+    await open();
+    await click('采用这个安排');
+    await click('确认计划和第一条');
+    await ui(page.getByText(/首月计划已确认/)).toBeVisible();
+    expect(writes).toEqual(['growth.acceptGoals', 'growth.saveSlots']);
+  } finally { await page.close(); }
+}, 30000);

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { JuryEntry } from "@/components/fusion-review/JuryEntry";
 import { ReportNext } from "./report-next";
+import { PublishedGoals } from "./published-goals";
 import styles from "./report-account.module.css";
 
 /*
@@ -23,6 +24,7 @@ export function PublishedNextCard({ draftId, report, busy, onTopics }: { draftId
       <div><h3>定位已定稿</h3><p>完整报告已存进资料库，之后的选题都按它来。</p></div>
     </header>
     {/* The jury starts here (its price confirmation and the rail's ?jury=1 arrival): the footer no longer carries JuryEntry. */}
+    <PublishedGoals draftId={draftId} report={report} busy={busy}/>
     <ReportNext draftId={draftId} sourceVersionId={report?.id ?? ""} busy={busy} onTopics={onTopics}
       startJury={<JuryEntry draftId={draftId} report={report} busy={busy}/>}/>
     <p className={styles.chatNextFoot}>想改定位？<Link href="/app/library">去资料库修改定位</Link>，会另存成新的一版，这一版保留。</p>

@@ -1,0 +1,92 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+"use client";
+import { useState } from 'react';
+import { trpc } from '@/trpc/client';
+import { isPlatformId } from '@/components/workspace-v3/platforms';
+import { FirstGoal } from '@/components/workspace-v3/positioning/first-goal';
+import { FirstPlan } from '@/components/workspace-v3/positioning/first-plan';
+import { savedFormalStrategy, type FormalReport } from './saved-report';
+
+export function planSource(report: FormalReport) {
+  if (!report?.available || !report.id) return null;
+  const saved = savedFormalStrategy(report);
+  if (!saved || saved.textEdited.some(field => ['platforms', 'content', 'topics'].includes(field))) return null;
+  const { platforms, content, topics } = saved.data.data;
+  if (!Array.isArray(platforms) || !Array.isArray(topics) || !Array.isArray(content?.pillars)) return null;
+  const main = platforms.filter(p => p?.role === 'main');
+  const platform = main.length === 1 && typeof main[0]?.platform === 'string' ? main[0].platform.trim().toLowerCase() : '';
+  const directions = content.pillars.filter(d => typeof d === 'string' && d.trim());
+  const title = topics[0]?.title;
+  if (!isPlatformId(platform) || !directions.length || typeof title !== 'string' || !title.trim()) return null;
+  return { platform, directions, firstTitle: title.trim(), positioningVersionId: report.id };
+}
+
+type Source = NonNullable<ReturnType<typeof planSource>>;
+type Brand = { businessId: string; name: string; currentSourceVersionId: string | null; isArchived: boolean; drafts: { draftId: string }[] };
+
+export function currentBrand(brands: Brand[], draftId: string, version: string) {
+  const matches = brands.filter(b => !b.isArchived && b.currentSourceVersionId === version && b.drafts.some(d => d.draftId === draftId));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function PublishedGoals({ draftId, report, busy }: { draftId: string; report: FormalReport; busy: boolean }) {
+  const source = planSource(report);
+  return source ? <Eligible key={draftId + source.positioningVersionId} draftId={draftId} source={source} busy={busy}/> : null;
+}
+
+const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: false } as const;
+function Eligible({ draftId, source, busy }: { draftId: string; source: Source; busy: boolean }) {
+  const access = trpc.workspaceV3.access.useQuery(undefined, fresh);
+  const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
+  const [open, setOpen] = useState(false);
+  if (!enabled) return null;
+  return open ? <BrandPlan draftId={draftId} source={source} busy={busy}/> :
+    <button type="button" className="min-h-11 underline" onClick={() => setOpen(true)} disabled={busy}>查看首月目标和计划</button>;
+}
+
+function BrandPlan({ draftId, source, busy }: { draftId: string; source: Source; busy: boolean }) {
+  const businesses = trpc.opc.businesses.useQuery(undefined, fresh);
+  const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
+  if (businesses.isError || membership.isError) return <p role="alert">暂时无法核对账号或会员资格。
+    <button onClick={() => { void businesses.refetch(); void membership.refetch(); }}>重试</button></p>;
+  if (!businesses.isFetchedAfterMount || !membership.isFetchedAfterMount) return <p role="status">正在核对本次定位…</p>;
+  const brand = currentBrand(businesses.data ?? [], draftId, source.positioningVersionId);
+  if (!brand) return <p role="status">请打开当前品牌最新定稿的报告。</p>;
+  if (!['pro', 'gold'].includes(membership.data?.level ?? '')) return <p role="status">订阅后可启用首月目标和计划。</p>;
+  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy}/>;
+}
+
+function Plan({ brand, source, busy }: { brand: Brand; source: Source; busy: boolean }) {
+  const { businessId } = brand;
+  const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
+  const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
+  const slots = trpc.growth.saveSlots.useMutation({ retry: false });
+  const [blocked, setBlocked] = useState(false);
+  const facts = summary.data;
+  const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
+  if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
+  if (summary.isError) return <p role="alert">暂时读不到目标和计划。{reload}</p>;
+  if (!summary.isFetchedAfterMount || !facts) return <p role="status">正在读取目标和计划…</p>;
+  if (facts.businessId !== businessId) return null;
+  const save = async (write: () => Promise<unknown>) => {
+    try {
+      await write();
+      const result = await summary.refetch();
+      if (result.isError || !result.data) throw new Error('GROWTH_UNAVAILABLE');
+    } catch (error) {
+      if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
+        setBlocked(true);
+      throw error;
+    }
+  };
+  const common = { ...source, businessId, summary: facts, subscribed: true };
+  const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
+    <legend>{brand.name} · {zone}</legend>
+    <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
+    {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
+      save={input => save(() => slots.mutateAsync(input))}/> :
+      <FirstGoal {...common} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
+        accept={input => save(() => goal.mutateAsync(input))}/>}
+  </fieldset>;
+}
