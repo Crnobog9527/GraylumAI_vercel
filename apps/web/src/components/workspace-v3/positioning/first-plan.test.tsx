@@ -29,7 +29,24 @@ it('rejects absent, stale, expired, foreign or already used contexts before writ
   for (const patch of [{ subscribed: false }, { businessId: crypto.randomUUID() }, { goalVersion: 2 },
     { positioningVersionId: crypto.randomUUID() }, { directions: [] }, { firstTitle: ' ' },
     { summary: { ...summary, stage: null } }, { summary: { ...summary, goals: [] } },
-    { summary: { ...summary, asOf: '2026-12-30T01:30:00Z' } },
+    { summary: { ...summary, asOf: '2027-01-23T01:30:00Z' } },
     { summary: { ...summary, stage: { ...stage, planRevision: 1 } } }])
     expect(planCommand({ ...context, ...patch })).toBeNull();
+});
+it('resumes on the original calendar, labels the first remaining day and reports expiry accurately', () => {
+  for (const [today, next, count] of [['2026-12-28','2026-12-29',11], ['2027-01-02','2027-01-03',9],
+    ['2027-01-21','2027-01-22',1]] as const) {
+    const later = { ...context, summary: { ...summary, asOf: today + 'T01:30:00Z' } };
+    expect(firstPlan(later)?.[0]).toMatchObject({ plannedOn: next, title: '第一条' });
+    expect(planCommand(later)?.changes).toHaveLength(count);
+  }
+  const late = { ...summary, asOf: '2027-01-23T01:30:00Z' };
+  expect(renderToStaticMarkup(<FirstPlan {...context} summary={late} save={vi.fn()}/>)).toContain('下一阶段');
+  expect(renderToStaticMarkup(<FirstPlan {...context} directions={['长'.repeat(81)]} save={vi.fn()}/>)).toContain('80 字');
+});
+it('shows confirmation after a persisted plan is reloaded', () => {
+  const saved = { ...summary, stage: { ...stage, planRevision: 1 },
+    slots: firstPlan(context)!.map(slot => ({ ...slot, id: crypto.randomUUID(), revision: 1, state: 'open' as const, workItemId: null })) };
+  expect(renderToStaticMarkup(<FirstPlan {...context} summary={saved} save={vi.fn()}/>)).toContain('首月计划已确认');
+  expect(planCommand({ ...context, summary: saved })).toBeNull();
 });
