@@ -36,9 +36,16 @@ try {
   const fingerprint = read('packages/db/tests/baseline/fingerprint.sql');
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const applied = await v(catalogSql);
-  await c.query(read(`packages/db/migrations/${migration}`));
-  await c.query(read(`packages/db/migrations/${migration}`));
-  assert.deepEqual(await v(catalogSql), applied);
+  // Restore later definitions of the opening grant after each historical replay, including the report earmark.
+  const later = readdirSync(new URL('../../migrations/', import.meta.url)).sort()
+    .filter(file => file > migration && file.endsWith('.sql'))
+    .map(file => read(`packages/db/migrations/${file}`))
+    .filter(sql => /CREATE OR REPLACE FUNCTION public\.opening_grant_remember\(/i.test(sql));
+  for (let i = 0; i < 2; i++) {
+    await c.query(read(`packages/db/migrations/${migration}`));
+    for (const sql of later) await c.query(sql);
+    assert.deepEqual(await v(catalogSql), applied);
+  }
   report.checks.push('applying the migration again (twice) leaves the catalog unchanged');
   await setting('signup_gift_daily_cap', 1000);
 
