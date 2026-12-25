@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { beforeEach, expect, it, vi } from 'vitest';
-import { positioningTrialRouter } from './positioningTrial';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { positioningTrialRouter, trialHost } from './positioningTrial';
 import { initialTrial } from '../services/positioningTrial/flow';
 
 const storage = vi.hoisted(() => ({ get: vi.fn(), eval: vi.fn() }));
@@ -25,7 +25,24 @@ function fixture(enabled: boolean, error: string | null = null) {
   return { caller, rpc };
 }
 
-beforeEach(() => { vi.clearAllMocks(); });
+const local = { NODE_ENV: 'development', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:10001',
+  NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:10002', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:10003',
+  UPSTASH_REDIS_REST_URL: 'http://127.0.0.1:10004' };
+beforeEach(() => {
+  vi.clearAllMocks();
+  for (const key of ['VERCEL', 'V3_RUNTIME_PRODUCTION_PROJECT_ID', 'V3_RUNTIME_PRODUCTION_DATABASE_HOST',
+    'V3_RUNTIME_STAGING_PROJECT_ID', 'V3_RUNTIME_STAGING_DATABASE_HOST']) vi.stubEnv(key, undefined);
+  for (const [key, value] of Object.entries(local)) vi.stubEnv(key, value);
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+it('rejects mixed or unbound hosts even with a workspace allowlist', async () => {
+  expect(trialHost(local)).toBe(true);
+  expect(trialHost({ ...local, V3_RUNTIME_PRODUCTION_PROJECT_ID: 'prod' })).toBe(false);
+  expect(trialHost({ ...local, UPSTASH_REDIS_REST_URL: 'https://example.org' })).toBe(false);
+  vi.stubEnv('SIM_KEEP_COMPILED', undefined);
+  await expect(fixture(true).caller.read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  expect(storage.get).not.toHaveBeenCalled();
+});
 it('denies unlisted users and unknown entitlement before reading any trial', async () => {
   await expect(fixture(false).caller.read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
   await expect(fixture(true, 'UNAVAILABLE').caller.read()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });

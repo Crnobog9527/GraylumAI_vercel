@@ -5,11 +5,23 @@ import { protectedProcedure, router } from '../trpc';
 import { redisEnvironment } from '../services/redisEnvironment';
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 import { advanceTrial, initialTrial, trialInput, trialView, type Trial } from '../services/positioningTrial/flow';
+import { stagingRuntimeWindow } from '../services/turn/settings/stagingEnvironment';
 import { runtimeRouter } from './runtime';
+
+export function trialHost(env: Record<string, string | undefined>) {
+  if (env.V3_RUNTIME_PRODUCTION_PROJECT_ID || env.V3_RUNTIME_PRODUCTION_DATABASE_HOST) return false;
+  if (!env.VERCEL && env.NODE_ENV === 'development' && env.SIM_KEEP_COMPILED === '1' &&
+      !env.V3_RUNTIME_STAGING_PROJECT_ID && !env.V3_RUNTIME_STAGING_DATABASE_HOST) {
+    return [env.SIM_ORIGIN, env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_APP_URL, env.UPSTASH_REDIS_REST_URL]
+      .every(url => /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(url ?? ''));
+  }
+  try { stagingRuntimeWindow(env, true); return true; }
+  catch { return false; }
+}
 
 // One simulated Instagram account per tester. Never a source of membership, credits, real goals or published work.
 const trial = protectedProcedure.use(async ({ ctx, next }) => {
-  if (!ctx.hasSupabaseAdminPrivileges || !(await readWorkspaceV3Access(ctx.supabaseAdmin, ctx.profileId)).enabled)
+  if (!trialHost(process.env) || !ctx.hasSupabaseAdminPrivileges || !(await readWorkspaceV3Access(ctx.supabaseAdmin, ctx.profileId)).enabled)
     throw new TRPCError({ code: 'NOT_FOUND', message: 'GROWTH_OFF' });
   const { error } = await ctx.supabaseAdmin.rpc('report_membership_check', { p_actor_id: ctx.profileId });
   if (error && error.message !== 'REPORT_MEMBERSHIP_REQUIRED')
