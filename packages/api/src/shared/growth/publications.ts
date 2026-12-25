@@ -25,8 +25,9 @@ const RANK: Record<PublicationState, number> = { pending: 0, unknown: 1, cancell
 export const mergePublicationState = (current: PublicationState, incoming: PublicationState): PublicationState =>
   RANK[incoming] > RANK[current] ? incoming : current;
 
-/** One work on three platforms is one work and three publications; waiting, failed and cancelled ones are neither. */
-export function countPublished(rows: readonly { workItemId: string; state: PublicationState }[]): { works: number; publications: number } {
-  const published = rows.filter(row => row.state === 'published');
+/** One work on three platforms is one work and three publications; waiting, failed, cancelled and pretend ones are neither. */
+export function countPublished(rows: readonly { workItemId: string; state: PublicationState; simulated: boolean }[]):
+{ works: number; publications: number } {
+  const published = rows.filter(row => row.state === 'published' && !row.simulated);
   return { works: new Set(published.map(row => row.workItemId)).size, publications: published.length };
 }
