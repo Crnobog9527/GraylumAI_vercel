@@ -1,4 +1,5 @@
 import { paymentDisputesRouter } from './routers/paymentDisputes';
+import { firstLoopRouter } from './routers/firstLoop';
 import { avatarVideoRouter } from './routers/avatarVideo';
 import { researchRouter } from './routers/research';
 import { libraryRouter } from './routers/library';
@@ -54,6 +55,7 @@ import { workspaceV3Router } from './routers/workspaceV3';
 export const appRouter = router({
   chat: chatRouter,
   avatarVideo: avatarVideoRouter,
+  firstLoop: firstLoopRouter,
   user: userRouter,
   analytics: analyticsRouter,
   credits: creditsRouter,
