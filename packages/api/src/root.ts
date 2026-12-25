@@ -46,6 +46,7 @@ import { connectorsRouter } from './routers/connectors';
 import { chatPhotosRouter } from './routers/chatPhotos';
 import { positioningTrialRouter } from './routers/positioningTrial';
 import { workspaceV3Router } from './routers/workspaceV3';
+import { growthRouter } from './routers/growth';
 
 /**
  * 主路由器
@@ -100,6 +101,8 @@ export const appRouter = router({
   chatPhotos: chatPhotosRouter,
   workspaceV3: workspaceV3Router,
   positioningTrial: positioningTrialRouter,
+  // GROWTH-LOOP (unfinished): off outside the workspace_v3 list.
+  growth: growthRouter,
 });
 
 /**

@@ -7,3 +7,4 @@ export * from './publications';
 export * from './lessons';
 export * from './contract';
 export * from './actuals';
+export * from './coachFacts';
