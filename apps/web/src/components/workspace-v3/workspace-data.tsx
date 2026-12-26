@@ -21,8 +21,12 @@ export const isSampleAddress = (search: string) => {
 /** WORKSPACE-V3 (unfinished): the user's own brands. A failed read says so and never falls back to the sample. */
 export function WorkspaceData() {
   const sample = isSampleAddress(useWorkspaceHistory().search);
-  const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always', enabled: !sample });
-  if (sample) return <WorkspaceShell summary={SAMPLE_WORKSPACE} />;
+  return sample ? <WorkspaceShell summary={SAMPLE_WORKSPACE} /> : <LiveWorkspace />;
+}
+
+// Returning from a sample mounts a new read even when the previous account is cached.
+function LiveWorkspace() {
+  const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
   if (summary.isPending || !summary.isFetchedAfterMount) return <SignedInShell />;
   const status = statusOf(summary.error);
   if (status === 403 || status === 401) notFound();

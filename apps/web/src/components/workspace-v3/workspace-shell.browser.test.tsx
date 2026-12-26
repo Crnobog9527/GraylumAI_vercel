@@ -97,6 +97,12 @@ describe('whose data it is', () => {
     await page.goto(`${URL_}?business=sample-plants&tab=goals&platform=all`);
     await browserExpect(page.getByText('示例数据')).toBeVisible();
     await browserExpect(page.getByText('我的手作')).toHaveCount(0);
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/app/workspace');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await browserExpect(page.getByRole('heading', { level: 1 })).toHaveText('我的手作');
+    await browserExpect(page.getByText('示例数据')).toHaveCount(0);
     await close();
   });
   it('says there is no account yet, and does not fill the page with the sample', async () => {
