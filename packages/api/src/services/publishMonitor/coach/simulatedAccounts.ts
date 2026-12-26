@@ -120,7 +120,7 @@ export const SIMULATED_ACCOUNTS: AccountSpec[] = [
         followers: { start: 3000, end: 5200 } },
       { platform: 'tiktok', source: 'postforme', connectedDaysAgo: 183, baseViews: 2600, engagement: 0.045, metrics: TIKHUB },
       { platform: 'x', source: 'postforme', connectedDaysAgo: 183, baseViews: 700, engagement: 0.02,
-        metrics: ['views', 'likes', 'comments', 'shares'] },
+        metrics: ['impressions', 'likes', 'comments', 'shares'] },
     ],
     pillars: [
       { key: 'p1', name: '读书笔记', definition: '一本书一个观点', share: 0.35, effect: { xiaohongshu: 1, tiktok: 1, x: 1.2 } },

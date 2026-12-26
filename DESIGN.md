@@ -139,7 +139,7 @@ The dark tokens in the front matter remain only for signed-in pages that are not
 | Current work | `--gl-accent-selected` | `#faf4e5` | active rail item |
 | Recommended tag | `--gl-accent-tag` / `--gl-accent-tag-text` | `#f4efe3` / `#7a5f2c` | question card 推荐 |
 | Gold accent | `--gl-accent-gold`, `--gl-accent-gold-soft`, `--gl-accent-gold-text` | `#ffbb17`, 10% tint, `#995900` | credit widget, membership |
-| Brand mark | `--gl-brand-gold` | `#ffd700` | logo only |
+| Brand mark | B181 | `#1d2747` and `#f0562f` | Use the supplied small icon at 32px and below. Use the white mark on dark backgrounds. |
 | Success / warning / error | `--gl-success*`, `--gl-warning*`, `--gl-error*` | text on tinted background | conversation notices |
 
 The primary action is dark, not gold. Gold and the warm tints mark the current work, the recommended
@@ -203,7 +203,7 @@ Put `.light` on the page root. The public values that differ from `--gl-*` get t
 | Dialog and popover | report dialog radius 20px, backdrop `rgba(20,19,18,.45)`; menu panel radius 16px, items radius 10px, language menu radius 14px, items 9px; white; menus have a 1px hairline and a soft long shadow, the report dialog has no border |
 | Gold | accent `#ffbb17`, accent text `#8a5a00` (passes 4.5:1 on white), tag background `#fff4d6`; gold marks the recommended choice and the current step, never a button fill or a text background |
 | Focus | `outline: 2px solid #141312; outline-offset: 3px` on links, buttons and `summary` on the page, 2px offset on header items and menu links |
-| Header | sticky, `padding: 12px 0`, background `rgba(250,250,249,.94)` with 16px backdrop blur, one row only (a long site name ends in an ellipsis, never wraps); wordmark 21px / 600 / `-.04em` with a 28px logo (radius 6px, `#262626` behind it); full navigation from 1100px, below that a 40px round menu button and a drawer (`#fafaf9`, hairline top, max height `100svh - 64px`); nav items 15px, padding `8px 12px`, radius 999px, hover `rgba(20,19,18,.05)`; the language switch is a 36px pill with a globe |
+| Header | sticky, `padding: 12px 0`, background `rgba(250,250,249,.94)` with 16px backdrop blur, one row only (a long site name ends in an ellipsis, never wraps); wordmark 21px / 600 / `-.04em` with a 28px logo (B181 small, radius 6px, no added background); full navigation from 1100px, below that a 40px round menu button and a drawer (`#fafaf9`, hairline top, max height `100svh - 64px`); nav items 15px, padding `8px 12px`, radius 999px, hover `rgba(20,19,18,.05)`; the language switch is a 36px pill with a globe |
 | Footer | padding `56px 0 40px`, 1px hairline on top, 14px muted text; four columns from 900px, two below, gap `28px 24px`; column heading 14px / 600 ink; link list gap 9px; base line margin-top 44px, padding-top 22px, hairline on top |
 | Phone | page `overflow-x: clip`; section padding 64px; the header never wraps; headings shrink below 480px (`min(48px, 12.8vw)` and `min(34px, 7.4vw)`); touch targets today: 36px header buttons, 38–40px for the dialog close and pause buttons, 42px or more for content tabs, 44px for the fold button; new public work uses 44px for any important action; the report cards in the moving row are a fixed 300px wide; hover-only information is not allowed; with reduced motion every state shows its end state |
 

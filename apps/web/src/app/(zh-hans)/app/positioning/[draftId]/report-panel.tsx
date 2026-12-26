@@ -37,6 +37,7 @@ import { useReportOutline } from "@/components/chat-display/use-report-outline";
 import { ReportReader } from "@/components/chat-display/report-view/report-reader";
 import { REPORT_VIEW_TEXT } from "@/components/chat-display/report-view/report-text";
 import { savedFormalEditable, savedFormalReport, savedFormalStrategy, type FormalReport } from "./saved-report";
+import { ReportDiagnosis } from "./report-diagnosis";
 import { ReportBenchmarkGate } from "./report-benchmark-gate";
 
 type Props = {
@@ -75,7 +76,9 @@ function RoundReportEntry(props: Props) {
     && !props.published;
   const locate = { sessionId: props.sessionId, projectId: props.projectId, roundId: props.roundId };
   const preflight = trpc.runtime.reportPreflight.useQuery(locate, { enabled, staleTime: 0, retry: 1 });
-  const canGenerate = enabled && !preflight.isFetching && !preflight.isError && preflight.data?.canGenerate === true;
+  const quote = available.data as { pricingV2?: boolean; dailyRemaining?: number | null; reservedReportCredits?: number } | undefined;
+  const full = quote?.pricingV2 && quote.dailyRemaining === 0;
+  const canGenerate = enabled && !full && !preflight.isFetching && !preflight.isError && preflight.data?.canGenerate === true;
   const choose = trpc.research.chooseShortfall.useMutation();
   const utils = trpc.useUtils();
   const report = useReportGen({ ...props, canGenerate: canGenerate, price: available.data?.priceCredits });
@@ -106,17 +109,27 @@ function RoundReportEntry(props: Props) {
         await utils.research.shortfall.invalidate({ sessionId: props.sessionId });
         await preflight.refetch();
       }} />;
+  // The daily cap is shared by all free accounts and says nothing about this round's benchmarks.
+  const fullNotice = <p role="status">今天的免费报告名额已满，请明天再来。没有扣积分。</p>;
+  if (!report.executionId && !saved && enabled && full) return fullNotice;
   if (!report.executionId && !saved && enabled && !canGenerate && !report.refusal?.hideEntry) return <>{jury}{benchmarkGate}</>;
   if (!report.executionId && !saved && (!canGenerate || report.refusal?.hideEntry)) return jury;
   return (
     <>
-      {ready && !props.compact && <p role="status">你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。</p>}
+      {ready && !props.compact && <p role="status">
+        {report.status?.restricted ? "定位诊断写好了，打开查看理由和选题样例。" : "你的完整报告写好了。先用 30 秒看懂重点，没问题就定稿。"}</p>}
       <Button ref={opener} variant={props.compact ? "default" : "outline"} disabled={props.busy} onClick={() => setOpen(true)}>
-        {props.compact ? "查看完整报告" : ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
+        {report.status?.restricted && report.status.diagnosis ? "查看定位诊断"
+          : props.compact ? "查看完整报告" : ready ? "打开报告" : report.live || reportUnfinished(report.status) ? REPORT_ENTRY_RUNNING
           : report.executionId || saved ? REPORT_TITLE : reportActionLabel(REPORT_ACTION.start, available.data?.priceCredits)}
       </Button>
-      {jury}
-      {enabled && !canGenerate && report.status && !reportUnfinished(report.status) && benchmarkGate}
+      {!report.status?.restricted && jury}
+      {!report.executionId && !saved && enabled && quote?.pricingV2 && quote.dailyRemaining != null && (
+        <p>报告专用积分 {(quote.reservedReportCredits ?? 0).toLocaleString("zh-CN")}，
+          生成后可看诊断、理由和一条只读选题。订阅后解锁执行方案。</p>
+      )}
+      {enabled && !canGenerate && report.status && !reportUnfinished(report.status)
+        && (!full ? benchmarkGate : report.status.candidate ? null : fullNotice)}
       {open && (paywall ? <ReportPaywallDialog onClose={() => setOpen(false)} />
         : <Dialog.Root open>
           <Dialog.Portal>
@@ -137,7 +150,7 @@ function RoundReportEntry(props: Props) {
           markOf={props.published && props.report?.available && props.report.id ? { draftId: props.draftId, versionId: props.report.id } : undefined}
           edit={saved && !report.executionId && savedFormalEditable(props.report) && props.report?.id
             ? { draftId: props.draftId, projectId: props.projectId, versionId: props.report.id } : undefined}
-          price={available.data?.priceCredits} onClose={closeDialog}
+          limited={quote?.pricingV2 && quote.dailyRemaining != null} price={available.data?.priceCredits} onClose={closeDialog}
           onTopics={() => { closeDialog(); props.onTopics(); }} />
               </div>
             </Dialog.Content>
@@ -147,8 +160,8 @@ function RoundReportEntry(props: Props) {
   );
 }
 
-export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, busy, price, onClose, onTopics, onFinalized }:
-  { report: ReturnType<typeof useReportGen>; savedBody?: string | null; savedStrategy?: ReturnType<typeof savedFormalStrategy>;
+export function ReportDialog({ limited, report, savedBody, savedStrategy, edit, markOf, busy, price, onClose, onTopics, onFinalized }:
+  { limited?: boolean; report: ReturnType<typeof useReportGen>; savedBody?: string | null; savedStrategy?: ReturnType<typeof savedFormalStrategy>;
     /** A saved formal version with no generation behind it (a jury adoption): it can be edited and 定稿 again (R14). */
     edit?: { draftId: string; projectId: string; versionId: string };
     /** The published formal version the dialog shows, for its 已评审 / 衍生 mark next to the title (Owner 2026-10-20). */
@@ -174,6 +187,7 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
   const working = report.streaming;
   const body = report.live?.text || (view && (view.kind === "report" || view.kind === "progress") ? view.body : null) || savedBody;
   const notices: ChatNotice[] = [];
+  const diagnosing = limited || status?.restricted;
   const writing = Boolean(report.live || view?.kind === "progress" && status?.state !== "cost_pending");
   if (!report.live && view?.kind === "progress" && !writing)
     notices.push({ id: "report-progress", tone: "status", busy: true, text: view.notice });
@@ -212,14 +226,19 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
     <div ref={root} tabIndex={-1} className={layout.dialog} data-writing={writing}
       onKeyDown={event => { if (event.key === "Escape" && !confirmClose) close(); }}>
       <header>
-        <h2>{writing ? "正在写你的完整报告" : REPORT_TITLE} <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>
+        <h2>{writing ? diagnosing ? "正在生成定位诊断" : "正在写你的完整报告" : status?.restricted ? "定位诊断" : REPORT_TITLE}
+          <VersionMark mark={markOf ? marks[markOf.versionId] : null} /></h2>
         <Button variant="ghost" aria-label={"关闭" + REPORT_TITLE} onClick={close}><X size={18} aria-hidden="true" /></Button>
       </header>
       <div ref={card} className={layout.scroll}>
-        {first && !working && <p>{REPORT_INTRO}</p>}
+        {first && !working && <p>{limited
+          ? "本次生成可查看诊断、理由和一条只读选题样例。执行方案需订阅后查看。" : REPORT_INTRO}</p>}
         <ReportWithOutline bodyRef={outline.bodyRef} chapters={outline.chapters} activeId={outline.activeId} onSelect={outline.select}>
           {/* A finished report (R5): its current version, editing and 定稿. While writing: the live text. */}
-          {writing ? <ReportProgress text={body ?? ""} onClose={close}/>
+          {writing && diagnosing ? <p role="status">正在整理诊断和对标资料，可以先关闭，稍后回来查看。</p>
+            : writing ? <ReportProgress text={body ?? ""} onClose={close}/>
+            : status?.restricted
+            ? <ReportDiagnosis key={report.executionId} value={status.diagnosis} refresh={report.refreshReport} />
             : view?.kind === "report" && report.executionId
             ? <ReportDocumentPanel actions={actions} key={report.executionId} executionId={report.executionId} fallbackBody={view.body}
               generatedComplete={view.candidate} busy={busy || working} onTopics={onTopics}
@@ -234,12 +253,12 @@ export function ReportDialog({ report, savedBody, savedStrategy, edit, markOf, b
             })()}
           <ChatNoticeList className="mt-4" notices={notices} />
           {/* 导出报告: a finished report (complete or not, its notes say which) or a saved formal version. */}
-          {!working && !report.live && (view?.kind === "report" && report.executionId
+          {!status?.restricted && !working && !report.live && (view?.kind === "report" && report.executionId
             ? <ReportExport key={"export:" + report.executionId} executionId={report.executionId} notes={view.notices} />
             : !report.executionId && savedBody
               ? <ReportExport saved={{ body: savedBody, strategy: savedStrategy }} /> : null)}
           {report.offer && !savedBody && !report.refusal?.hideEntry && (
-            <ReportChargeAction key={report.offer} retry={report.offer !== "start"} price={price} busy={busy}
+            <ReportChargeAction key={report.offer + ":" + price} retry={report.offer !== "start"} price={price} busy={busy}
               onStart={report.offer === "start" ? report.start : report.restart} />
           )}
         </ReportWithOutline>

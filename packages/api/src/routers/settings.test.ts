@@ -714,6 +714,11 @@ describe('public catalog availability', () => {
 });
 
 describe('PAY-1 positive-amount catalog readiness', () => {
+  it('keeps an unversioned legacy pack visible even at a new denomination', async () => {
+    const pack = { ...validCreditPackage, price: 2900, credits_amount: 2900, bonus_credits: 0 };
+    const caller = createPublicCatalogCaller('credit_packages', Promise.resolve({ data: [pack], error: null }));
+    expect(await caller.getCreditPackages()).toMatchObject([{ price: 29, credits: 2900 }]);
+  });
   it('keeps zero-price packages visible without checkout readiness', async () => {
     const caller = createPublicCatalogCaller('credit_packages', Promise.resolve({ data: [{ ...validCreditPackage, price: 0 }], error: null }));
     expect(await caller.getCreditPackages()).toEqual([expect.objectContaining({ checkout_ready: false })]);

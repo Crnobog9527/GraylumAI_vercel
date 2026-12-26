@@ -202,8 +202,9 @@ try {
     const on = (days) => new Date(Date.parse(post.postedAt.slice(0, 10)) + days * 86_400_000).toISOString().slice(0, 10);
     if (fact.day7) {
       day7++;
+      const metric = post.platform === 'x' ? 'impressions' : 'views';
       if (fact.day7_on === on(7)) assert.deepEqual(fact.day7, truth.day7);
-      else assert.ok([on(8), on(9)].includes(fact.day7_on) && fact.day7.views >= truth.day7.views);
+      else assert.ok([on(8), on(9)].includes(fact.day7_on) && fact.day7[metric] >= truth.day7[metric]);
     }
     if (fact.import_cumulative && post.visibility === 'cumulative_at_import') {
       imported++; assert.deepEqual(fact.import_cumulative, truth.cumulativeAtImport.metrics);
@@ -229,7 +230,7 @@ try {
       && Date.parse(p.postedAt) >= since);
     assert.ok(Math.abs(conn.posts.length - truth.length) <= 2, `${conn.platform} ${conn.posts.length} vs ${truth.length}`);
     assert.ok(conn.posts.every(p => Date.parse(p.postedAt) >= since - 86_400_000));
-    assert.ok(conn.posts.some(p => p.day7 && Number.isFinite(p.day7.views)), conn.platform);
+    assert.ok(conn.posts.some(p => p.day7 && Number.isFinite(p.day7[conn.platform === 'x' ? 'impressions' : 'views'])), conn.platform);
     const spec = dataset.accounts.find(a => a.key === key).connections.find(x => x.platform === conn.platform);
     if (!spec.followersProvided) assert.deepEqual(conn.followers, []);
     else assert.ok(conn.followers.length > 0 && conn.followers.every(f => Number.isFinite(f.value)), conn.platform);

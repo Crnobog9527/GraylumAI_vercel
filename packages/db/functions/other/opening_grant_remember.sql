@@ -16,6 +16,7 @@ DECLARE
   decided boolean;
   balance integer;
   gift jsonb;
+  use_v2 boolean;
   refusal text;
 BEGIN
   IF p_digests IS NULL OR jsonb_typeof(p_digests) <> 'array' THEN
@@ -98,8 +99,12 @@ BEGIN
       RETURN false;
     END IF;
     -- Existing monetary writer, same transaction; no change to purchases/refunds/settlement.
-    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, 500, 'addition',
+    use_v2 := public.pricing_v2_active();
+    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, CASE WHEN use_v2 THEN 1700 ELSE 500 END, 'addition',
       'Opening grant for new user profile bootstrap', 'opening_grant:' || p_profile_id::text);
+    IF use_v2 THEN
+      INSERT INTO report_reservations(actor_id,credits) VALUES(p_profile_id,1000);
+    END IF;
     SELECT created_at INTO first_grant FROM public.credit_transactions
       WHERE user_id = p_profile_id AND idempotency_key = 'opening_grant:' || p_profile_id::text;
     IF first_grant IS NULL THEN RAISE EXCEPTION 'OPENING_GRANT_LEDGER_MISSING'; END IF;

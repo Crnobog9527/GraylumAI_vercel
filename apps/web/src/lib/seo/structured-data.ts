@@ -23,7 +23,7 @@ export function organizationJsonLd(options: { supportEmail?: string | null; same
     legalName: LEGAL_NAME,
     description: ONE_LINE_DEFINITION[DEFAULT_LOCALE],
     url: absoluteUrl('/'),
-    logo: absoluteUrl('/graylum-logo.png'),
+    logo: absoluteUrl('/icon-512.png'),
   };
   if (options.supportEmail) {
     data.contactPoint = { '@type': 'ContactPoint', contactType: 'customer support', email: options.supportEmail };

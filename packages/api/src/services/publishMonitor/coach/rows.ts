@@ -11,6 +11,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const metrics = z.record(z.string(), z.number());
 
 export const factSchema = z.object({
+  source: z.enum(['postforme', 'tikhub', 'manual']).optional(),
   postId: uuid, platform: z.string(), postedAt: z.string(), title: z.string().nullable(), url: z.string().nullable(),
   pillarKey: z.string().nullable(), pillarSource: z.enum(['item', 'model', 'user']).nullable(), formatTags: z.array(z.string()),
   basis: z.enum(['day7', 'day30', 'cumulative_at_import']).nullable(),

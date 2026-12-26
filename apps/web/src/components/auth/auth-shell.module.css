@@ -30,7 +30,7 @@
   color: var(--pub-ink);
   text-decoration: none;
 }
-.logo { width: 28px; height: 28px; border-radius: 6px; background: #262626; object-fit: contain; }
+.logo { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; }
 .stage { display: flex; flex: 1; padding: 8px 16px 48px; }
 .column { width: min(100%, 480px); margin: auto; }
 .card {

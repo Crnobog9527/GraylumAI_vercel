@@ -150,6 +150,19 @@ it("keeps an incomplete report readable and explains why another paid generation
   expect(html).toContain("目前有 2 个合格对标");
   expect(html).not.toContain("500");
 });
+it("a full daily cap never blames the benchmarks next to a finished diagnosis, and says so when no report was delivered", () => {
+  existing();
+  state.available = { enabled: true, priceCredits: 1000, pricingV2: true, dailyRemaining: 0, reservedReportCredits: 0 };
+  const render = () => renderToStaticMarkup(<ReportEntry {...props} confirmed />);
+  state.status = { ...state.status as object, restricted: true, diagnosis: { statement: "a", verdict: "b", platform: "c", reasons: [], sample: "d" } };
+  const finished = render();
+  expect(finished).toContain("查看定位诊断");
+  expect(finished).not.toMatch(/个合格对标|名额已满/);
+  state.status = { executionId: saved, state: "cancelled", body: null, completeness: null, candidate: false };
+  const undelivered = render();
+  expect(undelivered).toContain("今天的免费报告名额已满");
+  expect(undelivered).not.toContain("个合格对标");
+});
 it("keeps an existing report entry readable while its next-generation eligibility refreshes", () => {
   existing();
   state.preflightFetching = true;
@@ -251,4 +264,33 @@ it("asks before closing a report with unsaved edits in the light dialog, never w
   expect(source).toContain("useDialogFocusReturn(() => root.current)");
   expect(source).toContain("closeFocus.remember(); setConfirmClose(true)");
   expect(source).toContain("onCloseAutoFocus={closeFocus.onCloseAutoFocus}");
+});
+
+it("only renders the free diagnosis and title, never the document or export fallback", async () => {
+  const { ReportDialog } = await import("./report-panel");
+  const status = { executionId: saved, state: "completed", body: "PRIVATE", completeness: "complete", candidate: true,
+    restricted: true, diagnosis: { statement: "诊断结论", verdict: "可行", platform: "Instagram", reasons: ["平台理由"], sample: "一个题目" } };
+  const html = renderToStaticMarkup(<ReportDialog report={dialogReport({ status }) as never}
+    busy={false} onClose={() => {}} onTopics={() => {}} />);
+  expect(html).toContain("诊断结论");
+  expect(html).toContain("平台理由");
+  expect(html.split("一个题目")).toHaveLength(2);
+  expect(html).toContain("查看会员方案");
+  expect(html).not.toMatch(/PRIVATE|导出报告|编辑报告|定稿/);
+});
+it("renders the returned sections and distinguishes waiting from an unavailable diagnosis", async () => {
+  const { ReportDialog } = await import("./report-panel");
+  const render = (extra: object) => renderToStaticMarkup(<ReportDialog limited
+    report={dialogReport({ status: { executionId: saved, state: "completed", restricted: true, ...extra } }) as never}
+    busy={false} onClose={() => {}} onTopics={() => {}} />);
+  expect(render({})).toContain("重新读取诊断");
+  const unread = render({ candidate: true, completeness: "complete", body: null, diagnosis: null });
+  expect(unread).toContain("重新读取诊断");
+  expect(unread).not.toContain("没有生成报告");
+  const waiting = render({ state: "running" });
+  expect(waiting).toContain("正在生成定位诊断");
+  expect(waiting).not.toMatch(/完整报告|正在准备|0\/14/);
+  const html = render({ diagnosis: { sections: [{ title: "现状盘点", lines: ["周末"] }], sample: "只读示例" } });
+  expect(html).toContain("现状盘点");
+  expect(html).toContain("周末");
 });

@@ -37,6 +37,7 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
   const entitlement: PackEntitlement = entitlements.isError ? { status: 'error' }
     : entitlements.data ? { status: 'ready', level: entitlements.data.level } : { status: 'loading' };
   // The discount follows the same server level as the buy button; until it is known, list prices only.
+  const hasAvatarPack = packages.some(pkg => pkg.avatarSeconds === 600);
   const priceLevel = entitlement.status === 'ready' ? entitlement.level : null;
 
   return (
@@ -55,7 +56,7 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
         >
           <Package className="h-5 w-5" style={{ color: 'var(--text-primary)' }} />
         </div>
-        <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>积分包</h3>
+        <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{hasAvatarPack ? '积分包与数字人加量包' : '积分包'}</h3>
       </div>
       {entitlement.status === 'error' && (
         <div data-testid="profile-credit-packages-entitlement-error" role="alert"
@@ -69,7 +70,7 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
       )}
       {entitlement.status === 'ready' && !isPaidMember(entitlement) && (
         <p data-testid="profile-credit-packages-members-only" className="mb-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          {PACK_MEMBERS_ONLY_NOTICE}
+          {hasAvatarPack ? '仅 Pro、Gold 会员可加购。Gold 购买积分包享九折，数字人加量包按原价购买。' : PACK_MEMBERS_ONLY_NOTICE}
         </p>
       )}
       {renewalGrace && isPaidMember(entitlement) && (
@@ -119,7 +120,7 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
                   color: 'var(--text-primary)',
                 }}
               >
-                {pkg.credits.toLocaleString()}
+                {pkg.avatarSeconds ? `Turbo ${pkg.avatarSeconds / 60} 分钟` : pkg.credits.toLocaleString()}
               </span>
             </div>
             {pkg.bonus_credits > 0 && (
@@ -127,13 +128,13 @@ export const CreditPackagesSection = memo(function CreditPackagesSection({
                 +{pkg.bonus_credits} 赠送
               </div>
             )}
-            <CreditPackagePriceTag listUsd={pkg.price} membershipLevel={priceLevel} />
+            <CreditPackagePriceTag listUsd={pkg.price} membershipLevel={pkg.avatarSeconds ? null : priceLevel} />
             <div
               data-testid="profile-credit-package-name"
               className="text-sm font-medium mb-3"
               style={{ color: 'var(--text-primary)' }}
             >
-              {'name' in pkg && typeof pkg.name === 'string' ? pkg.name : `${pkg.credits.toLocaleString()} 积分包`}
+              {'name' in pkg && typeof pkg.name === 'string' ? pkg.name : pkg.avatarSeconds ? '数字人加量包' : '积分包'}
             </div>
             <Button
               onClick={() => { if (!buy.disabled) onBuyClick?.(pkg, priceLevel ?? null); }}

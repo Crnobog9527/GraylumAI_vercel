@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.pay_waffo_purchase_v2(p_user uuid, p_item_type
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE actor public.profiles; intent public.payment_orders; product jsonb; ref public.payment_provider_refs;
+DECLARE v2 boolean; is_pack boolean:=false; old_term boolean; actor public.profiles; intent public.payment_orders; product jsonb; ref public.payment_provider_refs;
   routes jsonb; selected_channel text; cents integer; credits integer; bonus integer:=0; discount integer:=100;
   snapshot jsonb; term text; ref_count integer:=0; gold jsonb; prior payment_orders; old_sub user_subscriptions;
   recurring boolean; list_cents integer; first_coupon boolean:=false; coupon_count integer:=0;
@@ -123,6 +123,12 @@ BEGIN
   IF selected_channel='stripe' AND p_method='card_cn' AND p_item_type='credit_package' THEN
     RAISE EXCEPTION 'PAY_WAFFO_METHOD_DENIED' USING ERRCODE='23514';
   END IF;
+  old_term:=coalesce(p_transition IN ('wallet_renewal','founder_renewal')
+    AND prior.purchase_snapshot->>'pricingVersion' IS DISTINCT FROM '2',false);
+  v2:=NOT old_term AND EXISTS(SELECT FROM system_settings WHERE 'pricing_v2_enabled'=key AND value='true'::jsonb);
+  IF v2 AND (p_mode IS DISTINCT FROM 'test' OR p_offer<>'standard'
+    OR to_regprocedure('public.avatar_hold(uuid,uuid,text,integer,integer)') IS NULL)
+    THEN RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514'; END IF;
   -- Existing fixed-term renewals append a single paid term, never start a second subscription.
   recurring:=(selected_channel='stripe' OR (p_primary AND p_method='card'
     AND coalesce(p_transition,'') NOT IN ('wallet_renewal','founder_renewal'))) AND p_item_type='membership_plan' AND p_method IN ('card','card_cn');
@@ -133,13 +139,23 @@ BEGIN
     -- Existing tables remain the catalog authority; old staging prices are never silently charged.
     cents:=(product->>CASE p_cycle WHEN 'monthly' THEN 'monthly_price' ELSE 'yearly_price' END)::integer;
     credits:=(product->>'monthly_credits')::integer;
-    IF cents IS DISTINCT FROM (CASE WHEN product->>'level'='pro' THEN
+    IF old_term AND product->>'pricing_version'='2' THEN
+      cents:=CASE product->>'level' WHEN 'pro' THEN CASE p_cycle WHEN 'monthly' THEN 2900 ELSE 27900 END
+        ELSE CASE p_cycle WHEN 'monthly' THEN 6900 ELSE 62100 END END;
+      credits:=CASE product->>'level' WHEN 'pro' THEN 3480 ELSE 8970 END;
+    ELSIF v2 THEN
+      IF product->>'pricing_version' IS DISTINCT FROM '2'
+        OR credits IS DISTINCT FROM (CASE product->>'level' WHEN 'pro' THEN 10000 ELSE 30000 END)
+        OR cents IS DISTINCT FROM (CASE product->>'level' WHEN 'pro' THEN 19900 ELSE 59900 END)
+           *(CASE WHEN p_cycle='yearly' THEN 10 ELSE 1 END)
+        THEN RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514'; END IF;
+    ELSIF product->>'pricing_version'='2' OR cents IS DISTINCT FROM (CASE WHEN product->>'level'='pro' THEN
         CASE p_cycle WHEN 'monthly' THEN 2900 ELSE 27900 END ELSE
         CASE p_cycle WHEN 'monthly' THEN 6900 ELSE 62100 END END)
       OR credits IS DISTINCT FROM (CASE product->>'level' WHEN 'pro' THEN 3480 ELSE 8970 END) THEN
       RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514';
     END IF;
-    IF p_cycle='yearly' AND (product->>'yearly_credits')::integer IS DISTINCT FROM credits*12 THEN
+    IF NOT old_term AND p_cycle='yearly' AND (product->>'yearly_credits')::integer IS DISTINCT FROM credits*12 THEN
       RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514';
     END IF;
     IF p_offer<>'standard' AND product->>'level'<>'gold'
@@ -226,17 +242,23 @@ BEGIN
     END IF;
     SELECT to_jsonb(p) INTO product FROM credit_packages p WHERE id=p_item AND active='true' FOR SHARE;
     IF product IS NULL THEN RAISE EXCEPTION 'PAY_WAFFO_PRODUCT_UNAVAILABLE' USING ERRCODE='23514'; END IF;
-    discount:=CASE actor.membership_level WHEN 'pro' THEN 95 ELSE 90 END;
+    IF v2 IS DISTINCT FROM (product->>'pricing_version'='2') THEN RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY'; END IF;
+    is_pack:=v2 AND product->>'price'='6900';
+    discount:=CASE WHEN is_pack OR (v2 AND actor.membership_level='pro') THEN 100 WHEN actor.membership_level='pro' THEN 95 ELSE 90 END;
+
     cents:=floor((product->>'price')::numeric*discount/100/10)::integer*10;
     credits:=(product->>'credits_amount')::integer;
     bonus:=coalesce((product->>'bonus_credits')::integer,0);
-    IF ((product->>'price')::integer,credits,bonus) NOT IN ((990,990,0),(2990,2990,0),(9990,9990,1000)) THEN
+    IF v2 THEN
+      IF ((product->>'price')::integer,credits,bonus) NOT IN ((2900,2900,0),(9900,9900,0),(6900,0,0))
+        THEN RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514'; END IF;
+    ELSIF ((product->>'price')::integer,credits,bonus) NOT IN ((990,990,0),(2990,2990,0),(9990,9990,1000)) THEN
       RAISE EXCEPTION 'PAY_WAFFO_CATALOG_NOT_READY' USING ERRCODE='23514';
     END IF;
   END IF;
   FOR ref IN SELECT * FROM payment_provider_refs r WHERE r.channel=selected_channel AND r.merchant_namespace=p_merchant
     AND r.mode=p_mode AND r.object_type='price' AND r.billing_cycle=p_cycle AND r.offer_kind=(CASE WHEN first_coupon THEN 'standard' WHEN p_offer='founder_renewal' THEN 'founder' ELSE p_offer END)
-    AND r.is_current
+    AND r.is_current AND r.pricing_version=(CASE WHEN v2 THEN 2 ELSE 1 END)
     AND r.price_usage=CASE WHEN p_item_type='credit_package' THEN 'package' WHEN recurring THEN 'subscription' ELSE 'one_time' END
     AND CASE p_item_type WHEN 'membership_plan' THEN r.membership_plan_id=p_item ELSE r.credit_package_id=p_item AND r.package_tier=actor.membership_level END
     FOR SHARE LOOP ref_count:=ref_count+1; END LOOP;
@@ -257,6 +279,13 @@ BEGIN
     'discount',((coalesce(list_cents,cents)-cents)::numeric/100)::numeric(18,2)::text,
     -- One Stripe price serves wallet, card and card_cn; only Managed Payments sessions add tax on top.
     'tax_behavior',CASE WHEN selected_channel='waffo' AND NOT p_primary THEN 'inclusive' ELSE 'exclusive' END,'credits',credits,'bonus_credits',bonus);
+  IF v2 THEN
+    snapshot:=snapshot||jsonb_build_object('pricingVersion',2);
+    IF p_item_type='membership_plan' THEN
+      snapshot:=snapshot||jsonb_build_object('avatarSeconds',CASE product->>'level' WHEN 'pro' THEN 600 ELSE 1800 END);
+    ELSIF is_pack THEN snapshot:=snapshot||'{"avatarSeconds":600,"packKind":"avatar"}'::jsonb;
+    END IF;
+  END IF;
   INSERT INTO payment_orders(user_id,item_type,item_id,billing_cycle,amount_total,currency,mode,status,payment_status,
     payment_channel,merchant_namespace,payment_mode,purchase_request_id,purchase_payload_hash,purchase_snapshot,
     price_ref_id,purchase_action,purchase_membership_level,payment_method,auto_renew,entitlement_term,routing_version,

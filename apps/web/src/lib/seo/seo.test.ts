@@ -86,6 +86,7 @@ describe('structured data', () => {
   });
 
   it('describes the organization with the shared one-line definition', () => {
+    expect(organizationJsonLd().logo).toBe('https://www.graylum.com/icon-512.png');
     expect(organizationJsonLd().description).toBe(ONE_LINE_DEFINITION['zh-Hans']);
   });
 

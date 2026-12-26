@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { formatUsd, packDiscountLabel, pickPaywallPlans, type PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import { PRICING_COPY as COPY, pricingFaqItems } from './pricingContent';
 
-export type PublicCreditPackage = { id: string; name?: string | null; credits: number; bonus_credits: number; price: number };
+export type PublicCreditPackage = { id: string; name?: string | null; avatarSeconds?: number; credits: number; bonus_credits: number; price: number };
 
 const card = { background: 'var(--bg-secondary)', borderColor: 'var(--border-primary)' };
 const LABEL = { pro: 'Pro', gold: 'Gold' } as const;
@@ -13,15 +13,17 @@ const LABEL = { pro: 'Pro', gold: 'Gold' } as const;
 export function PricingCreditPacks({ packages, plans, failed }: {
   packages: readonly PublicCreditPackage[]; plans: readonly PaywallPlanSource[]; failed: boolean;
 }) {
-  const priced = packages.filter(pkg => Number.isFinite(pkg.price) && pkg.price > 0 && pkg.credits > 0);
+  const priced = packages.filter(pkg => Number.isFinite(pkg.price) && pkg.price > 0 && (pkg.credits > 0 || pkg.avatarSeconds === 600));
+  const avatar = priced.some(p => p.avatarSeconds);
   const discounts = pickPaywallPlans(plans).map(plan => `${LABEL[plan.level]} ${packDiscountLabel(plan.discount)}`);
   return (
     <section data-testid="pricing-credit-packs" className="grid gap-4">
       <div className="grid gap-1">
-        <h2 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>{COPY.packsTitle}</h2>
-        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{COPY.packsLede}</p>
+        <h2 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>{avatar ? '积分包与数字人加量包' : COPY.packsTitle}</h2>
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{avatar
+          ? '优先用套餐分钟。加购分钟自购买日起 12 个月有效，Pro 画质按双倍时长扣减。仅积分包享 Gold 九折。' : COPY.packsLede}</p>
         <p data-testid="pricing-packs-tax" className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{COPY.packsTaxNote}</p>
-        {discounts.length ? <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+        {!avatar && discounts.length ? <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
           {COPY.packsMemberDiscount}：{discounts.join(' · ')}</p> : null}
       </div>
       {failed || priced.length === 0 ? (
@@ -33,7 +35,7 @@ export function PricingCreditPacks({ packages, plans, failed }: {
             <div key={pkg.id} data-card="" className={'grid gap-1 rounded-[var(--pub-radius-card,18px)] border p-4 text-center '
               + 'max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:text-left'} style={card}>
               <b className="text-2xl max-sm:text-lg" style={{ color: 'var(--text-primary)' }}>
-                {(pkg.credits + Math.max(0, pkg.bonus_credits)).toLocaleString('en-US')} 积分</b>
+                {pkg.avatarSeconds ? 'Turbo 10 分钟' : `${(pkg.credits + Math.max(0, pkg.bonus_credits)).toLocaleString('en-US')} 积分`}</b>
               <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>{formatUsd(pkg.price)}</span>
             </div>
           ))}
