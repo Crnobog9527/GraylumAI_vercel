@@ -18,7 +18,12 @@ it('does not reuse a cached grant while checking again or after a failed check',
   access.mockReturnValue(cached);
   expect(render(<WorkspaceGate />)).toContain('loading');
   expect(render(<TryWorkspaceLink />)).toBe('');
-  access.mockReturnValue({ ...cached, isFetchedAfterMount: true, isError: true });
+  access.mockReturnValue({ ...cached, isFetchedAfterMount: true, isError: true, error: new Error('offline') });
+  const offline = render(<WorkspaceGate />);
+  expect(offline).not.toContain('workspace');
+  expect(offline).toContain('重试');
+  expect(render(<TryWorkspaceLink />)).toBe('');
+  access.mockReturnValue({ ...cached, isFetchedAfterMount: true, isError: true, error: { data: { httpStatus: 403 } } });
   expect(() => render(<WorkspaceGate />)).toThrow('NOT_FOUND');
   expect(render(<TryWorkspaceLink />)).toBe('');
 });
