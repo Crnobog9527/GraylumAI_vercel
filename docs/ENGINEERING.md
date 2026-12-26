@@ -1,6 +1,6 @@
 # Graylum 工程规范
 
-适用于所有实现代理（Claude Code、Codex）和人工开发。流程、风险分级和审批以
+适用于所有实现代理（Claude Code、Codex）和人工开发。流程和审批以
 [AGENTS.md](../AGENTS.md) 为准；本文件只规定代码怎么写、放在哪里、怎么检查，
 两者冲突时以 AGENTS.md 为准。修改本文件，或修改 `scripts/check-code-size.mjs`
 的限制和检查范围，属于规则变更，按 AGENTS.md 第 1 节由 Owner 批准合并。
@@ -17,7 +17,7 @@
 | 界面 | Tailwind CSS 4 + CSS Modules；shadcn（new-york）基础组件，基于 Radix UI；图标 lucide-react；图表 recharts | `apps/web/src/components/ui`；视觉规范见 [DESIGN.md](../DESIGN.md) |
 | 前端本地状态 | zustand 5 | `apps/web/src/stores` |
 | 数据库与登录 | Supabase（PostgreSQL 17 + Auth），`@supabase/supabase-js` 2、`@supabase/ssr` | 结构以 `packages/db/baseline` 和 `packages/db/migrations` 为准 |
-| AI | `@openai/agents` 0.25.0（精确锁定）+ `openai` 7；模型经 OpenRouter 调用，计费走 BILL2 | `packages/api/src/services/runtime`、`services/bill2` |
+| AI | `@openai/agents` 0.25.0（精确锁定）+ `openai` 7；模型经 OpenRouter 调用，扣费走主路径的账本函数（第 5 节） | `packages/api/src/services/turn`、`packages/db/functions/turn` |
 | 支付 | Stripe | `packages/api/src/services/stripe*.ts`、`routers/payments.ts` |
 | 限流 | Upstash Redis（`@upstash/ratelimit`） | `packages/api` |
 | 日志与监控 | pino、Sentry、Vercel Analytics | `packages/api/src/lib/logger.ts` |
@@ -28,12 +28,12 @@
 
 | 目录 | 放什么 |
 | --- | --- |
-| `apps/web/src/app` | 页面（App Router）和服务端路由（`app/api` 下的 trpc、stripe、cron、ai、upload） |
+| `apps/web/src/app` | 页面（App Router）和服务端路由（`app/api` 下的 trpc、turn、stripe、cron、upload 等） |
 | `apps/web/src/components/<领域>` | 按业务领域分组的组件（admin、chat、opc、profile……）；`ui/` 放基础组件 |
 | `apps/web/src/hooks` | React hooks：状态、副作用和数据请求的组合 |
 | `apps/web/src/lib` | 前端工具函数和配置 |
 | `packages/api/src/routers` | tRPC 路由：只做输入校验和调用服务，不写业务逻辑 |
-| `packages/api/src/services/<领域>` | 业务逻辑，按领域分目录（runtime、bill2、opc、skills、artifacts……） |
+| `packages/api/src/services/<领域>` | 业务逻辑，按领域分目录（turn、opc、payments、skills、artifacts……） |
 | `packages/api/src/shared` | 前后端共用、不依赖服务器的纯逻辑 |
 | `packages/api/src/lib` | 基础设施：日志、鉴权、环境变量、错误包装 |
 | `packages/db/baseline` | 空库缺失的迁移前提；`bridges/` 的衔接脚本在同名迁移之前执行，规则见该目录 README |
@@ -41,8 +41,8 @@
 | `scripts` | 仓库工具和 CI 检查；测试在 `scripts/tests` |
 | `docs/launch` | 产品规划和已锁定的产品决策（Master Plan） |
 
-本机开发：主仓库的 `apps/web/.env.local` 指向正式库，任何 Agent 都不许用它起本机服务或跑测试
-（2026-10-25 发现）。
+优先复用已有的代码和数据。新加表、队列、定时任务、新服务之前，先确认现有的东西真的不够用，并在 PR 里
+写一句理由。不为"以后可能用到"写通用框架。
 
 ## 3. 代码大小与格式
 
@@ -59,7 +59,7 @@
 - 本地检查：`node scripts/check-code-size.mjs`。
 - 改小了基线里的文件后，运行 `node scripts/check-code-size.mjs --update`，把降低后的
   基线一起提交。这个命令只会降低或删除条目，永远不会调高。
-- 为了不超限而拆分文件，属于"最小正确改动"的一部分，不算扩大范围（AGENTS.md 第 5 节）。
+- 为了不超限而拆分文件，不算扩大范围。
 - 手动调高或新增基线条目等于放宽检查，按 AGENTS.md 第 1 节需要 Owner 批准。只有当文件
   属于计费、支付、鉴权、数据库等领域，并且在同一个改动里拆分会扩大这个改动的风险时，
   才可以申请，同时在 PR 描述里写明原因。没有批准的调高是审查阻断项。
@@ -105,7 +105,7 @@
   不承载新的业务结构；基线和衔接脚本的例外规则见
   [baseline/README.md](../packages/db/baseline/README.md)。`db:push` 已退役。
   `packages/db/schema.ts` 只作类型参考，生产代码不引用它；结构以 `migrations/` 和
-  `baseline/` 为准。数据库改动的验证要求见 AGENTS.md 第 4 节，上正式环境须 Owner 批准（第 1 节）。
+  `baseline/` 为准。数据库改动的验证要求见第 7 节，上正式环境须 Owner 批准（AGENTS.md 第 1 节）。
 - 对外返回稳定的错误码（例如 `OPC_*`、`RUNTIME_*`），由前端映射成用户能看懂的提示；
   内部异常用 `packages/api/src/lib/publicError.ts` 包装，不把原始错误返回给前端。
 - 服务端日志用 `packages/api/src/lib/logger.ts`。新增必需的环境变量要加到
@@ -175,7 +175,7 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 
 ### 主路径约束（CORE-PATH-V2，Owner 2026-10-28 批准）
 
-适用范围：主路径 v2 的代码，即 `packages/api/src/services/turn/`、`packages/db/functions/turn/` 以及它们调用的账本函数；计划见 `docs/launch/tasks/CORE-PATH-V2.md`。旧路径（`services/runtime/`、`services/bill2/`）在 V2-12 删除前只做必要修复，不加新功能。
+适用范围：主路径 v2 的代码，即 `packages/api/src/services/turn/`、`packages/db/functions/turn/` 以及它们调用的账本函数；计划见 `docs/launch/tasks/CORE-PATH-V2.md`。旧路径（`services/runtime/`、`services/bill2/`）已在 V2-12 删除。
 
 - 主路径的表主键带所有者列，查询必须带所有者键；不得对全站共用行加锁或更新（按天累计类数据用分桶行）；数据库函数只用事务级状态（不用 `pg_advisory_lock`、非 LOCAL 的 `SET`、临时表），以兼容连接池事务模式；后台定时任务按批认领（`SKIP LOCKED`）、幂等、可多实例并行；对外部供应商的调用按模型/供应商设并发上限并做退避。
 - 一轮对话只允许三类数据库写入：开轮（`turn_open`）、回执（`turn_call_begin`/`turn_call_identity`/`turn_call_record`，每次付费调用发出前必须先写 `turn_call_begin`）、收轮（`turn_close`）。模型调用与工具调用之间不得有其他数据库读写；需要的数据在开轮时取回，或来自进程内目录缓存。例外（Owner 2026-10-28 批准）：免费的读取工具（读用户自己的资料库、作品）可以在回合中途按本人键只读查询一次，不加锁、不写入，不写回执；次数按本轮免费工具上限计，冻结进 `turns.policy`。
@@ -194,12 +194,11 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 以下原则来自 [Master Plan v12](launch/MASTER_PLAN.md) 第 3、4 节（延续已锁定的
 [v10.2](launch/Graylum_Master_Plan_v10.2_OPC_Growth_Agent_Amendment.md) 第 2、5 节）：
 
-- 全站只保留一个基于官方 Agent SDK 的统一 Runtime（`packages/api/src/services/runtime`）。
-  新的 AI 能力接到这里，不要在旧对话链路（`routers/ai.ts`、`app/api/ai/stream`、
-  `services/modelRouter.ts`、`services/contextManager.ts`）上加新功能。
+- 全站只保留一个基于官方 Agent SDK 的统一 Runtime，现在就是主路径（`packages/api/src/services/turn`）。
+  新的 AI 能力接到这里，不另建第二条对话链路。
 - 流程交给 Skill 和模型：步骤、问题、完成条件和报告格式来自已发布的 Skill。页面和
   数据库代码不写死某个 Skill 的步骤或问题。
-- 应用（宿主）只负责权限、工具白名单、预算与计费（BILL2）、身份、持久化、版本和显示。
+- 应用（宿主）只负责权限、工具白名单、预算与计费、身份、持久化、版本和显示。
 - 模型分工：Skill 执行模型由管理员在 Skill 配置中绑定；信息汇总和整理使用管理员指定的
   独立整理模型；Fusion 对比模式由用户在管理员允许的模型范围内自选。
 - 多模型（Fusion）由 Graylum 自己并行调用，不使用 OpenRouter 的 `openrouter/` 元模型。
@@ -243,9 +242,12 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 - typescript-eslint 8.77.0 要求 TypeScript 低于 6.1.0。以后把 TypeScript 升到 6.1 或更高时，
   要同时升级 typescript-eslint（`apps/web` 和 `packages/api` 两处）。
 - 新逻辑要配单元测试，放在源码旁边的 `*.test.ts`；已经使用 `__tests__/` 的目录沿用
-  原来的写法。修 bug 时先写一个能复现问题的测试。
-- 运行时或界面改动还需要浏览器验证；数据库、权限、支付等改动的验证要求见 AGENTS.md
-  第 4 节。
+  原来的写法。
+- 修 bug 时先写一个能复现问题的测试，放进现有的 CI 步骤，让同类问题以后能被机器发现；做不到的在 PR 里写一句为什么。
+- 登录或权限改动，"允许"和"拒绝"两种情况都要测。
+- 数据库改动要验证：新旧代码能兼容、可以重复执行、出问题怎么恢复（写法见第 5 节）。
+- 支付和计费改动，在测试模式下验证这次影响到的正常、重复提交、并发和失败几种情况。
+- 运行时或界面改动还需要浏览器验证，在哪里验见 AGENTS.md 第 4 节。
 - 往 CI 加测试或测试套件时，PR 描述写明加入后该 job 的实测总时长，离 30 分钟上限至少留 8 分钟；
   不够就拆成并行 job。不许调大超时时间：调大超时算放宽 CI，要 Owner 批准（2026-10-26 #1404 教训）。
 - CI 默认跑全套。只有一种情况跳过数据库和计费测试（"Run database behaviour suites" 四片和 "Run billing and recovery
@@ -267,9 +269,9 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 ## 8. 文档同步
 
 - 新增或删除模块、改变数据流时，在同一个 PR 里更新相关文档。
-- [docs/ARCHITECTURE.md](ARCHITECTURE.md) 目前主要描述旧对话链路（`routers/ai.ts`、
-  `modelRouter`、`contextManager`、`billing.ts` 三段式计费），还没有覆盖统一 Runtime、
-  BILL2 和定位（OPC）模块。在它更新之前，以本文件第 1、2、6 节、
+- [docs/ARCHITECTURE.md](ARCHITECTURE.md) 目前主要描述已经删除的旧对话链路（`routers/ai.ts`、
+  `modelRouter`、`contextManager`、`billing.ts` 三段式计费），还没有覆盖现在的主路径
+  （`services/turn`）和定位（OPC）模块。在它更新之前，以本文件第 1、2、6 节、
   [项目地图](PROJECT_MAP_FOR_OWNER.md) 和 `docs/launch` 为准。
 
 ## 9. 已知缺口
@@ -280,12 +282,11 @@ Owner 2026-11-16 批准：除 `expected-differences.json` 原有差异外，仅 
 - ESLint 和 API 类型检查已经打开，但靠第 7 节的基线放过了已有问题（ESLint：网站 57 个
   文件 130 处、API 102 个文件 587 处；API 类型检查：35 个测试文件共 683 处，排除在外）。
   结合相关功能的改动逐步修掉。
-- 集成测试（`*.integration.ts`，约 2 万行）只有 Runtime 恢复与流式
-  （`runtime/runtime.integration.ts`、`runtime/streaming.integration.ts` 等）在 CI 里运行，其中需要网站或浏览器的
-  5 个用例被明确排除（见 `packages/db/tests/v3/without-app.mjs`）；定位（OPC）、工作台等其余集成测试仍不在 CI 里；
+- 对话类集成测试（`*.integration.ts`）在 CI 里只跑 `packages/db/tests/v3/without-app.mjs` 列出的主路径文件；
+  定位（OPC）、工作台的集成测试仍不在 CI 里；
   网站单元和组件测试已全部在 CI 里运行（`pnpm --filter web test:unit`）。
 - 仓库没有安装代码格式化工具（Prettier）。
 - 基线里有 50 个文件超过 500 行、146 个文件含超长行。结合相关功能的改动逐步拆分；
   计费、支付等高风险大文件的拆分单独立项。
-- 对话界面有三套（`/chat`、`/runtime`、`/positioning`），引擎两套（`/chat` 用旧引擎），
-  按 v12 第 3、8 节合并为一个工作区并下线旧链路。
+- 旧对话引擎已删除，现在统一走 `services/turn`；自由对话（`/app/runtime`）和定位（`/app/positioning`）
+  仍是两套界面，按 v12 第 3、8 节合并为一个工作区。
