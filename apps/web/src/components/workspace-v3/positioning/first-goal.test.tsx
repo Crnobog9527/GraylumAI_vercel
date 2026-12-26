@@ -34,6 +34,12 @@ describe('first goal from a confirmed positioning version', () => {
     const next = crypto.randomUUID();
     expect(FirstGoal({ ...refreshed, positioningVersionId: next, currentVersionId: next }).key).not.toBe(key);
   });
+  it('requires a new confirmation when a failed goal is rechecked on a different local day', () => {
+    const props = { ...input, accept: vi.fn() };
+    const later = (asOf: string) => FirstGoal({ ...props, summary: { ...input.summary, asOf } }).key;
+    expect(later('2026-12-26T07:59:59Z')).toBe(FirstGoal(props).key);
+    expect(later('2026-12-26T08:00:00Z')).not.toBe(FirstGoal(props).key);
+  });
   it('binds user adjustments to the preview and refuses stale, cross-brand or free starts', () => {
     const request = crypto.randomUUID();
     const command = firstGoal(input, 7250, request)!;

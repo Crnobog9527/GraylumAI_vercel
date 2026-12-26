@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { CurrentPlan } from './positioning/current-plan';
 import { InterviewEntry } from './positioning/interview';
 import { PlatformCards, type PlatformCardsProps } from './platform-cards';
 import { PLATFORMS } from './platforms';
@@ -27,11 +28,13 @@ function MonthTotals({ brand, asOf, scope }: { brand: PlatformCardsProps['brand'
   );
 }
 
-/** 目标 is not built yet. On screens without the left column the platforms' cards are here, under 今日. */
-export function GoalsPage({ scope, ...cards }: PlatformCardsProps & { scope: PlatformScope }) {
+/** On screens without the left column the platforms' cards are here, under 今日. */
+export function GoalsPage({ scope, live, ...cards }: PlatformCardsProps & { scope: PlatformScope; live: boolean }) {
   return (
     <>
-      <section className={styles.placeholder}><h2>目标</h2><p>这一页还在制作。</p></section>
+      <section className={styles.placeholder}><h2>目标</h2>
+        {live ? <CurrentPlan businessId={cards.brand.id} scope={scope} /> : <p>这一页还在制作。</p>}
+      </section>
       {cards.brand.id === 'sample-bakery' && (scope === 'all' || scope === 'instagram') && <InterviewEntry />}
       <div className={styles.compactOnly}>
         <section className={styles.placeholder}><h3>今日</h3><p>今天要做的事会放在这里，还在制作。</p></section>

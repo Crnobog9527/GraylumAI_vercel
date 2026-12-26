@@ -50,7 +50,8 @@ export function planCommand(context: Context, uuid = () => crypto.randomUUID()) 
 
 export function FirstPlan(props: Props) {
   const { summary, platform, positioningVersionId, goalVersion, firstTitle, directions } = props;
-  const key = JSON.stringify([summary.businessId, summary.stage, platform, positioningVersionId, goalVersion, firstTitle, directions]);
+  const today = summary.stage && localDate(summary.asOf, summary.stage.timeZone);
+  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, positioningVersionId, goalVersion, firstTitle, directions]);
   return <PlanForm key={key} {...props} />;
 }
 

@@ -34,7 +34,7 @@ export function PublishedGoals({ draftId, report, busy }: { draftId: string; rep
   return source ? <Eligible key={draftId + source.positioningVersionId} draftId={draftId} source={source} busy={busy}/> : null;
 }
 
-const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: false } as const;
+const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
 function Eligible({ draftId, source, busy }: { draftId: string; source: Source; busy: boolean }) {
   const access = trpc.workspaceV3.access.useQuery(undefined, fresh);
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
@@ -71,13 +71,14 @@ function Plan({ brand, source, busy }: { brand: Brand; source: Source; busy: boo
   const save = async (write: () => Promise<unknown>) => {
     try {
       await write();
-      const result = await summary.refetch();
-      if (result.isError || !result.data) throw new Error('GROWTH_UNAVAILABLE');
     } catch (error) {
       if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
         setBlocked(true);
+      else await summary.refetch();
       throw error;
     }
+    const result = await summary.refetch();
+    if (result.isError || !result.data) throw new Error('GROWTH_UNAVAILABLE');
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
   const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;

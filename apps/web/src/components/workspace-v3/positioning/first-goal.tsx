@@ -41,7 +41,8 @@ export function firstGoal(context: Context, total: number, requestId: string) {
 
 export function FirstGoal(props: Props) {
   const { platform, positioningVersionId, timeZone } = props;
-  const scope = [props.businessId, platform, positioningVersionId, timeZone, props.subscribed].join(':');
+  const scope = [props.businessId, platform, positioningVersionId, timeZone, props.subscribed,
+    localDate(props.summary.asOf, timeZone)].join(':');
   return <GoalForm key={scope} {...props} />;
 }
 
