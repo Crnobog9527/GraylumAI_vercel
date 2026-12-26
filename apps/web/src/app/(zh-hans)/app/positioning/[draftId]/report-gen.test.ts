@@ -151,6 +151,7 @@ describe("restoring and offering", () => {
   it.each([
     ["a saved report", status({})],
     ["a running report", status({ state: "running", body: null })], ["a report waiting for credits", status({ state: "waiting_credits", body: null })],
+    ["a delivered free diagnosis whose text could not be read", status({ body: null, restricted: true, diagnosis: null })],
     ["a status still loading", null], ["a status of another execution", status({ executionId: other, body: null, state: "cancelled" })],
   ])("never offers a paid start over %s", (_name, saved) => {
     expect(generationOffer({ canGenerate: true, working: false, server: { kind: "known", executionId: id }, executionId: id, status: saved }))

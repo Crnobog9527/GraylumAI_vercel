@@ -132,6 +132,8 @@ export function reportView(status: ReportStatus): ReportView {
   if (status.state === "waiting_credits" || status.state === "waiting_resume") return { kind: "waiting" };
   if (status.state === "cost_pending") return { kind: "progress", body: status.body, notice: REPORT_COST_PENDING_NOTICE };
   if (reportProgressing(status)) return { kind: "progress", body: status.body, notice: REPORT_RUNNING_NOTICE };
+  // A delivered free report exists (and was paid for) even when its diagnosis could not be read: re-read it, never sell another.
+  if (status.restricted && status.candidate) return { kind: "report", body: status.body ?? "", notices: [], candidate: true };
   if (!status.body) return { kind: "empty", notice: REPORT_EMPTY_NOTICE };
   if (status.completeness === "complete" && status.candidate) return { kind: "report", body: status.body, notices: [], candidate: true };
   const notices = status.completeness === "length_limit" ? [REPORT_TRUNCATED_NOTICE]

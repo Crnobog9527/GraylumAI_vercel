@@ -284,6 +284,9 @@ it("renders the returned sections and distinguishes waiting from an unavailable 
     report={dialogReport({ status: { executionId: saved, state: "completed", restricted: true, ...extra } }) as never}
     busy={false} onClose={() => {}} onTopics={() => {}} />);
   expect(render({})).toContain("重新读取诊断");
+  const unread = render({ candidate: true, completeness: "complete", body: null, diagnosis: null });
+  expect(unread).toContain("重新读取诊断");
+  expect(unread).not.toContain("没有生成报告");
   const waiting = render({ state: "running" });
   expect(waiting).toContain("正在生成定位诊断");
   expect(waiting).not.toMatch(/完整报告|正在准备|0\/14/);
