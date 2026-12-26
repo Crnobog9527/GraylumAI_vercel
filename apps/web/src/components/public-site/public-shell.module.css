@@ -55,7 +55,7 @@
   display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ps-ink); font-size: 21px; font-weight: 600;
   letter-spacing: -.04em; text-decoration: none;
 }
-.brand img { flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; background: #262626; }
+.brand img { flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; }
 .brand span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .desktop { display: none; align-items: center; gap: 2px; }
 .item {
