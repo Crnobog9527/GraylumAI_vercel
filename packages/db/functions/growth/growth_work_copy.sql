@@ -5,17 +5,26 @@
 CREATE OR REPLACE FUNCTION public.growth_work_copy(a uuid, b uuid, w uuid, n bigint)
  RETURNS jsonb
  LANGUAGE plpgsql
- SECURITY DEFINER
+ STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE c opc_content_versions;
+DECLARE c opc_content_versions; deleted boolean; source_id uuid;
 BEGIN
- PERFORM publish_monitor_actor(a);
- PERFORM growth_copy_access(a,b,w);
+ -- One consistent snapshot, without blocking a concurrent manuscript save.
+ IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
+ SELECT ap.content_deleted_at IS NOT NULL OR ap.erased_at IS NOT NULL OR i.erased_at IS NOT NULL,i.source_version_id
+ INTO deleted,source_id FROM opc_items i
+  JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  JOIN opc_accounts ac ON ac.project_id=i.account_project_id AND ac.actor_id=a AND ac.business_id=b
+  JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a
+ WHERE i.work_item_id=w AND biz.archived_at IS NULL AND ac.erased_at IS NULL
+  AND NOT EXISTS(SELECT 1 FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=w AND ui.deleted);
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF deleted THEN PERFORM growth_refuse('GROWTH_WORK_DELETED'); END IF;
  SELECT * INTO c FROM opc_content_versions
  WHERE actor_id=a AND work_item_id=w AND kind='copy' AND (n IS NULL OR version=n)
  ORDER BY version DESC LIMIT 1;
- IF NOT FOUND AND n IS NULL THEN RETURN jsonb_build_object('copy',NULL); END IF;
- IF c.id IS NULL OR NOT opc_content_allowed(a,c.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF NOT FOUND AND n IS NULL AND opc_source_allowed(a,source_id) THEN RETURN jsonb_build_object('copy',NULL); END IF;
+ IF c.id IS NULL OR NOT content_erasure_saved_readable(a,c.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  RETURN jsonb_build_object('copy',jsonb_build_object('id',c.id,'version',c.version,'title',coalesce(c.title,''),'description',c.body));
 END $function$;

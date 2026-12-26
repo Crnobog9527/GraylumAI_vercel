@@ -8,11 +8,16 @@ CREATE OR REPLACE FUNCTION public.growth_save_copy(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'save_copy'); w uuid:=(p->>'workItemId')::uuid;
+DECLARE done jsonb; w uuid:=(p->>'workItemId')::uuid;
  req uuid:=(p->>'requestId')::uuid; expected bigint:=(p->>'expectedVersion')::bigint;
  t text:=nullif(btrim(p->>'title'),''); d text:=btrim(p->>'description');
  prev opc_content_versions; saved opc_content_versions;
 BEGIN
+ -- Match manual edits: item before actor. Allow the publication FK's key-share lock while waiting for the actor.
+ PERFORM 1 FROM opc_items i JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  WHERE i.work_item_id=w FOR NO KEY UPDATE OF i;
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ done:=growth_begin(a,p,'save_copy');
  PERFORM growth_copy_access(a,(p->>'businessId')::uuid,w);
  IF expected IS NULL OR expected<0 OR NOT (p ? 'title' OR p ? 'description')
   OR (p ? 'title' AND jsonb_typeof(p->'title') IS DISTINCT FROM 'string')
@@ -25,7 +30,7 @@ BEGIN
   IF saved.work_item_id<>w OR NOT opc_content_allowed(a,saved.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF done IS NOT NULL THEN RETURN done; END IF;
   -- A replay after receipt expiry inherits from its original base, never from today's latest version.
-  SELECT * INTO prev FROM opc_content_versions WHERE id=saved.source_content_id AND actor_id=a;
+  SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' AND version=saved.version-1;
  ELSE
   IF done IS NOT NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
@@ -41,7 +46,8 @@ BEGIN
   RETURN jsonb_build_object('id',saved.id,'version',saved.version);
  END IF;
  IF t IS NULL AND d='' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
- INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,source_content_id,request_id)
- VALUES(a,w,'copy',expected+1,'draft',t,d,prev.id,req) RETURNING * INTO saved;
+ -- Independent snapshots have no generated manuscript provenance. Do not traverse an edit chain on every save.
+ INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,request_id)
+ VALUES(a,w,'copy',expected+1,'draft',t,d,req) RETURNING * INTO saved;
  RETURN growth_done(a,p,'save_copy',jsonb_build_object('id',saved.id,'version',saved.version));
 END $function$;

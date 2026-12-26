@@ -67,7 +67,7 @@ BEGIN
   FROM opc_businesses b WHERE b.actor_id=p_actor_id),'[]'::jsonb));
 END $function$;
 
--- Recheck visibility on reads and replays too. The caller already holds the actor lock.
+-- Writes, including replays, require a live source. The caller holds the item and actor locks.
 CREATE OR REPLACE FUNCTION public.growth_copy_access(a uuid,b uuid,w uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
@@ -82,26 +82,40 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION public.growth_work_copy(a uuid,b uuid,w uuid,n bigint) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE c opc_content_versions;
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE c opc_content_versions; deleted boolean; source_id uuid;
 BEGIN
- PERFORM publish_monitor_actor(a);
- PERFORM growth_copy_access(a,b,w);
+ -- One consistent snapshot, without blocking a concurrent manuscript save.
+ IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
+ SELECT ap.content_deleted_at IS NOT NULL OR ap.erased_at IS NOT NULL OR i.erased_at IS NOT NULL,i.source_version_id
+ INTO deleted,source_id FROM opc_items i
+  JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  JOIN opc_accounts ac ON ac.project_id=i.account_project_id AND ac.actor_id=a AND ac.business_id=b
+  JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a
+ WHERE i.work_item_id=w AND biz.archived_at IS NULL AND ac.erased_at IS NULL
+  AND NOT EXISTS(SELECT 1 FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=w AND ui.deleted);
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF deleted THEN PERFORM growth_refuse('GROWTH_WORK_DELETED'); END IF;
  SELECT * INTO c FROM opc_content_versions
  WHERE actor_id=a AND work_item_id=w AND kind='copy' AND (n IS NULL OR version=n)
  ORDER BY version DESC LIMIT 1;
- IF NOT FOUND AND n IS NULL THEN RETURN jsonb_build_object('copy',NULL); END IF;
- IF c.id IS NULL OR NOT opc_content_allowed(a,c.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF NOT FOUND AND n IS NULL AND opc_source_allowed(a,source_id) THEN RETURN jsonb_build_object('copy',NULL); END IF;
+ IF c.id IS NULL OR NOT content_erasure_saved_readable(a,c.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  RETURN jsonb_build_object('copy',jsonb_build_object('id',c.id,'version',c.version,'title',coalesce(c.title,''),'description',c.body));
 END $$;
 
 CREATE OR REPLACE FUNCTION public.growth_save_copy(a uuid,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE done jsonb:=growth_begin(a,p,'save_copy'); w uuid:=(p->>'workItemId')::uuid;
+DECLARE done jsonb; w uuid:=(p->>'workItemId')::uuid;
  req uuid:=(p->>'requestId')::uuid; expected bigint:=(p->>'expectedVersion')::bigint;
  t text:=nullif(btrim(p->>'title'),''); d text:=btrim(p->>'description');
  prev opc_content_versions; saved opc_content_versions;
 BEGIN
+ -- Match manual edits: item before actor. Allow the publication FK's key-share lock while waiting for the actor.
+ PERFORM 1 FROM opc_items i JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  WHERE i.work_item_id=w FOR NO KEY UPDATE OF i;
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ done:=growth_begin(a,p,'save_copy');
  PERFORM growth_copy_access(a,(p->>'businessId')::uuid,w);
  IF expected IS NULL OR expected<0 OR NOT (p ? 'title' OR p ? 'description')
   OR (p ? 'title' AND jsonb_typeof(p->'title') IS DISTINCT FROM 'string')
@@ -114,7 +128,7 @@ BEGIN
   IF saved.work_item_id<>w OR NOT opc_content_allowed(a,saved.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF done IS NOT NULL THEN RETURN done; END IF;
   -- A replay after receipt expiry inherits from its original base, never from today's latest version.
-  SELECT * INTO prev FROM opc_content_versions WHERE id=saved.source_content_id AND actor_id=a;
+  SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' AND version=saved.version-1;
  ELSE
   IF done IS NOT NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
@@ -130,8 +144,9 @@ BEGIN
   RETURN jsonb_build_object('id',saved.id,'version',saved.version);
  END IF;
  IF t IS NULL AND d='' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
- INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,source_content_id,request_id)
- VALUES(a,w,'copy',expected+1,'draft',t,d,prev.id,req) RETURNING * INTO saved;
+ -- Independent snapshots have no generated manuscript provenance. Do not traverse an edit chain on every save.
+ INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,request_id)
+ VALUES(a,w,'copy',expected+1,'draft',t,d,req) RETURNING * INTO saved;
  RETURN growth_done(a,p,'save_copy',jsonb_build_object('id',saved.id,'version',saved.version));
 END $$;
 

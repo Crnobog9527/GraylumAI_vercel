@@ -32,6 +32,7 @@ try {
   assert.equal((await read(m, undecided)).copy.title, '');
   await refused(chooseType(m.seedWork, 'article'), 'OPC_LIBRARY_INVALID');
   await c.query('UPDATE opc_businesses SET archived_at=now() WHERE id=$1', [m.business]);
+  await refused(read(m, workItemId), 'GROWTH_NOT_FOUND');
   await refused(save(input), 'GROWTH_NOT_FOUND');
   await refused(save({ ...input, requestId: randomUUID(), expectedVersion: 1 }), 'GROWTH_NOT_FOUND');
   await c.query('UPDATE opc_businesses SET archived_at=NULL WHERE id=$1', [m.business]);
@@ -46,10 +47,72 @@ try {
     const same = { ...next, requestId: randomUUID(), expectedVersion: 2 };
     const both = await Promise.all([save(same), save(same, second)]);
     assert.deepEqual(both[0], both[1]);
+
+    // Hold the first row of each existing writer until the competing save is actually waiting.
+    // Relying on a particular scheduler to make two single statements overlap misses the deadlock.
+    const article = randomUUID();
+    await c.query(`INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,account,work_title,current_version,source_project_id)
+      SELECT $1,actor_id,module_id,skill_id,'article','Article',0,$2 FROM artifact_projects WHERE id=$3`,
+    [article, m.accounts.instagram, m.seedWork]);
+    await c.query(`WITH plan AS (
+      INSERT INTO opc_plans(draft_id,version,source_version_id,request_id,request,body)
+      SELECT draft_id,2,source_version_id,gen_random_uuid(),request,jsonb_build_array(jsonb_build_object('id',$1::uuid,'contentType','article'))
+      FROM opc_plans WHERE id=(SELECT plan_id FROM opc_items WHERE work_item_id=$2) RETURNING id,source_version_id)
+      INSERT INTO opc_items(work_item_id,plan_id,item_key,account_project_id,source_version_id,brief,day)
+      SELECT $1,id,$1,$3,source_version_id,'B',current_date FROM plan`, [article, m.seedWork, m.accounts.instagram]);
+    await c.query(`INSERT INTO runtime_sessions(actor_id,scope,start_request_id,start_payload)
+      VALUES($1,jsonb_build_object('kind','work_item','projectId',$2::uuid,'workItemId',$3::uuid),gen_random_uuid(),'{}')`,
+    [m.a, m.accounts.instagram, article]);
+    const lockItem = () => c.query('SELECT 1 FROM opc_items WHERE work_item_id=$1 FOR UPDATE', [article]);
+    const overlap = async (lock, expectedVersion, write) => {
+      await c.query('BEGIN');
+      await lock();
+      const finishWrite = async () => {
+        const until = Date.now() + 5000;
+        while (!await v('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) v', [second.processID])) {
+          assert.ok(Date.now() < until, 'concurrent copy save did not reach the locked row');
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        await write();
+        await c.query('COMMIT');
+      };
+      try {
+        const [saved] = await Promise.all([save({ workItemId: article, title: 'copy', expectedVersion }, second), finishWrite()]);
+        assert.equal(saved.version, expectedVersion + 1);
+      } catch (error) {
+        await c.query('ROLLBACK');
+        throw error;
+      }
+    };
+    await overlap(lockItem, 0, () => v("SELECT opc_content_manual_save($1,$2,$3,0,NULL,'brief','draft','T','Body') v",
+      [m.a, article, randomUUID()]));
+    await overlap(() => c.query('SELECT 1 FROM profiles WHERE id=$1 FOR UPDATE', [m.a]), 1,
+      () => run('record_publication', m, { source: 'manual', workItemId: article, connectionId: m.connections.instagram,
+        publishedAt: new Date(Date.now() - 60_000).toISOString(), url: null, contentVersionId: null }));
+    await overlap(lockItem, 2, () => v("SELECT opc_library_edit($1,$2,'item',$3,1,$4) v",
+      [m.a, randomUUID(), article, { title: 'Edited', brief: 'B', contentType: 'article', day: '2026-12-27' }]));
+    // A read uses a snapshot even if a manual save holds the item lock.
+    await c.query('BEGIN');
+    try {
+      await lockItem();
+      await second.query("SET lock_timeout='1s'");
+      const visible = await svc('SELECT growth_work_copy($1,$2,$3,NULL) v', [m.a, m.business, article], second);
+      assert.equal(visible.copy.version, 3);
+    } finally { await c.query('ROLLBACK'); }
   } finally { await second.end(); }
   assert.equal((await read(m, workItemId)).copy.version, 3);
   assert.deepEqual((await read(m, workItemId, 1)).copy, { id: first.id, version: 1, title: 'First', description: '' });
   assert.deepEqual(await save(input), first);
+  const kept = await member();
+  const original = { requestId: randomUUID(), workItemId: kept.seedWork, expectedVersion: 0, title: 'Keep', description: 'Mine' };
+  const snapshot = await run('save_copy', kept, original);
+  await erase(kept, await v('SELECT project_id v FROM artifact_versions WHERE id=$1', [kept.version]));
+  assert.deepEqual((await read(kept, kept.seedWork)).copy, { ...snapshot, title: 'Keep', description: 'Mine' });
+  await refused(read(other, kept.seedWork), 'GROWTH_NOT_FOUND');
+  await refused(run('save_copy', kept, original), 'GROWTH_NOT_FOUND');
+  await refused(run('save_copy', kept, { ...original, requestId: randomUUID(), expectedVersion: 1 }), 'GROWTH_NOT_FOUND');
+  await c.query('INSERT INTO opc_work_ui(actor_id,work_item_id,deleted) VALUES($1,$2,true)', [kept.a, kept.seedWork]);
+  await refused(read(kept, kept.seedWork), 'GROWTH_NOT_FOUND');
   const library = () => svc('SELECT opc_library($1) v', [m.a]);
   const old = await library();
   const withScript = await save({ ...next, workItemId: m.seedWork, expectedVersion: 0 });
@@ -76,6 +139,8 @@ try {
     }
   }
   assert.ok(Math.max(...sizes) < 80);
+  assert.equal(await v(`SELECT count(*)::int v FROM opc_content_versions WHERE work_item_id=$1
+    AND kind='copy' AND source_content_id IS NOT NULL`, [m.seedWork]), 0, 'checking a snapshot must not walk older titles');
   const latest = (await read(m, m.seedWork)).copy;
   assert.deepEqual([latest.title, latest.description], ['Title 10', description]);
   assert.equal((await read(m, m.seedWork, 2)).copy.title, 'Second');
