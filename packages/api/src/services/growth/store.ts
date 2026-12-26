@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { z } from 'zod';
-import { workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
+import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { logger } from '../../lib/logger';
 import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
   type lessonSaveInput, type publicationAttachInput, type publicationRecordInput, type publicationsPageInput, type reviewDecideInput,
@@ -69,6 +69,18 @@ export async function readGrowthPublications(db: Db, actorId: string, input: z.o
   const parsed = error ? null : publicationsPage.safeParse(data);
   if (!parsed?.success) throw refused('growth_publications_page', error);
   return parsed.data;
+}
+
+// The database stores the pair atomically. Echo only the normalized fields it accepted, even on retry.
+// A replay identifies its own version, so callers must never roll a newer local version back to it.
+export async function saveWorkCopy(db: Db, actorId: string, input: z.output<typeof saveCopyInput>) {
+  const receipt = copyReceipt.safeParse(await writeGrowth(db, actorId, 'growth_save_copy', input));
+  if (!receipt.success || receipt.data.version !== input.expectedVersion + 1) throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  return {
+    ...receipt.data,
+    ...(input.title !== undefined && { title: input.title }),
+    ...(input.description !== undefined && { description: input.description }),
+  };
 }
 
 export async function readWorkCopy(db: Db, actorId: string, input: z.output<typeof workCopyInput>) {

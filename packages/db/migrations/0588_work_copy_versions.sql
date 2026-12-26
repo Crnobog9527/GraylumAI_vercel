@@ -103,22 +103,33 @@ DECLARE done jsonb:=growth_begin(a,p,'save_copy'); w uuid:=(p->>'workItemId')::u
  prev opc_content_versions; saved opc_content_versions;
 BEGIN
  PERFORM growth_copy_access(a,(p->>'businessId')::uuid,w);
- IF expected IS NULL OR expected<0 OR jsonb_typeof(p->'title') IS DISTINCT FROM 'string'
-  OR jsonb_typeof(p->'description') IS DISTINCT FROM 'string'
-  OR char_length(t)>160 OR char_length(d)>5000 OR (t IS NULL AND d='')
+ IF expected IS NULL OR expected<0 OR NOT (p ? 'title' OR p ? 'description')
+  OR (p ? 'title' AND jsonb_typeof(p->'title') IS DISTINCT FROM 'string')
+  OR (p ? 'description' AND jsonb_typeof(p->'description') IS DISTINCT FROM 'string')
+  OR char_length(t)>160 OR char_length(d)>5000
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  -- The receipt cache expires. The immutable version still identifies the original request.
  SELECT * INTO saved FROM opc_content_versions WHERE actor_id=a AND request_id=req AND kind='copy';
  IF FOUND THEN
   IF saved.work_item_id<>w OR NOT opc_content_allowed(a,saved.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF done IS NOT NULL THEN RETURN done; END IF;
+  -- A replay after receipt expiry inherits from its original base, never from today's latest version.
+  SELECT * INTO prev FROM opc_content_versions WHERE id=saved.source_content_id AND actor_id=a;
+ ELSE
+  IF done IS NOT NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
+  IF coalesce(prev.version,0)<>expected THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  IF prev.id IS NOT NULL AND NOT opc_content_allowed(a,prev.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ END IF;
+ -- Missing means unchanged. Explicit empty strings clear just that field.
+ IF NOT p ? 'title' THEN t:=prev.title; END IF;
+ IF NOT p ? 'description' THEN d:=coalesce(prev.body,''); END IF;
+ IF saved.id IS NOT NULL THEN
   IF saved.version-1<>expected OR saved.title IS DISTINCT FROM t OR saved.body IS DISTINCT FROM d
   THEN PERFORM growth_refuse('GROWTH_REQUEST_REUSED'); END IF;
   RETURN jsonb_build_object('id',saved.id,'version',saved.version);
  END IF;
- IF done IS NOT NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
- SELECT * INTO prev FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
- IF coalesce(prev.version,0)<>expected THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
- IF prev.id IS NOT NULL AND NOT opc_content_allowed(a,prev.id) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF t IS NULL AND d='' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,source_content_id,request_id)
  VALUES(a,w,'copy',expected+1,'draft',t,d,prev.id,req) RETURNING * INTO saved;
  RETURN growth_done(a,p,'save_copy',jsonb_build_object('id',saved.id,'version',saved.version));

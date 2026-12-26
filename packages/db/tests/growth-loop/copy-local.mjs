@@ -10,6 +10,9 @@ try {
   const { v, c, svc, member, work, run, refused, erase, row } = await tools(db);
   const m = await member(), other = await member();
   const workItemId = await work(m, 'no script yet', 'youtube');
+  const chooseType = (id, type) => c.query(`INSERT INTO opc_item_edits(work_item_id,title,brief,day,content_type)
+    VALUES($1,'Draft','Brief',current_date,$2)`, [id, type]);
+  await chooseType(workItemId, 'video');
   const read = (user, id, version = null) => svc('SELECT growth_work_copy($1,$2,$3,$4) v', [user.a, user.business, id, version]);
   const input = { workItemId, requestId: randomUUID(), expectedVersion: 0, title: 'First', description: '' };
   const save = (p, client) => run('save_copy', m, p, client);
@@ -23,6 +26,15 @@ try {
   await refused(read(other, workItemId), 'GROWTH_NOT_FOUND');
   await refused(read({ ...m, business: other.business }, workItemId), 'GROWTH_NOT_FOUND');
   await refused(read(m, workItemId, 2), 'GROWTH_NOT_FOUND');
+  const undecided = await work(m);
+  await save({ workItemId: undecided, expectedVersion: 0, description: 'Only a description' });
+  await chooseType(undecided, 'article');
+  assert.equal((await read(m, undecided)).copy.title, '');
+  await refused(chooseType(m.seedWork, 'article'), 'OPC_LIBRARY_INVALID');
+  await c.query('UPDATE opc_businesses SET archived_at=now() WHERE id=$1', [m.business]);
+  await refused(save(input), 'GROWTH_NOT_FOUND');
+  await refused(save({ ...input, requestId: randomUUID(), expectedVersion: 1 }), 'GROWTH_NOT_FOUND');
+  await c.query('UPDATE opc_businesses SET archived_at=NULL WHERE id=$1', [m.business]);
   const next = { workItemId, expectedVersion: 1, title: 'Second', description: 'Updated' };
   const { Client } = createRequire(root + '/package.json')('pg');
   const second = new Client({ connectionString: 'postgres://postgres@' + db.address + '/perf' });
@@ -45,6 +57,40 @@ try {
   assert.equal((await row('opc_content_versions', m.seedContent)).body, 'D7_INDEPENDENT_SAVED_BODY');
   assert.equal((await read(m, m.seedWork)).copy.id, withScript.id);
   assert.equal(await v("SELECT count(*)::int v FROM growth_requests WHERE actor_id=$1 AND result::text LIKE '%Updated%'", [m.a]), 0);
+  // A long manuscript already exists. Eleven changes of title must not bring it, the description or earlier versions back.
+  await c.query(`INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,body,request_id)
+    VALUES($1,$2,'script',2,'draft',repeat('x',16000),gen_random_uuid())`, [m.a, m.seedWork]);
+  const description = 'd'.repeat(5000);
+  const base = await save({ workItemId: m.seedWork, expectedVersion: 1, description });
+  const sizes = [];
+  const replay = { requestId: randomUUID(), workItemId: m.seedWork, expectedVersion: base.version, title: 'Title 0' };
+  for (let i = 0; i < 11; i++) {
+    const patch = i === 0 ? replay : { requestId: randomUUID(), workItemId: m.seedWork, title: 'Title ' + i, expectedVersion: base.version + i };
+    const receipt = await save(patch);
+    assert.equal(receipt.version, patch.expectedVersion + 1);
+    assert.deepEqual(Object.keys(receipt).sort(), ['id', 'version']);
+    sizes.push(Buffer.byteLength(JSON.stringify(receipt)));
+    if (i === 0) {
+      await refused(save({ ...patch, description: '' }), 'GROWTH_REQUEST_REUSED');
+      assert.deepEqual(await save(patch), receipt);
+    }
+  }
+  assert.ok(Math.max(...sizes) < 80);
+  const latest = (await read(m, m.seedWork)).copy;
+  assert.deepEqual([latest.title, latest.description], ['Title 10', description]);
+  assert.equal((await read(m, m.seedWork, 2)).copy.title, 'Second');
+  const cleared = await save({ workItemId: m.seedWork, expectedVersion: latest.version, description: '' });
+  assert.deepEqual((await read(m, m.seedWork)).copy, { ...cleared, title: 'Title 10', description: '' });
+  await refused(save({ workItemId: m.seedWork, expectedVersion: cleared.version, title: '' }), 'GROWTH_INPUT_INVALID');
+  await c.query("UPDATE growth_requests SET created_at=now()-interval '31 days' WHERE actor_id=$1 AND request_id=$2", [m.a, replay.requestId]);
+  await save({ workItemId: m.seedWork, expectedVersion: cleared.version, title: 'Later' });
+  assert.equal(await v('SELECT count(*)::int v FROM growth_requests WHERE request_id=$1', [replay.requestId]), 0);
+  assert.equal((await save(replay)).version, base.version + 1);
+  await refused(save({ ...replay, title: 'different' }), 'GROWTH_REQUEST_REUSED');
+  const legacy = await library();
+  assert.ok(JSON.stringify(legacy).includes('x'.repeat(16000)));
+  assert.equal(await v("SELECT count(*)::int v FROM opc_content_versions WHERE work_item_id=$1 AND kind='script'", [m.seedWork]), 2);
+  console.log({ sizes, libraryBytes: Buffer.byteLength(JSON.stringify(legacy)) });
   await erase(m, workItemId);
   await refused(read(m, workItemId), 'GROWTH_WORK_DELETED');
   await refused(save(input), 'GROWTH_WORK_DELETED');

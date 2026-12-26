@@ -136,7 +136,7 @@ describe('workspace copy', () => {
   const receipt = { id: id(8), version: 1 };
   it('saves as the signed-in member and reads one specific snapshot', async () => {
     const f = fixture({ reply: { data: receipt, error: null } });
-    expect(await f.caller.saveCopy(input)).toEqual(receipt);
+    expect(await f.caller.saveCopy(input)).toEqual({ ...receipt, title: 'First', description: '' });
     expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_save_copy', args: { a: id(1), p: input } }]);
     const data = { copy: { ...receipt, title: 'First', description: '' } };
     const g = fixture({ reply: { data, error: null } });
@@ -156,4 +156,16 @@ describe('workspace copy', () => {
     await expect(f.caller.saveCopy(input)).rejects.toMatchObject({ message: 'GROWTH_MEMBERSHIP_REQUIRED' });
     expect(f.growthCalls()).toEqual([]);
   });
+});
+
+it('a title edit sends and returns just that change, without a history or description read', async () => {
+  const receipt = { id: id(12), version: 12 };
+  const f = fixture({ reply: { data: receipt, error: null } });
+  const patch = { ...write, workItemId: id(4), expectedVersion: 11, title: 'New' };
+  expect(await f.caller.saveCopy({ ...patch, title: ' New ' })).toEqual({ ...receipt, title: 'New' });
+  expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_save_copy', args: { a: id(1), p: patch } }]);
+  const empty = { ...write, workItemId: id(4), expectedVersion: 11 };
+  await expect(f.caller.saveCopy(empty)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  const g = fixture({ reply: { data: receipt, error: null } });
+  expect(await g.caller.saveCopy({ ...empty, description: '' })).toEqual({ ...receipt, description: '' });
 });
