@@ -39,21 +39,24 @@ export function PublishedGoals({ draftId, report, busy }: { draftId: string; rep
   return <Eligible key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
 }
 
+// This value survives a failed read, but is discarded with the report version.
+type Draft = { value: string | undefined; change: (value: string) => void };
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
 function Eligible({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState<string>();
   if (!enabled) return null;
   if (!source) return <p>这份定稿暂时无法生成首月计划。需要一个支持的主平台、内容方向和首条选题。</p>;
-  return open ? <BrandPlan draftId={draftId} source={source} busy={busy}/> :
+  return open ? <BrandPlan draftId={draftId} source={source} busy={busy} draft={{ value: amount, change: setAmount }}/> :
     <button type="button" className="min-h-11 underline" onClick={() => setOpen(true)} disabled={busy}>查看首月目标和计划</button>;
 }
 
-function BrandPlan({ draftId, source, busy }: { draftId: string; source: Source; busy: boolean }) {
+function BrandPlan({ draftId, source, busy, draft }: { draftId: string; source: Source; busy: boolean; draft: Draft }) {
   const businesses = trpc.opc.businesses.useQuery(undefined, fresh);
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
-  if (businesses.isError || membership.isError) return <p role="alert">暂时无法核对账号或会员资格。
+  if (businesses.isError || membership.isError) return <p role="alert" ref={revealNotice}>暂时无法核对账号或会员资格。
     <button onClick={() => { void businesses.refetch(); void membership.refetch(); }}>重试</button></p>;
   if (!businesses.isFetchedAfterMount || !membership.isFetchedAfterMount) return <p role="status">正在核对本次定位…</p>;
   const brand = currentBrand(businesses.data ?? [], draftId, source.positioningVersionId);
@@ -61,13 +64,14 @@ function BrandPlan({ draftId, source, busy }: { draftId: string; source: Source;
   if (!['pro', 'gold'].includes(membership.data?.level ?? '')) return <p role="status">订阅后可启用首月目标和计划。</p>;
   const stillCurrent = async () => {
     const result = await businesses.refetch();
-    return !result.isError && currentBrand(result.data ?? [], draftId, source.positioningVersionId)?.businessId === brand.businessId;
+    if (result.isError) return null;
+    return currentBrand(result.data ?? [], draftId, source.positioningVersionId)?.businessId === brand.businessId;
   };
-  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy} stillCurrent={stillCurrent}/>;
+  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy} draft={draft} stillCurrent={stillCurrent}/>;
 }
 
-function Plan({ brand, source, busy, stillCurrent }: {
-  brand: Brand; source: Source; busy: boolean; stillCurrent: () => Promise<boolean>;
+function Plan({ brand, source, busy, draft, stillCurrent }: {
+  brand: Brand; source: Source; busy: boolean; draft: Draft; stillCurrent: () => Promise<boolean | null>;
 }) {
   const { businessId } = brand;
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
@@ -78,7 +82,8 @@ function Plan({ brand, source, busy, stillCurrent }: {
   const facts = summary.data;
   const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
   if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
-  if (summary.isError) return <p role="alert">暂时读不到目标和计划。{reload}</p>;
+  if (summary.isError) return <p role="alert" ref={revealNotice}>暂时读不到目标和计划，请重试。
+    <button type="button" disabled={summary.isFetching} onClick={() => void summary.refetch()}>重试</button></p>;
   if (!summary.isFetchedAfterMount || !facts) return <p role="status">正在读取目标和计划…</p>;
   if (facts.businessId !== businessId) return null;
   const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -88,7 +93,8 @@ function Plan({ brand, source, busy, stillCurrent }: {
     // A foreground tab can cross midnight without a focus event. Read the server clock before either write.
     const [result, current] = await Promise.all([summary.refetch(), facts.stage ? stillCurrent() : true]);
     const latest = result.data;
-    if (!current || result.isError || !latest || latest.businessId !== businessId) {
+    if (result.isError || !latest || current === null) throw new Error('GROWTH_UNAVAILABLE');
+    if (!current || latest.businessId !== businessId) {
       setBlocked(true);
       throw new Error('GROWTH_UNAVAILABLE');
     }
@@ -116,12 +122,18 @@ function Plan({ brand, source, busy, stillCurrent }: {
   return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
     <legend>{brand.name} · {zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
-    {dateChanged && <p role="status">日期已变化，请查看更新后的安排并再次确认。</p>}
     {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
       save={input => save(() => slots.mutateAsync(input))}/> :
-      <FirstGoal {...common} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
+      <FirstGoal {...common} draft={draft} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
         accept={input => save(() => goal.mutateAsync(input))}/>}
+    {dateChanged && <p role="status" className="font-medium" ref={revealNotice}>
+      日期已变化，请查看更新后的安排并再次确认。
+    </p>}
     {facts.stage && <Link prefetch={false} className="inline-flex min-h-11 items-center underline"
       href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>在工作区查看目标和计划</Link>}
   </fieldset>;
+}
+
+function revealNotice(node: HTMLParagraphElement | null) {
+  node?.scrollIntoView({ block: 'center' });
 }

@@ -16,7 +16,10 @@ type Context = {
   summary: Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'asOf'>;
 };
 type Command = ReturnType<typeof goalsAcceptInput.parse>;
-type Props = Context & { accept: (command: Command) => Promise<void> };
+type Props = Context & {
+  accept: (command: Command) => Promise<void>;
+  draft?: { value: string | undefined; change: (s: string) => void };
+};
 
 // Only the first platform, which is the primary platform. No historical numbers are inferred.
 export function firstWeeks(platform: GrowthPlatform) {
@@ -50,7 +53,7 @@ function GoalDraft(props: Props) {
   const initial = goalTotal(firstWeeks(props.platform));
   const [total, setTotal] = useState(String(initial));
   return <GoalForm key={localDate(props.summary.asOf, props.timeZone)} {...props}
-    initial={initial} total={total} setTotal={setTotal} />;
+    initial={initial} total={props.draft?.value ?? total} setTotal={props.draft?.change ?? setTotal} />;
 }
 
 function GoalForm(props: Props & { initial: number; total: string; setTotal: (s: string) => void }) {

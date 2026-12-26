@@ -218,9 +218,10 @@ it('offers a new review next to an ended one of the same version', async () => {
   } finally { await page.close(); }
 }, 20000);
 
-it.each(['normal', 'interrupted', 'midnight'])('only the current finalized brand can save and reopen a plan (%s)', async scenario => {
+it.each(['normal', 'interrupted', 'midnight', 'offline'])('only the current finalized brand can save and reopen a plan (%s)', async scenario => {
   const interrupted = scenario === 'interrupted', midnight = scenario === 'midnight';
   const page = await browser.newPage({ viewport: { width: interrupted ? 390 : 1280, height: 850 }, timezoneId: 'Asia/Shanghai' });
+  let failRead = false;
   const attempts: string[] = [];
   const version = crypto.randomUUID(), businessId = crypto.randomUUID(), stageId = crypto.randomUUID();
   const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '开箱' }], content: { pillars: ['场景'] } };
@@ -236,6 +237,10 @@ it.each(['normal', 'interrupted', 'midnight'])('only the current finalized brand
       if (path === '/api/turn/report') return route.fulfill({ json: { report: null } });
       const op = path.split('/').at(-1)!;
       const input = route.request().postDataJSON();
+      if (failRead && op === 'growth.summary') {
+        failRead = false;
+        return route.abort();
+      }
       if (op === 'growth.acceptGoals') {
         attempts.push(input.requestId);
         if (interrupted && attempts.length === 1) {
@@ -287,10 +292,20 @@ it.each(['normal', 'interrupted', 'midnight'])('only the current finalized brand
     expect(writes).toEqual([]);
     const amount = page.getByLabel('四周播放目标');
     await amount.fill('9000');
+    if (scenario === 'offline') {
+      failRead = true;
+      await click('确认目标，预览计划');
+      await ui(page.getByText(/暂时读不到目标和计划/)).toBeInViewport();
+      expect(attempts).toEqual([]);
+      await click('重试');
+      await ui(amount).toHaveValue('9000');
+      expect(attempts).toEqual([]);
+    }
     if (midnight) {
       snapshot.asOf = '2026-12-27T05:00:00Z';
       await click('确认目标，预览计划');
       await ui(page.getByText(/第 1 周 · 2026-12-27/)).toBeVisible();
+      await ui(page.getByText(/日期已变化/)).toBeInViewport();
       await ui(amount).toHaveValue('9000');
       expect(attempts).toEqual([]);
     }
@@ -305,10 +320,19 @@ it.each(['normal', 'interrupted', 'midnight'])('only the current finalized brand
     expect(new Set(attempts).size).toBe(interrupted ? 2 : 1);
     await open();
     await click('采用这个安排');
+    if (scenario === 'offline') {
+      failRead = true;
+      await click('确认计划和第一条');
+      await ui(page.getByText(/暂时读不到目标和计划/)).toBeInViewport();
+      expect(writes).toEqual(['growth.acceptGoals']);
+      await click('重试');
+      await click('采用这个安排');
+    }
     if (midnight) {
       snapshot.asOf = '2026-12-28T05:00:00Z';
       await click('确认计划和第一条');
       await ui(page.getByText('采用这个安排')).toBeVisible();
+      await ui(page.getByText(/日期已变化/)).toBeInViewport();
       expect(writes).toEqual(['growth.acceptGoals']);
       await click('采用这个安排');
     }
