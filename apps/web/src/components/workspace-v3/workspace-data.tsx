@@ -1,10 +1,11 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import light from '@/components/design/light-tokens.module.css';
 import { SignedInShell } from '@/components/opc/signed-in-shell';
 import { trpc } from '@/trpc/client';
-import { READ_RETRY } from '@/trpc/read-retry';
+import { READ_RETRY, statusOf } from '@/trpc/read-retry';
 import { OLD_WORKSPACE_PATH } from './global-menu';
 import { SAMPLE_WORKSPACE } from './sample-data';
 import { useWorkspaceHistory } from './workspace-history';
@@ -22,8 +23,10 @@ export function WorkspaceData() {
   const sample = isSampleAddress(useWorkspaceHistory().search);
   const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always', enabled: !sample });
   if (sample) return <WorkspaceShell summary={SAMPLE_WORKSPACE} />;
-  if (summary.data) return <WorkspaceShell summary={summary.data} />;
-  if (summary.isPending) return <SignedInShell />;
+  if (summary.isPending || !summary.isFetchedAfterMount) return <SignedInShell />;
+  const status = statusOf(summary.error);
+  if (status === 403 || status === 401) notFound();
+  if (!summary.isError && summary.data) return <WorkspaceShell summary={summary.data} />;
   return (
     <main className={`${light.light} ${styles.failed}`}>
       <p role="alert">账号数据没有读到，请再试一次。</p>

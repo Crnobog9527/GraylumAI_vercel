@@ -7,8 +7,8 @@ import { WORKSPACE_PATH } from './workspace-url';
 
 /** 个人中心's way into the unfinished new workspace. Nothing at all for an account that is not listed. */
 export function TryWorkspaceLink() {
-  const access = trpc.workspaceV3.access.useQuery(undefined, { retry: false });
-  if (access.data?.enabled !== true) return null;
+  const access = trpc.workspaceV3.access.useQuery(undefined, { retry: false, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  if (!access.isFetchedAfterMount || access.isError || access.data?.enabled !== true) return null;
   return (
     <Link prefetch={false} href={WORKSPACE_PATH} data-try-workspace=""
       className="mb-4 inline-flex min-h-11 items-center gap-1 text-sm underline-offset-4 hover:underline"

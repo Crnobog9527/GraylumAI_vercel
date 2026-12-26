@@ -29,16 +29,16 @@ const STUBS: Record<string, string> = {
     }`,
   '@/trpc/client': `import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
     import { useState as useSummaryState } from 'react';
-    const answer = data => ({ data, isPending: data === undefined, isSuccess: data !== undefined, error: null });
+    const answer = data => ({ data, isFetchedAfterMount: data !== undefined, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
-      workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, error: new Error('x') }
+      workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, isError: true, isFetchedAfterMount: true, error: new Error('x') }
         : answer(window.testAccess) },
         summary: { useQuery: (_, options) => {
           // What the server sends: the sample stands in for it (with its mark) unless the test gives an answer of its own.
           const [tries, setTries] = useSummaryState(0), given = window.testSummary;
           if (options.enabled === false) return { data: undefined, isPending: true };
           const rest = { isFetching: false, refetch: () => setTries(tries + 1) };
-          if (given === 'failed' && !tries) return { data: undefined, isPending: false, error: new Error('x'), ...rest };
+          if (given === 'failed' && !tries) return { data: undefined, isPending: false, isError: true, isFetchedAfterMount: true, error: new Error('x'), ...rest };
           return { ...answer(given === 'pending' ? undefined : given && given !== 'failed' ? given : SAMPLE_WORKSPACE), ...rest };
         } } },
       user: { getUserProfile: { useQuery: () => answer({ id: 'u1', nickname: '小王', avatar_url: null }) } },

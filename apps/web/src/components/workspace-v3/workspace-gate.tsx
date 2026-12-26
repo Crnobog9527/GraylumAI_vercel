@@ -15,8 +15,10 @@ const WorkspaceData = dynamic(() => import('./workspace-data').then(module => mo
  * Until it answers, only the empty frame every signed-in page starts with is shown.
  */
 export function WorkspaceGate() {
-  const access = trpc.workspaceV3.access.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
-  if (access.isPending) return <SignedInShell />;
-  if (access.data?.enabled !== true) notFound();
+  const access = trpc.workspaceV3.access.useQuery(undefined, {
+    ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
+  });
+  if (access.isPending || !access.isFetchedAfterMount) return <SignedInShell />;
+  if (access.isError || access.data?.enabled !== true) notFound();
   return <WorkspaceData />;
 }
