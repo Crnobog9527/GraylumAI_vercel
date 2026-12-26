@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readSettingRow } from '../turn/settings/pageSettings';
@@ -28,10 +29,13 @@ export function workspaceV3Allows(value: unknown, userId: string): boolean {
   return parsed.data.userIds.some(listed => listed.toLowerCase() === id);
 }
 
-/** Never throws and never returns the setting itself: the list of users stays on the server. */
+/** Do not turn a failed lookup into a successful revocation. Keep the row and database errors private. */
 export async function readWorkspaceV3Access(admin: SupabaseClient, userId: string): Promise<{ enabled: boolean }> {
   try {
     const { data, error } = await readSettingRow(admin, WORKSPACE_V3_KEY);
-    return { enabled: !error && workspaceV3Allows(data?.value, userId) };
-  } catch { return { enabled: false }; }
+    if (error) throw error;
+    return { enabled: workspaceV3Allows(data?.value, userId) };
+  } catch {
+    throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'WORKSPACE_ACCESS_UNAVAILABLE' });
+  }
 }

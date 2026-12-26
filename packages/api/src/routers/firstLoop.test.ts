@@ -1,9 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, expect, it, vi } from 'vitest';
+import { workspaceV3Router } from './workspaceV3';
 import { allowsFirstLoopHost, firstLoopRouter } from './firstLoop';
 
-const { listed, paid } = vi.hoisted(() => ({ listed: vi.fn(), paid: vi.fn() }));
-vi.mock('../services/workspaceV3/access', () => ({ readWorkspaceV3Access: listed }));
+const { setting, paid } = vi.hoisted(() => ({ setting: vi.fn(), paid: vi.fn() }));
 vi.mock('../services/membershipEntitlements', () => ({ readMembershipEntitlements: paid }));
 const env = {
   VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', VERCEL_PROJECT_ID: 'test',
@@ -12,13 +12,15 @@ const env = {
   NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co', V3_RUNTIME_PRODUCTION_PROJECT_ID: '', V3_RUNTIME_PRODUCTION_DATABASE_HOST: '',
 };
 const id = '40000000-0000-4000-8000-000000000001';
-function caller(signedIn = true) {
+const allowed = { value: { version: 1, enabled: true, userIds: [id] } };
+function context(signedIn = true) {
   const client = { rpc: async () => ({ data: null, error: null }),
-    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { id, role: 'user', status: 'active', credits: 0, nickname: 'test' }, error: null }) }) }) }) };
-  return firstLoopRouter.createCaller({ headers: new Headers(), user: signedIn ? { id, app_metadata: { provider: 'email' }, user_metadata: {} } : null,
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: setting, single: async () => ({ data: { id, role: 'user', status: 'active', credits: 0, nickname: 'test' }, error: null }) }) }) }) };
+  return { headers: new Headers(), user: signedIn ? { id, app_metadata: { provider: 'email' }, user_metadata: {} } : null,
     isEmailVerified: true, authProvider: 'email', supabase: client, supabaseAuth: client, supabasePublic: {},
-    supabaseAdmin: client, hasSupabaseAdminPrivileges: true } as never);
+    supabaseAdmin: client, hasSupabaseAdminPrivileges: true } as never;
 }
+const caller = (signedIn = true) => firstLoopRouter.createCaller(context(signedIn));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 it('requires staging bindings on a deployment', () => {
   expect(allowsFirstLoopHost({})).toBe(false);
@@ -29,10 +31,10 @@ it('requires staging bindings on a deployment', () => {
 it('requires authentication, an explicit listing and fresh paid access', async () => {
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   await expect(caller(false).access()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-  listed.mockResolvedValue({ enabled: false });
+  setting.mockResolvedValue({ data: null, error: null });
   expect(await caller().access()).toBeNull();
   expect(paid).not.toHaveBeenCalled();
-  listed.mockResolvedValue({ enabled: true });
+  setting.mockResolvedValue({ data: allowed, error: null });
   paid.mockResolvedValue({ level: 'free' });
   expect(await caller().access()).toBeNull();
   paid.mockResolvedValue({ level: 'pro' });
@@ -47,4 +49,24 @@ it('accepts only the isolated local simulator with all origins on loopback', () 
   for (const key of Object.keys(local)) expect(allowsFirstLoopHost({ ...local, [key]: 'https://external.example' })).toBe(false);
   expect(allowsFirstLoopHost({ ...local, VERCEL: '1' })).toBe(false);
   expect(allowsFirstLoopHost({ ...local, V3_RUNTIME_PRODUCTION_DATABASE_HOST: 'other' })).toBe(false);
+});
+
+it('distinguishes a failed allowlist read from revocation in both gates', async () => {
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  paid.mockResolvedValue({ level: 'gold' });
+  const editor = caller();
+  const workspace = workspaceV3Router.createCaller(context());
+  setting.mockResolvedValue({ data: allowed, error: null });
+  expect(await editor.access()).toEqual({ actor: id });
+  expect(await workspace.access()).toEqual({ enabled: true });
+  paid.mockClear();
+  for (const read of [() => ({ data: allowed, error: { message: 'db' } }), () => { throw new Error('down'); }]) {
+    setting.mockImplementation(read);
+    await expect(editor.access()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+    await expect(workspace.access()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+  }
+  setting.mockResolvedValue({ data: { value: { ...allowed.value, userIds: [] } }, error: null });
+  expect(await editor.access()).toBeNull();
+  expect(await workspace.access()).toEqual({ enabled: false });
+  expect(paid).not.toHaveBeenCalled();
 });

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium, expect as check, type Browser } from '@playwright/test';
+import { chromium, expect as check, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { openTab, ORIGIN } from '../__tests__/workspace-test-harness';
 
@@ -14,15 +14,50 @@ beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const entry = fileURLToPath(new URL('./example.js', import.meta.url));
+  const stubs: Record<string, string> = {
+    'next/dynamic': 'export default () => props => window.renderFlow(props)',
+    'next/navigation': "export function notFound() { throw new Error('NOT_FOUND') }",
+    '@/components/opc/signed-in-shell': 'export const SignedInShell = () => null',
+    '@/trpc/client': 'export const trpc = {firstLoop:{access:{useQuery: (...args) => window.useAccess(...args)}}}',
+  };
   const bundle = await build({
     configFile: false, logLevel: 'silent', oxc: { jsx: { runtime: 'automatic' } },
     define: { 'process.env': '({})', 'process.env.NODE_ENV': JSON.stringify('development') },
-    plugins: [{ name: 'exercise', resolveId: (name: string) => name === entry ? entry : undefined,
-      load: (name: string) => name === entry ? `
-        import { createRoot } from 'react-dom/client'; import { createElement } from 'react';
+    resolve: { alias: { '@': fileURLToPath(new URL('../../../', import.meta.url)) } },
+    plugins: [{ name: 'exercise', enforce: 'pre', resolveId(name: string) {
+      if (name === entry) return entry;
+      const stub = Object.keys(stubs).find(k => name === k || (k.startsWith('@/') && name.endsWith(k.slice(1))));
+      if (stub) return '\0' + stub;
+    }, load: (name: string) => name === entry ? `
+        import { createRoot } from 'react-dom/client'; import { createElement, Component, useEffect } from 'react';
+        import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
         import { Flow } from './flow';
-        createRoot(document.getElementById('root')).render(createElement(Flow, { actor: location.search || 'u1' }));
-      ` : undefined }],
+        import { FirstLoopGate } from './gate';
+        window.renderFlow = props => createElement(Flow, props);
+        const client = new QueryClient();
+        const queryKey = ['access'];
+        let status = 200;
+        window.useAccess = (_, options) => {
+          const result = useQuery({ ...options, retry: false, queryKey, queryFn: async () => {
+            if (!status) throw new Error('offline');
+            if (status === 204) return null;
+            if (status !== 200) throw { meta: { response: { status } } };
+            return { actor: location.search || 'u1' };
+          } });
+          useEffect(() => {
+            if (!result.isFetching) document.body.dataset.access = String(status);
+          }, [result.error, result.dataUpdatedAt, result.isFetching]);
+          return result;
+        };
+        window.refresh = code => { status = code; return client.refetchQueries({ queryKey }) };
+        class Boundary extends Component {
+          state = {};
+          static getDerivedStateFromError(error) { return { error } }
+          render() { return this.state.error ? this.state.error.message : this.props.children; }
+        }
+        createRoot(document.getElementById('root')).render(createElement(QueryClientProvider, { client },
+          createElement(Boundary, null, createElement(FirstLoopGate))));
+      ` : stubs[name.slice(1)] }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name:'Exercise', formats:['iife'] } },
   });
   const files: { type: string; code?: string; source?: string }[] = (Array.isArray(bundle) ? bundle[0] : bundle).output;
@@ -129,6 +164,51 @@ it.each([390, 1280])('recovers the simulation and respects the decision at width
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+const refreshAccess = (page: Page, status: number) => page.evaluate(code =>
+  (window as unknown as { refresh: (s: number) => Promise<void> }).refresh(code), status);
+
+it.each([401, 403])('closes the mounted editor on an explicit %i', async status => {
+  const { page, close } = await openTab(browser, html);
+  try {
+    await page.goto(ORIGIN + '/app/workspace/first-loop');
+    await check(page.getByText('用这个选题')).toBeVisible();
+    await refreshAccess(page, status);
+    await check(page.getByText('NOT_FOUND')).toBeVisible();
+    await check(page.getByText('用这个选题')).toHaveCount(0);
+  } finally { await close(); }
+});
+
+it('preserves text and an unbound video through access failures, then closes on revocation', async () => {
+  const { page, close } = await openTab(browser, html);
+  try {
+    await page.goto(ORIGIN + '/app/workspace/first-loop');
+    await page.getByText('用这个选题').click();
+    await page.locator('[name=cover]').fill('封面');
+    await page.locator('[name=caption]').fill('简介');
+    await page.getByRole('button', { name: '确认包装', exact: true }).click();
+    const script = page.locator('[name=script]');
+    await script.fill('原稿');
+    await page.getByText('保存稿子').click();
+    await page.locator('[type=file]').setInputFiles({ name: 'sample.webm', mimeType: 'video/webm', buffer: video });
+    const bind = page.getByText('绑定到当前稿子');
+    await check(bind).toBeEnabled();
+    await script.fill('还没保存');
+    for (const status of [429, 503, 0, 200]) {
+      await refreshAccess(page, status);
+      await check(page.locator('body')).toHaveAttribute('data-access', String(status));
+      await check(script).toHaveValue('还没保存');
+      await check(bind).toBeEnabled();
+      await check(page.getByLabel('自录成片预览')).toHaveJSProperty('videoWidth', 80);
+    }
+    await page.locator('form').filter({ has: script }).getByText('放弃编辑').click();
+    await bind.click();
+    await check(page.getByText('已绑定当前稿子', { exact: false })).toBeVisible();
+    await refreshAccess(page, 204);
+    await check(page.getByText('NOT_FOUND')).toBeVisible();
+    await check(script).toHaveCount(0);
+  } finally { await close(); }
+}, 20000);
 
 it('protects concurrent edits and never overwrites the newer tab', async () => {
   const { page, close } = await openTab(browser, html);
