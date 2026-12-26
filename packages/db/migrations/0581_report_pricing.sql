@@ -1,6 +1,8 @@
 -- REPORT_CREDITS. Deploy with no pricing_v2_enabled setting. Future admissions opt in only on an explicit boolean true.
+-- Old clients retain the previous terms while disabled. Safe to replay without resetting reservations.
+-- A failed transaction rolls back. After commit disable new admissions and fix forward, preserving outstanding holds.
 BEGIN;
-SET LOCAL lock_timeout='5s';
+SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public.report_reservations (
  actor_id uuid NOT NULL, request_id uuid,
  credits integer, gift_day date, slot integer,

@@ -46,6 +46,8 @@ const APP_TEMPLATES = [
   '/app/chats/[accountId]',
   '/app/tools',
   '/app/integrations', // INTEGRATION-SHOTVIVA: the integrations page (no id in its path).
+  '/app/workspace/first-loop',
+  '/app/workspace', // WORKSPACE-V3 (unfinished): the new workspace; what it shows is in the query, which is never reported.
   '/app/expert-consult',
   '/app/runtime',
   '/app/positioning',

@@ -83,6 +83,14 @@ const systemSettingInputSchema = z.object({
   key: z.string().trim().min(1),
   value: z.any(),
 }).superRefine((setting, ctx) => {
+  if ('pricing_v2_enabled' === setting.key) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '新版计费开关不能通过普通设置修改' });
+  }
+  if ('free_report_daily_limit' === setting.key && !z.union([
+    z.string().regex(/^(0|[1-9][0-9]{0,5})$/), z.number().int().min(0).max(999999),
+  ]).safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '每日免费用户报告上限须为 0 至 999999 之间的整数' });
+  }
   if (['billing_platform_absorb_alert', 'billing_platform_absorb_ack'].includes(setting.key)) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: '平台承担提醒请通过专用接口保存' });
   }
