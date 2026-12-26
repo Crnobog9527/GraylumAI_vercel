@@ -35,7 +35,8 @@ const stubs: Array<[(id: string) => boolean, string]> = [
         if(location.hash==='#rename-slow')await new Promise(resolve=>{window.releaseRename=resolve;});
         return {sessionId:input.sessionId,name:input.name};}}}};
     export const trpc={useUtils:()=>new Proxy({},{get:(_,key)=>key==='client'?client:deep()}),
-      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
+      account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,
+        restrictedReport:location.hash==='#drafts-report',results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
       opc:{businesses:{useQuery:()=>q([{businessId:'b1',isArchived:location.hash==='#readonly'}])},
        library:{useQuery:()=>q(['#strategy','#readonly'].includes(location.hash)?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
         platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
@@ -689,6 +690,7 @@ it.each([
   await page.getByRole('menuitem',{name:'删除对话'}).click();
   const dialog=page.getByRole('dialog');
   await ui(dialog).toContainText(protect?'本机草稿无法自动入库':'1 份定位报告或对话成果');
+  if(!protect) await ui(dialog).toContainText('不会保存正文');
   await ui(dialog.getByRole('button',{name:'保存后删除'})).toHaveCount(protect?0:1);
   await ui(dialog.getByRole('button',{name:'改为归档'})).toBeVisible();
   expect(await held(page)).toEqual([]);

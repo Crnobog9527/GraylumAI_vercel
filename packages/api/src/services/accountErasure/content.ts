@@ -91,7 +91,8 @@ const count = z.number().int().nonnegative();
 export async function previewConversation(database: Database, actor: string, sessionId: string) {
   const result = await database.rpc('opc_chat_delete', {a:actor, sid:sessionId, decision:'preview', expected:null});
   if (result.error) fail(result.error);
-  return z.object({revision, messages:count, drafts:count, notes:count, results:count, comparisons:count}).strict().parse(result.data);
+  return z.object({revision, messages:count, drafts:count, notes:count, results:count, comparisons:count,
+    restrictedReport:z.boolean().optional()}).strict().parse(result.data);
 }
 /** Old clients and pending retries without a choice may only erase empty or already erased sessions. */
 export async function eraseConversation(database: Database | null | undefined, actorId: string,
