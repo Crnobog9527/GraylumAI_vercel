@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parsePlan } from '../plan-progress/parse-plan.mjs';
@@ -225,4 +225,24 @@ test('命令行离线运行，结果只写到仓库外；输出目录在仓库�
   assert.equal(inside.status, 1);
   assert.match(inside.stderr, /在仓库里面/);
   assert.equal(existsSync(dirname(insideDir)), false);
+});
+
+test('仓库 PR 超过 1000 个时，默认参数仍能拿全并生成进度', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-progress-limit-'));
+  const gh = join(dir, 'gh');
+  // 假的 gh：仓库里有 3000 个 PR，和真 gh 一样最多返回 --limit 个。
+  writeFileSync(gh, `#!${process.execPath}
+const limit = Number(process.argv[process.argv.indexOf('--limit') + 1]);
+const prs = Array.from({ length: Math.min(limit, 3000) }, (_, i) => ({ number: i + 1, title: 'chore: x', body: '',
+  state: 'CLOSED', isDraft: false, mergedAt: null, url: 'https://example.invalid/' + (i + 1), baseRefName: 'staging' }));
+process.stdout.write(JSON.stringify(prs));
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` };
+  const run = (...args) => spawnSync(process.execPath, [script, '--out-dir', join(dir, 'out'), ...args], { encoding: 'utf8', env });
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /# Master Plan 进度/);
+  const capped = run('--limit', '3000');
+  assert.equal(capped.status, 1);
+  assert.match(capped.stderr, /结果可能不完整/);
 });
