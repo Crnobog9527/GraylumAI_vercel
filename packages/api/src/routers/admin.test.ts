@@ -1620,13 +1620,18 @@ describe('adminRouter lightweight admin dashboards', () => {
     expect(eqCalls).toEqual([{ field: 'is_deleted', value: false }]);
   });
 
-  it('aggregates package management bootstrap data in one dashboard query', async () => {
+  const planPrices = [1, 2].map(pricing_version => ({
+    membership_plan_id: 'plan-1', billing_cycle: 'monthly', pricing_version, external_id: `price_plan_${pricing_version}`,
+  }));
+
+  it.each([undefined, 1, 2])('aggregates package management bootstrap data in one dashboard query (version %s)', async version => {
     const adminQueries: string[] = [];
 
     const adminSupabase = {
       from(table: string) {
         if (table === 'payment_provider_refs') return {
-          select() { return this; }, eq() { return this; }, in: async () => ({ data: [], error: null }),
+          select() { return this; }, eq() { return this; },
+          in: async (column: string) => ({ data: version && column === 'membership_plan_id' ? planPrices : [], error: null }),
         };
         adminQueries.push(table);
 
@@ -1652,7 +1657,7 @@ describe('adminRouter lightweight admin dashboards', () => {
           if (table === 'membership_plans') {
             return {
               data: [{
-                id: 'plan-1',
+                id: 'plan-1', pricing_version: version,
                 name: 'Pro',
                 level: 'pro',
                 monthly_price: 9900,
@@ -1715,12 +1720,12 @@ describe('adminRouter lightweight admin dashboards', () => {
         created_at: '2026-03-29T08:00:00.000Z',
       }],
       membershipPlans: [{
-        id: 'plan-1',
+        id: 'plan-1', pricing_version: version,
         name: 'Pro',
         level: 'pro',
         monthly_price: 9900,
         yearly_price: 99900,
-        stripe_monthly_price_id: null,
+        stripe_monthly_price_id: version ? `price_plan_${version}` : null,
         stripe_yearly_price_id: null,
         monthly_credits: 1000,
         yearly_credits: 12000,
@@ -1736,13 +1741,14 @@ describe('adminRouter lightweight admin dashboards', () => {
     expect(adminQueries).toEqual(['credit_packages', 'membership_plans']);
   });
 
-  it('aggregates settings bootstrap data with one settings query and one plans query', async () => {
+  it.each([undefined, 1, 2])('aggregates settings bootstrap data with one settings query and one plans query (version %s)', async version => {
     const adminQueries: string[] = [];
 
     const adminSupabase = {
       from(table: string) {
         if (table === 'payment_provider_refs') return {
-          select() { return this; }, eq() { return this; }, in: async () => ({ data: [], error: null }),
+          select() { return this; }, eq() { return this; },
+          in: async (column: string) => ({ data: version && column === 'membership_plan_id' ? planPrices : [], error: null }),
         };
         adminQueries.push(table);
 
@@ -1760,7 +1766,7 @@ describe('adminRouter lightweight admin dashboards', () => {
           if (table === 'membership_plans') {
             return {
               data: [{
-                id: 'plan-1',
+                id: 'plan-1', pricing_version: version,
                 stripe_monthly_price_id: null, stripe_yearly_price_id: null,
                 name: 'Pro',
                 level: 'pro',
@@ -1809,8 +1815,8 @@ describe('adminRouter lightweight admin dashboards', () => {
         maintenance_mode: 'false',
       },
       membershipPlans: [{
-        id: 'plan-1',
-        stripe_monthly_price_id: null, stripe_yearly_price_id: null,
+        id: 'plan-1', pricing_version: version,
+        stripe_monthly_price_id: version ? `price_plan_${version}` : null, stripe_yearly_price_id: null,
         name: 'Pro',
         level: 'pro',
         allow_export: 'true',

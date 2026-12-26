@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { localDb, read, root } from '../runtime-view-perf/local-db.mjs';
 import { POSTGREST_IMAGE } from '../v3/images.mjs';
 import { refusalsMigration } from './migration.mjs';
-import { scheduleMigrationPath } from '../publish-monitor/fixtures.mjs';
+import { catalogMigrationPath, scheduleMigrationPath } from '../publish-monitor/fixtures.mjs';
 
 const migration = refusalsMigration();
 const run = (args, input) => spawnSync('docker', args, { input, encoding: 'utf8', cwd: root,
@@ -185,6 +185,7 @@ try {
   await c.query(read(scheduleMigrationPath()));
   // 0550 supersedes 0504's catalog function; replay it before comparing the live chain.
   await c.query(read('packages/db/migrations/0550_membership_catalog_entitlements.sql'));
+  await c.query(read(catalogMigrationPath()));
   assert.deepEqual(await grants(), before);
   for (const [fn, text] of definitions) assert.equal(await v(`SELECT pg_get_functiondef(p.oid) v FROM pg_proc p
     JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname=$1`, [fn]), text, fn);

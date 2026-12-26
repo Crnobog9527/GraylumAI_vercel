@@ -84,8 +84,7 @@ type MembershipPlanPaymentRow = {
   name: string;
   level: string;
   is_active: string;
-  stripe_monthly_price_id: string | null;
-  stripe_yearly_price_id: string | null;
+  pricing_version: 1 | 2;
   monthly_price: unknown;
   yearly_price: unknown;
 };
@@ -724,11 +723,12 @@ async function validateSubscriptionUpgrade(ctx: {
   if (!profile) throw new TRPCError({ code: 'NOT_FOUND', message: '用户资料不存在，无法升级订阅' });
   const plan = await readSubscriptionChangeData<MembershipPlanPaymentRow>({
     query: ctx.supabase.from('membership_plans')
-      .select('id, name, level, is_active, stripe_monthly_price_id, stripe_yearly_price_id, monthly_price, yearly_price')
+      .select('id, name, level, is_active, pricing_version, monthly_price, yearly_price')
       .eq('id', input.planId).maybeSingle(), changeInput: input, stage: 'plan_read', operation: '会员套餐服务' });
   if (!plan) throw new TRPCError({ code: 'NOT_FOUND', message: '会员套餐不存在' });
   const scope = await resolveStripeScope(getStripeClient());
-  const prices = await loadCurrentStripePrices({ db: ctx.supabaseAdmin, scope, kind: 'membership_plan', ids: [plan.id] });
+  const prices = await loadCurrentStripePrices({ db: ctx.supabaseAdmin, scope, kind: 'membership_plan',
+    ids: [plan.id], versioned: plan.pricing_version === 2 });
   const priceId = prices.get(`${plan.id}:${input.billingCycle}`) ?? null;
   const amount = input.billingCycle === 'monthly' ? plan.monthly_price : plan.yearly_price;
   if (plan.is_active !== 'true' || plan.level === 'free' || !priceId

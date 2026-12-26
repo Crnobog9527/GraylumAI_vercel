@@ -69,21 +69,24 @@ export async function loadCurrentStripePrices(input: {
   kind: 'credit_package' | 'membership_plan';
   ids: string[];
   versioned?: boolean;
+  catalogVersions?: ReadonlyMap<string, number>;
 }) {
   const refs = new Map<string, string>();
   if (!input.ids.length) return refs;
   const column = input.kind === 'credit_package' ? 'credit_package_id' : 'membership_plan_id';
-  const query = input.db.from('payment_provider_refs').select('external_id, credit_package_id, membership_plan_id, billing_cycle')
+  const query = input.db.from('payment_provider_refs').select('external_id, credit_package_id, membership_plan_id, billing_cycle, pricing_version')
     .eq('channel', 'stripe').eq('merchant_namespace', input.scope.merchant).eq('mode', input.scope.mode)
     .eq('object_type', 'price').eq('offer_kind', 'standard').eq('is_current', true)
     // The admin catalog manages recurring plan and pack prices; wallet one-time membership prices (0221) are separate.
     .eq('price_usage', input.kind === 'credit_package' ? 'package' : 'subscription')
     // It also manages only the generic pack price: Pro/Gold member pack prices (0211 tiers) belong to method checkout.
     .eq('package_tier', 'legacy');
-  if (input.versioned) query.eq('pricing_version', 2);
+  if (input.versioned !== undefined) query.eq('pricing_version', input.versioned ? 2 : 1);
   const result = await query.in(column, input.ids);
   if (result.error || !Array.isArray(result.data)) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: result.error });
   for (const ref of result.data) {
+    // A dashboard can contain products from different catalog versions in one read.
+    if (input.catalogVersions && input.catalogVersions.get(ref[column]) !== ref.pricing_version) continue;
     const key = `${ref[column]}:${ref.billing_cycle}`;
     if (refs.has(key)) throw new Error('PAY_COMMON_PRICE_MAPPING_AMBIGUOUS');
     refs.set(key, ref.external_id);
@@ -132,13 +135,14 @@ export async function loadMemberPackReadiness(input: { db: Pick<SupabaseClient, 
 }
 
 // Admin forms keep their existing field names; historical derived columns are not an authority.
-export async function hydrateStripeCatalogPrices<T extends { id: string }>(input: {
+export async function hydrateStripeCatalogPrices<T extends { id: string; pricing_version?: number }>(input: {
   db: Pick<SupabaseClient, 'from'>;
   kind: 'credit_package' | 'membership_plan';
   rows: T[];
 }) {
   if (!input.rows.length) return input.rows;
-  const prices = await loadConfiguredStripePrices({ ...input, ids: input.rows.map(row => row.id) });
+  const catalogVersions = new Map(input.rows.map(row => [row.id, row.pricing_version ?? 1]));
+  const prices = await loadConfiguredStripePrices({ ...input, ids: [...catalogVersions.keys()], catalogVersions });
   return input.rows.map(row => input.kind === 'credit_package'
     ? { ...row, stripe_price_id: prices.get(`${row.id}:one_time`) ?? null }
     : { ...row, stripe_monthly_price_id: prices.get(`${row.id}:monthly`) ?? null,
