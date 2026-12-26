@@ -9,7 +9,8 @@ CREATE OR REPLACE FUNCTION public.pay_common_save_catalog(p_kind text, p_id uuid
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE table_name text; allowed text[]; cols text; values_sql text; saved jsonb; current_row jsonb;
-  cycle text; price jsonb; expected_cents integer; target uuid:=coalesce(p_id,gen_random_uuid()); old_ref public.payment_provider_refs;
+  catalog_version integer;
+  cycle text; price jsonb; expected_cents integer; target uuid:=coalesce(p_id,gen_random_uuid());
 BEGIN
   IF p_kind='credit_package' THEN
     table_name:='credit_packages';
@@ -64,6 +65,8 @@ BEGIN
       table_name,cols,values_sql,table_name) INTO saved USING target,p_values;
     END IF;
   END IF;
+  -- The locked product owns the version, not the caller or the site-wide switch.
+  catalog_version := (saved->>'pricing_version')::integer;
   FOR cycle,price IN SELECT key,value FROM jsonb_each(p_prices) LOOP
     IF price<>'null'::jsonb THEN
       expected_cents:=(saved->>CASE cycle WHEN 'monthly' THEN 'monthly_price' WHEN 'yearly' THEN 'yearly_price' ELSE 'price' END)::integer;
@@ -71,26 +74,25 @@ BEGIN
         OR price->>'unit_amount' IS DISTINCT FROM expected_cents::text OR expected_cents<=0
         OR price->>'currency' IS DISTINCT FROM 'usd' OR price->>'mode' IS DISTINCT FROM p_payment_mode
         OR price->>'billing_cycle' IS DISTINCT FROM cycle THEN RAISE EXCEPTION 'PAY_COMMON_PRICE_MISMATCH' USING ERRCODE='23514'; END IF;
-      SELECT * INTO old_ref FROM payment_provider_refs WHERE channel='stripe' AND merchant_namespace=p_merchant_namespace
-        AND mode=p_payment_mode AND object_type='price' AND external_id=price->>'external_id';
-      IF FOUND AND (old_ref.package_tier<>'legacy' OR old_ref.offer_kind<>'standard' OR old_ref.mode<>p_payment_mode OR old_ref.billing_cycle<>cycle
-        OR (CASE p_kind WHEN 'credit_package' THEN old_ref.credit_package_id IS DISTINCT FROM target
-          ELSE old_ref.membership_plan_id IS DISTINCT FROM target END)) THEN
-        RAISE EXCEPTION 'PAY_COMMON_PRICE_MAPPING_CONFLICT' USING ERRCODE='23514';
-      END IF;
     END IF;
-    UPDATE payment_provider_refs SET is_current=false WHERE package_tier='legacy' AND price_usage IN ('subscription','package') AND channel='stripe' AND merchant_namespace=p_merchant_namespace
+    UPDATE payment_provider_refs SET is_current=false WHERE pricing_version=catalog_version
+      AND package_tier='legacy' AND price_usage IN ('subscription','package') AND channel='stripe' AND merchant_namespace=p_merchant_namespace
       AND mode=p_payment_mode AND object_type='price' AND offer_kind='standard' AND billing_cycle=cycle
       AND CASE p_kind WHEN 'credit_package' THEN credit_package_id=target ELSE membership_plan_id=target END;
     IF price<>'null'::jsonb THEN
       INSERT INTO payment_provider_refs(channel,merchant_namespace,mode,object_type,external_id,billing_cycle,
-        credit_package_id,membership_plan_id,is_current)
+        credit_package_id,membership_plan_id,is_current,pricing_version)
       VALUES('stripe',p_merchant_namespace,p_payment_mode,'price',price->>'external_id',cycle,
-        CASE WHEN p_kind='credit_package' THEN target END,CASE WHEN p_kind='membership_plan' THEN target END,true)
-      ON CONFLICT(channel,merchant_namespace,mode,object_type,external_id) DO UPDATE SET is_current=true;
-      IF NOT EXISTS(SELECT 1 FROM payment_provider_refs WHERE channel='stripe' AND merchant_namespace=p_merchant_namespace
-        AND mode=p_payment_mode AND object_type='price' AND external_id=price->>'external_id' AND billing_cycle=cycle
-        AND CASE p_kind WHEN 'credit_package' THEN credit_package_id=target ELSE membership_plan_id=target END) THEN
+        CASE WHEN p_kind='credit_package' THEN target END,CASE WHEN p_kind='membership_plan' THEN target END,true,catalog_version)
+      ON CONFLICT(channel,merchant_namespace,mode,object_type,external_id) DO UPDATE SET is_current=true
+        WHERE payment_provider_refs.pricing_version=excluded.pricing_version
+          AND payment_provider_refs.billing_cycle=excluded.billing_cycle
+          AND payment_provider_refs.price_usage=excluded.price_usage
+          AND payment_provider_refs.package_tier=excluded.package_tier
+          AND payment_provider_refs.offer_kind=excluded.offer_kind
+          AND payment_provider_refs.membership_plan_id IS NOT DISTINCT FROM excluded.membership_plan_id
+          AND payment_provider_refs.credit_package_id IS NOT DISTINCT FROM excluded.credit_package_id;
+      IF NOT FOUND THEN
         RAISE EXCEPTION 'PAY_COMMON_PRICE_MAPPING_CONFLICT' USING ERRCODE='23514';
       END IF;
     END IF;

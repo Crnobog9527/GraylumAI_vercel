@@ -356,8 +356,12 @@ function createSubscriptionChangeGuardHarness(options: {
       const refs = [
         { ...common, id: 'ref-subscription', object_type: 'subscription', subscription_id: local.id, external_id: local.stripe_subscription_id },
         { ...common, id: 'ref-old-price', object_type: 'price', external_id: 'price_test_old' },
+        ...(plan.pricing_version ? [{ ...common, object_type: 'price', membership_plan_id: plan.id,
+          billing_cycle: 'monthly', price_usage: 'subscription', package_tier: 'legacy', is_current: true,
+          pricing_version: 3 - plan.pricing_version, external_id: 'price_other_version' }] : []),
         ...(['monthly', 'yearly'] as const).map(cycle => ({ ...common, id: `ref-${cycle}`, object_type: 'price',
           membership_plan_id: plan.id, billing_cycle: cycle, is_current: true, price_usage: 'subscription', package_tier: 'legacy',
+          pricing_version: plan.pricing_version ?? 1,
           external_id: cycle === 'monthly' ? plan.stripe_monthly_price_id : plan.stripe_yearly_price_id })),
       ].filter(row => typeof row.external_id === 'string' && row.external_id.trim());
       return { data: refs.filter(row => filters.every(([key, value]) => {
@@ -1358,6 +1362,25 @@ describe('paymentsRouter error sanitization', () => {
       .rejects.toBeInstanceOf(TRPCError);
     expect(h.subscriptionUpdate).not.toHaveBeenCalled();
     expect(h.invoicePreview).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])('previews the target plan version %s when both prices are current', async version => {
+    const h = createSubscriptionChangeGuardHarness({ currentLevel: 'pro', targetLevel: 'gold' });
+    h.plan.pricing_version = version;
+    await h.caller.previewSubscriptionPlanChange({ planId: h.targetPlanId, billingCycle: 'monthly' });
+    expect(h.invoicePreview).toHaveBeenCalledWith(expect.objectContaining({ subscription_details: expect.objectContaining({
+      items: [{ id: 'si_test_current', price: h.plan.stripe_monthly_price_id }],
+    }) }));
+    expect(h.orderInserts).toHaveLength(0);
+  });
+
+  it('does not quote another version when the target price is missing', async () => {
+    const h = createSubscriptionChangeGuardHarness({ currentLevel: 'pro', targetLevel: 'gold', monthlyPrice: null });
+    h.plan.pricing_version = 2;
+    await expect(h.caller.previewSubscriptionPlanChange({ planId: h.targetPlanId, billingCycle: 'monthly' }))
+      .rejects.toThrow('该商品暂不可购买');
+    expect(h.invoicePreview).not.toHaveBeenCalled();
+    expect(h.orderInserts).toHaveLength(0);
   });
 
   it.each([
