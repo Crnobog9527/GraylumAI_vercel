@@ -1,4 +1,6 @@
 -- REPORT_CREDITS. Deploy with no pricing_v2_enabled setting. Future admissions opt in only on an explicit boolean true.
+BEGIN;
+SET LOCAL lock_timeout='5s';
 CREATE TABLE IF NOT EXISTS public.report_reservations (
  actor_id uuid NOT NULL, request_id uuid,
  credits integer, gift_day date, slot integer,
@@ -607,3 +609,4 @@ BEGIN
   ELSE charge := CASE WHEN chargeable THEN least(p_credits, p_held, fixed) ELSE 0 END; settle_now := NOT chargeable;
   END IF;
 END $function$;
+COMMIT;
