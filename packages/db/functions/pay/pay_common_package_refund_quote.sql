@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.pay_common_package_refund_quote(p_actor uuid, 
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE o payment_orders; t tickets; total integer; fee integer; result jsonb; paid_at timestamptz; tax integer:=0;
+DECLARE avatar_pack boolean; o payment_orders; t tickets; total integer; fee integer; result jsonb; paid_at timestamptz; tax integer:=0;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM profiles WHERE id=p_actor AND role='admin' AND status='active'
    AND is_deleted='false') THEN RAISE EXCEPTION 'PAY_REFUND_ADMIN_REQUIRED'; END IF;
@@ -93,7 +93,15 @@ BEGIN
  IF o.item_type='membership_plan' AND NOT EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.id=o.subscription_id
    AND s.user_id=o.user_id AND s.status='active' AND s.credit_release_terminated_at IS NULL)
    THEN RAISE EXCEPTION 'PAY_REFUND_ORDER_UNAVAILABLE'; END IF;
- IF total IS NULL OR total<0 OR total=0 AND (
+ avatar_pack:=coalesce(o.purchase_snapshot->>'packKind'='avatar',false);
+ IF o.purchase_snapshot->>'pricingVersion'='2' THEN
+   IF EXISTS(SELECT FROM avatar_lots l JOIN avatar_allocations a ON a.lot=l.id
+       WHERE l.order_id=o.id AND coalesce(a.charged,a.reserved)>0)
+     OR avatar_pack AND NOT EXISTS(SELECT FROM avatar_lots WHERE order_id=o.id AND actor_id=o.user_id
+       AND period=0 AND issued=600 AND revoked IS NULL)
+     THEN RAISE EXCEPTION 'PAY_REFUND_GRANT_UNRESOLVED'; END IF;
+ END IF;
+ IF total IS NULL OR total<0 OR total=0 AND NOT avatar_pack AND (
      o.item_type IS DISTINCT FROM 'membership_plan' OR o.method_transition IS DISTINCT FROM 'wallet_renewal'
      OR o.entitlement_start IS NULL OR o.entitlement_start<=clock_timestamp()
      OR EXISTS(SELECT 1 FROM subscription_credit_grants WHERE source_order_id=o.id)
@@ -102,7 +110,7 @@ BEGIN
    OR (o.payment_method IS NULL AND ((SELECT count(*) FROM credit_transactions c WHERE c.user_id=o.user_id
      AND c.source_order_id=o.id AND c.amount=total AND c.idempotency_key='pay-common:package:'||o.id::text)<>1
      OR total IS DISTINCT FROM (o.metadata->>'grantedCredits')::integer))
-   OR (o.item_type='credit_package' AND o.payment_method IS NOT NULL
+   OR (NOT avatar_pack AND o.item_type='credit_package' AND o.payment_method IS NOT NULL
      AND (SELECT count(*) FROM credit_transactions c WHERE c.user_id=o.user_id
      AND c.source_order_id=o.id AND c.amount=total AND c.idempotency_key='method-package:'||o.id::text)<>1)
    OR (SELECT credits FROM profiles WHERE id=o.user_id)<total

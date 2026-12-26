@@ -23,7 +23,21 @@ export const purchaseSnapshotSchema = z.object({
   tax_behavior: z.enum(['inclusive', 'exclusive', 'unspecified']),
   credits,
   bonus_credits: credits,
-}).strict().refine(value => (value.item_type === 'credit_package') === (value.billing_cycle === 'one_time'), {
+  pricingVersion: z.literal(2).optional(),
+  avatarSeconds: z.union([z.literal(600), z.literal(1800)]).optional(),
+  packKind: z.literal('avatar').optional(),
+}).strict().refine(v => {
+  if (!v.pricingVersion) return v.avatarSeconds === undefined && v.packKind === undefined;
+  if (v.bonus_credits !== 0 || v.currency !== 'usd') return false;
+  if (v.item_type === 'membership_plan') {
+    const monthly = v.credits / (v.billing_cycle === 'yearly' ? 12 : 1);
+    return !v.packKind && ((monthly === 10000 && v.avatarSeconds === 600) || (monthly === 30000 && v.avatarSeconds === 1800));
+  }
+  if (v.packKind === 'avatar') {
+    return v.avatarSeconds === 600 && v.credits === 0 && Number(v.price) === 69 && Number(v.discount) === 0;
+  }
+  return v.avatarSeconds === undefined && [2900, 9900].includes(v.credits);
+}, { message: 'Invalid versioned terms' }).refine(value => (value.item_type === 'credit_package') === (value.billing_cycle === 'one_time'), {
   message: 'Product and billing cycle do not match',
 });
 
