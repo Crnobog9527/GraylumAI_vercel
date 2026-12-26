@@ -133,5 +133,5 @@ it('the member pages call the product 积分包, as the pricing page does', () =
     const shown = read(name).split('\n').filter(line => !line.trim().startsWith('//') && !line.trim().startsWith('{/*')).join('\n');
     expect(shown, name).not.toContain('加油包');
   }
-  expect(read('CreditPackagesSection.tsx')).toContain('>积分包</h3>');
+  expect(read('CreditPackagesSection.tsx')).toContain(">{hasAvatarPack ? '积分包与数字人加量包' : '积分包'}</h3>");
 });
