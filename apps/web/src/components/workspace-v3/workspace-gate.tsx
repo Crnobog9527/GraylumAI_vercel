@@ -7,7 +7,7 @@ import { trpc } from '@/trpc/client';
 import { READ_RETRY } from '@/trpc/read-retry';
 
 // The shell and its sample data are a file of their own, asked for only after the server said yes.
-const WorkspaceShell = dynamic(() => import('./workspace-shell').then(module => module.WorkspaceShell),
+const WorkspaceData = dynamic(() => import('./workspace-data').then(module => module.WorkspaceData),
   { ssr: false, loading: () => <SignedInShell /> });
 
 /**
@@ -18,5 +18,5 @@ export function WorkspaceGate() {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
   if (access.isPending) return <SignedInShell />;
   if (access.data?.enabled !== true) notFound();
-  return <WorkspaceShell />;
+  return <WorkspaceData />;
 }

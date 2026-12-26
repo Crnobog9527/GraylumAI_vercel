@@ -7,12 +7,16 @@ import { workspaceV3Router } from './workspaceV3';
 
 const id = (n: number) => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-function fixture(options: { signedIn?: boolean; admin?: boolean } = {}) {
+function fixture(options: { signedIn?: boolean; admin?: boolean; listed?: boolean; answer?: unknown } = {}) {
   const read: string[] = [];
   const rows = (table: string) => table === 'system_settings'
-    ? { value: { version: 1, enabled: true, userIds: [id(1), id(2)] } }
+    ? { value: { version: 1, enabled: true, userIds: [id(options.listed === false ? 3 : 1), id(2)] } }
     : { id: id(1), role: 'user', status: 'active', credits: 0, nickname: 'n' };
-  const client = (name: string) => ({ rpc: async () => ({ data: null, error: null }), from: (table: string) => {
+  const client = (name: string) => ({ rpc: async (fn: string, args: unknown) => {
+    if (fn !== 'workspace_v3_summary') return { data: null, error: null };
+    read.push(`${name}:${fn}:${JSON.stringify(args)}`);
+    return { data: options.answer ?? null, error: null };
+  }, from: (table: string) => {
     read.push(`${name}:${table}`);
     const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: rows(table), error: null }),
       single: async () => ({ data: rows(table), error: null }) };
@@ -40,6 +44,37 @@ describe('workspaceV3.access', () => {
     const signedOut = fixture({ signedIn: false });
     await expect(signedOut.caller.access()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     expect(signedOut.read).toEqual([]);
+  });
+});
+
+describe('workspaceV3.summary', () => {
+  const post = (work: number, platform: string, on: string, reach: number | null) => ({ work: id(work), platform, on, reach, likes: null });
+  const answer = { brands: [{ id: id(10), name: 'b', asOf: '2026-12-26',
+    platforms: [{ platform: 'x', name: 'n', handle: null, fans: null, weekNewFans: null, readOn: null }],
+    sent: [post(20, 'x', '2026-12-02', 5), post(21, 'x', '2026-12-03', null), post(20, 'tiktok', '2026-12-04', 0)] }] };
+  const asked = (read: string[]) => read.filter(entry => entry.includes('workspace_v3_summary'));
+
+  it('reads the signed-in user with the service role and puts one work\'s posts together; a missing number stays missing', async () => {
+    const f = fixture({ answer });
+    const { source, brands: [brand] } = await f.caller.summary();
+    expect(source).toBe('live');
+    expect(brand).toMatchObject({ id: id(10), asOf: '2026-12-26' });
+    expect(brand).not.toHaveProperty('sent');
+    expect(brand.works.map(work => [work.id, work.publications.map(p => [p.platform, p.reach])]))
+      .toEqual([[id(20), [['x', 5], ['tiktok', 0]]], [id(21), [['x', null]]]]);
+    expect(asked(f.read)).toEqual([`admin:workspace_v3_summary:{"a":"${id(1)}"}`]);
+  });
+  it('refuses who is not on the list, a server without the service role and a signed-out caller, before any read', async () => {
+    for (const [options, code] of [[{ listed: false }, 'FORBIDDEN'], [{ admin: false }, 'FORBIDDEN'], [{ signedIn: false }, 'UNAUTHORIZED']] as const) {
+      const f = fixture({ ...options, answer });
+      await expect(f.caller.summary()).rejects.toMatchObject({ code });
+      expect(asked(f.read)).toEqual([]);
+    }
+  });
+  it('fails instead of showing an answer it does not understand', async () => {
+    for (const bad of [null, { brands: [{ ...answer.brands[0], extra: 1 }] }, { brands: [{ ...answer.brands[0], sent: [post(20, 'rednote', '2026-12-02', 1)] }] }]) {
+      await expect(fixture({ answer: bad }).caller.summary()).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'WORKSPACE_V3_UNAVAILABLE' });
+    }
   });
 });
 

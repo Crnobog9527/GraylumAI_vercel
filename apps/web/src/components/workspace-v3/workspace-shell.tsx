@@ -15,7 +15,6 @@ import { BottomTabs } from './bottom-tabs';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
 import { PageBody } from './page-body';
-import { SAMPLE_WORKSPACE } from './sample-data';
 import type { PlatformId, PlatformScope, WorkspaceSummary } from './workspace-types';
 import { useWorkspaceHistory, workspaceHistory } from './workspace-history';
 import type { WorkspaceTab } from './workspace-pages';
@@ -49,7 +48,7 @@ function AccountArea({ view, origin, summary }: { view: WorkspaceView; origin: u
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next }), { keepOrigin: true });
   const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
-  const cards = { brand, asOf: summary.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
+  const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
   return (
     <div className={styles.body}>
       <AccountRail {...cards} onAll={() => showScope('all')} />
@@ -64,9 +63,9 @@ function AccountArea({ view, origin, summary }: { view: WorkspaceView; origin: u
 
 /**
  * WORKSPACE-V3 (unfinished): the new workspace's frame around an account's five pages. What it shows follows the address
- * (workspace-url.ts, workspace-history.ts). The data is a sample until the server's summary replaces it.
+ * (workspace-url.ts, workspace-history.ts).
  */
-export function WorkspaceShell({ summary = SAMPLE_WORKSPACE }: { summary?: WorkspaceSummary }) {
+export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
   const { search, from, sheet } = useWorkspaceHistory();
   const view = viewFromSearch(search, summary.brands);
   return (

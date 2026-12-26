@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react';
 import { PlatformIcon } from './platform-icon';
 import { PLATFORM_IDS, PLATFORMS } from './platforms';
 import styles from './platform-cards.module.css';
-import { formatChange, formatNumber, leftOut, monthRange, platformMonth } from './summary-totals';
+import { formatChange, formatNumber, leftOut, monthRange, noPosts, platformMonth, unreadPlatforms } from './summary-totals';
 import { workspaceHistory } from './workspace-history';
 import type { BrandSummary, PlatformAccount, PlatformId, PlatformScope } from './workspace-types';
 
@@ -24,8 +24,10 @@ function PlatformCard({ account, brand, asOf, on, small, onPick }: {
   const numbers = [
     [formatNumber(reach.value), words.monthReach], [formatNumber(likes.value), words.monthLikes], [formatNumber(posts), words.monthPosts],
   ].slice(posts ? 0 : 3).concat([[formatChange(weekNewFans), '本周新增']]);
-  const left = leftOut(platform, { reach, likes });
-  const label = [`${words.name}，${name}，${words.fans} ${formatNumber(fans)}`, `本月 ${monthRange(asOf).label}`, posts ? null : '这个月还没发',
+  const none = posts ? null : noPosts(brand, platform, asOf);
+  const left = [leftOut(platform, { reach, likes }), posts && unreadPlatforms(brand, platform, asOf).length ? '作品还没读全，可能偏少' : null]
+    .filter(Boolean).join('；');
+  const label = [`${words.name}，${name}，${words.fans} ${formatNumber(fans)}`, `本月 ${monthRange(asOf).label}`, none,
     ...numbers.map(([value, what]) => `${what} ${value}`), left].filter(Boolean).join('，');
   return (
     <button type="button" className={styles.card} data-platform={platform} data-small={small && !on ? '' : undefined} aria-pressed={on} onClick={onPick}
@@ -33,11 +35,11 @@ function PlatformCard({ account, brand, asOf, on, small, onPick }: {
       aria-label={`${label}。${on ? '正在只看它，再点一次回到全部平台' : '点一下只看它'}`}>
       <span className={styles.top}>
         <span className={styles.face}><i>{Array.from(name)[0] ?? ''}</i><em><PlatformIcon platform={platform} size={10} /></em></span>
-        <span className={styles.who}><b>{name}</b><small>{handle}</small></span>
+        <span className={styles.who}><b>{name}</b>{handle && <small>{handle}</small>}</span>
         <span className={styles.fans}><b data-none={fans === null ? '' : undefined}>{formatNumber(fans)}</b><small>{words.fans}</small></span>
       </span>
       <span className={styles.numbers}>
-        {!posts && <small className={styles.none}>这个月还没发</small>}
+        {none && <small className={styles.none}>{none}</small>}
         {numbers.map(([value, what]) => (
           <span key={what} data-up={what === '本周新增' && (weekNewFans ?? 0) > 0 ? '' : undefined}><b>{value}</b><small>{what}</small></span>
         ))}

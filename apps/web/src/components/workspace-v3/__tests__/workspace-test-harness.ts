@@ -27,10 +27,20 @@ const STUBS: Record<string, string> = {
       const Part = lazy(() => load().then(part => ({ default: part })));
       return props => createElement(Suspense, { fallback: createElement(loading) }, createElement(Part, props));
     }`,
-  '@/trpc/client': `const answer = data => ({ data, isPending: data === undefined, isSuccess: data !== undefined, error: null });
+  '@/trpc/client': `import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
+    import { useState as useSummaryState } from 'react';
+    const answer = data => ({ data, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
       workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, error: new Error('x') }
-        : answer(window.testAccess) } },
+        : answer(window.testAccess) },
+        summary: { useQuery: (_, options) => {
+          // What the server sends: the sample stands in for it (with its mark) unless the test gives an answer of its own.
+          const [tries, setTries] = useSummaryState(0), given = window.testSummary;
+          if (options.enabled === false) return { data: undefined, isPending: true };
+          const rest = { isFetching: false, refetch: () => setTries(tries + 1) };
+          if (given === 'failed' && !tries) return { data: undefined, isPending: false, error: new Error('x'), ...rest };
+          return { ...answer(given === 'pending' ? undefined : given && given !== 'failed' ? given : SAMPLE_WORKSPACE), ...rest };
+        } } },
       user: { getUserProfile: { useQuery: () => answer({ id: 'u1', nickname: '小王', avatar_url: null }) } },
     };`,
   '@/hooks/use-credits': `export const useCreditsBalance = () => ({ credits: 12345, status: 'ready' });`,
@@ -74,7 +84,7 @@ export async function buildWorkspacePage(extraClient = ""): Promise<string> {
 export type Access = { enabled: boolean } | 'failed' | undefined;
 
 /** A tab of the fixture site; every address of it answers with the same page. Script errors are collected in `errors`. */
-export async function openTab(browser: Browser, html: string, options: { width?: number; height?: number; access?: Access; touch?: boolean } = {}) {
+export async function openTab(browser: Browser, html: string, options: { width?: number; height?: number; access?: Access; touch?: boolean; summary?: unknown } = {}) {
   const context = await browser.newContext({ viewport: { width: options.width ?? 1440, height: options.height ?? 900 }, hasTouch: options.touch });
   const page: Page = await context.newPage();
   const errors: string[] = [];
@@ -82,6 +92,6 @@ export async function openTab(browser: Browser, html: string, options: { width?:
   await page.route('**/*', route => route.request().isNavigationRequest()
     ? route.fulfill({ contentType: 'text/html', body: html }) : route.fulfill({ status: 204, body: '' }));
   const access = 'access' in options ? options.access : { enabled: true };
-  await page.addInitScript(value => { (window as { testAccess?: unknown }).testAccess = value; }, access);
+  await page.addInitScript(value => { Object.assign(window, value); }, { testAccess: access, testSummary: options.summary });
   return { page, errors, close: () => context.close() };
 }
