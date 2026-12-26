@@ -54,7 +54,9 @@ function AccountArea({ view, origin, summary }: { view: WorkspaceView; origin: u
       <AccountRail {...cards} onAll={() => showScope('all')} />
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={summary.source === 'sample'} onOpenTab={openTab} onScope={showScope} />
-        <main key={tab} className={styles.pane} data-workspace-pane="">{tab === 'goals' ? <GoalsPage {...cards} /> : <PageBody view={view} />}</main>
+        <main key={tab} className={styles.pane} data-workspace-pane="">
+          {tab === 'goals' ? <GoalsPage {...cards} live={summary.source === 'live'} /> : <PageBody view={view} />}
+        </main>
         <BottomTabs view={view} onOpenTab={openTab} />
       </div>
     </div>

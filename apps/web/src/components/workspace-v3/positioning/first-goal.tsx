@@ -16,7 +16,10 @@ type Context = {
   summary: Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'asOf'>;
 };
 type Command = ReturnType<typeof goalsAcceptInput.parse>;
-type Props = Context & { accept: (command: Command) => Promise<void> };
+type Props = Context & {
+  accept: (command: Command) => Promise<void>;
+  draft?: { value: string | undefined; change: (s: string) => void };
+};
 
 // Only the first platform, which is the primary platform. No historical numbers are inferred.
 export function firstWeeks(platform: GrowthPlatform) {
@@ -42,13 +45,19 @@ export function firstGoal(context: Context, total: number, requestId: string) {
 export function FirstGoal(props: Props) {
   const { platform, positioningVersionId, timeZone } = props;
   const scope = [props.businessId, platform, positioningVersionId, timeZone, props.subscribed].join(':');
-  return <GoalForm key={scope} {...props} />;
+  return <GoalDraft key={scope} {...props} />;
 }
 
-function GoalForm(props: Props) {
-  const { platform, summary, timeZone } = props;
-  const initial = goalTotal(firstWeeks(platform));
+// A new day invalidates the confirmation and request ID, not the user's target.
+function GoalDraft(props: Props) {
+  const initial = goalTotal(firstWeeks(props.platform));
   const [total, setTotal] = useState(String(initial));
+  return <GoalForm key={localDate(props.summary.asOf, props.timeZone)} {...props}
+    initial={initial} total={props.draft?.value ?? total} setTotal={props.draft?.change ?? setTotal} />;
+}
+
+function GoalForm(props: Props & { initial: number; total: string; setTotal: (s: string) => void }) {
+  const { platform, summary, timeZone, initial, total, setTotal } = props;
   const [status, setStatus] = useState<'ready' | 'saving' | 'retry' | 'saved'>('ready');
   const pending = useRef<Command | null>(null);
   const busy = useRef(false);
@@ -89,7 +98,7 @@ function GoalForm(props: Props) {
         </li>)}</ol> : <p role="alert">请输入 10 至 10 亿之间的整数，按 10 取整。</p>}
       <p className="text-sm text-neutral-600">按 {timeZone} 计算。确认后启用这个目标，计划另行确认。不会自动发布或扣积分。</p>
       {status === 'retry' && <p role="alert">结果暂未确认，请重试原请求。若定位或目标已有变化，请刷新核对。</p>}
-      <button className="min-h-11 rounded-full bg-neutral-900 px-6 text-white disabled:opacity-50"
+      <button type="button" data-goal-confirm="" className="min-h-11 rounded-full bg-neutral-900 px-6 text-white disabled:opacity-50"
         disabled={!valid || status === 'saving'} onClick={() => void confirm()}>
         {status === 'saving' ? '确认中…' : status === 'retry' ? '重试原请求' : '确认目标，预览计划'}
       </button>

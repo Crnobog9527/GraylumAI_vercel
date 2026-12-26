@@ -50,7 +50,8 @@ export function planCommand(context: Context, uuid = () => crypto.randomUUID()) 
 
 export function FirstPlan(props: Props) {
   const { summary, platform, positioningVersionId, goalVersion, firstTitle, directions } = props;
-  const key = JSON.stringify([summary.businessId, summary.stage, platform, positioningVersionId, goalVersion, firstTitle, directions]);
+  const today = summary.stage && localDate(summary.asOf, summary.stage.timeZone);
+  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, positioningVersionId, goalVersion, firstTitle, directions]);
   return <PlanForm key={key} {...props} />;
 }
 
@@ -102,7 +103,8 @@ function PlanForm(props: Props) {
         : <section className="grid gap-3 rounded-xl bg-neutral-100 p-4">
           <p>确认后新增 {slots.length} 个计划位，第一条是「{slots[0]!.title}」。不会改目标、扣积分、排期或发布。</p>
           {state === 'retry' && <p role="alert">目标已保留。计划结果未确认，重试只核对这次计划。版本变化时请刷新。</p>}
-          <button className="min-h-11 rounded-full bg-neutral-900 text-white" onClick={() => void confirm()} disabled={state === 'saving'}>
+          <button type="button" data-goal-confirm="" className="min-h-11 rounded-full bg-neutral-900 text-white"
+            onClick={() => void confirm()} disabled={state === 'saving'}>
             {state === 'saving' ? '保存中…' : state === 'retry' ? '重试原计划' : '确认计划和第一条'}
           </button>
           {state === 'asking' && <button className="min-h-11" onClick={() => setState('preview')}>先不采用</button>}

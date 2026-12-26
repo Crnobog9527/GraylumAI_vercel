@@ -60,7 +60,10 @@ export async function buildWorkspacePage(extraClient = ""): Promise<string> {
       const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
-      if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + extraClient;
+      if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
+        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null} }) } };
+        trpc.opc = { businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
+      ` + extraClient;
       if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
       if (id !== entry) return undefined;
       return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';
