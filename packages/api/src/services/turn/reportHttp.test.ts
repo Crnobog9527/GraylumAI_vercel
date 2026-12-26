@@ -64,3 +64,37 @@ describe('report stop and read (CORE-PATH-V2 V2-7a)', () => {
     expect((await handleReportRead(new Request('https://app.test/api/turn/report?sessionId=bad'), d.deps)).status).toBe(400);
   });
 });
+
+describe('free report access', () => {
+  const topic = { title: '样例', forWhom: 'A', pain: 'B', howToShoot: 'LOCKED', tests: 'C', watch: 'D' };
+  const row = (field: string, value: unknown) => JSON.stringify({ v: 1, field, value });
+  const raw = ['LOCKED', '```graylum-report-data',
+    row('platforms', [{ platform: 'Instagram', role: 'main', reasons: ['用户在这里'] }]),
+    row('positioning', { statement: '定位', value: 'v', differentiators: [], notClaims: [], verdict: '结论' }),
+    row('situation', { strengths: [], resources: '周末', limits: [], missing: [] }),
+    row('goal', { primary: '客流', outcome: '到店', feasibility: 'conditional', pros: [], cons: [], unknowns: [] }),
+    row('audience', { core: '邻居', groups: [{ name:'家庭', job:'采购', pain:'排队', trigger:'节日', wallet:'不限',
+      whyBuy:'方便', whyNot:'远', contentFit:'high', moneyFit:'medium', basis:'user' }] }),
+    row('benchmarks', { accounts: [{ platform: 'Instagram', account: '饼店', category: '本地', takeaway: '招牌' }] }),
+    row('accountKit', { hook:'h', boundary:'b', naming:'n', name:'店名', handle:'id', rejected:[], avatar:'头像', bio:'简介' }),
+    row('compliance', [{ topic: '素材', risk: '版权', advice: '先获授权' }]),
+    row('topics', [topic, { ...topic, title: 'LOCKED' }]), row('thisWeek', ['LOCKED']), '```'].join('\n');
+  const read = (error?: string, restrictedBody = raw, delivered = true) => {
+    const d = deps(name => name === 'report_membership_check' ? error ? { error: { message: error } } : { data: null } :
+      { data: { turnId: 9, requestId: ROUND, state: 'closed', closeKind: 'completed', delivered, chargedCredits: 1000,
+        settlement: 'done', fixedCredits: 1000, stopChargeable: false, report: {}, body: null, restrictedBody, openedAt: 'a', closedAt: 'b' } });
+    return handleReportRead(new Request(`https://app.test/api/turn/report?sessionId=${SESSION}`), d.deps);
+  };
+  it('sends only diagnosis fields and one title, rechecks upgraded members and fails closed', async () => {
+    const free = await (await read('REPORT_MEMBERSHIP_REQUIRED')).json();
+    expect(free.report.diagnosis).toMatchObject({ sample: '样例', verdict: '结论', reasons: ['用户在这里'] });
+    expect(free.report.diagnosis.sections.map((s: {title:string}) => s.title)).toEqual([
+      '一句话结论','现状盘点','目标和可行性','受众','平台选择','对标账号分析','账号定位','账号三件套','合规提醒',
+    ]);
+    expect(JSON.stringify(free)).not.toMatch(/LOCKED|restrictedBody|graylum-report-data/);
+    expect((await (await read()).json()).report.body).toBe(raw);
+    expect((await read('REPORT_ENTITLEMENTS_UNAVAILABLE')).status).toBe(503);
+    expect(await (await read(undefined, raw, false)).text()).not.toContain('LOCKED');
+    expect(await (await read('REPORT_MEMBERSHIP_REQUIRED', 'LOCKED')).text()).not.toContain('LOCKED');
+  });
+});

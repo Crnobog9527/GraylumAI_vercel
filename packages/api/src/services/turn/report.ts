@@ -1,10 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { reportDiagnosis, diagnosisText } from '../report/diagnosis';
 import { memberLevelDenied } from '../skills/memberOnly';
 import { z } from 'zod';
 import { openRouterAdapter } from './provider/openRouterAdapter';
 import { withBrandIdentity } from '../modelIdentity/brandIdentity';
 import { completeReportCandidate, reportInstructions, REPORT_INPUT_BYTES, REPORT_REQUEST_INPUT } from '../report/contract';
-import { DEFAULT_REPORT_PRICE, REPORT_PRICE_KEY } from '../report/fees';
+import { DEFAULT_REPORT_PRICE, REPORT_PRICE_KEY, PRICING_V2_SETTING, REPORT_V2_PRICE } from '../report/fees';
 import { readAdmissionConfiguration, readAdmissionModule, type ConfigurationRows } from './admission/admissionConfiguration';
 import { rowFor } from './settings/settingsRows';
 import { swallow } from '../../lib/swallow';
@@ -73,9 +74,10 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
   // The one-switch pause and the message limits, before anything is frozen (as a chat).
   const admitted = await deps.newWork.message(input.actorId, Promise.resolve(settings));
   if (!admitted.ok) return emit({ type: 'error', code: GATE_CODES[admitted.reason] });
+  const pricingV2 = rowFor(await configuration, PRICING_V2_SETTING).data?.value === true;
   let quote, price: number;
   try {
-    price = reportPrice(await configuration);
+    price = pricingV2 ? REPORT_V2_PRICE : reportPrice(await configuration);
     if (input.acceptedCredits !== price) return emit({ type: 'error', code: 'REPORT_PRICE_CHANGED' });
     const module = await readAdmissionModule(admin, input.moduleId);
     if (module.error || module.data?.active !== true || await memberLevelDenied(admin, input.actorId, module.data.required_member_level))
@@ -94,22 +96,22 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
   const guard = settings.ok ? settings.identityGuard ?? true : true;
   // 2. Before anything opens (controller 10-30, B1): the round's confirmed source and the benchmark gate, on the read client.
   let source: ReportSource;
-  try { source = await readReportSource(db, input); }
+  try { source = await readReportSource(db, input, pricingV2); }
   catch (error) {
     const message = error instanceof Error ? error.message : '';
     return emit({ type: 'error', code: error instanceof TurnDatabaseError ? error.code : OPEN_CODES.test(message) ? message
       : 'REPORT_UNAVAILABLE' });
   }
 
-  // 3. Open: one model call, no tools, no history. The user's freeze is the fixed price plus the call's bound (10-17: the
+  // V2 freezes the accepted price only. The provider bound still counts toward stop-loss.
+  // Legacy: one model call, no tools, no history. The user's freeze is the fixed price plus the call's bound (10-17: the
   // balance must cover both, or nothing opens); the stop-loss reserves the call's bound only (2.5.3).
-  const held = price + callCredits(quote.q, quote.upperUsd, quote.multiplier);
-  // The start threshold L of a report is its whole freeze (Owner 10-28 restating 10-01 for metered turns; a fixed-price report
-  // freezes the price and the call's bound at open and never pauses for credits): the balance must cover all of it.
+  const held = pricingV2 ? price : price + callCredits(quote.q, quote.upperUsd, quote.multiplier);
+  // The threshold is the whole freeze for this price version.
   const base = turnPolicy({ q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd, startThresholdCredits: held,
     limits: { model: 1, paidTools: 0, freeTools: 0, decisions: 0 }, stopLoss: config.stopLoss, historyItems: 0,
     inputBytes: quote.inputLimit, pricing: quote.pricing, frozen: { modelId: quote.modelId, model: quote.model } });
-  const policy = { ...base, fixedCredits: price, gCredits: held,
+  const policy = { ...base, fixedCredits: price, gCredits: held, ...(pricingV2 ? { reportV2: true, freeReport: source.freeReport } : {}),
     report: { projectId: input.projectId, roundId: input.roundId, moduleId: input.moduleId } };
   let opened;
   try { opened = await db.open({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, kind: 'report', policy }); }
@@ -151,6 +153,8 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
 
   let text = '', stopped: TurnStop | undefined, finish: unknown;
   const { frozen } = source;
+  // Set by report admission only. Legacy paid reports have no flag.
+  const restricted = 'freeReport' in source && source.freeReport === true;
   try {
     // 4. The prompt: the Skill text (site-wide per package) then the report's own instructions with the confirmed facts and the
     // benchmark table read before opening.
@@ -177,7 +181,7 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
       model: quote.model, instructions, input: REPORT_REQUEST_INPUT, session: turnSession([]),
       maxOutputTokens: quote.outputLimit, maxTurns: 1, reasoning: quote.reasoning, tools: [], stream: true,
       selectHistory: async (items, incoming) => [...items, ...incoming],
-      onText: delta => { text += delta; emit({ type: 'text', delta }); },
+      onText: delta => { text += delta; if (!restricted) emit({ type: 'text', delta }); },
       exchange: async (_sequence, body, onChunk) => {
         const request = openRouterRequestBody(body, { context, policy: callPolicy as never, phase: 'report', primaryDialogue: true });
         try { assertRuntimeRequestCapacity(request, quote.inputLimit); }
@@ -195,10 +199,12 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
     const { body, complete } = applyConfirmedCopy(output || text, source.facts);
     // 5. Close: a complete report (every heading, within the limit, finished by the model) pays the fixed price; one cut off
     // pays nothing and is kept to read. A stop recorded meanwhile makes it the stopped report (turn_close).
-    const delivered = complete && completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
+    const diagnosis = restricted ? reportDiagnosis(body) : null;
+    const delivered = (!restricted || diagnosis !== null) && complete && completeReportCandidate(body, finish === 'stop' ? 'complete' : 'length_limit', frozen);
     const closed = await close('completed', { body, delivered });
     if (closed.closeKind === 'erased') return emit({ type: 'error', code: 'TURN_TOMBSTONED', turnId });
-    emit({ type: 'result', turnId, body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,
+    const visible = delivered && closed.closeKind === 'completed' ? diagnosisText(diagnosis) : '';
+    emit({ type: 'result', turnId, body: restricted ? visible : body, chargedCredits: closed.chargedCredits, settlement: closed.settlement,
       closeKind: closed.closeKind, delivered: delivered && closed.closeKind === 'completed' });
   } catch (error) {
     const code = stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError ? error.code
@@ -207,7 +213,7 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
     // user saw; its provider cost is looked up by recovery). Anything else delivered nothing and pays nothing (turn_close).
     if (abort.signal.aborted) {
       const closed = await swallow('turn_report_stop_close_failed', close('stopped', { body: text }), null, { category: 'api' });
-      if (closed) return emit({ type: 'result', turnId, body: text, chargedCredits: closed.chargedCredits,
+      if (closed) return emit({ type: 'result', turnId, body: restricted ? '' : text, chargedCredits: closed.chargedCredits,
         settlement: closed.settlement, closeKind: closed.closeKind, delivered: false });
     } else {
       const kind: CloseKind = code === 'TURN_TOMBSTONED' ? 'erased' : code === 'TURN_CALL_UNKNOWN' ? 'interrupted' : 'failed';

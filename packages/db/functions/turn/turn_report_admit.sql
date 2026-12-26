@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.turn_report_admit(p_actor_id uuid, p_session_i
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE rep jsonb := p_policy->'report'; fixed integer; lvl text; draft uuid;
+DECLARE rep jsonb := p_policy->'report'; fixed integer; lvl text; draft uuid; use_v2 boolean;
 BEGIN
   -- The stop's frozen fields are written by turn_stop only.
   IF rep IS NULL OR jsonb_typeof(rep) <> 'object' OR p_policy ?| ARRAY['stoppedAt','stopChargeable','stopAt']
@@ -19,7 +19,7 @@ BEGIN
     RAISE EXCEPTION 'REPORT_DISABLED' USING ERRCODE='P0001';
   END IF;
   -- The price the button showed (acceptedCredits, checked by Node against fixedCredits) must be today's price.
-  fixed := public.report_fixed_price();
+  SELECT public.report_fixed_price(), public.pricing_v2_active() INTO fixed, use_v2;
   IF jsonb_typeof(p_policy->'fixedCredits') <> 'number' OR (p_policy->>'fixedCredits')::numeric <> fixed THEN
     RAISE EXCEPTION 'REPORT_PRICE_CHANGED' USING ERRCODE='P0001';
   END IF;
@@ -32,7 +32,15 @@ BEGIN
   END IF;
   -- Membership (Pro or Gold), from the account row turn_open holds: the same cached level as the jury's Gold gate (V2-7b).
   SELECT membership_level INTO lvl FROM profiles WHERE id = p_actor_id;
-  IF lvl IS DISTINCT FROM 'pro' AND lvl IS DISTINCT FROM 'gold' THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501'; END IF;
+  IF use_v2 IS DISTINCT FROM (p_policy->'reportV2' IS NOT DISTINCT FROM 'true'::jsonb) THEN
+    RAISE EXCEPTION 'REPORT_PRICE_CHANGED';
+  END IF;
+  IF use_v2 THEN
+    IF (p_policy->>'gCredits')::int IS DISTINCT FROM fixed OR p_policy ? 'holdCredits'
+       OR (p_policy->>'minCredits')::int IS DISTINCT FROM fixed THEN RAISE EXCEPTION 'TURN_POLICY_INVALID'; END IF;
+    IF (lvl = 'free') IS DISTINCT FROM (p_policy->'freeReport' IS NOT DISTINCT FROM 'true'::jsonb)
+       OR lvl NOT IN ('free','pro','gold') OR lvl IS NULL THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED'; END IF;
+  ELSIF lvl IS DISTINCT FROM 'pro' AND lvl IS DISTINCT FROM 'gold' THEN RAISE EXCEPTION 'REPORT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501'; END IF;
   -- The round is this conversation's draft and of the module Node quoted (the model, so the call's bound, is the module's).
   -- Its confirmed facts and benchmarks were read by Node just before (report_source, research_benchmark_rows) and are not read
   -- again here (controller 10-30, B1): turn_open re-checks only what its locks must hold.

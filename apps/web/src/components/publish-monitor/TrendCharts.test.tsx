@@ -81,3 +81,13 @@ describe('trend charts', () => {
     expect(html).not.toContain('animate-spin');
   });
 });
+
+it('labels X impressions, shows sources and separates the two rate series without a cross-formula delta', () => {
+  const data = { ...series(), platform: 'x', metric: 'impressions', source: 'postforme', weeks: [
+    { ...week('2026-10-19'), viewsMedian: null, impressionsMedian: 100, engagementWithSaves: null, engagementWithoutSaves: 0.03 },
+    { ...week('2026-10-26'), viewsMedian: null, impressionsMedian: 120, engagementWithSaves: 0.05, engagementWithoutSaves: null }] };
+  state.trend = ok({ windowDays: 30, series: [data] });
+  const html = text(renderToStaticMarkup(<TrendCharts gold={false} />));
+  for (const label of ['授权读取', '每条展示中位数120', '含收藏', '不含收藏', '÷ 展示']) expect(html).toContain(label);
+  expect(html).not.toContain('个百分点');
+});

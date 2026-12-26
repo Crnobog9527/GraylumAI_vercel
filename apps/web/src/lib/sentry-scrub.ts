@@ -35,7 +35,7 @@ export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility',
   'chat-photos', 'view', 'shared', // chat photos (Owner 2026-11-13)
   'avatar-video', // AVATAR-VIDEO studio
   'avatars', // avatar reads through the site (STORAGE-R2)
-  'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
+  'first-loop', 'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
   'library', 'library-cleanup', 'login', 'maintenance', 'marketplace', 'models', 'orders', 'packages', 'payment-notices', 'performance',
   'plan', 'positioning', 'postforme', 'preview', 'publish', 'publish-monitor', 'publish-schedule', 'pricing', 'privacy', 'profile', 'prompts',
   'refund', 'refund-policy', 'refunds',

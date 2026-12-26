@@ -207,7 +207,7 @@ it('posts read as a table on a desktop and as cards on a phone, from the same li
     // Eight numbers per post: on a phone each sits under its own label, and the column header row is gone.
     await ui(phone.page.locator('dl dt').first()).toBeVisible();
     await ui(phone.page.getByText('发布日期', { exact: true })).toBeHidden();
-    await ui(phone.page.getByText('平台不提供').first()).toBeVisible();
+    await ui(phone.page.getByText('未取到').first()).toBeVisible();
     expect(await pageWidth(phone.page)).toBe(360);
     const widest = await phone.page.locator('main li').evaluateAll(nodes => Math.max(...nodes.map(node => node.getBoundingClientRect().right)));
     expect(widest).toBeLessThanOrEqual(360);
@@ -242,3 +242,20 @@ it('weekly reviews: the settings sit beside the reading on a wide screen and fol
     } finally { await narrow.page.close(); }
   }
 }, 60000);
+
+it('keeps X impressions and both save scopes separate on a narrow screen', async () => {
+  const x = { ...series('c3', 'x'), source: 'postforme', metric: 'impressions',
+    weeks: [0, 1].map(i => ({ ...week(i), viewsMedian: null, impressionsMedian: 100 + i * 20,
+      engagementWithSaves: i ? 0.05 : null, engagementWithoutSaves: i ? null : 0.03 })) };
+  const { page, errors } = await open(360, 780, 'reduce', 0, { ...ANSWERS,
+    'publishMonitor.trend': { windowDays: 90, series: [series('c1','youtube'), x] } });
+  try {
+    await page.getByRole('button', { name: '测试品牌 · X', exact: true }).click();
+    await ui(page.getByText('每条展示中位数')).toBeVisible();
+    await ui(page.getByText('互动率（中位数）· 含收藏')).toBeVisible();
+    await ui(page.getByText('互动率（中位数）· 不含收藏')).toBeVisible();
+    await ui(page.getByText(/个百分点/)).toHaveCount(0);
+    expect(await pageWidth(page)).toBe(360);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);

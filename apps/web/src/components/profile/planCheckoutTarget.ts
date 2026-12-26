@@ -21,9 +21,13 @@ export function planCheckoutTarget(input: {
   if (walletRenewal && (!action.priorSubscriptionId || input.prior?.subscription_id !== action.priorSubscriptionId
     || input.prior.purchase_membership_level !== plan.level || !isOneTimeMembership(input.prior)
     || ['founder', 'founder_renewal'].includes(input.prior.offer_kind))) return null;
-  const firstMonth = !walletRenewal && input.goldFirstMonth && plan.level === 'gold' && billing === 'monthly';
+  const firstMonth = plan.pricingVersion !== 2 && !walletRenewal && input.goldFirstMonth && plan.level === 'gold' && billing === 'monthly';
   const founder = action.kind === 'founder_renewal' || input.founderSeats > 0 && plan.level === 'gold' && billing === 'yearly';
-  const quote = paywallQuote(plan, billing, { goldFirstMonthUsd: firstMonth ? GOLD_FIRST_MONTH_USD : null,
+  const legacyWallet = walletRenewal && plan.pricingVersion === 2 && input.prior?.pricingVersion !== 2;
+  if (legacyWallet && !input.prior?.renewalPrice) return null;
+  const terms = founderRenewal ? { ...plan, pricingVersion: 1 }
+    : legacyWallet ? { ...plan, price: input.prior!.renewalPrice! } : plan;
+  const quote = paywallQuote(terms, billing, { goldFirstMonthUsd: firstMonth ? GOLD_FIRST_MONTH_USD : null,
     founderUsd: founder ? GOLD_FOUNDER_YEAR_USD : null });
   if (!quote) return null;
   const upgrade = action.kind === 'upgrade' && action.priorSubscriptionId;
@@ -33,6 +37,7 @@ export function planCheckoutTarget(input: {
     `请在 ${new Date(founderRenewal.eligibleUntil).toLocaleDateString('zh-CN')} 前完成付款。`,
   ] : walletRenewal ? [
     `新一期从 ${new Date(input.prior!.entitlement_end).toLocaleDateString('zh-CN')} 接续，当前剩余会员期限保留。`,
+    ...(legacyWallet ? ['续买原套餐，按原标准价计费，不含新版赠送的数字人分钟。'] : []),
     '已有积分保留；新一期积分从新一期开始按月发放，本次付款不会提前发放新一期积分。',
   ] : undefined;
   const details = upgrade ? [

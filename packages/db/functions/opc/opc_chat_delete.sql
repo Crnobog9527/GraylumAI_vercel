@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.opc_chat_delete(a uuid, sid uuid, decision tex
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE s runtime_sessions; transcript text; messages bigint; notes bigint; drafts bigint; results bigint;
- token text; bytes bigint; doc uuid; compare_count bigint; topic uuid;
+ token text; bytes bigint; doc uuid; compare_count bigint; topic uuid; restricted boolean:=false;
 BEGIN
  PERFORM bill2_actor(a);
  IF decision IS NULL OR decision NOT IN ('preview','empty','save','discard') THEN RAISE EXCEPTION 'CONTENT_ERASURE_PREVIEW_CHANGED'; END IF;
@@ -31,6 +31,16 @@ BEGIN
   PERFORM p.id FROM artifact_projects p JOIN opc_drafts d ON d.project_id=p.id
    WHERE d.actor_id=a AND d.draft_id=topic FOR UPDATE OF p;
  END IF;
+ -- Re-check access for preview and save. A change between them changes the transcript token.
+ IF EXISTS(SELECT FROM turns t WHERE t.actor_id=a AND t.session_id=sid AND t.kind='report'
+           AND t.policy->>'freeReport'='true' AND t.delivered AND t.close_kind='completed') THEN
+  BEGIN
+   PERFORM report_membership_check(a);
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM<>'REPORT_MEMBERSHIP_REQUIRED' THEN RAISE; END IF;
+   restricted:=true;
+  END;
+ END IF;
  SELECT count(*) FILTER(WHERE part=1), count(*) FILTER(WHERE part=2), count(*) FILTER(WHERE part=3),
   count(*) FILTER(WHERE part IN (4,6)),count(*) FILTER(WHERE part=5),string_agg(label||E'\n'||body,E'\n\n' ORDER BY part,ord)
  INTO messages,notes,drafts,results,compare_count,transcript FROM (
@@ -41,8 +51,12 @@ BEGIN
     AND m.visible AND t.kind IS DISTINCT FROM 'minutes'
   -- Reports are hidden from chat history but readable in the positioning panel.
   -- Resolve each version through the canonical reader, including unpublished or stopped reports.
-  UNION ALL SELECT 6,t.id,'定位报告',turn_report_read(a,sid,NULL,t.id)->>'body'
-   FROM turns t WHERE t.actor_id=a AND t.session_id=sid AND t.kind='report'
+  UNION ALL SELECT 6,t.id,'定位报告',
+    CASE WHEN item->>'restrictedBody' IS NOT NULL AND item->>'delivered'='true' THEN
+     CASE WHEN restricted THEN '未订阅，未保存受限报告正文。' ELSE item->>'restrictedBody' END
+    ELSE item->>'body' END
+   FROM turns t CROSS JOIN LATERAL turn_report_read(a,sid,NULL,t.id) AS snapshot(item)
+   WHERE t.actor_id=a AND t.session_id=sid AND t.kind='report'
   UNION ALL SELECT 3,version,'选题草稿 · 第 '||version||' 版',body::text FROM opc_topic_draft_versions
    WHERE actor_id=a AND session_id=sid AND erased_at IS NULL AND body IS NOT NULL AND opc_source_allowed(a,source_version_id)
   UNION ALL SELECT (x->>'kind')::int,idx,'',x->>'text'
@@ -52,7 +66,8 @@ BEGIN
  ) parts WHERE body IS NOT NULL;
  token:=encode(sha256(convert_to(jsonb_build_array(a,sid,transcript,compare_count)::text,'UTF8')),'hex');
  IF decision='preview' THEN
-  RETURN jsonb_build_object('revision',token,'messages',messages,'notes',notes,'drafts',drafts,'results',results,'comparisons',compare_count);
+  RETURN jsonb_build_object('revision',token,'messages',messages,'notes',notes,'drafts',drafts,'results',results,'comparisons',compare_count)
+   || CASE WHEN restricted THEN '{"restrictedReport":true}'::jsonb ELSE '{}'::jsonb END;
  END IF;
  IF (decision='empty' AND (transcript IS NOT NULL OR compare_count>0)) OR
     (decision<>'empty' AND expected IS DISTINCT FROM token)

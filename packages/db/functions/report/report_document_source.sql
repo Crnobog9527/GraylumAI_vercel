@@ -13,10 +13,16 @@ DECLARE p artifact_projects;r artifact_rounds;source jsonb;spec jsonb;
  nt jsonb;gen_body text;gen_completeness text;gen_done boolean;
 BEGIN
  PERFORM bill2_actor(a);
- PERFORM id FROM profiles WHERE id=a FOR SHARE;
  -- CORE-PATH-V2 V2-12 B6: a report is found by its turn's request id (the page's handle for it); there is no other source.
  nt:=report_turn_source(a,eid);sid:=(nt->>'sessionId')::uuid;
  IF sid IS NULL THEN RAISE EXCEPTION 'REPORT_EXECUTION_REQUIRED'; END IF;
+ -- Free generation never grants access to the full document, even by direct execution id.
+ -- Check before session locks. A closed turn's policy cannot change between reads.
+ IF EXISTS (SELECT 1 FROM turns t WHERE t.actor_id=a AND t.id=(nt->>'turnId')::bigint AND t.kind='report'
+     AND t.policy->>'freeReport'='true') THEN
+  PERFORM report_membership_check(a);
+ END IF;
+ PERFORM id FROM profiles WHERE id=a FOR SHARE;
  PERFORM id FROM runtime_sessions WHERE id=sid AND actor_id=a FOR UPDATE;
  -- Read again under the session lock; a deleted conversation or an erasing account has no report to edit or publish.
  nt:=report_turn_source(a,eid);

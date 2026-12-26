@@ -150,7 +150,8 @@ it.each([[1440, 900], [1280, 640], [768, 900], [390, 844], [320, 640]])('%ix%i: 
   await tabs(page).getByRole('link', { name: '全平台复盘' }).click();
   await browserExpect(back(page)).toHaveText('返回作品');
   const wide = await page.evaluate(() => [...document.querySelectorAll('[data-workspace-v3] :is(header, main, h1, h2, button, a)')]
-    .filter(element => !element.closest('nav')).map(element => ({ name: element.textContent?.slice(0, 20), box: element.getBoundingClientRect() }))
+    // The pages and the platforms may be wider than a small phone: they scroll in their own row.
+    .filter(element => !element.closest('nav, [role=group]')).map(element => ({ name: element.textContent?.slice(0, 20), box: element.getBoundingClientRect() }))
     .filter(({ box }) => box.width > 0 && (box.left < 0 || box.right > innerWidth + 0.5)).map(({ name }) => name));
   expect(wide).toEqual([]);
   if (shots) await page.screenshot({ path: `${shots}/a-${width}x${height}.png` });

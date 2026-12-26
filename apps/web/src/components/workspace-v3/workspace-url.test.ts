@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { SAMPLE_WORKSPACE } from './sample-data';
-import { viewFromSearch, workspaceHref } from './workspace-url';
+import { viewFromCard, viewFromSearch, workspaceHref } from './workspace-url';
 
 const { brands } = SAMPLE_WORKSPACE;
 const read = (search: string) => {
@@ -29,4 +29,15 @@ it.each([
 
 it('has no page to show without a brand', () => {
   expect(viewFromSearch('?tab=works', [])).toBeNull();
+});
+
+describe('pressing a platform card', () => {
+  it('shows only it, and all platforms when pressed again', () => {
+    expect(viewFromCard({ tab: 'works', platform: 'all' }, 'tiktok')).toEqual({ tab: 'works', platform: 'tiktok' });
+    expect(viewFromCard({ tab: 'works', platform: 'tiktok' }, 'tiktok')).toEqual({ tab: 'works', platform: 'all' });
+    expect(viewFromCard({ tab: 'works', platform: 'tiktok' }, 'x')).toEqual({ tab: 'works', platform: 'x' });
+  });
+  it('enters the account when none of its pages is open, also for the platform last looked at', () => {
+    expect(viewFromCard({ tab: null, platform: 'tiktok' }, 'tiktok')).toEqual({ tab: 'goals', platform: 'tiktok' });
+  });
 });
