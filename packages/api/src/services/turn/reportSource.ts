@@ -4,7 +4,7 @@ import { snapshotSchema, type ArtifactSnapshot } from '../artifacts/public';
 import { workflowSchema } from '../artifacts/workflow';
 import { benchmarkReportFacts, benchmarkShortfallNote, confirmedReportFacts, frozenReport, type FrozenReport,
   type reportManifest } from '../report/contract';
-import type { TurnDatabase } from './db';
+import { TurnDatabaseError, type TurnDatabase } from './db';
 
 /*
  * CORE-PATH-V2 V2-7a, controller 10-30 (B1): what a report reads before it opens, by the actor's own keys, so turn_open's
@@ -17,7 +17,7 @@ import type { TurnDatabase } from './db';
  * and the open are not one transaction: an evidence deleted in between (milliseconds) still yields a report the user pays for,
  * which cannot be repeated to Graylum's loss (AGENTS 5); the deletion itself is never undone by it.
  */
-export type ReportSource = { snapshot: ArtifactSnapshot; manifest: z.infer<typeof reportManifest>; facts: string;
+export type ReportSource = { freeReport?: boolean; snapshot: ArtifactSnapshot; manifest: z.infer<typeof reportManifest>; facts: string;
   benchmarks: string | null; shortfall: string | null; frozen: FrozenReport; moduleId: string };
 
 const shortfallRead = z.object({ rounds: z.number().int(), qualified: z.number().int(),
@@ -25,10 +25,16 @@ const shortfallRead = z.object({ rounds: z.number().int(), qualified: z.number()
   .passthrough();
 
 export async function readReportSource(db: TurnDatabase, input: { actorId: string; sessionId: string; projectId: string;
-  roundId: string; moduleId: string }): Promise<ReportSource> {
+  roundId: string; moduleId: string }, pricingV2 = false): Promise<ReportSource> {
   // Membership as the old admission checked it (#1523 review): the cached level alone may outlive an expired or refunded
   // subscription; turn_open re-checks the cached level under its locks.
-  await db.reportMembership(input);
+  let freeReport = false;
+  try { await db.reportMembership(input); }
+  catch (error) {
+    // Never grant paid access on error. SQL separately checks free status under lock and claims a daily slot.
+    if (!pricingV2 || !(error instanceof TurnDatabaseError) || error.code !== 'REPORT_MEMBERSHIP_REQUIRED') throw error;
+    freeReport = true;
+  }
   const source = await db.reportSource(input);
   const snapshot = snapshotSchema.parse(source.snapshot);
   const manifest = workflowSchema.parse(source.workflow).reportGeneration;
@@ -52,6 +58,6 @@ export async function readReportSource(db: TurnDatabase, input: { actorId: strin
     snapshotHash: source.snapshotHash, packageHash: snapshot.packageHash, workflowHash: snapshot.workflowHash,
     templateHash: snapshot.templateHash, sections: manifest.sections, maxCharacters: manifest.maxCharacters,
     benchmarkHash: table.hash, ...(manifest.data ? { data: manifest.data } : {}) });
-  return { snapshot, manifest, facts: facts.serialized, benchmarks: table.serialized, moduleId: input.moduleId,
+  return { freeReport, snapshot, manifest, facts: facts.serialized, benchmarks: table.serialized, moduleId: input.moduleId,
     shortfall: benchmarkShortfallNote(table.serialized, required), frozen };
 }

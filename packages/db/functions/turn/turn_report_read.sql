@@ -26,6 +26,8 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('turnId', t.id, 'requestId', t.request_id, 'state', t.state, 'closeKind', t.close_kind, 'delivered', t.delivered AND t.close_kind = 'completed',
     'chargedCredits', t.charged_credits, 'settlement', t.settlement, 'fixedCredits', (t.policy->>'fixedCredits')::int,
-    'stopChargeable', (t.policy->>'stopChargeable')::boolean, 'report', t.policy->'report', 'body', body,
-    'openedAt', t.opened_at, 'closedAt', t.closed_at);
+    'stopChargeable', (t.policy->>'stopChargeable')::boolean, 'report', t.policy->'report', 'body', CASE WHEN t.policy->>'freeReport' = 'true' THEN NULL ELSE body END,
+    'openedAt', t.opened_at, 'closedAt', t.closed_at)
+    -- Only the service role reads this field. Old API clients strip unknown fields.
+    || CASE WHEN t.policy->>'freeReport' = 'true' THEN jsonb_build_object('restrictedBody', body) ELSE '{}'::jsonb END;
 END $function$;

@@ -38,10 +38,15 @@ BEGIN
  IF o.item_type='credit_package' THEN
   IF o.auto_renew OR p_subscription IS NOT NULL THEN RAISE EXCEPTION 'PAY_WAFFO_PAYMENT_CONFLICT'; END IF;
   n:=(o.purchase_snapshot->>'credits')::integer+(o.purchase_snapshot->>'bonus_credits')::integer;
+  IF o.purchase_snapshot->>'packKind'='avatar' THEN
+   IF n<>0 OR NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='public.payment_orders'::regclass
+     AND tgname='avatar_payment_event' AND tgenabled IN ('O','A')) THEN RAISE EXCEPTION 'AVATAR_GRANT_UNAVAILABLE'; END IF;
+  ELSE
   INSERT INTO credit_transactions(user_id,amount,type,ledger_type,source_type,source_order_id,idempotency_key,
     balance_before,balance_after,description) VALUES(actor.id,n,'purchase','grant','payment_order',o.id,
     'method-package:'||o.id,actor.credits,actor.credits+n,'Paid credit package') RETURNING id INTO tx;
   UPDATE profiles SET credits=credits+n WHERE id=actor.id;
+  END IF;
  ELSE
   IF p_start IS NULL OR p_end IS NULL OR p_end<=p_start THEN RAISE EXCEPTION 'PAY_WAFFO_TERM_INVALID'; END IF;
   IF o.method_transition='wallet_renewal' THEN

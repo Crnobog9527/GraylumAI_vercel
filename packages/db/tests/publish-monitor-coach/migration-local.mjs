@@ -202,8 +202,9 @@ try {
     const on = (days) => new Date(Date.parse(post.postedAt.slice(0, 10)) + days * 86_400_000).toISOString().slice(0, 10);
     if (fact.day7) {
       day7++;
+      const metric = post.platform === 'x' ? 'impressions' : 'views';
       if (fact.day7_on === on(7)) assert.deepEqual(fact.day7, truth.day7);
-      else assert.ok([on(8), on(9)].includes(fact.day7_on) && fact.day7.views >= truth.day7.views);
+      else assert.ok([on(8), on(9)].includes(fact.day7_on) && fact.day7[metric] >= truth.day7[metric]);
     }
     if (fact.import_cumulative && post.visibility === 'cumulative_at_import') {
       imported++; assert.deepEqual(fact.import_cumulative, truth.cumulativeAtImport.metrics);
@@ -229,7 +230,7 @@ try {
       && Date.parse(p.postedAt) >= since);
     assert.ok(Math.abs(conn.posts.length - truth.length) <= 2, `${conn.platform} ${conn.posts.length} vs ${truth.length}`);
     assert.ok(conn.posts.every(p => Date.parse(p.postedAt) >= since - 86_400_000));
-    assert.ok(conn.posts.some(p => p.day7 && Number.isFinite(p.day7.views)), conn.platform);
+    assert.ok(conn.posts.some(p => p.day7 && Number.isFinite(p.day7[conn.platform === 'x' ? 'impressions' : 'views'])), conn.platform);
     const spec = dataset.accounts.find(a => a.key === key).connections.find(x => x.platform === conn.platform);
     if (!spec.followersProvided) assert.deepEqual(conn.followers, []);
     else assert.ok(conn.followers.length > 0 && conn.followers.every(f => Number.isFinite(f.value)), conn.platform);
@@ -252,6 +253,14 @@ try {
    confirmed_at,review_run_id) VALUES($1,$2,$3,'xiaohongshu','manual','{"bounce_2s":0.6}','开头第一句',current_date,now(),$4)`,
   [sim, businesses.A, anyPost, runId]);
   const pack = await svc('SELECT publish_monitor_review_pack_rows($1,$2,30) v', [sim, businesses.A]);
+  const sources = await v('SELECT jsonb_object_agg(id,source) v FROM social_posts WHERE actor_id=$1', [sim]);
+  assert.ok(pack.facts.every(f => f.source === sources[f.postId] && f.source !== undefined));
+  const chatSession = await v(`INSERT INTO runtime_sessions(id,actor_id,start_request_id,start_payload,scope)
+    VALUES(gen_random_uuid(),$1,gen_random_uuid(),'{}','{"kind":"positioning_draft"}') RETURNING id v`, [sim]);
+  const chat = await svc('SELECT coach_pack_turn_read($1,$2,$3) v', [sim, chatSession, businesses.A]);
+  assert.ok(chat.rows.facts.length && chat.rows.facts.every(f => f.source === sources[f.postId] && f.source !== undefined));
+  assert.equal((await svc('SELECT coach_pack_turn_read($1,$2,$3) v', [gold, chatSession, businesses.A])).kind, 'unavailable');
+  report.checks.push('scheduled and chat reviews preserve post sources and reject another actor’s session');
   assert.ok(pack.facts.some(f => Date.parse(f.postedAt) < Date.now() - 100 * 86_400_000));
   assert.equal(pack.experiments.length, 1); assert.equal(pack.diagnostics[0].openingText, '开头第一句');
   assert.equal(pack.diagnostics[0].dropSecond, null);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ retrieve: vi.fn(), scope: vi.fn(), rpc: vi.fn() }));
 vi.mock('../stripe', () => ({ getStripeClient: () => ({ prices: { retrieve: mocks.retrieve } }) }));
 vi.mock('./stripeCheckoutPersistence', () => ({ resolveStripeScope: mocks.scope }));
-import { loadConfiguredStripePrices, loadCurrentStripePrices, loadMemberPackReadiness, saveStripeCatalog } from './stripeCatalog';
+import { hydrateStripeCatalogPrices, loadConfiguredStripePrices, loadCurrentStripePrices, loadMemberPackReadiness, saveStripeCatalog } from './stripeCatalog';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -93,6 +93,21 @@ describe('Stripe catalog authority', () => {
       p_values: { price: 2999 }, p_prices: { one_time: null },
     }));
     expect(mocks.retrieve).not.toHaveBeenCalled();
+  });
+  it('hydrates each admin row from its own version, never falling back to another version', async () => {
+    const rows = [{ id: 'old', pricing_version: 1 }, { id: 'new', pricing_version: 2 }];
+    const refs = rows.flatMap(({ id }) => [1, 2].map(pricing_version => ({
+      membership_plan_id: id, billing_cycle: 'monthly', pricing_version, external_id: `price_${id}_${pricing_version}`,
+    })));
+    refs.push({ ...refs[2], billing_cycle: 'yearly' });
+    const query = { select: () => query, eq: () => query, in: async () => ({ data: refs, error: null }) };
+    const read = () => hydrateStripeCatalogPrices({ db: { from: () => query } as never, kind: 'membership_plan', rows });
+    await expect(read()).resolves.toMatchObject([
+      { stripe_monthly_price_id: 'price_old_1', stripe_yearly_price_id: null },
+      { stripe_monthly_price_id: 'price_new_2', stripe_yearly_price_id: null },
+    ]);
+    refs.push({ ...refs[3], external_id: 'price_duplicate' });
+    await expect(read()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
   });
   it('keeps standard catalog prices separate from current promotional offers', async () => {
     const rows = ['standard', 'gold_first30', 'founder'].map(offer => ({

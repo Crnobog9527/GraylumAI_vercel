@@ -54,7 +54,11 @@ export function useReportGen(input: { draftId: string; sessionId: string; projec
   // The status read settles the fixed price (0295: charged or refunded): the cached balance is stale until it is read again.
   const settledFee = shown?.fee && shown.fee.state !== "held" ? shown.fee.state : null;
   useEffect(() => { if (settledFee) void utils.credits.getBalance.invalidate(); }, [settledFee, executionId, utils]);
+  const refreshQuote = (code: unknown) => {
+    if (code === "REPORT_PRICE_CHANGED" || code === "REPORT_DAILY_LIMIT") void utils.runtime.reportAvailable.invalidate();
+  };
   const refuse = (result: unknown) => {
+    if (result && typeof result === "object" && "code" in result) refreshQuote(result.code);
     const refusal = reportResultRefusal(result);
     if (refusal) setRefusal(refusal);
   };
@@ -85,7 +89,10 @@ export function useReportGen(input: { draftId: string; sessionId: string; projec
       });
       refuse(result);
     } catch (cause) {
-      if (cause instanceof TurnRefused) setRefusal(reportStartRefusal(new Error(cause.code)));
+      if (cause instanceof TurnRefused) {
+        refreshQuote(cause.code);
+        setRefusal(reportStartRefusal(new Error(cause.code)));
+      }
     } finally {
       setStreaming(false);
       await turn.refetch();
@@ -165,7 +172,7 @@ export function useReportGen(input: { draftId: string; sessionId: string; projec
   };
 
   return {
-    executionId, status: shown, live, streaming, refusal, offer,
+    executionId, refreshReport: reread, status: shown, live, streaming, refusal, offer,
     start: () => void run("start"),
     restart: () => void run("restart"),
     stop: () => void stop(),

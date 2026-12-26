@@ -22,7 +22,8 @@ export type Review = { id: string; periodStart: string; status: 'claimed' | 'com
   /** Brand coach reviews: which rhythm and which brand (absent or weekly without a brand: the plain weekly review). */
   cadence?: string; businessName?: string | null };
 
-type Row = { postId: string; title: string; ageDays: number; status: 'available' | 'too_new' | 'insufficient_samples';
+type Row = { engagement_basis?: { includeSaves: boolean; denominator: string };
+  postId: string; title: string; ageDays: number; status: 'available' | 'too_new' | 'insufficient_samples';
   comparisons: Record<string, { value: number; median: number; samples: number; relative: 'above' | 'below' | 'same' }> };
 type Week = { start: string; end: string; published: number; matched_posts: number; status: string };
 const RELATIVE = { above: '高于', below: '低于', same: '持平' } as const;
@@ -196,8 +197,11 @@ function AgeTable({ rows }: { rows: Row[] }) {
     const row = rows.find(r => r.postId === postId && r.ageDays === age);
     if (!row) return '—';
     if (row.status !== 'available') return STATUS[row.status];
+    const er = row.engagement_basis;
+    const label = (key: string) => key === 'engagement_rate' && er
+      ? '互动率（' + (er.includeSaves ? '含收藏' : '不含收藏') + '，按' + metricLabel(er.denominator) + '）' : metricLabel(key);
     return Object.entries(row.comparisons).map(([metric, c]) =>
-      `${metricLabel(metric)} ${formatMetric(metric, c.value)}（${RELATIVE[c.relative]}中位数 ${formatMetric(metric, c.median)}）`).join('；');
+      `${label(metric)} ${formatMetric(metric, c.value)}（${RELATIVE[c.relative]}中位数 ${formatMetric(metric, c.median)}）`).join('；');
   };
   return (
     <div className="overflow-x-auto">

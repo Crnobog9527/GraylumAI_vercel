@@ -1,4 +1,5 @@
 import { paymentDisputesRouter } from './routers/paymentDisputes';
+import { firstLoopRouter } from './routers/firstLoop';
 import { avatarVideoRouter } from './routers/avatarVideo';
 import { researchRouter } from './routers/research';
 import { libraryRouter } from './routers/library';
@@ -44,6 +45,7 @@ import { fusionReviewRouter } from './routers/fusionReview';
 import { fusionCompareRouter } from './routers/fusionCompare';
 import { connectorsRouter } from './routers/connectors';
 import { chatPhotosRouter } from './routers/chatPhotos';
+import { positioningTrialRouter } from './routers/positioningTrial';
 import { workspaceV3Router } from './routers/workspaceV3';
 import { growthRouter } from './routers/growth';
 
@@ -55,6 +57,7 @@ import { growthRouter } from './routers/growth';
 export const appRouter = router({
   chat: chatRouter,
   avatarVideo: avatarVideoRouter,
+  firstLoop: firstLoopRouter,
   user: userRouter,
   analytics: analyticsRouter,
   credits: creditsRouter,
@@ -99,6 +102,7 @@ export const appRouter = router({
   connectors: connectorsRouter,
   chatPhotos: chatPhotosRouter,
   workspaceV3: workspaceV3Router,
+  positioningTrial: positioningTrialRouter,
   // GROWTH-LOOP (unfinished): off outside the workspace_v3 list.
   growth: growthRouter,
 });

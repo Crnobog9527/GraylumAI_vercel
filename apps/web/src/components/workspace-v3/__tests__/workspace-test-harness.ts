@@ -49,7 +49,7 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(): Promise<string> {
+export async function buildWorkspacePage(extraClient = ""): Promise<string> {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
@@ -60,6 +60,7 @@ export async function buildWorkspacePage(): Promise<string> {
       const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
+      if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + extraClient;
       if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
       if (id !== entry) return undefined;
       return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';

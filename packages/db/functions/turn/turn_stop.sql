@@ -13,7 +13,8 @@ BEGIN
   IF p_stop_at IS NOT NULL AND p_stop_at < 0 THEN RAISE EXCEPTION 'TURN_STOP_INVALID' USING ERRCODE='22023'; END IF;
   SELECT * INTO t FROM turns WHERE actor_id = p_actor_id AND id = p_turn_id;
   IF t.id IS NULL THEN RAISE EXCEPTION 'TURN_DENIED' USING ERRCODE='42501'; END IF;
-  IF t.kind <> 'report' THEN RAISE EXCEPTION 'TURN_STOP_NOT_ALLOWED' USING ERRCODE='42501'; END IF;
+  -- Free readers only receive the diagnosis on completion. Closing the UI leaves generation running.
+  IF t.kind <> 'report' OR t.policy->'freeReport' = 'true'::jsonb THEN RAISE EXCEPTION 'TURN_STOP_NOT_ALLOWED' USING ERRCODE='42501'; END IF;
   -- Lock order as turn_open, turn_close and the erasure functions: the account, the session, the turn. The account row also
   -- serializes this account's stops, so two stops at once never both count as free.
   PERFORM 1 FROM profiles WHERE id = p_actor_id FOR UPDATE;

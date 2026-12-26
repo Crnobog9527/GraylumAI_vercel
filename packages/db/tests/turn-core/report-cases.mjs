@@ -137,6 +137,42 @@ export async function reportCases(t){
   }finally{await p1.end();await p2.end();}
   report.checks.push('a complete report pays 500 once, its text is stored hidden from history and read back; same request replays, a double click and two concurrent starts freeze once; a standing report blocks a second paid start, on either path, both ways (old-path held or charged blocks a turn; a turn going or delivered blocks the old hold; refunded or stopped do not)');
  }
+ // A free report must not silently disappear from save-before-delete. A change of access invalidates the preview.
+ await c.query(`insert into membership_plans(name,level,allow_fusion_review,allow_fusion_compare,library_storage_bytes)
+  values('Report export fixture','free',false,false,1048576) on conflict(level) do nothing`);
+ for(const upgraded of [false,true]){
+  const a=await account(1000),src=await reportSource(a),o=await openReport(a,src);
+  await begin(a,o.turnId,1,{upper:0.05});await record(a,o.turnId,1,{n:0.03});
+  await closeReport(a,o.turnId,'completed',{text:body,delivered:true});
+  await c.query(`update turns set policy=policy||'{"freeReport":true}'::jsonb where id=$1`,[o.turnId]);
+  await c.query("update profiles set membership_level='free' where id=$1",[a.actor]);
+  const enabled=await one("select value v from system_settings where key='library_upload_enabled'");
+  const deletion=(decision,revision=null)=>one('select opc_chat_delete($1,$2,$3,$4) v',[a.actor,src.session,decision,revision]);
+  await c.query("update system_settings set value='true' where key='library_upload_enabled'");
+  try{
+   await c.query('set role service_role');
+   const preview=await deletion('preview');
+   assert.equal(preview.restrictedReport,true);
+   assert.ok(preview.results>=1);
+   if(upgraded){
+    await c.query('reset role');
+    await c.query("update profiles set membership_level='gold' where id=$1",[a.actor]);
+    await c.query('set role service_role');
+    assert.match(await refusal(deletion('save',preview.revision)),/CONTENT_ERASURE_PREVIEW_CHANGED/);
+   }
+   const current=await deletion('preview');
+   assert.equal(!!current.restrictedReport,!upgraded);
+   await deletion('save',current.revision);
+   await c.query('reset role');
+   const saved=await one("select string_agg(body,'' order by ordinal) v from library_document_segments where actor_id=$1",[a.actor]);
+   assert.equal(saved.includes(body),upgraded);
+   assert.equal(saved.includes('未保存受限报告正文'),!upgraded);
+  }finally{
+   await c.query('reset role');
+   await c.query("update system_settings set value=$1 where key='library_upload_enabled'",[enabled]);
+  }
+ }
+ report.checks.push('free export warns without leaking, upgrade preserves report and requires a fresh preview');
  // 3. Nothing delivered pays nothing (Owner 10-17): cut off, failed, interrupted, deleted; settled now even with an unknown cost.
  {
   const a=await account(1000);
@@ -243,6 +279,20 @@ export async function reportCases(t){
   assert.equal(policy.reportGeneration.roundId,src.round,'the report identity is frozen with the closed turn');
   const read=await doc(a,request,'read');
   assert.deepEqual([read.body,read.candidate,read.finalized,read.completeness,read.revision],[body,true,false,'complete',0]);
+  // Simulate the free admission flag without enabling the pricing switch.
+  await c.query(`update turns set policy=policy||'{"freeReport":true}'::jsonb where id=$1`,[o.turnId]);
+  await c.query("update profiles set membership_level='free' where id=$1",[a.actor]);
+  const hidden=await one('select turn_report_read($1,$2,$3,$4) v',[a.actor,src.session,src.round,o.turnId]);
+  assert.equal(hidden.body,null);
+  assert.equal(hidden.restrictedBody,body);
+  await c.query('set role service_role');
+  try{for(const action of ['read','save','finalize']){
+   assert.match(await refusal(doc(a,request,action,randomUUID(),0,'overwrite')),/REPORT_MEMBERSHIP_REQUIRED/);
+  }}finally{await c.query('reset role');}
+  await c.query("update profiles set membership_level='gold' where id=$1",[a.actor]);
+  await c.query('set role service_role');
+  try{assert.equal((await doc(a,request,'read')).body,body);}finally{await c.query('reset role');}
+  await c.query("update turns set policy=policy-'freeReport' where id=$1",[o.turnId]);
   const edited=body.replace('Second part.','Second part, edited.');
   const saved=await doc(a,request,'save',randomUUID(),0,edited);
   assert.deepEqual([saved.body,saved.revision,saved.manuallyEdited],[edited,1,true]);

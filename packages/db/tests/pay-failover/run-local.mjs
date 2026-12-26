@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Local disposable PostgreSQL only. No credentials, remote database, or provider API.
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -46,6 +46,10 @@ try {
   fingerprint:process.argv.includes('--quick')?undefined:fingerprint});
  assert.equal(report.failed,null,JSON.stringify(report));
  const before=fingerprint();sql(read('packages/db/migrations/0578_waffo_primary.sql'));
+ // The new terms supersede the purchase, delivery and refund functions in 0578.
+ const latest=readdirSync(resolve(root,'packages/db/migrations')).filter(f=>/^\d{4}_pricing_orders\.sql$/.test(f));
+ assert.equal(latest.length,1);
+ sql(read('packages/db/migrations/'+latest[0]));
  assert.deepEqual(fingerprint(),before,'repeat migration preserves complete structure');
  const port=Number(docker(['port',name,'5432/tcp']).split(':').at(-1));
  const connect=async()=>{

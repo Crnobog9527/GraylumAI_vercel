@@ -30,6 +30,13 @@ describe('ordinary wallet renewal checkout target', () => {
     billing_cycle: 'monthly', offer_kind: 'gold_first30', entitlement_end: '2026-11-21T00:00:00Z',
     auto_renew: false, cancel_at_period_end: true };
   const action = { kind: 'wallet_renewal' as const, label: '改为年付', disabled: false as const, priorSubscriptionId: prior.subscription_id };
+  it('quotes the paid term version on a catalog change', () => {
+    const input = { plan: { ...plan, pricingVersion: 2, price: { monthly: 599, yearly: 5990 } },
+      billing: 'yearly' as const, action, prior, goldFirstMonth: false, founderSeats: 5 };
+    expect(planCheckoutTarget(input)).toBeNull();
+    expect(planCheckoutTarget({ ...input, prior: { ...prior, renewalPrice: { monthly: 69, yearly: 621 } } })?.price).toContain('$621');
+    expect(planCheckoutTarget({ ...input, prior: { ...prior, pricingVersion: 2 } })?.purchase.offer).toBe('standard');
+  });
   it('explains preserved time and delayed monthly credits, and names the source term', () => {
     const target = planCheckoutTarget({ plan, billing: 'yearly', action, prior, goldFirstMonth: true, founderSeats: 0 });
     expect(target?.purchase).toEqual({ itemType: 'membership_plan', itemId: plan.id, billingCycle: 'yearly',

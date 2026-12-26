@@ -9,7 +9,7 @@ import { refusalsMigration } from '../refusal-codes/migration.mjs';
 import { localDb, read, root } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
 import { growthMigration } from '../growth-loop/fixtures.mjs';
-import { fixtureSql, scheduleMigrationPath } from './fixtures.mjs';
+import { fixtureSql, catalogMigrationPath, scheduleMigrationPath } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0274_publish_monitor_publish.sql';
 const priceMigrationPath = 'packages/db/migrations/0392_publish_monitor_price_site_unit.sql';
@@ -91,6 +91,7 @@ try {
   await c.query(refusalsMigration()); // the publish-job refusals answer PT409 (0274 replays them with 40001)
   await c.query(read(scheduleMigrationPath())); // PUBLISH-SCHEDULE redefines the view, close, record and webhook result
   await c.query(read('packages/db/migrations/0550_membership_catalog_entitlements.sql')); // restore the later catalog definition
+  await c.query(read(catalogMigrationPath()));
   await c.query(read(growthMigration())); // GROWTH-LOOP redefines the two erasure functions the schedule migration brings back
   assert.deepEqual(await v(catalogSql), before);
   report.checks.push('0274 and the site-wide price migration run twice with an unchanged catalog');

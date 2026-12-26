@@ -11,7 +11,8 @@ AS $function$
 DECLARE fixed integer := coalesce((t.policy->>'fixedCredits')::int, p_held); chargeable boolean := (t.policy->>'stopChargeable')::boolean;
 BEGIN
   IF p_kind = 'completed' THEN charge := CASE WHEN p_delivered THEN least(fixed, p_held) ELSE 0 END; settle_now := true;
-  ELSIF p_kind <> 'stopped' THEN charge := 0; settle_now := true;
+  -- Also cover in-flight stops recorded before admission of stops was disabled.
+  ELSIF p_kind <> 'stopped' OR t.policy->'freeReport' = 'true'::jsonb THEN charge := 0; settle_now := true;
   ELSIF chargeable IS NULL THEN
     charge := public.turn_user_charge(t.actor_id, t.id, 'stopped', false, false, p_credits, p_held, fixed, p_at); settle_now := false;
   ELSE charge := CASE WHEN chargeable THEN least(p_credits, p_held, fixed) ELSE 0 END; settle_now := NOT chargeable;

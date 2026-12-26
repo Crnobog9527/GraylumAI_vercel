@@ -37,3 +37,19 @@ describe('payment contract boundary', () => {
     expect(paymentAmountFactsSchema.parse([{ ...fact, kind: 'net', amount: '-0.125' }])[0]?.amount).toBe('-0.125');
   });
 });
+
+describe('versioned purchase terms', () => {
+  const pack = { ...quote, pricingVersion: 2, packKind: 'avatar', avatarSeconds: 600, price: '69.00',
+    item_type: 'credit_package', billing_cycle: 'one_time', discount: '0.00', credits: 0, bonus_credits: 0 };
+  it('rejects hybrid or discounted duration grants', () => {
+    expect(freezePurchaseSnapshot(pack).avatarSeconds).toBe(600);
+    for (const patch of [{ pricingVersion: undefined }, { discount: '6.90' }, { credits: 1 }, { avatarSeconds: 1800 }]) {
+      expect(purchaseSnapshotSchema.safeParse({ ...pack, ...patch }).success).toBe(false);
+    }
+  });
+  it('keeps seconds monthly for annual orders', () => {
+    const annual = { ...quote, pricingVersion: 2, avatarSeconds: 1800, credits: 360000, bonus_credits: 0 };
+    expect(freezePurchaseSnapshot(annual).avatarSeconds).toBe(1800);
+    expect(purchaseSnapshotSchema.safeParse({ ...annual, credits: 30000 }).success).toBe(false);
+  });
+});
