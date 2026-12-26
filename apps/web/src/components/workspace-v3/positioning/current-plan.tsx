@@ -17,7 +17,7 @@ function ReportLink({ businessId, started }: { businessId: string; started: bool
   const direct = brand?.currentSourceVersionId && draft;
   return <>
     <p>{started ? '计划还没确认。' : '还没有目标。'}在本账号的定位定稿页查看首月建议，确认后才会保存。</p>
-    <Link prefetch={false} className="inline-flex min-h-11 items-center underline"
+    <Link prefetch={false} className="inline-flex min-h-11 items-center underline! underline-offset-4"
       href={direct ? `/app/positioning/${direct.draftId}#positioning-next-step` : '/app/positioning'}>
       {direct ? '打开定位定稿页' : '去定位页'}</Link>
   </>;

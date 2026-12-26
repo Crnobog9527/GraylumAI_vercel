@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { refusalsMigration } from '../refusal-codes/migration.mjs';
 import { localDb, read, root } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { growthMigration } from '../growth-loop/fixtures.mjs';
+import { growthSql } from '../growth-loop/fixtures.mjs';
 import { fixtureSql, catalogMigrationPath, scheduleMigrationPath } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0274_publish_monitor_publish.sql';
@@ -92,7 +92,7 @@ try {
   await c.query(read(scheduleMigrationPath())); // PUBLISH-SCHEDULE redefines the view, close, record and webhook result
   await c.query(read('packages/db/migrations/0550_membership_catalog_entitlements.sql')); // restore the later catalog definition
   await c.query(read(catalogMigrationPath()));
-  await c.query(read(growthMigration())); // GROWTH-LOOP redefines the two erasure functions the schedule migration brings back
+  await c.query(growthSql()); // GROWTH-LOOP redefines the two erasure functions the schedule migration brings back
   assert.deepEqual(await v(catalogSql), before);
   report.checks.push('0274 and the site-wide price migration run twice with an unchanged catalog');
   // The global BILL-UNIT rows (Owner 2026-10-01: q=100, formal m=6); publishing follows them.

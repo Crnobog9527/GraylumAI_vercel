@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { workspaceHref } from '@/components/workspace-v3/workspace-url';
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
-import { isPlatformId } from '@/components/workspace-v3/platforms';
+import { localDate } from '@repo/api/src/shared/growth';
+import { reportPlatform } from './auto-account';
+import { PLATFORM_IDS, isPlatformId } from '@/components/workspace-v3/platforms';
 import { FirstGoal } from '@/components/workspace-v3/positioning/first-goal';
 import { FirstPlan } from '@/components/workspace-v3/positioning/first-plan';
 import { savedFormalStrategy, type FormalReport } from './saved-report';
@@ -16,10 +18,10 @@ export function planSource(report: FormalReport) {
   const { platforms, content, topics } = saved.data.data;
   if (!Array.isArray(platforms) || !Array.isArray(topics) || !Array.isArray(content?.pillars)) return null;
   const main = platforms.filter(p => p?.role === 'main');
-  const platform = main.length === 1 && typeof main[0]?.platform === 'string' ? main[0].platform.trim().toLowerCase() : '';
+  const platform = main.length === 1 && typeof main[0]?.platform === 'string' ? reportPlatform({ platforms: main }, PLATFORM_IDS) : null;
   const directions = content.pillars.filter(d => typeof d === 'string' && d.trim());
   const title = topics[0]?.title;
-  if (!isPlatformId(platform) || !directions.length || typeof title !== 'string' || !title.trim()) return null;
+  if (!platform || !isPlatformId(platform) || !directions.length || typeof title !== 'string' || !title.trim()) return null;
   return { platform, directions, firstTitle: title.trim(), positioningVersionId: report.id };
 }
 
@@ -57,38 +59,64 @@ function BrandPlan({ draftId, source, busy }: { draftId: string; source: Source;
   const brand = currentBrand(businesses.data ?? [], draftId, source.positioningVersionId);
   if (!brand) return <p role="status">请打开当前品牌最新定稿的报告。</p>;
   if (!['pro', 'gold'].includes(membership.data?.level ?? '')) return <p role="status">订阅后可启用首月目标和计划。</p>;
-  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy}/>;
+  const stillCurrent = async () => {
+    const result = await businesses.refetch();
+    return !result.isError && currentBrand(result.data ?? [], draftId, source.positioningVersionId)?.businessId === brand.businessId;
+  };
+  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy} stillCurrent={stillCurrent}/>;
 }
 
-function Plan({ brand, source, busy }: { brand: Brand; source: Source; busy: boolean }) {
+function Plan({ brand, source, busy, stillCurrent }: {
+  brand: Brand; source: Source; busy: boolean; stillCurrent: () => Promise<boolean>;
+}) {
   const { businessId } = brand;
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
   const [blocked, setBlocked] = useState(false);
+  const [dateChanged, setDateChanged] = useState(false);
   const facts = summary.data;
   const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
   if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
   if (summary.isError) return <p role="alert">暂时读不到目标和计划。{reload}</p>;
   if (!summary.isFetchedAfterMount || !facts) return <p role="status">正在读取目标和计划…</p>;
   if (facts.businessId !== businessId) return null;
+  const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const day = localDate(facts.asOf, zone);
   const save = async (write: () => Promise<unknown>) => {
+    setDateChanged(false);
+    // A foreground tab can cross midnight without a focus event. Read the server clock before either write.
+    const [result, current] = await Promise.all([summary.refetch(), facts.stage ? stillCurrent() : true]);
+    const latest = result.data;
+    if (!current || result.isError || !latest || latest.businessId !== businessId) {
+      setBlocked(true);
+      throw new Error('GROWTH_UNAVAILABLE');
+    }
+    if (latest.stage?.id !== facts.stage?.id || latest.stage?.revision !== facts.stage?.revision ||
+        latest.stage?.planRevision !== facts.stage?.planRevision) return;
+    if (localDate(latest.asOf, zone) !== day) {
+      setDateChanged(true);
+      return;
+    }
     try {
       await write();
     } catch (error) {
       if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
         setBlocked(true);
-      else await summary.refetch();
+      else {
+        const check = await summary.refetch();
+        if (check.data && localDate(check.data.asOf, zone) !== day) setDateChanged(true);
+      }
       throw error;
     }
-    const result = await summary.refetch();
-    if (result.isError || !result.data) throw new Error('GROWTH_UNAVAILABLE');
+    const saved = await summary.refetch();
+    if (saved.isError || !saved.data) throw new Error('GROWTH_UNAVAILABLE');
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
-  const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
     <legend>{brand.name} · {zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
+    {dateChanged && <p role="status">日期已变化，请查看更新后的安排并再次确认。</p>}
     {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
       save={input => save(() => slots.mutateAsync(input))}/> :
       <FirstGoal {...common} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
