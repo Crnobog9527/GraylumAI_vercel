@@ -35,7 +35,7 @@ export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility',
   'chat-photos', 'view', 'shared', // chat photos (Owner 2026-11-13)
   'avatar-video', // AVATAR-VIDEO studio
   'avatars', // avatar reads through the site (STORAGE-R2)
-  'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
+  'first-loop', 'forgot-password', 'fusion-recovery', 'graylum-vs-chatgpt', 'ig-jingying', 'landing',
   'library', 'library-cleanup', 'login', 'maintenance', 'marketplace', 'models', 'orders', 'packages', 'payment-notices', 'performance',
   'plan', 'positioning', 'postforme', 'preview', 'publish', 'publish-monitor', 'publish-schedule', 'pricing', 'privacy', 'profile', 'prompts',
   'refund', 'refund-policy', 'refunds',
@@ -43,7 +43,7 @@ export const APP_SEGMENTS = new Set(['about', 'acceptable-use', 'accessibility',
   'requests', 'reset-password', 'review', 'runtime', 'runtime-recovery', 'scan-check', 'search', 'secrets', 'settings', 'shequn-jingying', 'shequn-xingxiao',
   'skills', 'social-monitor', 'start', 'stop', 'stream', 'stripe', 'terms', 'tickets', 'topic', 'topics', 'transactions', 'trpc', 'turn', 'upload', 'users',
   'ticket-attachments-cleanup',
-  'verify-email', 'waffo', 'webhook', 'workbench', 'zh-tw', 'zimeiti-jingying', 'zimeiti-kecheng',
+  'verify-email', 'waffo', 'webhook', 'workbench', 'workspace', 'zh-tw', 'zimeiti-jingying', 'zimeiti-kecheng',
   // Style samples D, E, G to O (PUBLIC-SITE, /landing/preview/d … /o), removed with the samples.
   'd', 'e', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
   // FUSION-REVIEW animation prototype (/landing/preview/jury), removed with the prototype.

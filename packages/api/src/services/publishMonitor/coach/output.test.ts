@@ -183,3 +183,12 @@ describe('platform names in the prose (staging 2026-11-04: TikTok data written u
     expect(COACH_CONTRACT).toContain('没有用到的参考线');
   });
 });
+
+it('allows an impressions trend citation only when the pack contains it and explains save coverage', () => {
+  const key = 'stage:day7_impressions_trend';
+  expect(evidenceRefs({ ...full, stage: { ...full.stage, day7_impressions_trend: null } }).metrics.has(key)).toBe(false);
+  expect(evidenceRefs(full).metrics.has(key)).toBe(true);
+  expect(evidenceRefs({ ...full, stage: { ...full.stage, day7_impressions_trend: { x: { change: 0.1 } } } }).metrics.has(key)).toBe(true);
+  expect(COACH_CONTRACT).toContain(key);
+  expect(COACH_CONTRACT).toContain('er_includes_saves');
+});

@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { validateReportPrice } from '../services/report/fees';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { planDetails, isNewPack, activePacks } from '../services/payments/pricingV2';
 import { isSellableMemberPack, loadConfiguredStripePrices, loadSelectedMemberPackReadiness, legacyStripeCatalogReady, loadWaffoMembershipReadiness }
   from '../services/payments/stripeCatalog';
 import {
@@ -47,11 +48,12 @@ const creditPackageCatalogRowSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1),
   price: z.number().int().nonnegative(),
-  credits_amount: z.number().int().positive(),
+  pricing_version: z.union([z.literal(1),z.literal(2)]).optional(),
+  credits_amount: z.number().int().nonnegative(),
   bonus_credits: z.number().int().nonnegative().nullable(),
   is_popular: z.enum(['true', 'false']).nullable(),
   sort_order: z.number().int().nonnegative(),
-});
+}).refine(row => row.pricing_version === 2 ? isNewPack(row) : row.credits_amount > 0);
 
 const membershipPlanCatalogRowSchema = z.object({
   ...entitlementRowShape,
@@ -83,6 +85,14 @@ const systemSettingInputSchema = z.object({
   key: z.string().trim().min(1),
   value: z.any(),
 }).superRefine((setting, ctx) => {
+  if ('pricing_v2_enabled' === setting.key) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: '新版计费开关不能通过普通设置修改' });
+  }
+  if ('free_report_daily_limit' === setting.key && !z.union([
+    z.string().regex(/^(0|[1-9][0-9]{0,5})$/), z.number().int().min(0).max(999999),
+  ]).safeParse(setting.value).success) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '每日免费用户报告上限须为 0 至 999999 之间的整数' });
+  }
   if (['billing_platform_absorb_alert', 'billing_platform_absorb_ack'].includes(setting.key)) {
     ctx.addIssue({ code: 'custom', path: ['key'], message: '平台承担提醒请通过专用接口保存' });
   }
@@ -356,7 +366,7 @@ export const settingsRouter = router({
     try {
       result = await readClient
         .from('credit_packages')
-        .select('id, name, price, credits_amount, bonus_credits, is_popular, sort_order')
+        .select('*')
         .eq('active', 'true')
         .order('sort_order', { ascending: true })
         .order('price', { ascending: true });
@@ -391,7 +401,9 @@ export const settingsRouter = router({
         logger.warn('billing', 'settings_member_pack_prices_unavailable', {});
         return new Map<string, boolean>();
       }) : new Map<string, boolean>();
+    const v2 = await activePacks(packages, ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return packages.map(pkg => ({
+      ...(v2 && pkg.credits_amount === 0 ? { avatarSeconds: 600 } : {}),
       id: pkg.id,
       name: pkg.name,
       credits: pkg.credits_amount,
@@ -399,10 +411,10 @@ export const settingsRouter = router({
       price: (pkg.price ?? 0) / 100, // 从分转换为美元
       is_popular: pkg.is_popular === 'true',
       paymentChannel: routeChannel, // the audited failover switch users buy through, not the legacy key
-      checkout_ready: stripeReady && pkg.price > 0 && hasConfiguredStripePriceId(priceRefs.get(`${pkg.id}:one_time`) ?? null),
+      checkout_ready: !v2 && stripeReady && pkg.price > 0 && hasConfiguredStripePriceId(priceRefs.get(`${pkg.id}:one_time`) ?? null),
       member_checkout_ready: {
-        pro: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:pro`) === true,
-        gold: isSellableMemberPack(pkg) && memberReady.get(`${pkg.id}:gold`) === true,
+        pro: (v2 || isSellableMemberPack(pkg)) && memberReady.get(`${pkg.id}:pro`) === true,
+        gold: (v2 || isSellableMemberPack(pkg)) && memberReady.get(`${pkg.id}:gold`) === true,
       },
     }));
   }),
@@ -445,15 +457,17 @@ export const settingsRouter = router({
       'membership_plans',
     );
 
+    const versioned = plans.some(plan => plan.pricing_version === 2);
+    const planIds = plans.map(plan => plan.id);
     const priceRefs = stripeReady && ctx.hasSupabaseAdminPrivileges
       ? await swallow('stripe_prices_read_failed', loadConfiguredStripePrices({ db: ctx.supabaseAdmin,
-        kind: 'membership_plan', ids: plans.map(plan => plan.id) }), new Map<string, string>()) : new Map<string, string>();
+        kind: 'membership_plan', versioned, ids: planIds }), new Map<string, string>()) : new Map<string, string>();
     const emergencyReady = ctx.hasSupabaseAdminPrivileges && ctx.supabaseAdmin
-      ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, plans.map(plan => plan.id)), undefined) : undefined;
+      ? await swallow('waffo_readiness_read_failed', loadWaffoMembershipReadiness(ctx.supabaseAdmin, planIds, versioned), undefined) : undefined;
     // Site-wide switches, the same on every plan: only these two booleans of fusion_settings are public (off when unreadable).
     const fusion = await readFusionSwitches(ctx.hasSupabaseAdminPrivileges ? ctx.supabaseAdmin : null);
     return plans.map(plan => ({
-      id: plan.id, name: plan.name, level: plan.level,
+      ...planDetails(plan), id: plan.id, name: plan.name, level: plan.level,
       allowFusionReview: plan.allow_fusion_review, fusionReviewEnabled: fusion.review,
       allowFusionCompare: plan.allow_fusion_compare, fusionCompareEnabled: fusion.compare,
       libraryStorageBytes: plan.library_storage_bytes, positioningProfileLimit: plan.positioning_profile_limit,

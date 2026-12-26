@@ -1,4 +1,8 @@
 -- Separate versioned quotes from historical price references. No catalog change on deploy.
+-- Existing terms default to v1. Safe to repeat. A failed migration rolls back atomically.
+-- Keep new purchases off during recovery and preserve order snapshots and price references.
+BEGIN;
+SET LOCAL lock_timeout='5s';
 ALTER TABLE public.membership_plans ADD COLUMN IF NOT EXISTS pricing_version integer NOT NULL DEFAULT 1 CHECK(pricing_version IN (1,2));
 ALTER TABLE public.credit_packages ADD COLUMN IF NOT EXISTS pricing_version integer NOT NULL DEFAULT 1 CHECK(pricing_version IN (1,2));
 ALTER TABLE public.payment_provider_refs ADD COLUMN IF NOT EXISTS pricing_version integer NOT NULL DEFAULT 1 CHECK(pricing_version IN (1,2));
@@ -985,3 +989,4 @@ BEGIN
    'subscription',to_jsonb(old_sub)-ARRAY['metadata','updated_at'])); END IF;
  RETURN md5(witness::text);
 END $function$;
+COMMIT;

@@ -198,8 +198,9 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
   const current = currentMethodMembership(memberships);
   const walletRenewal = walletRenewalSource(memberships, current);
   const methods = checkout.methodsFor('membership_plan', billingCycle);
-  const goldFirstMonth = checkout.entry?.goldFirstMonthEligible === true && !firstMonthDeclined;
-  const founderSeats = founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(checkout.entry);
+  const v2 = apiPlans.some(p => 'pricingVersion' in p && p.pricingVersion === 2);
+  const goldFirstMonth = !v2 && checkout.entry?.goldFirstMonthEligible === true && !firstMonthDeclined;
+  const founderSeats = v2 || founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(checkout.entry);
   const sellable = useMemo(() => pickPaywallPlans(apiPlans), [apiPlans]);
   const displayPlans: PlanConfig[] = apiPlans.map(plan => ({
     id: plan.id,
@@ -378,12 +379,14 @@ export const CreditStatsCard = memo(function CreditStatsCard({ user }: { user: M
   const allTimeSummary = trpc.credits.getCreditsSummary.useQuery({ period: 'all' }, CREDITS_SUMMARY_QUERY_OPTIONS);
 
   // International card only (MP, one-time); the mainland card sells membership subscriptions only.
-  const handlePackageBuy = (pkg: { id: string; name?: string; credits: number; bonus_credits: number; price: number }, level: string | null) => {
+  const handlePackageBuy = (pkg: {
+    id: string; name?: string; avatarSeconds?: number; credits: number; bonus_credits: number; price: number }, level: string | null) => {
     const totalCredits = pkg.credits + (pkg.bonus_credits ?? 0);
-    const payable = getCreditPackagePrice(pkg.price, level, plans.data).payableUsd;
+    const payable = getCreditPackagePrice(pkg.price, pkg.avatarSeconds ? null : level, plans.data).payableUsd;
     setPackTarget({
       title: `购买 ${pkg.name || `${pkg.credits.toLocaleString()} 积分包`}`,
-      description: `共 ${totalCredits.toLocaleString()} 积分（含赠送），积分永不过期。`,
+      description: pkg.avatarSeconds ? 'Turbo 10 分钟，Pro 画质双倍扣减。优先用套餐，加购自购买日起 12 个月有效。'
+        : `共 ${totalCredits.toLocaleString()} 积分（含赠送），积分永不过期。`,
       purchase: { itemType: 'credit_package', itemId: pkg.id, billingCycle: 'one_time', offer: 'standard' },
       price: formatUsd(payable),
       renewal: '一次性付款，不自动续费。',

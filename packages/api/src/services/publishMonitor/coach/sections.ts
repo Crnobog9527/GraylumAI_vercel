@@ -1,11 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /** REVIEW-COACH RC-2: the review pack's data sections, all computed by code from the pack rows. */
+import { notProvided } from '../../../shared/publishMonitorMetrics';
 import type { Fact, PackRows } from './rows';
 import { platformShift } from './scoreboard';
-import { DAY_MS, SCORE_WEEKS, day7Metric, isoDay, median, round, utcDay } from './stats';
+import { audienceMetric, day7Values, engagement, DAY_MS, SCORE_WEEKS, day7Metric, isoDay, median, round, utcDay } from './stats';
 
 export type Period = { start: number; end: number; prevStart: number; prevEnd: number };
-const views = (facts: Fact[]) => facts.map(f => day7Metric(f, 'views')).filter((v): v is number => v !== null);
+const views = (facts: Fact[]) => facts.map(f => day7Metric(f, audienceMetric(f.platform))).filter((v): v is number => v !== null);
 const between = (iso: string, from: number, to: number) => utcDay(iso) >= from && utcDay(iso) <= to;
 const text = (value: string | null, max: number) => value === null ? null : Array.from(value).slice(0, max).join('');
 
@@ -37,11 +38,14 @@ export function thisPeriod(rows: PackRows, period: Period) {
     && (!pillarOnly || x.pillarKey === f.pillarKey) && utcDay(x.postedAt) < utcDay(f.postedAt)
     && utcDay(x.postedAt) >= utcDay(f.postedAt) - SCORE_WEEKS * 7));
   const posts = settled.map(f => {
-    const v = day7Metric(f, 'views'), pillar = median(prior(f, true)), platform = median(prior(f, false));
-    const er = day7Metric(f, 'engagement_rate');
+    const v = day7Metric(f, audienceMetric(f.platform)), pillar = median(prior(f, true)), platform = median(prior(f, false));
+    const values = day7Values(f), metric = audienceMetric(f.platform);
+    const er = engagement(values, metric);
     return { post_id: f.postId, platform: f.platform, posted_at: f.postedAt.slice(0, 10), title: text(f.title, 80),
       pillar: f.pillarKey, pillar_source: f.pillarSource, format_tags: f.formatTags,
-      day7: { status: 'available', views: v, er: er === null ? null : round(er, 4), on: f.day7On,
+      day7: { status: v === null ? 'missing' : 'available', [metric]: v, source: f.source ?? 'unknown',
+        likes: values?.likes, comments: values?.comments, shares: values?.shares, saves: values?.saves,
+        er: er === null ? null : round(er.rate, 4), er_includes_saves: er?.includeSaves ?? null, on: f.day7On,
         vs_pillar_median: v !== null && pillar ? round(v / pillar, 2) : null,
         vs_platform_median: v !== null && platform ? round(v / platform, 2) : null } };
   }).sort((a, b) => b.posted_at.localeCompare(a.posted_at));
@@ -50,9 +54,11 @@ export function thisPeriod(rows: PackRows, period: Period) {
   const recent = rows.recent.filter(p => between(p.postedAt, period.start, period.end));
   const prevSettled = facts.filter(f => f.day7 && between(f.postedAt, period.prevStart - 7, period.prevEnd - 7));
   const vsPrev: Record<string, { current: number | null; previous: number | null; samples: [number, number] }> = {};
+  const impressionsPrev: typeof vsPrev = {};
   for (const platform of new Set([...settled, ...prevSettled].map(f => f.platform))) {
     const now = views(settled.filter(f => f.platform === platform)), before = views(prevSettled.filter(f => f.platform === platform));
-    vsPrev[platform] = { current: median(now), previous: median(before), samples: [now.length, before.length] };
+    (audienceMetric(platform) === 'impressions' ? impressionsPrev : vsPrev)[platform] = {
+      current: median(now), previous: median(before), samples: [now.length, before.length] };
   }
   const byPillar: Record<string, number> = {};
   // Everything posted in the period, each post once: the settled ones (facts) and the ones still too new (recent); too_new lists the latter.
@@ -68,7 +74,7 @@ export function thisPeriod(rows: PackRows, period: Period) {
     best: ranked.slice(0, 2).map(p => p.post_id),
     // Never a post that is already in best: with 3 ranked posts the middle one is only best.
     worst: ranked.slice(2).slice(-2).reverse().map(p => p.post_id),
-    day7_views_median_vs_prev: vsPrev,
+    day7_views_median_vs_prev: vsPrev, day7_impressions_median_vs_prev: impressionsPrev,
     platform_shift: [...new Set(facts.map(f => f.platform))].map(p => platformShift(facts, p, period.start - 7, period.end - 7))
       .filter(s => s.detected),
   };
@@ -81,12 +87,14 @@ export function stageSection(rows: PackRows, now: number) {
     points.filter(p => utcDay(p.date) <= today - daysAgo).at(-1) ?? null;
   // Per platform only: a change in which platform the user mostly posts on is not a change in how the account performs.
   const trend: Record<string, { recent_4w_median: number; previous_4w_median: number; change: number; samples: [number, number] }> = {};
+  const impressionsTrend: typeof trend = {};
   for (const platform of new Set(rows.facts.map(f => f.platform))) {
     const own = rows.facts.filter(f => f.platform === platform);
     const recentV = views(own.filter(f => utcDay(f.postedAt) >= today - 35)), olderV = views(own
       .filter(f => utcDay(f.postedAt) >= today - 63 && utcDay(f.postedAt) < today - 35));
     const a = median(recentV), b = median(olderV);
-    if (a !== null && b) trend[platform] = { recent_4w_median: Math.round(a), previous_4w_median: Math.round(b),
+    const target = audienceMetric(platform) === 'impressions' ? impressionsTrend : trend;
+    if (a !== null && b) target[platform] = { recent_4w_median: Math.round(a), previous_4w_median: Math.round(b),
       change: round(a / b - 1, 2), samples: [recentV.length, olderV.length] };
   }
   // Preserve the instants for the reader's local dates. The scoring window remains in UTC.
@@ -97,6 +105,7 @@ export function stageSection(rows: PackRows, now: number) {
     followers: rows.followers.map(f => ({ platform: f.platform, now: at(f.points, 0), weeks4_ago: at(f.points, 28),
       weeks8_ago: at(f.points, 56) })),
     posts_8w: posts.length, first_post_at: posts[0]?.postedAt, last_post_at: posts.at(-1)?.postedAt,
+    day7_impressions_trend: Object.keys(impressionsTrend).length ? impressionsTrend : null,
     day7_views_trend: Object.keys(trend).length ? trend : null,
   };
 }
@@ -111,9 +120,18 @@ export function gaps(rows: PackRows) {
     const own = rows.facts.filter(f => f.platform === platform);
     const missing = own.length ? [...new Set(own.flatMap(f => f.missing))].filter(k => !['day7', 'day30'].includes(k)
       && own.filter(f => f.missing.includes(k)).length * 2 >= own.length).sort() : [];
+    const settled = own.filter(f => f.day7);
+    for (const key of [audienceMetric(platform), 'likes', 'comments', 'shares', 'saves'])
+      if (settled.length && !missing.includes(key) && settled.every(f => day7Metric(f, key) === null)) missing.push(key);
     if (!withFollowers.has(platform)) missing.unshift('followers');
-    if (!own.length) missing.push('posts');
-    if (missing.length) out.push({ platform, missing, note: !own.length ? '数据积累中' : '平台不提供' });
+    const sources = new Set([...own.map(f => f.source), ...rows.followers.filter(f => f.platform === platform).map(f => f.source)]);
+    sources.delete(undefined);
+    const source = sources.size === 1 ? [...sources][0] : undefined;
+    const unavailable = missing.filter(key => notProvided(platform, source, key));
+    if (unavailable.length) out.push({ platform, missing: unavailable, note: '平台不提供' });
+    const gaps = missing.filter(key => !unavailable.includes(key));
+    if (!own.length) gaps.push('posts');
+    if (gaps.length) out.push({ platform, missing: gaps, note: !own.length ? '数据积累中' : source ? '本次未取到' : '未取到，原因未知' });
   }
   return out;
 }

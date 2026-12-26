@@ -26,16 +26,17 @@ export async function testOrders(c) {
    else await run("update system_settings set value=$1 where key='payment_method_routes'",[value]);
  }
  await route('stripe');
- const ledger=(await run("select to_regclass('public.avatar_lots') is not null ready")).ready;
- if(!ledger) {
-   // Test the rollout boundary on a branch predating the independent duration migration.
+ // Simulate an unavailable duration RPC, then restore it for the full payment matrix.
+ {
    const buyer=randomUUID();
+   await run('savepoint duration_ready');
    await run('insert into profiles(id,credits) values($1,0)',[buyer]);
+   await run('alter function public.avatar_hold(uuid,uuid,text,integer,integer) rename to unavailable_avatar_hold');
    await run('savepoint no_ledger');
    await assert.rejects(checkout('stripe',buyer,ids.pro,'monthly',19900),/PAY_WAFFO_CATALOG_NOT_READY/);
    await run('rollback to no_ledger');
    assert.equal((await run('select count(*)::int n from payment_orders where user_id=$1',[buyer])).n,0);
-   return 'PASS catalog with no duration ledger refuses purchase. Full payment simulation requires the companion migration.';
+   await c.query('ROLLBACK TO duration_ready; RELEASE duration_ready');
  }
  async function checkout(channel,user,id,cycle,amount,tier='legacy',prior=null,fresh=false){
    const pack=cycle==='one_time',method=channel==='waffo'&&pack?'alipay':'card';
@@ -105,6 +106,7 @@ export async function testOrders(c) {
    const change=(intent,action,n=null)=>run("select avatar_transition($1,$2,$3,$4,$5)",[user,intent,action,n,randomUUID()]);
    await c.query('SAVEPOINT unused');
    assert.equal((await claim(await approve())).i.hold,'held');
+   await assert.rejects(hold(randomUUID()),/AVATAR_INSUFFICIENT/);
    await c.query('ROLLBACK TO unused');
    const job=randomUUID();
    await hold(job);

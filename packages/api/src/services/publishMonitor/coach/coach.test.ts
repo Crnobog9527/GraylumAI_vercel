@@ -329,8 +329,9 @@ describe('review pack (RC-2)', () => {
     expect(pack.mode).toBe('full');
     expect(pack.diagnostics).toMatchObject({ requested: false, basics_pass: null });
     expect(pack.diagnostics.candidates.length).toBeGreaterThan(0);
-    expect(pack.gaps).toEqual(expect.arrayContaining([expect.objectContaining({ platform: 'youtube', note: '平台不提供',
-      missing: expect.arrayContaining(['followers', 'shares']) })]));
+    expect(pack.gaps).toEqual(expect.arrayContaining([expect.objectContaining({ platform: 'youtube', note: '本次未取到',
+      missing: expect.arrayContaining(['shares']) }), expect.objectContaining({ platform: 'youtube', note: '平台不提供',
+      missing: expect.arrayContaining(['followers', 'saves']) })]));
     expect(pack.monthly.pillar_mix_actual_4w).toBeDefined();
     expect(pack.limits).toMatchObject({ experiments_max: 3, pillar_mix_proposal: true, strategy_proposal: false });
     expect(pack.this_period.too_new.every((p: { note: string }) => p.note === '太新，下周再看')).toBe(true);

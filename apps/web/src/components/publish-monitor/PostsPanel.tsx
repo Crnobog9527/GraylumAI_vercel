@@ -1,6 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useState, type CSSProperties } from 'react';
+import { reviewMetrics } from '@repo/api/src/shared/publishMonitorMetrics';
 import { FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { trpc } from '@/trpc/client';
@@ -32,9 +33,11 @@ export function PostsPanel({ windowDays, posts, connections, accountOf, onLinked
   onOpenTab?: (tab: 'accounts' | 'import') => void }) {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const shown = filter ? posts.filter(p => p.connectionId === filter) : posts;
-  const columns = metricColumns(shown.map(p => p.latest));
   const platformOf = new Map(connections.map(c => [c.id, c.platform]));
+  const shown = (filter ? posts.filter(p => p.connectionId === filter) : posts).map(post => ({ ...post,
+    latest: post.latest && { ...post.latest,
+      ...reviewMetrics(platformOf.get(post.connectionId) ?? '', post.latest.metrics, post.latest.missingFields) } }));
+  const columns = metricColumns(shown.map(p => p.latest));
   return (
     <section aria-labelledby="pm-posts">
       <div className={styles.sectionHead}>
@@ -77,7 +80,7 @@ export function PostsPanel({ windowDays, posts, connections, accountOf, onLinked
                     <small>{post.postedAtSource ? POSTED_AT_SOURCE[post.postedAtSource] : ''}</small></div>
                   <dl className={styles.metrics}>
                     {columns.map(key => {
-                      const value = metricCell(key, post.latest);
+                      const value = metricCell(key, post.latest, platformOf.get(post.connectionId), post.source);
                       return (
                         <div key={key} className={styles.metric}>
                           <dt>{metricLabel(key)}</dt>
@@ -91,7 +94,7 @@ export function PostsPanel({ windowDays, posts, connections, accountOf, onLinked
                 </div>
                 {open === post.id && (
                   <div className={styles.postDetail}>
-                    <PostHistory postId={post.id} />
+                    <PostHistory postId={post.id} platform={platformOf.get(post.connectionId) ?? ''} />
                     <LinkItem post={post} account={accountOf(post.connectionId)} onLinked={onLinked} />
                   </div>
                 )}
@@ -104,13 +107,13 @@ export function PostsPanel({ windowDays, posts, connections, accountOf, onLinked
   );
 }
 
-function PostHistory({ postId }: { postId: string }) {
+function PostHistory({ postId, platform }: { postId: string; platform: string }) {
   const history = trpc.publishMonitor.postHistory.useQuery({ postId }, { retry: false });
   if (history.isPending) return <PageSkeleton compact rows={2} label="发布记录读取中" />;
   if (history.error || !history.data) {
     return <p role="alert" className={styles.error}>{dataErrorMessage(errorCode(history.error))}</p>;
   }
-  const snapshots = history.data.snapshots;
+  const snapshots = history.data.snapshots.map(s => ({ ...s, ...reviewMetrics(platform, s.metrics, s.missingFields) }));
   if (snapshots.length === 0) return <p className={styles.hint}>还没有按天的记录。</p>;
   const columns = metricColumns(snapshots);
   return (
@@ -121,7 +124,7 @@ function PostHistory({ postId }: { postId: string }) {
         <tbody>
           {snapshots.map(s => (
             <tr key={s.capturedOn + s.source}><td>{s.capturedOn}</td><td>{SOURCE_LABEL[s.source]}</td>
-              {columns.map(key => <td key={key}>{metricCell(key, s)}</td>)}</tr>
+              {columns.map(key => <td key={key}>{metricCell(key, s, platform, s.source)}</td>)}</tr>
           ))}
         </tbody>
       </table>

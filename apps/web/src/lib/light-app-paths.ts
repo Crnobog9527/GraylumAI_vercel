@@ -5,8 +5,9 @@
 // publish-monitor covers the data review page, the account confirmation page and one-click publishing: all three sit in WorkspaceFrame.
 // publish-schedule is the schedule page (PUBLISH-SCHEDULE), also in WorkspaceFrame.
 // chats and tools are a phone's 对话 and 功能 pages (MOBILE-UX), both in WorkspaceFrame.
+// workspace is the new workspace shell (WORKSPACE-V3, unfinished; off unless the account is listed).
 const LIGHT_PREFIXES = ['/app/positioning', '/app/runtime', '/app/library', '/app/workbench/marketplace', '/app/workbench/search', '/app/profile',
-  '/app/publish-monitor', '/app/publish-schedule', '/app/chats', '/app/tools'];
+  '/app/publish-monitor', '/app/publish-schedule', '/app/chats', '/app/tools', '/app/workspace'];
 const LIGHT_EXACT = ['/app'];
 const DARK_UNDER_LIGHT = ['/app/library/scan-check'];
 

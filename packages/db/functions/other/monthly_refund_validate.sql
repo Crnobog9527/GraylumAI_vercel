@@ -136,6 +136,13 @@ BEGIN
     WHERE r.order_id=x.id AND r.object_type IN ('payment','invoice'))))
  OR (SELECT count(*) FROM user_subscriptions WHERE user_id=o.user_id)<>(CASE WHEN upgraded THEN 2 ELSE 1 END)
  THEN RAISE EXCEPTION 'PAY_MONTHLY_HISTORY'; END IF;
+ -- Approval and claim both hold the profile lock used by avatar_hold and avatar_transition.
+ -- A confirmed failure releases its allocation (charged=0). Unresolved work still reserves it.
+ IF o.purchase_snapshot->>'pricingVersion'='2' THEN
+  IF EXISTS(SELECT FROM avatar_lots l JOIN avatar_allocations a ON a.lot=l.id
+    WHERE l.order_id=o.id AND coalesce(a.charged,a.reserved)>0)
+  THEN RAISE EXCEPTION 'PAY_REFUND_GRANT_UNRESOLVED'; END IF;
+ END IF;
  IF EXISTS(SELECT 1 FROM billing_history h WHERE h.user_id=o.user_id AND h.operation_type='pre_deduct'
  AND NOT EXISTS(SELECT 1 FROM billing_history d WHERE d.user_id=h.user_id
  AND d.operation_type IN ('settle','refund','abort_settle') AND d.metadata->>'preDeductId'=h.id::text))

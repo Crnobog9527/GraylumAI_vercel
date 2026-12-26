@@ -37,7 +37,7 @@ export default async function PricingPage() {
       <div className={styles.pricing}>
         <header className={styles.head}>
           <h1 className={styles.title}>{COPY.title}</h1>
-          <p className={styles.lede}>{COPY.lede}</p>
+          <p className={styles.lede}>{plans.some(p => p.pricingVersion === 2) ? '先完成定位报告，再按计划开始创作。' : COPY.lede}</p>
         </header>
         <div data-zone="price">
           <PricingPlans plans={plans} links={{ signup: buildAuthHref('/login?action=signup&lang=zh-Hans'),

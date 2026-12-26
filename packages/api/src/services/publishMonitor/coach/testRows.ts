@@ -25,7 +25,7 @@ export function packRowsFor(data: SimDataset, account: SimAccount, options: { no
     const late = utcDay(p.postedAt) + 9 < connectedDay.get(p.platform)!;
     const day7 = late ? null : truth.day7, day30 = late || p.postedDaysAgo < 30 ? null : truth.day30;
     const tagged = i >= (options.untagged ?? 0);
-    return { postId: simId(p.key), platform: p.platform, postedAt: p.postedAt, title: p.title, url: null,
+    return { postId: simId(p.key), platform: p.platform, source: p.source, postedAt: p.postedAt, title: p.title, url: null,
       pillarKey: tagged ? p.pillarKey : null, pillarSource: tagged ? 'model' : null, formatTags: p.formatTags,
       basis: day30 ? 'day30' : day7 ? 'day7' : truth.cumulativeAtImport ? 'cumulative_at_import' : null,
       day7, day7On: day7 ? new Date(utcDay(p.postedAt) * DAY_MS + 7 * DAY_MS).toISOString().slice(0, 10) : null,

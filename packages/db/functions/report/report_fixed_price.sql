@@ -10,6 +10,7 @@ CREATE OR REPLACE FUNCTION public.report_fixed_price()
 AS $function$
 DECLARE v text;
 BEGIN
+  IF public.pricing_v2_active() THEN RETURN 1000; END IF;
   SELECT value#>>'{}' INTO v FROM system_settings WHERE key='report_fixed_price_credits';
   v:=coalesce(nullif(v,''),'500');
   IF v!~'^[1-9][0-9]{0,5}$' THEN RAISE EXCEPTION 'REPORT_PRICE_INVALID'; END IF;

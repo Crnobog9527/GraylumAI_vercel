@@ -12,6 +12,7 @@ DECLARE
   s runtime_sessions; t turns; prof profiles; existing turns;
   v_day date := (now() AT TIME ZONE 'UTC')::date; v_bucket smallint; total numeric; band numeric;
   u_turn numeric; g integer; h integer; available integer; hold uuid; frozen jsonb; history jsonb;
+  slot_no integer; cap integer; earmark integer;
   carried integer := 0; account_archived boolean;
 BEGIN
   IF p_kind NOT IN ('chat','mentor','report','plan','compare','jury','jury_adopt','review','voice','minutes') THEN
@@ -174,6 +175,24 @@ BEGIN
     -- The freeze covers the carried credits too (the continuation settles them).
     IF p_kind = 'report' THEN PERFORM public.turn_report_admit(p_actor_id, p_session_id, p_policy); END IF;
     -- A turn billed on its actual usage freezes only the credits it carried from the paused turn it continues.
+    IF p_kind = 'report' AND p_policy->'reportV2' = 'true'::jsonb THEN
+      IF prof.membership_level = 'free' THEN
+        cap := public.free_report_cap();
+        -- Claim one numbered slot. A rollback releases it, no global counter or advisory lock.
+        SELECT count(*)+1 INTO slot_no FROM public.report_reservations WHERE gift_day=public.signup_gift_day();
+        IF slot_no>cap THEN RAISE EXCEPTION 'REPORT_DAILY_LIMIT'; END IF;
+        LOOP
+          SELECT i INTO slot_no FROM generate_series(1,cap) i
+           WHERE (SELECT count(*) FROM public.report_reservations WHERE gift_day=public.signup_gift_day()) < cap AND NOT EXISTS (SELECT 1 FROM public.report_reservations f WHERE f.gift_day=public.signup_gift_day() AND f.slot=i)
+           ORDER BY i LIMIT 1;
+          IF slot_no IS NULL THEN RAISE EXCEPTION 'REPORT_DAILY_LIMIT'; END IF;
+          INSERT INTO public.report_reservations(gift_day,slot,actor_id,request_id) VALUES(public.signup_gift_day(),slot_no,p_actor_id,p_request_id)
+            ON CONFLICT(gift_day,slot) DO NOTHING;
+          EXIT WHEN FOUND;
+        END LOOP;
+      END IF;
+      DELETE FROM public.report_reservations WHERE request_id IS NULL AND actor_id=p_actor_id RETURNING credits INTO earmark;
+    END IF;
     g := CASE WHEN p_policy->>'billing' = 'actual' THEN 0
       ELSE coalesce((p_policy->>'holdCredits')::int, (p_policy->>'gCredits')::int) END + carried;
     available := greatest(public.credit_available(p_actor_id), 0);
@@ -188,7 +207,7 @@ BEGIN
       SELECT pre_deduct_id INTO hold FROM public.atomic_pre_deduct(p_actor_id, h, 'AI turn freeze', p_request_id);
     END IF;
 
-    frozen := p_policy || jsonb_build_object('day', v_day, 'bucket', v_bucket, 'holdId', hold, 'heldCredits', h)
+    frozen := (p_policy - 'reportEarmark') || CASE WHEN earmark IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportEarmark',earmark) END || jsonb_build_object('day', v_day, 'bucket', v_bucket, 'holdId', hold, 'heldCredits', h)
       || CASE WHEN carried > 0 THEN jsonb_build_object('carriedCredits', carried) ELSE '{}'::jsonb END;
     INSERT INTO turns (actor_id, session_id, request_id, kind, state, resume_of, policy, reserved_credits, reserved_usd, input_bytes)
       -- reserved_credits is the freeze this turn's calls may use (turn_call_begin pauses on it); the carried part is added back

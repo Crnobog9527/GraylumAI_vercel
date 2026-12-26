@@ -28,8 +28,9 @@ export function usePaywallCheckout() {
   const plans: PaywallPlan[] = useMemo(() => pickPaywallPlans(plansQuery.data), [plansQuery.data]);
   // A failed catalog refetch keeps the old data; never sell from a price the server no longer confirms.
   const catalogFailed = plansQuery.isError || (!plansQuery.isLoading && plans.length === 0);
-  const goldFirstMonth = method.entry?.goldFirstMonthEligible && !firstMonthDeclined ? method.entry.goldFirstMonthUsd : null;
-  const founderSeats = founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(method.entry);
+  const v2 = plans.some(p => p.pricingVersion === 2);
+  const goldFirstMonth = !v2 && method.entry?.goldFirstMonthEligible && !firstMonthDeclined ? method.entry.goldFirstMonthUsd : null;
+  const founderSeats = v2 || founderSoldOut || founderDeclined ? 0 : founderSeatsLeft(method.entry);
   const quoteOptions: PaywallQuoteOptions = { goldFirstMonthUsd: goldFirstMonth,
     founderUsd: founderSeats > 0 ? method.entry?.founderUsd : null };
 

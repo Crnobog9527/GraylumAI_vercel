@@ -113,10 +113,10 @@ export function AppHeader() {
         {/* Logo */}
         <Link prefetch={false} href="/app" className="flex items-center gap-3 group">
           <img
-            src="/graylum-logo.svg"
+            src="/icon-192.png"
             alt=""
             aria-hidden="true"
-            className="h-9 w-9 rounded-xl shadow-[0_0_20px_rgba(255,215,0,0.22)] transition-transform duration-300 group-hover:scale-105"
+            className="h-9 w-9 rounded-xl transition-transform duration-300 group-hover:scale-105"
           />
           <span
             className="text-xl font-bold tracking-tight"

@@ -4,11 +4,12 @@
  * against the pack it read. A suggestion without evidence from that pack, or outside what this cadence may decide, is
  * dropped item by item; the prose is kept. The model never re-runs for a rejected item.
  */
+import { audienceMetric } from './stats';
 import { z } from 'zod';
 import { isRateMetric } from './funnel';
 import { foreignPlatforms } from './platformNames';
 
-const DAY7_METRICS = ['views', 'likes', 'comments', 'shares', 'saves', 'followers_gained', 'engagement_rate'];
+const DAY7_METRICS = ['views', 'impressions', 'likes', 'comments', 'shares', 'saves', 'followers_gained', 'engagement_rate'];
 const STAGES = ['starting', 'growing', 'mature'];
 const short = (max: number) => z.string().trim().min(1).max(max);
 const evidence = z.object({ post_ids: z.array(z.string()).max(10).default([]), metrics: z.array(z.string()).max(10).default([]) });
@@ -34,7 +35,7 @@ export type PackView = { mode: string; cadence: string; limits: { experiments_ma
   diagnostics: { posts: Array<{ post_id: string; stuck_layer: string | null; rates: Record<string, number> }> };
   ledger: { to_review: Array<{ id: string; result?: { matched_posts: string[] } }> };
   scoreboard?: Array<{ pillar: string; platform: string }>; history_scoreboard?: Array<{ pillar: string; platform: string }>;
-  stage: { followers: Array<{ platform: string }> };
+  stage: { day7_impressions_trend?: Record<string, unknown> | null; followers: Array<{ platform: string }> };
   /** Platform code -> the only name the prose may use (absent in a pack built before this field: no name check). */
   platforms?: Record<string, string>;
   this_period?: { settled_posts: Array<{ post_id: string }>; too_new: Array<{ post_id: string }> };
@@ -60,6 +61,7 @@ export function evidenceRefs(p: PackView) {
     ...p.stage.followers.map(f => `stage:followers:${f.platform}`),
     ...p.diagnostics.posts.flatMap(d => Object.keys(d.rates).map(k => `diagnostics:${d.post_id}:${k}`)),
     ...p.ledger.to_review.map(e => `ledger:${e.id}`), 'stage:posts_8w', 'stage:day7_views_trend']);
+  if (p.stage.day7_impressions_trend && Object.keys(p.stage.day7_impressions_trend).length) metrics.add('stage:day7_impressions_trend');
   return { posts, metrics };
 }
 
@@ -112,6 +114,8 @@ export function checkOutput(text: string, pack: PackView): CheckedOutput {
     if (!pillars.has(x.match.pillar_key)) return reject(path, 'unknown_pillar');
     // Same platform only: an experiment names the platform it runs on (rates and views differ by platform).
     if (!x.match.platform) return reject(path, 'platform_required');
+    if ((x.metric === 'views' || x.metric === 'impressions') && x.metric !== audienceMetric(x.match.platform))
+      return reject(path, 'metric_or_target');
     // One long-run experiment per pillar per period (tech plan v1); basics experiments are about the opening, not the pillar.
     if (x.kind !== 'basics' && usedPillars.has(x.match.pillar_key)) return reject(path, 'pillar_repeated');
     if (!cited(x.evidence)) return reject(path, 'no_evidence');

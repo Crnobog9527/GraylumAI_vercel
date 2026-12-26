@@ -3,6 +3,8 @@
  * PUBLISH-MONITOR PR-7: fixed display texts for the data review page. Server codes and metric keys are never shown
  * raw; a missing metric is "平台不提供" or "未取到", never 0 (plan §5.2, §9 item 2).
  */
+import { metricAliases, notProvided } from '@repo/api/src/shared/publishMonitorMetrics';
+
 export const PLATFORM_NAMES: Record<string, string> = {
   x: 'X', youtube: 'YouTube', tiktok: 'TikTok', tiktok_business: 'TikTok 商业号', instagram: 'Instagram',
   facebook: 'Facebook', threads: 'Threads', linkedin: 'LinkedIn', pinterest: 'Pinterest', bluesky: 'Bluesky',
@@ -26,27 +28,32 @@ export function connectRoute(platform: string): ConnectRoute {
 }
 
 export const METRIC_LABELS: Record<string, string> = {
-  views: '播放/浏览', impressions: '曝光', reach: '覆盖人数', likes: '点赞', comments: '评论', shares: '分享',
+  views: '播放/浏览', impressions: '展示', reach: '覆盖人数', likes: '点赞', comments: '评论', shares: '分享', replies: '回复',
   saves: '收藏', favorites: '收藏', followers_gained: '带来关注', profile_visits: '主页访问', completion_rate: '完播率',
+  avg_watch_seconds: '平均观看（秒）', avg_watch_pct: '平均观看比例', 'breakdowns.truncated': '明细已截断',
   engagement_rate: '互动率', followers: '粉丝', video_views: '播放', reposts: '转发', quotes: '引用',
 };
 /** Shown in this order; anything else the platform returns follows, under its own label or key. */
 export const METRIC_ORDER = ['views', 'impressions', 'reach', 'likes', 'comments', 'shares', 'saves', 'favorites',
   'followers_gained', 'profile_visits', 'completion_rate'];
-export const metricLabel = (key: string) => METRIC_LABELS[key] ?? key;
+export const metricLabel = (key: string) => METRIC_LABELS[key] ?? METRIC_LABELS[metricAliases.get(key)?.name ?? ''] ?? (key + '（口径未核实）');
 
 export function formatMetric(key: string, value: number): string {
+  const alias = metricAliases.get(key);
+  if (alias) return formatMetric(alias.name, value / alias.divisor);
   if (key === 'completion_rate') return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
-  if (key === 'engagement_rate') return `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
+  if (key === 'engagement_rate' || key === 'avg_watch_pct') return `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
   return value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
 
 /** One metric cell: the number, "平台不提供" when the platform says so, otherwise "未取到". Never 0 for missing. */
-export function metricCell(key: string, snapshot: { metrics: Record<string, number>; missingFields: string[] } | null) {
-  if (!snapshot) return '未取到';
-  if (snapshot.missingFields.includes(key)) return '平台不提供';
-  const value = snapshot.metrics[key];
-  return value === undefined || !Number.isFinite(value) ? '未取到' : formatMetric(key, value);
+export function metricCell(key: string, snapshot: { metrics: Record<string, number>; missingFields: string[] } | null,
+  platform = '', source?: string) {
+  if (key === 'breakdowns.truncated') return snapshot?.missingFields.includes(key) ? '是' : '—';
+  const value = snapshot?.metrics[key];
+  if (value === undefined || !Number.isFinite(value) || snapshot?.missingFields.includes(key))
+    return notProvided(platform, source, key) ? '平台不提供' : '未取到';
+  return formatMetric(key, value);
 }
 
 /** Metric columns for a set of snapshots: known ones first, then the rest, without inventing any. */
@@ -56,6 +63,11 @@ export function metricColumns(snapshots: Array<{ metrics: Record<string, number>
     if (!snapshot) continue;
     for (const key of Object.keys(snapshot.metrics)) keys.add(key);
     for (const key of snapshot.missingFields) keys.add(key);
+  }
+  // A historical row with only the raw value still needs its column.
+  for (const [raw, { name, divisor }] of metricAliases) {
+    if (raw !== 'replies' && keys.has(name) && snapshots.every(s => !s || (s.missingFields.includes(raw)
+      ? s.missingFields.includes(name) : s.metrics[raw] === undefined || s.metrics[name] === s.metrics[raw] / divisor))) keys.delete(raw);
   }
   return [...METRIC_ORDER.filter(key => keys.has(key)), ...[...keys].filter(key => !METRIC_ORDER.includes(key)).sort()];
 }

@@ -65,6 +65,9 @@ describe('billing unit setting validation', () => {
   };
 
   it.each([
+    ['pricing_v2_enabled', true], ['free_report_daily_limit', -1], ['free_report_daily_limit', 1.1],
+    ['free_report_daily_limit', '1e4'], ['free_report_daily_limit', null], ['free_report_daily_limit', '1000000'],
+    ['free_report_daily_limit', []], ['free_report_daily_limit', ''],
     ['billing_credits_per_usd', '0'], ['billing_credits_per_usd', '-1'], ['billing_credits_per_usd', '1e3'],
     ['billing_token_price_multiplier', '0'], ['billing_token_price_multiplier', '20.01'],
     ['billing_token_price_multiplier', '1.234'], ['billing_token_price_multiplier', ''], ['billing_token_price_multiplier', null],
@@ -75,6 +78,13 @@ describe('billing unit setting validation', () => {
     const caller = callerWithFailingWriterRead(upsert);
     await expect(caller.updateSystemSettingsBulk([{ key, value }])).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(caller.updateSystemSettings({ key, value })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([0, '0', '50', 999999])('accepts a report limit of %j only after writer validation', async value => {
+    const upsert = vi.fn();
+    const caller = callerWithFailingWriterRead(upsert);
+    await expect(caller.updateSystemSettings({key:'free_report_daily_limit',value})).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
     expect(upsert).not.toHaveBeenCalled();
   });
 
@@ -704,6 +714,11 @@ describe('public catalog availability', () => {
 });
 
 describe('PAY-1 positive-amount catalog readiness', () => {
+  it('keeps an unversioned legacy pack visible even at a new denomination', async () => {
+    const pack = { ...validCreditPackage, price: 2900, credits_amount: 2900, bonus_credits: 0 };
+    const caller = createPublicCatalogCaller('credit_packages', Promise.resolve({ data: [pack], error: null }));
+    expect(await caller.getCreditPackages()).toMatchObject([{ price: 29, credits: 2900 }]);
+  });
   it('keeps zero-price packages visible without checkout readiness', async () => {
     const caller = createPublicCatalogCaller('credit_packages', Promise.resolve({ data: [{ ...validCreditPackage, price: 0 }], error: null }));
     expect(await caller.getCreditPackages()).toEqual([expect.objectContaining({ checkout_ready: false })]);

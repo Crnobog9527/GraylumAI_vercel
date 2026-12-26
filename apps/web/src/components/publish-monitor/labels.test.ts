@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import { brandsFromLibrary } from './brands';
-import { connectRoute, dataErrorMessage, errorCode, formatDay, metricCell, metricColumns, platformName } from './labels';
+import { connectRoute, dataErrorMessage, errorCode, formatDay, metricCell, metricColumns, metricLabel, platformName } from './labels';
 import { EMPTY_COACH } from './CoachTables';
 import { reviewTable, reviewTitle } from './ReviewPanel';
 
@@ -9,7 +9,7 @@ describe('metric cells (plan §9 item 2: a missing field is never 0)', () => {
   const snapshot = { metrics: { likes: 0, views: 1200, completion_rate: 41.5 }, missingFields: ['views_unique', 'shares'] };
   it('shows real zeros, the platform gap and an unread value differently', () => {
     expect(metricCell('likes', snapshot)).toBe('0');
-    expect(metricCell('shares', snapshot)).toBe('平台不提供');
+    expect(metricCell('shares', snapshot)).toBe('未取到');
     expect(metricCell('comments', snapshot)).toBe('未取到');
     expect(metricCell('views', null)).toBe('未取到');
     expect(metricCell('completion_rate', snapshot)).toBe('41.5%');
@@ -91,4 +91,20 @@ describe('calendar days', () => {
     expect(formatDay(null)).toBe('未提供');
     expect(formatDay('not a date')).toBe('未提供');
   });
+});
+
+it('does not show duplicate TikTok Business counts or present an unverified field as a known metric', () => {
+  const raw = { views: 7, video_views: 7, saves: 0, favorites: 0 };
+  expect(metricColumns([{ metrics: raw, missingFields: [] }])).toEqual(['views', 'saves']);
+  expect(metricColumns([{ metrics: { favorites: 2 }, missingFields: [] }])).toEqual(['favorites']);
+  expect(metricLabel('undocumented_field')).toContain('未核实');
+});
+
+it('deduplicates documented aliases including scaled values and separates truncation from unavailability', () => {
+  const snap = { metrics: { 'public_metrics.like_count': 0, likes: 0, view_count: 100, views: 100, saved: 3, saves: 3,
+    ig_reels_avg_watch_time: 1500, avg_watch_seconds: 1.5 }, missingFields: ['breakdowns.truncated'] };
+  expect(metricColumns([snap])).toEqual(['views', 'likes', 'saves', 'avg_watch_seconds', 'breakdowns.truncated']);
+  expect(metricCell('breakdowns.truncated', snap)).toBe('是');
+  expect(metricLabel('public_metrics.like_count')).toBe('点赞');
+  expect(metricColumns([{ metrics: {}, missingFields: ['likes', 'public_metrics.like_count'] }])).toEqual(['likes']);
 });

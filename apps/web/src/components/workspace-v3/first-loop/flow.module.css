@@ -1,0 +1,52 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.page {
+  height: 100dvh;
+  overflow: auto;
+  color: #262626;
+  background: radial-gradient(42% 45% at 0 10%, #fff1d8, transparent),
+    radial-gradient(40% 40% at 8% 100%, #ede9fa, transparent), #f7f7f7;
+  font: 400 14px/1.65 var(--font-primary, sans-serif);
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.page article { max-width: 780px; margin: auto; background: white; border-radius: 14px; padding: 28px 38px 56px; }
+.page header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.page header span { color: #6a5118; background: #f4efe3; font-size: 12px; padding: 3px 8px; border-radius: 6px; }
+.page a:hover { text-decoration: underline; }
+.page h1 { margin: 20px 0 4px; font-size: 24px; font-weight: 600; }
+.page h2 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+.page p { color: #5e5e5e; margin: 5px 0; }
+.status { position: sticky; top: -16px; padding: 12px 0; background: white; color: #256454; z-index: 1; }
+.page [role=alert] { color: #9c3723; }
+.page fieldset { min-width: 0; border: 0; padding: 0; counter-reset: step; }
+.page :is(section,form,aside) { border-top: 1px solid #ece9e3; padding: 22px 0; }
+.page aside { background: #fff8e9; padding: 16px; border-radius: 10px; margin: 16px 0; }
+.page :is(section,form) h2::before {
+  counter-increment: step; content: counter(step, decimal-leading-zero);
+  font-size: 13px; margin-right: 12px; font-weight: 500; color: #856216;
+}
+.page label { display: block; margin: 14px 0; }
+.page :is(input,textarea) {
+  display: block; margin-top: 5px; width: 100%; padding: 10px 12px; color: inherit;
+  background: #fcfcfc; font: inherit; border: 1px solid #dedede; border-radius: 9px; resize: vertical;
+}
+.page :is(button,summary,input[type=file]) { cursor: pointer; }
+.page button {
+  min-height: 40px; margin: 10px 5px 0 0; padding: 8px 15px; background: #fff; color: #262626;
+  border-radius: 9px; border: 1px solid #ddd; font-weight: 500;
+}
+.page :is(section,form) > button:first-of-type { background: #262626; color: white; border-color: #262626; }
+.page button:hover { opacity: .84; }
+.page button:disabled { cursor: default; opacity: .5; }
+.page :focus-visible { outline: 2px solid #a36800; outline-offset: 2px; }
+.page pre { white-space: pre-wrap; font: inherit; }
+.page video { max-height: 360px; max-width: 100%; border-radius: 8px; }
+.page progress { width: 100%; height: 8px; accent-color: #227463; }
+@media (max-width: 600px) {
+  .page { padding: 0; }
+  .page article { padding: 18px 18px 80px; border-radius: 0; }
+  .page h1 { font-size: 21px; }
+  .page :is(input,textarea) { font-size: 16px; }
+  .page button { min-height: 44px; }
+  .status { top: 0; }
+}
