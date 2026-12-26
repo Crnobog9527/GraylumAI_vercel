@@ -29,7 +29,7 @@ try {
   const t = await tools(db);
   const { c, v, svc, refused, run, summary, member, connect, work, job, receipt, post, today, goals, manual, erase, row } = t;
 
-  await it('01 only the ten entry points are callable, by service_role only; the tables by nobody', async () => {
+  await it('01 only the listed entry points are callable, by service_role only; the tables by nobody', async () => {
     const names = (await c.query("SELECT p.oid::regprocedure::text f FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname LIKE 'growth\\_%'")).rows.map(r => r.f);
     assert.equal(count(names, f => ENTRY.includes(f)), ENTRY.length);
     for (const f of names) for (const role of ['anon', 'authenticated', 'service_role']) {
@@ -549,11 +549,16 @@ try {
     await post(m, 'x', { url: 'https://x.com/i/status/40', metrics: { impressions: 1 } });
     await decide(m, p.id, { kind: 'slot', id: await slot(m, { platforms: ['x'] }) });
     await erase(m, await work(m));
+    const copy = await run('save_copy', m, { workItemId: w, expectedVersion: 0, title: 'Private', description: 'Private details' });
     await closeAccount(c, { actor: m.a });
+    await refused(svc('SELECT growth_work_copy($1,$2,$3,NULL) v', [m.a, m.business, w]), 'PUBLISH_MONITOR_ACCOUNT_CLOSED');
     await refused(manual(m, w, 'x'), 'PUBLISH_MONITOR_ACCOUNT_CLOSED');
     await refused(summary(m), 'GROWTH_NOT_FOUND');
     assert.ok(await v('SELECT publish_monitor_erasure_remaining($1)::int v', [m.a]) > 0);
+    await c.query('SELECT account_erasure_scrub_content($1)', [m.a]);
     for (let i = 0; i < 12; i++) await c.query('SELECT account_erasure_local_cleanup($1,true)', [m.a]);
+    const removed = await row('opc_content_versions', copy.id);
+    assert.ok(!removed || (removed.erased_at && removed.title === null && removed.body === null));
     for (const table of ['stages', 'goals', 'plan_slots', 'publications', 'tries', 'lessons', 'requests', 'erased_posts']) {
       assert.equal(await v(`SELECT count(*)::int v FROM growth_${table} WHERE actor_id=$1`, [m.a]), 0, table);
     }

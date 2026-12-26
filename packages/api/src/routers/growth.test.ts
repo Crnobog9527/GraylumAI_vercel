@@ -49,8 +49,8 @@ beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' });
 describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.summary', 'growth.takeSlot']);
+      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('is off for users who are not listed, without a service-role client and when signed out; nothing is read or written', async () => {
     for (const options of [{ listed: false }, { admin: false }]) {
@@ -127,5 +127,33 @@ describe('growth router', () => {
     expect(log.mock.calls).toEqual([['api', 'growth_call_failed', { call: 'growth_take_slot', errorCode: '23505' }],
       ['api', 'growth_call_failed', { call: 'growth_summary', errorCode: null }]]);
     log.mockRestore();
+  });
+});
+
+describe('workspace copy', () => {
+  const key = { businessId: id(2), workItemId: id(4) };
+  const input = { ...write, ...key, expectedVersion: 0, title: 'First', description: '' };
+  const receipt = { id: id(8), version: 1 };
+  it('saves as the signed-in member and reads one specific snapshot', async () => {
+    const f = fixture({ reply: { data: receipt, error: null } });
+    expect(await f.caller.saveCopy(input)).toEqual(receipt);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_save_copy', args: { a: id(1), p: input } }]);
+    const data = { copy: { ...receipt, title: 'First', description: '' } };
+    const g = fixture({ reply: { data, error: null } });
+    expect(await g.caller.workCopy({ ...key, version: 1 })).toEqual(data);
+    expect(g.growthCalls()).toEqual([{ client: 'admin', name: 'growth_work_copy', args: { a: id(1), b: id(2), w: id(4), n: 1 } }]);
+  });
+  it('requires the workspace and membership and refuses forged fields and invalid sizes before RPC', async () => {
+    const off = fixture({ listed: false });
+    await expect(off.caller.saveCopy(input)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    await expect(off.caller.workCopy(key)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    expect(off.growthCalls()).toEqual([]);
+    const f = fixture();
+    for (const patch of [{ title: ' ' }, { title: 'x'.repeat(161) }, { description: 'x'.repeat(5001) }, { actorId: id(3) }, { expectedVersion: -1 }]) {
+      await expect(f.caller.saveCopy({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.saveCopy(input)).rejects.toMatchObject({ message: 'GROWTH_MEMBERSHIP_REQUIRED' });
+    expect(f.growthCalls()).toEqual([]);
   });
 });

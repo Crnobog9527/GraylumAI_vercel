@@ -20,10 +20,10 @@ BEGIN
      AND NOT EXISTS(SELECT 1 FROM bill2_drafts retired WHERE retired.id=d.draft_id AND retired.revoked)
     LIMIT 1),
    'items',coalesce((SELECT jsonb_agg(jsonb_build_object('workItemId',i.work_item_id,'sourceVersionId',i.source_version_id,'title',coalesce(ed.title,p.work_title),'brief',CASE WHEN opc_source_allowed(p_actor_id,i.source_version_id) THEN coalesce(ed.brief,i.brief) ELSE NULL END,'day',coalesce(ed.day,i.day),'revision',coalesce(ed.revision,1),'contentType',opc_item_content_type(i.work_item_id),'sessionId',s.id,'sourceAvailable',opc_source_allowed(p_actor_id,i.source_version_id),
-    'lastActivityAt',coalesce((SELECT max(c.created_at) FROM opc_content_versions c WHERE c.work_item_id=i.work_item_id),p.created_at),
+    'lastActivityAt',coalesce((SELECT max(c.created_at) FROM opc_content_versions c WHERE c.work_item_id=i.work_item_id AND c.kind<>'copy'),p.created_at),
     'content',coalesce((WITH source_checks AS MATERIALIZED (
      SELECT version.*,opc_content_allowed(p_actor_id,version.id) AS source_allowed
-     FROM opc_content_versions version WHERE version.work_item_id=i.work_item_id AND version.erased_at IS NULL
+     FROM opc_content_versions version WHERE version.work_item_id=i.work_item_id AND version.erased_at IS NULL AND version.kind<>'copy'
     ), checked AS MATERIALIZED (
      SELECT v.*,CASE WHEN v.source_allowed THEN true ELSE content_erasure_saved_fallback(p_actor_id,v.id) END AS allowed
      FROM source_checks v) SELECT jsonb_agg(jsonb_build_object('id',c.id,'kind',c.kind,'version',c.version,'status',c.status,'title',CASE WHEN c.allowed THEN c.title ELSE NULL END,'body',CASE WHEN c.allowed THEN c.body ELSE NULL END,'contentAvailable',c.allowed,'sourceAvailable',c.source_allowed,'sourceContentId',c.source_content_id,'executionId',c.execution_id,'turnId',c.turn_id,'requestId',c.request_id,'createdAt',c.created_at) ORDER BY c.created_at) FROM checked c),'[]'::jsonb)) ORDER BY i.day,p.work_title)

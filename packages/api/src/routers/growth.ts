@@ -1,9 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
 import { protectedProcedure, router } from '../trpc';
-import { GrowthRefused, readGrowthPublications, readGrowthSummary, writeGrowth } from '../services/growth/store';
+import { GrowthRefused, readGrowthPublications, readGrowthSummary, readWorkCopy, writeGrowth } from '../services/growth/store';
 import { requireCurrentPositioning, requireGrowthMember } from '../services/growth/admission';
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
+import { saveCopyInput, workCopyInput } from '../shared/growth/workCopy';
 import { goalsAcceptInput, growthSummaryInput, lessonSaveInput, publicationAttachInput, publicationRecordInput, publicationsPageInput,
   reviewDecideInput, slotsSaveInput, slotTakeInput, trySettleInput, type GrowthError } from '../shared/growth/contract';
 
@@ -38,6 +39,10 @@ async function guarded<T>(work: Promise<T>): Promise<T> {
 }
 
 export const growthRouter = router({
+  workCopy: growthProcedure.input(workCopyInput)
+    .query(({ ctx, input }) => guarded(readWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
+  saveCopy: memberProcedure.input(saveCopyInput)
+    .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_save_copy', input))),
   summary: growthProcedure.input(growthSummaryInput)
     .query(({ ctx, input }) => guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input))),
   publications: growthProcedure.input(publicationsPageInput)
