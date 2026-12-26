@@ -30,6 +30,10 @@ export const REFRESH_MIGRATION = '0272_publish_monitor_refresh.sql';
 export const scheduleMigrationPath = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))
   .filter(file => /^\d{4}_publish_monitor_schedule\.sql$/.test(file)).sort().at(-1)}`;
 
+// The version-aware catalog supersedes the definition restored by 0550.
+export const catalogMigrationPath = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))
+  .filter(file => /^\d{4}_catalog_price_versions\.sql$/.test(file)).sort().at(-1)}`;
+
 // Every later publish-monitor migration after `from`, in order, so a reapplication check replays the chain
 // that really redefines its functions (MAINT-P1: the hand-written list had gone stale once CI ran this suite).
 // Also the cross-domain migration that rewrote the publish-job refusals to PT409 (its name is not publish_monitor_*), and the turn
