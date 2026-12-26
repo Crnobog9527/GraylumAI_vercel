@@ -14,12 +14,14 @@ function render(data: { actor: string } | null | undefined, error?: unknown, fet
   return renderToStaticMarkup(<FirstLoopGate />);
 }
 
-it('keeps the same editor during a transient refetch error after admission', () => {
+it('requires a fresh grant on each mount even when there is cached data', () => {
   const actor = { actor: 'example' };
   expect(render(actor, undefined, false)).toContain('loading');
   expect(render(actor)).toContain('example');
-  expect(render(actor, new Error('offline'))).toContain('example');
-  expect(render(actor, { data: { httpStatus: 503 } })).toContain('example');
+  for (const error of [new Error('offline'), { data: { httpStatus: 503 } }, { meta: { response: { status: 429 } } }]) {
+    expect(() => render(actor, error)).toThrow('NOT_FOUND');
+    expect(() => render(undefined, error)).toThrow('NOT_FOUND');
+  }
 });
 it('never opens on missing access, revocation or invalid credentials', () => {
   expect(() => render(undefined, new Error('offline'))).toThrow('NOT_FOUND');
