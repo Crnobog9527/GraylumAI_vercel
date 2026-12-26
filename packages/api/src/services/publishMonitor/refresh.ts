@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { BREAKDOWNS_TRUNCATED, RETENTION_KEYS, samplePoints } from './postForMe/normalize';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { getAccount, readFeedPage, type ClientDeps, type Outcome } from './postForMe/client';
@@ -70,14 +71,31 @@ function outcomeFor(outcome: Exclude<Outcome<unknown>, { kind: 'ok' }>): Exclude
 
 /** Below the database's 64 KiB limit per snapshot column (0272), with room for JSON encoding differences. */
 const MAX_BREAKDOWN_BYTES = 48_000;
-export const BREAKDOWNS_TRUNCATED = 'breakdowns.truncated';
+export { BREAKDOWNS_TRUNCATED } from './postForMe/normalize';
 
-/** A post's breakdowns larger than the database accepts are dropped and listed as missing, never failing the page. */
+// JSONB stores an entry header and binary numeric values per field. Budget those too for dense arrays.
+function fits(details: NormalizedPost['breakdowns']) {
+  let size = Buffer.byteLength(JSON.stringify(details));
+  if (size > MAX_BREAKDOWN_BYTES) return false;
+  for (const rows of Object.values(details)) for (const row of rows)
+    size += typeof row === 'object' ? 12 + Object.keys(row).length * 14 : 14;
+  return size <= 60_000;
+}
+
 export function toRow(post: NormalizedPost) {
-  const oversized = Buffer.byteLength(JSON.stringify(post.breakdowns)) > MAX_BREAKDOWN_BYTES;
-  return { platformPostId: post.platformPostId, url: post.url, postedAt: post.postedAt, postedAtSource: post.postedAtSource,
-    titleExcerpt: post.titleExcerpt, metrics: post.metrics, breakdowns: oversized ? {} : post.breakdowns,
-    missingFields: oversized ? [...post.missingFields, BREAKDOWNS_TRUNCATED].sort() : post.missingFields };
+  let breakdowns = post.breakdowns;
+  const missing = new Set(post.missingFields);
+  if (!fits(breakdowns)) {
+    missing.add(BREAKDOWNS_TRUNCATED);
+    const curves = Object.entries(breakdowns).filter(([key]) => RETENTION_KEYS.has(key));
+    breakdowns = Object.fromEntries(curves);
+    for (let limit = 300; !fits(breakdowns) && limit >= 2; limit = Math.max(1, Math.floor(limit / 2)))
+      breakdowns = Object.fromEntries(curves.map(([key, points]) => [key, samplePoints(points, limit)]));
+    if (!fits(breakdowns)) breakdowns = {};
+  }
+  return { platformPostId: post.platformPostId, providerPublishId: post.providerPublishId ?? null,
+    url: post.url, postedAt: post.postedAt, postedAtSource: post.postedAtSource,
+    titleExcerpt: post.titleExcerpt, metrics: post.metrics, breakdowns, missingFields: [...missing].sort() };
 }
 
 const pageResult = z.union([

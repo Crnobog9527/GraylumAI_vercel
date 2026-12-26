@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { openRouterAdapter } from './provider/openRouterAdapter';
 import { withBrandIdentity } from '../modelIdentity/brandIdentity';
 import { completeReportCandidate, reportInstructions, REPORT_INPUT_BYTES, REPORT_REQUEST_INPUT } from '../report/contract';
-import { DEFAULT_REPORT_PRICE, REPORT_PRICE_KEY } from '../report/fees';
+import { DEFAULT_REPORT_PRICE, REPORT_PRICE_KEY, PRICING_V2_SETTING, REPORT_V2_PRICE } from '../report/fees';
 import { readAdmissionConfiguration, readAdmissionModule, type ConfigurationRows } from './admission/admissionConfiguration';
 import { rowFor } from './settings/settingsRows';
 import { swallow } from '../../lib/swallow';
@@ -74,9 +74,10 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
   // The one-switch pause and the message limits, before anything is frozen (as a chat).
   const admitted = await deps.newWork.message(input.actorId, Promise.resolve(settings));
   if (!admitted.ok) return emit({ type: 'error', code: GATE_CODES[admitted.reason] });
+  const pricingV2 = rowFor(await configuration, PRICING_V2_SETTING).data?.value === true;
   let quote, price: number;
   try {
-    price = reportPrice(await configuration);
+    price = pricingV2 ? REPORT_V2_PRICE : reportPrice(await configuration);
     if (input.acceptedCredits !== price) return emit({ type: 'error', code: 'REPORT_PRICE_CHANGED' });
     const module = await readAdmissionModule(admin, input.moduleId);
     if (module.error || module.data?.active !== true || await memberLevelDenied(admin, input.actorId, module.data.required_member_level))
@@ -95,22 +96,22 @@ export async function runReportTurn(deps: ChatDeps, input: ReportInput, emit: (e
   const guard = settings.ok ? settings.identityGuard ?? true : true;
   // 2. Before anything opens (controller 10-30, B1): the round's confirmed source and the benchmark gate, on the read client.
   let source: ReportSource;
-  try { source = await readReportSource(db, input); }
+  try { source = await readReportSource(db, input, pricingV2); }
   catch (error) {
     const message = error instanceof Error ? error.message : '';
     return emit({ type: 'error', code: error instanceof TurnDatabaseError ? error.code : OPEN_CODES.test(message) ? message
       : 'REPORT_UNAVAILABLE' });
   }
 
-  // 3. Open: one model call, no tools, no history. The user's freeze is the fixed price plus the call's bound (10-17: the
+  // V2 freezes the accepted price only. The provider bound still counts toward stop-loss.
+  // Legacy: one model call, no tools, no history. The user's freeze is the fixed price plus the call's bound (10-17: the
   // balance must cover both, or nothing opens); the stop-loss reserves the call's bound only (2.5.3).
-  const held = price + callCredits(quote.q, quote.upperUsd, quote.multiplier);
-  // The start threshold L of a report is its whole freeze (Owner 10-28 restating 10-01 for metered turns; a fixed-price report
-  // freezes the price and the call's bound at open and never pauses for credits): the balance must cover all of it.
+  const held = pricingV2 ? price : price + callCredits(quote.q, quote.upperUsd, quote.multiplier);
+  // The threshold is the whole freeze for this price version.
   const base = turnPolicy({ q: quote.q, multiplier: quote.multiplier, modelUpperUsd: quote.upperUsd, startThresholdCredits: held,
     limits: { model: 1, paidTools: 0, freeTools: 0, decisions: 0 }, stopLoss: config.stopLoss, historyItems: 0,
     inputBytes: quote.inputLimit, pricing: quote.pricing, frozen: { modelId: quote.modelId, model: quote.model } });
-  const policy = { ...base, fixedCredits: price, gCredits: held,
+  const policy = { ...base, fixedCredits: price, gCredits: held, ...(pricingV2 ? { reportV2: true, freeReport: source.freeReport } : {}),
     report: { projectId: input.projectId, roundId: input.roundId, moduleId: input.moduleId } };
   let opened;
   try { opened = await db.open({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, kind: 'report', policy }); }

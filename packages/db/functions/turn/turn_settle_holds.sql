@@ -8,12 +8,12 @@ CREATE OR REPLACE FUNCTION public.turn_settle_holds(p_actor_id uuid, t turns, p_
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE left_charge integer := p_charge; part integer; idx integer := 0; hold jsonb;
+DECLARE left_charge integer := p_charge; part integer; idx integer := 0; hold jsonb; returned integer := 0; restore integer;
 BEGIN
  -- The charge fills the first freeze, then each top-up in order: the same split every time, so a repeat settles the same parts.
  IF t.policy->>'holdId' IS NOT NULL THEN
   part := least(left_charge, (t.policy->>'heldCredits')::int);
-  PERFORM public.turn_settle_credits(p_actor_id, (t.policy->>'holdId')::uuid, part, t.id, 0);
+  SELECT settlement.difference INTO returned FROM public.turn_settle_credits(p_actor_id, (t.policy->>'holdId')::uuid, part, t.id, 0) settlement;
   left_charge := left_charge - part;
  END IF;
  FOR hold IN SELECT value FROM jsonb_array_elements(coalesce(t.policy->'topUps', '[]'::jsonb)) LOOP
@@ -25,5 +25,14 @@ BEGIN
     CASE WHEN idx = 1 AND t.policy->>'holdId' IS NULL AND t.policy->>'billing' = 'actual' THEN 0 ELSE idx END);
   left_charge := left_charge - part;
  END LOOP;
+ IF t.kind = 'report' AND t.policy->'reportV2'='true'::jsonb THEN
+  IF p_charge=0 THEN DELETE FROM report_reservations WHERE actor_id=p_actor_id AND request_id=t.request_id; END IF;
+  -- Refunded or terminated subscription grants can intercept part or all of this freeze.
+  -- Re-lock only the actual restoration, never another session's balance.
+  restore := least(coalesce((t.policy->>'reportEarmark')::int,0)-p_charge,coalesce(returned,0));
+  IF restore>0 AND EXISTS(SELECT FROM profiles WHERE id=p_actor_id AND status<>'deleted') THEN
+    INSERT INTO report_reservations(actor_id,credits) VALUES(p_actor_id,restore);
+  END IF;
+ END IF;
  IF left_charge > 0 THEN RAISE EXCEPTION 'TURN_SETTLE_INVALID' USING ERRCODE='22023'; END IF; -- D <= H, always
 END $function$;

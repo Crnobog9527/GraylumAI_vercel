@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { PRICING_V2_SETTING } from '../report/fees';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TurnStop } from './call';
 import type { ChatDeps } from './chat';
@@ -10,13 +11,14 @@ import type { TurnEvent } from './sse';
  * packages/db/tests/turn-core/report-cases.mjs): the price the button showed, the frozen numbers, the report prompt and its two
  * cache blocks, how each outcome closes, and the stop (a dropped stream reads the turn once; a stopping turn aborts the call).
  */
-const h = vi.hoisted(() => ({
+const h = vi.hoisted(() => ({ v2:false,
   request: [] as Array<{ context: Record<string, unknown>; phase: string }>,
   call: vi.fn(), runtime: vi.fn(), transports: [] as Array<typeof fetch>,
 }));
 vi.mock('./chat', async original => ({ ...await original<object>(), readCoreConfig: () => ({ enabled: true, decisionUpperUsd: '0.01',
   stopLoss: { limitUsd: 100, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 } }) }));
-vi.mock('./admission/admissionConfiguration', async original => ({ ...await original<object>(), readAdmissionConfiguration: async () => ({ data: [{ key: 'report_fixed_price_credits', value: 500 }], error: null }),
+vi.mock('./admission/admissionConfiguration', async original => ({ ...await original<object>(),
+  readAdmissionConfiguration: async () => ({ data: [{ key: 'report_fixed_price_credits', value: 500 },{ key: PRICING_V2_SETTING, value: h.v2 }], error: null }),
   readAdmissionModule: async (_admin: unknown, id: string) => ({ error: null,
     data: { id, active: true, model_id: '20000000-0000-4000-8000-000000000001', report_model_id: '20000000-0000-4000-8000-000000000002' } }) }));
 vi.mock('./settings/purposeBudgets', async original => ({ ...await original<object>(), readPurposeBudgets: async () => null }));
@@ -101,8 +103,18 @@ function runs(text: string, finish = 'stop') {
 }
 
 describe('kind=report on the turn core (CORE-PATH-V2 V2-7a)', () => {
-  beforeEach(() => { h.request.length = 0; h.transports.length = 0; h.call.mockReset(); h.runtime.mockReset();
+  beforeEach(() => { h.v2=false; h.request.length = 0; h.transports.length = 0; h.call.mockReset(); h.runtime.mockReset();
     chatQuote.mockReset(); chatQuote.mockResolvedValue(quote); });
+
+  it('quotes only the report price on v2 without reducing platform stop loss', async () => {
+    h.v2=true;
+    const t = harness({membershipError:'REPORT_MEMBERSHIP_REQUIRED'}); runs(COMPLETE);
+    await runReportTurn(t.deps, {...input,acceptedCredits:1000},t.emit);
+    expect(t.args('turn_open').p_policy).toMatchObject({reportV2:true,freeReport:true,gCredits:1000,minCredits:1000,fixedCredits:1000,uTurnUsd:0.3});
+    const bad=harness({membershipError:'REPORT_ENTITLEMENTS_UNAVAILABLE'});
+    await runReportTurn(bad.deps,{...input,acceptedCredits:1000},bad.emit);
+    expect(bad.events).toContainEqual({type:'error',code:'REPORT_ENTITLEMENTS_UNAVAILABLE'});
+  });
 
   it('refuses a start at a price other than the one the button showed, before anything opens', async () => {
     const t = harness();

@@ -5,6 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 /** The report's fixed price (0295, Owner 2026-10-17 "报告固定价 500 积分"): an administrator-editable scalar setting. */
 export const REPORT_PRICE_KEY = 'report_fixed_price_credits';
+export const PRICING_V2_SETTING = 'pricing_v2_enabled';
+export const REPORT_V2_PRICE = 1000;
 export const DEFAULT_REPORT_PRICE = 500;
 
 /** The price the button shows; the database reads the same row when it holds it, so the two cannot differ. */
@@ -30,4 +32,15 @@ export function validateReportPrice(input: Array<{ key: string; value: unknown }
       throw new TRPCError({ code: 'BAD_REQUEST', message: '报告价格要填 1–999999 之间的整数积分' });
     }
   }
+}
+
+const allowanceSchema = z.object({ pricingV2: z.boolean(), reservedReportCredits: z.number().int().nonnegative(),
+  dailyRemaining: z.number().int().nonnegative().nullable() });
+
+export async function reportOffer(admin: SupabaseClient, actorId: string) {
+  const result = await admin.rpc('report_allowance', { p_actor_id: actorId });
+  // During the additive migration the old API must keep displaying the old price.
+  if (result.error && result.error.code !== 'PGRST202') throw new Error('REPORT_UNAVAILABLE');
+  const allowance = result.error ? { pricingV2: false, reservedReportCredits: 0, dailyRemaining: null } : allowanceSchema.parse(result.data);
+  return { ...allowance, priceCredits: allowance.pricingV2 ? REPORT_V2_PRICE : await reportPrice(admin) };
 }

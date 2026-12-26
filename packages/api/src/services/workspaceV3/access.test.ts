@@ -39,10 +39,14 @@ describe('readWorkspaceV3Access', () => {
     expect(await readWorkspaceV3Access(db, id(2))).toEqual({ enabled: false });
     expect(eq).toHaveBeenCalledWith('key', WORKSPACE_V3_KEY);
   });
-  it('is off when there is no row, the read fails or the client throws', async () => {
+  it('is off when there is no row', async () => {
     expect(await readWorkspaceV3Access(database(async () => ({ data: null, error: null })).db, id(1))).toEqual({ enabled: false });
-    expect(await readWorkspaceV3Access(database(async () => ({ data: { value: on(id(1)) }, error: { message: 'x' } })).db, id(1)))
-      .toEqual({ enabled: false });
-    expect(await readWorkspaceV3Access(database(async () => { throw new Error('down'); }).db, id(1))).toEqual({ enabled: false });
+  });
+  it('reports a failed read without exposing the setting or database error', async () => {
+    const failure = { code: 'SERVICE_UNAVAILABLE', message: 'WORKSPACE_ACCESS_UNAVAILABLE' };
+    const { db } = database(async () => ({ data: { value: on(id(1)) }, error: { message: 'private' } }));
+    await expect(readWorkspaceV3Access(db, id(1))).rejects.toMatchObject(failure);
+    await expect(readWorkspaceV3Access(database(async () => { throw new Error('down'); }).db, id(1)))
+      .rejects.toMatchObject(failure);
   });
 });

@@ -6,7 +6,7 @@ import { methodCheckoutMethods, methodCheckoutReady } from './methodCheckoutGate
 import { refreshStripeTestClockUser } from './stripeTestClock';
 import { readFounderStatus } from '../founder/member';
 
-type PaidMembership = { id: string; subscription_id: string; purchase_membership_level: string; payment_method: string;
+type PaidMembership = { pricingVersion?: number | null; id: string; subscription_id: string; purchase_membership_level: string; payment_method: string;
   payment_channel: string; auto_renew: boolean | null; entitlement_start: string; entitlement_end: string; offer_kind: string;
   billing_cycle: string; provider_payment_method?: string | null };
 type SubscriptionState = { id: string; status: string; cancel_at_period_end: string | boolean | null;
@@ -27,6 +27,7 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
     db.from('payment_orders').select([
       'id', 'subscription_id', 'purchase_membership_level', 'payment_method', 'payment_channel', 'auto_renew',
       'entitlement_start', 'entitlement_end', 'offer_kind', 'billing_cycle', 'provider_payment_method',
+      'pricingVersion:purchase_snapshot->pricingVersion',
     ].join(',')).eq('user_id', userId).eq('payment_mode', mode)
       .eq('item_type', 'membership_plan').eq('qualification_state', 'sold')
       .eq('payment_status', 'paid').eq('status', 'completed').not('fulfilled_at', 'is', null)
@@ -91,7 +92,12 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
   };
   const paid = recent.filter(row => (!clockTimes.has(row.id) || Date.parse(row.entitlement_start) <= asOf(row))
     && (Date.parse(row.entitlement_end) > asOf(row) || inGrace(row)));
-  const memberships = paid.map(row => ({ ...row, payment_method: row.provider_payment_method ?? row.payment_method,
+  const memberships = paid.map(row => ({ ...row,
+    // Legacy one-time renewals use the standard v1 schedule even after a catalog cutover.
+    ...(row.pricingVersion === null && !row.auto_renew ? {
+      renewalPrice: row.purchase_membership_level === 'gold' ? { monthly: 69, yearly: 621 } : { monthly: 29, yearly: 279 },
+    } : {}),
+    payment_method: row.provider_payment_method ?? row.payment_method,
     cancel_at_period_end: stopped(row),
     auto_renew: row.auto_renew === true && !stopped(row), inGrace: inGrace(row) }));
   // External refunds remain manual (Owner 10-14, reaffirmed 10-21): explain the existing admission

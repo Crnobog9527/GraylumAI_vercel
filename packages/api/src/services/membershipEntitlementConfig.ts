@@ -61,3 +61,7 @@ export function membershipEntitlementPatch(input: EntitlementPatch) {
       ? { positioning_profile_limit: input.positioningProfileLimit } : {}),
   };
 }
+
+export function pricingEntitlements(level: MembershipLevel) {
+  return { allow_fusion_review: level === 'gold', allow_fusion_compare: level === 'gold' };
+}

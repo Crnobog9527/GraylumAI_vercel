@@ -13,7 +13,7 @@ export type ChartRow = { start: string; end: string; label: string; followers: n
   engagementPct: number | null; posts: number | null };
 export type ChartKey = 'followers' | 'viewsMedian' | 'engagementPct' | 'posts';
 
-const GAP_TEXT: Record<SummaryGap, string> = { not_provided: '这个平台不提供这项数据', accumulating: '数据积累中，满 7 天后开始显示' };
+const GAP_TEXT: Record<SummaryGap, string> = { missing: '本次未取到这项数据', not_provided: '这个平台不提供这项数据', accumulating: '数据积累中，满 7 天后开始显示' };
 const loadPlot = () => import('./TrendPlot');
 const TrendPlot = lazy(loadPlot);
 /** Starts the download of the drawing code early (the page calls it when it opens), so a chart is not later than its data. */

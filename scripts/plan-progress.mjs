@@ -24,7 +24,7 @@ const REPO = 'Crnobog9527/GraylumAI_vercel';
 const PR_FIELDS = 'number,title,body,state,isDraft,mergedAt,url,baseRefName';
 
 function parseArgs(argv) {
-  const args = { ref: null, outDir: join(tmpdir(), 'graylum-plan-progress'), prsFile: null, limit: 1000 };
+  const args = { ref: null, outDir: join(tmpdir(), 'graylum-plan-progress'), prsFile: null, limit: 10000 };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = () => {

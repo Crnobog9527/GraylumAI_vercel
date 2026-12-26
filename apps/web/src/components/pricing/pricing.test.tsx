@@ -186,3 +186,28 @@ it('follows the Owner copy rules across the whole page', () => {
   // offers, no unlaunched features, no upsell from packs to Gold.
   expect(page).not.toMatch(/预计|消耗|模型|7 天|退款|创始|首月|倒计时|评审团|即将上线|更划算/);
 });
+
+describe('second catalog', () => {
+  const gold = { ...plan('gold', 599, 5990), level: 'gold' as const, pricingVersion: 2, avatarSeconds: 1800 };
+  it('never combines old Gold offers with new terms', () => {
+    expect(paywallQuote(gold, 'monthly', { goldFirstMonthUsd: 49 })?.amount).toBe(599);
+    expect(paywallQuote(gold, 'yearly', { founderUsd: 496 })?.amount).toBe(5990);
+    const html = renderToStaticMarkup(createElement(PricingPlans, { plans: [gold], links: LINKS }));
+    expect(html).toContain('30 分钟，当月清零');
+    expect(html).toContain('1,000 专供定位报告');
+  });
+  it('limits the new credit pack discount to Gold and names the eligible product', () => {
+    const pro = { ...plan('pro', 199, 1990), pricingVersion: 2, avatarSeconds: 600, discount: 0 };
+    const html = renderToStaticMarkup(createElement(PricingPlans, { plans: [pro, gold], links: LINKS }));
+    expect(html).not.toContain('享会员折扣');
+    expect(html).toContain('积分包按原价购买');
+    expect(html).toContain('积分包享九折，数字人加量包按原价购买');
+  });
+  it('keeps pack validity separate', () => {
+    const html = renderToStaticMarkup(createElement(PricingCreditPacks, { plans: [gold], failed: false,
+      packages: [{ id: 'addon', price: 69, credits: 0, bonus_credits: 0, avatarSeconds: 600 }] }));
+    expect(html).toContain('12 个月有效');
+    expect(html).toContain('Turbo 10 分钟');
+    expect(html).toContain('$69');
+  });
+});

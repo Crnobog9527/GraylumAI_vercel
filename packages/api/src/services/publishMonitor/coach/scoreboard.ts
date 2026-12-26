@@ -3,15 +3,17 @@
  * REVIEW-COACH RC-2: long-run scorecards per content pillar and platform, against the account's own baseline, and the
  * platform-wide shift check. Only the same platform and the same basis are ever compared.
  */
+import { reviewMetrics } from '../../../shared/publishMonitorMetrics';
 import type { Fact } from './rows';
-import { DAY_MS, SHIFT_RATIO, day7Metric, median, round, utcDay } from './stats';
+import { audienceMetric, day7Values, rateMedians, DAY_MS, SHIFT_RATIO, day7Metric, median, round, utcDay } from './stats';
 
 export type ScoreRow = { pillar: string; platform: string; basis: 'day7'; weeks: number; samples: number;
   /** Posts that really have a day-7 view count; the median and the ratio rest on these only. */
-  views_samples: number;
+  views_samples: number; impressions_samples?: number; impressions_median?: number | null;
+  er_includes_saves: boolean | null; er_samples: number; er_without_saves_samples?: number; er_without_saves_median?: number;
   views_median: number | null; er_median: number | null; vs_platform_median: number | null };
 export type HistoryRow = { pillar: string; platform: string; basis: 'cumulative_at_import'; samples: number;
-  views_median: number | null };
+  views_median: number | null; impressions_median?: number | null };
 export type Shift = { platform: string; detected: boolean; direction: 'down' | 'up' | null; pillars: number;
   ratios: Record<string, number> };
 
@@ -28,7 +30,7 @@ export function scoreboard(facts: Fact[], now: number, weeks: number): ScoreRow[
   const platformMedian = new Map<string, number | null>();
   for (const platform of new Set(settled.map(f => f.platform)))
     platformMedian.set(platform, median(settled.filter(f => f.platform === platform)
-      .map(f => day7Metric(f, 'views')).filter((v): v is number => v !== null)));
+      .map(f => day7Metric(f, audienceMetric(f.platform))).filter((v): v is number => v !== null)));
   const groups = new Map<string, Fact[]>();
   for (const f of settled) {
     const key = `${f.pillarKey ?? UNTAGGED}\u0000${f.platform}`;
@@ -36,12 +38,18 @@ export function scoreboard(facts: Fact[], now: number, weeks: number): ScoreRow[
   }
   return [...groups].map(([key, rows]) => {
     const [pillar, platform] = key.split('\u0000') as [string, string];
-    const viewValues = rows.map(f => day7Metric(f, 'views')).filter((v): v is number => v !== null);
+    const viewValues = rows.map(f => day7Metric(f, audienceMetric(f.platform))).filter((v): v is number => v !== null);
     const views = median(viewValues);
-    const er = median(rows.map(f => day7Metric(f, 'engagement_rate')).filter((v): v is number => v !== null));
+    const er = rateMedians(rows.map(day7Values).filter(v => v !== null), platform);
+    const impressions = audienceMetric(platform) === 'impressions';
+    const mid = views === null ? null : Math.round(views);
     const base = platformMedian.get(platform) ?? null;
     return { pillar, platform, basis: 'day7' as const, weeks, samples: rows.length,
-      views_samples: viewValues.length, views_median: views === null ? null : Math.round(views), er_median: er === null ? null : round(er, 4),
+      views_samples: impressions ? 0 : viewValues.length, views_median: impressions ? null : mid,
+      ...(impressions ? { impressions_samples: viewValues.length, impressions_median: mid } : {}),
+      er_samples: er.withCount || er.withoutCount, er_median: er.withSaves ?? er.withoutSaves,
+      er_includes_saves: er.withSaves !== null ? true : er.withoutSaves !== null ? false : null,
+      ...(er.withSaves !== null && er.withoutSaves !== null ? { er_without_saves_median: er.withoutSaves, er_without_saves_samples: er.withoutCount } : {}),
       vs_platform_median: views !== null && base ? round(views / base, 2) : null };
   }).sort((a, b) => a.platform.localeCompare(b.platform) || a.pillar.localeCompare(b.pillar));
 }
@@ -52,7 +60,7 @@ export function historyScoreboard(facts: Fact[]): HistoryRow[] {
   for (const f of facts) {
     // Posts first seen after day 7 stay history for good, also once their day-30 snapshot arrived (basis then reads day30).
     if (f.day7 || !f.importCumulative) continue;
-    const views = f.importCumulative.views;
+    const views = reviewMetrics(f.platform, f.importCumulative).metrics[audienceMetric(f.platform)];
     // The import snapshot's own value decides: fact.missing also carries the day-30 snapshot's gaps, which cannot void it.
     if (typeof views !== 'number') continue;
     const key = `${f.pillarKey ?? UNTAGGED}\u0000${f.platform}`;
@@ -62,7 +70,8 @@ export function historyScoreboard(facts: Fact[]): HistoryRow[] {
     const [pillar, platform] = key.split('\u0000') as [string, string];
     const views = median(values);
     return { pillar, platform, basis: 'cumulative_at_import' as const, samples: values.length,
-      views_median: views === null ? null : Math.round(views) };
+      ...(audienceMetric(platform) === 'impressions'
+        ? { impressions_median: Math.round(views!), views_median: null } : { views_median: Math.round(views!) }) };
   }).sort((a, b) => a.platform.localeCompare(b.platform) || a.pillar.localeCompare(b.pillar));
 }
 
@@ -78,7 +87,7 @@ export function platformShift(facts: Fact[], platform: string, periodStartDay: n
   const pillars = new Set(own.map(f => f.pillarKey ?? UNTAGGED));
   for (const pillar of pillars) {
     const views = (from: number, to: number) => own.filter(f => (f.pillarKey ?? UNTAGGED) === pillar && inWindow(f, from, to))
-      .map(f => day7Metric(f, 'views')).filter((v): v is number => v !== null);
+      .map(f => day7Metric(f, audienceMetric(f.platform))).filter((v): v is number => v !== null);
     const current = views(periodStartDay, periodEndDay + 1), before = views(periodStartDay - 56, periodStartDay);
     const now = median(current), base = median(before);
     if (current.length >= 2 && before.length >= 2 && now !== null && base) ratios[pillar] = round(now / base, 2);

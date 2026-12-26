@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 /** REVIEW-COACH RC-2: the few numbers every coach module shares. Numbers are code; the model only judges them. */
+import { reviewMetrics } from '../../../shared/publishMonitorMetrics';
+import { PLATFORM_METRIC, type GrowthPlatform } from '../../../shared/growth/platforms';
 import type { Fact } from './rows';
 
 export const DAY_MS = 86_400_000;
@@ -33,19 +35,43 @@ export function median(values: number[]): number | null {
 export const utcDay = (iso: string) => Math.floor(Date.parse(iso.slice(0, 10) + 'T00:00:00Z') / DAY_MS);
 export const isoDay = (dayNumber: number) => new Date(dayNumber * DAY_MS).toISOString().slice(0, 10);
 
-/** (likes + comments + shares) / views, only when all four are real numbers and views > 0. */
-export function engagementRate(values: Record<string, number> | null): number | null {
+export const audienceMetric = (platform: string) =>
+  PLATFORM_METRIC[platform as GrowthPlatform] ?? (platform === 'linkedin' || platform === 'pinterest' ? 'impressions' : 'views');
+
+type Values = Record<string, number>;
+const valid = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v) && v >= 0;
+export function engagement(values: Values | null, denominator: 'views' | 'impressions' = 'views', includeSaves = values?.saves !== undefined) {
   if (!values) return null;
-  const { views, likes, comments, shares } = values;
-  if (views === undefined || !(views > 0) || likes === undefined || comments === undefined || shares === undefined) return null;
-  return (likes + comments + shares) / views;
+  const { likes, comments, shares, saves } = values, total = values[denominator];
+  if (!valid(total) || total <= 0 || !valid(likes) || !valid(comments) || !valid(shares) || (includeSaves && !valid(saves))) return null;
+  const rate = (likes + comments + shares + (includeSaves ? saves! : 0)) / total;
+  return Number.isFinite(rate) ? { rate, includeSaves, denominator } : null;
 }
 
-/** A day-7 metric of a settled post; engagement_rate is derived. Missing is null, never zero. */
+export function engagementRate(values: Values | null): number | null {
+  return engagement(values)?.rate ?? null;
+}
+
+/** Only like-for-like rates enter a median. Return both groups if the provider changed coverage. */
+export function rateMedians(values: Values[], platform: string) {
+  const withSaves: number[] = [], withoutSaves: number[] = [];
+  for (const v of values) {
+    const er = engagement(v, audienceMetric(platform));
+    if (er) (er.includeSaves ? withSaves : withoutSaves).push(er.rate);
+  }
+  const mid = (a: number[]) => a.length ? round(median(a)!, 4) : null;
+  return { withSaves: mid(withSaves), withoutSaves: mid(withoutSaves),
+    withCount: withSaves.length, withoutCount: withoutSaves.length };
+}
+
+// Earlier snapshots only have the provider keys. Never use merged day-7/day-30 gaps to erase a day-7 value.
+export function day7Values(fact: Fact) {
+  return fact.day7 ? reviewMetrics(fact.platform, fact.day7).metrics : null;
+}
+
 export function day7Metric(fact: Fact, metric: string): number | null {
-  if (!fact.day7) return null;
-  if (metric === 'engagement_rate') return engagementRate(fact.day7);
-  const value = fact.day7[metric];
-  // The day-7 snapshot's own numbers decide: fact.missing merges the day-7 and day-30 snapshots' missing fields, so it cannot hide a real day-7 value.
-  return value === undefined ? null : value;
+  const values = day7Values(fact);
+  if (!values) return null;
+  if (metric === 'engagement_rate') return engagement(values, audienceMetric(fact.platform))?.rate ?? null;
+  return valid(values[metric]) ? values[metric] : null;
 }

@@ -19,6 +19,8 @@ export type PaywallPlanSource = {
   discount: number;
   checkoutReady: { monthly: boolean; yearly: boolean };
   /** The plan's own entitlement switches (admin-set, `membership_plans.allow_fusion_*`); absent in an older answer. */
+  pricingVersion?: number;
+  avatarSeconds?: number;
   allowFusionReview?: boolean;
   allowFusionCompare?: boolean;
   /** The two site-wide switches (`fusion_settings` review / compare), the same on every plan; absent or unreadable counts as off. */
@@ -93,7 +95,7 @@ export function yearlySavingPercent(plan: PaywallPlanSource) {
 /** Badge on the yearly switch: the best real saving among the shown plans, or nothing. While founder seats
  * remain, the founder Gold price counts too (record V: "最高省 40%", then "最高省 25%" once sold out). */
 export function yearlyBadge(plans: readonly PaywallPlan[], founderUsd: number | null = null) {
-  const gold = plans.find(plan => plan.level === 'gold');
+  const gold = plans.find(plan => plan.level === 'gold' && plan.pricingVersion !== 2);
   const founder = gold && usable(founderUsd) ? Math.floor(((gold.price.monthly * 12 - founderUsd!) / (gold.price.monthly * 12)) * 100) : 0;
   const best = Math.max(0, founder, ...plans.map(plan => yearlySavingPercent(plan) ?? 0));
   return best > 0 ? `最高省 ${best}%` : null;
@@ -115,14 +117,14 @@ export type PaywallQuoteOptions = { goldFirstMonthUsd?: number | null; founderUs
 /** Price, renewal and cancellation text shown next to the pay button (MASTER_PLAN §2.1 item 51). */
 export function paywallQuote(plan: PaywallPlan, billing: PaywallBilling, options: PaywallQuoteOptions = {}): PaywallQuote | null {
   const first = options.goldFirstMonthUsd;
-  if (billing === 'monthly' && plan.level === 'gold' && usable(first) && first! < plan.price.monthly) {
+  if (plan.pricingVersion !== 2 && billing === 'monthly' && plan.level === 'gold' && usable(first) && first! < plan.price.monthly) {
     const monthly = formatUsd(plan.price.monthly);
     return { amount: first!, perLabel: '首月', monthlyEquivalent: `之后每月 ${monthly}`, saving: null,
       renewal: `首月 ${formatUsd(first!)}，之后每月自动续费 ${monthly}，可随时在个人中心取消，取消后用到当期结束。`,
       checkoutReady: plan.checkoutReady?.monthly === true };
   }
   const founder = options.founderUsd;
-  if (billing === 'yearly' && plan.level === 'gold' && usable(founder) && yearlyAvailable(plan) && founder! < plan.price.yearly) {
+  if (plan.pricingVersion !== 2 && billing === 'yearly' && plan.level === 'gold' && usable(founder) && yearlyAvailable(plan) && founder! < plan.price.yearly) {
     const price = formatUsd(founder!);
     return { amount: founder!, perLabel: '/ 年', monthlyEquivalent: `相当于 ${formatUsd(Math.floor((founder! / 12) * 100) / 100)}/月`,
       saving: `创始会员 · 比按月付 12 个月省 ${formatUsd(plan.price.monthly * 12 - founder!)}`,

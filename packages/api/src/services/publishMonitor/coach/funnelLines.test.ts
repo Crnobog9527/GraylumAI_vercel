@@ -106,3 +106,13 @@ describe('the own excellent line (top 20% of the last 10)', () => {
     expect(diagnosePost(post({ complete_rate: 0.9 }), HANDBOOK, history.slice(0, 4)).own_excellent).toEqual([]);
   });
 });
+
+it('combines exact counts and supplied rates before choosing save coverage', () => {
+  const counts = { views: 100, likes: 10, comments: 2, shares: 3 };
+  for (const save_rate of [0, 0.04]) {
+    const { rates } = withDerived(post({ ...counts, save_rate }));
+    expect(rates.engage_rate).toBe(save_rate === 0 ? 0.15 : 0.19);
+    expect(rates.engage_rate_without_saves).toBeUndefined();
+  }
+  expect(withDerived(post({ ...counts, saves: 6, like_rate: 0.12 })).rates.engage_rate).toBe(0.23);
+});

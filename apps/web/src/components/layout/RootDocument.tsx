@@ -27,9 +27,11 @@ export async function rootMetadata(): Promise<Metadata> {
     // Every page is noindex unless it builds its metadata with buildPageMetadata (public pages only).
     robots: NOINDEX_ROBOTS,
     icons: {
-      icon: '/graylum-logo.svg',
-      shortcut: '/favicon.ico',
-      apple: '/graylum-logo.png',
+      icon: [
+        { url: '/favicon.ico', sizes: 'any' },
+        { url: '/favicon.svg', type: 'image/svg+xml' },
+      ],
+      apple: '/apple-touch-icon.png',
     },
   };
 }

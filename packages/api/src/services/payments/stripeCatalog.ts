@@ -68,17 +68,20 @@ export async function loadCurrentStripePrices(input: {
   scope: StripeScope;
   kind: 'credit_package' | 'membership_plan';
   ids: string[];
+  versioned?: boolean;
 }) {
   const refs = new Map<string, string>();
   if (!input.ids.length) return refs;
   const column = input.kind === 'credit_package' ? 'credit_package_id' : 'membership_plan_id';
-  const result = await input.db.from('payment_provider_refs').select('external_id, credit_package_id, membership_plan_id, billing_cycle')
+  const query = input.db.from('payment_provider_refs').select('external_id, credit_package_id, membership_plan_id, billing_cycle')
     .eq('channel', 'stripe').eq('merchant_namespace', input.scope.merchant).eq('mode', input.scope.mode)
     .eq('object_type', 'price').eq('offer_kind', 'standard').eq('is_current', true)
     // The admin catalog manages recurring plan and pack prices; wallet one-time membership prices (0221) are separate.
     .eq('price_usage', input.kind === 'credit_package' ? 'package' : 'subscription')
     // It also manages only the generic pack price: Pro/Gold member pack prices (0211 tiers) belong to method checkout.
-    .eq('package_tier', 'legacy').in(column, input.ids);
+    .eq('package_tier', 'legacy');
+  if (input.versioned) query.eq('pricing_version', 2);
+  const result = await query.in(column, input.ids);
   if (result.error || !Array.isArray(result.data)) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: result.error });
   for (const ref of result.data) {
     const key = `${ref[column]}:${ref.billing_cycle}`;
@@ -157,15 +160,17 @@ export async function legacyStripeCatalogReady(db: Pick<SupabaseClient, 'from'>,
 
 /** Use the standard card product for the current checkout contract. Each actual method is checked again at admission.
  * null retains the existing Stripe catalog path; duplicate or absent mappings cannot open a purchase. */
-export async function loadWaffoMembershipReadiness(db: Pick<SupabaseClient, 'from'>, ids: string[]) {
+export async function loadWaffoMembershipReadiness(db: Pick<SupabaseClient, 'from'>, ids: string[], versioned = false) {
   if (newPurchaseChannel(await readPaymentMethodRoutes(db)) !== 'waffo') return null;
   const ready = new Map<string, boolean>();
   if (!ids.length) return ready;
   const scope = getWaffoOperationsClient(paymentDeploymentMode());
-  const result = await db.from('payment_provider_refs').select('external_id,membership_plan_id,billing_cycle')
+  const query = db.from('payment_provider_refs').select('external_id,membership_plan_id,billing_cycle')
     .eq('channel', 'waffo').eq('merchant_namespace', scope.merchant).eq('mode', scope.mode)
     .eq('object_type', 'price').eq('offer_kind', 'standard').eq('is_current', true)
-    .eq('price_usage', scope.mode === 'test' ? 'subscription' : 'one_time').in('billing_cycle', ['monthly', 'yearly']).in('membership_plan_id', ids);
+    .eq('price_usage', scope.mode === 'test' ? 'subscription' : 'one_time');
+  if (versioned) query.eq('pricing_version', 2);
+  const result = await query.in('billing_cycle', ['monthly', 'yearly']).in('membership_plan_id', ids);
   if (result.error || !Array.isArray(result.data)) throw new Error('PAY_COMMON_MAPPING_READ_FAILED', { cause: result.error });
   for (const ref of result.data) {
     const key = `${ref.membership_plan_id}:${ref.billing_cycle}`;
