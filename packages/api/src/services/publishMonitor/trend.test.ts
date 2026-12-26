@@ -35,7 +35,7 @@ describe('trendSeries', () => {
     expect(s!.weeks.filter(w => w.note === 'before_connected').every(w => w.posts === null)).toBe(true);
     expect(s!.connectedOn).toBe('2026-10-15');
     // Post for Me gives no follower history; views without likes/comments/shares give no engagement rate.
-    expect(s!.gaps).toEqual({ followers: 'not_provided', engagement: 'not_provided' });
+    expect(s!.gaps).toEqual({ followers: 'not_provided', engagement: 'missing' });
   });
 
   it('a new account with nothing settled yet is accumulating, not missing', () => {
