@@ -109,8 +109,9 @@ function RoundReportEntry(props: Props) {
         await utils.research.shortfall.invalidate({ sessionId: props.sessionId });
         await preflight.refetch();
       }} />;
-  if (!report.executionId && !saved && enabled && full)
-    return <p role="status">今天的免费报告名额已满，请明天再来。没有扣积分。</p>;
+  // The daily cap is shared by all free accounts and says nothing about this round's benchmarks.
+  const fullNotice = <p role="status">今天的免费报告名额已满，请明天再来。没有扣积分。</p>;
+  if (!report.executionId && !saved && enabled && full) return fullNotice;
   if (!report.executionId && !saved && enabled && !canGenerate && !report.refusal?.hideEntry) return <>{jury}{benchmarkGate}</>;
   if (!report.executionId && !saved && (!canGenerate || report.refusal?.hideEntry)) return jury;
   return (
@@ -127,7 +128,8 @@ function RoundReportEntry(props: Props) {
         <p>报告专用积分 {(quote.reservedReportCredits ?? 0).toLocaleString("zh-CN")}，
           生成后可看诊断、理由和一条只读选题。订阅后解锁执行方案。</p>
       )}
-      {enabled && !canGenerate && report.status && !reportUnfinished(report.status) && benchmarkGate}
+      {enabled && !canGenerate && report.status && !reportUnfinished(report.status)
+        && (!full ? benchmarkGate : report.status.candidate ? null : fullNotice)}
       {open && (paywall ? <ReportPaywallDialog onClose={() => setOpen(false)} />
         : <Dialog.Root open>
           <Dialog.Portal>

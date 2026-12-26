@@ -150,6 +150,19 @@ it("keeps an incomplete report readable and explains why another paid generation
   expect(html).toContain("目前有 2 个合格对标");
   expect(html).not.toContain("500");
 });
+it("a full daily cap never blames the benchmarks next to a finished diagnosis, and says so when no report was delivered", () => {
+  existing();
+  state.available = { enabled: true, priceCredits: 1000, pricingV2: true, dailyRemaining: 0, reservedReportCredits: 0 };
+  const render = () => renderToStaticMarkup(<ReportEntry {...props} confirmed />);
+  state.status = { ...state.status as object, restricted: true, diagnosis: { statement: "a", verdict: "b", platform: "c", reasons: [], sample: "d" } };
+  const finished = render();
+  expect(finished).toContain("查看定位诊断");
+  expect(finished).not.toMatch(/个合格对标|名额已满/);
+  state.status = { executionId: saved, state: "cancelled", body: null, completeness: null, candidate: false };
+  const undelivered = render();
+  expect(undelivered).toContain("今天的免费报告名额已满");
+  expect(undelivered).not.toContain("个合格对标");
+});
 it("keeps an existing report entry readable while its next-generation eligibility refreshes", () => {
   existing();
   state.preflightFetching = true;
