@@ -45,10 +45,17 @@ BEGIN
    IF w[i]<>coalesce(old.weeks[i],0) THEN PERFORM growth_refuse('GROWTH_PAST_WEEK_CHANGED'); END IF;
   END LOOP;
   positioning:=(g->>'positioningVersionId')::uuid;
-  IF positioning IS NOT NULL AND NOT EXISTS(SELECT 1 FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id AND ap.actor_id=a
-    WHERE v.id=positioning AND (EXISTS(SELECT 1 FROM opc_businesses o WHERE o.id=b AND o.current_source_version_id=v.id)
-     OR EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_draft_businesses db ON db.draft_id=d.draft_id WHERE d.project_id=v.project_id AND db.business_id=b))) THEN
-   PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  -- growth_begin holds this brand FOR SHARE until commit. A linked draft alone may be obsolete.
+  IF positioning IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id
+    WHERE v.id=positioning AND ap.actor_id=a
+  ) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF positioning IS NULL OR NOT EXISTS (
+    SELECT 1 FROM opc_businesses o WHERE o.id=b AND o.actor_id=a AND o.erased_at IS NULL
+      AND o.current_source_version_id=positioning
+  ) OR opc_source_allowed(a,positioning) IS NOT TRUE THEN
+    PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED');
+  END IF;
   INSERT INTO growth_goals(actor_id,business_id,stage_id,platform,version,weeks,source,positioning_version_id)
   VALUES(a,b,s.id,g->>'platform',coalesce(old.version,0)+1,w,g->>'source',positioning) RETURNING * INTO old;
   made:=made||jsonb_build_object('id',old.id,'platform',old.platform,'version',old.version);

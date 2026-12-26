@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
-import { localDb, read } from '../runtime-view-perf/local-db.mjs';
-import { growthMigration, tools } from './fixtures.mjs';
+import { localDb } from '../runtime-view-perf/local-db.mjs';
+import { growthSql, tools } from './fixtures.mjs';
 
 // The application's files import each other without an extension; Node runs them as they are once that is filled in.
 registerHooks({ resolve: (spec, context, next) => next(/\/shared\/growth\//.test(context.parentURL ?? '') && /^\.\/\w+$/.test(spec) ? `${spec}.ts` : spec, context) });
@@ -15,7 +15,7 @@ const { coachFacts, growthSummary, publicationsPage, GROWTH_ERRORS } = await imp
 const db = await localDb();
 const report = { build: db.build, checks: [] };
 try {
-  const migration = read(growthMigration());
+  const migration = growthSql();
   await db.client.query(migration);
   const { run, summary, member, svc, work, manual, post, goals, today, job, receipt, v } = await tools(db);
   const codes = [...new Set(migration.match(/growth_refuse\('GROWTH_[A-Z_]+'\)/g).map(call => call.slice(15, -2)))];

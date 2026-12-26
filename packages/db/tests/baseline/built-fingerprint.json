@@ -3794,7 +3794,7 @@
   "fn:fusion_turn_raw_scrub()": "a99f0c69da76",
   "fn:fusion_version_marks_read(uuid,uuid[],uuid[])": "ac84f72840f4",
   "fn:get_system_setting_int(text,integer)": "40a5ae3ee26a",
-  "fn:growth_accept_goals(uuid,jsonb)": "bd9f0c0cf552",
+  "fn:growth_accept_goals(uuid,jsonb)": "c78f1d6cf4e9",
   "fn:growth_attach_post(uuid,jsonb)": "be0092230669",
   "fn:growth_begin(uuid,jsonb,text)": "e871826f9dea",
   "fn:growth_decide_review(uuid,jsonb)": "1d49d17acba0",

@@ -218,8 +218,9 @@ it('offers a new review next to an ended one of the same version', async () => {
   } finally { await page.close(); }
 }, 20000);
 
-it('offers a plan only for the current finalized brand and resumes after saving the goal', async () => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+it.each([false, true])('only the current finalized brand can save and reopen a plan (interrupted: %s)', async interrupted => {
+  const page = await browser.newPage({ viewport: { width: interrupted ? 390 : 1280, height: 850 }, timezoneId: 'Asia/Shanghai' });
+  const attempts: string[] = [];
   const version = crypto.randomUUID(), businessId = crypto.randomUUID(), stageId = crypto.randomUUID();
   const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '开箱' }], content: { pillars: ['场景'] } };
   const published = { ...read('published', true), report: { available: true, id: version, report: { generatedReport: { data: { data } } } } };
@@ -235,11 +236,18 @@ it('offers a plan only for the current finalized brand and resumes after saving 
       const op = path.split('/').at(-1)!;
       const input = route.request().postDataJSON();
       if (op === 'growth.acceptGoals') {
+        attempts.push(input.requestId);
+        if (interrupted && attempts.length === 1) {
+          snapshot.asOf = '2026-12-28T05:00:00Z';
+          return route.abort();
+        }
+        expect(input.stage.startsOn).toBe(interrupted ? '2026-12-28' : '2026-12-26');
         writes.push(op);
         expect(input.businessId).toBe(businessId);
         expect(input.goals[0].positioningVersionId).toBe(version);
         snapshot.stage = { ...input.stage, id: stageId, revision: 1, planRevision: 0 };
         snapshot.goals = [{ ...input.goals[0], version: 1 }];
+        if (interrupted) return route.abort(); // Stored but the reply never arrived.
       }
       if (op === 'growth.saveSlots') {
         writes.push(op);
@@ -248,6 +256,7 @@ it('offers a plan only for the current finalized brand and resumes after saving 
         expect(input.changes[0].slot.title).toBe('开箱');
         snapshot.stage = { ...snapshot.stage as object, planRevision: 1 };
         snapshot.slots = input.changes.map((c: {slot: object}) => c.slot);
+        if (interrupted) return route.abort();
       }
       const answers: Record<string, unknown> = {
         'workspaceV3.access': { enabled: true }, 'opc.read': published, 'runtime.view': { executions: [] },
@@ -274,11 +283,19 @@ it('offers a plan only for the current finalized brand and resumes after saving 
     await open();
     expect(writes).toEqual([]);
     await click('确认目标，预览计划');
+    if (interrupted) {
+      await ui(page.getByText(/第 1 周 · 2026-12-28/)).toBeVisible();
+      expect(writes).toEqual([]);
+      await click('确认目标，预览计划');
+    }
     await ui(page.getByText('采用这个安排')).toBeVisible();
+    expect(new Set(attempts).size).toBe(interrupted ? 2 : 1);
     await open();
     await click('采用这个安排');
     await click('确认计划和第一条');
     await ui(page.getByText(/首月计划已确认/)).toBeVisible();
+    await ui(page.getByRole('link', { name: '在工作区查看目标和计划' }))
+      .toHaveAttribute('href', '/app/workspace?business=' + businessId + '&tab=goals&platform=all');
     expect(writes).toEqual(['growth.acceptGoals', 'growth.saveSlots']);
   } finally { await page.close(); }
 }, 30000);

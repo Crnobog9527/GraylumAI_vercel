@@ -8,6 +8,8 @@ import { read } from '../runtime-view-perf/local-db.mjs';
 
 export const growthMigration = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))
   .filter(file => /^\d{4}_growth_loop\.sql$/.test(file)).sort().at(-1)}`;
+// Replaying the foundation alone would silently restore the original goal admission check.
+export const growthSql = () => read(growthMigration()) + '\n' + read('packages/db/migrations/0587_growth_goals_current_positioning.sql');
 export const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'x'];
 export const ENTRY = ['growth_accept_goals(uuid,jsonb)', 'growth_save_slots(uuid,jsonb)', 'growth_take_slot(uuid,jsonb)', 'growth_record_publication(uuid,jsonb)',
   'growth_attach_post(uuid,jsonb)', 'growth_decide_review(uuid,jsonb)', 'growth_settle_try(uuid,jsonb)', 'growth_save_lesson(uuid,jsonb)',
@@ -89,7 +91,7 @@ export async function tools(db) {
   };
   const today = () => v("SELECT to_char((now() AT TIME ZONE 'UTC')::date,'YYYY-MM-DD') v");
   const goals = async (m, rows, stage = {}) => run('accept_goals', m, { stage: { number: 1, startsOn: await today(), timeZone: 'UTC', expectedRevision: 0, ...stage },
-    goals: rows.map(([platform, weeks, expectedVersion = 0, extra = {}]) => ({ platform, weeks, expectedVersion, source: 'user', positioningVersionId: null, ...extra })) });
+    goals: rows.map(([platform, weeks, expectedVersion = 0, extra = {}]) => ({ platform, weeks, expectedVersion, source: 'user', positioningVersionId: m.version, ...extra })) });
   const manual = async (m, workItemId, platform, extra = {}) => (await run('record_publication', m, { source: 'manual', workItemId,
     connectionId: m.connections[platform], publishedAt: new Date(Date.now() - 60_000).toISOString(), url: null, contentVersionId: null, ...extra })).publications[0];
   const erase = async (m, workItem) => {

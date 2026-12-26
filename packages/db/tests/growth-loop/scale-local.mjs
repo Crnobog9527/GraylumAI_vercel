@@ -3,8 +3,8 @@
 // and 30 on one session. The page needs one call, its size must not grow with the number of works beyond a fixed bound, and p95 stays under 500 ms.
 // Run: node packages/db/tests/growth-loop/scale-local.mjs --local-only
 import assert from 'node:assert/strict';
-import { localDb, read } from '../runtime-view-perf/local-db.mjs';
-import { growthMigration, tools } from './fixtures.mjs';
+import { localDb } from '../runtime-view-perf/local-db.mjs';
+import { growthSql, tools } from './fixtures.mjs';
 
 const db = await localDb();
 const report = { build: db.build, reads: [] };
@@ -22,7 +22,7 @@ const bulk = `WITH w AS MATERIALIZED (SELECT n,growth_test.work($1,$2,$3,'work '
  FROM w CROSS JOIN k JOIN p ON p.platform_post_id='scale_'||k.platform||w.n`;
 
 try {
-  await db.client.query(read(growthMigration()));
+  await db.client.query(growthSql());
   const { c, member, goals, today, run } = await tools(db);
   for (const works of [0, 12, 200, 1000]) {
     const m = await member(), entries = Object.entries(m.connections);

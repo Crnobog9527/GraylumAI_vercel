@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import Link from 'next/link';
+import { workspaceHref } from '@/components/workspace-v3/workspace-url';
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
 import { isPlatformId } from '@/components/workspace-v3/platforms';
@@ -31,15 +33,17 @@ export function currentBrand(brands: Brand[], draftId: string, version: string) 
 
 export function PublishedGoals({ draftId, report, busy }: { draftId: string; report: FormalReport; busy: boolean }) {
   const source = planSource(report);
-  return source ? <Eligible key={draftId + source.positioningVersionId} draftId={draftId} source={source} busy={busy}/> : null;
+  if (!report?.available || !report.id) return null;
+  return <Eligible key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
 }
 
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
-function Eligible({ draftId, source, busy }: { draftId: string; source: Source; busy: boolean }) {
-  const access = trpc.workspaceV3.access.useQuery(undefined, fresh);
+function Eligible({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
+  const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);
   if (!enabled) return null;
+  if (!source) return <p>这份定稿暂时无法生成首月计划。需要一个支持的主平台、内容方向和首条选题。</p>;
   return open ? <BrandPlan draftId={draftId} source={source} busy={busy}/> :
     <button type="button" className="min-h-11 underline" onClick={() => setOpen(true)} disabled={busy}>查看首月目标和计划</button>;
 }
@@ -89,5 +93,7 @@ function Plan({ brand, source, busy }: { brand: Brand; source: Source; busy: boo
       save={input => save(() => slots.mutateAsync(input))}/> :
       <FirstGoal {...common} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
         accept={input => save(() => goal.mutateAsync(input))}/>}
+    {facts.stage && <Link prefetch={false} className="inline-flex min-h-11 items-center underline"
+      href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>在工作区查看目标和计划</Link>}
   </fieldset>;
 }

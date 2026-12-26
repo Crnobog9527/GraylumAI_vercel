@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { localDb, read, root } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { ENTRY, growthMigration, PLATFORMS, tools } from './fixtures.mjs';
+import { ENTRY, growthMigration, growthSql, PLATFORMS, tools } from './fixtures.mjs';
 
 const db = await localDb();
 const report = { build: db.build, migration: growthMigration(), cases: 0, checks: [] };
@@ -21,9 +21,9 @@ try {
   const fingerprint = read('packages/db/tests/baseline/fingerprint.sql');
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const catalog = async () => (await db.client.query(catalogSql)).rows[0].v;
-  await db.client.query(read(growthMigration()));
+  await db.client.query(growthSql());
   const once = await catalog();
-  await db.client.query(read(growthMigration()));
+  await db.client.query(growthSql());
   assert.deepEqual(await catalog(), once);
   report.checks.push('the migration runs twice with an unchanged catalog');
   const t = await tools(db);
@@ -57,7 +57,7 @@ try {
   // ---------------------------------------------------------------- goals
   await it('02 the same request twice makes one goal version; the same id with other content is refused', async () => {
     const input = { requestId: randomUUID(), stage: { number: 1, startsOn: start, timeZone: 'UTC', expectedRevision: 1 },
-      goals: [{ platform: 'x', weeks: [60, 60, 60, 60], expectedVersion: 1, source: 'user', positioningVersionId: null }] };
+      goals: [{ platform: 'x', weeks: [60, 60, 60, 60], expectedVersion: 1, source: 'user', positioningVersionId: u.version }] };
     const first = await run('accept_goals', u, input);
     assert.deepEqual(await run('accept_goals', u, input), first);
     assert.equal(await v("SELECT count(*)::int v FROM growth_goals WHERE stage_id=$1 AND platform='x'", [g1.stageId]), 2);
@@ -101,6 +101,30 @@ try {
     const m = await member();
     await refused(goals(m, [['x', [1, 1, 1, 1], 0, { positioningVersionId: u.version }]]), 'GROWTH_NOT_FOUND');
     await goals(m, [['x', [1, 1, 1, 1], 0, { positioningVersionId: m.version }]]);
+  });
+  await it('08b a missing or stale source cannot establish a stage, even if its draft still belongs to the brand', async () => {
+    const m = await member();
+    await refused(goals(m, [['x', [1, 1, 1, 1], 0, { positioningVersionId: null }]]), 'GROWTH_POSITIONING_REQUIRED');
+    await c.query('UPDATE opc_businesses SET current_source_version_id=NULL WHERE id=$1', [m.business]);
+    await refused(goals(m, [['x', [1, 1, 1, 1], 0, { positioningVersionId: m.version }]]), 'GROWTH_POSITIONING_REQUIRED');
+    assert.equal((await summary(m)).stage, null);
+  });
+  await it('08c a newer final version supersedes the linked one and a revoked draft loses access', async () => {
+    const m = await member();
+    const next = await v(`WITH r AS (
+      INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,state,steps)
+      SELECT gen_random_uuid(),project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,'published',steps FROM artifact_rounds
+      WHERE id=(SELECT round_id FROM artifact_versions WHERE id=$1) RETURNING id,project_id)
+      INSERT INTO artifact_versions(id,project_id,round_id,version,report,report_hash,evidence_ids)
+      SELECT gen_random_uuid(),project_id,id,2,'{"body":"new"}',repeat('f',64),'[]' FROM r RETURNING id v`, [m.version]);
+    await c.query('UPDATE opc_businesses SET current_source_version_id=$1 WHERE id=$2', [next, m.business]);
+    await refused(goals(m, [['x', [1, 1, 1, 1]]]), 'GROWTH_POSITIONING_REQUIRED');
+    assert.equal((await summary(m)).stage, null);
+    await goals(m, [['x', [1, 1, 1, 1], 0, { positioningVersionId: next }]]);
+    await c.query(`UPDATE bill2_drafts SET revoked=true WHERE id IN
+      (SELECT draft_id FROM opc_draft_businesses WHERE business_id=$1)`, [m.business]);
+    await refused(goals(m, [['x', [2, 2, 2, 2], 1, { positioningVersionId: next }]], { expectedRevision: 1 }), 'GROWTH_POSITIONING_REQUIRED');
+    assert.equal((await summary(m)).goals[0].version, 1);
   });
   await it("09 another user's brand is not found, whatever the command, and the read says the same", async () => {
     const thief = { a: other.a, business: u.business };
