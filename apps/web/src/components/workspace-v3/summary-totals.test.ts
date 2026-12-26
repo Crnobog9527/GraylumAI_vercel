@@ -1,14 +1,14 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_WORKSPACE } from './sample-data';
-import { fansTotal, formatChange, formatNumber, leftOut, monthRange, NO_DATA, platformMonth, scopeMonth } from './summary-totals';
+import { fansTotal, formatChange, formatNumber, leftOut, monthRange, NO_DATA, noPosts, platformMonth, scopeMonth, unreadPlatforms } from './summary-totals';
 import type { BrandSummary, PlatformPublication } from './workspace-types';
 
-const { asOf, brands: [bakery, plants] } = SAMPLE_WORKSPACE;
+const { brands: [bakery, plants] } = SAMPLE_WORKSPACE, asOf = bakery.asOf;
 const post = (platform: PlatformPublication['platform'], change: Partial<PlatformPublication> = {}): PlatformPublication =>
   ({ platform, status: 'published', publishedOn: '2026-12-05', reach: 100, likes: 1, ...change });
 const brand = (works: PlatformPublication[][], platforms: BrandSummary['platforms'] = bakery.platforms): BrandSummary =>
-  ({ id: 'b', name: 'b', platforms, works: works.map((publications, index) => ({ id: `w${index}`, title: 't', publications })) });
+  ({ id: 'b', name: 'b', asOf, platforms, works: works.map((publications, index) => ({ id: `w${index}`, publications })) });
 
 describe('the month', () => {
   it.each([['2026-12-26', '12月1日–12月31日'], ['2026-02-03', '2月1日–2月28日'], ['2028-02-29', '2月1日–2月29日'], ['2026-04-01', '4月1日–4月30日']])(
@@ -52,6 +52,18 @@ describe('what counts', () => {
 });
 
 describe('missing is not zero', () => {
+  it('no posts on a platform that was not read this month is "not known"; read earlier this month, it is none up to that day', () => {
+    const read = (readOn: string | null) => brand([], [{ ...bakery.platforms[0], readOn }]);
+    for (const day of [null, '2026-11-30']) {
+      expect(unreadPlatforms(read(day), 'all', asOf)).toEqual(['instagram']);
+      expect(noPosts(read(day), 'instagram', asOf)).toBe('这个月的作品暂无数据');
+    }
+    expect(unreadPlatforms(read('2026-12-01'), 'all', asOf)).toEqual(['instagram']);
+    expect(unreadPlatforms(read(asOf), 'all', asOf)).toEqual([]);
+    expect(noPosts(read('2026-12-03'), 'instagram', asOf)).toBe('截至12月3日还没发');
+    expect(noPosts(read(asOf), 'instagram', asOf)).toBe('这个月还没发');
+    expect(unreadPlatforms(read(null), 'tiktok', asOf)).toEqual([]);
+  });
   it('a platform that gave no number', () => {
     expect(platformMonth(plants, 'youtube', asOf)).toEqual({ posts: 1, reach: { value: 1860, posts: 1, missing: 0 }, likes: { value: null, posts: 1, missing: 1 } });
     expect(formatNumber(null)).toBe(NO_DATA);

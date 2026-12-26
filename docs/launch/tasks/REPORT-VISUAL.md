@@ -94,7 +94,7 @@ Agent 读取时两份都拿到，各自带来源标签（第 5 节）。
 
 | 组 | 字段 | 谁用 | 上限 |
 | --- | --- | --- | --- |
-| 内容组 `content` | `summary`、`thisWeek`、`situation`、`positioning`、`audience`、`platforms`、`accountKit`、`content`、`topics`、`plan30`、`routine`、`adjustments`、`redLines`、`compliance` | 选题、写作等内容会话；自由对话 | ≤ 12000 字节 |
+| 内容组 `content` | `summary`、`thisWeek`、`situation`、`positioning`、`audience`、`platforms`、`accountKit`、`content`、`topics`、`plan30`、`routine`、`adjustments`、`redLines`、`compliance` | 选题、写作等内容会话；自由对话 | ≤ 16000 字节 |
 | 经营组 `business` | `goal`、`benchmarks`、`funnel`、`upgrades`、`income`、`roadmap`、`assumptions` | 自由对话（问变现、对标、阶段、假设时） | ≤ 14000 字节 |
 
 两组合计 ≤ 26000 字节；**另外整份数据合计 ≤ 9000 个 Unicode 字符**（Owner 定的 B，英文、账号名、公式多的报告靠这一条管住）。三个上限同时生效。
@@ -196,7 +196,7 @@ Agent 读取时两份都拿到，各自带来源标签（第 5 节）。
   PR-3 新增一个函数 `opc_source_material(版本)`，返回 `{profile, strategy}`（`profile` 和现在的 `opc_profile` 完全一样，`strategy` 是清洗后的策略数据，没有就是 `null`），
   把这 3 处**新建材料**的调用换成它；`opc_profile` 本身不改（它还被比较、导出、历史版本等地方用，改了会影响已冻结材料的哈希）。
   只影响**之后新建**的材料：已经冻结的材料和哈希不改（0139 开头的规则）；开工先核对 0159 第 403–409 行、0229 对已有材料的比较，保证已有会话不会因为"当前值多了一个键"被拒；
-  **只放内容组**（≤ 12000 字节），材料 = `profile` + `strategy.content`。`opc_profile` 本身最大 20000 字节，实际定位通常只有几 KB；
+  **只放内容组**（≤ 16000 字节），材料 = `profile` + `strategy.content`。`opc_profile` 本身最大 20000 字节，实际定位通常只有几 KB；
   组装后超过 24000 字节时，按上面内容组的丢弃顺序继续丢字段直到放得下，最坏退回到只有 `profile`（和今天一样），**新建会话永远不会因为策略数据失败**；
   被丢的字段记进材料的 `strategyDropped`，内容会话说明里告诉模型"以下字段因篇幅没带上"。不改 `runtime_material` 的 24000 字节上限。
   测试用一份字段写满上限的样例，断言三处新建材料都 ≤ 24000 字节、会话能建成。

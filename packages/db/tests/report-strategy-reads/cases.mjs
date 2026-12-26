@@ -113,6 +113,17 @@ export async function runCases({db,report}) {
  assert.ok(JSON.stringify(material.profile).includes('DATA_CANARY'));
  assert.equal(material.strategy.summary,'STRATEGY_SUMMARY_CANARY');
  assert.equal(Object.hasOwn(material.strategy,'funnel'),false,'content sessions get the content group only');
+ // The content group can now exceed 12 KB. A normal brief must still get all twelve topics.
+ const line='字'.repeat(30);
+ const topics=Array.from({length:12},(_,i)=>({title:String(i+1).padStart(30,'字'),forWhom:line,pain:line,howToShoot:line,tests:line,watch:line}));
+ const normalReport={...content,topics,content:{pillars:Array(6).fill('字'.repeat(120))},
+  platforms:Array(4).fill({platform:'instagram',role:'support',reasons:Array(5).fill('字'.repeat(55))})};
+ const bytes=Buffer.byteLength(JSON.stringify(normalReport));
+ assert.ok(bytes>12000&&bytes<=16000);
+ await finalize(db,withData.version,stored(normalReport));
+ const normal=JSON.parse(await one(db,`SELECT opc_source_material($1,'topic:first-week') v`,[withData.version]));
+ assert.deepEqual(normal.strategy.topics,topics);
+ assert.deepEqual(normal.strategyDropped,[]);
  const longBrief='字'.repeat(6000);
  await finalize(db,withData.version,stored({...content,topics:Array.from({length:12},()=>({title:'字'.repeat(120),forWhom:'字'.repeat(120),
   pain:'字'.repeat(120),howToShoot:'字'.repeat(120),tests:'字'.repeat(120),watch:'字'.repeat(120)}))}));

@@ -144,6 +144,21 @@ describe('limits (Owner choice B)', () => {
     expect(jsonBytes(reportDataGroup({ summary: '字', funnel: [] } as ReportData, 'content'))).toBe(jsonBytes({ summary: '字' }));
   });
 
+  it('keeps all twelve 30-character topics in a complete report', () => {
+    const topics = Array.from({ length: 12 }, (_, index) => ({
+      title: String(index + 1).padStart(30, '字'), forWhom: long(30), pain: long(30),
+      howToShoot: long(30), tests: long(30), watch: long(30),
+    }));
+    const pillars = Array.from({ length: 6 }, () => long(100));
+    const data = { ...SAMPLE_REPORT_DATA, content: { ...SAMPLE_REPORT_DATA.content!, pillars }, topics };
+    const bytes = jsonBytes(reportDataGroup(data, 'content'));
+    expect(bytes).toBeGreaterThan(12000);
+    expect(bytes).toBeLessThanOrEqual(16000);
+    const parsed = parseReportDataBlock(sampleReportDataBlock(data));
+    expect(parsed.data.topics).toEqual(topics);
+    expect(parsed.dropped).toEqual([]);
+  });
+
   it('drops in the fixed order until the 9000-character limit holds', () => {
     const data = structuredClone(SAMPLE_REPORT_DATA);
     data.summary = long(200);

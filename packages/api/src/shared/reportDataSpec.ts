@@ -154,7 +154,7 @@ export const REPORT_DATA_GROUPS = {
 export type ReportDataGroup = keyof typeof REPORT_DATA_GROUPS;
 
 /** Hard limits (§3.1, Owner's choice B): every one of them holds at the same time. */
-export const REPORT_DATA_LIMITS = { contentBytes: 12000, businessBytes: 14000, characters: 9000 } as const;
+export const REPORT_DATA_LIMITS = { contentBytes: 16000, businessBytes: 14000, characters: 9000 } as const;
 
 /**
  * Which chapter each field belongs to (§3.1 "对应章节"), by the chapter titles of the report Skill. The page
