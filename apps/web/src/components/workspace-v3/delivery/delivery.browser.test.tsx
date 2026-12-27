@@ -633,6 +633,9 @@ it.each(['opening','title','cover','ending'])('retries the identical YouTube %s 
     expect(await log()).toEqual([]);
     await click('下一条就试它');
     await click('确认采纳');
+    await browserExpect(page.getByRole('button',{name:'重试同一决定'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(page.getByRole('button',{name:'关闭单条复盘'})).toBeDisabled({timeout:1000});
     await click('重试同一决定');
     const commands = await log();
     expect(commands).toEqual([commands[0],commands[0]]);

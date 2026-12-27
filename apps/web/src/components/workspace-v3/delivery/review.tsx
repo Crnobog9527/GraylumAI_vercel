@@ -40,11 +40,16 @@ export function Review(props: LoopPageProps) {
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
       return { source, platform, status, practice, live, posts };
     }));
-  const [saving, setSaving] = useState(false);
+  const [lockedKey, lock] = useState<string>();
   const key = [slotId, active?.pub.id, prior?.id, prior?.revision, prior?.state].join(':');
+  // A refreshed decision can replace the dialog contents before the old request settles.
+  const saving = lockedKey === key;
+  const setSaving = (busy: boolean) => lock(current => busy ? key : current === key ? undefined : current);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
-  const step = screen.key === key ? screen.step : 'card';
+  const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
+  if (screen.key === key && pickingEmpty) show({ key, step: 'card' });
+  const step = screen.key === key && !pickingEmpty ? screen.step : 'card';
   const platformPage = <section className={s.panel}>
     <ReviewProgress page={props} scope={scope} next={sources.some(row => priorDecision(facts, row.pub)?.state === 'accepted')} />
     <section className={r.works}>
@@ -161,6 +166,7 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
   const adopt = useRef<HTMLButtonElement>(null);
   const read = useRef(0);
   const candidates = nextSlots(facts, pub);
+  if (!candidates.length && reconsider && step === 'card' && !saving) setReconsider(false);
   const [slotId, select] = useState(candidates[0]?.id);
   const target = candidates.find(slot => slot.id === slotId);
   const [preview, setPreview] = useState<{ slot: Slot; contentVersionId: string | null; copyVersionId: string | null } | null>(null);
@@ -228,7 +234,7 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
   };
   if (rejected && !reconsider && step === 'card') return <div className={s.suggestion}>
     <p>先不试，原计划保持不变。</p>
-    {!readOnly && !!candidates.length && <button type="button" ref={trigger} onClick={choose}>重新选一处</button>}
+    {!readOnly && !!candidates.length && <div className={s.row}><button type="button" ref={trigger} onClick={choose}>重新选一处</button></div>}
     {!candidates.length && <p>当前平台没有可用的下一条安排。</p>}
   </div>;
   if (prior?.state === 'settled') return <p>这次尝试已结束。</p>;
@@ -275,7 +281,7 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
       return save.mutateAsync(command.current);
     }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }), slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
-    setSaving(false);
+    setSaving(result.state === 'uncertain');
     if (result.state === 'refused') {
       command.current = null;
       setPreview(null);
@@ -322,7 +328,7 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
     {!next && <p>当前平台没有可用的下一条安排。</p>}
     {status === 'confirmed' ? <p role="status">决定已保存，刷新后查看。</p> : status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
       <p role="alert">未收到明确回复，还没确认是否保存。</p>
-      <button type="button" onClick={() => respond(null)}>重试同一决定</button>
+      <div className={s.row}><button type="button" onClick={() => respond(null)}>重试同一决定</button></div>
     </> : step === 'preview' ? <>
       {loading && <p role="status">核对下一条的稿件版本…</p>}
       {target && preview && !changed && <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}，同时记为待验证的经验。选题和日期不变。</p>}
@@ -369,7 +375,7 @@ function Withdraw({ businessId, attempt, setSaving }: SaveLock & { businessId: s
       businessId, requestId, tryId: attempt.id, expectedRevision: attempt.revision, result: { kind: 'withdrawn' },
     }), () => utils.growth.summary.invalidate({ businessId }));
     pending.current = false;
-    setSaving(false);
+    setSaving(result.state === 'uncertain');
     if (result.state === 'refused') setError(result.message);
     setPhase(result.state);
   };
