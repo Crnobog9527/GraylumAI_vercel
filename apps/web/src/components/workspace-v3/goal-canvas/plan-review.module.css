@@ -31,3 +31,7 @@
 .compare > div:first-child { color: #616161; }
 .compare small { display: block; margin-bottom: 6px; }
 .note { grid-column: 1 / -1; }
+.plan [role="status"][data-saved="true"] { background: #f6f6f4; }
+.plan .overdue, .compare [data-changed="true"] { font-weight: 600; }
+.editor details > p { margin-top: 8px; }
+.editor details > p:last-of-type { margin-bottom: 16px; }

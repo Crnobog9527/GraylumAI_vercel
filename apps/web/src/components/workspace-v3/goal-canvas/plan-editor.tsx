@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { PlanCalendar, PlanChange, PlanFields } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
-import { editable, fields, move, title, type Row } from './plan-proposal';
+import { activeGoal, editable, fields, move, title, type Row } from './plan-proposal';
 import s from './plan-review.module.css';
 
 export function PlanEditor({ base, row, preview, cancel }: {
@@ -11,7 +11,7 @@ export function PlanEditor({ base, row, preview, cancel }: {
 }) {
   const today = base.today;
   const days = base.days.filter(d => d.day >= today || d.day === row?.plannedOn);
-  const goals = base.goals.filter(g => g.ready);
+  const goals = base.goals.filter(g => activeGoal(g) || row?.platforms.includes(g.platform));
   const [draft, set] = useState<PlanFields>(() => row ? fields(row) : {
     title: null, direction: null, reminderEnabled: true, platforms: goals.slice(0, 1).map(g => g.platform),
     plannedOn: (days.find(d => !d.commitments) ?? days[0]).day,
@@ -57,7 +57,7 @@ export function PlanEditor({ base, row, preview, cancel }: {
         </div>
         {!draft.platforms.length && <small>至少保留一个平台。</small>}
       </>}
-      <label>计划日
+      <label>{taken ? '提醒日' : '计划日'}
         <select value={draft.plannedOn} onChange={e => set({ ...draft, plannedOn: e.target.value })}>
           {days.map(d => <option key={d.day} value={d.day}>{displayDate(d.day)} · {d.commitments ? '已有 ' + d.commitments + ' 条' : '空位'}</option>)}
         </select>

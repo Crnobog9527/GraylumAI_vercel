@@ -11,6 +11,7 @@ export const reason = {
   protected: '作品受保护，无法调整', reconfirm: '先核对该平台定位', unavailable: '作品或来源不可用',
   reminder_only: '已接手，只能改提醒', removed: '已移除', skipped: '已跳过',
 };
+export const activeGoal = (goal: PlanCalendar['goals'][number]) => goal.ready && goal.weeks.some(n => n > 0);
 export const editable = (row: Row) => row.state === 'open' && !row.reason;
 
 export function fields({ title, direction, platforms, reminderEnabled, plannedOn }: Row): PlanFields {

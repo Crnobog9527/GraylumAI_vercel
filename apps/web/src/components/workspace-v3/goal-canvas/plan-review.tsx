@@ -8,9 +8,9 @@ import {
 } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { MonthGrid } from '../positioning/month-grid';
-import { PlanDiff } from './plan-diff';
+import { PlanDiff, ReminderDiff } from './plan-diff';
 import { PlanEditor } from './plan-editor';
-import { editable, fillGaps, project, reason, title, type Row } from './plan-proposal';
+import { activeGoal, editable, fillGaps, project, reason, title, type Row } from './plan-proposal';
 import s from './plan-review.module.css';
 
 // No live route until the work locks and erasure paths are integrated.
@@ -24,7 +24,8 @@ type Props = {
     receipt: (requestId: string) => Promise<unknown>;
   };
 };
-type Prepared = { view: PlanReview; command: PlanConfirmation };
+type Prepared = { view: PlanReview; command: PlanConfirmation; omitted: string[] };
+const saved = '已保存，请查看最新安排。';
 const errors: Record<string, string> = {
   GROWTH_ALREADY_UNDONE: '这次调整已经撤销。',
   GROWTH_VERSION_CONFLICT: '日期或安排已有变化，请刷新后重新预览。',
@@ -32,6 +33,7 @@ const errors: Record<string, string> = {
   GROWTH_TARGET_PUBLISHED: '作品已有发布记录或正在安排发布，无法更改。',
   GROWTH_TARGET_TAKEN: '试验位置已被占用，无法恢复。',
   GROWTH_NOT_FOUND: '作品、来源或计划已不可用。',
+  GROWTH_WORK_PLANNED: '这件作品已加入四周计划，请到计划里改提醒。',
   GROWTH_PAST_WEEK_CHANGED: '过去几周的目标不能更改。',
   GROWTH_STAGE_ENDED: '这段计划已经结束。',
   GROWTH_MEMBERSHIP_REQUIRED: '当前会员状态不支持调整计划。',
@@ -69,7 +71,9 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     wait(true);
     tell('');
     try { await action(); }
-    catch (e) { tell(errors[e instanceof Error ? e.message : ''] ?? '暂时无法核对安排，请刷新后重试。'); }
+    catch (e) {
+      tell(errors[e instanceof Error ? e.message : ''] ?? '暂时无法核对安排，请稍后重试。');
+    }
     finally { gate.current = false; wait(false); }
   }
   function forget(requestId: string) {
@@ -89,15 +93,28 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     setBase(undefined);
     await load();
     forget(id);
-    tell('已保存，请查看最新安排。');
+    tell(saved);
   }
-  async function recover(id: string) {
+  async function recover(id: string, returnToPlan = false) {
     remember(id);
     setMissing(false);
-    const result = await api.receipt(id);
+    let result: unknown;
+    let unavailable = false;
+    try { result = await api.receipt(id); }
+    catch (e) {
+      if (!(e instanceof Error) || e.message !== 'GROWTH_NOT_FOUND') throw e;
+      unavailable = true;
+    }
     if (result) return finish(id, result);
-    setMissing(true);
-    tell(unknown);
+    if (!unavailable && !returnToPlan) {
+      setMissing(true);
+      return tell(unknown);
+    }
+    // Erasure invalidates receipts. Keep the request until a fresh, in-scope read succeeds.
+    setBase(undefined);
+    await load();
+    forget(id);
+    tell(unavailable ? '上次提交涉及的内容已不可用，请核对最新安排。' : '尚未收到保存结果，请先核对最新安排。');
   }
   function refresh() {
     return run(async () => {
@@ -105,13 +122,14 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       show(undefined);
       const id = sessionStorage.getItem(storageKey);
       if (id) return recover(id);
+      setBase(undefined);
       await load();
     });
   }
   const initialRead = useEffectEvent(refresh);
   useEffect(() => { void initialRead(); }, []);
   useEffect(() => { if (!busy) panel.current?.focus(); }, [editor, prepared, pending, busy]);
-  function preview(intent: PlanIntent) {
+  function preview(intent: PlanIntent, omitted: string[] = []) {
     return run(async () => {
       const input = planIntent.parse(intent);
       const view = planReview.parse(await api.review(input));
@@ -122,13 +140,13 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       if (direct && (direct.workId !== view.reminder?.workId || direct.reminderOn !== view.reminder.before)) throw conflict();
       const command = planConfirmation.parse({ ...input, requestId: crypto.randomUUID(),
         previewHash: view.previewHash, trialIds: view.trials.map(t => t.id) });
-      show({ view, command });
+      show({ view, command, omitted });
     });
   }
-  function batch(changes: PlanChange[]) {
+  function batch(changes: PlanChange[], omitted?: string[]) {
     if (!calendar) return;
     const { stageId, planRevision, revision } = calendar;
-    return preview({ businessId, stageId, revision, planRevision, changes });
+    return preview({ businessId, stageId, revision, planRevision, changes }, omitted);
   }
   function save({ command }: Prepared) {
     return run(async () => {
@@ -154,27 +172,25 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     });
   }
   const view = prepared?.view;
-  const label = prepared ? view?.undoOf ? '核对撤销内容' : '核对本次调整' : direct ? '作品提醒' : '四周计划';
+  const label = prepared ? view?.undoOf ? '核对撤销内容' : '核对本次调整' : 'workId' in scope ? '作品提醒' : '四周计划';
   return <section className={s.plan} aria-busy={busy}>
     <fieldset disabled={busy}>
       <header>
         <h2 ref={panel} tabIndex={-1}>{label}</h2>
         {!pending && !prepared && !editor && base?.lastChange && (!calendar || calendar.today <= calendar.days[27].day) &&
           <button onClick={() => preview({ businessId, undoOf: base.lastChange! })}>撤销上次调整</button>}
-        <button onClick={refresh}>{pending ? '核对保存结果' : '刷新'}</button>
+        {pending ? <button onClick={refresh}>核对保存结果</button> :
+          !prepared && !editor && !direct && <button onClick={refresh}>刷新</button>}
       </header>
-      <div role="status">{notice || (busy ? '正在核对…' : pending ? unknown : '')}</div>
-      {pending && missing && <button onClick={() => run(async () => {
-        // A failed read never clears a pending submission. Re-read before leaving an unconfirmed edit.
-        const result = await api.receipt(pending);
-        if (result) return finish(pending, result);
-        await load();
-        forget(pending);
-        tell('尚未收到保存结果，请先核对最新安排。');
-      })}>返回查看最新安排</button>}
+      {(editor || direct) && !pending && notice === errors.GROWTH_VERSION_CONFLICT && <p>
+        刷新会清空未保存的修改。<button onClick={refresh}>放弃修改并刷新</button>
+      </p>}
+      <div role="status" data-saved={notice === saved}>{notice || (busy ? '正在核对…' : pending ? unknown : '')}</div>
+      {pending && missing && <button onClick={() => run(() => recover(pending, true))}>返回查看最新安排</button>}
       {!pending && prepared && view && <div className={s.editor}>
-        {calendar && <PlanDiff base={calendar} view={view} />}
-        {view.reminder && <p>提醒日　{view.reminder.before ?? '已关闭'} → {view.reminder.after ?? '已关闭'} · {view.zone}</p>}
+        {calendar && <PlanDiff base={calendar} view={view} omitted={prepared.omitted} />}
+        {view.reminder && 'workId' in scope &&
+          <ReminderDiff name={scope.name} reminder={view.reminder} today={view.today} zone={view.zone} />}
         <footer>
           <button onClick={() => { show(undefined); tell(''); }}>返回</button>
           <button className={s.primary} onClick={() => save(prepared)}>{view.undoOf ? '确认撤销' : '确认调整'}</button>
@@ -212,7 +228,7 @@ function DirectReminder({ name, direct, preview }: {
 }
 
 function Calendar({ base, edit, batch }: {
-  base: PlanCalendar; edit: (row: Row | 'add') => void; batch: (c: PlanChange[]) => void;
+  base: PlanCalendar; edit: (row: Row | 'add') => void; batch: (c: PlanChange[], omitted?: string[]) => void;
 }) {
   const active = base.slots.filter(r => r.state === 'open' || r.state === 'taken');
   const skipped = base.slots.filter(r => r.state === 'skipped');
@@ -223,17 +239,19 @@ function Calendar({ base, edit, batch }: {
   return <>
     <div className={s.line}>
       <span>{active.length} 条计划 · {reminders} 条有效提醒 · 余 {free.length} 天空位 · {base.zone}</span>
-      {!ended && choices.length > 0 && <button disabled={choices.length > 100} onClick={() => batch(choices)}>补排逾期的 {choices.length} 条</button>}
-      {!ended && <button disabled={full || !base.goals.some(g => g.ready)} className={s.primary} onClick={() => edit('add')}>加题</button>}
+      {!ended && choices.length > 0 && <button disabled={choices.length > 100} onClick={() => batch(choices, omitted)}>补排逾期的 {choices.length} 条</button>}
+      {!ended && <button disabled={full || !base.goals.some(activeGoal)} className={s.primary} onClick={() => edit('add')}>加题</button>}
     </div>
     {ended && <p>这段计划已经结束。</p>}
-    {!base.goals.some(g => g.ready) && <p>请先核对平台定位和目标，再加题。</p>}
+    {!base.goals.some(activeGoal) && <p>请先核对平台定位和目标，再加题。</p>}
     {full && <p>本阶段已满 200 条。</p>}
     {choices.length > 100 && <p>一次最多调整 100 条，请单独调整部分选题后再补排。</p>}
     {!ended && omitted.length > 0 && <details><summary>有 {omitted.length} 条不参加补排</summary>
       {omitted.map((note, i) => <p key={i}>{note}</p>)}</details>}
     <MonthGrid startsOn={base.days[0].day} slots={active} action={r => <>
-      {(r.reason || !r.reminderEnabled) && <small>{r.reason ? reason[r.reason] : ''}{!r.reminderEnabled && ' 提醒已关'}</small>}
+      {editable(r) && r.plannedOn < base.today && <small className={s.overdue}>已逾期</small>}
+      {r.reason && <small>{reason[r.reason]}</small>}
+      {!r.reminderEnabled && <small>提醒已关</small>}
       {!ended && (editable(r) || r.reason === 'reminder_only') &&
         <button className={s.link} onClick={() => edit(r)}>{r.state === 'taken' ? '改提醒' : '调整'}</button>}
     </>} />
