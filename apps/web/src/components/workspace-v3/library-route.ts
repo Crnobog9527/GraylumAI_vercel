@@ -18,9 +18,9 @@ export function libraryHrefForView(view: WorkspaceView | null, slot: string | nu
 export function previousWorkspace() {
   const navigation = window.navigation;
   const index = navigation?.currentEntry?.index;
-  const previous = index != null
-    ? navigation.entries()[index - 1]?.url
-    : window.history.length > 1 ? document.referrer : '';
+  // A referrer may predate multiple in-app navigations and name a different brand.
+  if (index == null || index < 1) return null;
+  const previous = navigation.entries()[index - 1]?.url;
   return workspacePathFromHistory(previous, window.location.origin);
 }
 

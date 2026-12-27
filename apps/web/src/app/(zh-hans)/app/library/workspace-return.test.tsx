@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
-import { libraryHrefForView, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
+import { libraryHrefForView, previousWorkspace, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
 import { WorkspaceReturn } from './workspace-return';
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
@@ -61,4 +61,15 @@ it('rebuilds the adjacent same-origin workspace only, dropping unrelated paramet
     expect(workspacePathFromHistory(unsafe, origin)).toBeNull();
   }
   expect(workspaceReturn('/app/workspace',brands,null)?.href).toBe('/app/workspace');
+});
+
+it('ignores a stale same-origin referrer without the Navigation API', () => {
+  const origin = 'https://test.invalid';
+  vi.stubGlobal('window', { location: { origin }, history: { length: 4 } });
+  vi.stubGlobal('document', { referrer: origin+'/app/workspace?business='+other.id+'&tab=goals&platform=all' });
+  try {
+    expect(previousWorkspace()).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
