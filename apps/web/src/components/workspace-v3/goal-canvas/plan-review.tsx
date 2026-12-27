@@ -72,7 +72,14 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     tell('');
     try { await action(); }
     catch (e) {
-      tell(errors[e instanceof Error ? e.message : ''] ?? '暂时无法核对安排，请稍后重试。');
+      const code = e instanceof Error ? e.message : '';
+      if (code === 'GROWTH_ALREADY_UNDONE') {
+        // A different tab can undo before either preview or confirmation. Never retry the write.
+        setBase(undefined);
+        try { await load(); }
+        catch { return tell('这次调整已经撤销。暂时无法读取最新安排，请刷新。'); }
+      }
+      tell(errors[code] ?? '暂时无法核对安排，请稍后重试。');
     }
     finally { gate.current = false; wait(false); }
   }
@@ -182,10 +189,10 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
         {pending ? <button onClick={refresh}>核对保存结果</button> :
           !prepared && !editor && !direct && <button onClick={refresh}>刷新</button>}
       </header>
+      <div role="status" data-saved={notice === saved}>{notice || (busy ? '正在核对…' : pending ? unknown : '')}</div>
       {(editor || direct) && !pending && notice === errors.GROWTH_VERSION_CONFLICT && <p>
         刷新会清空未保存的修改。<button onClick={refresh}>放弃修改并刷新</button>
       </p>}
-      <div role="status" data-saved={notice === saved}>{notice || (busy ? '正在核对…' : pending ? unknown : '')}</div>
       {pending && missing && <button onClick={() => run(() => recover(pending, true))}>返回查看最新安排</button>}
       {!pending && prepared && view && <div className={s.editor}>
         {calendar && <PlanDiff base={calendar} view={view} omitted={prepared.omitted} />}

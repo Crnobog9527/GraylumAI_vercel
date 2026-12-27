@@ -27,6 +27,11 @@ const client = `
   const api={
     read:async()=>{
       if(work==='planned')throw Error('GROWTH_WORK_PLANNED');
+      if(work && state.undone) {
+        if(state.readOffline)throw Error('offline');
+        return {businessId:scope.businessId,workId:direct.workId,zone:basis.zone,today:basis.today,
+          revision:2,reminderOn:'2027-01-05',lastChange:null};
+      }
       if(work)return {businessId:scope.businessId,workId:direct.workId,zone:basis.zone,today:basis.today,revision:1,
         reminderOn:work==='clear'?'2027-01-05':null,lastChange:work==='undo'?id(12):null};
       if(state.readOffline)throw Error('offline');
@@ -34,6 +39,7 @@ const client = `
       return calendar;
     },
     review:async input=>{
+      if(input.undoOf && state.undone)throw Error('GROWTH_ALREADY_UNDONE');
       if(work)return {...basis,stageId:null,revision:null,planRevision:null,changes:[],goals:[],trials:[],
         previewHash:'f'.repeat(64),undoOf:input.undoOf??null,reminder:{workId:direct.workId,
           before:work==='clear'?'2027-01-05':null,after:input.undoOf?'2027-01-05':input.reminderOn}};
@@ -44,6 +50,7 @@ const client = `
     },
     confirm:async command=>{
       state.writes.push(command);
+      if(command.undoOf && state.undone)throw Error('GROWTH_ALREADY_UNDONE');
       throw Error('offline');
     },
     receipt:async requestId=>{
@@ -178,5 +185,26 @@ it('directs a newly assigned work back to its calendar', async () => {
   try {
     await ui(main.getByRole('status')).toContainText('已加入四周计划，请到计划里改提醒');
     await ui(main.getByRole('button', { name: '预览提醒' })).toHaveCount(0);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['preview', 'confirm', 'offline'])('reads the new date after another tab has undone the change at %s', async step => {
+  const { page, main, close, click, errors } = await open('?work=undo');
+  try {
+    await ui(main.locator('input[type=date]')).toHaveValue('');
+    if (step === 'confirm') await click('撤销上次调整');
+    await page.evaluate(offline => Object.assign(Reflect.get(window, 'planTest'), { undone: true, readOffline: offline }), step === 'offline');
+    await click(step === 'confirm' ? '确认撤销' : '撤销上次调整');
+    await ui(main.getByRole('status')).toContainText('已经撤销');
+    await ui(main.getByRole('button', { name: '撤销上次调整' })).toHaveCount(0);
+    if (step === 'offline') {
+      await ui(main.locator('input[type=date]')).toHaveCount(0);
+      await page.evaluate('window.planTest.readOffline=false');
+      await click('刷新');
+    }
+    await ui(main.locator('input[type=date]')).toHaveValue('2027-01-05');
+    expect(await page.evaluate('window.planTest.writes.length')).toBe(step === 'confirm' ? 1 : 0);
+    expect(await page.evaluate('Object.values(sessionStorage)')).toEqual([]);
+    expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
