@@ -45,6 +45,7 @@ function TopicCard({ page, brief, slot }: { page: LoopPageProps; brief: Brief; s
   const topic = matches.length === 1 ? matches[0] : null;
   const tests = typeof topic?.tests === 'string' && topic.tests.trim();
   const who = typeof topic?.forWhom === 'string' && topic.forWhom.trim();
+  const audience = who || (linked && brief.audience) || '待补充';
   const action = slot.workItemId ? '打开作品' : page.readOnly ? '查看计划' : slot.title ? '开始做' : '定选题';
   const go = () => page.open(slot.workItemId ? 'works' : 'topics', slot.id);
   return <article className={s.topic}>
@@ -52,10 +53,10 @@ function TopicCard({ page, brief, slot }: { page: LoopPageProps; brief: Brief; s
       <span className={s.tag}>{slot.workItemId ? '已做成作品' : '计划'}</span>
       <Platforms ids={platforms} />
     </div>
-    <button className={s.topicTitle} onClick={go}>{slot.title || '待定选题'}</button>
+    <button className={s.topicTitle} title={slot.title || undefined} onClick={go}>{slot.title || '待定选题'}</button>
     {!page.readOnly && <dl className={s.why}>
-      {tests && <><dt>好处</dt><dd>验证「{tests}」</dd></>}
-      <dt>给谁看</dt><dd>{who || (linked && brief.audience) || '待补充'}</dd>
+      {tests && <><dt>好处</dt><dd title={tests}>验证「{tests}」</dd></>}
+      <dt>给谁看</dt><dd title={audience}>{audience}</dd>
     </dl>}
     <div className={s.line}><button className={s.action} onClick={go}>{action}</button>
       <small>计划 <time>{displayDate(slot.plannedOn)}</time></small></div>
@@ -84,7 +85,7 @@ export function TopicDirectory({ page, slots, brief }: Props & { brief: Brief })
           const items = slots.filter(slot => directionOf(slot) === direction);
           const shown = items.filter(slot => topicState(slot) === tab);
           return <section className={s.column} key={direction}>
-            <header><i><Lightbulb size={17} /></i><b>
+            <header><i><Lightbulb size={17} /></i><b title={direction}>
               <DirectionDot slot={items[0]!} palette={palette} />{direction}</b>
               <small>已做 {items.filter(slot => slot.workItemId).length} 条</small></header>
             {shown.map(slot => <TopicCard key={slot.id} page={page} brief={brief} slot={slot} />)}
@@ -95,8 +96,8 @@ export function TopicDirectory({ page, slots, brief }: Props & { brief: Brief })
       {tab === labels[0] && !!available.length && <section className={s.pool}>
         <h3>定位备选 · 未排期</h3>
         <div className={s.columns}>{available.map((t,i) => <article key={i} className={s.topic}>
-          <b>{t.title}</b><dl className={s.why}><dt>好处</dt><dd>{t.tests || '待补充'}</dd>
-            <dt>给谁看</dt><dd>{t.forWhom || brief.audience || '待补充'}</dd></dl>
+          <b title={t.title}>{t.title}</b><dl className={s.why}><dt>好处</dt><dd title={t.tests}>{t.tests || '待补充'}</dd>
+            <dt>给谁看</dt><dd title={t.forWhom || brief.audience}>{t.forWhom || brief.audience || '待补充'}</dd></dl>
         </article>)}</div>
       </section>}
     </section>
@@ -157,8 +158,8 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
         {group.map(({ slot, title, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
           <button className={s.workRow} onClick={() => open('works', slot.id)}>
             <span className={s.thumb}>{platforms.includes('youtube') ? <Video size={15} /> : <FileText size={15} />}</span>
-            <b>{title}</b>
-            <span className={s.direction}>
+            <b title={title}>{title}</b>
+            <span className={s.direction} title={directionOf(slot)}>
               <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
             <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />

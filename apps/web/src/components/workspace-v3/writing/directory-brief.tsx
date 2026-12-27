@@ -67,12 +67,12 @@ export function AccountBrief({ page, brief }: { page: LoopPageProps; brief: Brie
     <div className={s.face}>
       <div className={s.profile}>
         <span aria-hidden="true">{Array.from(name)[0]}</span>
-        <div><b>{name}</b><small>{platform === 'all' ? '账号定位' : PLATFORMS[platform].name}</small></div>
-        {bio && <p>{bio}</p>}
+        <div><b title={name}>{name}</b><small>{platform === 'all' ? '账号定位' : PLATFORMS[platform].name}</small></div>
+        {bio && <p title={bio}>{bio}</p>}
       </div>
     </div>
     <div className={s.summary}>
-      <h2>{line || (page.readOnly ? '查看历史安排' : '账号定位')}</h2>
+      <h2 title={line || undefined}>{line || (page.readOnly ? '查看历史安排' : '账号定位')}</h2>
       {body || local ? <details>
         <summary>查看完整定位</summary>
         <div>{local ? <>
@@ -87,7 +87,7 @@ export function AccountBrief({ page, brief }: { page: LoopPageProps; brief: Brie
           <div><Sparkles /><dt>和别人哪里不一样</dt><dd>{difference || '待补充'}</dd></div>
           <div><Eye /><dt>主打内容</dt><dd>{pillars.join('、') || '待补充'}</dd></div>
         </dl>
-        <footer>怎么赚钱 <span>{income || '定位里暂未说明'}</span>{local && <small>模拟</small>}</footer>
+        <footer>怎么赚钱 <span title={income || undefined}>{income || '定位里暂未说明'}</span>{local && <small>模拟</small>}</footer>
       </>}
     </div>
   </section>;
