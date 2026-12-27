@@ -5,7 +5,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { reportBodyText } from '../../shared/reportData';
 import { workbenchService } from '../artifacts/workbench';
-import { simulationAllowed } from '../firstLoopAccess';
+import { positionsOn, simulationAllowed } from '../firstLoopAccess';
 import { readMembershipEntitlements } from '../membershipEntitlements';
 import { listBusinesses } from '../opc/businessArchive';
 import { adoptionChoices, adoptionSections, applyChoices, sectionTexts } from './reviewAdoption';
@@ -138,7 +138,8 @@ export function workspaceReview(admin: SupabaseClient, user: SupabaseClient, act
       credits: review.fixedPriceCredits, maxRounds: review.maxRounds,
       requestId: createHash('sha256').update(JSON.stringify([id, review.fixedPriceCredits, review.maxRounds])).digest('hex'),
     } : null;
-    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === active, platform, body, strategy, quote };
+    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === active, platform, body, strategy, quote,
+      canRestore: positionsOn() && platform === null && saved.id !== active };
     return { document, id };
   }
 

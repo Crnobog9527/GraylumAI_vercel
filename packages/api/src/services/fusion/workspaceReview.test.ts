@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   report: vi.fn(), rounds: vi.fn(), allowed: vi.fn(), businesses: vi.fn(), membership: vi.fn(), settings: vi.fn(),
 }));
 vi.mock('../artifacts/workbench', () => ({ workbenchService: () => mocks }));
-vi.mock('../firstLoopAccess', () => ({ simulationAllowed: mocks.allowed }));
+vi.mock('../firstLoopAccess', () => ({ positionsOn: () => true, simulationAllowed: mocks.allowed }));
 vi.mock('../opc/businessArchive', () => ({ listBusinesses: mocks.businesses }));
 vi.mock('../membershipEntitlements', () => ({ readMembershipEntitlements: mocks.membership }));
 vi.mock('./settings', () => ({ readFusionSettings: mocks.settings }));
@@ -37,7 +37,7 @@ it('reads only published history, quotes before review, resumes and merges only 
   expect(history.rows).toHaveLength(1);
   expect(mocks.rounds).toHaveBeenCalledWith(projectId);
   expect(history.rows[0]).not.toHaveProperty('body');
-  expect(await client.read(target)).toMatchObject({ current: false, result: null, quote: { credits: 1730, maxRounds: 2 } });
+  expect(await client.read(target)).toMatchObject({ current: false, canRestore: true, result: null, quote: { credits: 1730, maxRounds: 2 } });
   expect(mocks.report).toHaveBeenCalledWith(projectId, target.roundId);
   const receipt = await client.start(source);
   expect(await client.start(source)).toEqual(receipt);
@@ -125,7 +125,8 @@ it('resolves brand and platform versions independently, including an older activ
     { version: 1, platform: 'tiktok', current: true },
     { version: 2, platform: 'tiktok', current: false },
   ]);
-  expect(await client.read({ ...target, draftId: 'specific', roundId: 'social1' })).toMatchObject({ current: true, platform: 'tiktok' });
+  expect(await client.read({ ...target, draftId: 'specific', roundId: 'social1' })).toMatchObject({ current: true, platform: 'tiktok', canRestore: false });
+  expect(await client.read({ ...target, draftId: 'specific', roundId: 'social2' })).toMatchObject({ current: false, canRestore: false });
   mocks.rounds.mockRejectedValueOnce(new Error('ARTIFACT_DENIED'));
   expect((await client.history(target)).rows.map(r => r.platform)).toEqual(['tiktok', 'tiktok']);
   mocks.rounds.mockRejectedValueOnce(new Error('ARTIFACT_UNAVAILABLE'));

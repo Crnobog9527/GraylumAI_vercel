@@ -18,6 +18,29 @@ const client = `
   if (params.has('multi') && !params.has('partial')) rows.splice(1, 0, {
     draftId: 'platform', roundId: 'tik', platform: 'tiktok', current: true, version: 1, createdAt: '2026-12-24T01:00:00Z',
   });
+  if (params.has('duplicate')) rows.push({ ...rows[1], draftId: 'second', roundId: 'other', createdAt: '2026-12-25T01:00:00Z' });
+  const view = { businessId, enabled: true, brandId: 'new', revision: 1, fields: [], goals: [], drafts: [],
+    history: params.has('missing') ? [] : [{ id: 'old', draftId: 'ceramics' }],
+    accounts: [{ id: 'ig', platform: 'instagram', name: '山间陶房', bindingId: 'binding', mode: 'independent', fields: [] }] };
+  const invalid = { invalidate() {} };
+  const utils = { growth: { summary: invalid }, opc: { read: invalid, businesses: invalid }, client: { growth: {
+    positionPreview: { query: async ({ change }) => {
+      if (change.action === 'read') return view;
+      sessionStorage.preview = JSON.stringify(change);
+      return { ...view, previewHash: 'hash', affected: [{ accountId: 'ig', mode: 'independent', apply: change.include.includes('ig') }],
+        proposal: { body: '旧报告正文' } };
+    } },
+    positionReceipt: { query: async ({ requestId }) => ({ requestId }) },
+  } } };
+  trpc.useUtils = () => utils;
+  trpc.growth.positionPublish = { useMutation: () => ({}) };
+  trpc.growth.positionConfirm = { useMutation: () => ({ mutateAsync: async command => {
+    sessionStorage.writes = String(Number(sessionStorage.writes || 0) + 1);
+    sessionStorage.command = JSON.stringify(command);
+    if (params.has('stale')) throw Error('GROWTH_VERSION_CONFLICT');
+    if (params.has('lost')) throw Error('lost');
+    return { requestId: command.requestId };
+  } }) };
   trpc.user.getEntitlements.useQuery = () => answer({ level: params.has('free') ? 'free' : 'gold', allowFusionReview: true });
   trpc.firstLoop.access.useQuery = () => answer({ localSimulation: true, actor });
   trpc.opc.businesses.useQuery = () => answer([{ businessId, currentSourceVersionId: 'new', drafts: [{ draftId: 'ceramics' }] }]);
@@ -45,7 +68,8 @@ const client = `
       if (params.has('denied') && roundId === 'round1') return { isError: true, refetch() {} };
       if (reviewId && !['receipt-' + roundId, 'request-' + roundId].includes(reviewId)) throw Error('wrong task');
       const current = roundId !== 'round1';
-      return answer({ actor, draftId, roundId, current, platform: roundId === 'tik' ? 'tiktok' : null, strategy, versionId: current ? 'new' : 'old',
+      return answer({ actor, draftId, roundId, current, canRestore: !current, platform: roundId === 'tik' ? 'tiktok' : null,
+        strategy, versionId: current ? 'new' : 'old',
         body: current && !strategy ? '## 账号定位\\n在家做陶艺\\n\\n' + report() : report(), quote: { credits: 1730, maxRounds: 2, requestId: 'request-' + roundId },
         result: !reviewId ? null : params.has('failed') ? { state: 'failed' } : { state: 'completed', reviewId: 'receipt-' + roundId, opinions } });
     } },
@@ -190,6 +214,10 @@ it.each([1280, 1440])('keeps charts, formatted comparisons and independent platf
     await dialog.getByRole('button', { name: '保留原文' }).last().click();
     await dialog.getByText('合成修订预览').click();
     await ui(dialog).toContainText('图表和数据沿用原报告');
+    await ui(dialog).toContainText('模拟修订不能定稿');
+    await ui(dialog.getByRole('button', { name: '确认定稿为新版' })).toHaveCount(0);
+    await dialog.getByText('查看报告原文').click();
+    await ui(dialog.getByRole('button', { name: '恢复这份原报告' })).toBeVisible();
     await ui(dialog).toContainText('采用章节 · 一句话结论');
     const preview = dialog.locator('section').first().locator('> div').filter({ hasText: '30 秒看懂' });
     await ui(preview).toContainText('怎样算过关');
@@ -197,3 +225,39 @@ it.each([1280, 1440])('keeps charts, formatted comparisons and independent platf
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it.each(['duplicate', 'stale', 'lost', 'missing'])('restores only a verified old brand report after impact and confirmation (%s)', async mode => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1280 });
+  try {
+    await page.goto(url + '&' + mode);
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 3500 });
+    await click('报告与评审');
+    const dialog = page.getByRole('dialog');
+    await ui(dialog.getByText('恢复这份原报告')).toHaveCount(0);
+    if (mode === 'duplicate') await ui(dialog.getByText('稿件 2 · 第 1 版')).toBeVisible();
+    await dialog.getByText(mode === 'duplicate' ? '稿件 1 · 第 1 版' : '第 1 版').click();
+    await click('恢复这份原报告');
+    if (mode === 'missing') {
+      await ui(dialog).toContainText('已不能恢复');
+      await ui(dialog.getByText('查看恢复影响')).toHaveCount(0);
+      return;
+    }
+    await dialog.getByRole('checkbox').check();
+    await click('查看恢复影响');
+    await ui(dialog).toContainText('继续用本账号定稿');
+    await click('取消');
+    expect(await page.evaluate(() => sessionStorage.writes)).toBeUndefined();
+    await click('查看恢复影响');
+    await click('确认定稿为新版');
+    if (mode === 'lost') await click('核对保存结果');
+    if (mode === 'stale') {
+      await ui(dialog).toContainText('权限或账号有变化');
+      await ui(dialog.getByText('确认定稿为新版')).toHaveCount(0);
+    } else await ui(dialog).toBeHidden();
+    expect(await page.evaluate(() => sessionStorage.writes)).toBe('1');
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.command))).toMatchObject({
+      change: { action: 'brand', sourceId: 'old', include: ['ig'] }, previewHash: 'hash',
+    });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

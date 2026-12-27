@@ -34,12 +34,18 @@ export function PlatformPosition({ businessId, report, disabled, onSaved }: Prop
   </Dialog>;
 }
 
-function Panel({ businessId, report, onSaved }: Props) {
+type Restore = { sourceId: string; draftId: string; cancel: () => void };
+export function RestorePanel({ businessId, restore, onSaved }: { businessId: string; restore: Restore; onSaved: () => void }) {
+  return <Panel businessId={businessId} restore={restore} onSaved={onSaved}/>;
+}
+
+function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Restore }) {
   const utils = trpc.useUtils();
   const save = trpc.growth.positionConfirm.useMutation({ retry: false });
   const publish = trpc.growth.positionPublish.useMutation({ retry: false });
   const [view, show] = useState<PositionView>();
   const [notice, notify] = useState('');
+  const [include, select] = useState<string[]>([]);
   const [editing, edit] = useState('list');
   const [working, wait] = useState(false);
   const [pending, remember] = useState(() => pendingId(businessId));
@@ -74,7 +80,8 @@ function Panel({ businessId, report, onSaved }: Props) {
       if (refused) {
         clearPending();
         review(undefined);
-        notify('版本、字段或权限有变化。请重新读取后核对，未自动覆盖。');
+        notify(restore ? '版本、权限或账号有变化，请返回报告重新核对，或取消一并确认有冲突的账号。'
+          : '版本、字段或权限有变化。请重新读取后核对，未自动覆盖。');
       } else notify('暂时无法核对，请稍后重试。');
     } finally {
       busy.current = false;
@@ -86,10 +93,10 @@ function Panel({ businessId, report, onSaved }: Props) {
     remember('');
   }
   async function refresh(message: string) {
-    if (report) {
+    if (report || restore) {
       review(undefined);
       notify(message);
-      if (report.action === 'publish') void utils.runtime.reportDocument.invalidate({ executionId: report.executionId });
+      if (report?.action === 'publish') void utils.runtime.reportDocument.invalidate({ executionId: report.executionId });
       void utils.opc.read.invalidate();
       void utils.opc.businesses.invalidate();
       void utils.growth.summary.invalidate({ businessId });
@@ -112,7 +119,7 @@ function Panel({ businessId, report, onSaved }: Props) {
     if (!active.current || result.businessId !== businessId || !result.previewHash) return;
     if (!view || result.brandId !== view.brandId || result.revision !== view.revision ||
       JSON.stringify(result.accounts) !== JSON.stringify(view.accounts)) {
-      if (report) { show(result); notify('平台已变化，请再次核对。'); }
+      if (report || restore) { select([]); show(result); notify('平台已变化，请再次核对。'); }
       else await refresh('账号或定位已变动，请核对后重新编辑。');
       return;
     }
@@ -133,28 +140,32 @@ function Panel({ businessId, report, onSaved }: Props) {
     const receipt = await client.positionReceipt.query({ businessId, requestId: pending });
     if (!active.current) return;
     clearPending();
-    if (receipt && report && proposal?.command.requestId !== pending) {
+    if (receipt && (report || restore) && proposal?.command.requestId !== pending) {
+      if (restore) return refresh('已核对，上一笔修改已生效。');
       notify('已核对，上一笔修改已生效。请重新核对本次定稿。');
       return;
     }
     if (receipt) await refresh('已核对，这次修改已生效。');
     else if (proposal?.command.requestId === pending) notify('尚未查到结果，可按原内容重试。');
-    else if (report) notify('暂未查到结果，请核对当前版本。');
+    else if (report || restore) notify('暂未查到结果，请核对当前版本。');
     else await refresh('暂未查到结果，请核对当前版本。');
   });
   const [tab, id] = editing.split(':');
   const ac = view?.accounts.find(x => x.id === id);
   const go = (page: string) => { edit(page); notify(''); };
   return <div ref={body} className={s.body} aria-busy={working}>
+    {restore && !view && notice && !pending && <button onClick={restore.cancel}>返回报告</button>}
     {notice && <div role="status" className={s.notice}>{notice}
-      {!pending && !report && /未自动覆盖|重试/.test(notice) && <button disabled={working} onClick={() => void run(() => refresh('已读取最新版本。'))}>重新读取</button>}
+      {!pending && !report && !restore && /未自动覆盖|重试/.test(notice) &&
+        <button disabled={working} onClick={() => void run(() => refresh('已读取最新版本。'))}>重新读取</button>}
     </div>}
     {pending ? <div className={s.notice}>正在核对这次修改，暂不提交新的修改。
       <button disabled={working} onClick={check}>核对保存结果</button></div> :
       !view ? !notice && <p>正在读取定位…</p> :
       <fieldset disabled={working}>
-        {proposal && <Impact view={proposal.result} command={proposal.command} confirm={confirm} cancel={() => review(undefined)} />}
-        {report ? !proposal && !notice.includes('已定稿') && <button className={s.primary} onClick={() => preview(report)}>查看定稿对各平台的影响</button> :
+        {proposal && <Impact view={proposal.result} command={proposal.command} confirm={confirm} restoring={!!restore} cancel={() => review(undefined)} />}
+        {restore ? !proposal && <RestoreOptions view={view} restore={restore} include={include} select={select} preview={preview}/> :
+        report ? !proposal && !notice.includes('已定稿') && <button className={s.primary} onClick={() => preview(report)}>查看定稿对各平台的影响</button> :
         <div hidden={!!proposal} className={tab !== 'list' ? s.page : undefined}>
           {tab !== 'list' && <button className={s.back} onClick={() => go('list')}>‹ 返回平台列表</button>}
           {tab === 'list' && <>
@@ -196,7 +207,31 @@ function Panel({ businessId, report, onSaved }: Props) {
   </div>;
 }
 
-function Impact({ view, command, confirm, cancel }: {
+function RestoreOptions({ view, restore, include, select, preview }: {
+  view: PositionView; restore: Restore; include: string[]; select: (ids: string[]) => void; preview: (change: PositionChange) => void;
+}) {
+  const { sourceId, draftId, cancel } = restore;
+  const unavailable = !view.enabled ? '请先在「平台分工与定位」核对平台定位。'
+    : view.brandUnavailable || !view.history.some(h => h.id === sourceId && h.draftId === draftId) ? '这份报告已不能恢复为品牌定位。'
+    : view.brandId === sourceId ? '这份报告已是当前定稿。'
+    : view.drafts.some(d => d.id === draftId) ? '请先处理这份报告未完成的修订。' : '';
+  return <div className={s.page}>
+    {unavailable ? <p role="alert">{unavailable}</p> : <>
+      <h3>从原报告恢复品牌定位</h3>
+      <p>沿用品牌的账号一起更新。其他账号可在这里一并确认，或稍后单独核对。已有作品和排期保留。</p>
+      {view.accounts.filter(a => a.bindingId && a.mode && a.mode !== 'follow' && !a.reason).map(a =>
+        <label key={a.id} className={s.check}><input type="checkbox" checked={include.includes(a.id)}
+          onChange={e => select(e.target.checked ? [...include, a.id] : include.filter(id => id !== a.id))}/>
+          同时确认 {platform(a.platform)} · {a.name} 的{modes[a.mode!]}</label>)}
+    </>}
+    <div className={s.actions}><button onClick={cancel}>返回报告</button>
+      {!unavailable && <button className={s.primary} onClick={() => preview({ action: 'brand', sourceId, include })}>查看恢复影响</button>}
+    </div>
+  </div>;
+}
+
+function Impact({ view, command, confirm, cancel, restoring }: {
+  restoring: boolean;
   view: PositionView; command: PositionCommand; confirm: () => void; cancel: () => void;
 }) {
   const { action } = command.change;
@@ -235,6 +270,7 @@ function Impact({ view, command, confirm, cancel }: {
             view.fields.find(f => f.step + '.' + f.field === key)?.title || key).join('、') || '暂不指定'}</p>}
         </>}
         {profile && !selected && <p>{action === 'undoProfile' ? '一并恢复原分工' : '改为协作平台'}</p>}
+        {restoring && row.conflict && <p>定位有冲突，请稍后单独核对。</p>}
         {!profile && <p>{!row.apply ? '内容不变，确认前不能开新稿' : row.mode && modes[row.mode]}</p>}
         {(switching || unchanged) && row.apply && row.mode === 'independent' &&
           <p>内容不变，继续用本账号定稿。{unchanged && '确认后，这份定位可用于新稿。'}</p>}
@@ -257,6 +293,6 @@ function Impact({ view, command, confirm, cancel }: {
     {!profile && action !== 'add' && view.goals.some(g => switching || view.affected?.some(row =>
       view.accounts.some(ac => ac.id === row.accountId && ac.platform === g.platform))) && <p>开新稿前，相关平台还要重新确认目标。每周数字和原计划都保留。</p>}
     <div className={s.actions}><button onClick={cancel}>取消</button>
-      <button className={s.primary} onClick={confirm}>确认采用</button></div>
+      <button className={s.primary} onClick={confirm}>{restoring ? '确认定稿为新版' : '确认采用'}</button></div>
   </div>;
 }
