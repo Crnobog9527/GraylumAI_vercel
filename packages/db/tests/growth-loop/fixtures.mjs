@@ -10,9 +10,11 @@ export const growthMigration = () => `packages/db/migrations/${readdirSync(resol
   .filter(file => /^\d{4}_growth_loop\.sql$/.test(file)).sort().at(-1)}`;
 // Replaying the foundation alone would silently restore the original goal admission check.
 export const growthSql = () => read(growthMigration()) + '\n' + read('packages/db/migrations/0587_growth_goals_current_positioning.sql')
-  + '\n' + read('packages/db/migrations/0588_work_copy_versions.sql');
+  + '\n' + read('packages/db/migrations/0588_work_copy_versions.sql')
+  + '\n' + read('packages/db/migrations/0590_first_loop_writes.sql');
 export const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'x'];
-export const ENTRY = ['growth_work_copy(uuid,uuid,uuid,bigint)', 'growth_save_copy(uuid,jsonb)',
+export const ENTRY = ['growth_start_work(uuid,jsonb)', 'growth_simulate_publication(uuid,jsonb)',
+  'growth_work_copy(uuid,uuid,uuid,bigint)', 'growth_save_copy(uuid,jsonb)',
   'growth_accept_goals(uuid,jsonb)', 'growth_save_slots(uuid,jsonb)', 'growth_take_slot(uuid,jsonb)', 'growth_record_publication(uuid,jsonb)',
   'growth_attach_post(uuid,jsonb)', 'growth_decide_review(uuid,jsonb)', 'growth_settle_try(uuid,jsonb)', 'growth_save_lesson(uuid,jsonb)',
   'growth_summary(uuid,uuid,date)', 'growth_publications_page(uuid,uuid,uuid,integer)'];
