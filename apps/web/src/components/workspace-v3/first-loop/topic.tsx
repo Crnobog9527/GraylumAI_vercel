@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { displayDate } from '../display-date';
 import { slotTakeInput, type GrowthSummary } from '@repo/api/src/shared/growth';
 
 type Slot = GrowthSummary['slots'][number];
@@ -34,7 +35,7 @@ export function TopicStep({ slot, topic, onChoose }: {
     else if (value) onChoose(value);
   }}>
     <h2>选题</h2>
-    <p>{slot.plannedOn} · {slot.direction ?? '自选方向'} · Instagram</p>
+    <p>{displayDate(slot.plannedOn)} · {slot.direction ?? '自选方向'} · Instagram</p>
     <label>这条视频想说什么？
       <input required name="topic" maxLength={200} defaultValue={topic ?? slot.title ?? ''} />
     </label>

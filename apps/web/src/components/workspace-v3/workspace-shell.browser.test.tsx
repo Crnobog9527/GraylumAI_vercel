@@ -10,7 +10,10 @@ const shots = process.env.WORKSPACE_V3_SHOTS;
 let browser: Browser;
 let html = '';
 beforeAll(async () => {
-  html = await buildWorkspacePage();
+  html = await buildWorkspacePage(`
+    trpc.ticket = { createTicket: { useMutation: () => ({}) } };
+    trpc.user.getUserProfile.useQuery = () => answer({ id: 'u1', nickname: '小王', membership_level: 'pro', avatar_url: null });
+  `);
   browser = await chromium.launch({ headless: true });
   if (shots) mkdirSync(shots, { recursive: true });
 }, 60000);
@@ -74,6 +77,8 @@ describe('whose data it is', () => {
     const { page, close } = await openTab(browser, html, { summary });
     await page.goto(URL_);
     const totals = page.getByRole('region', { name: '本月数字' });
+    await browserExpect(totals).toBeHidden();
+    await page.setViewportSize({ width: 1199, height: 900 });
     await browserExpect(totals).toContainText('暂无数据');
     expect(await totals.innerText()).not.toMatch(/0 条|还没发/);
     await close();
@@ -87,7 +92,14 @@ describe('whose data it is', () => {
     const { page, close } = await openTab(browser, html, { summary: { source: 'live', brands: [{ ...mine, works, platforms: [{ ...mine.platforms[0], readOn }] }] } });
     await page.goto(URL_);
     await browserExpect(tabs(page)).toBeVisible();
-    const text = await page.locator('body').innerText();
+    const totals = page.getByRole('region', { name: '本月数字' });
+    await browserExpect(totals).toBeHidden();
+    const cards = page.getByRole('group', { name: '各平台的账号' }).getByRole('button').first();
+    const desktop = await cards.innerText();
+    await page.setViewportSize({ width: 1199, height: 900 });
+    await browserExpect(totals).toBeVisible();
+    await browserExpect(cards).toHaveText(desktop.replace(/\s+/g, ' '), { useInnerText: true });
+    const text = (await cards.innerText()) + '\n' + (await totals.innerText());
     expect(text).toMatch(says);
     expect(text).not.toMatch(never);
     await close();
@@ -108,7 +120,7 @@ describe('whose data it is', () => {
   it('says there is no account yet, and does not fill the page with the sample', async () => {
     const { page, close } = await openTab(browser, html, { summary: live([]) });
     await page.goto(URL_);
-    await browserExpect(page.getByText('还没有账号')).toBeVisible();
+    await browserExpect(page.getByRole('heading', { level: 1, name: '还没有账号' })).toHaveClass(/sr-only/);
     expect(await page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
     await close();
   });
@@ -120,7 +132,8 @@ describe('whose data it is', () => {
     const { page, close } = await openTab(browser, html, { summary: 'failed' });
     await page.goto(URL_);
     await browserExpect(page.getByRole('alert')).toHaveText('账号数据没有读到，请再试一次。');
-    await browserExpect(page.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    await browserExpect(page.getByRole('link', { name: '回首页' })).toHaveAttribute('href', '/app');
+    await browserExpect(page.locator('a[href^="/app/positioning"]')).toHaveCount(0);
     expect(await page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
     await page.getByRole('button', { name: '重试' }).click();
     await browserExpect(tabs(page)).toBeVisible();
@@ -177,13 +190,27 @@ describe('the five pages', () => {
     await close();
   }, 20000);
 
-  it('leads to the old workspace and every page of the site', async () => {
+  it('keeps the new workspace independent and places account controls at the foot of the desktop rail', async () => {
     const { page, close } = await openTab(browser, html);
     await page.goto(URL_);
-    await browserExpect(page.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    await browserExpect(page.locator('a[href^="/app/positioning"]')).toHaveCount(0);
     await browserExpect(page.getByRole('navigation', { name: '全局导航' }).getByRole('link'))
       .toHaveText(['首页', '对话', '资料库', '功能广场', '个人中心']);
-    await browserExpect(page.getByRole('link', { name: '12345 积分' })).toBeVisible();
+    const credits = page.getByRole('link', { name: '12345 积分' });
+    await browserExpect(credits).toHaveAttribute('href', '/app/profile?tab=subscription');
+    const desktop = (await credits.boundingBox())!;
+    expect(desktop.x).toBeLessThan(284);
+    expect(desktop.y).toBeGreaterThan(820);
+    await browserExpect(page.getByText('小王')).toBeVisible();
+    await browserExpect(page.getByText('Pro', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '在线反馈' }).click();
+    const dialog = page.getByRole('dialog', { name: '在线反馈' });
+    await browserExpect(dialog.getByLabel('问题描述')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(dialog).toBeHidden();
+    await page.setViewportSize({ width: 1199, height: 900 });
+    await browserExpect(credits).toBeVisible();
+    expect((await credits.boundingBox())!.y).toBeLessThan(80);
     await browserExpect(page.getByRole('button', { name: /^语言/ })).toBeVisible();
     await close();
   });
@@ -197,7 +224,7 @@ describe('a phone', () => {
     const sheet = page.getByRole('dialog', { name: '全部入口' });
     const open = page.getByRole('button', { name: '打开导航' });
     await open.click();
-    await browserExpect(sheet.getByRole('link')).toHaveText(['首页', '对话', '资料库', '功能广场', '个人中心', '回到旧版']);
+    await browserExpect(sheet.getByRole('link')).toHaveText(['首页', '对话', '资料库', '功能广场', '个人中心']);
     for (const link of await sheet.getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await page.goBack();
     await browserExpect(sheet).toBeHidden();
@@ -211,7 +238,7 @@ describe('a phone', () => {
     // A page opened from the sheet takes the sheet's place: back shows the workspace without it.
     await open.click();
     await sheet.getByRole('link', { name: '资料库' }).click();
-    await browserExpect(page).toHaveURL(`${ORIGIN}/app/library`);
+    await browserExpect(page).toHaveURL(/\/app\/library\?returnTo=%2Fapp%2Fworkspace/);
     await page.goBack();
     await browserExpect(open).toBeVisible();
     await browserExpect(sheet).toBeHidden();

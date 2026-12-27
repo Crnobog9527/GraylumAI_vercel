@@ -22,6 +22,7 @@ const OTHER = '00000000-0000-4000-8000-0000000000c3';
 // test decides when and how the server answers and can check what the list shows meanwhile.
 const stubs: Array<[(id: string) => boolean, string]> = [
   [id => id.endsWith('/trpc/client'), `import React from 'react';const q=data=>({data,error:null,isPending:false,isSuccess:true,refetch:async()=>{}});
+    const failed={...q(undefined),error:new Error('OPC_REGISTRATION'),isSuccess:false,isError:true};
     const m=()=>({isPending:false,mutate(){},mutateAsync:async()=>({})});
     // Any utils path (utils.opc.conversations.setData…) is a no-op; the list itself stays static.
     const deep=()=>new Proxy(()=>{},{get:(_,key)=>key==='then'?undefined:deep(),apply:()=>undefined});
@@ -38,8 +39,13 @@ const stubs: Array<[(id: string) => boolean, string]> = [
       account:{conversationPreview:{useQuery:()=>q({messages:location.hash==='#unsaved'?2:0,drafts:0,
         restrictedReport:location.hash==='#drafts-report',results:location.hash==='#drafts-report'?1:0,notes:0,comparisons:0,revision:'a'.repeat(64)})}},
       opc:{businesses:{useQuery:()=>q([{businessId:'b1',isArchived:location.hash==='#readonly'}])},
-       library:{useQuery:()=>q(['#strategy','#readonly'].includes(location.hash)?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
-        platform:'抖音',account:'测试号',strategyDraftId:'d1',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
+       accountStrategySchema:{useQuery:({accountProjectId})=>['#schema-error','#both-error','#snapshot-sim'].includes(location.hash)
+        ?failed:q({registrationId:location.hash==='#simulation'&&accountProjectId==='p1'?'sim-blank-seven':'positioning'})},
+       read:{useQuery:({draftId})=>location.hash==='#both-error'?failed:q({draftId,
+        snapshot:{workflow:{id:location.hash==='#snapshot-sim'?'sim-blank-seven':'positioning'}}})},
+       accountStrategyHistory:{useQuery:()=>q([])},accountStrategySave:{useMutation:m},
+       library:{useQuery:()=>q(['#strategy','#readonly','#simulation','#schema-error','#both-error','#snapshot-sim'].includes(location.hash)?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',
+        platform:'抖音',account:'测试号',strategyDraftId:'d1',pendingStrategyDraftId:'pending',sourceVersionId:'v1',sourceVersion:1,items:[]}]}]}
         :location.hash==='#work'?{businesses:[{businessId:'b1',accounts:[{projectId:'p1',platform:'抖音',account:'测试号',
         items:[{workItemId:'w1',sessionId:'${WORK_SESSION}',title:'口播稿工作',content:[{kind:'script'}],brief:null,day:'2026-10-13',revision:1}]}]}]}
         // '#drafts-bound': X's account still bound to the deleted 书店 draft (g-graylum#1182), and 抖音's to the live one in progress.
@@ -81,9 +87,9 @@ const stubs: Array<[(id: string) => boolean, string]> = [
   [id => id.endsWith('/lib/supabase'), 'export const createClient=()=>({auth:{signOut:async()=>{}}});'],
   [id => id === 'next/navigation', `export const usePathname=()=>window.testPath??'/app/runtime';export const useRouter=()=>({push(){},replace(url){window.replaced.push(url)}});`],
   [id => id === 'next/link', `import React from 'react';export default function Link(p){return React.createElement('a',p)}`],
-  [id => id.endsWith('/strategy-overview-dialog'), 'export function StrategyOverviewDialog(){return null}'],
+  [id => id.endsWith('/fusion-review/VersionMark'), 'export const useVersionMarks=()=>({}), VersionMark=()=>null'],
   [id => id.endsWith('/layout/LanguageSwitch'), 'export function LanguageSwitch(){return null}'],
-  [id => id.endsWith('/use-account-discussion'), 'export const useAccountDiscussion=()=>({opening:false,open(){}});'],
+  [id => id.endsWith('/use-account-discussion'), 'export const useAccountDiscussion=()=>({opening:false,open(id){document.body.dataset.discuss=id}});'],
   [id => id.endsWith('/hooks/use-content-erasure'), `export const useContentErasureSync=()=>{};
     export const useAfterContentErasure=()=>async target=>{window.erased.push(target)};`],
   [id => id.endsWith('/content-erasure-dialog'), `import React from 'react';
@@ -373,6 +379,41 @@ for (const width of [1280, 390]) it(`MOBILE-UX: a press on blank space outside t
     await press();
     await ui(page.getByRole('menu')).toHaveCount(0, { timeout: 1000 });
   }));
+
+it.each(['#simulation', '#strategy', '#schema-error'])('only stops a simulated account from returning to discussion in the rail (%s)', hash => open(1280, async page => {
+  const more = page.getByRole('button', { name: /定位策略的更多操作/ });
+  await more.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu');
+  const action = menu.getByRole('menuitem', { name: '回到策略讨论' });
+  if (hash === '#simulation') {
+    await ui(action).toBeDisabled();
+    await ui(menu.getByText('模拟报告不能改定位')).toBeVisible();
+  } else {
+    await ui(action).toBeEnabled();
+    await ui(menu.getByText('模拟报告不能改定位')).toHaveCount(0);
+    await action.click();
+    await ui(page.locator('body')).toHaveAttribute('data-discuss', 'p1');
+  }
+}, hash));
+
+it.each(['#simulation', '#strategy', '#schema-error', '#both-error', '#snapshot-sim'])('guards both discussion actions in positioning details and history (%s)', hash => open(1280, async page => {
+  await page.getByRole('button', { name: /^定位策略.*当前/ }).click();
+  const dialog = page.getByRole('dialog', { name: '定位详情' });
+  for (const name of ['回到策略讨论', '继续当前修改草稿']) {
+    const action = dialog.getByRole('button', { name, exact: true });
+    if (hash === '#simulation' || hash === '#snapshot-sim') {
+      await ui(action).toBeDisabled();
+      await ui(action.locator('..').getByText('模拟报告不能改定位', { exact: true })).toBeVisible();
+    } else {
+      await ui(action).toBeEnabled();
+      await action.click();
+      await ui(page.locator('body')).toHaveAttribute('data-discuss', 'p1');
+      await page.locator('body').evaluate(el => el.removeAttribute('data-discuss'));
+    }
+    if (name === '回到策略讨论') await dialog.getByRole('button', { name: '历史版本' }).click();
+  }
+}, hash));
 
 it('Esc on the strategy menu returns focus to its own button, not an earlier row', () => open(1280, async page => {
   await openMenu(page);

@@ -49,8 +49,17 @@ beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' });
 describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.summary', 'growth.takeSlot']);
+      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+  });
+  it('reads only saved version numbers for a listed owner even after expiry', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const data = { contentVersion: 3, copyVersion: 4 };
+    const f = fixture({ reply: { data, error: null } });
+    const key = { businessId: id(2), publicationId: id(3) };
+    expect(await f.caller.simulationReceipt(key)).toEqual(data);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_simulation_receipt', args: { a: id(1), b: id(2), p_id: id(3) } }]);
+    await expect(fixture({ listed: false }).caller.simulationReceipt(key)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
   });
   it('is off for users who are not listed, without a service-role client and when signed out; nothing is read or written', async () => {
     for (const options of [{ listed: false }, { admin: false }]) {
@@ -66,7 +75,7 @@ describe('growth router', () => {
   it('reads as the signed-in user, never as a user the caller names', async () => {
     const f = fixture();
     expect(await f.caller.summary({ businessId: id(2) })).toEqual(summary);
-    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_summary', args: { a: id(1), b: id(2), p_from: null } }]);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_summary', args: { a: id(1), b: id(2), p_from: null, p_engagement: true } }]);
     await expect(f.caller.takeSlot({ ...take, actorId: id(9) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toHaveLength(1);
   });
@@ -95,7 +104,7 @@ describe('growth router', () => {
     await expect(f.caller.saveSlots({ ...write, stageId: id(5), expectedPlanRevision: 0, changes: [{ op: 'skip', slotId: id(3) }] })).rejects.toMatchObject(refused);
     await expect(f.caller.decideReview({ ...write, publicationId: id(6), variable: 'opening', change: 'c', metric: 'impressions',
       basis: { watchedVideo: false, comparedPosts: 0, asOf: '2026-12-26T00:00:00Z', facts: [] }, decision: 'accepted',
-      target: { kind: 'slot', id: id(3) }, lessonId: null })).rejects.toMatchObject(refused);
+      target: { kind: 'slot', id: id(3), expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null })).rejects.toMatchObject(refused);
     expect(f.growthCalls()).toEqual([]);
     await f.caller.recordPublication({ ...write, source: 'job', jobId: id(7), contentVersionId: null });
     await f.caller.attachPost({ ...write, publicationId: id(6), postId: null, expectedRevision: 0, reason: 'r' });
@@ -127,5 +136,90 @@ describe('growth router', () => {
     expect(log.mock.calls).toEqual([['api', 'growth_call_failed', { call: 'growth_take_slot', errorCode: '23505' }],
       ['api', 'growth_call_failed', { call: 'growth_summary', errorCode: null }]]);
     log.mockRestore();
+  });
+});
+
+describe('workspace copy', () => {
+  const key = { businessId: id(2), workItemId: id(4) };
+  const input = { ...write, ...key, expectedVersion: 0, title: 'First', description: '' };
+  const receipt = { id: id(8), version: 1 };
+  it('saves as the signed-in member and reads one specific snapshot', async () => {
+    const f = fixture({ reply: { data: receipt, error: null } });
+    expect(await f.caller.saveCopy(input)).toEqual({ ...receipt, title: 'First', description: '' });
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_save_copy', args: { a: id(1), p: input } }]);
+    const data = { copy: { ...receipt, title: 'First', description: '' } };
+    const g = fixture({ reply: { data, error: null } });
+    expect(await g.caller.workCopy({ ...key, version: 1 })).toEqual(data);
+    expect(g.growthCalls()).toEqual([{ client: 'admin', name: 'growth_work_copy', args: { a: id(1), b: id(2), w: id(4), n: 1 } }]);
+  });
+  it('requires the workspace and membership and refuses forged fields and invalid sizes before RPC', async () => {
+    const off = fixture({ listed: false });
+    await expect(off.caller.saveCopy(input)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    await expect(off.caller.workCopy(key)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    expect(off.growthCalls()).toEqual([]);
+    const f = fixture();
+    for (const patch of [{ title: ' ' }, { title: 'x'.repeat(161) }, { description: 'x'.repeat(5001) }, { actorId: id(3) }, { expectedVersion: -1 }]) {
+      await expect(f.caller.saveCopy({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.saveCopy(input)).rejects.toMatchObject({ message: 'GROWTH_MEMBERSHIP_REQUIRED' });
+    expect(f.growthCalls()).toEqual([]);
+  });
+});
+
+it('a title edit sends and returns just that change, without a history or description read', async () => {
+  const receipt = { id: id(12), version: 12 };
+  const f = fixture({ reply: { data: receipt, error: null } });
+  const patch = { ...write, workItemId: id(4), expectedVersion: 11, title: 'New' };
+  expect(await f.caller.saveCopy({ ...patch, title: ' New ' })).toEqual({ ...receipt, title: 'New' });
+  expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_save_copy', args: { a: id(1), p: patch } }]);
+  const empty = { ...write, workItemId: id(4), expectedVersion: 11 };
+  await expect(f.caller.saveCopy(empty)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  const g = fixture({ reply: { data: receipt, error: null } });
+  expect(await g.caller.saveCopy({ ...empty, description: '' })).toEqual({ ...receipt, description: '' });
+});
+
+describe('first loop writes', () => {
+  const input = { ...write, slotId: id(3), platform: 'instagram' as const };
+  const script = { ...write, slotId: id(3), workItemId: id(4) };
+  const start = { ...input, title: '我的选题', expectedRevision: 1 };
+  const send = { ...input, workItemId: id(4), contentVersionId: id(5), copyVersionId: id(6) };
+  it('checks fresh membership and the account gate before either write', async () => {
+    for (const f of [fixture({ listed: false }), fixture()]) {
+      mocks.member.mockResolvedValue({ level: 'free' });
+      await expect(f.caller.startWork(start)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.simulateScript(script)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toEqual([]);
+    }
+  });
+  it('allows only the authenticated actor and never accepts an unsaved payload', async () => {
+    const f = fixture();
+    await f.caller.startWork(start);
+    await expect(f.caller.simulatePublication({ ...send, text: 'unsaved' } as typeof send)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_start_work', args: { a: id(1), p: start } }]);
+  });
+  it('requires a verified test environment and issues only a simulated receipt', async () => {
+    const f = fixture();
+    try {
+      vi.stubEnv('VERCEL', '1');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      await expect(f.caller.simulateScript(script)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toEqual([]);
+      vi.stubEnv('VERCEL', '');
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('SIM_KEEP_COMPILED', '1');
+      for (const host of ['SIM_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SUPABASE_URL']) vi.stubEnv(host, 'http://127.0.0.1:3600');
+      for (const mode of ['PRODUCTION', 'STAGING']) {
+        vi.stubEnv(`V3_RUNTIME_${mode}_PROJECT_ID`, '');
+        vi.stubEnv(`V3_RUNTIME_${mode}_DATABASE_HOST`, '');
+      }
+      await expect(f.caller.simulateScript({ ...script, body: 'fake' } as typeof script)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await f.caller.simulatePublication(send);
+      expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_simulate_publication', args: { a: id(1), p: send } }]);
+      await f.caller.simulateScript(script);
+      expect(f.growthCalls().at(-1)).toEqual({ client: 'admin', name: 'growth_simulate_script', args: { a: id(1), p: script } });
+    } finally { vi.unstubAllEnvs(); }
   });
 });

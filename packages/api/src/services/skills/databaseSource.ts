@@ -1,3 +1,4 @@
+import { simulationModule } from '../firstLoopAccess';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ChoiceModule } from './choiceSkills';
 import { requestQueryRead } from '../turn/settings/catalogCache';
@@ -19,7 +20,8 @@ export async function userVisibleModules(userClient: SupabaseClient, options: { 
   const active = userClient.from('modules').select('id,active').eq('active', true);
   const result = await (options.orderById ? active.order('id') : active).limit(options.limit);
   if (result.error) return { data: null, error: result.error };
-  return { data: result.data.filter(row => typeof row.id === 'string' && row.active === true) as unknown as UserVisibleModule[], error: null };
+  return { data: result.data.filter(row => typeof row.id === 'string' && row.active === true
+    && row.id !== simulationModule) as unknown as UserVisibleModule[], error: null };
 }
 /** Active modules read ahead on the server; more than this and the bindings are read by the visible IDs instead. */
 export const PICKER_BINDINGS_AHEAD = 128;

@@ -34,13 +34,16 @@ export type BackTarget = { label: string; to: 'history' | 'goals' | 'home' };
  * Where the back button goes and what it says. A page of this brand is named; an origin that cannot be named (another brand, a
  * page from outside the shell, a damaged entry) is 「返回上一页」; with nothing behind, it goes up: 目标, then the home page.
  */
-export function backTarget({ origin, canGoBack, tab, businessId, platforms }: {
-  origin: unknown; canGoBack: boolean; tab: WorkspaceTab; businessId: string; platforms: readonly PlatformId[];
+export function backTarget({ origin, canGoBack, tab, platform, businessId, platforms }: {
+  origin: unknown; canGoBack: boolean; tab: WorkspaceTab; platform: PlatformScope; businessId: string; platforms: readonly PlatformId[];
 }): BackTarget {
   if (origin && typeof origin === 'object') {
     const from = origin as Partial<Record<keyof Origin, unknown>>;
     if (from.businessId === businessId && isWorkspaceTab(from.tab)) {
       const scope = platforms.find(platform => platform === from.platform) ?? 'all';
+      if (from.tab === tab && (scope === platform || platforms.length === 1)) {
+        return { label: '返回上一页', to: 'history' };
+      }
       return { label: `返回${pageName(from.tab, scope, platforms)}`, to: 'history' };
     }
     return { label: '返回上一页', to: 'history' };

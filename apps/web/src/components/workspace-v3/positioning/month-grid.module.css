@@ -1,0 +1,24 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.month { container-type: inline-size; min-width: 0; font-size: 14px; line-height: 1.55; color: #262626; overflow-wrap: anywhere; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.week { border-radius: 14px; padding: 14px; background: #f6f6f4; }
+.week header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.week h4 { font-size: 13px; font-weight: 500; margin: 5px 0 14px; min-height: 2.9em; color: #616161; }
+.month .week ol { list-style: none; display: grid; padding: 0; margin: 0; gap: 9px; }
+.month .week li { padding: 11px 12px; background: #fff; border: 1px solid #e6e6e2; border-radius: 9px; display: grid; gap: 5px; }
+.week time, .week small, .week span { font-size: 12px; color: #666; }
+.week li :is(small, span) { color: inherit; }
+.month > p:last-child { padding: 12px 16px; margin-top: 16px; background: #fff8e7; border-radius: 10px; }
+.dialog { margin: auto; width: min(1100px, 94vw); max-height: 90dvh; padding: 22px; border-radius: 18px; color: #262626; background: white; }
+.dialog::backdrop { background: #18181855; }
+.dialog > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-weight: 600; }
+.dialog button { padding: 6px 12px; font-size: 13px; border: 1px solid #dedede; border-radius: 20px; }
+@container (max-width: 780px) {
+  .grid { gap: 6px; }
+  .week { padding: 8px; }
+  .week header { display: grid; gap: 3px; }
+  .week h4 { min-height: 3.1em; }
+  .month .week li { font-size: 13px; }
+}
+@container (max-width: 555px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 410px) { .grid { grid-template-columns: minmax(0, 1fr); } }

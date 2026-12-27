@@ -16,6 +16,8 @@ import { platformName } from '@/components/publish-monitor/labels';
 import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
+import { WorkspaceReturn } from './workspace-return';
+import { WORKSPACE_PATH } from '@/components/workspace-v3/workspace-url';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
 import { isNewUser } from '@/lib/confirmed-positioning';
@@ -98,8 +100,31 @@ export default function LibraryPage(){
  }
  const [search,setSearch]=useState(''),[selectedProject,setSelectedProject]=useState(''),[statusFilter,setStatusFilter]=useState<'all'|'new'|'draft'|'final'|'published'>('all'),[sortOrder,setSortOrder]=useState<'updated'|'created'|'scheduled'>('updated'),[page,setPage]=useState(1),[error,setError]=useState(''),[returnHref,setReturnHref]=useState('/app/positioning'),[focusedItemId,setFocusedItemId]=useState(''),[hydrated,setHydrated]=useState(false);
  const [strategyAccount,setStrategyAccount]=useState<(Account&{currentVersion?:number;profile?:Record<string,{label?:string;value?:string;status?:string}>|null})|null>(null);
+ const [workspaceTarget,setWorkspaceTarget]=useState('');
  const scroll=useRef(0),contentRef=useRef<HTMLDivElement>(null);
- useEffect(()=>{const params=new URL(location.href).searchParams;const target=params.get('returnTo')??sessionStorage.getItem('opc-work-return')??'';const oldSession=params.get('return')??'';const safe=/^\/app\/(runtime\?session=[0-9a-f-]{36}|positioning\/[0-9a-f-]{36}(\/topics)?)([&#?].*)?$/i.test(target)?target:oldSession&&/^[0-9a-f-]{36}$/i.test(oldSession)?'/app/runtime?session='+oldSession:'/app/positioning';setReturnHref(safe);setFocusedItemId(params.get('item')??'');try{const value=JSON.parse(sessionStorage.getItem('opc-library-view')??'null') as ViewState|null;if(value){setSearch(value.search);setSelectedProject(value.selectedProject);if(value.statusFilter)setStatusFilter(value.statusFilter);if(value.sortOrder&&['updated','created','scheduled'].includes(value.sortOrder))setSortOrder(value.sortOrder);if(value.page)setPage(value.page);scroll.current=value.scrollTop;}}catch{/* Ignore a stale view preference, not the library data. */}setHydrated(true);},[]);
+ useEffect(()=>{const params=new URL(location.href).searchParams;const from=params.get('returnTo');
+  if (from && params.getAll('returnTo').length===1 && (from===WORKSPACE_PATH || from.startsWith(WORKSPACE_PATH+'?'))) {
+   setWorkspaceTarget(from);
+  }
+  const target=from??sessionStorage.getItem('opc-work-return')??'';
+  const oldSession=params.get('return')??'';
+  const safe=/^\/app\/(runtime\?session=[0-9a-f-]{36}|positioning\/[0-9a-f-]{36}(\/topics)?)([&#?].*)?$/i.test(target)?target:
+   oldSession&&/^[0-9a-f-]{36}$/i.test(oldSession)?'/app/runtime?session='+oldSession:'/app/positioning';
+  setReturnHref(safe);
+  setFocusedItemId(params.get('item')??'');
+  try {
+   const value=JSON.parse(sessionStorage.getItem('opc-library-view')??'null') as ViewState|null;
+   if(value){
+    setSearch(value.search);
+    setSelectedProject(value.selectedProject);
+    if(value.statusFilter)setStatusFilter(value.statusFilter);
+    if(value.sortOrder&&['updated','created','scheduled'].includes(value.sortOrder))setSortOrder(value.sortOrder);
+    if(value.page)setPage(value.page);
+    scroll.current=value.scrollTop;
+   }
+  } catch { /* Ignore a stale view preference, not the library data. */ }
+  setHydrated(true);
+ },[]);
  useEffect(()=>{if(hydrated)sessionStorage.setItem('opc-library-view',JSON.stringify({search,selectedProject,statusFilter,sortOrder,page,scrollTop:scroll.current}));},[hydrated,search,selectedProject,statusFilter,sortOrder,page]);
  const library=trpc.opc.library.useQuery({search:'',from:null,to:null},{refetchOnMount:'always'});
  useEffect(()=>{if(library.data&&contentRef.current&&scroll.current){contentRef.current.scrollTop=scroll.current;}},[library.data]);
@@ -153,8 +178,9 @@ export default function LibraryPage(){
  },[sorted,search,statusFilter]);
  const pages=Math.max(1,Math.ceil(rows.length/15));const currentPage=Math.min(page,pages);const pagedRows=rows.slice((currentPage-1)*15,currentPage*15);
  return <WorkspaceFrame area="library" idleMenuReady={tab === 'topics' && libraryReady}><main className={styles.page}>
+  {workspaceTarget ? <WorkspaceReturn target={workspaceTarget} /> :
   <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
-   :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>
+   :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>}
   <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
    <button type="button" role="tab" aria-selected={tab==='topics'} onClick={()=>chooseTab('topics')}>选题与稿件</button>
    <button type="button" role="tab" aria-selected={tab==='documents'} onClick={()=>chooseTab('documents')}>我的文档</button>
@@ -168,7 +194,7 @@ export default function LibraryPage(){
    <MyDocuments scan={scan}/></div>}{tab==='topics'&&<div className={styles.catalog}>
    <nav className={styles.catalogNav} aria-label="资料库平台与账号"><button type="button" aria-current={!selectedProject?'page':undefined} onClick={()=>{setSelectedProject('');setPage(1);}}>全部选题 <span>{count(accounts.reduce((n,a)=>n+a.items.length,0))}</span></button>{[...new Set(accounts.map(account=>account.platform))].map(platform=><div key={platform} className={styles.platform}><strong>{platformName(platform)}<span>{count(accounts.filter(account=>account.platform===platform).reduce((n,a)=>n+a.items.length,0))}</span></strong>{accounts.filter(account=>account.platform===platform).map(account=><button key={account.projectId} type="button" aria-current={selectedProject===account.projectId?'page':undefined} onClick={()=>{setSelectedProject(account.projectId);setPage(1);}}>{(account.displayName??account.account)}<span>{count(account.items.length)}</span></button>)}</div>)}</nav>
    <div ref={contentRef} className={styles.catalogContent} onScroll={event=>{scroll.current=event.currentTarget.scrollTop;if(hydrated)sessionStorage.setItem('opc-library-view',JSON.stringify({search,selectedProject,statusFilter,sortOrder,page,scrollTop:scroll.current}));}}>
-    <div className={styles.scopeHead}><div><h2>{selectedAccount?platformName(selectedAccount.platform)+' · '+(selectedAccount.displayName??selectedAccount.account):'全部选题'}</h2><p>{count(rows.length)} 个选题 · {count(selectedAccount?1:accounts.length)} 个账号{selectedAccount?' · '+stageLabel[selectedAccount.stage]:''}</p></div>{selectedAccount&&<div className={styles.scopeActions}><button onClick={()=>setStrategyAccount({...selectedAccount,currentVersion:selectedAccount.sourceVersion??undefined})}>修改定位</button><Link href={'/app/positioning?account='+selectedAccount.projectId}>新建对话</Link><select aria-label={'当前阶段 '+(selectedAccount.displayName??selectedAccount.account)} value={selectedAccount.stage} onChange={event=>updateStage(selectedAccount,event.target.value as Account['stage'])}>{Object.entries(stageLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></div>}</div>
+    <div className={styles.scopeHead}><div><h2>{selectedAccount?platformName(selectedAccount.platform)+' · '+(selectedAccount.displayName??selectedAccount.account):'全部选题'}</h2><p>{count(rows.length)} 个选题 · {count(selectedAccount?1:accounts.length)} 个账号{selectedAccount?' · '+stageLabel[selectedAccount.stage]:''}</p></div>{selectedAccount&&<div className={styles.scopeActions}><PositionAction account={selectedAccount} open={()=>setStrategyAccount({...selectedAccount,currentVersion:selectedAccount.sourceVersion??undefined})}/><Link href={'/app/positioning?account='+selectedAccount.projectId}>新建对话</Link><select aria-label={'当前阶段 '+(selectedAccount.displayName??selectedAccount.account)} value={selectedAccount.stage} onChange={event=>updateStage(selectedAccount,event.target.value as Account['stage'])}>{Object.entries(stageLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></div>}</div>
     {libraryReady&&!!scopeAccounts.length&&<section className={styles.strategyOverview}><div className={styles.strategyCaption}><h3>定位概览</h3><p>先看摘要，点击查看完整定位</p></div><div className={styles.strategyCards}>{scopeAccounts.map(account=>account.strategyDraftId?<button type="button" key={account.projectId} onClick={()=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}><strong>{platformName(account.platform)} · {(account.displayName??account.account)}</strong><small>{account.sourceVersion?`正式 v${account.sourceVersion}`:'进行中'} · {stageLabel[account.stage]} <VersionMark inert mark={account.sourceVersionId?versionMarks[account.sourceVersionId]:null}/></small><span>查看详情 →</span></button>:<div key={account.projectId} className={styles.strategyMissing}><strong>{platformName(account.platform)} · {(account.displayName??account.account)}</strong><small>尚无可用定位策略</small></div>)}</div></section>}
     <div className={styles.filterCaption}><span>查找选题</span><span>排序</span></div>
     <div className={styles.filters}><label><Search size={17}/><input aria-label="查找选题" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="搜索标题、平台或账号"/></label><select aria-label="排序" value={sortOrder} onChange={event=>{setSortOrder(event.target.value as 'updated'|'created'|'scheduled');setPage(1);}}><option value="updated">最近更新</option><option value="created">创建日期</option><option value="scheduled">预计发布日期</option></select></div>
@@ -182,4 +208,13 @@ export default function LibraryPage(){
    </div>
   </div>}
  </main>{strategyAccount?.strategyDraftId&&strategyAccount.sourceVersionId&&<StrategyOverviewDialog account={{projectId:strategyAccount.projectId,platform:strategyAccount.platform,account:(strategyAccount.displayName??strategyAccount.account),strategyDraftId:strategyAccount.strategyDraftId,pendingStrategyDraftId:strategyAccount.pendingStrategyDraftId,sourceVersionId:strategyAccount.sourceVersionId,currentVersion:strategyAccount.currentVersion,profile:strategyAccount.profile}} onSaved={async()=>{const fresh=await library.refetch();const updated=(fresh.data?.businesses??[] as Business[]).flatMap((business:Business)=>business.accounts).find((account:Account)=>account.projectId===strategyAccount.projectId);if(updated)setStrategyAccount({...updated,currentVersion:updated.sourceVersion??undefined});}} onClose={()=>setStrategyAccount(null)}/>}</WorkspaceFrame>;
+}
+
+
+function PositionAction({ account, open }: { account: Account; open: () => void }) {
+  const draftId = account.strategyDraftId;
+  const draft = trpc.opc.read.useQuery({ draftId: draftId ?? '' }, { enabled: !!draftId, retry: false });
+  const simulated = draft.data?.draftId === draftId && draft.data?.snapshot?.workflow?.id === 'sim-blank-seven';
+  if (simulated) return <span>模拟报告不能改定位</span>;
+  return <button onClick={open} disabled={draft.isFetching}>修改定位</button>;
 }

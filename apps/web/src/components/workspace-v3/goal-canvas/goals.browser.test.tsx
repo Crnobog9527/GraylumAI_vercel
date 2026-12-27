@@ -1,0 +1,205 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { chromium, expect as ui, type Browser } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
+
+const id = 'fb5c6059-1d9d-4386-a513-9a29b7ab79e8';
+const brand = { id, name: '手作', asOf: '2026-12-27', works: [], platforms: [
+  { platform: 'instagram', name: '手作', handle: null, fans: 300, weekNewFans: null, readOn: null },
+] };
+const summary = { source: 'live', brands: [brand] };
+
+// The plan refresh is shared between the page, side rail and confirmation, like the tRPC query cache.
+const client = `
+  import { useState, useSyncExternalStore } from 'react';
+  const businessId = '${id}', version = '40000000-0000-4000-a000-000000000000';
+  const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '一只杯子怎么做', forWhom: '陶艺爱好者', tests: '开头吸引力' }], content: { pillars: ['手作'] } };
+  const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
+  const readers = new Set();
+  let snapshot = {
+    businessId, today: '2026-12-27', asOf: '2026-12-27T06:00:00Z', slots: [], goals: [], stage: null, tries: [], lessons: [],
+    connections: [], publications: [], waiting: [], undated: [], days: [], daysFrom: '2026-12-27',
+  };
+  const refresh = () => { readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
+  trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
+  trpc.opc.read = { useQuery: ({ draftId }) => {
+    const [retried, retry] = useState(false);
+    if (retried === 'loading') {
+      window.resolveRetry = () => retry(true);
+      return { isFetchedAfterMount: true, isPending: true, isFetching: true, isError: false };
+    }
+    if (window.failCurrentReport && (draftId === 'earlier' || !retried)) {
+      const code = draftId === 'earlier' ? 'NOT_FOUND' : 'INTERNAL_SERVER_ERROR';
+      return { isFetchedAfterMount: true, isError: true, error: { data: { code } }, refetch: () => retry('loading') };
+    }
+    return answer({ draftId, snapshot: { state: 'published' },
+      report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } });
+  } };
+  trpc.growth.summary.useQuery = () => ({
+    ...answer(useSyncExternalStore(notify => { readers.add(notify); return () => readers.delete(notify); }, () => snapshot)),
+    refetch: refresh,
+  });
+  trpc.growth.acceptGoals = { useMutation: () => ({ mutateAsync: async input => {
+    snapshot = { ...snapshot, goals: input.goals.map(goal => ({ ...goal, version: 1 })),
+      stage: { ...input.stage, id: '20000000-0000-4000-a000-000000000000', revision: 1, planRevision: 0 } };
+  } }) };
+  trpc.growth.saveSlots = { useMutation: () => ({ mutateAsync: async input => {
+    snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
+      slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
+  } }) };
+  const copies = new Map(), items = new Map(), receipts = new Map();
+  trpc.useUtils = () => ({ growth: { summary: { invalidate: refresh } } });
+  const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
+  trpc.growth.startWork = mutation(input => {
+    const workItemId = crypto.randomUUID();
+    items.set(workItemId, { title: input.title, workItemId, sourceAvailable: true, contentType: 'image_text', content: [] });
+    snapshot = { ...snapshot, slots: snapshot.slots.map(row => row.id === input.slotId ?
+      { ...row, title: input.title, revision: 2, state: 'taken', workItemId } : row),
+      tries: snapshot.tries.map(t => t.targetSlotId === input.slotId ? { ...t, targetWorkItemId: workItemId } : t) };
+    return { workItemId };
+  });
+  trpc.growth.workCopy = { useQuery: ({ workItemId }) => answer({ copy: copies.get(workItemId) ?? null }) };
+  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [...items.values()] }] }] }) };
+  trpc.growth.saveCopy = mutation(input => {
+    const copy = { ...copies.get(input.workItemId), ...input, version: input.expectedVersion + 1, id: crypto.randomUUID() };
+    copies.set(input.workItemId, copy);
+    return copy;
+  });
+  trpc.opc.saveContentManual = mutation(input => {
+    const text = { ...input, version: input.expectedVersion + 1, id: crypto.randomUUID(), sourceAvailable: true, contentAvailable: true };
+    items.get(input.workItemId).content.push(text);
+    return text;
+  });
+  trpc.growth.simulationReceipt = { useQuery: ({ publicationId }) => answer(receipts.get(publicationId)) };
+  trpc.growth.simulatePublication = mutation(input => {
+    const body = items.get(input.workItemId).content.at(-1), copy = copies.get(input.workItemId);
+    if (input.contentVersionId !== body.id || input.copyVersionId !== copy.id || snapshot.publications.length) throw Error();
+    const id = crypto.randomUUID();
+    receipts.set(id, { contentVersion: body.version, copyVersion: copy.version });
+    snapshot = { ...snapshot, publications: [{ ...input, id, state: 'published', simulated: true }] };
+    return { publicationId: id };
+  });
+  trpc.growth.decideReview = mutation(input => {
+    const id = crypto.randomUUID();
+    snapshot = { ...snapshot, tries: [{ ...input, id, state: input.decision, platform: 'instagram', revision: 1,
+      sourceDeleted: false, targetWorkItemId: null, targetSlotId: input.target?.id ?? null }] };
+    return { tryId: id };
+  });
+  trpc.growth.settleTry = mutation(input => {
+    snapshot = { ...snapshot, tries: snapshot.tries.map(t => t.id === input.tryId ? { ...t, revision: 2, state: 'withdrawn' } : t) };
+    return { tryId: input.tryId, revision: 2 };
+  });
+`;
+
+let browser: Browser;
+let html: string;
+beforeAll(async () => {
+  html = await buildWorkspacePage(client);
+  browser = await chromium.launch();
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+it.each([1440, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
+  const { page, close, errors } = await openTab(browser, html, { width, summary });
+  const url = ORIGIN + '/app/workspace';
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
+  const overflow = () => page.locator('main').evaluate(node => node.scrollWidth - node.clientWidth);
+  try {
+    await page.goto(url);
+    await click('查看首月目标和计划');
+    await click('确认目标，预览计划');
+    expect(await overflow()).toBe(0);
+    if (width === 1440) {
+      const stage = page.locator('[data-first-month]');
+      await ui(page.getByLabel('定位教练')).toHaveCSS('width', '372px');
+      await ui(page.getByRole('main')).toHaveCSS('padding', '0px');
+      await ui(stage.locator('li').first()).toHaveCSS('padding', '11px 12px');
+      await ui(stage.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
+      await ui(stage.getByRole('button', { name: '采用这个安排' })).toHaveCSS('height', '36px');
+      const columns = await stage.locator('li').evaluateAll(nodes =>
+        new Set(nodes.map(row => row.getBoundingClientRect().left)).size);
+      expect(columns).toBe(4);
+    }
+    await click('采用这个安排');
+    await click('确认计划和第一条');
+    await ui(page.getByRole('region', { name: 'AI 教练' })).toContainText(/这周要拿到 .+ 次播放，就做这 3 条/);
+    await page.getByRole('list', { name: '阶段路线' }).getByRole('button').nth(2).click({ timeout: 5000 });
+    await ui(page.getByText('还没到这个阶段')).toBeVisible();
+    await ui(page.getByText('大概要做的事')).toBeVisible();
+    await click('返回当前阶段');
+    await ui(page.getByRole('region', { name: 'Instagram 四周播放' })).toContainText('第 4 周');
+    await ui(page).toHaveURL(url);
+    if (process.env.WORKSPACE_V3_SHOTS) {
+      await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/goal-canvas-' + width + '.png' });
+    }
+    expect(await overflow()).toBe(0);
+    const shot = async (name: string) => {
+      expect(await overflow()).toBe(0);
+      if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/' + name + '-' + width + '.png' });
+    };
+    if (width === 1440) {
+      await click('看整个月');
+      const month = page.getByRole('dialog', { name: '四周计划' });
+      await ui(month.locator('li').first()).toHaveCSS('padding', '11px 12px');
+      await ui(month.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
+      await month.getByRole('button', { name: '关闭', exact: true }).click();
+    }
+    await click('去定选题');
+    await shot('topics');
+    await page.getByLabel('定下选题').fill('杯子的三种做法');
+    await click('就做这条');
+    await page.getByRole('button', { name: '用这条' }).first().click({ timeout: 5000 });
+    await page.getByLabel('简介', { exact: true }).fill('一个手作练习');
+    await click('保存标题和简介');
+    await page.getByLabel('正文', { exact: true }).fill('从一块陶泥到一只杯子。');
+    await click('保存正文');
+    await shot('writing');
+    await click('下一步：模拟发布');
+    await ui(page.locator('main')).toContainText('杯子的三种做法');
+    await click('预览模拟发布');
+    await shot('schedule');
+    await click('确认模拟发布');
+    await ui(page.locator('main')).toContainText('模拟回执 · 正文第 1 版 · 标题和简介第 1 版');
+    await click('看复盘');
+    await ui(page.locator('main')).toContainText('杯子的三种做法');
+    await click('预览下一条');
+    await shot('review');
+    await click('确认采纳');
+    await click('打开下一条');
+    await ui(page.getByText('上次复盘，这次试试')).toBeVisible();
+    await ui(page.locator('main')).toContainText('《杯子的三种做法》');
+    await click('就做这条');
+    await ui(page.locator('main')).toContainText('观察指标');
+    await page.getByLabel('标题', { exact: true }).fill('第二条的标题');
+    await click('保存标题和简介');
+    await page.getByLabel('正文', { exact: true }).fill('第二条正文');
+    await click('保存正文');
+    await ui(page.locator('main')).toContainText('正文已存为第 1 版');
+    await click('查看来源复盘');
+    await click('撤回采纳');
+    await click('确认撤回');
+    await ui(page.locator('main')).toContainText('已撤回');
+    expect(new URL(page.url()).pathname).toBe('/app/workspace');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('retries the temporary error and opens the current report after an earlier 404', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript('window.failCurrentReport = true');
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(page.getByText(/暂时读不到定位/)).toBeVisible();
+    await page.getByRole('button', { name: '重试', exact: true }).click({ timeout: 5000 });
+    await ui(page.getByText(/正在读取定位/)).toBeVisible();
+    await ui(page.getByText(/定位已不可用|重新做一份定位/)).toHaveCount(0);
+    await page.evaluate('window.resolveRetry()');
+    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toBeVisible();
+    await ui(page.getByText(/暂时读不到定位/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

@@ -56,7 +56,8 @@ export function pageSettingsForRequest(admin: Pick<SupabaseClient, 'from'> | nul
 export const readSettingRow = (admin: Pick<SupabaseClient, 'from'>, key: string) =>
   admin.from('system_settings').select('value').eq('key', key).maybeSingle();
 
-export async function readPageMaintenanceSetting(admin: SupabaseClient, paths: readonly string[]) {
+export async function readPageMaintenanceSetting(admin: SupabaseClient, paths: readonly string[]):
+  Promise<ReturnType<typeof rowFor> | Awaited<ReturnType<typeof readSettingRow>>> {
   const settings = pageSettingsForRequest(admin, paths);
   return settings
     ? rowFor(await settings, 'maintenance_mode')

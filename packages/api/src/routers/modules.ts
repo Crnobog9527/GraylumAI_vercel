@@ -1,3 +1,4 @@
+import { simulationModule } from '../services/firstLoopAccess';
 import { router, publicProcedure, protectedProcedure } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
@@ -122,7 +123,7 @@ export const modulesRouter = router({
       let query = readClient
         .from('modules')
         .select(PUBLIC_MODULE_SELECT, { count: 'exact' })
-        .eq('active', true);
+        .eq('active', true).neq('id', simulationModule);
 
       // Apply category filter
       if (category && category !== 'all') {
@@ -180,7 +181,7 @@ export const modulesRouter = router({
         .from('modules')
         .select(PUBLIC_MODULE_SELECT)
         .eq('active', true)
-        .eq('is_featured', true)
+        .neq('id', simulationModule).eq('is_featured', true)
         .order('sort_order', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(limit);
@@ -210,7 +211,7 @@ export const modulesRouter = router({
         .eq('active', true)
         .single();
 
-      if (error || !module) {
+      if (error || !module || input.id === simulationModule) {
         throw new TRPCError({
           code: 'NOT_FOUND',
           message: '模块不存在',
@@ -235,7 +236,7 @@ export const modulesRouter = router({
         const { data: module, error } = await ctx.supabaseAdmin
           .from('modules').select('usage_count').eq('id', input.moduleId).eq('active', true).maybeSingle();
         if (error) throw moduleUsageError(error);
-        if (!module) throw new TRPCError({ code: 'NOT_FOUND', message: '模块不存在' });
+        if (!module || input.moduleId === simulationModule) throw new TRPCError({ code: 'NOT_FOUND', message: '模块不存在' });
         const current = Number(module.usage_count ?? 0);
         const { data: updated, error: updateError } = await ctx.supabaseAdmin
           .from('modules').update({ usage_count: current + 1 })
