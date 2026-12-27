@@ -82,7 +82,7 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   const facts = summary.data;
   const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
   if (blocked === 'positioning') return <p role="alert" ref={revealNotice}>
-    这份定位已更新或已被收回，本次目标未保存。请先核对最新定稿，没有可用定稿时请重新完成定位。
+    这份定位已更新或已被收回，本次目标未保存。请先核对最新定稿。如果没有可用定稿，可在目标页重新做一份定位。
     <a className="inline-flex min-h-11 items-center underline"
       href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>核对当前品牌的最新定稿</a>
   </p>;

@@ -11,10 +11,11 @@ import { localNodes, localResults, PositionCanvas } from './canvas';
 type Props = {
   actor: string; businessId: string; draft: DraftData; refresh: () => Promise<DraftData | null>;
   coach?: ReactNode; form?: ReactNode; editing?: boolean;
+  goToGoals?: boolean;
   onBusy?: (busy: boolean) => void;
 };
 
-export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, form, coach, editing }: Props) {
+export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, form, coach, editing }: Props) {
   const access = trpc.firstLoop.access.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
   const write = trpc.workbench.execute.useMutation({ retry: false });
   const [review, show] = useState<ReturnType<typeof simulationPreview>>(null);
@@ -27,6 +28,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, for
   if (access.isError) return <button onClick={() => void access.refetch()}>重新核对模拟权限</button>;
   if (!access.isFetchedAfterMount) return <p>正在核对模拟权限…</p>;
   if (!allowed(access.data)) return <p>当前账号没有模拟报告权限。</p>;
+  const openGoals = () => window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
   if (draft.snapshot.state === 'published') {
     const facts = localPosition(draft);
     if (!facts) return <p>没有核对到完整的模拟定稿资料。请刷新核对。</p>;
@@ -35,7 +37,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, for
         <h3>定位已定稿</h3>
         <p>接下来请新建平台账号。</p>
         <button type="button" className={s.primary}
-          onClick={() => window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }))}>归到账号</button>
+          onClick={openGoals}>归到账号</button>
       </div>]} />;
   }
   const preview = simulationPreview(draft);
@@ -58,7 +60,8 @@ export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, for
       request.current = { signature: review.signature, requestId: id };
       await write.mutateAsync({ ...review.command, requestId: id });
       const saved = await refresh();
-      if (!saved || saved.snapshot.state !== 'published') throw new Error('UNCONFIRMED');
+      if (!saved || saved.draftId !== draft.draftId || saved.snapshot.state !== 'published') throw new Error('UNCONFIRMED');
+      if (goToGoals) openGoals();
       close();
     } catch {
       notify('没有核对到定稿结果。请重试，同一份内容会沿用原请求。');

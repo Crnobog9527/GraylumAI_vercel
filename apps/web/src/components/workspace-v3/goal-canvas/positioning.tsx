@@ -115,11 +115,14 @@ export function Positioning({ facts }: Pick<LoopPageProps, 'facts'>) {
     <button className={s.link} onClick={() => void brands.refetch()}>重试</button></p>;
   if (!brands.isFetchedAfterMount) return <p role="status">正在核对这个账号的定位…</p>;
   const brand = brands.data?.find(row => row.businessId === facts.businessId && !row.isArchived);
-  if (!brand?.currentSourceVersionId || !brand.drafts.length) return <PositionStart businessId={facts.businessId} />;
+  if (!brand?.currentSourceVersionId) return <PositionStart businessId={facts.businessId} />;
+  const canSwitch = brands.data?.some(row => !row.isArchived && row.businessId !== brand.businessId) ?? false;
+  const unavailable = <PositionStart recovery={{ canSwitch }} />;
   return <section className={panel.canvas} aria-label="定位画布">
     <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small></header>
-    <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts} version={brand.currentSourceVersionId}>
+    {brand.drafts.length ? <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts}
+      version={brand.currentSourceVersionId} missing={unavailable}>
       {match => <Report {...match} facts={facts} />}
-    </CurrentReport>
+    </CurrentReport> : unavailable}
   </section>;
 }

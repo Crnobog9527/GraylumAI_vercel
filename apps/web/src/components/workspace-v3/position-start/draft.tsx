@@ -19,7 +19,7 @@ import { PositionCanvas } from './canvas';
 import s from './position.module.css';
 
 type Props = {
-  actor: string; existing: boolean;
+  actor: string; existing: boolean; goToGoals?: boolean;
   memoryKey: string; draftId: string; sessionId: string; roundId: string; businessId: string; setDirty: (dirty: boolean) => void;
 };
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
@@ -91,7 +91,8 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
   </div>]} />;
 }
 
-function Fields({ actor, existing, businessId, draft, draftId, sessionId, roundId, refresh, memoryKey, simulation }: FormProps & { simulation?: boolean }) {
+function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessionId, roundId,
+  refresh, memoryKey, simulation }: FormProps & { simulation?: boolean }) {
   const write = trpc.opc.information.useMutation({ retry: false });
   const { edits, change, saved } = usePositionEdits();
   const edit = edits.get(memoryKey);
@@ -224,7 +225,7 @@ function Fields({ actor, existing, businessId, draft, draftId, sessionId, roundI
     })}</div>
     {message && <p role="status">{message}</p>}
   </>;
-  return simulation ? <SimulationPanel actor={actor} businessId={businessId} draft={draft} refresh={refresh} onBusy={setBusy}
+  return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
     form={form} coach={coach} editing={!!edit || !!pending || !!editing} /> : <PositionCanvas current={1} nodes={[form]} coach={coach} />;
 }
 

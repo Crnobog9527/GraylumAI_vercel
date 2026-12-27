@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
+import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
 import { editKey, usePositionEdits } from './edits';
@@ -11,7 +12,9 @@ import s from './position.module.css';
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-function Create({ businessId, actor, created }: { businessId?: string; actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
+type StartProps = { businessId?: string; recovery?: never } | { recovery: { canSwitch: boolean }; businessId?: never };
+
+function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
   const catalog = trpc.opc.catalog.useQuery(undefined, fresh);
   const start = trpc.opc.start.useMutation({ retry: false });
@@ -30,7 +33,8 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
       const key = 'workspace-v3:position:' + actor + ':' + (businessId ?? 'new');
       const requestId = sessionStorage.getItem(key) || crypto.randomUUID();
       sessionStorage.setItem(key, requestId);
-      const draft = await start.mutateAsync({ requestId, registration, mode: 'manual', businessId: businessId ?? null });
+      const draft = await start.mutateAsync({ requestId, registration, mode: 'manual',
+        ...(!recovery && { businessId: businessId ?? null }) });
       await created(draft.draftId, existing);
       sessionStorage.removeItem(key);
     } catch (cause) {
@@ -46,6 +50,18 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
   if (!businessId && !access.isFetchedAfterMount) return <p>正在核对定位权限…</p>;
   if (!simulation && catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
   if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
+  if (recovery) return <section className={s.recovery} aria-labelledby="position-unavailable">
+    <h3 id="position-unavailable">这份定位已不可用，可能已被收回。</h3>
+    <p>本次目标没有保存。原来的作品和计划还在原账号里，没有改动。</p>
+    <div className={s.actions}>
+      {recovery.canSwitch && <button type="button" className={s.modify} aria-haspopup="dialog"
+        disabled={busy} onClick={() => workspaceHistory.openSheet('brands')}>切换账号</button>}
+      {registration && <button type="button" className={s.primary} disabled={busy} aria-describedby="position-new-account"
+        onClick={() => begin(false)}>{busy ? '正在建立…' : '重新做一份定位'} <ArrowRight size={14} /></button>}
+    </div>
+    <p id="position-new-account">{registration ? '会另建一个账号，原来的作品和计划不会搬过去。' : '当前没有可用的定位方式。'}</p>
+    {problem && <p role="alert">{problem}</p>}
+  </section>;
   return <PositionCanvas current={1} simulation={simulation} nodes={[<div key="create">
     <p>{simulation ? '填写并确认七项资料后，可预览模拟报告。' :
       '先填账号资料，保存为定位草稿。新报告生成暂未开放。'}不会调用模型或扣积分。</p>
@@ -58,7 +74,8 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
   </div>]} />;
 }
 
-export function PositionStart({ businessId }: { businessId?: string }) {
+export function PositionStart(props: StartProps) {
+  const { businessId, recovery } = props;
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
   const { edits, confirmations } = usePositionEdits();
@@ -76,22 +93,25 @@ export function PositionStart({ businessId }: { businessId?: string }) {
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),
   })));
   const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
-  const chosen = pending ?? choices.find(row => row.draftId === selected) ?? choices[0];
+  // Recovery must never silently pick an unrelated unfinished positioning.
+  const selectedDraft = choices.find(row => row.draftId === selected);
+  const chosen = recovery ? selectedDraft : pending ?? selectedDraft ?? choices[0];
   const created = async (id: string, existing: boolean) => {
     if (existing) setExistingId(id);
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
     select(id);
   };
+  if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
-      {chosen && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
+      {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
     {chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
-      {...chosen} setDirty={setDirty} /> :
+      {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
       businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
         <Create actor={actor} businessId={businessId} created={created} />}
   </section>;
