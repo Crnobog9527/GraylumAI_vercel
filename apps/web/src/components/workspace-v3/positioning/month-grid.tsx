@@ -2,6 +2,7 @@
 import { addDays, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
+import { experiments } from './cadence';
 import s from './month-grid.module.css';
 
 export type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
@@ -26,11 +27,12 @@ export function planIntro(slots: PlanRow[]) {
   return (planDirections(slots).length === 1 ? '前两周试选题' : '前两周试方向') + '，第 3 周试开头，第 4 周试节奏。';
 }
 
-export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slots: PlanRow[]; compact?: boolean }) {
+export function MonthGrid({ startsOn, slots, compact, directionCount }: { startsOn: string; slots: PlanRow[]; compact?: boolean; directionCount?: number }) {
   const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
   const directions = planDirections(ordered);
-  const single = directions.length === 1;
-  const pending = single ? '等前两周的数据定选题' : '等前两周的数据定方向';
+  const single = (directionCount ?? directions.length) === 1;
+  const info = experiments(startsOn, ordered, single);
+  const pending = info.extended ? (single ? '等前面的数据定选题' : '等前面的数据定方向') : single ? '等前两周的数据定选题' : '等前两周的数据定方向';
   const onlyX = slots.length > 0 && slots.every(slot => slot.platforms.length === 1 && slot.platforms[0] === 'x');
   const focus = [
     single ? '试选题：方向不变，每条换一个例子' : '试方向：每条换一个方向，其他都不变',
@@ -39,13 +41,13 @@ export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slot
     onlyX ? '试节奏：只换段落长短' : '试节奏：只换前 10 秒的画面节奏',
   ];
   return <div className={s.month} data-compact={compact}>
-    <div className={s.grid}>{focus.map((purpose, i) => {
+    <div className={s.grid}>{focus.map((_purpose, i) => {
       const start = addDays(startsOn, i * 7);
       const end = addDays(start, 6);
       const rows = ordered.filter(slot => slot.plannedOn >= start && slot.plannedOn <= end);
       return <section className={s.week} key={start}>
         <header><b>第 {i + 1} 周</b><time>{displayDate(start).split(' ')[0]} – {displayDate(end).split(' ')[0]}</time></header>
-        <h4>{purpose}</h4>
+        <h4>{info.heading(i, focus)}</h4>
         <ol>{rows.map((slot, n) => {
           const color = directionColor(slot.direction, directions);
           const borderColor = compact ? color.dialogBorder : color.border;
@@ -58,7 +60,8 @@ export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slot
             </> : <>
             <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : pending)}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
-            <span>{slot.direction ? i === 0 ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
+            <span>{slot.direction ? i === 0 || ordered.find(r => r.direction === slot.direction) === slot
+              ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
             </>}
           </li>;
         })}</ol>
