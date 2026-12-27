@@ -1,21 +1,23 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { BookOpen, ChevronRight, FileText, Lightbulb, Sparkles, X } from 'lucide-react';
 import { PlatformIcon } from '../platform-icon';
-import { PLATFORM_METRIC, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
+import { type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
-import { change, decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { coverNote, metricName, parts, suggestionsByPart, watch, type Part } from './plan';
+import { decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
 import { findWork } from '../writing/model';
 import { displayDate } from '../display-date';
 import { checkedWrite, type Outcome } from './write';
 import s from './delivery.module.css';
 
+type Step = 'card' | 'pick' | 'preview';
 export function Review(props: LoopPageProps) {
   const { facts, slotId, view, open } = props;
   const accounts = view.brand.platforms;
@@ -39,6 +41,10 @@ export function Review(props: LoopPageProps) {
       return { source, platform, status, practice, live, posts };
     }));
   const [saving, setSaving] = useState(false);
+  const key = [slotId, active?.pub.id, prior?.id, prior?.revision, prior?.state].join(':');
+  const [screen, show] = useState({ key, step: 'card' as Step });
+  if (screen.key !== key) show({ key, step: 'card' });
+  const step = screen.key === key ? screen.step : 'card';
   const platformPage = <section className={s.panel}>
     <ReviewProgress page={props} scope={scope} next={sources.some(row => priorDecision(facts, row.pub)?.state === 'accepted')} />
     <section className={r.works}>
@@ -60,7 +66,8 @@ export function Review(props: LoopPageProps) {
   const liveRows = rows.filter(row => row.source.id === slotId && row.live);
   return <>
     {platformPage}
-    <ReviewDialog page={props} saving={saving} title={selected ? slotName(selected) : '这条作品已不在当前计划里'}>
+    <ReviewDialog step={step} page={props} saving={saving} title={selected ? slotName(selected) : '这条作品已不在当前计划里'}>
+      {step === 'card' && <>
       <div className={s.row}>
         <span className={s.scope}>
           {scope !== 'all' && <PlatformIcon platform={scope} size={14} />}{scopeLabel} · 单条复盘
@@ -82,18 +89,19 @@ export function Review(props: LoopPageProps) {
         <section className={s.result}>
           <small>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</small>
           <strong>这条只做了模拟发布</strong>
-          <p>还没有真实数据，无法判断开头的效果。</p>
+          <p>还没有真实数据，无法判断效果。</p>
           <Receipt businessId={facts.businessId} publicationId={active.pub.id} />
         </section>
-        <Suggestion key={[active.pub.id, prior?.id, prior?.revision, prior?.state].join(':')}
-          {...props} pub={active.pub} source={active.source} prior={prior} saving={saving} setSaving={setSaving} />
       </>}
+      </>}
+      {active && <Suggestion key={key} step={step} go={next => show({ key, step: next })}
+        {...props} pub={active.pub} source={active.source} prior={prior} saving={saving} setSaving={setSaving} />}
     </ReviewDialog>
   </>;
 }
 
-function ReviewDialog({ page, saving, title, children }: {
-  page: LoopPageProps; saving: boolean; title: string; children: ReactNode;
+function ReviewDialog({ step, page, saving, title, children }: {
+  step: Step; page: LoopPageProps; saving: boolean; title: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const backdrop = useRef(false);
@@ -105,6 +113,11 @@ function ReviewDialog({ page, saving, title, children }: {
     heading.current?.focus();
     return () => dialog.close();
   }, []);
+  useLayoutEffect(() => {
+    heading.current?.focus();
+    const body = ref.current?.querySelector('.' + s.dialogBody);
+    if (body) body.scrollTop = 0;
+  }, [step]);
   const close = () => {
     if (!saving) page.closeReview?.();
   };
@@ -121,8 +134,10 @@ function ReviewDialog({ page, saving, title, children }: {
     onPointerDown={event => { backdrop.current = event.target === event.currentTarget; }}
     onClick={event => { if (backdrop.current && event.target === event.currentTarget) close(); }}>
     <header>
-      <h2 ref={heading} tabIndex={-1} id={label} title={title}>复盘 · {title}</h2>
-      {page.reviewLibraryHref && !saving && <Link className={s.library} prefetch={false} href={page.reviewLibraryHref}
+      <h2 ref={heading} tabIndex={-1} id={label} title={step === 'card' ? title : undefined}>
+        {step === 'pick' ? '下一条只试哪一处' : step === 'preview' ? '确认下一条怎么试' : '复盘 · ' + title}
+      </h2>
+      {step === 'card' && page.reviewLibraryHref && !saving && <Link className={s.library} prefetch={false} href={page.reviewLibraryHref}
         replace={!window.navigation}>
         <BookOpen aria-hidden="true" size={15} />资料库
       </Link>}
@@ -135,9 +150,16 @@ function ReviewDialog({ page, saving, title, children }: {
 type SaveLock = { setSaving: (saving: boolean) => void };
 const namedTarget = (slot: Slot) => 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
 
-function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
+function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
+  step: Step; go: (step: Step) => void;
   pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
 }) {
+  const [part, setPart] = useState<Part>('opening');
+  const [draft, pick] = useState<Part>('opening');
+  const [reconsider, setReconsider] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const adopt = useRef<HTMLButtonElement>(null);
+  const read = useRef(0);
   const candidates = nextSlots(facts, pub);
   const [slotId, select] = useState(candidates[0]?.id);
   const target = candidates.find(slot => slot.id === slotId);
@@ -149,17 +171,19 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
   const command = useRef<ReturnType<typeof decision> | null>(null);
   const save = trpc.growth.decideReview.useMutation({ retry: false });
   const utils = trpc.useUtils();
-  const metric = prior?.state === 'accepted' ? prior.metric : PLATFORM_METRIC[pub.platform];
+  const variable = prior?.state === 'accepted' ? prior.variable : part;
+  const label = Object.hasOwn(suggestionsByPart, variable) ? suggestionsByPart[variable as Part][0] : null;
+  const metric = prior?.state === 'accepted' ? prior.metric : watch(pub.platform, part);
   const destination = prior?.state === 'accepted' ? facts.slots.find(row =>
     row.id === prior.targetSlotId && row.platforms.includes(pub.platform)
     && (!prior.targetWorkItemId || row.workItemId === prior.targetWorkItemId)
-    && (row.state === 'open' || row.state === 'taken')) : target;
-  const advice = prior?.state === 'accepted' ? prior.change : change;
+    && (row.state === 'open' || row.state === 'taken')) : step === 'preview' ? target : candidates[0];
+  const advice = prior?.state === 'accepted' ? prior.change : suggestionsByPart[part][1];
   const sourceName = slotName(source);
   const destinationName = destination ? slotName(destination) : '暂无可用安排';
   const basis = <>
     <h3><Sparkles aria-hidden="true" size={16} />下一条，我建议只试一处</h3>
-    <strong>先改开头，其他部分照旧</strong>
+    <strong>{label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
     <div className={s.comparison}>
       <div>
         <FileText size={16} aria-hidden="true" />
@@ -172,9 +196,9 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
       </div>
     </div>
     <dl className={s.evidence}>
-      <div><dt>怎么做</dt><dd>{advice}</dd></div>
+      <div><dt>怎么做</dt><dd>{advice}{variable === 'cover' && <><br />{coverNote}</>}</dd></div>
       <div><dt>依据</dt><dd>练习建议，没有真实数据，也没有观看成片。</dd></div>
-      <div><dt>看哪个数</dt><dd>观察{metric === 'views' ? '播放量' : metric === 'impressions' ? '展示次数' : metric}</dd></div>
+      <div><dt>看哪个数</dt><dd>观察{metricName(metric)}</dd></div>
     </dl>
   </>;
   if (prior?.state === 'accepted') {
@@ -192,11 +216,29 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
       </div>
     </div>;
   }
-  if (prior?.state === 'rejected') return <p>没有采纳，原计划保持不变。</p>;
+  const rejected = prior?.state === 'rejected';
+  const choose = () => { pick(part); go('pick'); setError(undefined); };
+  const back = () => {
+    read.current++;
+    setLoading(false);
+    setPreview(null);
+    setError(undefined);
+    go('card');
+    requestAnimationFrame(() => (step === 'pick' ? trigger : adopt).current?.focus());
+  };
+  if (rejected && !reconsider && step === 'card') return <div className={s.suggestion}>
+    <p>先不试，原计划保持不变。</p>
+    {!readOnly && !!candidates.length && <button type="button" ref={trigger} onClick={choose}>重新选一处</button>}
+    {!candidates.length && <p>当前平台没有可用的下一条安排。</p>}
+  </div>;
   if (prior?.state === 'settled') return <p>这次尝试已结束。</p>;
   if (readOnly) return <p>{prior?.state === 'withdrawn' && '已撤回。'}订阅后可以为下一条采纳建议。</p>;
   const showPreview = async (slot: Slot) => {
+    const token = ++read.current;
+    select(slot.id);
+    setPreview(null);
     setError(undefined);
+    setLoading(false);
     if (!slot.workItemId) {
       setPreview({ slot, contentVersionId: null, copyVersionId: null });
       return;
@@ -207,6 +249,7 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
         utils.opc.library.fetch({ search: '', from: null, to: null }, { staleTime: 0 }),
         utils.growth.workCopy.fetch({ businessId: facts.businessId, workItemId: slot.workItemId }, { staleTime: 0 }),
       ]);
+      if (token !== read.current) return;
       const work = findWork(library, facts.businessId, slot.workItemId);
       if (!work?.sourceAvailable) {
         setError('下一条作品已不可用，请重新选择。');
@@ -216,9 +259,9 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
       const body = work.content.filter(row => row.kind === kind).sort((a, b) => b.version - a.version)[0];
       setPreview({ slot, contentVersionId: body?.id ?? null, copyVersionId: saved.copy?.id ?? null });
     } catch {
-      setError('暂时无法核对下一条的稿件版本，请重新预览。');
+      if (token === read.current) setError('暂时无法核对下一条的稿件版本，请重新预览。');
     } finally {
-      setLoading(false);
+      if (token === read.current) setLoading(false);
     }
   };
   const respond = async (slot: Slot | null) => {
@@ -228,7 +271,7 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
     setStatus('saving');
     setError(undefined);
     const result = await checkedWrite(() => {
-      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined);
+      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined, part);
       return save.mutateAsync(command.current);
     }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }), slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
@@ -242,32 +285,69 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
   };
   const changed = preview && (target?.id !== preview.slot.id || target.revision !== preview.slot.revision
     || target.workItemId !== preview.slot.workItemId || target.plannedOn !== preview.slot.plannedOn);
+  if (step === 'pick' && candidates.length) return <div className={s.stack}>
+    <p className={s.origin}>来自《{sourceName}》的模拟发布，没有真实数据</p>
+    {parts(pub.platform).map(key => <label className={s.choice} key={key}>
+      <input type="radio" name="part" checked={draft === key} onChange={() => pick(key)} />
+      <span><small>{suggestionsByPart[key][0]}{key === 'opening' && ' · 建议'}</small>
+        <strong>{suggestionsByPart[key][1]}</strong>
+        <small>看哪个数：{metricName(watch(pub.platform, key))}</small>
+      </span>
+    </label>)}
+    <div className={s.row}>
+      <button type="button" className={s.main} onClick={() => {
+        setPart(draft);
+        setReconsider(true);
+        go('card');
+      }}>就试这一处</button>
+      <button type="button" className={s.secondary} onClick={() => { setReconsider(false); back(); }}>返回</button>
+    </div>
+  </div>;
+  const locked = status !== 'ready';
+  const next = target ?? candidates[0];
   return <div className={s.suggestion}>
+    {step === 'preview' && <label>用在哪一条
+      <select value={target?.id ?? ''} disabled={locked} onChange={e => {
+        const row = candidates.find(item => item.id === e.target.value);
+        if (row) void showPreview(row);
+      }}>
+        {!target && <option disabled value="">请重新选择下一条</option>}
+        {candidates.map(row => <option key={row.id} value={row.id}>{displayDate(row.plannedOn)} · {slotName(row)}</option>)}
+      </select>
+    </label>}
     {basis}
     {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {error && <p role="alert" className={s.warning}>未保存。{error}</p>}
-    {changed && status === 'ready' && <p role="alert" className={s.warning}>下一条的安排有变化，请重新预览。</p>}
+    {changed && !locked && <p role="alert" className={s.warning}>下一条的安排有变化，请重新预览。</p>}
+    {!next && <p>当前平台没有可用的下一条安排。</p>}
     {status === 'confirmed' ? <p role="status">决定已保存，刷新后查看。</p> : status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
       <p role="alert">未收到明确回复，还没确认是否保存。</p>
       <button type="button" onClick={() => respond(null)}>重试同一决定</button>
-    </> : loading ? <p role="status">核对下一条的稿件版本…</p> : target && preview && !changed ? <>
-      <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}，同时记为待验证的经验。选题和日期不变。</p>
+    </> : step === 'preview' ? <>
+      {loading && <p role="status">核对下一条的稿件版本…</p>}
+      {target && preview && !changed && <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}，同时记为待验证的经验。选题和日期不变。</p>}
       <div className={s.row}>
-        <button className={s.main} type="button" onClick={() => respond(preview.slot)}>确认采纳</button>
-        <button className={s.secondary} type="button" onClick={() => setPreview(null)}>返回</button>
+        {target && (error || changed) ? <button type="button" onClick={() => void showPreview(target)}>重新预览</button>
+          : <button className={s.main} type="button" disabled={!target || !preview || loading}
+            onClick={() => preview && respond(preview.slot)}>确认采纳</button>}
+        <button className={s.secondary} type="button" onClick={back}>返回</button>
       </div>
-    </> : <>
-      {candidates.length ? <label>用在哪一条
-        <select value={target?.id ?? ''} onChange={e => { setPreview(null); setError(undefined); select(e.target.value); }}>
-          {!target && <option disabled value="">请重新选择下一条</option>}
-          {candidates.map(row => <option key={row.id} value={row.id}>{displayDate(row.plannedOn)} · {slotName(row)}</option>)}
-        </select>
-      </label> : <p>当前平台没有可用的下一条安排。</p>}
-      <div className={s.row}>
-        {target && <button className={s.main} type="button" onClick={() => void showPreview(target)}>预览下一条</button>}
-        <button className={s.secondary} type="button" onClick={() => respond(null)}>不采纳</button>
-      </div>
-    </>}
+    </> : <div className={s.row}>
+      {next && <>
+        <button className={s.main} type="button" ref={adopt} onClick={() => {
+          go('preview');
+          void showPreview(candidates[0]!);
+        }}>下一条就试它</button>
+        <button type="button" ref={trigger} onClick={choose}>换一处试</button>
+      </>}
+      <button className={s.secondary} type="button" onClick={() => {
+        if (rejected) {
+          setReconsider(false);
+          requestAnimationFrame(() => trigger.current?.focus());
+        }
+        else void respond(null);
+      }}>先不试</button>
+    </div>}
   </div>;
 }
 

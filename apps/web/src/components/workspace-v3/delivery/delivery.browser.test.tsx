@@ -16,13 +16,16 @@ const fixture = `
   ] };
   const readSummary = trpc.growth.summary.useQuery;
   const args = new URLSearchParams(location.search);
+  const youtube = args.has('youtube');
+  const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
+    content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
   const nextWork = args.has('nextWork') ? { ...item, workItemId: '${id(11)}', title: '第二件作品' } : null;
   if (args.has('renamed')) item.title = '新作品名';
   if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
   const reviewing = args.get('tab') === 'review' || args.has('receipt');
   const attempt = { id: '${id(8)}', publicationId: '${id(6)}', targetSlotId: '${id(7)}', revision: 4,
-    platform: 'instagram', state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
-  const platforms = args.has('multi') ? ['instagram', 'tiktok'] : args.has('wrongKind') ? ['youtube'] : ['instagram'];
+    platform: youtube ? 'youtube' : 'instagram', state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
+  const platforms = args.has('multi') ? ['instagram', 'tiktok'] : youtube || args.has('wrongKind') ? ['youtube'] : ['instagram'];
   if (args.has('wrongKind')) {
     item.contentType = 'image_text';
     item.content[0].kind = 'brief';
@@ -42,7 +45,8 @@ const fixture = `
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
       })) : [],
       slots: [
-        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: ['instagram'] },
+        ...(alternate ? [{ id: '${id(14)}', workItemId: alternate.workItemId, revision: 1, title: '第三件作品', state: 'taken', plannedOn: '2026-12-28', platforms: ['instagram'] }] : []),
+        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : ['instagram'] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
       ]
     });
@@ -69,7 +73,7 @@ const fixture = `
     }
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
-      tries = [{ ...attempt, state }];
+      tries = [{ ...attempt, ...cmd, state }];
     }
     throw new Error('response lost');
   } }) };
@@ -81,9 +85,12 @@ const fixture = `
     return args.has('missing') ? { isError: true } : answer({ contentVersion: 2, copyVersion: 1 });
   } };
   trpc.useUtils = () => ({
-    opc: { library: { fetch: async () => ({ businesses: [{ businessId, accounts: [{ items: [item,nextWork] }] }] }) } },
+    opc: { library: { fetch: async () => ({ businesses: [{ businessId, accounts: [{ items: [item,nextWork,alternate].filter(Boolean) }] }] }) } },
     growth: {
-      workCopy: { fetch: async () => ({ copy: null }) },
+      workCopy: { fetch: async input => {
+        if (alternate && input.workItemId === nextWork.workItemId) await new Promise(resolve => window.finishFirst = resolve);
+        return { copy: null };
+      } },
       summary: { invalidate: async () => { log.push('check'); refresh(); } }
     }
   });
@@ -128,7 +135,7 @@ it('reviews the selected date and rechecks then reuses the identical simulation 
     expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=all');
     await click('查看单条复盘');
-    await click('预览下一条');
+    await click('下一条就试它');
     await click('确认采纳');
     await click('重试同一决定');
     await browserExpect(page.getByRole('button', { name: '重试同一决定' })).toBeVisible();
@@ -186,14 +193,14 @@ it('uses the refreshed decision after lost replies, including withdraw then reje
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
     await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=all&commit');
     await click('查看单条复盘');
-    await click('预览下一条');
+    await click('下一条就试它');
     await click('确认采纳');
     await click('撤回采纳');
     await click('确认撤回');
     await browserExpect(page.getByRole('main')).toContainText('已撤回');
     await browserExpect(page.getByRole('button', { name: '打开下一条' })).toHaveCount(0);
-    await click('不采纳');
-    await browserExpect(page.getByRole('main')).toContainText('没有采纳');
+    await click('先不试');
+    await browserExpect(page.getByRole('main')).toContainText('先不试，原计划保持不变。');
     const log = await page.evaluate(() => (window as unknown as { deliveryLog: unknown[] }).deliveryLog);
     expect(log).toMatchObject([
       { decision: 'accepted', target: { id: id(7) } }, 'check', { result: { kind: 'withdrawn' } }, 'check',
@@ -235,7 +242,7 @@ it('shows previous receipts and accepted advice without offering any new writes 
   try {
     const base = ORIGIN + '/app/workspace?business=' + businessId + '&expired&platform=all&slot=' + id(5) + '&tab=';
     const main = page.getByRole('main');
-    const writes = main.getByRole('button', { name: /就做这条|模拟发布|编辑|撤回|采纳|预览下一条/ });
+    const writes = main.getByRole('button', { name: /就做这条|模拟发布|编辑|撤回|采纳|下一条就试它/ });
     await page.goto(base + 'schedule');
     await browserExpect(main).toContainText('尚未发布');
     await browserExpect(writes).toHaveCount(0);
@@ -361,7 +368,7 @@ it('re-reads a stale preview and never offers a replay after an explicit refusal
     await browserExpect(dialog).toContainText('正文 · 第 4 版');
     await browserExpect(dialog).toContainText('另一个窗口刚保存的新稿');
     await page.goto(base + 'review');
-    await click('预览下一条');
+    await click('下一条就试它');
     await click('确认采纳');
     await browserExpect(page.getByText('未保存。下一条的安排有变化，请重新预览。')).toBeVisible();
     await browserExpect(page.getByText('重试同一决定')).toHaveCount(0);
@@ -404,7 +411,7 @@ it('refuses a rescheduled target from a second tab and requires a fresh preview'
     const base = ORIGIN + '/app/workspace?business=' + businessId + '&slot=' + id(5) + '&move&commit&platform=all&tab=review';
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await page.goto(base);
-    await button('预览下一条').click();
+    await button('下一条就试它').click();
     await browserExpect(page.getByRole('main')).toContainText('将带到 12月27日 周日');
     const other = await page.context().newPage();
     await other.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
@@ -414,7 +421,7 @@ it('refuses a rescheduled target from a second tab and requires a fresh preview'
     await browserExpect(page.getByRole('alert')).toContainText('下一条的安排有变化，请重新预览');
     await browserExpect(button('确认采纳')).toHaveCount(0);
     await browserExpect(page.getByRole('combobox')).toContainText('12月28日 周一');
-    await button('预览下一条').click();
+    await button('重新预览').click();
     await browserExpect(page.getByRole('main')).toContainText('将带到 12月28日 周一');
     await button('确认采纳').click();
     await browserExpect(page.getByRole('main')).toContainText('已带到 12月28日 周一');
@@ -477,10 +484,10 @@ it('keeps the review modal locked during adoption and withdrawal, including Esc 
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&slow&commit&slot=' + id(5));
-    const modal = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const modal = page.getByRole('dialog', { name: /^(复盘 · 周末手作|确认下一条怎么试)$/ });
     const button = (name: string) => modal.getByRole('button', { name, exact: true });
     for (const [prepare, confirm, message] of [
-      ['预览下一条', '确认采纳', '已采纳 · 待验证'],
+      ['下一条就试它', '确认采纳', '已采纳 · 待验证'],
       ['撤回采纳', '确认撤回', '已撤回'],
     ] as const) {
       await button(prepare).click();
@@ -505,7 +512,7 @@ it('puts the primary review action first and keeps the comparison names on one l
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&slot=' + id(5));
-    const dialog = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const dialog = page.getByRole('dialog', { name: /^(复盘 · 周末手作|确认下一条怎么试)$/ });
     await browserExpect(dialog.locator('h2')).toHaveCSS('outline-style', 'none');
     for (const name of ['周末手作', '周日手作']) {
       const title = dialog.locator('b').filter({ hasText: name });
@@ -513,11 +520,11 @@ it('puts the primary review action first and keeps the comparison names on one l
       await browserExpect(title).toHaveCSS('white-space', 'nowrap');
       await browserExpect(title).toHaveCSS('text-overflow', 'ellipsis');
     }
-    for (const [primary, secondary] of [['预览下一条', '不采纳'], ['确认采纳', '返回']] as const) {
+    for (const [primary, secondary] of [['下一条就试它', '先不试'], ['确认采纳', '返回']] as const) {
       const action = dialog.getByRole('button', { name: primary, exact: true });
-      await browserExpect(action.locator('..').getByRole('button')).toHaveText([primary, secondary]);
+      await browserExpect(action.locator('..').getByRole('button')).toHaveText(primary === '下一条就试它' ? [primary, '换一处试', secondary] : [primary, secondary]);
       await browserExpect(dialog.getByRole('button', { name: secondary, exact: true })).toHaveCSS('border-top-width', '0px');
-      if (primary === '预览下一条') await action.click();
+      if (primary === '下一条就试它') await action.click();
     }
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -530,10 +537,10 @@ it('survives repeated Escape while saving, then closes and reopens the same revi
     const platform = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram';
     await page.goto(platform + '&slow&commit');
     const open = page.getByRole('button', { name: '查看单条复盘', exact: true });
-    const modal = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const modal = page.getByRole('dialog', { name: /^(复盘 · 周末手作|确认下一条怎么试)$/ });
     const button = (name: string) => modal.getByRole('button', { name, exact: true });
     await open.click();
-    await button('预览下一条').click();
+    await button('下一条就试它').click();
     await button('确认采纳').click();
     await browserExpect(button('关闭单条复盘')).toBeDisabled();
     for (let i = 0; i < 4; i++) await page.keyboard.press('Escape');
@@ -565,7 +572,7 @@ it('does not quote placeholders in the preview or the accepted destination and r
       await page.goto(base + suffix);
       const failed = suffix.includes('error');
       await browserExpect(modal).toContainText(failed ? '作品名暂不可用' : '正在读取作品名');
-      if (!failed) await modal.getByRole('button', { name: '预览下一条' }).click();
+      if (!failed) await modal.getByRole('button', { name: '下一条就试它' }).click();
       await browserExpect(modal).toContainText((failed ? '已带到' : '将带到') + ' 12月27日 周日 的这条作品');
       await browserExpect(modal).not.toContainText(/「(作品名暂不可用|正在读取作品名)|缓存旧名|周末手作/);
       expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= innerHeight)).toBe(true);
@@ -595,3 +602,80 @@ it('keeps live views separate from practice and makes a stale review address dis
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it.each(['opening','title','cover','ending'])('retries the identical YouTube %s decision and reconsiders without a second rejection', async part => {
+  const width = part === 'cover' ? 375 : part === 'title' ? 1280 : 1440;
+  const platforms = [{ ...brand.platforms[0], platform:'youtube' }];
+  const {page,errors,close} = await openTab(browser, html, { width, summary:{source:'live', brands:[{...brand,platforms}]} });
+  const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&youtube&platform=youtube&slot=' + id(5);
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
+  const log = () => page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+  const shot = async (name:string) => {
+    if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({path: process.env.WORKSPACE_V3_SHOTS + '/' + [part,width,name].join('-') + '.png'});
+  };
+  const pick = async () => {
+    await browserExpect(page.getByRole('heading',{name:'下一条只试哪一处'})).toBeFocused();
+    await browserExpect(page.getByRole('radio')).toHaveCount(4);
+    await page.getByRole('radio').nth(['opening','title','cover','ending'].indexOf(part)).check();
+    await shot('pick');
+    await click('就试这一处');
+    await shot('card');
+  };
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(url);
+    await click('换一处试');
+    await pick();
+    await click('下一条就试它');
+    await shot('preview');
+    await click('返回');
+    await browserExpect(page.getByRole('button',{name:'下一条就试它'})).toBeFocused();
+    expect(await log()).toEqual([]);
+    await click('下一条就试它');
+    await click('确认采纳');
+    await click('重试同一决定');
+    const commands = await log();
+    expect(commands).toEqual([commands[0],commands[0]]);
+    expect(commands[0]).toMatchObject({variable:part,metric:part==='ending'?'comments':'views'});
+    await page.goto(url+'&commit');
+    await click('换一处试');
+    await pick();
+    await click('先不试');
+    await click('重新选一处');
+    await click('返回');
+    await click('重新选一处');
+    await pick();
+    await click('先不试');
+    expect(await log()).toHaveLength(1);
+    await click('重新选一处');
+    await pick();
+    await click('下一条就试它');
+    await click('确认采纳');
+    await browserExpect(page.getByText('已采纳 · 待验证')).toBeVisible();
+    await shot('accepted');
+    await browserExpect(page.getByRole('button',{name:'换一处试'})).toHaveCount(0);
+    expect(await log()).toMatchObject([{variable:part,decision:'rejected'},{variable:part,decision:'accepted'}]);
+    await click('撤回采纳');
+    await click('确认撤回');
+    await click('换一处试');
+    await browserExpect(page.getByRole('radio')).toHaveCount(4);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},30000);
+
+it('ignores the slow first manuscript after switching the target', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source:'live', brands:[brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&race&nextWork&platform=instagram&slot=' + id(5));
+    await page.getByRole('button',{name:'下一条就试它'}).click();
+    const confirm = page.getByRole('button',{name:'确认采纳'});
+    await browserExpect(confirm).toBeDisabled();
+    await page.getByRole('combobox').selectOption(id(14));
+    await browserExpect(confirm).toBeEnabled();
+    await page.evaluate('window.finishFirst()');
+    await confirm.click();
+    expect(await page.evaluate('window.deliveryLog[0].target')).toMatchObject({id:id(14),contentVersionId:id(13)});
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

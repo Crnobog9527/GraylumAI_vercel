@@ -42,7 +42,7 @@ export function reviewSources(facts: GrowthSummary, scope: PlatformScope) {
 }
 
 export function priorDecision(facts: GrowthSummary, pub: GrowthPublication) {
-  const matches = facts.tries.filter(t => !t.sourceDeleted && t.publicationId === pub.id && t.platform === pub.platform && t.variable === 'opening');
+  const matches = facts.tries.filter(t => !t.sourceDeleted && t.publicationId === pub.id && t.platform === pub.platform);
   return matches.find(t => t.state === 'accepted') ?? matches.at(0);
 }
 
@@ -59,16 +59,36 @@ export function nextSlots(facts: GrowthSummary, pub: GrowthPublication) {
 }
 
 export const change = '开头先说观众能得到什么，再解释怎么做到';
+export const suggestionsByPart = {
+  opening: ['开头', change],
+  title: ['标题', '标题直接写出观众能得到的结果'],
+  cover: ['封面', '封面只留一个重点，几个字说清楚'],
+  ending: ['结尾', '结尾只问一个问题，让人愿意留言'],
+} as const;
+export type Part = keyof typeof suggestionsByPart;
+export const coverNote = '封面请在发布时到平台上换';
+export function metricName(metric: string) {
+  return metric === 'comments' ? '评论数' : metric === 'views' ? '播放量' : metric === 'impressions' ? '展示次数' : metric;
+}
+export function parts(platform: GrowthPublication['platform']) {
+  return (Object.keys(suggestionsByPart) as Part[]).filter(key =>
+    (key !== 'title' || platform === 'youtube') && (key !== 'cover' || platform !== 'x'));
+}
+export function watch(platform: GrowthPublication['platform'], part: Part) {
+  return part === 'ending' ? 'comments' : PLATFORM_METRIC[platform];
+}
 export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string,
-  versions?: { contentVersionId: string | null; copyVersionId: string | null }) {
+  versions?: { contentVersionId: string | null; copyVersionId: string | null }, variable: Part = 'opening') {
+  if (!parts(pub.platform).includes(variable) || priorDecision(facts, pub)?.state === 'accepted') throw new Error('PLAN_CHANGED');
   if (!reviewSources(facts, pub.platform).some(row => row.pub.id === pub.id && row.pub.workItemId === pub.workItemId)
     || (target?.workItemId && !versions)
     || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision && slot.workItemId === target.workItemId))) {
     throw new Error('PLAN_CHANGED');
   }
   return reviewDecideInput.parse({
-    requestId, businessId: facts.businessId, publicationId: pub.id, variable: 'opening',
-    change, metric: PLATFORM_METRIC[pub.platform], lessonId: null, decision: target ? 'accepted' : 'rejected',
+    requestId, businessId: facts.businessId, publicationId: pub.id, variable,
+    change: suggestionsByPart[variable][1], metric: watch(pub.platform, variable),
+    lessonId: null, decision: target ? 'accepted' : 'rejected',
     basis: { watchedVideo: false, comparedPosts: 0, asOf: facts.asOf, facts: [] },
     target: target ? { kind: 'slot', id: target.id, expectedRevision: target.revision,
       contentVersionId: versions?.contentVersionId ?? null, copyVersionId: versions?.copyVersionId ?? null } : null,
