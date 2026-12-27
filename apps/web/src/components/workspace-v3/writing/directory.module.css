@@ -19,6 +19,13 @@
 .profile p { grid-column: 1/-1; font-size: 13px; }
 .summary { display: grid; grid-template-columns: minmax(0,1fr) auto; align-content: start; align-items: start; gap: 18px 20px; padding: 22px 26px 18px; }
 .summary h2 { font-size: 22px; font-weight: 600; line-height: 1.42; letter-spacing: -.015em; }
+.summary h2, .summary dd, .column header b, .topicTitle, .topic > b, .why dd,
+.profile b, .profile p {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.workRow b, .direction, .summary footer span {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .summary details { display: contents; }
 .summary summary, .summary button, .action, .empty button { width: fit-content; cursor: pointer; list-style: none; padding: 5px 11px;
   border: 1px solid #e5e5e5; font-size: 13px; border-radius: 8px; white-space: nowrap; }

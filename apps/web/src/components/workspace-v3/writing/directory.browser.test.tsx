@@ -113,13 +113,16 @@ it.each([162,400])('keeps a %i-character positioning readable without pushing th
       await brief.locator('summary').click();
       if (tab === 'topics') {
         await main.getByRole('button',{name:/^定了没做/}).click();
-        await ui(main.getByRole('article').filter({hasText:'开始做'})).toBeInViewport({ratio:1});
+        const card = main.getByRole('article').filter({hasText:'开始做'});
+        await ui(card).toBeInViewport({ratio:1});
+        await ui(card.getByTitle(full.slice(0,120),{exact:true})).toHaveCSS('-webkit-line-clamp','2');
+        await ui(main.getByTitle(full.slice(0,80),{exact:true})).toHaveCSS('-webkit-line-clamp','2');
       } else {
         const row = main.getByRole('button',{name:/^记录日常/});
         await ui(row).toBeInViewport({ratio:1});
         expect(await row.evaluate(el=>el.parentElement!.offsetHeight)).toBeLessThanOrEqual(56);
         await ui(row.locator('b')).toHaveAttribute('title',full.slice(0,120));
-        await ui(row.getByTitle(full.slice(0,80))).toHaveCSS('white-space','nowrap');
+        await ui(row.getByTitle(full.slice(0,80),{exact:true})).toHaveCSS('white-space','nowrap');
         await ui(main.getByRole('button',{name:'看复盘'})).toBeInViewport({ratio:1});
       }
       expect(await main.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
