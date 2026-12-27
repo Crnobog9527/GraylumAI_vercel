@@ -48,8 +48,16 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
     const show = () => children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
     return isSimPositioning(draft) ? <SimulationReport show={show} missing={missing} /> : show();
   }
-  const fallback = read.isError ? <p role="alert">暂时读不到定位。
-    <button className={s.link} onClick={() => void read.refetch()}>重试</button></p> : missing;
+  // A later draft may still match. A temporary failure takes priority over a missing record in either order.
+  let fallback = missing;
+  if (read.isError) {
+    if (read.error?.data?.code === 'NOT_FOUND') {
+      fallback ??= <p role="alert">这份定位已不可用，可能已被收回。</p>;
+    } else {
+      fallback = <p role="alert">暂时读不到定位。
+        <button className={s.link} onClick={() => void read.refetch()}>重试</button></p>;
+    }
+  }
   return rest.length ? <CurrentReport key={rest[0].draftId} drafts={rest} version={version} missing={fallback}>
     {children}
   </CurrentReport> : fallback ?? <p>暂时没有可用的当前定稿，请核对定位是否已完成。</p>;

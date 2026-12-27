@@ -11,7 +11,7 @@ const summary = { source: 'live', brands: [brand] };
 
 // The plan refresh is shared between the page, side rail and confirmation, like the tRPC query cache.
 const client = `
-  import { useSyncExternalStore } from 'react';
+  import { useState, useSyncExternalStore } from 'react';
   const businessId = '${id}', version = '40000000-0000-4000-a000-000000000000';
   const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '一只杯子怎么做', forWhom: '陶艺爱好者', tests: '开头吸引力' }], content: { pillars: ['手作'] } };
   const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
@@ -22,8 +22,15 @@ const client = `
   };
   const refresh = () => { readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
   trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
-  trpc.opc.read = { useQuery: ({ draftId }) => answer({ draftId, snapshot: { state: 'published' },
-    report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } }) };
+  trpc.opc.read = { useQuery: ({ draftId }) => {
+    const [retried, retry] = useState(false);
+    if (window.failCurrentReport && (draftId === 'earlier' || !retried)) {
+      const code = draftId === 'earlier' ? 'NOT_FOUND' : 'INTERNAL_SERVER_ERROR';
+      return { isFetchedAfterMount: true, isError: true, error: { data: { code } }, refetch: () => retry(true) };
+    }
+    return answer({ draftId, snapshot: { state: 'published' },
+      report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } });
+  } };
   trpc.growth.summary.useQuery = () => ({
     ...answer(useSyncExternalStore(notify => { readers.add(notify); return () => readers.delete(notify); }, () => snapshot)),
     refetch: refresh,
@@ -174,3 +181,18 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await close();
   }
 }, 30000);
+
+it('retries the temporary error and opens the current report after an earlier 404', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript('window.failCurrentReport = true');
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(page.getByText(/暂时读不到定位/)).toBeVisible();
+    await page.getByRole('button', { name: '重试', exact: true }).click({ timeout: 5000 });
+    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toBeVisible();
+    await ui(page.getByText(/暂时读不到定位/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

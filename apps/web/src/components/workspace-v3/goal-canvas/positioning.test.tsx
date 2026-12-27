@@ -30,3 +30,40 @@ it('does not display an unverified cached version', () => {
     snapshot: { state: 'published' }, report: { available: true, id: 'current' } } });
   expect(page('cached')).toContain('正在读取定位');
 });
+
+it('stops retrying a missing report only after checking all drafts', () => {
+  read.mockImplementation(({ draftId }) => draftId === 'old'
+    ? { isFetchedAfterMount: true, data: { draftId, snapshot: { state: 'published' }, report: { available: true, id: 'old' } } }
+    : { isFetchedAfterMount: true, isError: true, error: { data: { code: 'NOT_FOUND', httpStatus: 404 } } });
+  for (const ids of [['gone'], ['gone', 'old'], ['old', 'gone'], ['gone', 'missing']]) {
+    const html = page(...ids);
+    expect(html).toContain('这份定位已不可用，可能已被收回');
+    expect(html).not.toContain('重试');
+    expect(html).not.toContain('暂时读不到');
+  }
+});
+
+it('keeps a retry for a temporary failure even if another draft is missing', () => {
+  read.mockImplementation(({ draftId }) => ({
+    isFetchedAfterMount: true, isError: true, error: draftId === 'network' ? new Error('offline') :
+      { data: { code: draftId === 'missing' ? 'NOT_FOUND' : 'INTERNAL_SERVER_ERROR' } },
+  }));
+  for (const ids of [['network'], ['server'], ['server', 'missing'], ['missing', 'network']]) {
+    const html = page(...ids);
+    expect(html).toContain('暂时读不到定位');
+    expect(html).toContain('重试');
+    expect(html).not.toContain('已不可用');
+  }
+});
+
+it('opens a later current report instead of showing a missing or failed draft', () => {
+  read.mockImplementation(({ draftId }) => ({
+    isFetchedAfterMount: true, isError: draftId !== 'active',
+    error: draftId === 'gone' ? { data: { code: 'NOT_FOUND' } } : undefined,
+    data: { draftId, snapshot: { state: 'published' }, report: { available: true, id: 'current' } },
+  }));
+  const html = page('gone', 'network', 'active');
+  expect(html).toContain('匹配到 active');
+  expect(html).not.toContain('已不可用');
+  expect(html).not.toContain('重试');
+});
