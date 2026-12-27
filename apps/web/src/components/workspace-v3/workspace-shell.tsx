@@ -1,5 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useMemo } from 'react';
+import { withWorkNames } from './writing/model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
 import { WorkspaceFeedback } from './workspace-feedback';
@@ -77,6 +79,13 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
   const query = trpc.growth.summary.useQuery({ businessId }, {
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
+  const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
+    && query.data.slots.some(slot => !!slot.workItemId);
+  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
+    enabled: !!hasWorks, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+  });
+  const names = hasWorks && library.isFetchedAfterMount && !library.isError ? library.data : undefined;
+  const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
   if (membership.isError) return <main className={styles.pane}>
     <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>
   </main>;
@@ -85,8 +94,8 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
-  if (!query.isFetchedAfterMount || !query.data) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
-  return <AccountArea view={view} origin={origin} paid={paid} facts={query.data} />;
+  if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
+  return <AccountArea view={view} origin={origin} paid={paid} facts={facts} />;
 }
 
 function LoopPage(props: LoopPageProps) {

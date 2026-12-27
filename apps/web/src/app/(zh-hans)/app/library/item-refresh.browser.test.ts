@@ -35,7 +35,12 @@ beforeAll(async () => {
   const bundle = await build({configFile:false,logLevel:'silent',oxc:{jsx:{runtime:'automatic'}},
     define:{'process.env.NODE_ENV':'"test"','process.env':'{}'},resolve:{alias:{'@':src}},
     plugins:[{ name:'library-refresh',enforce:'pre',
-      resolveId(id:string){if(id===entry)return id;for(const key of Object.keys(stubs))if(id===key||(key.startsWith("@/")&&id.endsWith('/'+key.slice(2))))return "\0"+key;},
+      resolveId(id:string){
+        if(id===entry)return id;
+        for(const key of Object.keys(stubs)){
+          if(id===key||(key.startsWith('@/')&&id.endsWith('/'+key.slice(2))))return '\0'+key;
+        }
+      },
       load(id:string){
         if(id===entry)return `import {createRoot} from 'react-dom/client';
           import Library from '@/app/(zh-hans)/app/library/page';

@@ -12,7 +12,7 @@ import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
 import type { Brief } from './directory-brief';
 import { topicState, weekLabel, weekOf, workState } from './directory-model';
-import { findWork } from './model';
+import { findWork, planTitle } from './model';
 import s from './directory.module.css';
 
 type Props = { page: LoopPageProps; slots: Slot[] };
@@ -41,7 +41,8 @@ function Tabs<T extends string>({ labels, states, value, change }: {
 function TopicCard({ page, brief, slot }: { page: LoopPageProps; brief: Brief; slot: Slot }) {
   const platforms = slot.platforms.filter(p => page.view.platform === 'all' || p === page.view.platform);
   const linked = brief.version && page.facts.goals.some(g => platforms.includes(g.platform) && g.positioningVersionId === brief.version);
-  const matches = linked && slot.title ? brief.topics.filter(t => t.title.trim() === slot.title?.trim()) : [];
+  const original = planTitle(slot);
+  const matches = linked && original ? brief.topics.filter(t => t.title.trim() === original) : [];
   const topic = matches.length === 1 ? matches[0] : null;
   const tests = typeof topic?.tests === 'string' && topic.tests.trim();
   const who = typeof topic?.forWhom === 'string' && topic.forWhom.trim();
@@ -69,7 +70,7 @@ export function TopicDirectory({ page, slots, brief }: Props & { brief: Brief })
   const next = slots.filter(slot => !slot.workItemId);
   const linked = page.facts.goals.some(g => g.positioningVersionId === brief.version
     && (page.view.platform === 'all' || g.platform === page.view.platform));
-  const available = linked ? brief.topics.filter(t => !page.facts.slots.some(slot => slot.title?.trim() === t.title.trim())) : [];
+  const available = linked ? brief.topics.filter(t => !page.facts.slots.some(slot => planTitle(slot) === t.title.trim())) : [];
   return <>
     {!!next.length && <button className={s.strip} onClick={() => page.open('schedule', next[0]!.id)}>
       <CalendarDays size={16} /><span>计划还有 {next.length} 条，下一条 {displayDate(next[0]!.plannedOn)}。
