@@ -131,6 +131,62 @@ async function load(flag: string) {
 }
 const writes = (page: Page) => page.evaluate(() => (window as unknown as {writes: unknown[]}).writes);
 
+async function nextToReport(page: Page) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await ui(button('确认定稿')).toHaveCount(0);
+  await button('查看定位与执行方案').click();
+  await ui(button('确认定稿')).toHaveCount(0);
+  await button('查看完整报告').click();
+  await ui(button('确认定稿')).toBeVisible();
+}
+
+it('gates confirmation by the active card even with every card expanded', async () => {
+  const { page, close, errors } = await load('review');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const card = (name: string) => page.getByRole('button', { name: new RegExp('^' + name) });
+    const rail = page.getByLabel('定位进度');
+    await button('预览定位').click();
+    await button('全部展开').click();
+    await ui(page.getByRole('heading', { name: '30 秒看懂' })).toBeVisible();
+    await ui(button('确认定稿')).toHaveCount(0);
+    for (const [step, name] of [[4,'完整报告'],[1,'了解你'],[4,'完整报告'],[3,'定位与执行方案'],[4,'完整报告'],[2,'诊断与平台对标']] as const) {
+      await card(name).click();
+      await ui(rail.locator('[aria-current=step]')).toContainText(name);
+      await ui(rail).toContainText(step + ' / 5');
+      await ui(button('确认定稿')).toHaveCount(step === 4 ? 1 : 0);
+      await ui(button('取消')).toBeEnabled();
+    }
+    await button('查看定位与执行方案').click();
+    await button('回到第一步修改').click();
+    await ui(page.getByRole('textbox', { name: '目标', exact: true })).toBeEditable();
+    await ui(page.getByRole('textbox', { name: '回答教练' })).toBeFocused();
+    await button('取消修改').click();
+    await button('预览定位').click();
+    await ui(rail).toContainText('2 / 5');
+    await ui(button('确认定稿')).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('can publish exactly once by keyboard without unfolding the report text', async () => {
+  const { page, close, errors } = await load('review');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    for (const name of ['预览定位', '查看定位与执行方案', '查看完整报告', '确认定稿']) {
+      await button(name).press('Enter');
+    }
+    await ui(button('再看看')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await ui(button('确定定稿')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await ui(button('归到账号')).toBeVisible();
+    expect(await writes(page)).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
 it.each(['retry', 'offline'])('previews, cancels and retries one versioned publish after a failed write or read (%s)', async flag => {
   const { page, close, errors } = await load(flag);
   try {
@@ -142,12 +198,13 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await button('取消').click();
     expect(await writes(page)).toEqual([]);
     await button('预览定位').click();
+    await nextToReport(page);
     await button('确认定稿').click();
     const dialog = page.getByRole('dialog', { name: '定稿这份报告？' });
     await ui(dialog).toContainText('存进资料库，之后的选题都按它来');
     await ui(dialog).toContainText('这是模拟报告，定稿后不能再改；要换方向得另做一份定位');
     await button('确定定稿').click();
-    await ui(dialog.getByRole('alert')).toContainText('请重试');
+    await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到定稿结果。请再点一次「确定定稿」，不会重复定稿。');
     await ui(button('确定定稿')).toBeFocused();
     await button('确定定稿').click();
     await ui(button('归到账号')).toBeVisible();
@@ -176,6 +233,7 @@ it.each(['changed','revoked'])('refuses to publish when the pre-write check sees
   const { page, close, errors } = await load(flag);
   try {
     await page.getByRole('button', {name:'预览定位'}).click();
+    await nextToReport(page);
     await page.getByRole('button', {name:'确认定稿'}).click();
     await page.getByRole('button', { name: '确定定稿' }).click();
     await ui(page.getByRole('alert')).toBeVisible();
@@ -193,21 +251,21 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await page.getByRole('button', { name: '预览定位' }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '2');
     const rail = page.getByLabel('定位进度');
-    await ui(rail).toContainText('1 / 5');
+    await ui(rail).toContainText('2 / 5');
     expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(700);
     await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '3');
     await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
     await ui(page.getByRole('heading', {name:'30 秒看懂'})).toBeVisible();
     await ui(page.locator('body')).toHaveAttribute('data-position', '4');
-    await ui(rail).toContainText('1 / 5');
+    await ui(rail).toContainText('4 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(1);
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
     await page.getByText('目录与完整报告', {exact:true}).click();
     await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
     await page.getByRole('button', {name:'返回当前步骤'}).click();
     await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
-    await ui(rail).toContainText('1 / 5');
+    await ui(rail).toContainText('2 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(1);
     await page.getByRole('button', {name:'取消'}).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '1');
@@ -244,6 +302,7 @@ it('opens the account switcher and starts a separate draft without adopting a di
     expect(start).toMatchObject({ registration: 'sim-blank-seven', mode: 'manual' });
     expect(start).not.toHaveProperty('businessId');
     await main.getByRole('button', { name: '预览定位' }).click();
+    await nextToReport(page);
     await main.getByRole('button', { name: '确认定稿' }).click();
     await page.getByRole('button', { name: '确定定稿' }).click();
     await ui(page).toHaveURL('https://staging.example.test/app/workspace?business=created&tab=goals&platform=all');
@@ -337,6 +396,7 @@ it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
     await ui(field).toContainText('YouTube，主要发教程');
     await button('预览定位').click();
     await ui(page.getByText(/本次模拟只安排 YouTube/)).toBeVisible();
+    await nextToReport(page);
     await button('确认定稿').click();
     await button('确定定稿').click();
     await ui(button('归到账号')).toBeVisible();
@@ -351,6 +411,7 @@ it('closes only the confirmation and restores focus on cancel, Escape or backdro
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const dialog = page.getByRole('dialog', { name: '定稿这份报告？' });
     await button('预览定位').click();
+    await nextToReport(page);
     const backdrop = () => page.locator('body > div[data-state=open]:not([role])').click({ position: { x: 10, y: 10 } });
     const cancel = () => button('再看看').click();
     const escape = () => page.keyboard.press('Escape');

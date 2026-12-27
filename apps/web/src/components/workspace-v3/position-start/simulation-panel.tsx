@@ -13,12 +13,12 @@ type Props = {
   actor: string; businessId: string; draft: DraftData; refresh: () => Promise<DraftData | null>;
   readProblem?: ReactNode; coach?: ReactNode; form?: ReactNode; editing?: boolean;
   goToGoals?: boolean;
-  editPlatform?: () => void;
+  editPlatform?: () => void; editFirst?: () => void;
   onBusy?: (busy: boolean) => void;
 };
 
 export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, readProblem,
-  form, coach, editing, editPlatform }: Props) {
+  form, coach, editing, editPlatform, editFirst }: Props) {
   const access = trpc.firstLoop.access.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
   const write = trpc.workbench.execute.useMutation({ retry: false });
   const [review, show] = useState<ReturnType<typeof simulationPreview>>(null);
@@ -53,6 +53,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   const unsupported = preview && !supportsSimulatedPlan(preview.facts.platform);
   const close = () => {
     setConfirming(false);
+    notify('');
     show(null);
   };
   const finalize = async () => {
@@ -79,7 +80,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       if (goToGoals) openGoals();
       close();
     } catch {
-      notify('没有核对到定稿结果。请重试，同一份内容会沿用原请求。');
+      notify('暂时没确认到定稿结果。请再点一次「确定定稿」，不会重复定稿。');
       requestAnimationFrame(() => submit.current?.focus());
     } finally {
       setBusy(false);
@@ -97,11 +98,12 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     {message && <p role="alert">{message}</p>}
   </>} />;
   const nodes = localNodes(review.facts, false);
-  return <PositionCanvas key="review" current={2} results={localResults(review.facts, false)} nodes={nodes} simulation actions={<>
+  return <PositionCanvas key="review" current={2} results={localResults(review.facts, false)} nodes={nodes} simulation actions={active => <>
     <p className={s.note}>本次模拟只安排 YouTube，其他平台不会建计划。仅汇编已确认资料，不调用模型，不扣积分。</p>
     <div className={s.actions}>
-      <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); notify(''); }}>取消</button>
-      <Dialog open={confirming} onOpenChange={open => {
+      <button type="button" className={s.modify} disabled={busy} onClick={close}>取消</button>
+      {editFirst && <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); editFirst(); }}>回到第一步修改</button>}
+      {active === 4 && <Dialog open={confirming} onOpenChange={open => {
         if (lock.current) return;
         notify('');
         setConfirming(open);
@@ -109,7 +111,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
         <DialogTrigger className={s.primary}>确认定稿</DialogTrigger>
         <DialogContent tone="light" className="max-h-[90dvh] w-[calc(100%-32px)] max-w-md overflow-auto [&>button]:hidden">
           <DialogTitle ref={title} tabIndex={-1}>定稿这份报告？</DialogTitle>
-          <DialogDescription asChild>
+          <DialogDescription asChild className="text-[#404040]">
             <ul className="list-disc pl-[18px] leading-relaxed">
               <li>存进资料库，之后的选题都按它来</li>
               <li>这是模拟报告，定稿后不能再改；要换方向得另做一份定位</li>
@@ -123,7 +125,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
             </button>
           </div>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </div>
   </>} />;
 }

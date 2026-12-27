@@ -251,6 +251,13 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   </>;
   return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
     editPlatform={editPlatform} readProblem={readProblem}
+    editFirst={() => {
+      const first = fields[0];
+      if (!first) return;
+      setEditing(first.step.id);
+      setFocus(first.key);
+      requestAnimationFrame(() => answer.current?.focus());
+    }}
     form={form} coach={coach} editing={!!edit || !!pending || !!editing} /> : <PositionCanvas current={1} nodes={[form]} coach={coach} />;
 }
 

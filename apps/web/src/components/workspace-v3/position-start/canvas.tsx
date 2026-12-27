@@ -16,7 +16,7 @@ const prompts = [
 const summaries = ['从目标、内容和人群开始', '主攻哪个平台，可以学谁', '做什么，怎么开始', '先看摘要，再读全文', '定稿后安排第一个月'];
 
 type Props = {
-  current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode;
+  current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
   simulation?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
 };
 
@@ -24,10 +24,11 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
   const [all, expand] = useState(false);
   const [focus, select] = useState<number | null>(null);
   const active = focus && nodes[focus - 1] ? focus : current;
+  const reviewing = simulation && current === 2;
   const done = complete ? titles.length : current - 1;
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done } }));
-  }, [active, done]);
+    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done, reviewing } }));
+  }, [active, done, reviewing]);
   useEffect(() => () => {
     // A replacement canvas may already be showing when the previous canvas's effects clean up.
     if (!document.querySelector('[data-position-step]')) {
@@ -70,7 +71,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
         {nodes[active] && active < 5 && <button type="button" className={s.modify}
           onClick={() => select(active + 1)}>查看{titles[active]}</button>}
       </div>
-      {actions && <div className={s.dockActions}>{actions}</div>}
+      {actions && <div className={s.dockActions}>{typeof actions === 'function' ? actions(active) : actions}</div>}
     </aside>
   </div>;
 }
