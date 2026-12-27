@@ -8,6 +8,7 @@ import { localDate } from '@repo/api/src/shared/growth';
 import { reportPlatform } from './auto-account';
 import { PLATFORM_IDS, isPlatformId } from '@/components/workspace-v3/platforms';
 import { FirstGoal } from '@/components/workspace-v3/positioning/first-goal';
+import type { Rate } from '@/components/workspace-v3/positioning/cadence';
 import { FirstPlan } from '@/components/workspace-v3/positioning/first-plan';
 import { savedFormalStrategy, type FormalReport } from './saved-report';
 
@@ -86,6 +87,9 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   brand: Brand; source: Source; busy: boolean; draft: Draft; canvas?: Canvas; stillCurrent: () => Promise<boolean | null>;
 }) {
   const { businessId } = brand;
+  // Keep the original preview and idempotency key together until the submitted plan is reconciled.
+  const [submitted, setSubmitted] = useState<{ stageId: string; asOf: string; requestId: string }>();
+  const [rate, setRate] = useState<Rate>('three');
   const [preview, setPreview] = useState(false);
   const utils = trpc.useUtils();
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
@@ -107,6 +111,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   if (facts.businessId !== businessId) return null;
   const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const day = localDate(facts.asOf, zone);
+  const frozen = canvas && submitted && submitted.stageId === facts.stage?.id && !facts.stage.planRevision ? submitted : undefined;
   // Keep a failed check local to the modal. An error in the shared query unmounts the
   // whole workspace, dropping the pending command before the user can retry it.
   const refresh = async () => {
@@ -128,6 +133,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
     if (latest.stage?.id !== facts.stage?.id || latest.stage?.revision !== facts.stage?.revision ||
         latest.stage?.planRevision !== facts.stage?.planRevision) return;
     if (localDate(latest.asOf, zone) !== day) {
+      if (frozen) throw new Error('GROWTH_UNAVAILABLE');
       setDateChanged(true);
       return;
     }
@@ -149,9 +155,14 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
   const disabled = busy || summary.isFetching || goal.isPending || slots.isPending;
-  const first = <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
-    modal={canvas ? { open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
-    save={input => save(() => slots.mutateAsync(input))} />;
+  const first = <FirstPlan {...common} summary={frozen ? { ...facts, asOf: frozen.asOf } : facts}
+    goalVersion={facts.goals[0]?.version ?? 0}
+    modal={canvas ? { rate, setRate, open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
+    save={input => save(() => {
+      if (frozen && input.requestId !== frozen.requestId) throw new Error('GROWTH_VERSION_CONFLICT');
+      if (canvas && !frozen) setSubmitted({ stageId: input.stageId, requestId: input.requestId, asOf: facts.asOf });
+      return slots.mutateAsync(input);
+    })} />;
   if (canvas && facts.stage) return first;
   return <fieldset className="min-w-0" disabled={disabled}>
     <legend>{brand.name} · {zone === 'Asia/Shanghai' ? '上海时间' : zone}</legend>
