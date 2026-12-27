@@ -304,7 +304,7 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
       </div></div>
       <WorkDock active={active} topic={topic} platform={PLATFORMS[platform].name} account={view.brand.name} script={script}
         draft={draft} modified={modified} simulated={simulatedScript} locked={!!locked} disabled={readOnly}
-        choose={title => { collapse(null); edit({ title }); requestAnimationFrame(() => titleField.current?.focus()); }} />
+        choose={title => { collapse(null); edit({ title }); titleField.current?.focus(); }} />
     </div>
     <footer className={c.footer}>
       <small>{progress}</small>

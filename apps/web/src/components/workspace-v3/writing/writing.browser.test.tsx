@@ -118,8 +118,16 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
     await page.keyboard.press('Escape');
     await check(button('用这条')).toHaveCount(10);
     if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/writing-pack-' + width + '.png' });
-    await button('用这条').first().click();
-    await input('简介').fill('花盆也能种');
+    // The next field can be reached in the same frame. A deferred focus must not steal its keystrokes.
+    await button('用这条').first().evaluate(el => {
+      (el as HTMLButtonElement).click();
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="简介"]')!.focus();
+      return new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    });
+    await check(input('简介')).toBeFocused();
+    await page.keyboard.insertText('花盆也能种');
+    await check(input('简介')).toHaveValue('花盆也能种');
+    await check(input('标题')).toHaveValue('薄荷分盆');
     await button('保存标题和简介').click();
     await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
     await input('正文').fill('先从选盆开始');
