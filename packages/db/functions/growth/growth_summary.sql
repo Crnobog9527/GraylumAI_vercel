@@ -66,3 +66,29 @@ BEGIN
     'choice',l.choice,'better',l.better,'same',l.same,'worse',l.worse,'sourceDeleted',l.source_deleted) ORDER BY l.updated_at DESC,l.id),'[]')
    FROM (SELECT * FROM growth_lessons WHERE business_id=b ORDER BY updated_at DESC,id LIMIT 200) l));
 END $function$;
+
+-- growth_summary(uuid,uuid,date,boolean)
+CREATE OR REPLACE FUNCTION public.growth_summary(a uuid, b uuid, p_from date, p_engagement boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE result jsonb:=growth_summary(a,b,p_from); s growth_stages;
+BEGIN
+ IF NOT p_engagement THEN RETURN result; END IF;
+ SELECT * INTO s FROM growth_stages WHERE id=(result#>>'{stage,id}')::uuid;
+ IF NOT FOUND THEN RETURN result || '{"engagement":[]}'::jsonb; END IF;
+ RETURN result || jsonb_build_object('engagement',(
+  SELECT coalesce(jsonb_agg(jsonb_build_object('platform',g.platform,'rates',g.engagement_rates,
+   'likes',x.likes,'comments',x.comments,'shares',x.shares) ORDER BY g.platform),'[]')
+  FROM growth_goals g LEFT JOIN (
+   SELECT platform,CASE WHEN count(likes)=count(*) THEN sum(likes) END likes,
+    CASE WHEN count(comments)=count(*) THEN sum(comments) END comments,
+    CASE WHEN count(shares)=count(*) THEN sum(shares) END shares
+   FROM growth_post_counts(a,b,s.starts_on::timestamp AT TIME ZONE s.time_zone,(s.starts_on+28)::timestamp AT TIME ZONE s.time_zone)
+   GROUP BY platform
+  ) x USING(platform)
+  WHERE g.id IN (SELECT (goal->>'id')::uuid FROM jsonb_array_elements(result->'goals') goal)
+ ));
+END $function$;

@@ -11,7 +11,7 @@ const shown = ({ value, posts }: Total, whole: boolean) => (posts ? formatNumber
 const left = ({ value, missing }: Total) => (value !== null && missing ? `有 ${missing} 条${NO_DATA}，没算进去` : null);
 
 /** This month over the platforms in view: works, views and impressions, each on its own. */
-function MonthTotals({ brand, asOf, scope }: { brand: PlatformCardsProps['brand']; asOf: string; scope: PlatformScope }) {
+export function MonthTotals({ brand, asOf, scope }: { brand: PlatformCardsProps['brand']; asOf: string; scope: PlatformScope }) {
   const { works, views, impressions } = scopeMonth(brand, scope, asOf);
   const unread = unreadPlatforms(brand, scope, asOf).map(platform => PLATFORMS[platform]);
   const known = brand.platforms.length > 0 && !unread.length;

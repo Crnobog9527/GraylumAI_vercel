@@ -38,4 +38,6 @@ it('hides previous data on a new mount and after an unsuccessful refresh', () =>
   const failed = render(<WorkspaceData />);
   expect(failed).not.toContain('private brand');
   expect(failed).toContain('重试');
+  expect(failed).toContain('href="/app"');
+  expect(failed).not.toContain('/app/positioning');
 });

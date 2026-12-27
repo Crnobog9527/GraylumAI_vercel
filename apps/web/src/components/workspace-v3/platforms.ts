@@ -14,3 +14,9 @@ export const PLATFORMS: Record<PlatformId, { name: string; reach: 'views' | 'imp
 };
 export const PLATFORM_IDS = Object.keys(PLATFORMS) as PlatformId[];
 export const isPlatformId = (value: unknown): value is PlatformId => PLATFORM_IDS.some(id => id === value);
+
+/** Auto-generated account keys are identifiers, not public names. */
+export function accountDisplayName(name: string, brandName: string) {
+  const label = name.trim();
+  return !label || /^@?(?:instagram|tiktok|youtube|x)-[a-f0-9]{8}$/i.test(label) ? brandName : label;
+}

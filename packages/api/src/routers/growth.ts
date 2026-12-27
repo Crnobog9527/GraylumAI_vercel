@@ -1,9 +1,13 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
+import { firstLoopHost } from './firstLoop';
+import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
-import { GrowthRefused, readGrowthPublications, readGrowthSummary, writeGrowth } from '../services/growth/store';
+import { GrowthRefused, readGrowthPublications, readGrowthSummary, readSimulationReceipt, readWorkCopy,
+  saveWorkCopy, writeGrowth } from '../services/growth/store';
 import { requireCurrentPositioning, requireGrowthMember } from '../services/growth/admission';
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
+import { saveCopyInput, workCopyInput } from '../shared/growth/workCopy';
 import { goalsAcceptInput, growthSummaryInput, lessonSaveInput, publicationAttachInput, publicationRecordInput, publicationsPageInput,
   reviewDecideInput, slotsSaveInput, slotTakeInput, trySettleInput, type GrowthError } from '../shared/growth/contract';
 
@@ -38,6 +42,24 @@ async function guarded<T>(work: Promise<T>): Promise<T> {
 }
 
 export const growthRouter = router({
+  startWork: memberProcedure.input(startWorkInput)
+    .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_start_work', input))),
+  simulateScript: memberProcedure.input(simulateScriptInput)
+    .mutation(({ ctx, input }) => {
+      if (!firstLoopHost()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+      return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_simulate_script', input));
+    }),
+  simulatePublication: memberProcedure.input(simulatePublicationInput)
+    .mutation(({ ctx, input }) => {
+      if (!firstLoopHost()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+      return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_simulate_publication', input));
+    }),
+  simulationReceipt: growthProcedure.input(simulationReceiptInput)
+    .query(({ ctx, input }) => guarded(readSimulationReceipt(ctx.supabaseAdmin, ctx.profileId, input))),
+  workCopy: growthProcedure.input(workCopyInput)
+    .query(({ ctx, input }) => guarded(readWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
+  saveCopy: memberProcedure.input(saveCopyInput)
+    .mutation(({ ctx, input }) => guarded(saveWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   summary: growthProcedure.input(growthSummaryInput)
     .query(({ ctx, input }) => guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input))),
   publications: growthProcedure.input(publicationsPageInput)

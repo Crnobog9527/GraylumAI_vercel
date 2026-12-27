@@ -20,7 +20,8 @@ it('reads saved weeks and dates, respecting the active platform and excluding re
   summary.mockReturnValue({ isFetchedAfterMount: true, data: facts });
   const page = all();
   expect(page).toContain('四周展示目标 10,000 次');
-  expect(page).toContain('2026-12-26 至 2027-01-22');
+  expect(page).toContain('12月26日 周六 至 1月22日 周五');
+  expect(page).toContain('上海时间');
   expect(page).toContain('我的第一条');
   expect(page).not.toMatch(/播放|已移除/);
   expect(render(<CurrentPlan businessId="mine" scope="instagram" />)).not.toContain('我的第一条');
@@ -35,11 +36,12 @@ it('never shows a previous plan during account changes or a failed read', () => 
   expect(all()).not.toContain('我的第一条');
 });
 
-it('only links directly to an unambiguous current brand draft', () => {
-  summary.mockReturnValue({ isFetchedAfterMount: true, data: { businessId: 'mine', stage: null } });
-  const brand = { businessId: 'mine', currentSourceVersionId: 'v', drafts: [{ draftId: 'abc' }] };
-  businesses.mockReturnValue({ isFetchedAfterMount: true, data: [brand] });
-  expect(all()).toContain('/app/positioning/abc#positioning-next-step');
-  businesses.mockReturnValue({ isFetchedAfterMount: true, data: [{ ...brand, isArchived: true }] });
-  expect(all()).not.toContain('abc');
+it('keeps empty goals and unconfirmed plans inside the workspace without requesting a legacy draft', () => {
+  summary.mockReturnValue({ isFetchedAfterMount: true, data: { ...facts, stage: null } });
+  expect(all()).toContain('还没有目标');
+  expect(all()).not.toContain('/app/positioning');
+  summary.mockReturnValue({ isFetchedAfterMount: true, data: { ...facts, stage: { ...facts.stage, planRevision: 0 }, slots: [] } });
+  expect(all()).toContain('计划还没确认');
+  expect(all()).not.toContain('/app/positioning');
+  expect(businesses).not.toHaveBeenCalled();
 });

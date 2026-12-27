@@ -1,0 +1,43 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.frame { min-height: 100%; display: flex; flex-direction: column; color: #262626; overflow-wrap: anywhere; font-size: 14px; }
+.frame :is(h2, h3, h4, p, ol) { margin: 0; }
+.frame :is(button, input, textarea) {
+  color: inherit; border-radius: 8px; font: inherit; background: #fff; border: 1px solid #e0ded9;
+}
+.frame button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 11px; min-height: 34px;
+  font-size: 13px; white-space: nowrap;
+}
+.frame button:enabled:hover { border-color: #b7934a; background: #faf9f5; }
+.frame button:disabled { opacity: .55; cursor: default; }
+.frame button.next { background: #262626; color: white; border-color: #262626; min-height: 38px; padding-inline: 20px; }
+.frame button.next:enabled:hover { background: #444; border-color: #444; }
+.frame :is(input, textarea) { display: block; width: 100%; padding: 9px 11px; margin-top: 5px; resize: vertical; line-height: 1.65; }
+.frame :is(input, textarea):focus { outline: 2px solid #d9ba7b; outline-offset: 1px; }
+.frame label { display: block; font-size: 13px; }
+.frame small { font-size: 12px; color: #6b6862; font-weight: 400; }
+.frame svg { display: inline-block; vertical-align: middle; }
+.frame [role=alert] { color: #883a1b; font-size: 13px; }
+.header, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.header { padding: 0 0 14px; }
+.header h2 { font-weight: 600; font-size: 17px; line-height: 1.45; flex: 1; min-width: 100px; }
+.frame h3 { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.frame h3 small { margin-left: auto; }
+.frame .dock {
+  min-width: 0; border-radius: 18px; border: 1px solid #e7e6e2;
+  background: #fff; box-shadow: 0 24px 44px -26px rgba(60,50,35,.35);
+}
+.dock h3 { padding: 13px 15px; border-bottom: 1px solid #ededed; }
+.dock h3 svg { color: #846119; }
+.details { display: grid; padding: 16px; gap: 12px; }
+.details h4 { font-size: 15px; font-weight: 600; }
+.frame .note { padding: 12px; background: #fff8e8; border-radius: 8px; white-space: pre-wrap; }
+.note button { margin: 5px 4px 0 0; }
+@container (max-width: 760px) {
+  .frame :is(input, textarea) { font-size: 16px; }
+  .frame button { min-height: 42px; }
+}
+.reasons { margin: 0; font-size: 13px; line-height: 1.55; }
+.reasons dt { color: #6b6862; font-size: 12px; }
+.reasons dd { margin: 2px 0 0; }
+.reasons dd + dt { margin-top: 8px; }

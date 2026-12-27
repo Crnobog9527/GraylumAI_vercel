@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { displayDate } from '../display-date';
 import { useState } from 'react';
 import { reviewDecideInput, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 
@@ -27,7 +28,7 @@ export function decideOpening(context: Context, pub: GrowthPublication, target: 
     requestId: input.requestId, businessId: input.businessId, publicationId: pub.id, variable: 'opening',
     change: OPENING_CHANGE, metric: 'views', lessonId: null, decision: input.decision,
     basis: { watchedVideo: false, comparedPosts: 0, asOf: input.asOf, facts: [] },
-    target: accepted ? { kind: 'slot', id: target.id } : null,
+    target: accepted ? { kind: 'slot', id: target.id, expectedRevision: target.revision, contentVersionId: null, copyVersionId: null } : null,
   });
 }
 
@@ -43,7 +44,7 @@ export function OpeningStep({ next, decision, onDecide, onOpen }: {
     <h2>第二条换开头</h2>
     <p>{OPENING_CHANGE}。仅供试验，模拟结果不计入经验胜负。</p>
     {preview ? <>
-      <p>将用于 {next.plannedOn} 的「{next.title}」。保留选题和日期，只添加开头建议。</p>
+      <p>将用于 {displayDate(next.plannedOn)} 的「{next.title}」。保留选题和日期，只添加开头建议。</p>
       <button onClick={() => onDecide('accepted')}>确认采纳</button> <button onClick={() => setPreview(false)}>返回</button>
     </> : <button onClick={() => setPreview(true)}>预览第二条</button>}
     {' '}<button onClick={() => onDecide('rejected')}>不采纳</button>

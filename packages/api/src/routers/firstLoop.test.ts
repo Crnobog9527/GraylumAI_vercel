@@ -26,6 +26,7 @@ it('requires staging bindings on a deployment', () => {
   expect(allowsFirstLoopHost({})).toBe(false);
   expect(allowsFirstLoopHost(env)).toBe(true);
   expect(allowsFirstLoopHost({ ...env, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/w6-d7-flow' })).toBe(false);
+  expect(allowsFirstLoopHost({ ...env, VERCEL_ENV: 'preview' })).toBe(false);
   for (const key of Object.keys(env)) expect(allowsFirstLoopHost({ ...env, [key]: 'other' }), key).toBe(false);
 });
 it('requires authentication, an explicit listing and fresh paid access', async () => {
@@ -38,7 +39,7 @@ it('requires authentication, an explicit listing and fresh paid access', async (
   paid.mockResolvedValue({ level: 'free' });
   expect(await caller().access()).toBeNull();
   paid.mockResolvedValue({ level: 'pro' });
-  expect(await caller().access()).toEqual({ actor: id });
+  expect(await caller().access()).toEqual({ actor: id, localSimulation: true, simulationRegistration: 'sim-blank-seven' });
   expect(paid).toHaveBeenCalledWith(expect.anything(), id);
 });
 
@@ -51,13 +52,25 @@ it('accepts only the isolated local simulator with all origins on loopback', () 
   expect(allowsFirstLoopHost({ ...local, V3_RUNTIME_PRODUCTION_DATABASE_HOST: 'other' })).toBe(false);
 });
 
+it('identifies the isolated local host only for the listed member', async () => {
+  for (const key of [...Object.keys(env), 'V3_RUNTIME_PRODUCTION_PROJECT_ID', 'V3_RUNTIME_PRODUCTION_DATABASE_HOST']) vi.stubEnv(key, '');
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('SIM_KEEP_COMPILED', '1');
+  for (const key of ['SIM_ORIGIN', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_APP_URL']) vi.stubEnv(key, 'http://127.0.0.1:3011');
+  setting.mockResolvedValue({ data: allowed, error: null });
+  paid.mockResolvedValue({ level: 'pro' });
+  expect(await caller().access()).toEqual({ actor: id, localSimulation: true, simulationRegistration: 'sim-blank-seven' });
+  paid.mockResolvedValue({ level: 'free' });
+  expect(await caller().access()).toBeNull();
+});
+
 it('distinguishes a failed allowlist read from revocation in both gates', async () => {
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   paid.mockResolvedValue({ level: 'gold' });
   const editor = caller();
   const workspace = workspaceV3Router.createCaller(context());
   setting.mockResolvedValue({ data: allowed, error: null });
-  expect(await editor.access()).toEqual({ actor: id });
+  expect(await editor.access()).toEqual({ actor: id, localSimulation: true, simulationRegistration: 'sim-blank-seven' });
   expect(await workspace.access()).toEqual({ enabled: true });
   paid.mockClear();
   for (const read of [() => ({ data: allowed, error: { message: 'db' } }), () => { throw new Error('down'); }]) {
@@ -69,4 +82,56 @@ it('distinguishes a failed allowlist read from revocation in both gates', async 
   expect(await editor.access()).toBeNull();
   expect(await workspace.access()).toEqual({ enabled: false });
   expect(paid).not.toHaveBeenCalled();
+});
+
+it('re-checks the resolved simulation at finalization, including a retry after revocation', async () => {
+  const { workbenchService } = await import('../services/artifacts/workbench');
+  const { makeWorkflow } = await import('../services/__tests__/fixtures/artifacts');
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  const publish = vi.fn();
+  const workflow = { ...makeWorkflow(3), id: 'sim-blank-seven' };
+  const client = {
+    rpc(name: string) {
+      if (name === 'artifact_publish_current') publish();
+      return { abortSignal: async () => ({ data: { moduleId: id, skillId: id, revisionId: id, account: null, workflow } }) };
+    },
+    from() { return { select: () => ({ eq: () => ({ maybeSingle: setting, eq: () => ({ single: async () => ({ data: { id } }) }) }) }) }; },
+  } as never;
+  const workbench = workbenchService(client, client, id);
+  const save = () => workbench.execute({ action: 'publish', projectId: id, roundId: id, requestId: id,
+    expectedSteps: { 'step-0': { version: 1, reviewVersion: 1 } } });
+  setting.mockResolvedValue({ data: allowed, error: null });
+  paid.mockResolvedValue({ level: 'gold' });
+  await save();
+  expect(publish).toHaveBeenCalledOnce();
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
+  vi.stubEnv('VERCEL_ENV', 'production');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+  await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+  paid.mockResolvedValue({ level: 'free' });
+  await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
+  paid.mockResolvedValue({ level: 'gold' });
+  setting.mockResolvedValue({ data: null, error: null });
+  await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
+  expect(publish).toHaveBeenCalledOnce();
+  workflow.id = 'real-positioning';
+  await save();
+  expect(publish).toHaveBeenCalledTimes(2);
+});
+
+it('only permits a new manual brand with the reserved registration', async () => {
+  const { startWithPositioningProfileLimit } = await import('../services/opc/start');
+  const auth = { auth: { getUser: async () => ({ data: { user: { id, email_confirmed_at: new Date().toISOString() } } }) } };
+  const start = vi.fn();
+  const newDraft = (options: Record<string, unknown>) => startWithPositioningProfileLimit({
+    registration: 'sim-blank-seven', requestId: id, mode: 'manual', ...options,
+  }, auth as never, {} as never, start);
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  await expect(newDraft({ businessId: id })).rejects.toThrow('OPC_AUTH_REQUIRED');
+  await expect(newDraft({ mode: 'mentor' })).rejects.toThrow('OPC_AUTH_REQUIRED');
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  await expect(newDraft({})).rejects.toThrow('OPC_AUTH_REQUIRED');
+  expect(start).not.toHaveBeenCalled();
 });

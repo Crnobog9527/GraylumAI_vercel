@@ -1,0 +1,45 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
+import { libraryHrefForView, workspaceReturn } from '@/components/workspace-v3/library-route';
+import { WorkspaceReturn } from './workspace-return';
+
+const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
+vi.mock('@/trpc/client', () => ({ trpc: { workspaceV3: { summary: { useQuery: () => state.query } } } }));
+const id = 'e09b7908-9c3d-4009-a393-cdccf4f31515';
+const brand = { ...SAMPLE_WORKSPACE.brands[0]!, id };
+const other = { ...SAMPLE_WORKSPACE.brands[1]!, id: '51beb01b-b308-4908-aecf-43c18d078e18' };
+const slot = 'da08724d-ee4f-4ce2-9201-0a260318cbfb';
+const brands = [other, brand];
+const link = (url: string) => new URL(url, 'https://test.invalid').searchParams.get('returnTo')!;
+const render = (target: string) => renderToStaticMarkup(<WorkspaceReturn target={target} />);
+beforeEach(() => { state.query = { data: { brands }, isFetchedAfterMount: true }; });
+
+it('returns to the resolved brand from goals without forwarding stray text', () => {
+  const href = libraryHrefForView({ brand, tab: 'goals', platform: 'all' }, 'private-text');
+  const target = link(href);
+  expect(target).toBe('/app/workspace?business=' + id + '&tab=goals&platform=all');
+  expect(render(target)).toMatch(/返回目标<\/a><h1>资料库/);
+});
+it('keeps the selected platform, tab and slot, and names a single platform even when all is selected', () => {
+  const target = link(libraryHrefForView({ brand, tab: 'review', platform: 'tiktok' }, slot));
+  expect(render(target)).toContain('返回TikTok 复盘');
+  expect(workspaceReturn(target, brands)?.href).toBe('/app/workspace?business=' + id + '&tab=review&platform=tiktok&slot=' + slot);
+  const all = (account: typeof brand) => render(link(libraryHrefForView({ brand: account, tab: 'review', platform: 'all' }, null)));
+  expect(all(brand)).toContain('返回全平台复盘');
+  expect(all(other)).toContain('返回YouTube 复盘');
+  expect(render(link(libraryHrefForView(null, null)))).toContain('返回上一页');
+});
+it('never trusts a redirect, foreign brand, extra fields, invalid platform or cached revoked permission', () => {
+  const target = link(libraryHrefForView({ brand, tab: 'review', platform: 'tiktok' }, null));
+  for (const unsafe of ['//external.invalid', target + '#private', target + '&tab=topics', target + '&slot=text',
+    target.replace(id, slot), target.replace(id, other.id), target.replace('tiktok', '__proto__'), target.replace('review', 'null')]) {
+    expect(render(unsafe)).toContain('href="/app"');
+    expect(render(unsafe)).not.toContain('href="/app/workspace');
+  }
+  state.query.isFetchedAfterMount = false;
+  expect(render(target)).not.toContain('href=');
+  state.query.isError = true;
+  expect(render(target)).toContain('返回首页');
+});

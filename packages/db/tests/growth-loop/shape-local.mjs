@@ -38,7 +38,7 @@ try {
   const lessonId = randomUUID();
   await run('save_lesson', m, { change: { op: 'add', lessonId, platform: null, statement: 'say the result first' } });
   await run('decide_review', m, { publicationId: p.id, variable: 'opening', change: 'say the result first', metric: 'impressions',
-    basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted', target: { kind: 'slot', id: slotId }, lessonId: null });
+    basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted', target: { kind: 'slot', id: slotId, expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null });
   const full = await parse();
   assert.deepEqual([full.goals.length, full.slots.length, full.publications.length, full.tries.length, full.undated.length], [2, 1, 2, 1, 1]);
   assert.ok(full.lessons.length >= 1 && full.connections.length === 4 && full.publications.some(row => row.simulated));

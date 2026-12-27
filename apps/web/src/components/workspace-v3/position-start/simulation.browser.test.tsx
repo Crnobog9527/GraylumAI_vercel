@@ -1,0 +1,255 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { chromium, expect as ui, type Browser, type Page } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab } from '../__tests__/workspace-test-harness';
+
+const client = `
+  import { useSyncExternalStore } from 'react';
+  const opts = new URL(location.href).searchParams;
+  const account = {actor:'u1',localSimulation:true,simulationRegistration:'sim-blank-seven'};
+  trpc.firstLoop = { access: { useQuery: () => ({
+    ...answer(opts.has('denied') ? {actor:'u1'} : opts.has('foreign') ? {...account, actor:'u2'} : account),
+    refetch: async () => answer(opts.has('revoked') ? null : account),
+  }) } };
+  const ids = {draftId:'test',projectId:'project',roundId:'round',sessionId:'session'};
+  trpc.opc.businesses.useQuery = () => answer([{businessId:'brand', name:'练习账号', drafts:[ids]}]);
+  const info = {}, states = {}, readers = new Set();
+  const rows = [
+    [['goal','目标','找第一批观众'],['topic','赛道与内容','手作'],['audience','人群','陶艺初学者']],
+    [['platform','平台','YouTube'],['reference','对标','用户填写的对标']],
+    [['limits','投入与限制','一周两小时'],['resources','已有条件','手机']]
+  ];
+  const steps = rows.map((row, i) => {
+    const id = 'step-'+i;
+    info[id] = {schema:row.map(([id,title]) => ({id,title,required:true})),
+      values:Object.fromEntries(row.map(([key,_,value]) => [key,{value,status:'confirmed',nature:'fact'}]))};
+    states[id] = {version:3+i,reviewVersion:i,valid:true,body:row.map(([_,title,value])=>title+'\\n'+value).join('\\n\\n')};
+    return { id, title: '资料'+i };
+  });
+  const workflow = { id:'sim-blank-seven', kind:'document', reportGeneration:opts.has('paid'), steps };
+  let draft = {...ids,information:info,snapshot:{ state:'draft',workflow,steps:states }};
+  const writes = window.writes = [];
+  trpc.opc.read = {useQuery: () => ({
+    ...answer(useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => draft)),
+    refetch: async () => {
+      if (opts.has('changed')) states['step-0'].version++;
+      readers.forEach(fn => fn());
+      return answer(draft);
+    },
+  })};
+  trpc.opc.information={useMutation:()=>({})};
+  trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
+    writes.push(input);
+    if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
+    draft = {...draft,snapshot:{...draft.snapshot,state:'published'}};
+    return {accepted:true};
+  }})}};
+  if (opts.has('recover') || ['original', 'created'].includes(opts.get('business'))) {
+    const go = opts.get('business') === 'created';
+    const old = {businessId:'original', name:'原账号', drafts:[{draftId:'missing'}], currentSourceVersionId:'revoked'};
+    const other = {businessId:'other', name:'其他账号', drafts:[{draftId:'untouched'}]};
+    const made = {businessId:'created', name:'新账号', drafts:[ids], currentSourceVersionId:go?'version':null};
+    let businesses = [old,other,...(go || sessionStorage.getItem('fixture-made') ? [made] : [])];
+    if (go) {
+      window.testSummary.brands.push({id:'created', name:'新账号', platforms:[], works:[], asOf:'2026-12-27'});
+      draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
+    }
+    trpc.user.getEntitlements.useQuery=()=>answer({level:opts.has('expired')?'free':'gold'});
+    trpc.opc.library={useQuery:()=>answer({businesses:[{...made, sourceVersionId:'version', accounts:[]}]})};
+    trpc.opc.attachDraftAccount={useMutation:()=>({})};
+    const readDraft=trpc.opc.read.useQuery;
+    trpc.opc.read.useQuery=({draftId})=>{
+      if(draftId==='test') return readDraft();
+      const busy=useSyncExternalStore(fn=>{readers.add(fn);return ()=>readers.delete(fn);},()=>!!window.checking);
+      window.checkMissing=value=>{window.checking=value; readers.forEach(fn=>fn());};
+      return {isFetchedAfterMount:true,isPending:busy,isError:!busy,error:busy?null:{data:{code:'NOT_FOUND',httpStatus:404}}};
+    };
+    trpc.opc.businesses.useQuery = () => ({...answer(businesses),refetch:async()=>answer(businesses)});
+    trpc.opc.start.useMutation = () => ({mutateAsync: async input => {
+      writes.push(input);
+      sessionStorage.setItem('fixture-made', 'yes');
+      businesses=[...businesses,made];
+      return {draftId:ids.draftId,businessId:made.businessId};
+    }});
+  }
+`;
+
+let browser: Browser;
+let html: string;
+beforeAll(async () => {
+  html = await buildWorkspacePage(client);
+  browser = await chromium.launch();
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+async function load(flag: string) {
+  const tab = await openTab(browser, html, { summary: { source: 'live', brands: [] } });
+  await tab.page.route('**/api/turn/report*', route => route.fulfill({ json: {report: null} }));
+  await tab.page.goto('https://staging.example.test/app/workspace?' + flag);
+  if (flag === 'denied' || flag === 'foreign') {
+    await ui(tab.page.getByText('当前账号没有模拟报告权限。')).toBeVisible();
+    return tab;
+  }
+  await ui(tab.page.getByLabel('人群')).toHaveValue('陶艺初学者');
+  return tab;
+}
+const writes = (page: Page) => page.evaluate(() => (window as unknown as {writes: unknown[]}).writes);
+
+it('previews only saved facts, cancels without a write, retries one versioned publish and asks for account selection', async () => {
+  const { page, close, errors } = await load('retry');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('预览定位').click();
+    await ui(page.getByText('模拟诊断')).toBeVisible();
+    await ui(page.getByText(/模拟报告，内容不是真实分析/)).toBeVisible();
+    await ui(page.getByText(/先在 YouTube/)).toContainText('陶艺初学者');
+    await button('取消').click();
+    expect(await writes(page)).toEqual([]);
+    await button('预览定位').click();
+    await button('确认定稿').click();
+    await ui(page.getByRole('alert')).toContainText('请重试');
+    await button('确认定稿').click();
+    await ui(button('归到账号')).toBeVisible();
+    await ui(page.getByText('模拟报告，内容不是真实分析')).toBeVisible();
+    await ui(page.getByText('手作 · YouTube')).toBeVisible();
+    await ui(page.getByLabel('定位进度')).toContainText('4 / 5');
+    const sent = await writes(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]).toEqual({ action:'publish', projectId:'project', roundId:'round', requestId: expect.any(String),
+      expectedSteps:{'step-0':{version:3,reviewVersion:0}, 'step-1':{version:4,reviewVersion:1}, 'step-2':{version:5,reviewVersion:2}} });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['paid','denied','foreign'])('never offers the local action for %s', async flag => {
+  const { page, close, errors } = await load(flag);
+  try {
+    await ui(page.getByRole('button', { name:'预览定位' })).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 12000);
+
+it.each(['changed','revoked'])('refuses to publish when the pre-write check sees %s', async flag => {
+  const { page, close, errors } = await load(flag);
+  try {
+    await page.getByRole('button', {name:'预览定位'}).click();
+    await page.getByRole('button', {name:'确认定稿'}).click();
+    await ui(page.getByRole('alert')).toBeVisible();
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 12000);
+
+it('opens the local summary before the full text and returns to the diagnostic without publishing', async () => {
+  const { page, close, errors } = await load('review');
+  try {
+    await page.evaluate(() => window.addEventListener('workspace-position-step', event => {
+      document.body.dataset.position = String((event as CustomEvent).detail?.current);
+    }));
+    await page.getByRole('button', { name: '预览定位' }).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '2');
+    const rail = page.getByLabel('定位进度');
+    await ui(rail).toContainText('1 / 5');
+    expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(700);
+    await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '3');
+    await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
+    await ui(page.getByRole('heading', {name:'30 秒看懂'})).toBeVisible();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '4');
+    await ui(rail).toContainText('1 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await ui(page.getByText('手作 · YouTube')).toBeVisible();
+    await page.getByText('目录与完整报告', {exact:true}).click();
+    await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
+    await page.getByRole('button', {name:'返回当前步骤'}).click();
+    await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
+    await ui(rail).toContainText('1 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await page.getByRole('button', {name:'取消'}).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '1');
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+async function recovery(flag = '') {
+  const brand = (id: string, name: string) => ({id, name, platforms: [], works: [], asOf: '2026-12-27'});
+  const brands = [brand('original', '原账号')];
+  if (flag !== 'single') brands.push(brand('other', '其他账号'));
+  const tab = await openTab(browser, html, { summary: { source: 'live', brands } });
+  await tab.page.goto('https://staging.example.test/app/workspace?business=original&tab=goals&recover&' + flag);
+  return tab;
+}
+
+it('opens the account switcher and starts a separate draft without adopting a different pending one', async () => {
+  const { page, close, errors } = await recovery();
+  try {
+    const main = page.getByRole('main');
+    await ui(main).not.toContainText('本次目标没有保存');    await ui(main.getByText('定稿后，安排第一个月的目标和计划')).toBeHidden();
+    await ui(main).toContainText('原来的作品和计划还在原账号里，没有改动');
+    await ui(main).toContainText('会另建一个账号，原来的作品和计划不会搬过去');
+    await ui(main.getByRole('button', { name: '重试' })).toHaveCount(0);
+    await main.getByRole('button', { name: '切换账号' }).click();
+    const sheet = page.getByRole('dialog', { name: '切换账号' });
+    await ui(sheet.getByText('其他账号')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await ui(sheet).toHaveCount(0);
+    await main.getByRole('button', { name: '重新做一份定位' }).click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    const [start] = await writes(page);
+    expect(start).toMatchObject({ registration: 'sim-blank-seven', mode: 'manual' });
+    expect(start).not.toHaveProperty('businessId');
+    await main.getByRole('button', { name: '预览定位' }).click();
+    await main.getByRole('button', { name: '确认定稿' }).click();
+    await ui(page).toHaveURL('https://staging.example.test/app/workspace?business=created&tab=goals&platform=all');
+    await ui(main.getByRole('button', {name:'新建 YouTube 账号'})).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('resumes only the replacement draft across tab changes and reload without another start', async () => {
+  const { page, close, errors } = await recovery('single');
+  try {
+    const main = page.getByRole('main');
+    const start = main.getByRole('button', { name: '重新做一份定位' });
+    await start.click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    const tabs = page.getByRole('navigation', { name: '账号页面' }).getByRole('link');
+    await tabs.nth(1).click();
+    await ui(page.getByLabel('人群')).toHaveCount(0);
+    await tabs.first().click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    expect(await writes(page)).toHaveLength(1);
+    const input = await page.getByLabel('人群').elementHandle();
+    for (const checking of [true, false]) {
+      await page.evaluate('window.checkMissing(' + checking + ')');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      expect(await input!.evaluate(node => node.isConnected)).toBe(true);
+    }
+    await page.reload();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    await ui(start).toHaveCount(0);
+    expect(await writes(page)).toHaveLength(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('omits switching for a single brand and cannot restart after expiry', async () => {
+  for (const flag of ['single', 'expired']) {
+    const { page, close, errors } = await recovery(flag);
+    try {
+      const main = page.getByRole('main');
+      if (flag === 'single') {
+        await ui(main.getByRole('button', { name: '重新做一份定位' })).toBeVisible();
+        await ui(main.getByRole('button', { name: '切换账号' })).toHaveCount(0);
+      } else {
+        await ui(main.getByText('梳理账号定位')).toBeVisible();
+        await ui(main.getByRole('button', { name: /重新做一份定位|建立定位草稿/ })).toHaveCount(0);
+      }
+      expect(await writes(page)).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }
+}, 15000);

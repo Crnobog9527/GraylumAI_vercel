@@ -36,13 +36,13 @@ export function currentBrand(brands: Brand[], draftId: string, version: string) 
 export function PublishedGoals({ draftId, report, busy }: { draftId: string; report: FormalReport; busy: boolean }) {
   const source = planSource(report);
   if (!report?.available || !report.id) return null;
-  return <Eligible key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
+  return <ConfirmedPlan key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
 }
 
 // This value survives a failed read, but is discarded with the report version.
 type Draft = { value: string | undefined; change: (value: string) => void };
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
-function Eligible({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
+export function ConfirmedPlan({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);
@@ -77,10 +77,15 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<'positioning' | 'other'>();
   const [dateChanged, setDateChanged] = useState(false);
   const facts = summary.data;
   const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
+  if (blocked === 'positioning') return <p role="alert" ref={revealNotice}>
+    这份定位已更新或已被收回，本次目标未保存。请先核对最新定稿。如果没有可用定稿，可在目标页重新做一份定位。
+    <a className="inline-flex min-h-11 items-center underline"
+      href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>核对当前品牌的最新定稿</a>
+  </p>;
   if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
   if (summary.isError) return <p role="alert" ref={revealNotice}>暂时读不到目标和计划，请重试。
     <button type="button" disabled={summary.isFetching} onClick={() => void summary.refetch()}>重试</button></p>;
@@ -95,7 +100,7 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
     const latest = result.data;
     if (result.isError || !latest || current === null) throw new Error('GROWTH_UNAVAILABLE');
     if (!current || latest.businessId !== businessId) {
-      setBlocked(true);
+      setBlocked('other');
       throw new Error('GROWTH_UNAVAILABLE');
     }
     if (latest.stage?.id !== facts.stage?.id || latest.stage?.revision !== facts.stage?.revision ||
@@ -107,8 +112,9 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
     try {
       await write();
     } catch (error) {
-      if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
-        setBlocked(true);
+      if (error instanceof Error && error.message === 'GROWTH_POSITIONING_REQUIRED') setBlocked('positioning');
+      else if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
+        setBlocked('other');
       else {
         const check = await summary.refetch();
         if (check.data && localDate(check.data.asOf, zone) !== day) setDateChanged(true);
@@ -120,7 +126,7 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
   return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
-    <legend>{brand.name} · {zone}</legend>
+    <legend>{brand.name} · {zone === 'Asia/Shanghai' ? '上海时间' : zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
     {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
       save={input => save(() => slots.mutateAsync(input))}/> :

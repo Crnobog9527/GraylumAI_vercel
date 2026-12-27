@@ -1,7 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { z } from 'zod';
+import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { logger } from '../../lib/logger';
+import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
+  type simulateScriptInput } from '../../shared/growth/contract';
 import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
   type lessonSaveInput, type publicationAttachInput, type publicationRecordInput, type publicationsPageInput, type reviewDecideInput,
   type slotsSaveInput, type slotTakeInput, type trySettleInput } from '../../shared/growth/contract';
@@ -16,6 +19,10 @@ export class GrowthRefused extends Error {
 
 type Db = Pick<SupabaseClient, 'rpc'>;
 type WriteInputs = {
+  growth_simulate_script: z.output<typeof simulateScriptInput>;
+  growth_start_work: z.output<typeof startWorkInput>;
+  growth_simulate_publication: z.output<typeof simulatePublicationInput>;
+  growth_save_copy: z.output<typeof saveCopyInput>;
   growth_accept_goals: z.output<typeof goalsAcceptInput>;
   growth_save_slots: z.output<typeof slotsSaveInput>;
   growth_take_slot: z.output<typeof slotTakeInput>;
@@ -28,6 +35,10 @@ type WriteInputs = {
 export type GrowthWrite = keyof WriteInputs;
 /** Ids and new versions only: the page reads the summary again for everything else. */
 type WriteResults = {
+  growth_simulate_script: { id: string; version: number };
+  growth_start_work: { workItemId: string };
+  growth_simulate_publication: { publicationId: string };
+  growth_save_copy: { id: string; version: number };
   growth_accept_goals: { stageId: string; revision: number; goals: { id: string; platform: string; version: number }[] };
   growth_save_slots: { stageId: string; planRevision: number };
   growth_take_slot: { slotId: string; revision: number; workItemId: string };
@@ -54,7 +65,7 @@ export async function writeGrowth<K extends GrowthWrite>(db: Db, actorId: string
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from });
+  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
   if (!parsed?.success) throw refused('growth_summary', error);
   return parsed.data;
@@ -65,5 +76,33 @@ export async function readGrowthPublications(db: Db, actorId: string, input: z.o
     { a: actorId, b: input.businessId, p_cursor: input.cursor, p_limit: input.limit });
   const parsed = error ? null : publicationsPage.safeParse(data);
   if (!parsed?.success) throw refused('growth_publications_page', error);
+  return parsed.data;
+}
+
+// The database stores the pair atomically. Echo only the normalized fields it accepted, even on retry.
+// A replay identifies its own version, so callers must never roll a newer local version back to it.
+export async function saveWorkCopy(db: Db, actorId: string, input: z.output<typeof saveCopyInput>) {
+  const receipt = copyReceipt.safeParse(await writeGrowth(db, actorId, 'growth_save_copy', input));
+  if (!receipt.success || receipt.data.version !== input.expectedVersion + 1) throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  return {
+    ...receipt.data,
+    ...(input.title !== undefined && { title: input.title }),
+    ...(input.description !== undefined && { description: input.description }),
+  };
+}
+
+export async function readWorkCopy(db: Db, actorId: string, input: z.output<typeof workCopyInput>) {
+  const { data, error } = await db.rpc('growth_work_copy',
+    { a: actorId, b: input.businessId, w: input.workItemId, n: input.version ?? null });
+  const parsed = error ? null : workCopyResult.safeParse(data);
+  if (!parsed?.success) throw refused('growth_work_copy', error);
+  return parsed.data;
+}
+
+export async function readSimulationReceipt(db: Db, actorId: string, input: z.output<typeof simulationReceiptInput>) {
+  const { data, error } = await db.rpc('growth_simulation_receipt',
+    { a: actorId, b: input.businessId, p_id: input.publicationId });
+  const parsed = error ? null : simulationReceiptResult.safeParse(data);
+  if (!parsed?.success) throw refused('growth_simulation_receipt', error);
   return parsed.data;
 }

@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { simulationAllowed, simulationRegistration } from '../firstLoopAccess';
 import { pickerVisibleModules } from '../skills/databaseSource';
 import {throwIfContentErased} from '../accountErasure/content';
 import { z } from "zod";
@@ -121,7 +122,7 @@ export function workbenchService(
     onRaw?.(raw);
     const registrations = registrationSchema
       .array()
-      .parse(raw);
+      .parse(raw).filter(row => row.id !== simulationRegistration && row.workflow.id !== simulationRegistration);
     if (!registrations.length) return registrations;
     if (pickerRead) {
       const page = await pickerVisibleModules(userClient);
@@ -247,6 +248,10 @@ export function workbenchService(
       if (v.action === "publish" || v.action === "saveCandidate") {
         const fixed = await resolve(v.projectId, v.roundId),
           id = await actor();
+        // Resolve the immutable workflow on the server. Re-check even for a replay after revocation.
+        if (fixed.workflow.id === simulationRegistration && !await simulationAllowed(privateClient!, id)) {
+          throw new Error('ARTIFACT_DENIED');
+        }
         const visible = await userClient
           .from("modules")
           .select("id,active")
