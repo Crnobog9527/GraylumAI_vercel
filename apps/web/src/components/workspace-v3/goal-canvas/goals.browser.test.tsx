@@ -214,6 +214,11 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     if (width === 1440) {
       await click('看整个月');
       const month = page.getByRole('dialog', { name: '四周计划' });
+      const headings = month.locator('h4');
+      await ui(headings).toHaveCount(4);
+      const bottoms = await headings.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+      expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThan(1);
+      await ui(headings.first()).toHaveCSS('margin-bottom', '14px');
       await ui(month.locator('li').first()).toHaveCSS('padding', '11px 12px');
       await ui(month.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
       await month.getByRole('button', { name: '关闭', exact: true }).click();

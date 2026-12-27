@@ -3,7 +3,7 @@
 
 import { useRef } from 'react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { MonthGrid, type PlanRow } from './month-grid';
+import { MonthGrid, planIntro, type PlanRow } from './month-grid';
 import s from './plan-dialog.module.css';
 
 export type PlanModal = {
@@ -36,7 +36,7 @@ export function PlanDialog({ modal, slots, startsOn, saving, retry, confirm }: P
       <div className={s.body}>
         <DialogDescription className={s.intro}>
           {slots.length === 12 ? '这个月是测试期。' : '只安排明天起的剩余日期。'}
-          前两周轮流试方向，之后看数据再决定。每条只试一处，才知道哪里起了作用。
+          {planIntro(slots)}每条只试一处，才知道是哪里起了作用。
         </DialogDescription>
         <MonthGrid startsOn={startsOn} slots={slots} compact />
       </div>
