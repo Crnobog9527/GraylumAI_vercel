@@ -77,6 +77,7 @@ const client = `
       const update=input.goals.find(row=>g.platform===row.platform);
       return update?{...g,...update,version:g.version+1}:g;
     })};
+    if(mode==='late') await new Promise(resolve=>test.deliver=resolve);
     if(mode==='lostRead') {
       test.unreadable=true;
       throw Error('offline');
@@ -297,5 +298,29 @@ it('distinguishes X impressions, real zero and incomplete views, and cannot dism
     await ui(page.getByRole('dialog')).toHaveCount(0);
     await ui(page.getByLabel('X 四周展示')).toContainText('0 / 4,500 次展示');
     expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('ignores an earlier receipt after summary confirmation and a second unresolved submission', async () => {
+  const { page, close } = await workspace('mode=late');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await page.waitForFunction('!!window.scenario.deliver');
+    await scenario(page, 'refresh()');
+    await click(page, '调整 TikTok 目标');
+    await page.getByRole('textbox').fill('4000');
+    await click(page, '预览调整');
+    await scenario(page, 'mode = "offline"');
+    await click(page, '确认调整');
+    await ui(button(page, '核对并重试原请求')).toBeEnabled();
+    await scenario(page, 'deliver()');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标', { timeout: 1500 });
+    await click(page, '核对并重试原请求');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    const sent = await requests(page);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual(sent[1]);
   } finally { await close(); }
 }, 15000);

@@ -24,10 +24,19 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
   const brand = brands.data?.find(row => row.businessId === businessId && !row.isArchived);
   const version = !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length ? brand.currentSourceVersionId : null;
   const [pending, setPending] = useState<Request | null>(() => recover(businessId));
+  // A summary can confirm a write before its receipt arrives. Never let a late receipt close a newer editor.
+  const activeId = useRef(pending?.requestId);
+  const lock = (request: Request) => {
+    activeId.current = request.requestId;
+    remember(request);
+    setPending(request);
+  };
   const [editing, edit] = useState<Goal | null>(null);
   const [notice, notify] = useState('');
   const trigger = useRef<HTMLButtonElement | null>(null);
   const finish = (command: Request, message: string) => {
+    if (activeId.current !== command.requestId) return;
+    activeId.current = undefined;
     remember(command, true);
     setPending(null);
     edit(null);
@@ -65,7 +74,7 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
       </div>
     )}
     {editing && <Editor facts={facts} goal={editing} version={version} readOnly={readOnly}
-      pending={pending} lock={request => { remember(request); setPending(request); }}
+      pending={pending} lock={lock}
       finish={finish} close={() => edit(null)} restoreFocus={() => trigger.current?.focus()} />}
   </>;
 }
@@ -165,7 +174,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         }
         setError(uncertain);
         const result = await utils.client.growth.summary.query({ businessId });
-        if (result.businessId === businessId) utils.growth.summary.setData({ businessId }, result);
+        if (canSend.current && result.businessId === businessId) utils.growth.summary.setData({ businessId }, result);
         return;
       }
       finish(request, name(goal) + (pending ? ' 原调整已确认，以最新目标为准。' : ' 目标已保存。'));
