@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.report_account_finalize(p_actor_id uuid, p_exe
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE src jsonb; doc jsonb; did uuid; pid uuid; chosen uuid; vid uuid; business uuid; receipt jsonb;
- ac opc_accounts; binding opc_account_strategy_drafts; old_binding opc_account_strategy_drafts; result jsonb; root uuid;
+ ac opc_accounts; binding opc_account_strategy_drafts; result jsonb;
  receipt_id uuid:=md5('report-account:'||p_request_id::text)::uuid;
 BEGIN
  -- Same actor and handoff fences as publish_monitor_account_add. Never upgrade a shared profile lock.
@@ -28,10 +28,14 @@ BEGIN
  IF src->>'finalized'='true' THEN RAISE EXCEPTION 'REPORT_ALREADY_FINALIZED'; END IF;
  IF did IS NULL OR opc_draft_readonly(p_actor_id,did) THEN RAISE EXCEPTION 'REPORT_SOURCE_CONFLICT'; END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',did));
+ PERFORM growth_position_fence(p_actor_id,NULL,did,NULL);
  SELECT b.id INTO business FROM opc_draft_businesses m JOIN opc_businesses b ON b.id=m.business_id
  WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR UPDATE OF b,m;
  IF business IS NULL THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
- SELECT * INTO binding FROM opc_account_strategy_drafts WHERE draft_id=did AND actor_id=p_actor_id;
+ IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.draft_id=did AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=business AND strategy_version=1)
+ THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
+ SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=did AND actor_id=p_actor_id;
  IF p_target->>'kind'='existing' THEN
   chosen:=(p_target->>'projectId')::uuid;
   SELECT * INTO ac FROM opc_accounts WHERE project_id=chosen AND actor_id=p_actor_id AND business_id=business AND erased_at IS NULL FOR UPDATE;
@@ -40,8 +44,7 @@ BEGIN
    RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(report_account_choices(p_actor_id,did)->'accounts') x
    WHERE x->>'projectId'=chosen::text AND x->>'uiRevision'=p_target->>'uiRevision') THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
-  SELECT * INTO old_binding FROM opc_account_strategy_drafts WHERE account_project_id=chosen AND current FOR UPDATE;
-  root:=coalesce(old_binding.root_source_version_id,ac.source_version_id);
+  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.account_project_id=chosen AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  ELSIF p_target->>'kind'='new' AND binding.draft_id IS NULL THEN
   IF coalesce(p_target->>'platform','') NOT IN ('x','youtube','tiktok','instagram','facebook','threads','linkedin','pinterest','bluesky','douyin')
    OR coalesce(p_target->>'account','') !~ '^[a-z0-9][a-z0-9._:-]{0,127}$' THEN RAISE EXCEPTION 'REPORT_ACCOUNT_REQUIRED'; END IF;
@@ -56,10 +59,8 @@ BEGIN
   chosen:=(result->>'accountProjectId')::uuid;
  ELSIF binding.draft_id IS NULL THEN
   -- A prior account-specific draft remains in history. Never replace a pending revision.
-  UPDATE opc_account_strategy_drafts SET current=false WHERE account_project_id=chosen AND actor_id=p_actor_id AND current;
+  UPDATE opc_account_strategy_drafts SET current=false WHERE ownership='revision' AND account_project_id=chosen AND actor_id=p_actor_id AND current;
   UPDATE opc_accounts SET source_version_id=vid,revision=revision+1 WHERE project_id=chosen AND actor_id=p_actor_id RETURNING * INTO ac;
-  INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision)
-   VALUES(chosen,did,p_actor_id,root,vid,ac.revision);
  END IF;
  -- Existing bound revisions are already advanced by artifact_transition. Check the same visibility as the library.
  IF NOT EXISTS(SELECT 1 FROM opc_accounts a WHERE a.project_id=chosen AND a.actor_id=p_actor_id AND a.business_id=business

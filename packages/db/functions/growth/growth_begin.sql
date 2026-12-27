@@ -15,8 +15,15 @@ BEGIN
  PERFORM publish_monitor_actor(a);
  SELECT * INTO r FROM growth_requests WHERE actor_id=a AND request_id=(p->>'requestId')::uuid;
  IF r.actor_id IS NOT NULL THEN
+  IF r.deleted THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF r.command<>p_command OR r.input_hash<>encode(sha256(convert_to(p::text,'utf8')),'hex') THEN
    PERFORM growth_refuse('GROWTH_REQUEST_REUSED'); END IF;
+  IF r.durable THEN
+   IF NOT EXISTS(SELECT FROM opc_businesses o WHERE o.id=r.business_id AND o.actor_id=a AND o.erased_at IS NULL)
+    OR EXISTS(SELECT FROM artifact_versions v WHERE v.id=ANY(r.object_ids) AND NOT growth_position_source(a,r.business_id,v.id))
+    THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   IF p_command='start_work' THEN PERFORM growth_work(a,r.business_id,(r.result->>'workItemId')::uuid); END IF;
+  END IF;
   RETURN r.result;
  END IF;
  PERFORM 1 FROM opc_businesses WHERE id=(p->>'businessId')::uuid AND actor_id=a AND archived_at IS NULL FOR SHARE;

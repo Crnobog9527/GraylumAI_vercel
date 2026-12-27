@@ -34,7 +34,7 @@ BEGIN
       AND revision.request_id=revision.round_id AND revision.action='opc_revision'
       AND prior.steps->info.key->'information'->(field->>'id')->>'status'='confirmed')
   ),'[]'::jsonb))) INTO information FROM jsonb_each(projection_result->'information') info;
-  SELECT * INTO binding FROM opc_account_strategy_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
+  SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=p_draft_id AND actor_id=p_actor_id;
   IF binding.draft_id IS NOT NULL THEN
    SELECT r.* INTO source_r FROM artifact_versions v JOIN artifact_rounds r ON r.id=v.round_id WHERE v.id=binding.base_source_version_id;
    SELECT jsonb_object_agg(step->>'id',jsonb_build_object('title',step->>'title','schema',step->'information','values',source_r.steps->(step->>'id')->'information'))

@@ -27,8 +27,10 @@ BEGIN
   SELECT * INTO root_p FROM artifact_projects WHERE id=target AND actor_id=a;
   IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
   projects:=ARRAY[root_p.id];deleted:=root_p.content_deleted_at IS NOT NULL OR root_p.erased_at IS NOT NULL;
+  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=a AND x.account_project_id=root_p.id
+   AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
   -- Account-specific strategy drafts are private copies in separate projects.
-  projects:=projects||ARRAY(SELECT d.project_id FROM opc_account_strategy_drafts b
+  projects:=projects||ARRAY(SELECT d.project_id FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b
    JOIN opc_drafts d ON d.draft_id=b.draft_id JOIN artifact_projects p ON p.id=d.project_id
    WHERE b.account_project_id=root_p.id AND b.actor_id=a AND d.actor_id=a AND p.actor_id=a);
   versions:=ARRAY(SELECT id FROM artifact_versions WHERE project_id=ANY(projects) ORDER BY id);
@@ -94,6 +96,7 @@ BEGIN
   SELECT 'account' kind,p.project_id id FROM opc_accounts p WHERE p.actor_id=a AND p.source_version_id=ANY(versions)
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
    WHERE p.actor_id=a AND i.source_version_id=ANY(versions)
+  UNION SELECT 'work_item',i.work_item_id FROM opc_items i WHERE i.account_project_id=target AND k='artifact'
   UNION SELECT 'reference',r.project_id FROM artifact_work_references r JOIN artifact_projects p ON p.id=r.project_id
    WHERE p.actor_id=a AND r.source_version_id=ANY(versions)
   UNION SELECT 'content',c.id FROM opc_content_versions c WHERE c.actor_id=a AND NOT c.id=ANY(content_ids)

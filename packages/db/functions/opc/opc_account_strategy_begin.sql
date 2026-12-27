@@ -13,6 +13,7 @@ DECLARE a opc_accounts;binding opc_account_strategy_drafts;d opc_drafts;source_d
  states jsonb;st jsonb;original jsonb;seed jsonb;values_now jsonb;field jsonb;k text;changed text[]:='{}';
  existing boolean:=false;untouched boolean;pass integer;ev uuid:=gen_random_uuid();payload jsonb;descriptor jsonb;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,NULL,p_account_project_id);
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('projectId',p_account_project_id)); END IF;
 
@@ -25,15 +26,16 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  IF p_request_id IS NULL OR p_account_project_id IS NULL THEN RAISE EXCEPTION 'OPC_INPUT';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text||p_account_project_id::text,125));
+ IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.account_project_id=p_account_project_id AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  SELECT * INTO a FROM opc_accounts WHERE project_id=p_account_project_id AND actor_id=p_actor_id FOR UPDATE;
  IF a.project_id IS NULL OR NOT opc_source_allowed(p_actor_id,a.source_version_id) THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT * INTO d FROM opc_drafts WHERE actor_id=p_actor_id AND request_id=p_request_id;
  IF d.draft_id IS NOT NULL THEN
-  IF NOT EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE draft_id=d.draft_id AND account_project_id=p_account_project_id)
+  IF NOT EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=d.draft_id AND account_project_id=p_account_project_id)
    THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;
   RETURN jsonb_build_object('draftId',d.draft_id,'roundId',d.round_id);
  END IF;
- SELECT * INTO binding FROM opc_account_strategy_drafts WHERE account_project_id=p_account_project_id AND current FOR UPDATE;
+ SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND account_project_id=p_account_project_id AND current FOR UPDATE;
  IF binding.draft_id IS NOT NULL THEN
   SELECT * INTO d FROM opc_drafts WHERE draft_id=binding.draft_id AND actor_id=p_actor_id;
   PERFORM 1 FROM artifact_projects WHERE id=d.project_id FOR UPDATE;
@@ -67,8 +69,8 @@ BEGIN
   INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps)
    VALUES(round,project,source_r.revision_id,source_r.package_hash,source_r.workflow,source_r.workflow_hash,source_r.template_hash,'{}') RETURNING * INTO r;
   IF binding.draft_id IS NOT NULL THEN UPDATE opc_account_strategy_drafts SET current=false WHERE draft_id=binding.draft_id;END IF;
-  INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision)
-   VALUES(a.project_id,d.draft_id,p_actor_id,coalesce(binding.root_source_version_id,source_v.id),source_v.id,a.revision);
+  INSERT INTO opc_account_strategy_drafts(ownership,account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision)
+   VALUES('revision',a.project_id,d.draft_id,p_actor_id,coalesce(binding.root_source_version_id,source_v.id),source_v.id,a.revision);
  END IF;
  IF source_v.project_id=d.project_id THEN RAISE EXCEPTION 'OPC_SOURCE_DENIED';END IF;
  -- One local revision evidence references the exact immutable source. The

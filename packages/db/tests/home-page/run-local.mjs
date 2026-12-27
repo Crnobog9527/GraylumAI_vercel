@@ -47,7 +47,7 @@ try {
   await query('UPDATE bill2_drafts SET revoked=true WHERE id=$1', [await draftOf(revoked)]);
   // An account whose current strategy binding points at another draft reports that draft (opc_library's override).
   await query(`INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,
-    base_source_version_id,base_account_revision,current) VALUES($1,$2,$3,$4,$4,1,true)`,
+    base_source_version_id,base_account_revision,current,ownership) VALUES($1,$2,$3,$4,$4,1,true,'revision')`,
   [await accountOf(rebound), await draftOf(target), actor, rebound.version]);
   await query("UPDATE profiles SET is_deleted='true' WHERE id=$1", [deleted]);
 

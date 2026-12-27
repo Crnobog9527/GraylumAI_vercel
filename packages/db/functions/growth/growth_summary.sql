@@ -40,7 +40,8 @@ BEGIN
   'stage',CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id',s.id,'number',s.number,'startsOn',s.starts_on,'timeZone',s.time_zone,
    'revision',s.revision,'planRevision',s.plan_revision) END,
   'goals',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',g.id,'platform',g.platform,'version',g.version,'weeks',to_jsonb(g.weeks),'source',g.source,
-    'positioningVersionId',g.positioning_version_id,'confirmedAt',g.confirmed_at) ORDER BY g.platform),'[]')
+    'positioningVersionId',g.positioning_version_id,'confirmedAt',g.confirmed_at) ||
+     CASE WHEN g.binding_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('bindingId',g.binding_id) END ORDER BY g.platform),'[]')
    FROM (SELECT DISTINCT ON (platform) * FROM growth_goals WHERE stage_id=s.id ORDER BY platform,version DESC) g),
   'slots',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'revision',l.revision,'platforms',to_jsonb(l.platforms),'plannedOn',l.planned_on,
     'direction',l.direction,'title',l.title,'state',l.state,'workItemId',l.work_item_id) ORDER BY l.planned_on,l.id),'[]')
@@ -76,6 +77,11 @@ CREATE OR REPLACE FUNCTION public.growth_summary(a uuid, b uuid, p_from date, p_
 AS $function$
 DECLARE result jsonb:=growth_summary(a,b,p_from); s growth_stages;
 BEGIN
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1 AND erased_at IS NULL) THEN
+  result:=result||jsonb_build_object('bindings',(SELECT coalesce(jsonb_object_agg(l.platform,l.id),'{}')
+   FROM growth_strategy_bindings l WHERE l.actor_id=a AND l.business_id=b AND l.current
+   AND growth_position_valid(a,b,l.account_project_id,l.id)));
+ END IF;
  IF NOT p_engagement THEN RETURN result; END IF;
  SELECT * INTO s FROM growth_stages WHERE id=(result#>>'{stage,id}')::uuid;
  IF NOT FOUND THEN RETURN result || '{"engagement":[]}'::jsonb; END IF;

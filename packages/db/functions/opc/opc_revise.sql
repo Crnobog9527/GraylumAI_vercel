@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.opc_revise(p_actor_id uuid, p_draft_id uuid, p
 AS $function$
 DECLARE d opc_drafts;binding opc_account_strategy_drafts;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,p_draft_id,NULL);
+ IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.draft_id=p_draft_id AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
 
@@ -17,9 +19,9 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  SELECT * INTO d FROM opc_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
  IF d.draft_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
- PERFORM 1 FROM opc_accounts a JOIN opc_account_strategy_drafts asd ON asd.account_project_id=a.project_id
+ PERFORM 1 FROM opc_accounts a JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') asd ON asd.account_project_id=a.project_id
   WHERE asd.draft_id=p_draft_id AND asd.actor_id=p_actor_id AND a.actor_id=p_actor_id FOR UPDATE OF a;
- SELECT * INTO binding FROM opc_account_strategy_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id FOR UPDATE;
+ SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=p_draft_id AND actor_id=p_actor_id FOR UPDATE;
  IF binding.draft_id IS NOT NULL AND NOT binding.current AND NOT EXISTS(
   SELECT 1 FROM artifact_requests WHERE project_id=d.project_id AND request_id=p_request_id
    AND action='opc_revision' AND payload->>'fromRoundId'=p_expected_round_id::text

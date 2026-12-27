@@ -8,8 +8,9 @@ CREATE OR REPLACE FUNCTION public.opc_handoff(p_actor_id uuid, p_draft_id uuid, 
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE d opc_drafts;p opc_plans;h opc_handoffs;ac opc_accounts;v artifact_versions;src artifact_projects;item jsonb;target jsonb;req jsonb;result jsonb:='[]';wid uuid;binding jsonb;olditem opc_items;
+DECLARE d opc_drafts;p opc_plans;h opc_handoffs;ac opc_accounts;v artifact_versions;src artifact_projects;item jsonb;target jsonb;req jsonb;result jsonb:='[]';wid uuid;binding jsonb;olditem opc_items; managed uuid;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,p_draft_id,NULL);
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
 
@@ -21,10 +22,12 @@ BEGIN
  IF FOUND THEN IF h.payload<>req THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;RETURN h.result;END IF;
  SELECT * INTO d FROM opc_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
  IF d.draft_id IS NULL OR p_request_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
+ SELECT o.id INTO managed FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id
+  WHERE m.draft_id=p_draft_id AND o.actor_id=p_actor_id AND o.strategy_version=1;
  SELECT * INTO src FROM artifact_projects WHERE id=d.project_id FOR UPDATE;
  SELECT * INTO p FROM opc_plans WHERE id=p_plan_id AND draft_id=d.draft_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p.source_version_id AND project_id=d.project_id;
- IF p.id IS NULL OR NOT opc_source_allowed(p_actor_id,v.id) OR v.version<>src.current_version
+ IF p.id IS NULL OR NOT opc_source_allowed(p_actor_id,v.id) OR (v.version<>src.current_version AND managed IS NULL)
   OR p.version<>(SELECT max(version) FROM opc_plans WHERE draft_id=d.draft_id) THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
  IF jsonb_typeof(p_accounts) IS DISTINCT FROM 'array' OR jsonb_array_length(p_accounts) NOT BETWEEN 1 AND 8 THEN RAISE EXCEPTION 'OPC_ACCOUNTS_INVALID';END IF;
  IF jsonb_array_length(p_accounts)<>(SELECT count(DISTINCT (x->>'platform',x->>'account')) FROM jsonb_array_elements(p_accounts) x)
@@ -32,13 +35,19 @@ BEGIN
  FOR target IN SELECT * FROM jsonb_array_elements(p_accounts) ORDER BY value->>'platform',value->>'account' LOOP
   IF target-ARRAY['platform','account','expectedRevision']<>'{}' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(p.body) x WHERE x->>'platform'=target->>'platform' AND x->>'account'=target->>'account') THEN RAISE EXCEPTION 'OPC_ACCOUNTS_INVALID';END IF;
   SELECT * INTO ac FROM opc_accounts WHERE actor_id=p_actor_id AND platform=target->>'platform' AND account_key=target->>'account' FOR UPDATE;
+  IF (managed IS NOT NULL OR EXISTS(SELECT FROM opc_businesses WHERE id=ac.business_id AND strategy_version=1))
+   AND NOT EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.account_project_id=ac.project_id AND l.business_id=managed
+    AND l.effective_version_id=v.id AND growth_position_valid(p_actor_id,managed,ac.project_id,l.id))
+  THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
   IF ac.project_id IS NULL THEN
    IF target->>'expectedRevision' IS NOT NULL THEN RAISE EXCEPTION 'OPC_ACCOUNT_CONFLICT';END IF;
    INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind,work_title) VALUES(gen_random_uuid(),p_actor_id,src.module_id,src.skill_id,'account',target->>'account') RETURNING id INTO ac.project_id;
    INSERT INTO opc_accounts(project_id,actor_id,platform,account_key,source_version_id) VALUES(ac.project_id,p_actor_id,target->>'platform',target->>'account',v.id) RETURNING * INTO ac;
   ELSE
    IF ac.revision IS DISTINCT FROM (target->>'expectedRevision')::bigint THEN RAISE EXCEPTION 'OPC_ACCOUNT_CONFLICT';END IF;
-   UPDATE opc_accounts SET source_version_id=v.id,revision=revision+1 WHERE project_id=ac.project_id RETURNING * INTO ac;
+   IF managed IS NULL THEN
+    UPDATE opc_accounts SET source_version_id=v.id,revision=revision+1 WHERE project_id=ac.project_id RETURNING * INTO ac;
+   END IF;
   END IF;
   FOR item IN SELECT * FROM jsonb_array_elements(p.body) x WHERE x->>'platform'=ac.platform AND x->>'account'=ac.account_key LOOP
    SELECT * INTO olditem FROM opc_items WHERE plan_id=p.id AND item_key=(item->>'id')::uuid;

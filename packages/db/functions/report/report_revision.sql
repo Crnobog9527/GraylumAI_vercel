@@ -24,7 +24,7 @@ BEGIN
  IF NOT bill2_scope_allowed(p_actor_id,jsonb_build_object('kind','positioning_draft','draftId',p_draft_id)) THEN
   RAISE EXCEPTION 'REPORT_REVISION_DENIED'; END IF;
  -- Account strategy drafts keep their own edit flow and lock order (0135).
- IF EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE draft_id=d.draft_id) THEN RAISE EXCEPTION 'REPORT_REVISION_UNSUPPORTED'; END IF;
+ IF EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=d.draft_id) THEN RAISE EXCEPTION 'REPORT_REVISION_UNSUPPORTED'; END IF;
  SELECT * INTO p FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id FOR UPDATE;
  IF p.id IS NULL THEN RAISE EXCEPTION 'REPORT_REVISION_DENIED'; END IF;
  IF p.erased_at IS NOT NULL OR p.content_deleted_at IS NOT NULL THEN RAISE EXCEPTION 'CONTENT_ERASED'; END IF;

@@ -26,7 +26,7 @@ BEGIN
    WHERE db.draft_id = d.draft_id;
   IF b.archived_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_MENTOR_ARCHIVED' USING ERRCODE='42501'; END IF;
   IF p_mentor->'sourceChecked' IS DISTINCT FROM 'true'::jsonb AND (b.current_source_version_id IS NOT NULL
-      OR EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE draft_id = d.draft_id)) THEN
+      OR EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id = d.draft_id)) THEN
     RAISE EXCEPTION 'TURN_SOURCE_CHECK_REQUIRED' USING ERRCODE='42501';
   END IF;
   SELECT * INTO p FROM artifact_projects WHERE id = d.project_id AND actor_id = p_actor_id;

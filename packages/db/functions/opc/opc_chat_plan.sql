@@ -24,7 +24,7 @@ BEGIN
   OR ac.source_version_id IS DISTINCT FROM source_id OR ap.current_version IS DISTINCT FROM v.version
   OR r.state<>'published' OR opc_draft_readonly(a,draft) OR NOT opc_source_allowed(a,source_id)
   OR NOT EXISTS(SELECT FROM opc_draft_businesses b WHERE b.draft_id=draft AND b.business_id=ac.business_id)
-  OR EXISTS(SELECT FROM opc_account_strategy_drafts b WHERE b.account_project_id=account_id AND b.current AND b.draft_id<>draft)
+  OR EXISTS(SELECT FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b WHERE b.account_project_id=account_id AND b.current AND b.draft_id<>draft)
   THEN RAISE EXCEPTION 'OPC_TOPIC_SOURCE_CHANGED'; END IF;
  IF jsonb_typeof(r.workflow->'planResources') IS DISTINCT FROM 'array' OR jsonb_array_length(r.workflow->'planResources')=0
   THEN RAISE EXCEPTION 'OPC_TOPIC_SKILL_MISSING'; END IF;
