@@ -24,7 +24,11 @@ export function findWork(library: Library | undefined, businessId: string, workI
 
 // Project names onto a view only. The original slot still controls report matching
 // and the cached growth summary remains untouched.
-export function withWorkNames(facts: GrowthSummary, library: Library | undefined): GrowthSummary {
+export function withWorkNames(facts: GrowthSummary, library: Library | string | undefined): GrowthSummary {
+  if (typeof library === 'string') {
+    return { ...facts, slots: facts.slots.map(slot => slot.workItemId
+      ? { ...slot, planTitle: slot.title, title: library } : slot) };
+  }
   const brand = library?.businesses.find(b => b.businessId === facts.businessId);
   if (!brand) return facts;
   const names = new Map<string, string>();

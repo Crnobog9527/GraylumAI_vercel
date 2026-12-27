@@ -84,7 +84,9 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
     enabled: !!hasWorks, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
-  const names = hasWorks && library.isFetchedAfterMount && !library.isError ? library.data : undefined;
+  // The plan can arrive before the library. A cached title may predate a rename.
+  const names = !hasWorks ? undefined : library.isError ? '作品名暂不可用'
+    : library.isFetchedAfterMount && library.data ? library.data : '正在读取作品名…';
   const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
   if (membership.isError) return <main className={styles.pane}>
     <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>
