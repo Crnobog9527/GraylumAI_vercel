@@ -1,0 +1,27 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.dialog > header { gap: 12px; }
+.dialog > header h3 { margin-right: auto; font-weight: 600; font-size: 16px; }
+.dialog button { cursor: pointer; }
+.dialog button:disabled { opacity: .5; cursor: default; }
+.dialog .primary { background: #262626; color: white; border-color: #262626; border-radius: 9px; }
+.dialog .edit { font-size: 12px; border: none; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; }
+.dialog:has(.editor) { width: min(94vw, 540px); }
+.editor, .editor fieldset, .compare { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.editor { font-size: 14px; line-height: 1.6; }
+.editor h2 { font-size: 19px; font-weight: 600; }
+.editor :is(p, small), .compare del { color: #626262; font-size: 13px; }
+.editor h2 + p { margin-top: -10px; }
+.editor label { display: block; }
+.editor label small { float: right; }
+.editor :is(textarea, input, select) {
+  display: block; width: 100%; margin-top: 5px; border: 1px solid #dcdcd9; border-radius: 9px;
+  padding: 9px 11px; background: #fff; resize: vertical; font-size: 14px;
+}
+.editor footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; border-top: 1px solid #ededed; padding-top: 14px; }
+.editor footer button { min-height: 36px; border-radius: 9px; }
+.compare, .notice { border-radius: 12px; background: #f7f6f3; padding: 14px; gap: 4px; }
+.compare strong { font-weight: 500; }
+.editor [role=alert], .dialog .notice { color: #794618; }
+.dialog .notice { margin-bottom: 12px; }
+.editor h2:focus, .dialog h3:focus { outline: none; }
+@media (max-width: 1199px) { .desktop { display: none; } }
