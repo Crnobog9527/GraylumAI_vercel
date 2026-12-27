@@ -1,6 +1,6 @@
 -- Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
 -- Repeatable, compatible with existing callers. No data or grant changes.
--- Roll back by restoring both pre-0589 function definitions together.
+-- Roll back by restoring both pre-0592 function definitions together.
 -- A publication holds the profile lock and needs KEY SHARE on the item. A save
 -- holds the item and needs KEY SHARE on the profile. Neither the save nor its
 -- insert guard changes the item key. NO KEY UPDATE serializes edits and type
