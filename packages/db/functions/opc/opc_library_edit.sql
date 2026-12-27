@@ -20,16 +20,18 @@ BEGIN
  IF FOUND THEN IF saved.payload<>payload THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;RETURN saved.result;END IF;
  IF p_target='business' THEN
   IF p_patch-ARRAY['name']<>'{}' OR char_length(trim(coalesce(p_patch->>'name',''))) NOT BETWEEN 1 AND 120 THEN RAISE EXCEPTION 'OPC_LIBRARY_INVALID';END IF;
+  PERFORM 1 FROM profiles WHERE id=p_actor_id FOR KEY SHARE;
   UPDATE opc_businesses SET name=trim(p_patch->>'name'),revision=revision+1 WHERE id=p_target_id AND actor_id=p_actor_id AND revision=p_expected_revision RETURNING * INTO b;
   IF b.id IS NULL THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;result:=jsonb_build_object('revision',b.revision);
  ELSIF p_target='account' THEN
   IF p_patch-ARRAY['stage']<>'{}' OR coalesce(p_patch->>'stage','') NOT IN ('unknown','starting','growing','mature') THEN RAISE EXCEPTION 'OPC_LIBRARY_INVALID';END IF;
+  PERFORM 1 FROM profiles WHERE id=p_actor_id FOR KEY SHARE;
   UPDATE opc_accounts SET stage=p_patch->>'stage',revision=revision+1 WHERE project_id=p_target_id AND actor_id=p_actor_id AND revision=p_expected_revision RETURNING * INTO a;
   IF a.project_id IS NULL THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;result:=jsonb_build_object('revision',a.revision);
  ELSIF p_target='item' THEN
   IF (p_patch ? 'contentType' AND coalesce(p_patch->>'contentType','') NOT IN ('article','image_text','video','unknown')) OR p_patch-ARRAY['title','brief','day','contentType']<>'{}' OR char_length(trim(coalesce(p_patch->>'title',''))) NOT BETWEEN 1 AND 160
    OR char_length(trim(coalesce(p_patch->>'brief',''))) NOT BETWEEN 1 AND 2000 OR coalesce(p_patch->>'day','')!~'^\d{4}-\d{2}-\d{2}$' THEN RAISE EXCEPTION 'OPC_LIBRARY_INVALID';END IF;
-  SELECT wi.* INTO i FROM opc_items wi JOIN artifact_projects p ON p.id=wi.work_item_id WHERE wi.work_item_id=p_target_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,wi.source_version_id) FOR UPDATE OF wi;
+  SELECT wi.* INTO i FROM opc_items wi JOIN artifact_projects p ON p.id=wi.work_item_id WHERE wi.work_item_id=p_target_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,wi.source_version_id) FOR NO KEY UPDATE OF wi;
   IF i.work_item_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
   SELECT * INTO ed FROM opc_item_edits WHERE work_item_id=i.work_item_id FOR UPDATE;
   current_revision:=coalesce(ed.revision,1);
@@ -37,6 +39,7 @@ BEGIN
   title:=trim(p_patch->>'title');
   INSERT INTO opc_item_edits(work_item_id,revision,title,brief,day,content_type) VALUES(i.work_item_id,current_revision+1,title,trim(p_patch->>'brief'),(p_patch->>'day')::date,coalesce(p_patch->>'contentType',opc_item_content_type(i.work_item_id)))
    ON CONFLICT(work_item_id) DO UPDATE SET revision=excluded.revision,title=excluded.title,brief=excluded.brief,day=excluded.day,content_type=excluded.content_type RETURNING * INTO ed;
+  PERFORM 1 FROM profiles WHERE id=p_actor_id FOR KEY SHARE;
   UPDATE artifact_projects SET work_title=title WHERE id=i.work_item_id;
   SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','work_item','projectId',i.account_project_id,'workItemId',i.work_item_id);
   SELECT coalesce(max(revision),0) INTO n FROM runtime_scope_material WHERE session_id=s.id;
