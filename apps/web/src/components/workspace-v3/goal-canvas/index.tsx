@@ -16,6 +16,7 @@ import { WeekRail, weekAgenda } from '../week-rail';
 import workspace from '../workspace-v3.module.css';
 import { fresh, Positioning } from './positioning';
 import { TaskProgress, updateStreak } from './tasks';
+import { AdjustGoal } from './adjust-goal';
 import { GoalProgress } from './progress';
 import s from './goals.module.css';
 
@@ -166,6 +167,7 @@ function Coach({ page }: { page: LoopPageProps }) {
             <h3>{chapter[1]}</h3>
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>
+          {selected === current && <AdjustGoal facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
           {selected === current && <GoalProgress facts={facts} scope={platform} />}
           {selected === current && !goals.length && <p>这个平台还没有目标。</p>}
         </section>

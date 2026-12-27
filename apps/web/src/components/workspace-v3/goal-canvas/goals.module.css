@@ -75,6 +75,7 @@
 .chapter, .progress, .tasks, .week { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .chapter h3 { font-size: 17px; margin: 1px 0 2px; }
 .chapter p { color: #6b6b6b; font-size: 13px; }
+.chapter p[data-warning=true] { color: #9a4320; }
 .progress { gap: 12px; }
 .total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; color: #6b6b6b; }
 .total small { flex-basis: 100%; }

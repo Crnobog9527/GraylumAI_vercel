@@ -1,0 +1,423 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { writeFileSync } from 'node:fs';
+import { chromium, expect as ui, type Browser, type Page } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
+
+const client = `
+  import { useSyncExternalStore } from 'react';
+  const params = new URLSearchParams(location.search);
+  const id = '30000000-0000-4000-a000-000000000000';
+  const version = '40000000-0000-4000-a000-000000000000';
+  const other = '50000000-0000-4000-a000-000000000000';
+  const today = '2026-12-31';
+  const platforms = ['instagram','tiktok', ...(params.has('x') ? ['x'] : [])];
+  const brand = { id, name: '陶艺手记', asOf: today, works: [], platforms: platforms.map(platform => ({
+    platform, name: '手作', handle: null, fans: 300, weekNewFans: null, readOn: null,
+  })) };
+  window.testAccess = {enabled:true};
+  window.testSummary = {source:'live', brands:[brand, { ...brand, id:other, name:'木艺手记' }]};
+  const businessId = params.get('business') === other ? other : id;
+  const startsOn = '2026-12-18';
+  const stage = { id:'stage', startsOn, number:1, revision:4, planRevision:1, timeZone:'Asia/Shanghai' };
+  const asOf = today + 'T12:00:00Z';
+  const goals = platforms.map((platform,index) => ({
+    id: platform, platform, version:2, source:'suggested', positioningVersionId: params.has('missing') ? null : version,
+    weeks:index === 0 ? [1000,2000,3000,4000] : [500,1000,1500,2000], confirmedAt:asOf
+  }));
+  let snapshot = { businessId, today:params.has('ended') ? '2027-01-15' : today, asOf, stage, goals,
+    slots:[{id:'s',platforms:['instagram'],revision:1,state:'open',plannedOn:today,title:'上釉试色',direction:'陶艺',workItemId:null}],
+    connections:platforms.map(platform => ({platform,id:platform,status:'connected',readThrough:today,lastSuccessAt:asOf})),
+    daysFrom:startsOn, days:platforms.map((platform,i) => ({platform,metric:i===2?'impressions':'views',on:'2026-12-22',
+      posts:1,unread:0,value:[6000,9000,0][i]})), tries:[],lessons:[],publications:[],waiting:[],undated:[] };
+  if (params.has('partial')) snapshot.days[1] = {...snapshot.days[1],unread:1,value:1000};
+  let businesses = [{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:params.has('old')?other:version}];
+  let level = params.has('free')?'free':'gold';
+  const readers = new Set();
+  let cache = { snapshot, businesses, level };
+  const refresh = () => {
+    cache = { snapshot, businesses, level };
+    readers.forEach(fn => fn());
+  };
+  const current = () => useSyncExternalStore(fn => {readers.add(fn); return () => readers.delete(fn)}, () => cache);
+  window.scenario = {
+    requests:[], mode:params.get('mode'), refresh,
+    get data() { return snapshot; },
+    date(day) { snapshot = {...snapshot,today:day} },
+    member(v) {level=v},
+    replace() {businesses=[{...businesses[0],currentSourceVersionId:other}]},
+    reconfirmElsewhere() {
+      businesses=[{...businesses[0],currentSourceVersionId:other}];
+      snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
+        goals:snapshot.goals.map(g=>({...g,version:g.version+1,positioningVersionId:other,source:'revision'}))};
+      refresh();
+    },
+    conflict() {snapshot={...snapshot,stage:{...stage,revision:5},goals:goals.map((g,i)=>i?g:{...g,version:3,weeks:[1000,2000,3000,5000]})}},
+  };
+  trpc.opc.businesses.useQuery = () => answer(current().businesses);
+  trpc.opc.read = { useQuery: () => answer({ draftId:'draft', snapshot:{state:'published'},
+    report:{available:true,id:businesses[0].currentSourceVersionId,report:{generatedReport:{data:{data:{
+      platforms:[{role:'main',platform:'Instagram'}],content:{pillars:['陶艺']},topics:[{title:'上釉试色'}]
+    }}}}} }) };
+  trpc.user.getEntitlements.useQuery = () => answer({level:current().level});
+  trpc.growth.summary.useQuery = () => answer(current().snapshot);
+  trpc.useUtils = () => ({
+    client:{ growth:{summary:{query:async () => {
+      if(window.scenario.unreadable) throw Error('read offline');
+      return snapshot;
+    }}}, opc:{businesses:{query:async () => businesses}},
+      user:{getEntitlements:{query:async()=>({level})}} },
+    growth:{summary:{setData:refresh,invalidate:refresh}},
+    opc:{businesses:{setData:refresh,invalidate:refresh}},user:{getEntitlements:{invalidate:refresh}},
+  });
+  trpc.growth.acceptGoals = {useMutation:()=>({mutateAsync: async input=>{
+    const test=window.scenario;
+    test.requests.push(structuredClone(input));
+    const mode=test.mode;
+    test.mode=null;
+    if(mode==='reject') throw Error('GROWTH_VERSION_CONFLICT');
+    if(mode==='offline') throw Error('offline');
+    if(mode==='slow') await new Promise(resolve=>test.resume=resolve);
+    if(input.stage.expectedRevision!==snapshot.stage.revision) throw Error('GROWTH_VERSION_CONFLICT');
+    const past = Math.max(0, Math.floor((Date.parse(snapshot.today)-Date.parse(startsOn))/604800000));
+    for (const update of input.goals) {
+      const prior = snapshot.goals.find(g=>g.platform===update.platform);
+      if(update.expectedVersion!==prior.version) throw Error('GROWTH_VERSION_CONFLICT');
+      if(update.positioningVersionId!==businesses[0].currentSourceVersionId) throw Error('GROWTH_POSITIONING_REQUIRED');
+      if(update.weeks.slice(0,past).some((value,i)=>value!==prior.weeks[i])) throw Error('GROWTH_PAST_WEEK_CHANGED');
+    }
+    snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},goals:snapshot.goals.map(g=>{
+      const update=input.goals.find(row=>g.platform===row.platform);
+      return update?{...g,...update,version:g.version+1}:g;
+    })};
+    if(mode==='late') await new Promise(resolve=>test.deliver=resolve);
+    if(mode==='lostRead') {
+      test.unreadable=true;
+      throw Error('offline');
+    }
+    if(mode==='lost') throw Error('offline');
+    return {revision:snapshot.stage.revision};
+  }})};
+`;
+
+let browser: Browser;
+let html: string;
+const shots = process.env.WORKSPACE_V3_SHOTS;
+beforeAll(async () => {
+  html = await buildWorkspacePage(client);
+  if (shots) writeFileSync(shots + '/f3.html', html);
+  browser = await chromium.launch();
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const click = (page: Page, name: string) => button(page, name).click();
+const requests = (page: Page) => page.evaluate('window.scenario.requests') as Promise<unknown[]>;
+const scenario = (page: Page, code: string) => page.evaluate('window.scenario.' + code);
+const shot = async (page: Page, file: string) => {
+  if (shots) {
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: shots + '/' + file + '.png' });
+  }
+};
+async function workspace(query = '', width = 1440) {
+  const tab = await openTab(browser, html, { width });
+  tab.page.setDefaultTimeout(3500);
+  await tab.page.goto(ORIGIN + '/app/workspace?' + query);
+  return tab;
+}
+async function preview(page: Page) {
+  await click(page, '调整 Instagram 目标');
+  await page.getByRole('textbox').fill('8000');
+  await click(page, '预览调整');
+  await ui(button(page, '确认调整')).toBeVisible();
+}
+
+it('previews only one platform, preserves past weeks, rejects invalid amounts and cancels without writing', async () => {
+  const { page, close, errors } = await workspace();
+  try {
+    await ui(page.getByLabel('合计 四周播放')).toContainText('15,000 / 15,000');
+    await ui(page.getByLabel('合计 四周播放')).toContainText('还差 4,000 次');
+    await ui(page.getByText('2 个平台，1 个达标')).toBeVisible();
+    await shot(page, 'before-1440');
+    await click(page, '调整 Instagram 目标');
+    await page.getByRole('textbox').fill('999');
+    await ui(button(page, '预览调整')).toBeDisabled();
+    await ui(page.getByRole('alert')).toContainText('1,000');
+    await page.keyboard.press('Escape');
+    await preview(page);
+    const dialog = page.getByRole('dialog');
+    await ui(dialog).toContainText('不变 · 1,000');
+    await ui(dialog).toContainText('4,000 → 3,110');
+    await shot(page, 'preview-1440');
+    await click(page, '先不改');
+    expect(await requests(page)).toEqual([]);
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(page.getByLabel('合计 四周播放')).toContainText('15,000 / 13,000');
+    expect(await requests(page)).toEqual([expect.objectContaining({
+      stage: { number:1, startsOn:'2026-12-18', timeZone:'Asia/Shanghai', expectedRevision:4 },
+      goals: [{ platform:'instagram', expectedVersion:2, positioningVersionId:'40000000-0000-4000-a000-000000000000',
+        source:'revision', weeks:[1000,1560,2330,3110] }],
+    })]);
+    expect(await scenario(page, 'data.goals[1].version')).toBe(2);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('exposes only reconfirmation on outdated positioning and no adjustment on missing, expired or ended contexts', async () => {
+  const { page, close } = await workspace('old');
+  try {
+    await click(page, '回定位画布重新确认');
+    await ui(button(page, '重新确认目标')).toBeVisible();
+    for (const flag of ['old','missing','ended','free']) {
+      await page.goto(ORIGIN + '/app/workspace?' + flag);
+      await ui(page.getByText('2 个平台，1 个达标')).toBeVisible();
+      await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+      expect(await requests(page)).toEqual([]);
+    }
+  } finally { await close(); }
+}, 20000);
+
+it.each(['replace()', 'conflict()', 'member("free")', 'date("2027-01-01")'])('refuses a stale confirmation after %s', async change => {
+  const { page, close } = await workspace();
+  try {
+    await preview(page);
+    await scenario(page, change);
+    await click(page, '确认调整');
+    await ui(page.getByRole('alert')).toBeVisible();
+    expect(await requests(page)).toEqual([]);
+    if (change.startsWith('date')) {
+      await click(page, '预览调整');
+      await ui(page.getByRole('dialog')).toContainText('不变 · 2,000');
+      await click(page, '确认调整');
+      await ui(page.getByRole('dialog')).toHaveCount(0);
+      expect(await scenario(page, 'data.goals[0].weeks')).toEqual([1000,2000,2140,2860]);
+    }
+  } finally { await close(); }
+}, 15000);
+
+it('keeps an unresolved request immutable on dismissal, date change, refresh, navigation and retry', async () => {
+  const { page, close } = await workspace('mode=offline', 1280);
+  try {
+    await preview(page);
+    await shot(page, 'preview-1280');
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeVisible();
+    await click(page, '稍后核对');
+    await scenario(page, 'date("2027-01-01")');
+    await scenario(page, 'refresh()');
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+    await click(page, '查看这次调整');
+    await ui(page.getByRole('textbox')).toHaveCount(0);
+    await shot(page, 'pending-1280');
+    const first = await requests(page);
+    expect(first).toHaveLength(1);
+    await page.goto(ORIGIN + '/app/workspace?business=50000000-0000-4000-a000-000000000000');
+    await ui(button(page, '调整 TikTok 目标')).toBeVisible();
+    await page.goto(ORIGIN + '/app/workspace?platform=tiktok');
+    await click(page, '查看这次调整');
+    await ui(page.getByRole('dialog')).toContainText('Instagram');
+    await click(page, '再次核对');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    const sent = await requests(page);
+    expect(sent).toEqual(first);
+    expect(sent[0]).toMatchObject({goals:[{platform:'instagram',weeks:[1000,1560,2330,3110]}]});
+    await ui(button(page, '调整 TikTok 目标')).toBeVisible();
+  } finally { await close(); }
+}, 20000);
+
+it.each(['member("free")','replace()'])('retains the unresolved request when %s prohibits retry', async change => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await scenario(page, change);
+    await click(page, '再次核对');
+    await ui(page.getByRole('alert')).toContainText(/定位|会员/);
+    expect(await requests(page)).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await ui(button(page, '查看这次调整')).toBeVisible();
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+  } finally { await close(); }
+}, 15000);
+
+it('reconciles lost success before any replay and unlocks on a definite rejection', async () => {
+  const { page, close } = await workspace('mode=lost');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(page.getByLabel('合计 四周播放')).toContainText('15,000 / 13,000');
+    expect(await requests(page)).toHaveLength(1);
+    expect(await scenario(page, 'data.goals[0].version')).toBe(3);
+    await page.goto(ORIGIN + '/app/workspace?mode=reject');
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(page.getByText(/这次调整未保存/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+  } finally { await close(); }
+}, 15000);
+
+it('locks through lost response and failed reads, then reconciles from a refreshed summary with no second write', async () => {
+  const { page, close } = await workspace('mode=lostRead');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await click(page, '查看这次调整');
+    await scenario(page, 'date("2027-01-01")');
+    await click(page, '再次核对');
+    await ui(page.getByRole('alert')).toContainText('暂时无法核对');
+    await ui(page.getByRole('textbox')).toHaveCount(0);
+    await scenario(page, 'unreadable = false');
+    await scenario(page, 'refresh()');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    await ui(button(page, '调整 TikTok 目标')).toBeVisible();
+    expect(await requests(page)).toHaveLength(1);
+    expect(await scenario(page,'data.goals[0].version')).toBe(3);
+  } finally { await close(); }
+}, 15000);
+
+it('invalidates the editor if the brand changes positioning before preview', async () => {
+  const { page, close } = await workspace();
+  try {
+    await click(page, '调整 Instagram 目标');
+    await page.getByRole('textbox').fill('8000');
+    await scenario(page,'replace()');
+    await click(page, '预览调整');
+    await ui(page.getByRole('alert')).toContainText('定位已变化');
+    await ui(button(page, '预览调整')).toBeDisabled();
+    await click(page, '先不改');
+    await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+    expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('distinguishes X impressions, real zero and incomplete views, and cannot dismiss during a slow write', async () => {
+  const { page, close } = await workspace('x&partial&mode=slow');
+  try {
+    await ui(page.getByLabel('合计 四周播放')).toContainText('数据还没读全');
+    await ui(page.getByLabel('X 四周展示')).toContainText('0 / 5,000 次展示');
+    await click(page, '调整 X 目标');
+    await page.getByRole('textbox').fill('4,502');
+    await click(page, '预览调整');
+    await ui(page.getByRole('dialog')).toContainText('5,000 → 4,500 次展示');
+    await click(page, '确认调整');
+    await page.waitForFunction('!!window.scenario.resume');
+    await page.keyboard.press('Escape');
+    await ui(page.getByRole('dialog')).toBeVisible();
+    await scenario(page, 'resume()');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    await ui(page.getByLabel('X 四周展示')).toContainText('0 / 4,500 次展示');
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('ignores an earlier receipt after summary confirmation and a second unresolved submission', async () => {
+  const { page, close } = await workspace('mode=late');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await page.waitForFunction('!!window.scenario.deliver');
+    await scenario(page, 'refresh()');
+    await click(page, '调整 TikTok 目标');
+    await page.getByRole('textbox').fill('4000');
+    await click(page, '预览调整');
+    await scenario(page, 'mode = "offline"');
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'deliver()');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标', { timeout: 1500 });
+    await click(page, '再次核对');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    const sent = await requests(page);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual(sent[1]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps the uncertain goal locked until explicit positioning reconfirmation, then restores both platforms', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'replace()');
+    await scenario(page, 'refresh()');
+    await ui(button(page, '再次核对')).toBeDisabled();
+    await click(page, '稍后核对');
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+    await click(page, '查看这次调整');
+    await shot(page, 'changed-position');
+    await click(page, '回定位画布重新确认');
+    await ui(button(page, '重新确认目标')).toBeVisible();
+    await click(page, '返回当前阶段');
+    await ui(button(page, '查看这次调整')).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+    await click(page, '查看这次调整');
+    await click(page, '回定位画布重新确认');
+    await click(page, '重新确认目标');
+    await ui(button(page, '重新确认目标')).toHaveCount(0);
+    await click(page, '返回当前阶段');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    await ui(button(page, '调整 TikTok 目标')).toBeEnabled();
+    await shot(page, 'reconfirmed');
+    const sent = await requests(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({goals:[
+      {platform:'instagram', weeks:[1000,2000,3000,4000],expectedVersion:2},
+      {platform:'tiktok', weeks:[500,1000,1500,2000],expectedVersion:2},
+    ]});
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('growth:adjust-goal:')))).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('ends a pending retry if a newer stage revision arrives only during the preflight read', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'conflict()');
+    await click(page, '再次核对');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps a saved adjustment after a lost reply and a later positioning reconfirmation elsewhere', async () => {
+  const { page, close } = await workspace('mode=lostRead');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'reconfirmElsewhere()');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await scenario(page, 'data.goals[0].weeks')).toEqual([1000,1560,2330,3110]);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('replays the identical unresolved request across weeks without changing a closed week', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'date("2027-01-01")');
+    await scenario(page, 'refresh()');
+    await click(page, '再次核对');
+    await ui(page.getByText(/这次调整未保存/)).toBeVisible();
+    const sent = await requests(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(await scenario(page,'data.goals[0].weeks')).toEqual([1000,2000,3000,4000]);
+    await ui(button(page,'调整 Instagram 目标')).toBeEnabled();
+  } finally { await close(); }
+}, 15000);
