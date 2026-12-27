@@ -156,7 +156,7 @@ function AccountArea({ view, origin, facts, paid, retryNames }: {
     <div className={styles.body}>
       <Sidebar><AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} /></Sidebar>
       <div className={styles.center}>
-        <AccountHeader view={view} origin={origin} sample={!facts} writing={tab === 'works' && !!slot?.workItemId}
+        <AccountHeader view={view} origin={origin} sample={!facts} paid={paid} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
         <main key={JSON.stringify([tab, platform, slotId, scheduleDate])} className={styles.pane} data-workspace-pane="">
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
