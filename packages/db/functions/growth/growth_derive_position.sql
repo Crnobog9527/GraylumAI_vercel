@@ -53,12 +53,17 @@ BEGIN
    IF growth_revision_root(a,b,c,ac.source_version_id) IS NULL OR NOT EXISTS(
     SELECT FROM opc_account_strategy_drafts q WHERE q.actor_id=a AND q.account_project_id=c
      AND q.current AND q.ownership='revision' AND q.draft_id=did AND q.base_source_version_id=ac.source_version_id
-     AND q.base_account_revision=ac.revision) OR (v<>ac.source_version_id AND NOT EXISTS(
+     AND q.base_account_revision<=ac.revision) OR (v<>ac.source_version_id AND NOT EXISTS(
       SELECT FROM growth_strategy_bindings cur JOIN growth_strategy_bindings prior ON prior.id=cur.previous_id
       WHERE cur.actor_id=a AND cur.business_id=b AND cur.account_project_id=c AND cur.current AND cur.draft_id=did
        AND prior.actor_id=a AND prior.business_id=b AND prior.account_project_id=c AND prior.draft_id=did
        AND prior.effective_version_id=v AND patch='{}'))
     THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   -- Legacy topic handoff advanced the locked account without changing its source.
+   -- Align only its verified current revision before publishing another round.
+   UPDATE opc_account_strategy_drafts q SET base_account_revision=ac.revision
+    WHERE q.actor_id=a AND q.account_project_id=c AND q.current AND q.ownership='revision'
+     AND q.draft_id=did AND q.base_source_version_id=ac.source_version_id AND q.base_account_revision<ac.revision;
   END IF;
   IF NOT EXISTS(SELECT FROM artifact_rounds WHERE id=previous AND state='published') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   UPDATE opc_drafts SET round_id=rid WHERE draft_id=did;

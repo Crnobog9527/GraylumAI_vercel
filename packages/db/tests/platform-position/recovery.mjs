@@ -42,6 +42,62 @@ async function recovery(db,kind) {
   assert.equal(account.sourceId,brandId);
   assert.equal(account.bio,'');
 }
+async function finishLegacy(db,f,draftId,d) {
+  const {actor,ig}=f;
+  const source=await rpc(db,'report_source',actor,d.session_id,d.project_id,d.round_id);
+  const execution=randomUUID();
+  await insertReportTurn(db,{actor,session:d.session_id,request:execution,body:original,
+    spec:{version:1,projectId:d.project_id,roundId:d.round_id,snapshotHash:source.snapshotHash,
+      packageHash:'b'.repeat(64),workflowHash:'c'.repeat(64),templateHash:'d'.repeat(64),
+      evidenceIds:[],sections:['One','Two'],maxCharacters:12000}});
+  const c=(await rpc(db,'report_account_choices',actor,draftId)).accounts.find(x=>x.projectId===ig);
+  return f.finish(execution,{kind:'existing',projectId:ig,revision:c.revision,uiRevision:c.uiRevision});
+}
+
+async function editAfterHandoff(db) {
+  const f=await make(db),{actor,ig,read,apply,first}=f;
+  const {draftId}=await rpc(db,'opc_account_strategy_begin',actor,ig,randomUUID());
+  const [d]=(await db.query('select * from opc_drafts where draft_id=$1',[draftId])).rows;
+  const {versionId}=await finishLegacy(db,f,draftId,d);
+  const {revision,account,day}=(await db.query(`select revision,account_key as account,current_date::text as day
+    from opc_accounts where project_id=$1`,[ig])).rows[0];
+  const platform='instagram';
+  const items=[{id:randomUUID(),title:'选题',brief:'说明',day,platform,account,contentType:'image_text'}];
+  const {planId}=await rpc(db,'opc_save_plan',actor,draftId,randomUUID(),0,versionId,JSON.stringify(items));
+  await db.query('set role service_role');
+  try {
+    await rpc(db,'opc_handoff_b1',actor,draftId,randomUUID(),planId,JSON.stringify([{platform,account,expectedRevision:revision}]));
+  } finally {await db.query('reset role');}
+  await apply(enable);
+  const current=async()=>(await read()).accounts.find(x=>x.id===ig);
+  const before=await current();
+  assert.equal(before.mode,'independent');
+  assert.equal(before.sourceId,versionId);
+  const {step,field,schema}=before.fields[0];
+  const change={action:'bind',accountId:ig,mode:'independent',reviewed:true,
+    overrides:{fields:[{step,field,schema,value:'修改后的独立定位'}]}};
+  const {previewHash}=await read(change);
+  // Only the known lag may be repaired. A future base revision must still fail.
+  await db.query('begin');
+  try {
+    const lag=await db.query(`update opc_account_strategy_drafts q set base_account_revision=a.revision+1
+      from opc_accounts a where a.project_id=q.account_project_id and q.draft_id=$1
+      and q.current and q.base_account_revision<a.revision`,[draftId]);
+    assert.equal(lag.rowCount,1);
+    await db.query('set local role service_role');
+    await assert.rejects(rpc(db,'growth_position_confirm',actor,{businessId:f.business,requestId:randomUUID(),previewHash,change}),
+      /GROWTH_VERSION_CONFLICT/);
+  } finally {await db.query('rollback');}
+  await apply(change);
+  const after=await current();
+  assert.ok(after.active);
+  assert.equal(after.fields[0].value,'修改后的独立定位');
+  assert.notEqual(after.sourceId,versionId);
+  assert.equal(after.rootId,first.versionId);
+  const existing=await db.query('select source_version_id from opc_items where plan_id=$1',[planId]);
+  assert.deepEqual(existing.rows,[{source_version_id:versionId}]);
+}
+
 async function unfinished(db) {
   const f=await make(db),{actor,ig,read,apply}=f;
   const {draftId}=await rpc(db,'opc_account_strategy_begin',actor,ig,randomUUID());
@@ -53,14 +109,7 @@ async function unfinished(db) {
     assert.ok((await read()).accounts.every(x=>!x.pendingDraftId));
     assert.equal((await apply(enable)).applied,2);
   } finally {await db.query('rollback');}
-  const source=await rpc(db,'report_source',actor,d.session_id,d.project_id,d.round_id);
-  const execution=randomUUID();
-  await insertReportTurn(db,{actor,session:d.session_id,request:execution,body:original,
-    spec:{version:1,projectId:d.project_id,roundId:d.round_id,snapshotHash:source.snapshotHash,
-      packageHash:'b'.repeat(64),workflowHash:'c'.repeat(64),templateHash:'d'.repeat(64),
-      evidenceIds:[],sections:['One','Two'],maxCharacters:12000}});
-  const c=(await rpc(db,'report_account_choices',actor,draftId)).accounts.find(x=>x.projectId===ig);
-  await f.finish(execution,{kind:'existing',projectId:ig,revision:c.revision,uiRevision:c.uiRevision});
+  await finishLegacy(db,f,draftId,d);
   await apply(enable);
   await assert.rejects(rpc(db,'opc_revise',actor,draftId,randomUUID(),d.round_id),/OPC_VERSION_CONFLICT/);
   await erase(db,{actor},'artifact',f.project);
@@ -118,6 +167,6 @@ async function workflow(db) {
   assert.ok((await read()).accounts.every(ac=>ac.active && ac.sourceId===saved.brandId));
 }
 export async function recoveryCases(db) {
-  for(const test of [review,workflow,unfinished]) { await test(db); console.log('PASS '+test.name); }
+  for(const test of [review,workflow,unfinished,editAfterHandoff]) { await test(db); console.log('PASS '+test.name); }
   for(const kind of ['artifact','session']) { await recovery(db,kind); console.log('PASS recovery '+kind); }
 }

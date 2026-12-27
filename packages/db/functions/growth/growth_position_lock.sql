@@ -13,7 +13,8 @@ BEGIN
  PERFORM s.id FROM runtime_sessions s JOIN opc_drafts d ON d.session_id=s.id
   JOIN opc_draft_businesses m USING(draft_id)
   WHERE d.actor_id=a AND s.actor_id=a AND m.business_id=b ORDER BY s.id FOR UPDATE OF s;
- PERFORM 1 FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL FOR UPDATE;
+ -- Legacy edits already hold KEY SHARE here before locking the profile and sessions.
+ PERFORM 1 FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL FOR NO KEY UPDATE;
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  PERFORM project_id FROM opc_accounts WHERE business_id=b AND actor_id=a ORDER BY project_id FOR UPDATE;
  PERFORM id FROM artifact_projects WHERE actor_id=a AND (id IN (SELECT project_id FROM opc_accounts WHERE business_id=b AND actor_id=a)

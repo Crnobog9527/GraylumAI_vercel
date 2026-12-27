@@ -6,6 +6,24 @@ import {read} from '../runtime-view-perf/local-db.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 import {brand,original} from './delivery.mjs';
 
+async function renameDuringEdit(db,peer) {
+  const f=await brand(db),{round}=await f.revise();
+  const st=(await db.query('select steps from artifact_rounds where id=$1',[round])).rows[0].steps.s;
+  // Pause a legacy edit after its first business KEY SHARE. The rename must not
+  // wait for that lock while holding the profile/session locks needed by the edit.
+  await db.query('begin');
+  try {
+    await rpc(db,'opc_assert_business_writable',f.actor,{draftId:f.draft});
+    const renamed=await rpc(peer,'opc_account_ui_change',f.actor,randomUUID(),f.yt,1,'新名称');
+    assert.equal(renamed.displayName,'新名称');
+    const values={...st.information,extra:{...st.information.extra,value:'新方向'}};
+    const edit=await rpc(db,'opc_information',f.actor,f.draft,'s',randomUUID(),st.version,JSON.stringify(values));
+    assert.equal(edit.values.extra.value,'新方向');
+    await db.query('commit');
+  } catch (err) { await db.query('rollback'); throw err; }
+  console.log('PASS legacy rename during positioning edit');
+}
+
 export async function concurrency(db) {
   assert.equal(db.host,'127.0.0.1');
   const peer=new Client({host:db.host,port:db.port,user:db.user,database:db.database});
@@ -17,6 +35,7 @@ export async function concurrency(db) {
   };
   try {
     await peer.query("set statement_timeout='10s'");
+    await renameDuringEdit(db,peer);
     await db.query('create schema if not exists turn_test;'+read('packages/db/tests/turn-core/report-fixture.sql'));
     const a=randomUUID(),request=randomUUID(),turn=randomUUID();
     await db.query('insert into profiles(id,credits) values($1,1000)',[a]);
