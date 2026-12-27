@@ -27,7 +27,7 @@ export function History({ actor, businessId, back }: Props & { back: () => void 
   return <section className={s.coach} aria-label="阶段回看">
     <header className="flex items-center justify-between">
       <h2>阶段回看 <small>只读 · 全部平台</small></h2>
-      <button className={s.link} onClick={back}>返回当前阶段</button>
+      <button className={s.link} onClick={back}>返回目标页</button>
     </header>
     {list.isError ? <Retry retry={() => void list.refetch()} /> :
       !list.isFetchedAfterMount ? <p role="status">正在读取阶段…</p> :
@@ -56,7 +56,8 @@ function Detail({ actor, businessId, stageId, rows }: Props & { stageId: string;
   return <div className={h.content}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div><h3>第 {data.stage.number} 阶段 · 四周实绩</h3>
-        <small>最新统计 {stamp(data.asOf, data.stage.timeZone)}（{data.stage.timeZone}） · 目标修订 {data.stage.revision}</small>
+        <small>最新统计 {stamp(data.asOf, data.stage.timeZone)}（{data.stage.timeZone === 'Asia/Shanghai' ? '上海时间' : data.stage.timeZone}）
+          · 目标修订 {data.stage.revision}</small>
       </div>
       <button className={s.link} disabled={detail.isFetching || receipts.isFetching}
         onClick={() => { void detail.refetch(); void receipts.refetch(); }}>刷新记录</button>
@@ -80,7 +81,7 @@ function Saved({ actor, page }: { actor: string; page: ReceiptPage }) {
       {goals.map(g => <p key={g.id}>
         {PLATFORMS[g.platform].name} 第 {g.version} 版{g.current && '（当前）'} · {formatGoal(sum(g.weeks))} 次
         <small>每周 {g.weeks.map(formatGoal).join(' / ')} · {stamp(g.confirmedAt, stage.timeZone)}
-          {receipts.some(r => r.goals.some(saved => saved.id === g.id && saved.version === g.version)) ? ' · 已保存' : ' · 历史版本，未查到回执'}
+          {receipts.some(r => r.goals.some(saved => saved.id === g.id && saved.version === g.version)) ? ' · 已保存' : ''}
         </small>
       </p>)}
     </details>

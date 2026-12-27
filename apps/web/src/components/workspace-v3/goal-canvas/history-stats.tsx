@@ -2,6 +2,7 @@
 import { addDays, assertWeeks, goalProgress, platformActual, type HistoryDetail, type StageHeader } from '@repo/api/src/shared/growth';
 import { PLATFORMS } from '../platforms';
 import { formatGoal as fmt } from './adjustment';
+import s from './goals.module.css';
 import h from './history.module.css';
 
 export function stamp(value: string, timeZone: string) {
@@ -28,7 +29,7 @@ function Stats({ data }: { data: HistoryDetail }) {
   const progress = goalProgress(goals, actuals);
   if (!progress.total) return <p>本阶段没有有效目标。</p>;
   return <div className={h.totals}>
-    <p>达标 {progress.met} / {progress.total} 个平台 · 各平台超额部分只计实绩</p>
+    <p>达标 {progress.met} / {progress.total} 个平台 · 一个平台超出的部分，不能补另一个平台的差额</p>
     {progress.metrics.map(m => {
       const partial = progress.platforms.some(p => p.metric === m.metric && !actuals.find(a => a.platform === p.platform)?.complete);
       const percent = m.ratio === null ? null : Math.min(m.ratio < 1 ? 99.9 : 100, Math.round(m.ratio * 1000) / 10);
@@ -36,7 +37,10 @@ function Stats({ data }: { data: HistoryDetail }) {
         <strong>{partial && m.value !== null && '≥ '}{number(m.value)}</strong> / {fmt(m.target)} 次{unit(m.metric)}
         {percent === null ? ' · 数据未读全，进度待核' :
           <> · 进度 {percent}% · {m.missing ? '还差 ' + fmt(m.missing) + ' 次' : '已达标'}
-            <progress aria-label={unit(m.metric) + '进度'} value={percent} max={100} /></>}
+            <span className={s.track} role="progressbar" aria-label={unit(m.metric) + '进度'}
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+              <i style={{ width: percent + '%' }} />
+            </span></>}
       </div>;
     })}
     {progress.platforms.map(p => {
@@ -64,9 +68,9 @@ export function HistoryStats({ data, stages }: { data: HistoryDetail; stages: St
   const unread = posts.filter(p => p.hasSnapshot && p.reach === null).length;
   return <>
     <Stats data={data} />
-    <div>
+    <div className={h.coverage}>
       {connections.map(c => <p key={c.id}>{PLATFORMS[c.platform].name} · {c.status !== 'connected' ? '连接已断开' :
-        !c.consentRead ? '读取授权已关闭' : !c.readThrough ? '读取未完' : '覆盖至 ' + c.readThrough}
+        !c.consentRead ? '读取授权已关闭' : !c.readThrough ? '读取未完' : '数据读到 ' + c.readThrough}
         {c.lastSuccessAt && ' · 上次读取 ' + time(c.lastSuccessAt)}</p>)}
       {data.goals.filter(g => g.current && !connections.some(c => c.platform === g.platform))
         .map(g => <p key={g.id}>{PLATFORMS[g.platform].name} · 暂无可用连接</p>)}

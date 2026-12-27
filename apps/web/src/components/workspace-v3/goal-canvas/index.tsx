@@ -194,7 +194,7 @@ export function GoalCanvas(props: LoopPageProps) {
       {paid && <WeekRail {...props} />}
       <PlatformCards brand={brand} asOf={brand.asOf} scope={platform} onPick={props.onPick} />
     </div>
-    {profile.isError && <p role="alert">暂时无法核对个人资料。
+    {profile.isError && <p className={s.profileWarning} role="alert">暂时无法核对个人资料。
       <button className={s.link} onClick={() => void profile.refetch()}>重新读取资料</button></p>}
     {membership.isError ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :

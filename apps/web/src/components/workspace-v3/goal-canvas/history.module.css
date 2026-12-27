@@ -14,7 +14,8 @@
 .content details[open] summary { position: sticky; top: 0; background: white; padding-bottom: 8px; }
 .totals { display: grid; gap: 12px; background: #f7f7f5; padding: 16px; border-radius: 14px; }
 .totals strong { font-size: 22px; }
-.totals progress { width: 100%; accent-color: #916a29; height: 8px; display: block; margin: 8px 0; }
+.totals [role="progressbar"] { height: 8px; margin: 8px 0; }
+.coverage { font-size: 12px; color: #6b6b6b; }
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout nav { max-height: 165px; overflow: auto; }

@@ -80,9 +80,17 @@ const client = `
   };
   if(params.has('history')) window.scenario.next();
   trpc.growth.stageList={useInfiniteQuery:()=>answer({pages:[{businessId,rows:[second,old]}]})};
-  trpc.growth.stageDetail={useQuery:({stageId})=>answer(stageId==='stage'?past:{
-    ...past,stage:second,daysFrom:second.startsOn,posts:[],publications:[],slots:[],tries:[],days:[],connections:[]})};
-  trpc.growth.stageReceipts={useQuery:({stageId})=>answer(stageId==='stage'?past:{...past,stage:second,receipts:[]})};
+  const historyAnswer = (data,kind) => {
+    current();
+    return {...answer(data),refetch:()=>{
+      window.scenario[kind]=(window.scenario[kind]??0)+1;
+      if(kind==='detailReads') past.asOf=new Date(Date.parse(past.asOf)+60000).toISOString();
+      refresh();
+    }};
+  };
+  trpc.growth.stageDetail={useQuery:({stageId})=>historyAnswer(stageId==='stage'?past:{
+    ...past,stage:second,daysFrom:second.startsOn,posts:[],publications:[],slots:[],tries:[],days:[],connections:[]},'detailReads')};
+  trpc.growth.stageReceipts={useQuery:({stageId})=>historyAnswer(stageId==='stage'?past:{...past,stage:second,receipts:[]},'receiptReads')};
   trpc.user.getUserProfile.useQuery = () => {
     current();
     return {...answer({id:'u1',nickname:'陶艺'}),isError:!!window.scenario.profileError,
@@ -98,7 +106,9 @@ const client = `
   trpc.useUtils = () => ({
     client:{ growth:{stageReceipts:{query:async ({requestId}) => {
       if(window.scenario.unreadable || (window.scenario.deliver && requestId===window.scenario.requests[0].requestId)) throw Error('read offline');
-      return {...snapshot,goals:snapshot.goals.map(g=>({...g,current:true})),receipts:[],
+      const receipts = window.scenario.savedRequest === requestId ?
+        [{requestId,stageId:snapshot.stage.id,revision:snapshot.stage.revision,goals:snapshot.goals}] : [];
+      return {...snapshot,goals:snapshot.goals.map(g=>({...g,current:true})),receipts,
         stage:{...snapshot.stage,today:snapshot.today,ended:snapshot.today>=(snapshot.stage.endExclusive??'2027-01-15')}};
     }},summary:{query:async () => {
       if(window.scenario.unreadable) throw Error('read offline');
@@ -129,6 +139,7 @@ const client = `
       const update=input.goals.find(row=>g.platform===row.platform);
       return update?{...g,...update,version:g.version+1}:g;
     })};
+    if(params.has('receipt')) test.savedRequest=input.requestId;
     if(mode==='late') await new Promise(resolve=>test.deliver=resolve);
     if(mode==='lostRead') {
       test.unreadable=true;
@@ -498,7 +509,7 @@ it.each(['offline','slow','late'])('separates a closed stage from a new pending 
       await ui(page.getByText(/Instagram 第 4 版/)).toContainText('9,000');
     }
     await ui(button(page,'再次核对')).toHaveCount(0);
-    await click(page, '返回当前阶段');
+    await click(page, '返回目标页');
     await click(page, '查看这次调整');
     await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标');
     expect(await requests(page)).toHaveLength(2);
@@ -514,6 +525,14 @@ it('shows capped progress and historical evidence separately from latest observa
     await ui(area).toContainText('15,000 / 15,000 次播放 · 进度 73.3% · 还差 4,000');
     await ui(area).toContainText('0 / 5,000 次展示');
     await ui(area).toContainText('达标 1 / 3');
+    await ui(area.getByRole('progressbar',{name:'播放进度'})).toHaveAttribute('aria-valuenow','73.3');
+    const zero = area.getByRole('progressbar',{name:'展示进度'});
+    await ui(zero).toHaveCSS('height','8px');
+    await ui(zero).toHaveCSS('background-color','rgb(239, 237, 231)');
+    await ui(zero.locator('i')).toHaveCSS('width','0px');
+    await click(page,'刷新记录');
+    expect(await scenario(page,'detailReads')).toBe(1);
+    expect(await scenario(page,'receiptReads')).toBe(1);
     await area.getByText(/逐帖数据/).click();
     await ui(area).toContainText('赞 0 · 评论 未知');
     await area.getByText(/发布记录/).click();
@@ -535,6 +554,7 @@ it('preserves the verified owner’s editor through a failed profile refresh', a
     await scenario(page,'refresh()');
     await ui(page.getByRole('textbox')).toHaveValue('8120');
     await click(page,'先不改');
+    await ui(page.getByRole('alert')).toHaveCSS('margin-bottom','12px');
     await click(page,'重新读取资料');
     await ui(button(page,'阶段回看')).toBeVisible();
   } finally { await close(); }
@@ -552,6 +572,16 @@ it('clears a definite rejection after positioning changes during the write', asy
     await scenario(page,'resume()');
     await ui(page.getByRole('dialog')).toHaveCount(0);
     await ui(button(page,'查看这次调整')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+},15000);
+
+it('names the platform and written version when a delayed confirmation has a receipt', async () => {
+  const {page,close} = await workspace('mode=lost&receipt');
+  try {
+    await preview(page);
+    await click(page,'确认调整');
+    await ui(page.getByText('Instagram 目标已保存（第 3 版）。',{exact:true})).toBeVisible();
     expect(await requests(page)).toHaveLength(1);
   } finally { await close(); }
 },15000);

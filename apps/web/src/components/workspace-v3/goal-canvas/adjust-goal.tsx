@@ -121,8 +121,13 @@ function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'fini
           void utils.growth.summary.invalidate({ businessId });
           return;
         }
-        if (result && !result.includes('待查') && resolution(facts, request))
-          finish(request, result.startsWith('已保存') ? result + '。' : result + '。之前那次调整不再继续，请以当前目标为准。');
+        if (result && !result.includes('待查') && resolution(facts, request)) {
+          const target = name(request.goals[0]) + ' 目标';
+          const message = result.startsWith('已保存') ? '已保存（' + result.slice('已保存 · '.length) + '）。'
+            : result.startsWith('现值一致') ? '已是你要改的数，但没查到那次保存的记录。请以当前目标为准。'
+            : result + '。之前那次调整不再继续，请以当前目标为准。';
+          finish(request, target + message);
+        }
       }).catch(() => {
         // Even offline, an authenticated newer revision proves the old command can no longer write.
         if (live && resolution(facts, request))
