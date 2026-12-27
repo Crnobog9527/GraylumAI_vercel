@@ -454,3 +454,36 @@ it.each([3,4,5,6])('keeps %i directions consistent through adoption', async coun
     } finally { await close(); }
   }
 }, 40000);
+
+it.each([667,812])('resets scroll when switching plan pages on 375x%i', async height => {
+  const { page, close, errors } = await openTab(browser, html, {width:375, height, summary});
+  const dialog = page.getByRole('dialog');
+  const body = dialog.locator(':scope > div').filter({has:page.locator('p')}).first();
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
+  const bottom = async () => {
+    expect(await body.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; })).toBeGreaterThan(0);
+  };
+  const top = async (state:string) => {
+    await ui.poll(() => body.evaluate(el => el.scrollTop),{timeout:1000}).toBe(0);
+    if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({path: process.env.WORKSPACE_V3_SHOTS + '/' + height + '-' + state + '.png'});
+  };
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?directions=5');
+    await click('查看首月目标和计划');
+    await click('确认目标，预览计划');
+    await bottom();
+    await click('我一周做不了 3 条');
+    await top('options');
+    await bottom();
+    await click('返回');
+    await top('back');
+    await click('我一周做不了 3 条');
+    await dialog.getByRole('radio',{name:/每周 4 条/}).check();
+    await bottom();
+    await click('按这个改');
+    await top('applied');
+    await ui(dialog.getByText(/已改成每周 4 条，还没保存/)).toBeInViewport({ratio:1});
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);

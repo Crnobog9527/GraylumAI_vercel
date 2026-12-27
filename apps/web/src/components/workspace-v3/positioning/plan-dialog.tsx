@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useLayoutEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { MonthGrid, directionColor, type PlanRow } from './month-grid';
 import { calendar, describe, experiments, frequencies, schedule, type options, type Rate } from './cadence';
@@ -31,6 +31,7 @@ type Props = {
 
 export function PlanDialog({ rates, directions, today, base, modal, slots, startsOn, saving, retry, confirm }: Props) {
   const title = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const adjust = useRef<HTMLButtonElement>(null);
   const [editing, edit] = useState(false);
   const [choice, choose] = useState<Rate>();
@@ -41,7 +42,8 @@ export function PlanDialog({ rates, directions, today, base, modal, slots, start
     edit(false);
     requestAnimationFrame(() => (adjust.current ?? title.current)?.focus());
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
     if (editing) title.current?.focus();
   }, [editing]);
   const locked = saving || retry || modal.disabled;
@@ -52,7 +54,7 @@ export function PlanDialog({ rates, directions, today, base, modal, slots, start
       onOpenAutoFocus={event => { event.preventDefault(); title.current?.focus(); }}>
       {editing ? <>
         <header><DialogTitle tabIndex={-1} ref={title} className={s.title}>一周能做几条</DialogTitle></header>
-        <div className={s.body}>
+        <div ref={body} className={s.body}>
           <DialogDescription className={s.now}>现在：{frequencies[current][1]}，一共 {slots.length} 条</DialogDescription>
           {choices.map(rate => {
             const rows = schedule(startsOn, dates[rate], rate, directions, base[0]!);
@@ -87,11 +89,11 @@ export function PlanDialog({ rates, directions, today, base, modal, slots, start
         <DialogTitle tabIndex={-1} ref={title} className={s.title}>第一个月测试计划</DialogTitle>
         <span>{slots.length} 条</span>
       </header>
-      <div className={s.body}>
+      <div ref={body} className={s.body}>
         <DialogDescription className={s.intro}>
           {notice && <span className="block">{notice}</span>}
           {current !== 'three' && <span className="block">已改成{frequencies[current][1]}，还没保存。
-            {describe(current, startsOn, slots, base, directions.length)}</span>}
+            {describe(current, startsOn, slots, base, directions.length).replace(/。?$/, '。')}</span>}
           {partial ? '只安排明天起的剩余日期。' : '这个月是测试期。'}
           {experiments(startsOn, slots, single).intro()}每条只试一处，才知道是哪里起了作用。
         </DialogDescription>
