@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab } from '../__tests__/workspace-test-harness';
 
 const client = `
-  import { useSyncExternalStore } from 'react';
+  import { useState, useSyncExternalStore } from 'react';
   const opts = new URL(location.href).searchParams;
   const account = {actor:'u1',localSimulation:true,simulationRegistration:'sim-blank-seven'};
   trpc.firstLoop = { access: { useQuery: () => ({
@@ -57,6 +57,15 @@ const client = `
     trpc.user.getEntitlements.useQuery=()=>answer({level:opts.has('expired')?'free':'gold'});
     trpc.opc.library={useQuery:()=>answer({businesses:[{...made, sourceVersionId:'version', accounts:[]}]})};
     trpc.opc.attachDraftAccount={useMutation:()=>({})};
+    if (opts.has('accessFailure')) {
+      trpc.firstLoop.access.useQuery=()=>{
+        const [phase, update] = useState(window.granted ? 'ok' : 'error');
+        window.finishAccess=()=>{window.granted=true;update('ok');};
+        return {...answer(phase==='ok'?account:undefined), isFetchedAfterMount:true, isPending:phase==='pending',
+          isError:phase==='error', refetch:()=>update('pending')};
+      };
+      trpc.opc.catalog.useQuery=()=>answer([{id:'positioning'}]);
+    }
     const readDraft=trpc.opc.read.useQuery;
     trpc.opc.read.useQuery=({draftId})=>{
       if(draftId==='test') return readDraft();
@@ -252,4 +261,21 @@ it('omits switching for a single brand and cannot restart after expiry', async (
       expect(errors).toEqual([]);
     } finally { await close(); }
   }
+}, 15000);
+
+it('never offers the regular template during a simulation permission retry', async () => {
+  const { page, close, errors } = await recovery('accessFailure');
+  try {
+    const main = page.getByRole('main');
+    await main.getByRole('button', { name: '重新核对定位权限' }).click();
+    await ui(main).toContainText('正在核对定位权限');
+    const start = main.getByRole('button', { name: '重新做一份定位' });
+    await ui(start).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+    await page.evaluate('window.finishAccess()');
+    await start.click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    expect(await writes(page)).toMatchObject([{ registration: 'sim-blank-seven' }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
 }, 15000);
