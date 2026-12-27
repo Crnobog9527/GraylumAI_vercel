@@ -46,7 +46,13 @@ const fixture = `
       ]
     });
   };
-  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [item] }] }] }) };
+  trpc.opc.library = { useQuery: () => {
+    const [phase, change] = useSummaryState(args.get('library') || 'ready');
+    window.finishLibrary = () => change('ready');
+    const cached = { ...item, title: '缓存旧名' };
+    const data = { businesses: [{ businessId, accounts: [{ items: [phase === 'ready' ? item : cached] }] }] };
+    return { ...answer(data), isFetchedAfterMount: phase !== 'pending', isError: phase === 'error' };
+  } };
   trpc.growth.workCopy = { useQuery: () => answer({ copy: {
     id: '${id(4)}', title: args.has('noTitle') ? '' : '一起来做手工', description: '', version: 2,
   } }) };
@@ -422,4 +428,24 @@ it('uses the current library name on schedule and review without renaming the ne
     }
     expect(errors).toEqual([]);
   }finally{await close();}
+});
+
+it('never paints stale names while waiting for the library or after a failed read', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    for (const phase of ['pending', 'error']) {
+      await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&renamed&tab=schedule&library=' + phase);
+      const main = page.getByRole('main');
+      await browserExpect(main).toContainText('周日手作');
+      const visible = await page.locator('body').innerText();
+      expect(visible).not.toMatch(/周末手作|缓存旧名/);
+      expect(visible).toContain(phase === 'pending' ? '正在读取作品名' : '作品名暂不可用');
+      await page.evaluate('window.finishLibrary()');
+      await browserExpect(main).toContainText('新作品名');
+      await browserExpect(main).toContainText('周日手作');
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
 });
