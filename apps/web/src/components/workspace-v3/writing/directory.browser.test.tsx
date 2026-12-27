@@ -15,22 +15,25 @@ beforeAll(async () => {
     const saved = trpc.growth.summary.useQuery;
     const slot = (id, title, direction, plannedOn, workItemId = null) => ({ id, title, direction, plannedOn,
       state:workItemId?'taken':'open', workItemId, platforms:['instagram'] });
+    const length = Number(new URLSearchParams(location.search).get('length'));
+    const topic = '记录日常陶杯制作，从挑选陶泥到检查杯把。每条教程先展示成品，再演示一个实用动作，让初学者在家练习并对照效果。'.repeat(8).slice(0,length);
+    const direction = topic.slice(0,80);
     const empty = location.search.includes('empty');
     trpc.growth.summary.useQuery = input => answer({...saved(input).data,
       goals:[{platform:'instagram', positioningVersionId:'active', weeks:[1,2,3,4]}],
       publications:[{id:'pub', simulated:true, state:'published', workItemId:'a', platform:'instagram'}],
-      slots:[slot('open',null,'分盆','2026-12-27'),slot('plan','薄荷养护','浇水','2026-12-28'),
-        ...(empty?[]:[slot('one','荷花选盆','分盆','2026-12-19','a'),slot('two','清晨浇水','浇水','2026-12-26','b')])],
+      slots:[slot('open',null,'分盆','2026-12-27'),slot('plan',topic.slice(0,120)||'薄荷养护',direction||'浇水','2026-12-28'),
+        ...(empty?[]:[slot('one','荷花选盆',direction||'分盆','2026-12-19','a'),slot('two','清晨浇水','浇水','2026-12-26','b')])],
     });
     trpc.opc.businesses.useQuery = () => answer([{businessId:'garden', currentSourceVersionId:'active', drafts:[{draftId:'d'}]}]);
     trpc.opc.read = {useQuery:()=>answer({draftId:'d',snapshot:{state:'published'},report:{id:'active',available:true,
-      report:{generatedReport:{body:'本月练习给植物换盆',data:{data:{
+      report:{generatedReport:{body:topic||'本月练习给植物换盆',data:{data:{
         topics:[{title:'薄荷养护',tests:'浇水频率',forWhom:'薄荷新手'},{title:'小盆栽',tests:'光照',forWhom:'花友'}],
-        positioning:{statement:'花园里有四季',differentiators:[{point:'只用阳台空间'}]},
-        audience:{core:'园艺新手'},content:{pillars:['分盆','浇水']},income:{order:'从种子开始'}
+        positioning:{statement:topic||'花园里有四季',differentiators:[{point:topic||'只用阳台空间'}]},
+        audience:{core:topic||'园艺新手'},content:{pillars:topic?[topic]:['分盆','浇水']},income:{order:'从种子开始'}
       }}}}}})};
     trpc.opc.library = {useQuery:()=>answer({businesses:[{businessId:'garden',accounts:[{items:[
-      {workItemId:'a',title:'荷花选盆',content:[],sourceAvailable:true},
+      {workItemId:'a',title:topic.slice(0,120)||'荷花选盆',content:[],sourceAvailable:true},
       {workItemId:'b',title:'清晨浇水',content:[],sourceAvailable:true}
     ]}]}]})};
     trpc.growth.simulationReceipt={useQuery:()=>answer({contentVersion:2,copyVersion:1})};
@@ -89,6 +92,38 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await page.goto(path+'works&empty');
     await ui(main).toContainText('还没有作品');
     await ui(main).not.toContainText('没有符合筛选条件的作品');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},30000);
+
+it.each([162,400])('keeps a %i-character positioning readable without pushing the first action below the fold', async length => {
+  const { page, errors, close } = await openTab(browser, html, {width:1440,height:900,summary});
+  try {
+    page.setDefaultTimeout(4000);
+    const main = page.getByRole('main');
+    const brief = main.getByRole('region',{name:'账号资料和定位'});
+    for (const tab of ['topics','works']) {
+      await page.goto(ORIGIN+'/app/workspace?business=garden&platform=all&tab='+tab+'&length='+length);
+      await ui(brief.locator('summary')).toBeVisible();
+      const full = await brief.locator('h2').innerText();
+      expect(full.length).toBe(length);
+      expect(await brief.evaluate(el=>el.clientHeight)).toBeLessThanOrEqual(280);
+      await brief.locator('summary').click();
+      await ui(brief.locator('details')).toContainText(full);
+      await brief.locator('summary').click();
+      if (tab === 'topics') {
+        await main.getByRole('button',{name:/^定了没做/}).click();
+        await ui(main.getByRole('article').filter({hasText:'开始做'})).toBeInViewport({ratio:1});
+      } else {
+        const row = main.getByRole('button',{name:/^记录日常/});
+        await ui(row).toBeInViewport({ratio:1});
+        expect(await row.evaluate(el=>el.parentElement!.offsetHeight)).toBeLessThanOrEqual(56);
+        await ui(row.locator('b')).toHaveAttribute('title',full.slice(0,120));
+        await ui(row.getByTitle(full.slice(0,80))).toHaveCSS('white-space','nowrap');
+        await ui(main.getByRole('button',{name:'看复盘'})).toBeInViewport({ratio:1});
+      }
+      expect(await main.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 },30000);
