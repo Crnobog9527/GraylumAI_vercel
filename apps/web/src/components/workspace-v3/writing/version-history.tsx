@@ -64,7 +64,7 @@ function CopyPair({ businessId, workItemId, selected, latest }: Extract<Source, 
 }
 
 // Match each occurrence once, including repeated lines, without a quadratic comparison.
-function changedSentences(text: string, other: string) {
+export function changedSentences(text: string, other: string) {
   const split = (value: string) => value.split(/(?<=[。！？!?；;\n])|(?<=\.)(?=\s)/u);
   const remaining = new Map<string, number>();
   for (const sentence of split(other)) {

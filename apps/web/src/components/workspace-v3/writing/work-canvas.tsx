@@ -7,6 +7,7 @@ import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
+import { ManuscriptCompare } from './manuscript-compare';
 import { CanvasView } from './canvas-view';
 import { VersionHistory } from './version-history';
 import { CanvasHeader, Node, WorkDock } from './canvas-parts';
@@ -188,6 +189,25 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
     return request.current.id;
   }
 
+  function savedManuscript(result: Body) {
+    setSavedHere(rows => [...rows, { ...result, kind: script ? 'script' : 'brief', contentAvailable: true }]);
+    collapse([]);
+    pick(null);
+    setLocal({ ...base, bodyVersion: result.version });
+    setIssue('');
+    setStatus(`正文已存为第 ${result.version} 版。`);
+  }
+
+  async function reconcile(message: string) {
+    setStatus('');
+    setIssue(message);
+    try {
+      await reload();
+    } catch {
+      setIssue('暂时无法确认保存结果，请刷新后核对稿件和历史版本。');
+    }
+  }
+
   async function save(part: 'copy' | 'body') {
     if (busy.current || readOnly) return;
     busy.current = true;
@@ -210,11 +230,7 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
           sourceContentId: savedBody?.id ?? null, status: 'final' as const, title: latest.title, body: draft.text.trim(),
         };
         const result = await writeBody.mutateAsync({ ...input, requestId: requestId(JSON.stringify(input)) }) as Body;
-        setSavedHere(rows => [...rows, { ...result, kind: input.kind, contentAvailable: true }]);
-        collapse([]);
-        pick(null);
-        setLocal({ ...base, bodyVersion: result.version });
-        setStatus(`正文已存为第 ${result.version} 版。`);
+        savedManuscript(result);
       }
     } catch (error) {
       setIssue(error instanceof Error && error.message === 'GROWTH_MEMBERSHIP_REQUIRED'
@@ -275,6 +291,9 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
             <div className={s.actions}>
               {!locked && <button disabled={readOnly || !draft.text.trim() || !latest.title || changed || !bodyChanged}
                 onClick={() => save('body')}>保存正文</button>}
+              {!locked && savedBody && latest.title && !modified && <ManuscriptCompare
+                key={[savedBody.id, latest.copyVersion].join(':')} businessId={facts.businessId} workItemId={workItemId}
+                manuscript={savedBody} copy={savedCopy} disabled={readOnly} saved={savedManuscript} saving={setSaving} reconcile={reconcile} />}
               {savedBody && <VersionHistory source={{ versions: [...versions, ...savedHere], latest: savedBody, script }} />}
               {!locked && (!latest.title || changed) && <small>请先保存上面的标题和简介。</small>}
             </div>
