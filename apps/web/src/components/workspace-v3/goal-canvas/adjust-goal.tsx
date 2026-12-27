@@ -1,10 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { firstOpenWeek, goalsAcceptInput, stageWeek, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
+import { migrate, outcome, sameStage, type Scope } from './pending';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
@@ -20,36 +21,39 @@ const expired = '会员资格已变化，已暂停提交。';
 const uncertain = '暂时无法核对保存结果。再次核对会先查结果，不会重复保存。';
 const stale = '定位已变化，请回到定位画布重新确认目标。';
 
-export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
+export function AdjustGoal(props: Props & { actor: string }) {
+  const { stage, businessId } = props.facts;
+  if (!stage) return null;
+  return <Current key={props.actor + businessId + stage.id} {...props} />;
+}
+
+function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor: string }) {
   const { businessId, stage } = facts;
   const brands = trpc.opc.businesses.useQuery(undefined, { ...fresh, enabled: !readOnly });
   const brand = brands.data?.find(row => row.businessId === businessId && !row.isArchived);
   const version = !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length ? brand.currentSourceVersionId : null;
-  const [pending, setPending] = useState<Request | null>(() => recover(businessId));
+  const [identity] = useState<Scope>(() => ({ actor, businessId, stage: stage! }));
+  const [pending, setPending] = useState<Request | null>(() => recover(identity)[0] ?? null);
+  useEffect(() => migrate(identity), [identity]);
   // A summary can confirm a write before its receipt arrives. Never let a late receipt close a newer editor.
   const activeId = useRef(pending?.requestId);
   const lock = (request: Request) => {
     activeId.current = request.requestId;
-    remember(request);
+    remember(identity, request);
     setPending(request);
   };
   const [editing, edit] = useState<Goal | null>(null);
   const [notice, notify] = useState('');
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const finish = (command: Request, message: string) => {
+  const finish = useCallback((command: Request, message: string) => {
     if (activeId.current !== command.requestId) return;
-    activeId.current = undefined;
-    remember(command, true);
-    setPending(null);
+    remember(identity, command, true);
+    const next = recover(identity)[0] ?? null;
+    activeId.current = next?.requestId;
+    setPending(next);
     edit(null);
     notify(message);
-  };
-  useEffect(() => {
-    if (!pending) return;
-    const result = resolution(facts, pending);
-    if (result === 'applied') finish(pending, name(pending.goals[0]) + ' 目标已更新。');
-    if (result === 'superseded') finish(pending, '本阶段目标已更新，之前那次调整不再继续，请以当前目标为准。');
-  }, [pending, facts]);
+  }, [identity]);
 
   if (!stage) return null;
   const targets = facts.goals.filter(goal => (scope === 'all' || goal.platform === scope) && sum(goal.weeks) > 0);
@@ -61,8 +65,10 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
     edit(goal);
   };
 
+  if (ended) return <p>本阶段已结束，请在阶段回看中核对历史调整。</p>;
   const original = pending?.goals[0];
   return <>
+    {pending && <Reconcile request={pending} facts={facts} finish={finish} />}
     {notice && <p role="status" data-warning={notice.includes('未保存') || notice === stale || notice === unavailable}>
       {notice}{notice === stale && !readOnly && editable.length === targets.length &&
         <button className={s.link} onClick={positioning}>回定位画布重新确认</button>}
@@ -70,7 +76,6 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
     {original ? <p role="status" data-warning="true">{name(original)} 目标保存结果待核对。{' '}
       <button className={s.link} onClick={e => start({ ...original, version: original.expectedVersion }, e.currentTarget)}>查看这次调整</button>
     </p> : !readOnly && targets.length > 0 && (
-      ended ? <p>本阶段已结束，请在下一阶段设定新目标。</p> :
       !brands.isFetchedAfterMount ? <p>正在核对定位…</p> :
       brands.isError ? <p>暂时无法核对定位。<button className={s.link} onClick={() => void brands.refetch()}>重试</button></p> :
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -97,6 +102,36 @@ type EditorProps = Pick<Props, 'facts' | 'readOnly' | 'positioning'> & {
   close: () => void;
   restoreFocus: () => void;
 };
+
+function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'finish'> & { request: Request }) {
+  const utils = trpc.useUtils();
+  const { businessId, stage } = facts;
+  useEffect(() => {
+    const timer = window.setInterval(() => void utils.growth.summary.invalidate({ businessId }), 60000);
+    return () => window.clearInterval(timer);
+  }, [businessId, utils]);
+  useEffect(() => {
+    if (!stage) return;
+    let live = true;
+    void utils.client.growth.stageReceipts.query({ businessId, stageId: stage.id, requestId: request.requestId })
+      .then(page => {
+        if (!live || page.stage.id !== stage.id) return;
+        const result = outcome(page, request);
+        if (page.stage.ended || page.stage.revision > stage.revision) {
+          void utils.growth.summary.invalidate({ businessId });
+          return;
+        }
+        if (result && !result.includes('待查') && resolution(facts, request))
+          finish(request, result + '。之前那次调整不再继续，请以当前目标为准。');
+      }).catch(() => {
+        // Even offline, an authenticated newer revision proves the old command can no longer write.
+        if (live && resolution(facts, request))
+          finish(request, '本阶段目标已更新，之前那次调整不再继续。原结果请到阶段回看核对。');
+      });
+    return () => { live = false; };
+  }, [request, businessId, stage, facts, finish, utils]);
+  return null;
+}
 
 function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, restoreFocus, positioning }: EditorProps) {
   const { businessId } = facts;
@@ -135,6 +170,14 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
     let submitted = !!pending;
     try {
       const request = command ?? goalsAcceptInput.parse({ ...candidate.input, requestId: crypto.randomUUID() });
+      if (pending && facts.stage) {
+        const page = await utils.client.growth.stageReceipts.query({ businessId, stageId: facts.stage.id, requestId: pending.requestId });
+        if (!canSend.current) return;
+        if (page.stage.id !== facts.stage.id || outcome(page, pending) || page.stage.revision !== pending.stage.expectedRevision) {
+          void utils.growth.summary.invalidate({ businessId });
+          return setError(uncertain);
+        }
+      }
       const [latest, businesses, member] = await Promise.all([
         utils.client.growth.summary.query({ businessId }),
         utils.client.opc.businesses.query(),
@@ -142,7 +185,8 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
       ]);
       if (!canSend.current) return;
       if (latest.businessId !== businessId) return setError(unavailable);
-      if (pending && resolution(latest, pending)) {
+      if (!latest.stage || latest.stage.id !== facts.stage?.id || !sameStage(latest.stage, request) ||
+          firstOpenWeek(latest.stage.startsOn, latest.today) > 4 || (pending && resolution(latest, pending))) {
         utils.growth.summary.setData({ businessId }, latest);
         return;
       }
@@ -175,6 +219,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
       try {
         await save.mutateAsync(request);
       } catch (cause) {
+        if (!canSend.current) return;
         setPreview(null);
         const code = cause instanceof Error ? cause.message : '';
         if (/^GROWTH_(VERSION_CONFLICT|PAST_WEEK_CHANGED|STAGE_ENDED|STAGE_OVERLAP|REQUEST_REUSED|GOAL_INVALID|INPUT_INVALID|GOAL_BELOW_PAST)$/.test(code)) {
@@ -197,6 +242,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         if (canSend.current && result.businessId === businessId) utils.growth.summary.setData({ businessId }, result);
         return;
       }
+      if (!canSend.current) return;
       finish(request, name(goal) + (pending ? ' 原调整已确认，以最新目标为准。' : ' 目标已保存。'));
       void utils.growth.summary.invalidate({ businessId });
     } catch {
