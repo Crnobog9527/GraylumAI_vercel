@@ -6,7 +6,7 @@ import styles from './platform-cards.module.css';
 import { titles as steps } from './position-start/canvas';
 import s from './position-start/position.module.css';
 
-type Progress = { current: number; done: number; reviewing?: boolean };
+type Progress = { current: number; done: number };
 
 export function PositionProgress({ children }: { children?: ReactNode }) {
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -23,7 +23,7 @@ export function PositionProgress({ children }: { children?: ReactNode }) {
           {i === 0 && <span style={{ width: progress.done * 20 + '%' }} />}
         </i>)}</span>
       </header>
-      <div><b>先把定位聊清楚</b><small>{progress.reviewing ? progress.current : progress.done} / 5</small></div>
+      <div><b>先把定位聊清楚</b><small>{progress.done} / 5</small></div>
       <ol className={styles.progress}>
         {steps.map((title, index) => <li key={title} aria-current={progress.current === index + 1 ? 'step' : undefined}>
           <span data-done={index < progress.done}>{index < progress.done && <Check size={12} aria-label="已完成" />}</span>{title}

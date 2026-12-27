@@ -22,13 +22,19 @@ type Props = {
 
 export function PositionCanvas({ current, nodes, coach, actions, simulation, results, complete }: Props) {
   const [all, expand] = useState(false);
-  const [focus, select] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);
   const active = focus && nodes[focus - 1] ? focus : current;
-  const reviewing = simulation && current === 2;
-  const done = complete ? titles.length : current - 1;
+  // The simulated preview remounts on each visit. Looking back never clears completed steps.
+  const [furthest, setFurthest] = useState(current);
+  const preview = simulation && current === 2;
+  const done = complete ? titles.length : (preview ? furthest : current) - 1;
+  function select(step: number | null) {
+    setFocus(step);
+    if (preview && step !== null) setFurthest(previous => Math.max(previous, step));
+  }
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done, reviewing } }));
-  }, [active, done, reviewing]);
+    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done } }));
+  }, [active, done]);
   useEffect(() => () => {
     // A replacement canvas may already be showing when the previous canvas's effects clean up.
     if (!document.querySelector('[data-position-step]')) {

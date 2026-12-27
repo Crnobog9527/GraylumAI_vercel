@@ -153,7 +153,9 @@ it('gates confirmation by the active card even with every card expanded', async 
     for (const [step, name] of [[4,'完整报告'],[1,'了解你'],[4,'完整报告'],[3,'定位与执行方案'],[4,'完整报告'],[2,'诊断与平台对标']] as const) {
       await card(name).click();
       await ui(rail.locator('[aria-current=step]')).toContainText(name);
-      await ui(rail).toContainText(step + ' / 5');
+      await ui(page.getByLabel('定位教练')).toContainText(step + ' / 5');
+      await ui(rail).toContainText('3 / 5');
+      await ui(rail.locator('[data-done=true]')).toHaveCount(3);
       await ui(button('确认定稿')).toHaveCount(step === 4 ? 1 : 0);
       await ui(button('取消')).toBeEnabled();
     }
@@ -163,7 +165,9 @@ it('gates confirmation by the active card even with every card expanded', async 
     await ui(page.getByRole('textbox', { name: '回答教练' })).toBeFocused();
     await button('取消修改').click();
     await button('预览定位').click();
-    await ui(rail).toContainText('2 / 5');
+    await ui(rail).toContainText('1 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
     await ui(button('确认定稿')).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
     expect(errors).toEqual([]);
@@ -251,22 +255,29 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await page.getByRole('button', { name: '预览定位' }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '2');
     const rail = page.getByLabel('定位进度');
-    await ui(rail).toContainText('2 / 5');
+    await ui(rail).toContainText('1 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
     expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(700);
     await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '3');
+    await ui(rail).toContainText('2 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(2);
+    await ui(page.getByLabel('定位教练')).toContainText('3 / 5');
     await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
     await ui(page.getByRole('heading', {name:'30 秒看懂'})).toBeVisible();
     await ui(page.locator('body')).toHaveAttribute('data-position', '4');
-    await ui(rail).toContainText('4 / 5');
-    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await ui(rail).toContainText('3 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(3);
+    await ui(page.getByLabel('定位教练')).toContainText('4 / 5');
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
     await page.getByText('目录与完整报告', {exact:true}).click();
     await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
     await page.getByRole('button', {name:'返回当前步骤'}).click();
     await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
-    await ui(rail).toContainText('2 / 5');
-    await ui(rail.locator('[data-done=true]')).toHaveCount(1);
+    await ui(rail).toContainText('3 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(3);
+    await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
     await page.getByRole('button', {name:'取消'}).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '1');
     expect(await writes(page)).toEqual([]);
