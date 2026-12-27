@@ -5,11 +5,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { firstOpenWeek, goalsAcceptInput, stageWeek, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
-import { migrate, outcome, sameStage, type Scope } from './pending';
+import { migrate, outcome, recover, remember, sameStage, type Scope } from './pending';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
-import { adjustment, changed, formatGoal, recover, remember, resolution, sum, type Goal, type Request } from './adjustment';
+import { adjustment, changed, formatGoal, resolution, sum, type Goal, type Request } from './adjustment';
 import { needsReconfirmation } from '../platform-position/goals';
 import { fresh } from './positioning';
 import s from './goals.module.css';

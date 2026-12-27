@@ -6,7 +6,8 @@ import { ChevronRight, Plus, SlidersHorizontal } from 'lucide-react';
 import type { PositionChange, PositionCommand, PositionView } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
-import { recover } from '../goal-canvas/adjustment';
+import { firstOpenWeek } from '@repo/api/src/shared/growth';
+import { hasCandidate, migrate, recover } from '../goal-canvas/pending';
 import { Add, limit, modes, platform, Profile, ReportText, Strategy } from './editor';
 import s from './position.module.css';
 
@@ -106,8 +107,18 @@ function Panel({ businessId, report, onSaved }: Props) {
     void utils.opc.businesses.invalidate();
     void utils.opc.read.invalidate();
   }
+  async function pendingGoal() {
+    if (!hasCandidate(businessId)) return false;
+    const [facts, owner] = await Promise.all([client.summary.query({ businessId }), utils.client.user.getUserProfile.query()]);
+    if (!active.current || facts.businessId !== businessId || !owner.id) throw Error('GROWTH_UNAVAILABLE');
+    if (!facts.stage || firstOpenWeek(facts.stage.startsOn, facts.today) > 4) return false;
+    const scope = { actor: owner.id, businessId, stage: facts.stage };
+    migrate(scope);
+    return recover(scope).some(r => r.stage.expectedRevision >= facts.stage!.revision);
+  }
   const preview = (change: PositionChange) => void run(async () => {
-    if (recover(businessId)) return notify('有一笔目标调整待核对，请先回到当前阶段查看结果。');
+    if (await pendingGoal()) return notify('有一笔目标调整待核对，请先回到当前阶段查看结果。');
+    if (!active.current) return;
     const result = await client.positionPreview.query({ businessId, change });
     if (!active.current || result.businessId !== businessId || !result.previewHash) return;
     if (!view || result.brandId !== view.brandId || result.revision !== view.revision ||
@@ -120,7 +131,8 @@ function Panel({ businessId, report, onSaved }: Props) {
   });
   const confirm = () => void run(async () => {
     if (!proposal || pending || !active.current) return;
-    if (recover(businessId)) return notify('目标调整仍在核对，请先回到当前阶段。');
+    if (await pendingGoal()) return notify('目标调整仍在核对，请先回到当前阶段。');
+    if (!active.current) return;
     const { command } = proposal;
     try { sessionStorage.setItem(key(businessId), command.requestId); } catch { /* A retry still uses the same id. */ }
     remember(command.requestId);

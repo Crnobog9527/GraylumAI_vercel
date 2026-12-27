@@ -23,6 +23,14 @@ function read(key: string) {
   return null;
 }
 
+// Positioning can also open directly from a report without the goal canvas.
+export function hasCandidate(businessId: string) {
+  const name = original(businessId);
+  const matches = (key: string) => key === name || key.startsWith(name + ':');
+  if ([...memory.keys()].some(matches)) return true;
+  try { return Object.keys(sessionStorage).some(matches); } catch { return false; }
+}
+
 export function remember(scope: Scope, request: Request, done = false) {
   if (scope.businessId !== request.businessId || !sameStage(scope.stage, request)) return;
   const key = prefix(scope) + request.requestId;

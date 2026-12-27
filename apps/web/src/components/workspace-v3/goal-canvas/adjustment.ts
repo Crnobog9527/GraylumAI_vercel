@@ -62,5 +62,3 @@ export function changed(facts: Facts, request: Request, today: string) {
   if (facts.today !== today) return '日期已变化，请按新的日期重新预览。';
   return '';
 }
-
-export { recover, remember } from './pending';

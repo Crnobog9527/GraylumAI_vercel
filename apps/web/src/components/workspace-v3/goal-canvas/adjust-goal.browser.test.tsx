@@ -91,8 +91,8 @@ const client = `
   trpc.user.getEntitlements.useQuery = () => answer({level:current().level});
   trpc.growth.summary.useQuery = () => answer(current().snapshot);
   trpc.useUtils = () => ({
-    client:{ growth:{stageReceipts:{query:async () => {
-      if(window.scenario.unreadable || (window.scenario.deliver && snapshot.stage.id==='stage')) throw Error('read offline');
+    client:{ growth:{stageReceipts:{query:async ({requestId}) => {
+      if(window.scenario.unreadable || (window.scenario.deliver && requestId===window.scenario.requests[0].requestId)) throw Error('read offline');
       return {...snapshot,goals:snapshot.goals.map(g=>({...g,current:true})),receipts:[],
         stage:{...snapshot.stage,today:snapshot.today,ended:snapshot.today>=(snapshot.stage.endExclusive??'2027-01-15')}};
     }},summary:{query:async () => {
