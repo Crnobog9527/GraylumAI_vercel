@@ -246,7 +246,7 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await ui(page.locator('main')).toContainText('模拟回执 · 正文第 1 版 · 标题和简介第 1 版');
     await click('看复盘');
     await ui(page.locator('main')).toContainText('杯子的三种做法');
-    await click('预览下一条');
+    await click('下一条就试它');
     await shot('review');
     await click('确认采纳');
     await click('打开下一条');

@@ -211,3 +211,10 @@
   .days .hour {font-size:10px; padding-inline:2px;}
   .day time {font-size:10px;width:auto;min-width:0;padding:0;}
 }
+.origin, .choice { padding: 14px 16px; border-radius: 10px; }
+.origin { background: #f7f6f4; }
+.choice { display: flex; align-items: start; gap: 10px; cursor: pointer; border: 1px solid #dedede; }
+.choice:has(:checked) { border-color: #262626; }
+.choice input { margin-top: 4px; accent-color: #222; }
+.choice small { color: #666; font-size: 12px; }
+.choice strong { display: block; margin-block: 3px; }
