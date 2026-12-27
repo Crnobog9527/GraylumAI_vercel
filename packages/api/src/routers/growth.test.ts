@@ -36,7 +36,7 @@ function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolea
     user: options.signedIn === false ? null : { id: id(1), app_metadata: { provider: 'email' }, user_metadata: { email_verified: true } },
     isEmailVerified: true, authProvider: 'email', supabase: user, supabaseAuth: user, supabasePublic: {},
     supabaseAdmin: client('admin'), hasSupabaseAdminPrivileges: options.admin ?? true } as never);
-  return { caller, growthCalls: () => calls.filter(call => call.name.startsWith('growth_')) };
+  return { caller, growthCalls: () => calls.filter(call => /^(growth_|stage_history_)/.test(call.name)) };
 }
 const write = { requestId: id(50), businessId: id(2) };
 const take = { ...write, slotId: id(3), workItemId: id(4), expectedRevision: 0 };
@@ -50,7 +50,7 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -221,5 +221,38 @@ describe('first loop writes', () => {
       await f.caller.simulateScript(script);
       expect(f.growthCalls().at(-1)).toEqual({ client: 'admin', name: 'growth_simulate_script', args: { a: id(1), p: script } });
     } finally { vi.unstubAllEnvs(); }
+  });
+});
+
+describe('read-only stage history', () => {
+  const key = { businessId: id(2), stageId: id(3) };
+  const stage = { id: id(3), number: 1, startsOn: '2026-12-01', endExclusive: '2026-12-29', timeZone: 'UTC',
+    revision: 2, planRevision: 1, today: summary.today, ended: false };
+  it('rejects anonymous, disabled and injected scope before any read', async () => {
+    for (const opts of [{ signedIn: false }, { listed: false }, { admin: false }]) {
+      const f = fixture(opts);
+      await expect(f.caller.stageList({ businessId: id(2) })).rejects.toThrow();
+      await expect(f.caller.stageDetail(key)).rejects.toThrow();
+      await expect(f.caller.stageReceipts(key)).rejects.toThrow();
+      expect(f.growthCalls()).toEqual([]);
+    }
+    const f = fixture();
+    await expect(f.caller.stageReceipts(Object.assign({ actorId: id(7) }, key))).rejects.toThrow();
+    expect(f.growthCalls()).toEqual([]);
+  });
+  it('allows expired owners to read, binds the actor and checks returned scope', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [], receipts: [] };
+    const f = fixture({ reply: { data, error: null } });
+    expect(await f.caller.stageReceipts({ ...key, requestId: id(4) })).toEqual(data);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'stage_history_receipts',
+      args: { a: id(1), b: id(2), sid: id(3), p_request: id(4) } }]);
+    await expect(f.caller.stageReceipts({ ...key, stageId: id(9) })).rejects.toThrow('GROWTH_UNAVAILABLE');
+    await expect(f.caller.stageReceipts({ ...key, businessId: id(9) })).rejects.toThrow('GROWTH_UNAVAILABLE');
+    const detail = { ...summary, stage, posts: [], dailyTasks: null };
+    expect((await fixture({ reply: { data: detail, error: null } }).caller.stageDetail(key)).stage).toEqual(stage);
+    const list = fixture({ reply: { data: { ...data, rows: [stage], nextCursor: null }, error: null } });
+    expect((await list.caller.stageList({ businessId: id(2), cursor: id(6) })).rows).toEqual([stage]);
+    expect(list.growthCalls()[0].args).toEqual({ a: id(1), b: id(2), p_cursor: id(6) });
   });
 });

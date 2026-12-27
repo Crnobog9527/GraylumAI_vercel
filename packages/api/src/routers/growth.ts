@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { historyListInput, historyList, historyInput, historyDetail, receiptInput, receiptPage } from '../shared/growth/history';
+import { readStageHistory } from '../services/growth/store';
 import { TRPCError } from '@trpc/server';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -62,6 +64,12 @@ export const growthRouter = router({
     .mutation(({ ctx, input }) => guarded(saveWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   summary: growthProcedure.input(growthSummaryInput)
     .query(({ ctx, input }) => guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input))),
+  stageList: growthProcedure.input(historyListInput)
+    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_list', input, historyList))),
+  stageDetail: growthProcedure.input(historyInput)
+    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_detail', input, historyDetail))),
+  stageReceipts: growthProcedure.input(receiptInput)
+    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_receipts', input, receiptPage))),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
