@@ -9,7 +9,10 @@ export function editKey(actor: string, { businessId, draftId, sessionId, roundId
 }
 
 type Edit = { stepId: string; expectedVersion: number; requestId: string; values: Record<string, FieldValue> };
+type Confirmation = { stepId: string; running: boolean; raw: string | null };
 type Memory = {
+  confirmations: ReadonlyMap<string, Confirmation>;
+  retain: (key: string, request?: Confirmation) => void;
   edits: ReadonlyMap<string, Edit>;
   change: (key: string, edit: Edit) => void;
   saved: (key: string, requestId: string) => void;
@@ -19,6 +22,13 @@ const Context = createContext<Memory | null>(null);
 /** One workspace visit, above the tab keys and query error boundaries. No field text is persisted in the browser. */
 export function PositionEdits({ children }: { children: ReactNode }) {
   const [edits, update] = useState(() => new Map<string, Edit>());
+  const [confirmations, setConfirmations] = useState(() => new Map<string, Confirmation>());
+  const retain = (key: string, request?: Confirmation) => setConfirmations(current => {
+    const next = new Map(current);
+    if (request) next.set(key, request);
+    else next.delete(key);
+    return next;
+  });
   const change = (key: string, edit: Edit) => update(current => new Map(current).set(key, edit));
   const saved = (key: string, requestId: string) => update(current => {
     // An older save may finish after the form was reopened and edited again.
@@ -28,12 +38,12 @@ export function PositionEdits({ children }: { children: ReactNode }) {
     return next;
   });
   useEffect(() => {
-    if (!edits.size) return;
+    if (!edits.size && !confirmations.size) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [edits.size]);
-  return <Context.Provider value={{ edits, change, saved }}>{children}</Context.Provider>;
+  }, [edits.size, confirmations.size]);
+  return <Context.Provider value={{ edits, change, saved, confirmations, retain }}>{children}</Context.Provider>;
 }
 
 export function usePositionEdits() {

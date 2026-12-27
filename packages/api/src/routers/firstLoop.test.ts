@@ -51,6 +51,18 @@ it('accepts only the isolated local simulator with all origins on loopback', () 
   expect(allowsFirstLoopHost({ ...local, V3_RUNTIME_PRODUCTION_DATABASE_HOST: 'other' })).toBe(false);
 });
 
+it('identifies the isolated local host only for the listed member', async () => {
+  for (const key of [...Object.keys(env), 'V3_RUNTIME_PRODUCTION_PROJECT_ID', 'V3_RUNTIME_PRODUCTION_DATABASE_HOST']) vi.stubEnv(key, '');
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('SIM_KEEP_COMPILED', '1');
+  for (const key of ['SIM_ORIGIN', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_APP_URL']) vi.stubEnv(key, 'http://127.0.0.1:3011');
+  setting.mockResolvedValue({ data: allowed, error: null });
+  paid.mockResolvedValue({ level: 'pro' });
+  expect(await caller().access()).toEqual({ actor: id, localSimulation: true });
+  paid.mockResolvedValue({ level: 'free' });
+  expect(await caller().access()).toBeNull();
+});
+
 it('distinguishes a failed allowlist read from revocation in both gates', async () => {
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   paid.mockResolvedValue({ level: 'gold' });

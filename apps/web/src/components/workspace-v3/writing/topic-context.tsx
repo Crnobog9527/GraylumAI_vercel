@@ -65,6 +65,6 @@ export function TopicBasis({ facts, platform, title }: Pick<Context, 'facts'> & 
   const brand = brands.data?.find(b => !b.isArchived && b.businessId === facts.businessId && b.currentSourceVersionId === version);
   if (!version || !brand?.drafts.length) return <Reasons />;
   return <CurrentReport key={version} drafts={brand.drafts} version={version} missing={<Reasons />}>
-    {({ report }) => <ReportTopic report={report} title={title} />}
+    {({ report, local }) => local ? <Reasons audience={local.audience} tests={local.goal} /> : <ReportTopic report={report} title={title} />}
   </CurrentReport>;
 }

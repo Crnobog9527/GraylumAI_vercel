@@ -6,6 +6,7 @@ import { PublishedGoals, planSource } from '@/app/(zh-hans)/app/positioning/[dra
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
+import { LocalPlan, localPosition } from './local-plan';
 import { PositionStart } from '../position-start';
 import { PLATFORMS } from '../platforms';
 import type { LoopPageProps } from '../loop-page';
@@ -13,7 +14,7 @@ import s from './goals.module.css';
 
 export const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-type Match = { draftId: string; report: NonNullable<FormalReport>; busy: boolean };
+type Match = { local: ReturnType<typeof localPosition>; draftId: string; report: NonNullable<FormalReport>; busy: boolean };
 type ReportProps = {
   drafts: { draftId: string }[];
   version: string;
@@ -31,7 +32,7 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
   const report = draft?.report;
   if (!read.isError && draft?.draftId === draftId && draft.snapshot.state === 'published' &&
     report?.available && report.id === version) {
-    return children({ draftId, report, busy: read.isFetching });
+    return children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
   }
   const fallback = read.isError ? <p role="alert">暂时读不到定位。
     <button className={s.link} onClick={() => void read.refetch()}>重试</button></p> : missing;
@@ -40,7 +41,10 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
   </CurrentReport> : fallback ?? <p>暂时没有可用的当前定稿，请核对定位是否已完成。</p>;
 }
 
-function Report({ draftId, report, busy, canPlan }: Match & { canPlan: boolean }) {
+function Report({ draftId, report, local, busy, canPlan }: Match & { canPlan: boolean }) {
+  if (local && report.id && !report.report?.generatedReport) {
+    return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} busy={busy} />;
+  }
   const source = planSource(report);
   const saved = savedFormalStrategy(report);
   const body = savedFormalReport(true, report);

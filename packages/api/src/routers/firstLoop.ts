@@ -23,12 +23,19 @@ export function allowsFirstLoopHost(env: Record<string, string | undefined>) {
     && env.VERCEL_GIT_COMMIT_REF === 'staging';
 }
 
+export function firstLoopHost(env: Record<string, string | undefined> = process.env) {
+  if (!allowsFirstLoopHost(env)) return null;
+  return env.VERCEL ? 'staging' : 'local';
+}
+
 export const firstLoopRouter = router({
   access: protectedProcedure.query(async ({ ctx }) => {
-    if (!ctx.hasSupabaseAdminPrivileges || !allowsFirstLoopHost(process.env)) return null;
+    const host = firstLoopHost();
+    if (!ctx.hasSupabaseAdminPrivileges || !host) return null;
     const access = await readWorkspaceV3Access(ctx.supabaseAdmin, ctx.profileId);
     if (!access.enabled) return null;
     const { level } = await readMembershipEntitlements(ctx.supabaseAdmin, ctx.profileId);
-    return level === 'pro' || level === 'gold' ? { actor: ctx.profileId } : null;
+    if (level !== 'pro' && level !== 'gold') return null;
+    return { actor: ctx.profileId, ...(host === 'local' && { localSimulation: true }) };
   }),
 });

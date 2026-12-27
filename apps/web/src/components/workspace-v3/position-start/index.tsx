@@ -52,7 +52,7 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
 export function PositionStart({ businessId }: { businessId?: string }) {
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
-  const { edits } = usePositionEdits();
+  const { edits, confirmations } = usePositionEdits();
   const [selected, select] = useState('');
   const [dirty, setDirty] = useState(false);
   const actor = profile.data?.id;
@@ -65,7 +65,7 @@ export function PositionStart({ businessId }: { businessId?: string }) {
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),
   })));
-  const pending = choices.find(row => edits.has(editKey(actor, row)));
+  const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
   const chosen = pending ?? choices.find(row => row.draftId === selected) ?? choices[0];
   const created = async (id: string) => {
     const next = await list.refetch();
@@ -79,7 +79,7 @@ export function PositionStart({ businessId }: { businessId?: string }) {
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
-    {chosen ? <Draft key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)} {...chosen} setDirty={setDirty} /> :
+    {chosen ? <Draft actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)} {...chosen} setDirty={setDirty} /> :
       businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
         <Create actor={actor} businessId={businessId} created={created} />}
   </section>;

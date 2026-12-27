@@ -36,13 +36,13 @@ export function currentBrand(brands: Brand[], draftId: string, version: string) 
 export function PublishedGoals({ draftId, report, busy }: { draftId: string; report: FormalReport; busy: boolean }) {
   const source = planSource(report);
   if (!report?.available || !report.id) return null;
-  return <Eligible key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
+  return <ConfirmedPlan key={draftId + report.id} draftId={draftId} source={source} busy={busy}/>;
 }
 
 // This value survives a failed read, but is discarded with the report version.
 type Draft = { value: string | undefined; change: (value: string) => void };
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
-function Eligible({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
+export function ConfirmedPlan({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);

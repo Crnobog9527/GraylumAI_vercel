@@ -29,21 +29,37 @@ const client = `
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => rows)),
     refetch:async () => { readers.forEach(fn => fn()); return answer(rows); },
   });
-  let draft = { draftId, sessionId, roundId, snapshot: { state:'draft', workflow:{ steps:[{id:'goal',title:'目标'}] },
-    steps:{goal:{ valid:false,version:3 }} }, information:{goal:{schema:[{id:'who',title:'目标受众'},{id:'given',title:'已确认'}],
+  let draft = { draftId, sessionId, roundId, projectId:'project', snapshot: { state:'draft', workflow:{ steps:[{id:'goal',title:'目标'}] },
+    steps:{goal:{ valid:false,version:3,reviewVersion:7,evidenceIds:[] }} },
+    information:{goal:{schema:[{id:'who',title:'目标受众',required:true},{id:'given',title:'已确认'}],
     values:{given:{value:'保留',status:'confirmed',nature:'fact'}}}} };
   trpc.opc.read = { useQuery: () => ({
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => draft)),
     isError:useSyncExternalStore(subscribe, () => readError),
-    refetch:async () => { readError = false; signal(); return answer(draft); },
+    refetch:async () => {
+      if (window.anotherPositionWriter) {
+        const goal = draft.information.goal;
+        draft = { ...draft, information: {goal: { ...goal, values:{...goal.values, who: { ...goal.values.who, value:'另一窗口的内容' }} }} };
+      }
+      readError = false; signal(); return answer(draft);
+    },
   }) };
   trpc.opc.information = {useMutation: () => ({mutateAsync: async input => {
     writes.push(input);
-    if (writes.length === 2) throw new Error('unknown');
+    if (writes.length === 2 && !window.confirmScenario) throw new Error('unknown');
     if (window.holdPositionSave) await new Promise(resolve => { window.finishPositionSave = resolve; });
-    draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:{valid:false,version:4}} },
+    draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:{...draft.snapshot.steps.goal,valid:false,version:input.expectedVersion+1}} },
       information:{goal:{ ...draft.information.goal, values:input.values }} };
   }})};
+  let refused = false;
+  trpc.workbench = { execute: { useMutation: () => ({ mutateAsync: async input => {
+    writes.push(input);
+    const state = draft.snapshot.steps.goal;
+    if (input.expectedVersion !== state.version) throw new Error('ARTIFACT_VERSION_CONFLICT');
+    if (input.action === 'confirm' && !refused) { refused = true; throw new Error('unknown'); }
+    const next = input.action === 'save' ? { ...state, body: input.body, version: state.version + 1 } : { ...state, valid:true };
+    draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:next} } };
+  } }) } };
   trpc.user.getEntitlements.useQuery = () => answers({level: 'free'});
 `;
 let browser: Browser;
@@ -158,6 +174,58 @@ it('does not clear newer typing when an earlier save returns after navigation', 
     await ui(page.getByRole('alert')).toContainText('资料版本已变化');
     await ui(field).toHaveValue('返回后继续修改的内容');
     expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('requires missing details, separates saving from confirming, retries the same confirmation and reopens for edits', async () => {
+  const { page, errors, reads, close } = await setup(null);
+  try {
+    await page.evaluate(() => { Object.assign(window, { confirmScenario: true }); });
+    const field = page.getByLabel('目标受众');
+    const confirm = page.getByRole('button', { name: '确认这一步' });
+    const save = page.getByRole('button', { name: '保存这一步' });
+    await ui(page.getByText('请补充「目标受众」')).toBeVisible();
+    await ui(confirm).toBeDisabled();
+    await field.fill('手工爱好者');
+    await ui(confirm).toHaveCount(0);
+    await save.click();
+    await ui(page.getByText(/已确认 0 \/ 1 步/)).toBeVisible();
+    await confirm.click();
+    await ui(page.getByRole('status')).toContainText('没有收到确认结果');
+    await page.getByRole('button', { name: '重试确认' }).click();
+    await ui(page.getByText(/已确认 1 \/ 1 步/)).toBeVisible();
+    await ui(field).not.toBeEditable();
+    await page.getByRole('button', { name: '修改这一步' }).click();
+    await field.fill('第一次做陶艺的人');
+    await save.click();
+    await ui(page.getByText(/已确认 0 \/ 1 步/)).toBeVisible();
+    await confirm.click();
+    await ui(page.getByText(/已确认 1 \/ 1 步/)).toBeVisible();
+    const writes = await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites);
+    expect(writes[2]).toMatchObject({ expectedVersion: 4, values: { who: { value: '手工爱好者', status: 'confirmed' } } });
+    expect(writes[3]).toMatchObject({ action: 'save', expectedVersion: 5, projectId: 'project', roundId: 'round' });
+    expect(writes[4]).toMatchObject({ action: 'confirm', expectedVersion: 6, expectedReviewVersion: 7 });
+    expect(writes[5]).toEqual(writes[4]);
+    expect(writes.at(-2)).toMatchObject({ action: 'save', body: expect.stringContaining('第一次做陶艺的人') });
+    expect(reads).toEqual(['GET /api/turn/report']);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('refuses to confirm changed server values the user has not reviewed', async () => {
+  const { page, errors, close } = await setup(null);
+  try {
+    await page.evaluate(() => { Object.assign(window, { confirmScenario: true }); });
+    const field = page.getByLabel('目标受众');
+    await field.fill('正在核对的内容');
+    await page.getByRole('button', { name: '保存这一步' }).click();
+    await ui(page.getByRole('status')).toContainText('已保存');
+    await page.evaluate(() => { Object.assign(window, { anotherPositionWriter: true }); });
+    await page.getByRole('button', { name: '确认这一步' }).click();
+    await ui(page.getByRole('status')).toContainText('请核对最新内容');
+    await ui(field).toHaveValue('另一窗口的内容');
+    expect(await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites.length)).toBe(2);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
