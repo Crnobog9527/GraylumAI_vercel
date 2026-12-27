@@ -93,6 +93,7 @@ export type JuryDetail = {
   summary: { status: 'usable' | 'failed' | 'none'; sections: DetailSection[] };
   /** The user's chapter choices once made (fusionReview.adopt can be called once), otherwise null. */
   adoption: AdoptRecorded | null;
+  reservation?: { requestId: string; choices: AdoptChoice[]; decision: 'apply' | 'decline' };
   /** The review has ended and waits for the chapter choices; the draft is not locked meanwhile. */
   awaitingChoice: boolean;
   /** What the server's evidence check held back (reviews started with it); absent on the demo and older reviews. */

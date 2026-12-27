@@ -77,7 +77,18 @@ describe('growth router', () => {
       .rejects.toMatchObject({ message: 'GROWTH_OFF' });
     await expect(ready.caller.positionPreview({ businessId: id(2), change: { action: 'enable' } }))
       .rejects.toMatchObject({ message: 'GROWTH_OFF' });
-    expect(ready.growthCalls()).toHaveLength(1);
+    const pending = [
+      { action: 'workflow' as const, draftId: id(4), roundId: id(5), expectedSteps: { s: { version: 1, reviewVersion: 0 } } },
+      { action: 'review' as const, draftId: id(4), revisionId: id(6), diffHash: 'c'.repeat(64) },
+    ];
+    for (const change of pending) {
+      await expect(f.caller.positionPreview({ businessId: id(2), change })).resolves.toMatchObject(view);
+      await expect(ready.caller.positionPublish({ ...input, change })).resolves.toMatchObject(record);
+      await expect(ready.caller.positionPublish({ ...input, change: { ...change, include: [id(5)] } } as never))
+        .rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(fixture({ listed: false }).caller.positionPublish({ ...input, change })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(ready.growthCalls()).toHaveLength(3);
   });
 
   it('is registered on the app router with every contract entry', () => {

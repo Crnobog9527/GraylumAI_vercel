@@ -21,7 +21,7 @@ BEGIN
  PERFORM growth_position_lock(a,b);
  prior:=growth_begin(a,p,'position');
  IF prior IS NOT NULL THEN RETURN growth_position_receipt(a,b,req); END IF;
- IF op<>'publish' OR ch->'include'<>'[]' THEN PERFORM report_membership_check(a); END IF;
+ IF op NOT IN ('review','workflow') AND (op<>'publish' OR ch->'include' IS DISTINCT FROM '[]') THEN PERFORM report_membership_check(a); END IF;
  inv:=growth_position_preview(a,p-ARRAY['requestId','previewHash']);
  IF preview IS NULL OR preview IS DISTINCT FROM inv->>'previewHash' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;proposal:=inv->'proposal';
@@ -89,9 +89,16 @@ BEGIN
    IF op='undoBinding' THEN
     SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=c
      AND id::text=rev->>'previousBindingId';
-    IF previous.mode<>'follow' THEN
+    IF previous.mode='independent' AND EXISTS(SELECT FROM growth_strategy_bindings cur
+     WHERE cur.id::text=rev->>'bindingId' AND cur.draft_id=previous.draft_id AND cur.effective_version_id<>previous.effective_version_id) THEN
+    -- Undo an edit by publishing a fresh round, never by rewinding a published draft.
+    v:=growth_derive_position(a,b,c,previous.effective_version_id,'{}',req,preview);
+    IF growth_position_fields(v) IS DISTINCT FROM x->'fields' OR (SELECT report#>>'{generatedReport,body}' FROM artifact_versions WHERE id=v)
+     IS DISTINCT FROM x->>'body' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   ELSIF previous.mode<>'follow' THEN
      UPDATE opc_account_strategy_drafts SET current=false WHERE actor_id=a AND account_project_id=c AND ownership='revision' AND current;
-     UPDATE opc_account_strategy_drafts q SET current=true WHERE q.actor_id=a AND q.account_project_id=c AND q.ownership='revision'
+     UPDATE opc_account_strategy_drafts q SET current=true,
+      base_account_revision=(SELECT revision+1 FROM opc_accounts WHERE project_id=c AND actor_id=a) WHERE q.actor_id=a AND q.account_project_id=c AND q.ownership='revision'
       AND q.draft_id=previous.draft_id AND q.base_source_version_id=previous.effective_version_id;
      IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
      UPDATE opc_accounts SET source_version_id=previous.effective_version_id,revision=revision+1 WHERE project_id=c AND actor_id=a;

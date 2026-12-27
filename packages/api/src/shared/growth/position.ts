@@ -75,11 +75,11 @@ export const positionView = z.object({
   previewHash: hash.optional(),
   affected: z.array(z.object({
     accountId: id, mode: mode.nullable(), fields: fields.nullable(), apply: z.boolean(), conflict: z.boolean(),
-    body: z.string().nullable(), textEdited: z.array(z.string()).nullable(),
+    needsReview: z.boolean().nullish(), body: z.string().nullable(), textEdited: z.array(z.string()).nullable(),
   })).optional(),
   proposal: z.object({
     name: z.string().optional(), bio: z.string().optional(), assignment: assignment.optional(), directions: directions.optional(),
-    fields: fields.optional(), body: z.string().nullish(), textEdited: z.array(z.string()).nullish(),
+    fields: fields.optional(), needsReview: z.boolean().nullish(), body: z.string().nullish(), textEdited: z.array(z.string()).nullish(),
   }).nullish(),
 });
 export type PositionChange = z.infer<typeof change>;

@@ -20,7 +20,7 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, item:
 export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
   /** R14 reportRevisionPropose / Apply with the user's own client (they require the user's verified identity). */
   propose?: (input: { draftId: string; requestId: string; sourceVersionId: string; body: string; fields: StepValues }) =>
-    Promise<{ revisionId: string; diffHash: string; diff: unknown; positionBusinessId?: string; decision?: string | null }>;
+    Promise<{ revisionId: string; diffHash: string; diff: unknown; positionBusinessId?: string; decision?: string | null; versionId?: string | null }>;
   apply?: (input: { draftId: string; revisionId: string; requestId: string; expectedDiffHash: string }) =>
     Promise<{ versionId: string | null }>;
   decline?: (input: { draftId: string; revisionId: string; requestId: string }) => Promise<unknown> }) {
@@ -99,7 +99,20 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
         return { state: 'recorded' as const, versionId: null, adopted: [], kept: merged.kept };
       }
       const proposal = await proposeMerged(view, input.requestId, merged);
-      const impact = await reviewPosition(admin, actorId, view.draftId, proposal)?.preview();
+      const position = reviewPosition(admin, actorId, view.draftId, proposal);
+      if (position && view.adoption?.state === 'reserved') {
+        if (canonical(view.adoption.choices) !== canonical(adoptionChoices.parse(input.choices))) throw new Error('FUSION_REVIEW_ADOPTED');
+        // The publish committed but its response was lost. Recover only our own reserved decision.
+        if (view.adoption.decision === 'apply' && proposal.decision === 'applied') {
+          const versionId = await position.receipt(derivedUuid(`${view.reviewId}:adopt:${input.requestId}:apply`));
+          if (!versionId || versionId !== proposal.versionId) throw new Error('REPORT_REVISION_DECIDED');
+          const result = { state: 'recorded' as const, versionId, adopted: merged.adopted, kept: merged.kept };
+          await record.recordAdoption(view.reviewId, { ...result, requestId: input.requestId, choices: input.choices,
+            revisionId: proposal.revisionId, decision: 'apply' });
+          return result;
+        }
+      }
+      const impact = await position?.preview();
       return { state: 'proposed' as const, ...(impact && { impact }), revisionId: proposal.revisionId, diff: proposal.diff, diffHash: proposal.diffHash,
         adopted: merged.adopted, kept: merged.kept };
     },

@@ -9,8 +9,8 @@ import {erase} from '../content-erasure/cases.mjs';
 export const original='## One\nOriginal confirmed facts.\n## Two\nKnown limitations.';
 export const hash=body=>createHash('sha256').update(body).digest('hex');
 
-export async function brand(db,extra={}) {
-  const f=await seed(db,'complete',0,{},null,[
+export async function brand(db,extra={},definitions) {
+  const f=await seed(db,'complete',0,{},null,definitions??[
     {id:'intro',title:'定位',profileKey:'summary',required:true,value:'Original confirmed facts.'},
     {id:'extra',title:'方向',profileKey:'topic',required:false,value:'细节'},
   ]), business=randomUUID();

@@ -80,10 +80,18 @@ async function review(db) {
     proposal.diffHash),/REPORT_POSITION_PREVIEW_REQUIRED/);
   const change={action:'review',revisionId,draftId:draft,diffHash:proposal.diffHash};
   await assert.rejects(read({...change,diffHash:'0'.repeat(64)}),/GROWTH_VERSION_CONFLICT/);
-  const saved=await apply(change);
+  const requestId=randomUUID();
+  const attempt=previewHash=>rpc(db,'growth_position_confirm',actor,{businessId:business,change,requestId,previewHash});
+  const stale=await read(change);
+  await apply({action:'profile',accountId:f.ig,profile:{name:'新名字'}});
+  await db.query("update profiles set membership_level='free' where id=$1",[actor]);
+  await assert.rejects(attempt(stale.previewHash),/GROWTH_VERSION_CONFLICT/);
+  const {previewHash}=await read(change);
+  const saved=await attempt(previewHash);
+  assert.deepEqual(await attempt(previewHash),saved);
   assert.ok((await read()).accounts.every(ac=>ac.active && ac.sourceId===saved.brandId));
   assert.equal((await read()).fields[0].value,'评审后的定位');
-  await assert.rejects(read(change),/GROWTH_VERSION_CONFLICT/);
+  await assert.rejects(read(change),/REPORT_REVISION_DECIDED/);
 }
 async function workflow(db) {
   const {actor,project,business,apply,read}=await make(db);
@@ -104,6 +112,8 @@ async function workflow(db) {
   assert.equal((await rpc(db,'opc_query',actor,draftId)).positionBusinessId,business);
   const change={action:'workflow',draftId,roundId,expectedSteps:{s:{version:1,reviewVersion:0}}};
   await assert.rejects(read({...change,expectedSteps:{}}),/GROWTH_VERSION_CONFLICT/);
+  await db.query("update profiles set membership_level='free' where id=$1",[actor]);
+  await assert.rejects(read({...change,include:[randomUUID()]}),/GROWTH_INPUT_INVALID/);
   const saved=await apply(change);
   assert.ok((await read()).accounts.every(ac=>ac.active && ac.sourceId===saved.brandId));
 }

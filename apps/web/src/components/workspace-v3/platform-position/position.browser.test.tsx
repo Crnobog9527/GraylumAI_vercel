@@ -27,6 +27,8 @@ const client = `
     if (path==='receipt') return sessionStorage.receipt===input.requestId ? {requestId:input.requestId} : null;
     if (input.change.action==='read') return view;
     const {accountId,profile} = input.change;
+    if (path==='preview' && input.change.action==='bind') return {...view,previewHash:'a'.repeat(64),
+      affected:[{accountId,apply:true,mode:input.change.mode,fields:view.accounts.find(x=>x.id===accountId).fields}]};
     if (path==='preview') return {...view,previewHash:'a'.repeat(64),proposal:profile,affected:[{accountId,apply:true}]};
     sessionStorage.calls = String(Number(sessionStorage.calls||0)+1);
     sessionStorage.receipt=input.requestId;
@@ -72,6 +74,47 @@ it('keeps the other platform intact and recovers a lost reply after reopening th
     expect(await page.evaluate(() => sessionStorage.calls)).toBe('1');
     await page.getByRole('button', { name: '分工与简介' }).first().click();
     await ui(page.getByLabel(/^简介/)).toHaveValue('保留原文');
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 45000);
+
+it('shows retained values on individual reconfirmation, using only the submitted settings and relevant goals', async () => {
+  const html = await buildWorkspacePage(client);
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await openTab(browser, html);
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace');
+    await page.evaluate(() => {
+      const field = { step: 's', field: 'topic', schema: 'a'.repeat(64), title: '方向', value: '新方向' };
+      const base = { active: false, reason: 'reconfirm', assignment: 'unset', sourceId: 'source', profileHistory: [] };
+      sessionStorage.facts = JSON.stringify({
+        businessId: '30000000-0000-4000-a000-000000000000', brandId: 'brand', enabled: true, revision: 2, fields: [field],
+        history: [{ id: 'brand', fields: [field] }], goals: [{ platform: 'tiktok' }], drafts: [],
+        accounts: [
+          { ...base, id: 'tt', platform: 'tiktok', name: '甲', mode: 'independent', fields: [field], overrides: {} },
+          { ...base, id: 'ig', platform: 'instagram', name: '乙', mode: 'adapt', fields: [{ ...field, value: '' }],
+            overrides: { fields: [{ ...field, value: '' }] } },
+        ],
+      });
+    });
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await click('平台分工与定位');
+    await page.getByRole('button', { name: '核对并确认' }).first().click();
+    await click('查看影响');
+    await ui(page.getByText(/内容不变，继续用本账号定稿。确认后/)).toBeVisible();
+    await ui(page.getByText(/还要重新确认目标/)).toBeVisible();
+    await click('取消');
+    await click('‹ 返回平台列表');
+    await page.getByRole('button', { name: '核对并确认' }).last().click();
+    await click('查看影响');
+    await ui(page.getByText(/保留本平台内容 · 留空/)).toBeVisible();
+    await ui(page.getByText(/还要重新确认目标/)).toHaveCount(0);
+    await click('取消');
+    await page.getByLabel('方向修改内容').fill('新适配');
+    await click('查看影响');
+    await ui(page.getByText(/保留本平台内容 · 新适配/)).toBeVisible();
+    await ui(page.getByText(/保留本平台内容 · 留空/)).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 45000);

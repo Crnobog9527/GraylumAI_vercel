@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
+import {independent} from './independent.mjs';
+import {strategy} from './strategy.mjs';
 import {legacy} from './legacy.mjs';
 import {protection} from './protection.mjs';
 import {platforms} from './platforms.mjs';
@@ -17,6 +19,8 @@ export async function run(db) {
   await legacy(db);
   await concurrency(db);
   await recoveryCases(db);
+  await strategy(db);
+  await independent(db);
 }
 if (process.argv[1]===import.meta.filename) {
   const db=await localDb();

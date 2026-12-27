@@ -10,28 +10,30 @@ AS $function$
 DECLARE ac opc_accounts; p artifact_projects; d opc_drafts; src artifact_versions; r artifact_rounds;
  pid uuid; rid uuid:=gen_random_uuid(); ticket uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
  edit jsonb; states jsonb; st jsonb; new_scope jsonb; evidence jsonb; k text; step jsonb;
- did uuid; kind text; pass int; result jsonb; ids jsonb; ctx jsonb; previous uuid;
+ did uuid; kind text; pass int; result jsonb; ids jsonb; ctx jsonb; previous uuid; own boolean;
 BEGIN
  IF NOT growth_position_source(a,b,v) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  SELECT * INTO src FROM artifact_versions WHERE id=v;
  SELECT * INTO p FROM artifact_projects WHERE id=src.project_id AND actor_id=a;
  SELECT * INTO d FROM opc_drafts WHERE project_id=p.id AND actor_id=a;
  SELECT * INTO r FROM artifact_rounds WHERE id=src.round_id AND state='published';
- IF ((EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
-  OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit'))
-  AND (c IS NULL OR growth_revision_root(a,b,c,v) IS NULL))
+ own:=EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
+  OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit');
+ IF (own AND c IS NULL)
   OR r.workflow->>'id'='sim-blank-seven' OR src.report_hash IS DISTINCT FROM artifact_hash(src.report)
  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  PERFORM artifact_validate_workflow(r.workflow,read_skill_package(a,p.module_id,p.skill_id,r.revision_id,r.package_hash,NULL));
  edit:=growth_project_position(v,patch);states:=edit->'steps';
  IF c IS NOT NULL THEN
-  kind:='adapt';pid:=gen_random_uuid();
+  kind:='adapt';
   SELECT * INTO ac FROM opc_accounts WHERE actor_id=a AND business_id=b AND project_id=c AND erased_at IS NULL FOR UPDATE;
-  IF ac.project_id IS NULL OR (v IS DISTINCT FROM (SELECT current_source_version_id FROM opc_businesses WHERE id=b)
-    AND (ac.source_version_id IS DISTINCT FROM v OR growth_revision_root(a,b,c,v) IS NULL))
+  IF ac.project_id IS NULL OR (NOT own AND v IS DISTINCT FROM (SELECT current_source_version_id FROM opc_businesses WHERE id=b))
    OR EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN opc_drafts dd USING(draft_id) JOIN artifact_rounds rr ON rr.id=dd.round_id
     WHERE q.account_project_id=c AND rr.erased_at IS NULL AND (q.ownership='unresolved' OR q.current AND rr.state='draft'))
   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ END IF;
+ IF c IS NOT NULL AND NOT own THEN
+  pid:=gen_random_uuid();
   new_scope:=runtime_start(a,gen_random_uuid(),jsonb_build_object('scope',jsonb_build_object('kind','positioning_draft')));
   did:=(new_scope#>>'{scope,draftId}')::uuid;
   INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind) VALUES(pid,a,p.module_id,p.skill_id,'positioning');
@@ -44,19 +46,32 @@ BEGIN
   INSERT INTO artifact_evidence(id,project_id,kind,payload,content_hash) VALUES(ev,pid,'revision',evidence,artifact_hash(evidence));
   INSERT INTO artifact_evidence_restrictions(evidence_id) VALUES(ev);
  ELSE
+  -- Further independent edits are new rounds of the same account project.
+  -- Keep the original cross-project evidence. Never point its root at the preceding edit.
   kind:='restore';pid:=p.id;did:=d.draft_id;previous:=d.round_id;
+  IF own THEN
+   IF growth_revision_root(a,b,c,ac.source_version_id) IS NULL OR NOT EXISTS(
+    SELECT FROM opc_account_strategy_drafts q WHERE q.actor_id=a AND q.account_project_id=c
+     AND q.current AND q.ownership='revision' AND q.draft_id=did AND q.base_source_version_id=ac.source_version_id
+     AND q.base_account_revision=ac.revision) OR (v<>ac.source_version_id AND NOT EXISTS(
+      SELECT FROM growth_strategy_bindings cur JOIN growth_strategy_bindings prior ON prior.id=cur.previous_id
+      WHERE cur.actor_id=a AND cur.business_id=b AND cur.account_project_id=c AND cur.current AND cur.draft_id=did
+       AND prior.actor_id=a AND prior.business_id=b AND prior.account_project_id=c AND prior.draft_id=did
+       AND prior.effective_version_id=v AND patch='{}'))
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  END IF;
   IF NOT EXISTS(SELECT FROM artifact_rounds WHERE id=previous AND state='published') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   UPDATE opc_drafts SET round_id=rid WHERE draft_id=did;
  END IF;
  FOR k,st IN SELECT * FROM jsonb_each(states) LOOP
-  ids:=CASE WHEN c IS NULL THEN (SELECT coalesce(jsonb_agg(DISTINCT x),'[]') FROM jsonb_array_elements(
+  ids:=CASE WHEN previous IS NOT NULL THEN (SELECT coalesce(jsonb_agg(DISTINCT x),'[]') FROM jsonb_array_elements(
     coalesce(st->'evidenceIds','[]')||src.evidence_ids) x) ELSE jsonb_build_array(ev) END;
   states:=jsonb_set(states,ARRAY[k],st||jsonb_build_object('valid',false,'confirmationId',NULL,'version',1,'reviewVersion',1,
    'evidenceIds',ids,'provenanceIds',ids));
  END LOOP;
  INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps)
   VALUES(rid,pid,r.revision_id,r.package_hash,r.workflow,r.workflow_hash,r.template_hash,states);
- IF c IS NOT NULL THEN
+ IF previous IS NULL THEN
   INSERT INTO artifact_requests VALUES(pid,gen_random_uuid(),rid,'opc_account_inherit',evidence,jsonb_build_object('evidenceId',ev));
  ELSE
   INSERT INTO artifact_requests VALUES(pid,rid,rid,'opc_revision',jsonb_build_object('fromRoundId',previous),jsonb_build_object('roundId',rid));

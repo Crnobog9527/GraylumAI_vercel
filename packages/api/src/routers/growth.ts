@@ -52,18 +52,20 @@ const positionMember = memberProcedure.use(({ next }) => {
   requirePositions();
   return next();
 });
+// These two finalize existing work with its pinned inputs. Neither accepts account edits.
+const existingDraft = (action: string) => action === 'review' || action === 'workflow';
 export const growthRouter = router({
   positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
-    if (input.change.action !== 'publish' || input.change.include.length) requirePositions();
+    if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
     return guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  positionConfirm: positionMember.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action)))
+  positionConfirm: positionMember.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action) && !existingDraft(p.change.action)))
     .mutation(({ ctx, input }) => guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input))),
   // A completed, already paid report keeps its original finalize permission after expiry.
-  positionPublish: growthProcedure.input(positionConfirm.refine(p => p.change.action === 'publish'))
+  positionPublish: growthProcedure.input(positionConfirm.refine(p => p.change.action === 'publish' || existingDraft(p.change.action)))
     .mutation(({ ctx, input }) => {
       // Closing the experiment must not strand a paid report. No optional account edits while closed.
-      if (input.change.action !== 'publish' || input.change.include.length) requirePositions();
+      if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
       return guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input));
     }),
   positionReceipt: growthProcedure.input(positionLookup)

@@ -7,7 +7,7 @@ import type { PositionChange, PositionCommand, PositionView } from '@repo/api/sr
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import { recover } from '../goal-canvas/adjustment';
-import { Add, limit, modes, platform, Profile, Strategy } from './editor';
+import { Add, limit, modes, platform, Profile, ReportText, Strategy } from './editor';
 import s from './position.module.css';
 
 const reasons: Record<string, string> = {
@@ -124,7 +124,7 @@ function Panel({ businessId, report, onSaved }: Props) {
     const { command } = proposal;
     try { sessionStorage.setItem(key(businessId), command.requestId); } catch { /* A retry still uses the same id. */ }
     remember(command.requestId);
-    const result = await (command.change.action === 'publish' ? publish : save).mutateAsync(command);
+    const result = await (report ? publish : save).mutateAsync(command);
     if (!active.current || result.requestId !== command.requestId) return;
     clearPending();
     await refresh(report ? '品牌报告已定稿。' : '已采用。');
@@ -155,7 +155,7 @@ function Panel({ businessId, report, onSaved }: Props) {
       <fieldset disabled={working}>
         {proposal && <Impact view={proposal.result} command={proposal.command} confirm={confirm} cancel={() => review(undefined)} />}
         {report ? !proposal && !notice.includes('已定稿') && <button className={s.primary} onClick={() => preview(report)}>查看定稿对各平台的影响</button> :
-        <div hidden={!!proposal}>
+        <div hidden={!!proposal} className={tab !== 'list' ? s.page : undefined}>
           {tab !== 'list' && <button className={s.back} onClick={() => go('list')}>‹ 返回平台列表</button>}
           {tab === 'list' && <>
             {view.brandUnavailable ? <p className={s.notice}>原品牌定位不可用。请在定位页把新报告定稿，再逐个平台核对。</p> : <>
@@ -185,7 +185,7 @@ function Panel({ businessId, report, onSaved }: Props) {
               </div>}
             </div>)}
             {!view.enabled && <div className={s.actions}>{view.accounts.some(x => x.pendingDraftId) ?
-              <p>请先完成账号修订草稿，再启用平台定位。</p> :
+              <p>请先完成账号修订草稿。若决定放弃，请在定位列表选择「永久删除稿件与成果」。只删除对话仍会保留草稿。</p> :
               <button className={s.primary} onClick={() => preview({ action: 'enable' })}>核对平台定位</button>}</div>}
           </>}
           {tab === 'profile' && ac && <Profile view={view} ac={ac} preview={preview}/>}
@@ -204,7 +204,7 @@ function Impact({ view, command, confirm, cancel }: {
   const role = { primary: '主平台', secondary: '协作平台', unset: '暂不指定' };
   const profile = action === 'profile' || action === 'undoProfile';
   const p = view.proposal;
-  return <>
+  return <div className={s.page}>
     <h3>采用后会有什么变化</h3>
     {action === 'add' && command.change.action === 'add' &&
       <p>{platform(command.change.platform)} · {command.change.account} 将沿用当前品牌定稿。</p>}
@@ -216,10 +216,15 @@ function Impact({ view, command, confirm, cancel }: {
       return old === f.value ? null : <p key={f.step + f.field}>品牌 · {f.title}　{old || '留空'} → {f.value || '留空'}</p>;
     })}
     {switching && <p>品牌将新增一版定位。沿用账号一起更新，未确认的账号保持原文，暂停新开作。</p>}
-    {p?.body && <details><summary>核对新报告正文</summary><p className={s.copy}>{p.body.split('```graylum-report-data')[0]}</p></details>}
+    {p?.body && <details><summary>核对新报告正文</summary><ReportText body={p.body}/></details>}
+    {!!p?.textEdited?.length && <p>报告里有些内容没有同步修改，写稿时以上面确认的内容为准。</p>}
+    {p?.needsReview && <p>部分字段无法对应到报告，请核对正文。写稿时以确认的字段为准。</p>}
     {view.affected?.map(row => {
       const ac = view.accounts.find(x => x.id === row.accountId)!;
       const selected = 'accountId' in command.change && command.change.accountId === ac.id;
+      const binding = command.change.action === 'bind' ? command.change : null;
+      const retained = binding ? binding.overrides : switching ? ac.overrides : undefined;
+      const unchanged = binding?.mode === 'independent' && !binding.overrides && ac.mode === 'independent';
       return <section className={s.field} key={row.accountId}>
         <b>{platform(ac.platform)} · {ac.name}</b>
         {profile && selected && <>
@@ -231,24 +236,27 @@ function Impact({ view, command, confirm, cancel }: {
         </>}
         {profile && !selected && <p>{action === 'undoProfile' ? '一并恢复原分工' : '改为协作平台'}</p>}
         {!profile && <p>{!row.apply ? '内容不变，确认前不能开新稿' : row.mode && modes[row.mode]}</p>}
-        {switching && row.apply && row.mode === 'independent' && <p>内容不变，继续用本账号定稿。</p>}
-        {switching && row.apply && row.mode === 'adapt' && 'fields' in ac.overrides && <>
-          {ac.overrides.fields.map(f => <p key={f.step + f.field}>
-            {ac.fields.find(k => k.step === f.step && k.field === f.field)?.title}　保留本平台内容 · {f.value || '留空'}</p>)}
-          {!!ac.overrides.paragraphs?.length && <p>保留本平台改过的报告段落。</p>}
+        {(switching || unchanged) && row.apply && row.mode === 'independent' &&
+          <p>内容不变，继续用本账号定稿。{unchanged && '确认后，这份定位可用于新稿。'}</p>}
+        {row.apply && row.mode === 'adapt' && retained && 'fields' in retained && <>
+          {retained.fields.map(f => <p key={f.step + f.field}>
+            {row.fields?.find(k => k.step === f.step && k.field === f.field)?.title ?? f.field}　保留本平台内容 · {f.value || '留空'}</p>)}
+          {!!retained.paragraphs?.length && <p>保留本平台改过的报告段落。</p>}
         </>}
         {row.apply && row.fields?.map(f => {
           const old = ac.fields.find(x => x.step === f.step && x.field === f.field)?.value;
           return old === f.value ? null : <p key={f.step + f.field}>{f.title}　{old || '留空'} → {f.value || '留空'}</p>;
         })}
         {row.apply && row.body && <details><summary>核对平台正文</summary>
-          <p className={s.copy}>{row.body.split('```graylum-report-data')[0]}</p></details>}
+          <ReportText body={row.body}/></details>}
+        {row.needsReview && <small>部分字段无法对应到报告，请核对正文。写稿时以确认的字段为准。</small>}
         {!!row.textEdited?.length && <small>报告里有些内容没有同步修改，写稿时以上面确认的内容为准。</small>}
       </section>;
     })}
     {!!view.drafts.length && <p>正在修改的草稿 · {view.drafts.length} 份，采用后请逐份核对依据。</p>}
-    {!profile && action !== 'add' && !!view.goals.length && <p>相关平台要重新确认目标。每周数字和原计划都保留。</p>}
+    {!profile && action !== 'add' && view.goals.some(g => switching || view.affected?.some(row =>
+      view.accounts.some(ac => ac.id === row.accountId && ac.platform === g.platform))) && <p>开新稿前，相关平台还要重新确认目标。每周数字和原计划都保留。</p>}
     <div className={s.actions}><button onClick={cancel}>取消</button>
       <button className={s.primary} onClick={confirm}>确认采用</button></div>
-  </>;
+  </div>;
 }

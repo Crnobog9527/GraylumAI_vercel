@@ -10,6 +10,13 @@ CREATE OR REPLACE FUNCTION public.growth_project_position(v uuid, patch jsonb, b
 AS $function$
 DECLARE r artifact_rounds; doc jsonb; data jsonb; fields jsonb; states jsonb; f jsonb; x jsonb;
  key text; sid text; fid text; pk text; txt text; before_text text; body text; block text;
+ -- Profile keys label approved answers. Composite report values cannot be replaced by an answer string.
+ links jsonb:='{"profile_kit":["accountKit"],"cadence":["content"],"offer":["funnel","upgrades","income"],
+  "difference":["positioning"],"feasibility":["goal"],"resources":["situation"],"assets":["situation"],
+  "track":["positioning"],"platform_choice":["platforms"],"benchmark_findings":["benchmarks"],
+  "first_month":["plan30","routine","thisWeek"],"roles":["platforms"],"reference":["benchmarks"],
+  "time":["situation"],"product":["funnel"],"formats":["content"],"pillars":["content"],"style":["content"]}';
+ review_needed boolean:=false;
  changed text[]:='{}'; edited text[]:='{}'; mapped text[]:='{}'; touched text[]:='{}'; heading text;
  -- The same chapter keys as REPORT_DATA_CHAPTER. Only the edited section needs review.
  chapters jsonb:='{"summary":"一句话结论", "thisWeek":"一句话结论", "situation":"现状盘点", "goal":"目标和可行性", "audience":"受众", "platforms":"平台选择", "benchmarks":"对标账号分析", "positioning":"账号定位", "accountKit":"账号三件套", "content":"内容规划", "topics":"内容规划", "roadmap":"运营手册", "plan30":"运营手册", "routine":"运营手册", "adjustments":"运营手册", "redLines":"运营手册", "funnel":"变现路径", "upgrades":"变现路径", "income":"变现路径", "compliance":"合规提醒", "assumptions":"待验证的假设"}'; step jsonb; merged jsonb; line text; check_data jsonb:='{}';
@@ -39,7 +46,14 @@ BEGIN
     jsonb_build_object(fid,jsonb_build_object('source','user','basis','user_statement','fp',artifact_hash(x))));
   pk:=f->>'profileKey';
   IF txt IS DISTINCT FROM f->>'value' THEN
-   touched:=array_append(touched,pk);
+   IF links?pk THEN
+    touched:=touched||ARRAY(SELECT jsonb_array_elements_text(links->pk));
+   ELSIF chapters?pk OR data->'data'?pk THEN
+    touched:=array_append(touched,pk);
+   ELSE
+    -- Unknown keys need explicit review, without invalidating unrelated plan data.
+    review_needed:=true;
+   END IF;
   END IF;
   IF pk IS NOT NULL AND jsonb_typeof(data#>ARRAY['data',pk])='string' AND data#>>ARRAY['data',pk]=f->>'value'
      AND length(btrim(txt)) BETWEEN 1 AND 120 THEN
@@ -96,5 +110,5 @@ BEGIN
  END IF;
  SELECT coalesce(jsonb_agg(j||jsonb_build_object('value',coalesce(states#>>ARRAY[j->>'step','information',j->>'field','value'],'')) ORDER BY n),'[]')
   INTO merged FROM jsonb_array_elements(fields) WITH ORDINALITY fs(j,n);
- RETURN jsonb_build_object('fields',merged,'steps',states,'report',doc);
+ RETURN jsonb_build_object('needsReview',review_needed,'fields',merged,'steps',states,'report',doc);
 END $function$;

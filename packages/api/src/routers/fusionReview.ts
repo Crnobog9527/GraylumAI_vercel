@@ -33,7 +33,7 @@ export function revisionHooks(revisions: Pick<ReturnType<typeof reportRevisionSe
     propose: async (input: unknown) => {
       const r = await revisions.propose(input);
       return { revisionId: r.revisionId, diffHash: r.diffHash, diff: r.diff,
-        ...(r.positionBusinessId && { positionBusinessId: r.positionBusinessId, decision: r.decision }) };
+        ...(r.positionBusinessId && { positionBusinessId: r.positionBusinessId, decision: r.decision, versionId: r.versionId }) };
     },
     apply: async (input: unknown) => ({ versionId: (await revisions.apply(input)).versionId }),
     decline: (input: unknown) => revisions.decline(input),

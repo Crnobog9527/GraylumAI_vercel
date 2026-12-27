@@ -46,3 +46,9 @@
   color: #74460b; background: #ffedbf; font-size: 13px; font-weight: 600;
 }
 .tag + span { font-size: 13px; color: #694619; }
+
+.page:not([hidden]) {
+  display: flex; flex-direction: column; min-height: min(66dvh, 620px, calc(100dvh - 170px));
+}
+.page > .actions { margin-top: auto; }
+.body fieldset .back { align-self: flex-start; }

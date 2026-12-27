@@ -1,14 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useState } from 'react';
 import { POSITION_PLATFORMS, type PositionAccount, type PositionChange, type PositionField, type PositionView } from '@repo/api/src/shared/growth';
+import { platformName as platform } from '@/components/publish-monitor/labels';
 import s from './position.module.css';
 
 export const modes = { follow: '沿用品牌定位', adapt: '按平台适配', independent: '独立定位' };
-const names: Record<string, string> = {
-  youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', x: 'X', linkedin: 'LinkedIn',
-  facebook: 'Facebook', threads: 'Threads', xiaohongshu: '小红书', douyin: '抖音', pinterest: 'Pinterest', bluesky: 'Bluesky',
-};
-export const platform = (key: string) => names[key] ?? key;
+export { platform };
+export function ReportText({ body }: { body: string }) {
+  return <div className={s.copy}>{body.split('```graylum-report-data')[0].split('\n').map((line, i) =>
+    line.startsWith('#') ? <h4 key={i}>{line.replace(/^#+\s*/, '')}</h4> : line && <p key={i}>{line}</p>)}</div>;
+}
 export const limit = (site: string) => !['youtube', 'instagram', 'tiktok', 'x'].includes(site) &&
   <p className={s.notice}>目前只能保存定位和资料，还不能设目标和安排发布。</p>;
 export const sourceName = { inherited: '沿用', manual: '本人填写', authorized: '授权读取', simulated: '模拟建议' };
@@ -117,7 +118,7 @@ export function Strategy({ ac, view, preview, check }: Actions & { ac?: Position
       <p>正在编辑本账号独立定稿。只修改勾选项和改过的段落。</p>
       <details><summary>对照品牌定稿</summary>
         {brand.fields.map(f => <p key={identifier(f)}>{f.title} · {f.value || '留空'}</p>)}
-        {brand.body && <p className={s.copy}>{brand.body}</p>}
+        {brand.body && <ReportText body={brand.body}/>}
       </details>
     </>}
     {revising && <p role="alert">这份品牌定位正在修改，请先完成草稿再换版。</p>}

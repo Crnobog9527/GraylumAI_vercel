@@ -91,7 +91,11 @@ BEGIN
   action_data:=jsonb_build_object('projectId',project.id,'moduleId',project.module_id,'skillId',project.skill_id,'roundId',candidate.id);
   IF op='review' THEN
    SELECT * INTO rv FROM artifact_requests WHERE project_id=project.id AND request_id::text=ch->>'revisionId'
-    AND action='report_revision' AND round_id=candidate.id AND erased_at IS NULL AND payload->>'draftId'=draft.draft_id::text;
+    AND action='report_revision' AND erased_at IS NULL AND payload->>'draftId'=draft.draft_id::text;
+   IF rv.request_id IS NOT NULL AND rv.round_id<>candidate.id THEN
+    IF report_revision_state(project.id,rv)->>'decision' IS NOT NULL THEN RAISE EXCEPTION 'REPORT_REVISION_DECIDED'; END IF;
+    RAISE EXCEPTION 'REPORT_REVISION_STALE';
+   END IF;
    IF rv.request_id IS NULL OR candidate.state<>'published' OR rv.response->>'diffHash' IS DISTINCT FROM ch->>'diffHash'
     OR NOT growth_position_source(a,b,(rv.payload->>'sourceVersionId')::uuid)
     OR NOT report_revision_readable(a,project.id,rv) OR report_revision_state(project.id,rv)->>'decision' IS NOT NULL
@@ -125,7 +129,7 @@ BEGIN
   AND jsonb_array_length(coalesce(ch#>'{overrides,paragraphs}','[]'))=0)) THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  IF op='brand' THEN
   base:=growth_project_position(src,coalesce(ch->'overrides','{}'));
-  action_data:=jsonb_build_object('fields',base->'fields','body',base#>'{report,body}','textEdited',base#>'{report,data,textEdited}');
+  action_data:=jsonb_build_object('fields',base->'fields','needsReview',base->'needsReview','body',base#>'{report,body}','textEdited',base#>'{report,data,textEdited}');
  END IF;
  FOR row_data IN SELECT * FROM jsonb_array_elements(inv->'accounts') LOOP
   mode:=row_data->>'mode';reason:=row_data->>'reason';conflict:=false;fields:=NULL;projected:=NULL;
@@ -165,7 +169,7 @@ BEGIN
   ELSE CONTINUE;
   END IF;
   affected:=affected||jsonb_build_object('accountId',row_data->'id','mode',mode,'conflict',conflict,'fields',fields,
-   'body',projected#>'{report,body}','textEdited',projected#>'{report,data,textEdited}',
+   'needsReview',projected->'needsReview','body',projected#>'{report,body}','textEdited',projected#>'{report,data,textEdited}',
    'apply',CASE WHEN op IN ('brand','publish','review','workflow') THEN coalesce((mode='follow' AND row_data->>'bindingId' IS NOT NULL)
      OR selected?(row_data->>'id'),false) ELSE NOT conflict END);
  END LOOP;

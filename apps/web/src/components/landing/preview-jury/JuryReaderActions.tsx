@@ -7,6 +7,7 @@ import type { AdoptProposed, AdoptRecorded } from './jury-events';
 import type { Adoption } from './use-adoption';
 import { adoptErrorLabel } from './jury-adopt';
 import styles from './jury-reader.module.css';
+import { platformName } from '@/components/publish-monitor/labels';
 import { DisplayHeading } from '@/components/chat-display/display-heading';
 
 /** The bar that stays at the bottom while choosing: how many chapters are chosen, later, and confirm. */
@@ -20,6 +21,7 @@ export function ChoiceBar({ adoption }: { adoption: Adoption }) {
         <button type="button" className={styles.primary} onClick={adoption.propose} aria-disabled={done < total}
           disabled={adoption.busy}>确认</button>
       </div>
+      {adoption.reserved && <p>上次的选择已保留，请重新核对后确认。</p>}
       {unconfirmed.length > 0 ? <p className={styles.error}>{unconfirmed.join('、')}选了修订版，还要勾选「确认这一章只改了表述」才算选完。</p> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {later ? <p className={styles.later}><Clock3 size={14} aria-hidden="true" />已选的章节会保存在这台设备上；你可以先去改草稿，回来接着选。</p> : null}
@@ -55,7 +57,7 @@ export function Review({ proposal, adoption }: { proposal: AdoptProposed; adopti
       <DisplayHeading as="h4" id="jury-review-title">确认前先看一眼：采用 {proposal.adopted.length} 章会改动这些定位内容</DisplayHeading>
       {proposal.impact && <>
         <p>采用后会更新品牌定位，已有作品和排期保留。</p>
-        {proposal.impact.accounts.map((ac, i) => <p key={i}>{ac.platform} · {ac.name}　{ac.follow
+        {proposal.impact.accounts.map((ac, i) => <p key={i}>{platformName(ac.platform)} · {ac.name}　{ac.follow
           ? '跟随品牌更新' : '保留原文，确认前不能开新稿'}</p>)}
         {!!proposal.impact.goals && <p>请重新确认各平台目标。</p>}
         {!!proposal.impact.drafts && <p>请核对 {proposal.impact.drafts} 份草稿的定位依据。</p>}
@@ -78,9 +80,11 @@ export function Review({ proposal, adoption }: { proposal: AdoptProposed; adopti
       ) : null}
       {adoption.error ? <p className={styles.error} role="alert">{adoption.error}</p> : null}
       <div className={styles.reviewActions}>
-        <button type="button" className={styles.secondary} onClick={adoption.back}>返回修改选择</button>
-        <button type="button" className={styles.secondary} disabled={adoption.busy} onClick={() => adoption.confirm('decline')}>放弃这次修改</button>
-        <button type="button" className={styles.primary} disabled={adoption.busy} onClick={() => adoption.confirm('apply')}>确认采用，生成新版本</button>
+        {!adoption.reserved && <button type="button" className={styles.secondary} onClick={adoption.back}>返回修改选择</button>}
+        {adoption.reserved !== 'apply' && <button type="button" className={styles.secondary} disabled={adoption.busy}
+          onClick={() => adoption.confirm('decline')}>放弃这次修改</button>}
+        {adoption.reserved !== 'decline' && <button type="button" className={styles.primary} disabled={adoption.busy}
+          onClick={() => adoption.confirm('apply')}>确认采用，生成新版本</button>}
       </div>
     </section>
   );
