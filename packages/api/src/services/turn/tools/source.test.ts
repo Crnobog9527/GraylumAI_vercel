@@ -36,7 +36,15 @@ describe('read_source: one read-only query per call, no row (Owner 10-28, ENGINE
       { ref: 'doc-1', documentId: doc(1).documentId, version: 1, accessRevision: '1' },
       { ref: 'doc-2', documentId: doc(1).documentId, version: 1, accessRevision: '2' },
     ]);
-    expect(await admitSources(client, 'actor', 'session', [doc(1), doc(2)])).toBe(false);
+    await expect(admitSources(client, 'actor', 'session', [doc(1), doc(2)])).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
+  });
+
+  it('only a confirmed refusal means unavailable, not a failed request or invalid response', async () => {
+    const check = (data: unknown, error: unknown = null) =>
+      admitSources({ rpc: async () => ({ data, error }) } as never, 'actor', 'session', [doc(1)]);
+    expect(await check({ kind: 'unavailable' })).toBe(false);
+    await expect(check({ kind: 'unavailable' }, { status: 503 })).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
+    await expect(check(null)).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
   });
 
   it('writes no turn_calls row, counts against the turn limit, and a failed read only tells the model', async () => {

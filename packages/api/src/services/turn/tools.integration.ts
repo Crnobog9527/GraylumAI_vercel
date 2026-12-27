@@ -92,11 +92,12 @@ async function setup(account: { credits?: number; typicalUsd?: string } = {}) {
   return { actor, session };
 }
 
-function countingAdmin() {
+function countingAdmin(failAdmission = false) {
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
     if (path.startsWith('/rest/v1/')) calls.push(path.slice('/rest/v1/'.length));
+    if (failAdmission && path.endsWith('/rpc/library_turn_read')) return Response.json({ message: 'unavailable' }, { status: 503 });
     return fetch(input, init);
   };
   return { admin: createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false },
@@ -130,10 +131,11 @@ const suppliers = (parallel: VendorCalls['parallel']): VendorCalls => ({ paralle
 const allowGate: PositioningClassifier = async ({ onCost }) => { onCost?.(0.00003); return 'allow'; };
 const admit = async () => ({ ok: true as const });
 type NewWork = Parameters<typeof runChatTurn>[0]['newWork'];
-async function turn(f: { actor: string; session: string; attachment?: string }, transport: typeof fetch, vendors: VendorCalls, library = false,
+async function turn(f: { actor: string; session: string; attachment?: string; failAdmission?: boolean },
+  transport: typeof fetch, vendors: VendorCalls, library = false,
   newWork: NewWork = { message: admit, calls: admit }, text = 'How should a coffee shop position itself?', resumeOf?: number,
   workspace?: ChatToolDeps['workspace'], images?: ChatToolDeps['images']) {
-  const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
+  const { admin, calls } = countingAdmin(f.failAdmission), events: TurnEvent[] = [];
   const deps = { admin, clients: turnClients(admin), slots, transport, gate: { classify: allowGate }, newWork,
     tools: { readKey: async () => 'SYNTHETIC_VENDOR_KEY', vendors, library, ...(workspace ? { workspace } : {}), ...(images ? { images } : {}) } };
   const ids = { actorId: f.actor, sessionId: f.session, requestId: randomUUID() };
@@ -426,7 +428,7 @@ it('RUNTIME: CORE-PATH-V2 V2-6: a balance that opens the turn but not the contin
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(0);
 });
 
-it('RUNTIME: deleted attachment blocks a new turn but never traps an existing credit pause', async () => {
+async function pauseWithAttachment() {
   const f = await setup({ credits: 7, typicalUsd: '0.001' }), attachment = randomUUID(), bodies: string[] = [];
   const parallel = vi.fn(async () => searchResult());
   await db.query(`insert into library_documents(id,actor_id,request_id,kind,format,purpose,filename,status,original_bytes,text_bytes)
@@ -435,8 +437,27 @@ it('RUNTIME: deleted attachment blocks a new turn but never traps an existing cr
   const paused = await turn(request, searchingModel(bodies), suppliers(parallel), true);
   expect(paused.events.at(-1)).toMatchObject({ code: 'TURN_PAUSED_FOR_CREDITS' });
   const { id } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
-  await db.query("update library_documents set deleted_at=now(),status='deleting' where id=$1", [attachment]);
   await db.query('update profiles set credits=100 where id=$1', [f.actor]);
+  return { f, request, id, bodies, parallel };
+}
+
+it('RUNTIME: failed attachment verification preserves the pause and balance until a successful retry', async () => {
+  const { f, id, bodies, parallel } = await pauseWithAttachment();
+  const failed = await turn({ ...f, failAdmission: true }, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
+  expect(failed.events).toEqual([{ type: 'error', code: 'TURN_TOOLS_UNAVAILABLE' }]);
+  expect(bodies).toHaveLength(1);
+  expect((await db.query('select t.state,p.credits from turns t join profiles p on p.id=t.actor_id where t.actor_id=$1', [f.actor])).rows)
+    .toEqual([{ state: 'paused', credits: 100 }]);
+  const retried = await turn(f, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
+  expect(retried.events.at(-1)).toMatchObject({ type: 'result' });
+  expect(bodies[1]).toContain('The user attached doc-1');
+  expect(parallel).toHaveBeenCalledTimes(1);
+  expect(bodies).toHaveLength(2);
+});
+
+it('RUNTIME: deleted attachment blocks a new turn but never traps an existing credit pause', async () => {
+  const { f, request, id, bodies, parallel } = await pauseWithAttachment();
+  await db.query("update library_documents set deleted_at=now(),status='deleting' where id=$1", [request.attachment]);
   const resumed = await turn(f, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
   expect(resumed.events.at(-1), JSON.stringify(resumed.events)).toMatchObject({ type: 'result' });
   expect(bodies[1]).toContain('previous attachments are unavailable');

@@ -121,7 +121,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
     swallow('turn_tools_research_switch_unavailable', chatResearchEnabled(input.admin, input.configuration), false),
     input.tools.library === true ? swallow('turn_tools_library_switch_unavailable',
       admitLibraryRetrieval(input.admin, true, 'ordinary', [], input.configuration)
-        .then(on => on ? admitSources(input.read, input.actorId, input.sessionId, input.chosen?.references) : false), false as const)
+        .then(on => on ? admitSources(input.read, input.actorId, input.sessionId, input.chosen?.references) : false), null)
       : input.tools.library ? [] : false as const,
     input.tools.workspace ? swallow('turn_tools_workspace_unavailable', input.tools.workspace(input.actorId, input.configuration), NO_ACCESS)
       : NO_ACCESS,
@@ -191,7 +191,8 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
         social = Boolean(entry.social);
       }
       if (chosen.references?.length) {
-        // A paused request cannot be edited. Never reuse its documents if the live check failed.
+        // A pause can continue without unavailable attachments, but an inconclusive check must leave it retryable.
+        if (resuming && library === null) return { refused: 'TURN_TOOLS_UNAVAILABLE' };
         if (!library && resuming) note += '\nThe previous attachments are unavailable. Do not rely on them.';
         else if (!library || !plan.available.includes('read_source')) return { refused: 'TURN_REFERENCES_UNAVAILABLE' };
         else {

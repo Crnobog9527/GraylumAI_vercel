@@ -24,8 +24,9 @@ export async function admitSources(read: TurnClients['read'], actorId: string, s
   attached: ReadonlyArray<Attachment> = []): Promise<Attachment[] | false> {
   const { data, error } = await read.rpc('library_turn_read', { p_actor_id: actorId, p_session_id: sessionId,
     p_query: 'admission', p_refs: attached.map(({ documentId, version }) => ({ documentId, version })) });
+  if (!error && data?.kind === 'unavailable') return false;
   const admitted = z.object({ kind: z.literal('library_admission'), revisions: z.array(revision).length(attached.length) }).safeParse(data);
-  if (error || !admitted.success) return false;
+  if (error || !admitted.success) throw new Error('TURN_SOURCE_UNAVAILABLE');
   return attached.map(({ documentId, version }, index) => {
     const accessRevision = admitted.data.revisions[index];
     return { documentId, version, ...(accessRevision ? { accessRevision } : {}) };
