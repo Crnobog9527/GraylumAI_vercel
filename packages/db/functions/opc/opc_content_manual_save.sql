@@ -28,7 +28,7 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text||p_request_id::text,123));
  SELECT wi.* INTO i FROM opc_items wi JOIN artifact_projects p ON p.id=wi.work_item_id
   WHERE wi.work_item_id=p_work_item_id AND p.actor_id=p_actor_id
-   AND opc_source_allowed(p_actor_id,wi.source_version_id) FOR UPDATE OF wi;
+   AND opc_source_allowed(p_actor_id,wi.source_version_id) FOR NO KEY UPDATE OF wi;
  IF i.work_item_id IS NULL THEN RAISE EXCEPTION 'OPC_CONTENT_DENIED';END IF;
  IF (p_kind='brief' AND opc_item_content_type(p_work_item_id) NOT IN ('article','image_text'))
   OR (p_kind='script' AND opc_item_content_type(p_work_item_id)<>'video')

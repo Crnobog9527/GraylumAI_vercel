@@ -10,7 +10,7 @@ CREATE OR REPLACE FUNCTION public.opc_guard_content_kind()
 AS $function$
 DECLARE item opc_items; effective_type text;
 BEGIN
- SELECT * INTO item FROM opc_items WHERE work_item_id=NEW.work_item_id FOR UPDATE;
+ SELECT * INTO item FROM opc_items WHERE work_item_id=NEW.work_item_id FOR NO KEY UPDATE;
  IF item.work_item_id IS NULL THEN RAISE EXCEPTION 'OPC_CONTENT_INVALID';END IF;
  effective_type:=opc_item_content_type(NEW.work_item_id);
  IF (NEW.kind='brief' AND effective_type NOT IN ('article','image_text')) OR
