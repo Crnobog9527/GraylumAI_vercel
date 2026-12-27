@@ -449,3 +449,17 @@ it('never paints stale names while waiting for the library or after a failed rea
     await close();
   }
 });
+
+it('does not quote a loading or failure message as a simulated work name', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    for (const phase of ['pending', 'error']) {
+      await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&renamed&tab=review&library=' + phase);
+      const main = page.getByRole('main');
+      await browserExpect(main).toContainText('打开这条模拟作品，查看下一条的练习建议。', { timeout: 2000 });
+      await page.evaluate('window.finishLibrary()');
+      await browserExpect(main).toContainText('打开模拟作品「新作品名」');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

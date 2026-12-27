@@ -27,7 +27,7 @@ export function findWork(library: Library | undefined, businessId: string, workI
 export function withWorkNames(facts: GrowthSummary, library: Library | string | undefined): GrowthSummary {
   if (typeof library === 'string') {
     return { ...facts, slots: facts.slots.map(slot => slot.workItemId
-      ? { ...slot, planTitle: slot.title, title: library } : slot) };
+      ? { ...slot, planTitle: slot.title, title: library, nameUnavailable: true } : slot) };
   }
   const brand = library?.businesses.find(b => b.businessId === facts.businessId);
   if (!brand) return facts;
