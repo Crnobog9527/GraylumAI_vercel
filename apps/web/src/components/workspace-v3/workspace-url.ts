@@ -3,7 +3,7 @@ import type { BrandSummary, PlatformId, PlatformScope } from './workspace-types'
 import { FIRST_TAB, isWorkspaceTab, type WorkspaceTab } from './workspace-pages';
 
 export const WORKSPACE_PATH = '/app/workspace';
-export type WorkspaceView = { brand: BrandSummary; tab: WorkspaceTab; platform: PlatformScope };
+export type WorkspaceView = { brand: BrandSummary; canSwitch?: boolean; tab: WorkspaceTab; platform: PlatformScope };
 
 /**
  * What the address asks for. A brand, page or platform it does not know (or a platform this brand does not have) falls back to

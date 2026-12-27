@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { workspaceHistory } from '../workspace-history';
@@ -12,7 +12,7 @@ import s from './position.module.css';
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-type StartProps = { businessId?: string; recovery?: never } | { recovery: { canSwitch: boolean }; businessId?: never };
+type StartProps = { businessId?: string; recovery?: never } | { recovery: { canSwitch: boolean; origin: string }; businessId?: never };
 
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
@@ -30,7 +30,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     problemText('');
     try {
       // Persist the request identity before sending. Never start a mentor turn or grant automatic opening.
-      const key = 'workspace-v3:position:' + actor + ':' + (businessId ?? 'new');
+      const key = 'workspace-v3:position:' + actor + ':' + (recovery ? 'recover:' + recovery.origin : businessId ?? 'new');
       const requestId = sessionStorage.getItem(key) || crypto.randomUUID();
       sessionStorage.setItem(key, requestId);
       const draft = await start.mutateAsync({ requestId, registration, mode: 'manual',
@@ -52,7 +52,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
   if (recovery) return <section className={s.recovery} aria-labelledby="position-unavailable">
     <h3 id="position-unavailable">这份定位已不可用，可能已被收回。</h3>
-    <p>本次目标没有保存。原来的作品和计划还在原账号里，没有改动。</p>
+    <p>原来的作品和计划还在原账号里，没有改动。</p>
     <div className={s.actions}>
       {recovery.canSwitch && <button type="button" className={s.modify} aria-haspopup="dialog"
         disabled={busy} onClick={() => workspaceHistory.openSheet('brands')}>切换账号</button>}
@@ -83,23 +83,35 @@ export function PositionStart(props: StartProps) {
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
   const actor = profile.data?.id;
+  const key = actor && recovery ? 'workspace-v3:resume:' + actor + ':' + recovery.origin : '';
+  const [resume, setResume] = useState<{ key: string; id: string }>();
+  useEffect(() => {
+    if (!key || !list.isFetchedAfterMount || list.isError || !list.data) return;
+    // Only remember an identifier. Revalidate ownership and draft status against the fresh list.
+    const id = localStorage.getItem(key);
+    const valid = id && list.data.some(b => !b.isArchived && !b.currentSourceVersionId && b.drafts.some(d => d.draftId === id));
+    if (id && !valid) localStorage.removeItem(key);
+    const savedId = valid ? id : '';
+    setResume(prev => prev?.key === key && prev.id === savedId ? prev : { key, id: savedId });
+  }, [key, list.data, list.isError, list.isFetchedAfterMount]);
   if (profile.isError || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
     <button onClick={() => void profile.refetch()}>重试</button></p>;
   if (!profile.isFetchedAfterMount || !actor) return <p>正在核对账号…</p>;
   if (list.isError) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
-  if (!list.isFetchedAfterMount) return <p role="status">正在查找定位记录…</p>;
+  if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),
   })));
   const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
   // Recovery must never silently pick an unrelated unfinished positioning.
-  const selectedDraft = choices.find(row => row.draftId === selected);
+  const selectedDraft = choices.find(row => row.draftId === (selected || resume?.id));
   const chosen = recovery ? selectedDraft : pending ?? selectedDraft ?? choices[0];
   const created = async (id: string, existing: boolean) => {
     if (existing) setExistingId(id);
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
+    if (key) localStorage.setItem(key, id);
     select(id);
   };
   if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;

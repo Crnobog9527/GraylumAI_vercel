@@ -153,7 +153,7 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
     <PositionEdits><div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
       <TopBar chatHref={chatHref} libraryHref={libraryHref} />
       {view
-        ? <Account key={view.brand.id} view={view} origin={from} />
+        ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
         : <div className={styles.body}><Sidebar />
           <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1><PositionStart /></main></div>
         </div>}

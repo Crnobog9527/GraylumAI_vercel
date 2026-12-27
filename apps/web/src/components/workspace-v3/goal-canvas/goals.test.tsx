@@ -2,13 +2,14 @@
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
+import { PositionEdits } from '../position-start/edits';
 import { GoalCanvas } from './index';
 import { GoalProgress } from './progress';
 import { planProgress, updateStreak } from './tasks';
 
 const { entitlement, read } = vi.hoisted(() => ({ entitlement: vi.fn(), read: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: {
-  user: { getEntitlements: { useQuery: entitlement } },
+  user: { getUserProfile: { useQuery: () => ({ isFetchedAfterMount: true, data: { id: 'owner' } }) }, getEntitlements: { useQuery: entitlement } },
   workspaceV3: { access: { useQuery: () => ({ isFetchedAfterMount: true, data: { enabled: true } }) } },
   opc: {
     businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [
@@ -73,7 +74,9 @@ it('rejects foreign accounts and cached grants but allows reading an existing pl
 });
 
 it('opens only the current draft in the canvas and never links out to the old conversation', () => {
-  const page = () => render(<GoalCanvas {...props} facts={{ ...props.facts, stage: null, goals: [], slots: [] }} />);
+  const page = () => render(<PositionEdits>
+    <GoalCanvas {...props} facts={{ ...props.facts, stage: null, goals: [], slots: [] }} />
+  </PositionEdits>);
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'pro' } });
   const draft = (id: string) => ({ isFetchedAfterMount: true, data: {
     draftId: 'own', snapshot: { state: 'published' }, report: { available: true, id,
@@ -82,6 +85,7 @@ it('opens only the current draft in the canvas and never links out to the old co
   } });
   read.mockReturnValue(draft('old'));
   expect(page()).not.toContain('手作日记');
+  expect(page()).toContain('正在查找定位记录');
   read.mockReturnValue(draft('current'));
   expect(page()).toContain('手作日记');
   expect(page()).toContain('查看首月目标和计划');

@@ -44,12 +44,12 @@ const client = `
     draft = {...draft,snapshot:{...draft.snapshot,state:'published'}};
     return {accepted:true};
   }})}};
-  if (opts.has('recover') || opts.get('business') === 'created') {
+  if (opts.has('recover') || ['original', 'created'].includes(opts.get('business'))) {
     const go = opts.get('business') === 'created';
     const old = {businessId:'original', name:'原账号', drafts:[{draftId:'missing'}], currentSourceVersionId:'revoked'};
     const other = {businessId:'other', name:'其他账号', drafts:[{draftId:'untouched'}]};
     const made = {businessId:'created', name:'新账号', drafts:[ids], currentSourceVersionId:go?'version':null};
-    let businesses = [old,...(opts.has('single')?[]:[other]),...(go?[made]:[])];
+    let businesses = [old,other,...(go || sessionStorage.getItem('fixture-made') ? [made] : [])];
     if (go) {
       window.testSummary.brands.push({id:'created', name:'新账号', platforms:[], works:[], asOf:'2026-12-27'});
       draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
@@ -58,12 +58,16 @@ const client = `
     trpc.opc.library={useQuery:()=>answer({businesses:[{...made, sourceVersionId:'version', accounts:[]}]})};
     trpc.opc.attachDraftAccount={useMutation:()=>({})};
     const readDraft=trpc.opc.read.useQuery;
-    trpc.opc.read.useQuery=({draftId})=>draftId==='test'?readDraft():{
-      isFetchedAfterMount:true,isError:true,error:{data:{code:'NOT_FOUND',httpStatus:404}}
+    trpc.opc.read.useQuery=({draftId})=>{
+      if(draftId==='test') return readDraft();
+      const busy=useSyncExternalStore(fn=>{readers.add(fn);return ()=>readers.delete(fn);},()=>!!window.checking);
+      window.checkMissing=value=>{window.checking=value; readers.forEach(fn=>fn());};
+      return {isFetchedAfterMount:true,isPending:busy,isError:!busy,error:busy?null:{data:{code:'NOT_FOUND',httpStatus:404}}};
     };
     trpc.opc.businesses.useQuery = () => ({...answer(businesses),refetch:async()=>answer(businesses)});
     trpc.opc.start.useMutation = () => ({mutateAsync: async input => {
       writes.push(input);
+      sessionStorage.setItem('fixture-made', 'yes');
       businesses=[...businesses,made];
       return {draftId:ids.draftId,businessId:made.businessId};
     }});
@@ -183,7 +187,7 @@ it('opens the account switcher and starts a separate draft without adopting a di
   const { page, close, errors } = await recovery();
   try {
     const main = page.getByRole('main');
-    await ui(main).toContainText('本次目标没有保存');
+    await ui(main).not.toContainText('本次目标没有保存');    await ui(main.getByText('定稿后，安排第一个月的目标和计划')).toBeHidden();
     await ui(main).toContainText('原来的作品和计划还在原账号里，没有改动');
     await ui(main).toContainText('会另建一个账号，原来的作品和计划不会搬过去');
     await ui(main.getByRole('button', { name: '重试' })).toHaveCount(0);
@@ -204,6 +208,33 @@ it('opens the account switcher and starts a separate draft without adopting a di
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('resumes only the replacement draft across tab changes and reload without another start', async () => {
+  const { page, close, errors } = await recovery('single');
+  try {
+    const main = page.getByRole('main');
+    const start = main.getByRole('button', { name: '重新做一份定位' });
+    await start.click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    const tabs = page.getByRole('navigation', { name: '账号页面' }).getByRole('link');
+    await tabs.nth(1).click();
+    await ui(page.getByLabel('人群')).toHaveCount(0);
+    await tabs.first().click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    expect(await writes(page)).toHaveLength(1);
+    const input = await page.getByLabel('人群').elementHandle();
+    for (const checking of [true, false]) {
+      await page.evaluate('window.checkMissing(' + checking + ')');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      expect(await input!.evaluate(node => node.isConnected)).toBe(true);
+    }
+    await page.reload();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    await ui(start).toHaveCount(0);
+    expect(await writes(page)).toHaveLength(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
 
 it('omits switching for a single brand and cannot restart after expiry', async () => {
   for (const flag of ['single', 'expired']) {

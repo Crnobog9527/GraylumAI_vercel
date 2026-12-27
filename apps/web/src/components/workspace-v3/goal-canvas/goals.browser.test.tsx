@@ -24,9 +24,13 @@ const client = `
   trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
   trpc.opc.read = { useQuery: ({ draftId }) => {
     const [retried, retry] = useState(false);
+    if (retried === 'loading') {
+      window.resolveRetry = () => retry(true);
+      return { isFetchedAfterMount: true, isPending: true, isFetching: true, isError: false };
+    }
     if (window.failCurrentReport && (draftId === 'earlier' || !retried)) {
       const code = draftId === 'earlier' ? 'NOT_FOUND' : 'INTERNAL_SERVER_ERROR';
-      return { isFetchedAfterMount: true, isError: true, error: { data: { code } }, refetch: () => retry(true) };
+      return { isFetchedAfterMount: true, isError: true, error: { data: { code } }, refetch: () => retry('loading') };
     }
     return answer({ draftId, snapshot: { state: 'published' },
       report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } });
@@ -189,6 +193,9 @@ it('retries the temporary error and opens the current report after an earlier 40
     await page.goto(ORIGIN + '/app/workspace');
     await ui(page.getByText(/暂时读不到定位/)).toBeVisible();
     await page.getByRole('button', { name: '重试', exact: true }).click({ timeout: 5000 });
+    await ui(page.getByText(/正在读取定位/)).toBeVisible();
+    await ui(page.getByText(/定位已不可用|重新做一份定位/)).toHaveCount(0);
+    await page.evaluate('window.resolveRetry()');
     await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toBeVisible();
     await ui(page.getByText(/暂时读不到定位/)).toHaveCount(0);
     expect(errors).toEqual([]);

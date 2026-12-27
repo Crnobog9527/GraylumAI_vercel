@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { PublishedGoals, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
@@ -26,12 +26,15 @@ type ReportProps = {
   missing?: ReactNode;
 };
 
-function SimulationReport({ show, missing }: { show: () => ReactNode; missing?: ReactNode }) {
+function SimulationReport({ show }: { show: () => ReactNode }) {
   const grant = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0 });
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
-  if (!grant.isFetchedAfterMount || !profile.isFetchedAfterMount) return <p>正在核对模拟权限…</p>;
-  if (grant.isError || profile.isError || !grant.data?.localSimulation || grant.data.actor !== profile.data?.id)
-    return missing ?? <p>当前账号没有模拟报告权限。</p>;
+  if (!grant.isFetchedAfterMount || !profile.isFetchedAfterMount || grant.isPending || profile.isPending)
+    return <p>正在核对模拟权限…</p>;
+  if (grant.isError || profile.isError) return <p role="alert">暂时无法核对模拟权限。
+    <button className={s.link} onClick={() => void (grant.isError ? grant.refetch() : profile.refetch())}>重试</button></p>;
+  if (!grant.data?.localSimulation || grant.data.actor !== profile.data?.id)
+    return <p>当前账号没有模拟报告权限。</p>;
   return show();
 }
 
@@ -40,18 +43,25 @@ function SimulationReport({ show, missing }: { show: () => ReactNode; missing?: 
 export function CurrentReport({ drafts, version, children, missing }: ReportProps): ReactNode {
   const [{ draftId }, ...rest] = drafts;
   const read = trpc.opc.read.useQuery({ draftId }, { ...fresh, gcTime: 0 });
-  if (!read.isFetchedAfterMount) return <p role="status">正在读取定位…</p>;
+  // A retry clears the error while loading. Keep an already confirmed missing draft mounted
+  // on focus, but never offer account creation during a retry of a transient error.
+  const notFound = read.isError && read.error?.data?.code === 'NOT_FOUND';
+  const [missingId, setMissingId] = useState('');
+  useEffect(() => {
+    if (!read.isPending) setMissingId(notFound ? draftId : '');
+  }, [draftId, notFound, read.isPending]);
+  if (!read.isFetchedAfterMount || (read.isPending && missingId !== draftId)) return <p role="status">正在读取定位…</p>;
   const draft = read.data;
   const report = draft?.report;
   if (!read.isError && draft?.draftId === draftId && draft.snapshot.state === 'published' &&
     report?.available && report.id === version) {
     const show = () => children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
-    return isSimPositioning(draft) ? <SimulationReport show={show} missing={missing} /> : show();
+    return isSimPositioning(draft) ? <SimulationReport show={show} /> : show();
   }
   // A later draft may still match. A temporary failure takes priority over a missing record in either order.
   let fallback = missing;
   if (read.isError) {
-    if (read.error?.data?.code === 'NOT_FOUND') {
+    if (notFound) {
       fallback ??= <p role="alert">这份定位已不可用，可能已被收回。</p>;
     } else {
       fallback = <p role="alert">暂时读不到定位。
@@ -109,15 +119,14 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
   ]} />;
 }
 
-export function Positioning({ facts }: Pick<LoopPageProps, 'facts'>) {
+export function Positioning({ facts, canSwitch = false }: Pick<LoopPageProps, 'facts'> & { canSwitch?: boolean }) {
   const brands = trpc.opc.businesses.useQuery(undefined, fresh);
   if (brands.isError) return <p role="alert">暂时无法核对定位。
     <button className={s.link} onClick={() => void brands.refetch()}>重试</button></p>;
   if (!brands.isFetchedAfterMount) return <p role="status">正在核对这个账号的定位…</p>;
   const brand = brands.data?.find(row => row.businessId === facts.businessId && !row.isArchived);
   if (!brand?.currentSourceVersionId) return <PositionStart businessId={facts.businessId} />;
-  const canSwitch = brands.data?.some(row => !row.isArchived && row.businessId !== brand.businessId) ?? false;
-  const unavailable = <PositionStart recovery={{ canSwitch }} />;
+  const unavailable = <PositionStart recovery={{ canSwitch, origin: brand.businessId }} />;
   return <section className={panel.canvas} aria-label="定位画布">
     <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small></header>
     {brand.drafts.length ? <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts}

@@ -156,7 +156,8 @@ function Coach({ page }: { page: LoopPageProps }) {
       })}
     </ol>
     {selected !== current && <button className={s.link} onClick={() => setFocus(null)}>返回当前阶段</button>}
-    {selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> : <Positioning facts={facts} />) :
+    {selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> :
+      <Positioning facts={facts} canSwitch={page.view.canSwitch} />) :
       <div className={s.columns}>
         <section className={s.chapter}>
           <div>
