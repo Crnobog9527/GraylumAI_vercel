@@ -18,16 +18,26 @@ export function directionColor(name: string | null, directions: readonly string[
   return colors[index] ?? undecided;
 }
 
+function planDirections(slots: PlanRow[]) {
+  return [...new Set(slots.flatMap(slot => slot.direction ? [slot.direction] : []))];
+}
+
+export function planIntro(slots: PlanRow[]) {
+  return (planDirections(slots).length === 1 ? '前两周试选题' : '前两周试方向') + '，第 3 周试开头，第 4 周试节奏。';
+}
+
 export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slots: PlanRow[]; compact?: boolean }) {
+  const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
+  const directions = planDirections(ordered);
+  const single = directions.length === 1;
+  const pending = single ? '等前两周的数据定选题' : '等前两周的数据定方向';
   const onlyX = slots.length > 0 && slots.every(slot => slot.platforms.length === 1 && slot.platforms[0] === 'x');
   const focus = [
-    '试方向：每条换一个方向，其他都不变',
-    '试方向：没发过的补上，苗头好的再发一条',
-    '试开头：只在靠前的两个方向里，换第一句',
+    single ? '试选题：方向不变，每条换一个例子' : '试方向：每条换一个方向，其他都不变',
+    single ? '试选题：继续换例子，苗头好的再发一条' : '试方向：没发过的补上，苗头好的再发一条',
+    single ? '试开头：只在苗头好的选题里，换第一句' : '试开头：只在靠前的两个方向里，换第一句',
     onlyX ? '试节奏：只换段落长短' : '试节奏：只换前 10 秒的画面节奏',
   ];
-  const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
-  const directions = [...new Set(ordered.flatMap(slot => slot.direction ? [slot.direction] : []))];
   return <div className={s.month} data-compact={compact}>
     <div className={s.grid}>{focus.map((purpose, i) => {
       const start = addDays(startsOn, i * 7);
@@ -44,9 +54,9 @@ export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slot
             {compact ? <>
               {slot.direction && <span title={slot.direction}>方向 · {slot.direction}</span>}
               {slot.title && <strong title={slot.title}>{slot.title}</strong>}
-              {!slot.direction && !slot.title && <strong>等前两周的数据定方向</strong>}
+              {!slot.direction && !slot.title && <strong>{pending}</strong>}
             </> : <>
-            <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : '等前两周的数据定方向')}</strong>
+            <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : pending)}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
             <span>{slot.direction ? i === 0 ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
             </>}

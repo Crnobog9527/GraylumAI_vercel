@@ -33,6 +33,15 @@ it('shows a read-only preview and creates twelve single-platform slots only for 
   expect(slots[0]).toMatchObject({ platforms: ['instagram'], title: '第一条' });
   expect(slots.slice(6).every(s => s.direction === null && s.title === null)).toBe(true);
 });
+it('keeps one direction and varies examples when there is only one distinct direction', () => {
+  const preview = renderToStaticMarkup(<FirstPlan {...context} directions={['过程', '过程']} save={vi.fn()}/>);
+  expect(preview).toContain('前两周试选题，第 3 周试开头，第 4 周试节奏。');
+  expect(preview).toContain('试选题：方向不变，每条换一个例子');
+  expect(preview).toContain('试选题：继续换例子，苗头好的再发一条');
+  expect(preview).toContain('试开头：只在苗头好的选题里，换第一句');
+  expect(preview.match(/等前两周的数据定选题/g)).toHaveLength(6);
+  expect(preview).not.toMatch(/每条换一个方向|两个方向|定方向/);
+});
 it('describes paragraph rhythm for a partial X plan', () => {
   const later = { ...summary, asOf: '2027-01-02T01:30:00Z', goals: [{ ...goal, platform: 'x' as const }] };
   const preview = renderToStaticMarkup(<FirstPlan {...context} platform="x" summary={later} save={vi.fn()}/>);
