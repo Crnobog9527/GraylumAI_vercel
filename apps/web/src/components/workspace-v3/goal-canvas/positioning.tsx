@@ -2,7 +2,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { PublishedGoals, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
+import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
@@ -79,7 +79,7 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
   const reconfirm = version && facts.stage && facts.goals.some(g => g.positioningVersionId !== version)
     ? <Reconfirm key={facts.stage.id + ':' + facts.stage.revision} facts={facts} version={version} busy={busy} /> : null;
   if (local && report.id && !report.report?.generatedReport) {
-    return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} reconfirm={reconfirm} busy={busy} />;
+    return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} hasGoal={!!facts.stage} reconfirm={reconfirm} busy={busy} />;
   }
   const source = planSource(report);
   const saved = savedFormalStrategy(report);
@@ -92,6 +92,7 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
   const titles = body?.split('\n').filter(line => /^##\s+/.test(line)).map(line => line.replace(/^##\s+/, ''));
   const platformName = source && PLATFORMS[source.platform].name;
   return <PositionCanvas current={reconfirm || (canPlan && source) ? 5 : 4} complete={!canPlan && !reconfirm}
+    planPending={!!facts.stage && canPlan && !!source && !reconfirm}
     results={[current('audience', audience), platformName, source?.directions.join(' / '), '已定稿']} nodes={[
     current('audience', audience) && <p key="who">核心受众 · {audience}</p>,
     source && <p key="platform">主平台 · {PLATFORMS[source.platform].name}</p>,
@@ -113,8 +114,8 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
         <ReportView body={body} hideOverview data={saved?.data} editedFields={saved?.textEdited} /></details>}
     </section>,
     reconfirm ?? (canPlan && <section key="plan">
-      <h3>目标和计划</h3>
-      <PublishedGoals draftId={draftId} report={report} busy={busy} />
+      {!facts.stage && <h3>目标和计划</h3>}
+      <ConfirmedPlan key={draftId + version} draftId={draftId} source={source} busy={busy} canvas={facts.stage ? 'plan' : 'goal'} />
     </section>),
   ]} />;
 }

@@ -14,8 +14,8 @@ export type LocalPosition = NonNullable<ReturnType<typeof localPosition>>;
 // Plan limits count UTF-16 units. Do not send a split emoji to the database.
 const topicPrefix = (topic: string, limit: number) => topic.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
 
-export function LocalPlan({ draftId, version, position, busy, canPlan, reconfirm }: {
-  draftId: string; version: string; position: LocalPosition; busy: boolean; canPlan: boolean; reconfirm: ReactNode;
+export function LocalPlan({ draftId, version, position, busy, canPlan, hasGoal, reconfirm }: {
+  draftId: string; version: string; position: LocalPosition; busy: boolean; canPlan: boolean; hasGoal: boolean; reconfirm: ReactNode;
 }) {
   const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 } as const;
   const grant = trpc.firstLoop.access.useQuery(undefined, fresh);
@@ -47,8 +47,10 @@ export function LocalPlan({ draftId, version, position, busy, canPlan, reconfirm
   };
   const source = { platform: 'youtube' as const, positioningVersionId: version, directions: [topicPrefix(position.topic, 80)],
     firstTitle: topicPrefix(position.topic, 120) };
-  return <PositionCanvas current={5} complete={!canPlan && !reconfirm} results={localResults(position, true)} simulation
+  const planOnly = hasGoal && canPlan && !reconfirm && accounts.length === 1 && supportsSimulatedPlan(position.platform);
+  return <PositionCanvas current={5} planPending={planOnly} complete={!canPlan && !reconfirm} results={localResults(position, true)} simulation
     nodes={[...localNodes(position, true), <section key="account">
+      {!planOnly && <>
       <small>模拟定位 · 已定稿</small>
       <h3>{position.topic}</h3>
       <p>目标 · {position.goal}</p><p>给谁看 · {position.audience}</p><p>主平台 · {position.platform}</p>
@@ -57,6 +59,7 @@ export function LocalPlan({ draftId, version, position, busy, canPlan, reconfirm
       </details>
     <h3>选择平台账号</h3>
       <p>本次模拟只安排 YouTube，其他平台不会建计划。</p>
+      </>}
       {!supportsSimulatedPlan(position.platform) ? <p>当前模拟仅支持 YouTube。</p> :
         accounts.length > 1 ? <p>找到多个 YouTube 账号，无法确定归属。</p> :
           !accounts.length ? <>
@@ -64,8 +67,9 @@ export function LocalPlan({ draftId, version, position, busy, canPlan, reconfirm
             <button type="button" className={s.primary} disabled={busy || attach.isPending} onClick={create}>新建 YouTube 账号</button>
             {issue && <p role="alert">{issue}</p>}
           </> : <>
-            <p>YouTube · {accountDisplayName(accounts[0].account, brand.name)}</p>
-            {reconfirm ?? (canPlan && <ConfirmedPlan draftId={draftId} source={source} busy={busy} />)}
+            {!planOnly && <p>YouTube · {accountDisplayName(accounts[0].account, brand.name)}</p>}
+            {reconfirm ?? (canPlan && <ConfirmedPlan draftId={draftId} source={source}
+              busy={busy} canvas={hasGoal ? 'plan' : 'goal'} />)}
           </>}
     </section>]} />;
 }

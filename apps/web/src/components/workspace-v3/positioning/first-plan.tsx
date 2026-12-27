@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { addDays, localDate, slotsSaveInput, type GrowthPlatform, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { firstPlanDates } from '@repo/api/src/shared/firstPlanDates';
+import { PlanDialog, type PlanModal } from './plan-dialog';
 import { MonthGrid } from './month-grid';
 import { PLATFORMS } from '../platforms';
 
@@ -18,7 +19,7 @@ type Context = {
   firstTitle: string;
 };
 type Command = ReturnType<typeof slotsSaveInput.parse>;
-type Props = Context & { save: (input: Command) => Promise<void> };
+type Props = Context & { modal?: PlanModal; save: (input: Command) => Promise<void> };
 
 // First month for a single primary platform. No assumed winners and no automatic publishing.
 export function firstPlan(input: Context) {
@@ -74,7 +75,7 @@ function PlanForm(props: Props) {
   if (!slots || !stage) return <p role="status">计划或定位已变化，请刷新后查看当前目标和计划。</p>;
   if (state === 'done') return <p role="status">首月计划已确认，第一条是「{slots[0]!.title}」。</p>;
   const confirm = async () => {
-    if (busy.current || (state !== 'asking' && state !== 'retry')) return;
+    if (busy.current || props.modal?.disabled || (!props.modal && state !== 'asking' && state !== 'retry')) return;
     busy.current = true;
     setState('saving');
     try {
@@ -86,6 +87,8 @@ function PlanForm(props: Props) {
     } catch { setState('retry'); }
     finally { busy.current = false; }
   };
+  if (props.modal) return <PlanDialog modal={props.modal} slots={slots} startsOn={stage.startsOn}
+    saving={state === 'saving'} retry={state === 'retry'} confirm={confirm} />;
   return (
     <section data-first-month="" className="mx-auto grid min-w-0 max-w-6xl gap-5 py-4 [overflow-wrap:anywhere]">
       <h3 className="text-xl font-semibold">{PLATFORMS[props.platform].name} · 首月计划</h3>

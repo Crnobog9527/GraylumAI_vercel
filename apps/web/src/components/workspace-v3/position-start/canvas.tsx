@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Sparkles } from 'lucide-react';
 import s from './position.module.css';
 
-export const titles = ['了解你', '诊断与平台对标', '定位与执行方案', '完整报告', '第一个月'];
+const titles = ['了解你', '诊断与平台对标', '定位与执行方案', '完整报告', '第一个月'];
 const prompts = [
   '先填账号目标和想做的内容。每项都可以回头改。',
   '看看人群和平台是否匹配，再核对对标资料的来源。',
@@ -17,10 +17,10 @@ const summaries = ['从目标、内容和人群开始', '主攻哪个平台，�
 
 type Props = {
   current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
-  simulation?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
+  simulation?: boolean; planPending?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
 };
 
-export function PositionCanvas({ current, nodes, coach, actions, simulation, results, complete }: Props) {
+export function PositionCanvas({ current, nodes, coach, actions, simulation, planPending, results, complete }: Props) {
   const [all, expand] = useState(false);
   const [focus, setFocus] = useState<number | null>(null);
   const active = focus && nodes[focus - 1] ? focus : current;
@@ -29,14 +29,15 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
   const preview = simulation && current === 2;
   const reached = preview ? furthest : current;
   const lookingBack = preview && active < reached;
+  const prompt = active === 5 && planPending ? '目标已确认，看看第一个月怎么安排。' : prompts[active - 1];
   const done = complete ? titles.length : reached - 1;
   function select(step: number | null) {
     setFocus(step);
     if (preview && step !== null) setFurthest(previous => Math.max(previous, step));
   }
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done, simulation } }));
-  }, [active, done, simulation]);
+    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done } }));
+  }, [active, done]);
   useEffect(() => () => {
     // A replacement canvas may already be showing when the previous canvas's effects clean up.
     if (!document.querySelector('[data-position-step]')) {
@@ -74,7 +75,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
       <header><i><Sparkles size={14} /></i><b>AI 教练</b><small>{active} / 5</small></header>
       <div className={s.dockBody}>
         <small>{simulation ? '模拟报告，内容不是真实分析' : '填写指引'}</small>
-        {active === 1 && coach ? coach : <p className={s.bubble}>{prompts[active - 1]}</p>}
+        {active === 1 && coach ? coach : <p className={s.bubble}>{prompt}</p>}
         {(preview ? lookingBack : active !== current) && <button type="button"
           className={lookingBack ? s.primary : s.modify}
           onClick={() => select(preview ? reached : null)}>返回当前步骤</button>}

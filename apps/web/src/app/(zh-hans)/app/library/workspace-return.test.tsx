@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
-import { libraryHrefForView, previousWorkspace, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
+import { isPreviousReview, libraryHrefForView, previousWorkspace, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
 import { WorkspaceReturn } from './workspace-return';
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
@@ -69,6 +69,28 @@ it('ignores a stale same-origin referrer without the Navigation API', () => {
   vi.stubGlobal('document', { referrer: origin+'/app/workspace?business='+other.id+'&tab=goals&platform=all' });
   try {
     expect(previousWorkspace()).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('only steps back to the exact authorized single review, never to another slot or a referrer', () => {
+  const origin = 'https://test.invalid';
+  const review = '/app/workspace?business=' + id + '&tab=review&platform=tiktok&slot=' + slot;
+  let previous = origin + review;
+  vi.stubGlobal('window', { location: { origin }, navigation: { currentEntry: { index: 1 }, entries: () => [{ url: previous }] } });
+  try {
+    expect(isPreviousReview(review)).toBe(true);
+    expect(isPreviousReview(review.replace(slot, id))).toBe(false);
+    expect(isPreviousReview(review.replace('tiktok', 'instagram'))).toBe(false);
+    for (const extra of ['#fragment', '&private=ignored']) {
+      previous = origin + review + extra;
+      expect(isPreviousReview(review)).toBe(false);
+    }
+    previous = origin + review.split('&slot=')[0];
+    expect(isPreviousReview(previous.slice(origin.length))).toBe(false);
+    vi.stubGlobal('window', { location: { origin } });
+    expect(isPreviousReview(review)).toBe(false);
   } finally {
     vi.unstubAllGlobals();
   }

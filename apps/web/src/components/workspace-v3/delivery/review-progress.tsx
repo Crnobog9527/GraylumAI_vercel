@@ -105,18 +105,20 @@ function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: Pla
   const choice = issue ?? (readOnly ? undefined : missed) ?? published ?? upcoming;
   if (sample) return <>
     <p>{unnamed ? '打开这条模拟作品' : <>打开模拟作品「{slotName(sample.source)}」</>}，查看下一条的练习建议。</p>
-    <button type="button" onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看练习建议</button>
+    <button type="button" data-review-slot={sample.source.id} data-review-practice=""
+      onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看练习建议</button>
   </>;
   if (!choice) return <p>先核对发布计划，等作品有了真实数据再判断。</p>;
   const { slot, platform, status } = choice;
-  const name = '「' + slotName(slot) + '」';
+  const name = 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
   if (choice === issue) return <>
     <p>{name}{status}，先核对发布状态。</p>
     <button type="button" onClick={() => open('schedule', slot.id, platform)}>核对发布</button>
   </>;
   if (choice === published) return <>
     <p>查看{name}的{platform === 'x' ? '展示' : '播放'}数据，下一条只试一个改动。</p>
-    <button type="button" onClick={() => open('review', slot.id, platform)}>查看这条作品</button>
+    <button type="button" data-review-slot={slot.id} data-review-actual=""
+      onClick={() => open('review', slot.id, platform)}>查看这条作品</button>
   </>;
   return <>
     <p>{choice === missed ? '先检查过了计划日的' : '看看计划里的'}{name}。</p>

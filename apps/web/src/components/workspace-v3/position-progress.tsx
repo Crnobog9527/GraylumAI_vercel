@@ -3,11 +3,10 @@ import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import styles from './platform-cards.module.css';
 
-import { titles } from './position-start/canvas';
 import s from './position-start/position.module.css';
 
-const previewSteps = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '第一个月'];
-type Progress = { current: number; done: number; simulation?: boolean };
+const steps = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿'];
+type Progress = { current: number; done: number };
 
 export function PositionProgress({ children }: { children?: ReactNode }) {
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -17,7 +16,6 @@ export function PositionProgress({ children }: { children?: ReactNode }) {
     return () => window.removeEventListener('workspace-position-step', update);
   }, []);
   if (!progress) return children ?? null;
-  const steps = progress.simulation ? previewSteps : titles;
   return <aside className={styles.rail} aria-label="定位进度">
     <section className={styles.positionCard}>
       <header><small>第 1 / 6 段</small><b>想清楚做什么号</b>

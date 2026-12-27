@@ -22,3 +22,12 @@
 }
 @container (max-width: 555px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (max-width: 410px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+.month[data-compact] .week { min-width: 0; background: transparent; border-radius: 0; border-top: 2px solid #e5e5e5; padding: 8px 0 0; }
+.month[data-compact] h4 { font-size: 12px; margin: 0 0 8px; }
+.month[data-compact] ol, .month[data-compact] li { grid-template-columns: minmax(0,1fr); }
+.month[data-compact] li { gap: 4px 8px; font-size: 13px; line-height: 1.5; }
+.month[data-compact] small { color: #666; }
+.month[data-compact] strong { color: #262626; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-weight: 500; }
+.month[data-compact] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month[data-compact] > p:last-child { background: #f9f9f9; font-size: 13px; padding: 9px 12px; }

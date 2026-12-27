@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { withWorkNames } from './writing/model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -126,16 +126,32 @@ function AccountArea({ view, origin, facts, paid, retryNames }: {
   const scheduleDate = tab === 'schedule' ? calendarDate(params.get('date')) : null;
   const slot = facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
     && (platform === 'all' || slot.platforms.includes(platform)));
-  const slotId = slot?.id ?? null;
-  const openTab = (next: WorkspaceTab, target?: string | null, targetPlatform: PlatformScope = platform, date?: string | null) => workspaceHistory.open(
-    workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform, scheduleDate: date }) + (target ? '&slot=' + encodeURIComponent(target) : ''),
-    { businessId: brand.id, tab, platform });
+  // A stale review link still needs a way back to this platform's list.
+  const slotId = tab === 'review' ? selected || null : slot?.id ?? null;
+  const reviewTrigger = useRef<string | null>(null);
+  useEffect(() => {
+    if (tab !== 'review' || slotId || !reviewTrigger.current) return;
+    const trigger = document.querySelector<HTMLButtonElement>(reviewTrigger.current);
+    reviewTrigger.current = null;
+    trigger?.focus();
+  }, [tab, platform, slotId]);
+  const openTab = (next: WorkspaceTab, target?: string | null, targetPlatform: PlatformScope = platform, date?: string | null) => {
+    if (next === 'review' && target) {
+      const button = document.activeElement;
+      const kind = button?.hasAttribute('data-review-practice') ? '[data-review-practice]'
+        : button?.hasAttribute('data-review-actual') ? '[data-review-actual]' : ':not([data-review-practice],[data-review-actual])';
+      reviewTrigger.current = '[data-review-slot="' + CSS.escape(target) + '"]' + kind;
+    } else reviewTrigger.current = null;
+    const href = workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform, scheduleDate: date });
+    workspaceHistory.open(href + (target ? '&slot=' + encodeURIComponent(target) : ''), { businessId: brand.id, tab, platform });
+  };
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next, scheduleDate }), { keepOrigin: true });
   const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
   const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
-  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, open: openTab, onPick: cards.onPick };
+  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, open: openTab, onPick: cards.onPick,
+    closeReview: () => show({ tab: 'review', platform }), reviewLibraryHref: libraryHrefForView(view, selected), retryNames };
   return (
     <div className={styles.body}>
       <Sidebar><AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} /></Sidebar>

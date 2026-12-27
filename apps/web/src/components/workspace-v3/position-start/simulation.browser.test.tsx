@@ -140,7 +140,7 @@ async function nextToReport(page: Page) {
   await ui(button('确认定稿')).toBeVisible();
 }
 
-const railTitles = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '第一个月'];
+const railTitles = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿'];
 async function expectPrimary(page: Page, name: string) {
   const coach = page.getByLabel('定位教练');
   await ui(coach.getByRole('button', { name, exact:true })).toHaveCSS('background-color', 'rgb(38, 38, 38)');
@@ -225,7 +225,11 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await ui(button('归到账号')).toBeVisible();
     await ui(page.getByText('模拟报告，内容不是真实分析')).toBeVisible();
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
-    await ui(page.getByLabel('定位进度')).toContainText('4 / 5');
+    const progress = page.getByLabel('定位进度');
+    await ui(progress).toContainText('4 / 5');
+    await ui(progress.locator('[data-done=true]')).toHaveCount(4);
+    await ui(progress.locator('[aria-current=step]')).toHaveText('定稿');
+    await ui(page.locator('[data-phase=active] b').first()).toHaveText('第一个月');
     const sent = await writes(page);
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual(sent[0]);

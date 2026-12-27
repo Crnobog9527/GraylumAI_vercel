@@ -25,6 +25,7 @@ export function planSource(report: FormalReport) {
   return { platform, directions, firstTitle: title.trim(), positioningVersionId: report.id };
 }
 
+type Canvas = 'goal' | 'plan';
 type Source = NonNullable<ReturnType<typeof planSource>>;
 type Brand = { businessId: string; name: string; currentSourceVersionId: string | null; isArchived: boolean; drafts: { draftId: string }[] };
 
@@ -42,18 +43,25 @@ export function PublishedGoals({ draftId, report, busy }: { draftId: string; rep
 // This value survives a failed read, but is discarded with the report version.
 type Draft = { value: string | undefined; change: (value: string) => void };
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
-export function ConfirmedPlan({ draftId, source, busy }: { draftId: string; source: Source | null; busy: boolean }) {
+export function ConfirmedPlan({ draftId, source, busy, canvas }: {
+  draftId: string; source: Source | null; busy: boolean; canvas?: Canvas;
+}) {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState<string>();
   if (!enabled) return null;
   if (!source) return <p>这份定稿暂时无法生成首月计划。需要一个支持的主平台、内容方向和首条选题。</p>;
-  return open ? <BrandPlan draftId={draftId} source={source} busy={busy} draft={{ value: amount, change: setAmount }}/> :
+  return open || canvas === 'plan'
+    ? <BrandPlan draftId={draftId} source={source} busy={busy} draft={{ value: amount, change: setAmount }} canvas={canvas} />
+    :
     <button type="button" className="min-h-11 underline" onClick={() => setOpen(true)} disabled={busy}>查看首月目标和计划</button>;
 }
 
-function BrandPlan({ draftId, source, busy, draft }: { draftId: string; source: Source; busy: boolean; draft: Draft }) {
+function BrandPlan({ draftId, source, busy, draft, canvas }: {
+  draftId: string; source: Source; busy: boolean; draft: Draft; canvas?: Canvas;
+}) {
+  const utils = trpc.useUtils();
   const businesses = trpc.opc.businesses.useQuery(undefined, fresh);
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
   if (businesses.isError || membership.isError) return <p role="alert" ref={revealNotice}>暂时无法核对账号或会员资格。
@@ -63,17 +71,23 @@ function BrandPlan({ draftId, source, busy, draft }: { draftId: string; source: 
   if (!brand) return <p role="status">请打开当前品牌最新定稿的报告。</p>;
   if (!['pro', 'gold'].includes(membership.data?.level ?? '')) return <p role="status">订阅后可启用首月目标和计划。</p>;
   const stillCurrent = async () => {
+    if (canvas) {
+      const brands = await utils.client.opc.businesses.query();
+      return currentBrand(brands, draftId, source.positioningVersionId)?.businessId === brand.businessId;
+    }
     const result = await businesses.refetch();
     if (result.isError) return null;
     return currentBrand(result.data ?? [], draftId, source.positioningVersionId)?.businessId === brand.businessId;
   };
-  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy} draft={draft} stillCurrent={stillCurrent}/>;
+  return <Plan key={brand.businessId} brand={brand} source={source} busy={busy} draft={draft} stillCurrent={stillCurrent} canvas={canvas}/>;
 }
 
-function Plan({ brand, source, busy, draft, stillCurrent }: {
-  brand: Brand; source: Source; busy: boolean; draft: Draft; stillCurrent: () => Promise<boolean | null>;
+function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
+  brand: Brand; source: Source; busy: boolean; draft: Draft; canvas?: Canvas; stillCurrent: () => Promise<boolean | null>;
 }) {
   const { businessId } = brand;
+  const [preview, setPreview] = useState(false);
+  const utils = trpc.useUtils();
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
@@ -93,10 +107,18 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   if (facts.businessId !== businessId) return null;
   const zone = facts.stage?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const day = localDate(facts.asOf, zone);
+  // Keep a failed check local to the modal. An error in the shared query unmounts the
+  // whole workspace, dropping the pending command before the user can retry it.
+  const refresh = async () => {
+    if (!canvas || !facts?.stage) return summary.refetch();
+    const data = await utils.client.growth.summary.query({ businessId });
+    utils.growth.summary.setData({ businessId }, data);
+    return { data, isError: false };
+  };
   const save = async (write: () => Promise<unknown>) => {
     setDateChanged(false);
     // A foreground tab can cross midnight without a focus event. Read the server clock before either write.
-    const [result, current] = await Promise.all([summary.refetch(), facts.stage ? stillCurrent() : true]);
+    const [result, current] = await Promise.all([refresh(), facts.stage ? stillCurrent() : true]);
     const latest = result.data;
     if (result.isError || !latest || current === null) throw new Error('GROWTH_UNAVAILABLE');
     if (!current || latest.businessId !== businessId) {
@@ -111,25 +133,30 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
     }
     try {
       await write();
+      if (canvas && !facts.stage) setPreview(true);
     } catch (error) {
       if (error instanceof Error && error.message === 'GROWTH_POSITIONING_REQUIRED') setBlocked('positioning');
       else if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
         setBlocked('other');
       else {
-        const check = await summary.refetch();
+        const check = await refresh();
         if (check.data && localDate(check.data.asOf, zone) !== day) setDateChanged(true);
       }
       throw error;
     }
-    const saved = await summary.refetch();
+    const saved = await refresh();
     if (saved.isError || !saved.data) throw new Error('GROWTH_UNAVAILABLE');
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
-  return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
+  const disabled = busy || summary.isFetching || goal.isPending || slots.isPending;
+  const first = <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
+    modal={canvas ? { open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
+    save={input => save(() => slots.mutateAsync(input))} />;
+  if (canvas && facts.stage) return first;
+  return <fieldset className="min-w-0" disabled={disabled}>
     <legend>{brand.name} · {zone === 'Asia/Shanghai' ? '上海时间' : zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
-    {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
-      save={input => save(() => slots.mutateAsync(input))}/> :
+    {facts.stage ? first :
       <FirstGoal {...common} draft={draft} currentVersionId={brand.currentSourceVersionId} timeZone={zone}
         accept={input => save(() => goal.mutateAsync(input))}/>}
     {dateChanged && <p role="status" className="font-medium" ref={revealNotice}>

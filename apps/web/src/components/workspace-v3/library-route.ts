@@ -14,14 +14,24 @@ export function libraryHrefForView(view: WorkspaceView | null, slot: string | nu
   return '/app/library?' + new URLSearchParams({ returnTo });
 }
 
-/** Use only the adjacent entry, never a last-visited account shared between tabs. */
-export function previousWorkspace() {
+function adjacentUrl() {
   const navigation = window.navigation;
   const index = navigation?.currentEntry?.index;
   // A referrer may predate multiple in-app navigations and name a different brand.
   if (index == null || index < 1) return null;
-  const previous = navigation.entries()[index - 1]?.url;
-  return workspacePathFromHistory(previous, window.location.origin);
+  return navigation.entries()[index - 1]?.url ?? null;
+}
+
+/** Use only the adjacent entry, never a last-visited account shared between tabs. */
+export function previousWorkspace() {
+  return workspacePathFromHistory(adjacentUrl(), window.location.origin);
+}
+
+// Replacing the library entry with the exact review immediately behind it would
+// duplicate the dialog. Only reuse a verified, byte-for-byte identical destination.
+export function isPreviousReview(href: string) {
+  const params = new URL(href, window.location.origin).searchParams;
+  return params.get('tab') === 'review' && !!params.get('slot') && adjacentUrl() === window.location.origin + href;
 }
 
 export function workspacePathFromHistory(previous: string | null | undefined, origin: string) {

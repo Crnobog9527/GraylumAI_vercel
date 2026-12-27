@@ -101,7 +101,6 @@
 .weeks i { position: absolute; left: 18%; right: 18%; bottom: 0; border-radius: 4px 4px 0 0; background: #d9bd7f; }
 .weeks u { position: absolute; left: 0; right: 0; border-top: 2px dashed #8d8880; }
 .weeks strong { margin-top: 6px; }
-.suggestion { border-radius: 12px; background: #fbf6e9; padding: 16px 18px; gap: 12px; }
 .view .record { justify-content: flex-start; text-align: left; }
 .compactList { display: none; }
 @container (max-width: 740px) {
@@ -133,10 +132,66 @@
   .toolbar h2 { width: 100%; }
   .steps b { font-size: 11px; }
 }
-.comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 20px; border-top: 1px solid #e6e6e6; padding-top: 20px; }
-.evidence { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 14px; font-size: 14px; }
-.evidence dt { color: #666; }
+.review {
+  width: min(1200px, 100%); max-height: min(92dvh, 100dvh - 32px); overflow: hidden;
+  font-size: 14px; line-height: 1.55; box-shadow: 0 22px 70px #18181826;
+}
+.review[open] { display: flex; flex-direction: column; }
+.review > header { flex: none; gap: 12px; border-color: #ededed; }
+.review > header h2 {
+  outline: none;
+  margin: 0 auto 0 0; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.review > header button { color: #6b6b6b; }
+.review button:disabled { opacity: .55; cursor: not-allowed; }
+.library, .scope { display: inline-flex; gap: 6px; align-items: center; flex-shrink: 0; font-size: 13px; }
+.library { color: #555; }
+.library:hover { text-decoration: underline; }
+.review .dialogBody {
+  overflow-y: auto; overscroll-behavior: contain; padding-top: 12px; gap: 24px;
+  overflow-wrap: anywhere; grid-auto-rows: max-content;
+}
+.review .dialogBody > .row { justify-content: start; }
+.scope { border-radius: 20px; padding: 6px 12px; background: #f5f3ec; font-weight: 500; }
+.review button.retry { border: 0; text-decoration: underline; text-underline-offset: 3px; }
+.result { display: grid; gap: 4px; background: linear-gradient(112deg,#f0f3ee,#fafbf9); border-radius: 18px; padding: 20px; }
+.result > strong, .suggestion > strong { font-size: 19px; font-weight: 600; line-height: 1.4; }
+.result > p { color: #646464; }
+.suggestion {
+  border-radius: 18px; border: 1px solid #e4bf70; padding: 19px 21px; gap: 14px;
+  background: radial-gradient(ellipse at top left,#fbefd0,transparent 42%),#fcf9f0;
+  box-shadow: 0 12px 22px -18px #92631680;
+}
+.suggestion > h3 { color: #805d1d; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.suggestion > .accepted { font-size: 14px; }
+.suggestion > label { max-width: 540px; font-size: 13px; }
+.suggestion select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.suggestion > .row { font-size: 13px; }
+.suggestion button.secondary { background: transparent; border: 0; color: #555; }
+.suggestion button.secondary:hover { text-decoration: underline; }
+.comparison { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 14px; }
+.comparison > svg { color: #a77c2e; }
+.comparison > div { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #ffffffd9; }
+.comparison > div > svg {
+  flex: none; width: 32px; height: 42px; border-radius: 7px; padding: 7px; color: #696357; background: #efebe2;
+}
+.comparison > div:last-child > svg { color: #805d1d; background: #f6e2b1; }
+.comparison > div > div { min-width: 0; }
+.comparison b {
+  display: block; font-size: 13px; font-weight: 500;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.evidence { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; font-size: 13px; }
+.evidence dt { color: #805d1d; font-size: 12px; margin-bottom: 4px; }
 .evidence dd { margin: 0; }
+@media (max-width: 700px) {
+  .review > header { padding-inline: 12px; gap: 8px; }
+  .review .dialogBody { padding: 12px; gap: 14px; }
+  .result, .suggestion { padding: 14px; }
+  .result > strong, .suggestion > strong { font-size: 16px; }
+  .comparison, .evidence { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .comparison > svg { transform: rotate(90deg); justify-self: center; }
+}
 
 .days[data-week=true] {grid-template-columns:52px repeat(7,minmax(0,1fr));}
 .days[data-week=true] .day {min-height:40px; padding:3px; border-right:1px solid #ededed;}

@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import Link from 'next/link';
 import { ChevronLeft } from 'lucide-react';
-import { workspaceReturn } from '@/components/workspace-v3/library-route';
+import { isPreviousReview, workspaceReturn } from '@/components/workspace-v3/library-route';
 import { trpc } from '@/trpc/client';
 import styles from './library.module.css';
 
@@ -15,7 +15,12 @@ export function WorkspaceReturn({ target, previous }: { target: string; previous
   const pending = !query.isFetchedAfterMount && !query.isError;
   return <header className={`${styles.header} ${styles.fromWorkspace}`}>
     {pending ? <span role="status">正在确认来处…</span> :
-      <Link prefetch={false} replace href={from?.href ?? '/app'}>
+      <Link prefetch={false} replace href={from?.href ?? '/app'} onNavigate={event => {
+        if (from && isPreviousReview(from.href)) {
+          event.preventDefault();
+          window.history.back();
+        }
+      }}>
         <ChevronLeft size={16} aria-hidden="true" />{from?.label ?? '返回首页'}
       </Link>}
     <h1>资料库</h1>

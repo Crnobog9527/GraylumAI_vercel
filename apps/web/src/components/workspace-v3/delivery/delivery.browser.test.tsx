@@ -16,6 +16,7 @@ const fixture = `
   ] };
   const readSummary = trpc.growth.summary.useQuery;
   const args = new URLSearchParams(location.search);
+  const nextWork = args.has('nextWork') ? { ...item, workItemId: '${id(11)}', title: '第二件作品' } : null;
   if (args.has('renamed')) item.title = '新作品名';
   if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
   const reviewing = args.get('tab') === 'review' || args.has('receipt');
@@ -41,7 +42,7 @@ const fixture = `
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
       })) : [],
       slots: [
-        { id: '${id(7)}', workItemId: null, revision: moved ? 2 : 1, title: '周日手作', state: 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: ['instagram'] },
+        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: ['instagram'] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
       ]
     });
@@ -50,14 +51,15 @@ const fixture = `
     const [phase, change] = useSummaryState(args.get('library') || 'ready');
     window.finishLibrary = () => change('ready');
     const cached = { ...item, title: '缓存旧名' };
-    const data = { businesses: [{ businessId, accounts: [{ items: [phase === 'ready' ? item : cached] }] }] };
-    return { ...answer(data), isFetchedAfterMount: phase !== 'pending', isError: phase === 'error' };
+    const data = { businesses: [{ businessId, accounts: [{ items: [phase === 'ready' ? item : cached, ...(nextWork ? [nextWork] : [])] }] }] };
+    return { ...answer(data), refetch: window.finishLibrary, isFetchedAfterMount: phase !== 'pending', isError: phase === 'error' };
   } };
   trpc.growth.workCopy = { useQuery: () => answer({ copy: {
     id: '${id(4)}', title: args.has('noTitle') ? '' : '一起来做手工', description: '', version: 2,
   } }) };
   trpc.growth.simulatePublication = { useMutation: () => ({ mutateAsync: async cmd => {
     log.push(cmd);
+    if (args.has('slow')) await new Promise(resolve => { window.finishWrite = resolve; });
     if (args.has('move') && localStorage.getItem('moved') && cmd.target?.expectedRevision !== 2) {
       throw new Error('GROWTH_VERSION_CONFLICT');
     }
@@ -78,7 +80,13 @@ const fixture = `
     if (input.businessId !== businessId || input.publicationId !== '${id(6)}') throw Error('wrong receipt');
     return args.has('missing') ? { isError: true } : answer({ contentVersion: 2, copyVersion: 1 });
   } };
-  trpc.useUtils = () => ({ growth: { summary: { invalidate: async () => { log.push('check'); refresh(); } } } });
+  trpc.useUtils = () => ({
+    opc: { library: { fetch: async () => ({ businesses: [{ businessId, accounts: [{ items: [item,nextWork] }] }] }) } },
+    growth: {
+      workCopy: { fetch: async () => ({ copy: null }) },
+      summary: { invalidate: async () => { log.push('check'); refresh(); } }
+    }
+  });
 `;
 
 let browser: Browser;
@@ -463,3 +471,127 @@ it('does not quote a loading or failure message as a simulated work name', async
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+it('keeps the review modal locked during adoption and withdrawal, including Esc and backdrop clicks', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&slow&commit&slot=' + id(5));
+    const modal = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const button = (name: string) => modal.getByRole('button', { name, exact: true });
+    for (const [prepare, confirm, message] of [
+      ['预览下一条', '确认采纳', '已采纳 · 待验证'],
+      ['撤回采纳', '确认撤回', '已撤回'],
+    ] as const) {
+      await button(prepare).click();
+      await button(confirm).click();
+      await browserExpect(button('关闭单条复盘')).toBeDisabled();
+      await browserExpect(modal.getByRole('link', { name: '资料库' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await page.mouse.click(2, 2);
+      await browserExpect(modal).toBeVisible();
+      await page.evaluate('window.finishWrite()');
+      await browserExpect(modal).toContainText(message);
+      await browserExpect(button('关闭单条复盘')).toBeEnabled();
+    }
+    await page.keyboard.press('Escape');
+    await browserExpect(modal).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('puts the primary review action first and keeps the comparison names on one line', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 375, height: 812, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&slot=' + id(5));
+    const dialog = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    await browserExpect(dialog.locator('h2')).toHaveCSS('outline-style', 'none');
+    for (const name of ['周末手作', '周日手作']) {
+      const title = dialog.locator('b').filter({ hasText: name });
+      await browserExpect(title).toHaveAttribute('title', name);
+      await browserExpect(title).toHaveCSS('white-space', 'nowrap');
+      await browserExpect(title).toHaveCSS('text-overflow', 'ellipsis');
+    }
+    for (const [primary, secondary] of [['预览下一条', '不采纳'], ['确认采纳', '返回']] as const) {
+      const action = dialog.getByRole('button', { name: primary, exact: true });
+      await browserExpect(action.locator('..').getByRole('button')).toHaveText([primary, secondary]);
+      await browserExpect(dialog.getByRole('button', { name: secondary, exact: true })).toHaveCSS('border-top-width', '0px');
+      if (primary === '预览下一条') await action.click();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('survives repeated Escape while saving, then closes and reopens the same review', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const platform = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram';
+    await page.goto(platform + '&slow&commit');
+    const open = page.getByRole('button', { name: '查看单条复盘', exact: true });
+    const modal = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const button = (name: string) => modal.getByRole('button', { name, exact: true });
+    await open.click();
+    await button('预览下一条').click();
+    await button('确认采纳').click();
+    await browserExpect(button('关闭单条复盘')).toBeDisabled();
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Escape');
+    await browserExpect(modal).toBeVisible({ timeout: 1500 });
+    await browserExpect(button('关闭单条复盘')).toBeDisabled();
+    await browserExpect(page).toHaveURL(platform + '&slot=' + id(5));
+    await page.evaluate('window.finishWrite()');
+    await browserExpect(modal).toContainText('已采纳 · 待验证');
+    await browserExpect(modal.getByText('已采纳 · 待验证', { exact: true })).toHaveCSS('font-size', '14px');
+    expect(await page.evaluate('window.deliveryLog.filter(entry => typeof entry === "object").length')).toBe(1);
+    await button('关闭单条复盘').click();
+    await browserExpect(page).toHaveURL(platform);
+    await open.click();
+    await browserExpect(modal).toContainText('已采纳 · 待验证');
+    await modal.evaluate(dialog => (dialog as HTMLDialogElement).close());
+    await browserExpect(page).toHaveURL(platform);
+    await browserExpect(open).toBeFocused();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('does not quote placeholders in the preview or the accepted destination and recovers inside the dialog', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 360, height: 660, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&nextWork&slot=' + id(5);
+    const modal = page.getByRole('dialog');
+    for (const suffix of ['&library=pending', '&accepted&library=error']) {
+      await page.goto(base + suffix);
+      const failed = suffix.includes('error');
+      await browserExpect(modal).toContainText(failed ? '作品名暂不可用' : '正在读取作品名');
+      if (!failed) await modal.getByRole('button', { name: '预览下一条' }).click();
+      await browserExpect(modal).toContainText((failed ? '已带到' : '将带到') + ' 12月27日 周日 的这条作品');
+      await browserExpect(modal).not.toContainText(/「(作品名暂不可用|正在读取作品名)|缓存旧名|周末手作/);
+      expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= innerHeight)).toBe(true);
+      if (failed) await modal.getByRole('button', { name: '重新读取' }).click();
+      else await page.evaluate('window.finishLibrary()');
+      await browserExpect(modal).toContainText('「第二件作品」');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('keeps live views separate from practice and makes a stale review address dismissible', async () => {
+  const works = [{ id: id(2), publications: [{ platform: 'instagram', status: 'published', publishedOn: '2026-12-26', reach: 1245 }] }];
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [{ ...brand, works }] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&slot=';
+    await page.goto(base + id(5));
+    const modal = page.getByRole('dialog');
+    await browserExpect(modal).toContainText('1,245 次播放');
+    await browserExpect(modal).not.toContainText(/模拟|练习建议|下一条/);
+    await page.goto(base + id(99));
+    await browserExpect(modal).toContainText('这条作品已不在当前计划里');
+    await page.keyboard.press('Escape');
+    await browserExpect(modal).toHaveCount(0);
+    await browserExpect(page.getByText('每条作品', { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
