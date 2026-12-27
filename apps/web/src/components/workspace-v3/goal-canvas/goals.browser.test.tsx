@@ -24,7 +24,10 @@ const client = `
     connections: [], publications: [], waiting: [], undated: [], days: [], daysFrom: '2026-12-27',
   };
   if (sessionStorage.testGoal) snapshot = JSON.parse(sessionStorage.testGoal);
-  const refresh = () => { readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
+  // A server-side commit is not visible in the query cache until a successful refresh.
+  let cachedSummary = snapshot;
+  window.nextDay = () => { snapshot = {...snapshot, asOf:'2026-12-29T06:00:00Z', today:'2026-12-29'}; refresh(); };
+  const refresh = () => { cachedSummary = snapshot; readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
   trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
   trpc.opc.read = { useQuery: ({ draftId }) => {
     const [retried, retry] = useState(false);
@@ -40,7 +43,7 @@ const client = `
       report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } });
   } };
   trpc.growth.summary.useQuery = () => ({
-    ...answer(useSyncExternalStore(notify => { readers.add(notify); return () => readers.delete(notify); }, () => snapshot)),
+    ...answer(useSyncExternalStore(notify => { readers.add(notify); return () => readers.delete(notify); }, () => cachedSummary)),
     refetch: refresh,
   });
   trpc.growth.acceptGoals = { useMutation: () => ({ mutateAsync: async input => {
@@ -487,3 +490,31 @@ it.each([667,812])('resets scroll when switching plan pages on 375x%i', async he
     expect(errors).toEqual([]);
   } finally { await close(); }
 },15000);
+
+it('keeps an uncertain weekly plan locked across midnight', async () => {
+  const {page,close} = await openTab(browser, html, {summary,width:375});
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  try {
+    page.setDefaultTimeout(3000);
+    await page.goto(ORIGIN + '/app/workspace?directions=6');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    await button('我一周做不了 3 条').click();
+    await page.getByRole('radio',{name:/每周 1 条/}).check();
+    await button('按这个改').click();
+    const rows = page.getByRole('dialog').locator('li');
+    const before = await rows.allTextContents();
+    await page.evaluate('window.pausePlan=true');
+    await button('就按这个来').click();
+    await ui(button('保存中…')).toBeVisible();
+    await page.evaluate('window.finishSaving()');
+    await ui(button('重试原计划')).toBeVisible();
+    await page.evaluate('window.nextDay()');
+    await ui(button('我一周做不了 3 条')).toBeDisabled({timeout:1000});
+    expect(await rows.allTextContents()).toEqual(before);
+    await button('重试原计划').click();
+    await ui(button('去定选题')).toBeVisible();
+    const commands = await page.evaluate<unknown[]>('window.planRequests');
+    expect(commands).toEqual([commands[0],commands[0]]);
+  } finally { await close(); }
+});
