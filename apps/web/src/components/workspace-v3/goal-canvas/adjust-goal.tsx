@@ -2,20 +2,21 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { firstOpenWeek, goalsAcceptInput, type GrowthSummary } from '@repo/api/src/shared/growth';
+import { firstOpenWeek, goalsAcceptInput, stageWeek, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
-import { adjustment, applied, changed, formatGoal, recover, remember, sum, type Goal, type Request } from './adjustment';
+import { adjustment, changed, formatGoal, recover, remember, resolution, sum, type Goal, type Request } from './adjustment';
 import { fresh } from './positioning';
 import s from './goals.module.css';
 
 type Props = { facts: GrowthSummary; scope: PlatformScope; readOnly?: boolean; positioning: () => void };
 const name = (goal: Pick<Goal, 'platform'>) => PLATFORMS[goal.platform].name;
 const unavailable = '无法核对会员资格或定位定稿，已暂停提交。';
-const uncertain = '保存结果待核对。重试会先查结果，只会重试这次调整。';
+const expired = '会员资格已变化，已暂停提交。';
+const uncertain = '暂时无法核对保存结果。再次核对会先查结果，不会重复保存。';
 const stale = '定位已变化，请回到定位画布重新确认目标。';
 
 export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
@@ -43,13 +44,16 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
     notify(message);
   };
   useEffect(() => {
-    if (pending && applied(facts, pending)) finish(pending, name(pending.goals[0]) + ' 目标已更新。');
+    if (!pending) return;
+    const result = resolution(facts, pending);
+    if (result === 'applied') finish(pending, name(pending.goals[0]) + ' 目标已更新。');
+    if (result === 'superseded') finish(pending, '本阶段目标已更新，之前那次调整不再继续，请以当前目标为准。');
   }, [pending, facts]);
 
   if (!stage) return null;
   const targets = facts.goals.filter(goal => (scope === 'all' || goal.platform === scope) && sum(goal.weeks) > 0);
   const ended = firstOpenWeek(stage.startsOn, facts.today) > 4;
-  const needsConfirmation = targets.some(goal => goal.positioningVersionId !== version);
+  const editable = targets.filter(goal => version && goal.positioningVersionId === version);
   const start = (goal: Goal, button: HTMLButtonElement) => {
     trigger.current = button;
     notify('');
@@ -58,28 +62,32 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
 
   const original = pending?.goals[0];
   return <>
-    {notice && <p role="status">{notice}</p>}
-    {original ? <p role="status">{name(original)} 目标保存结果待核对。{' '}
-      <button className={s.link} onClick={e => start({ ...original, version: original.expectedVersion }, e.currentTarget)}>查看原请求</button>
+    {notice && <p role="status" data-warning={notice.includes('未保存') || notice === stale || notice === unavailable}>
+      {notice}{notice === stale && !readOnly && editable.length === targets.length &&
+        <button className={s.link} onClick={positioning}>回定位画布重新确认</button>}
+    </p>}
+    {original ? <p role="status" data-warning="true">{name(original)} 目标保存结果待核对。{' '}
+      <button className={s.link} onClick={e => start({ ...original, version: original.expectedVersion }, e.currentTarget)}>查看这次调整</button>
     </p> : !readOnly && targets.length > 0 && (
       ended ? <p>本阶段已结束，请在下一阶段设定新目标。</p> :
       !brands.isFetchedAfterMount ? <p>正在核对定位…</p> :
       brands.isError ? <p>暂时无法核对定位。<button className={s.link} onClick={() => void brands.refetch()}>重试</button></p> :
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {version && targets.filter(goal => goal.positioningVersionId === version).map(goal =>
+        {editable.map(goal =>
           <button key={goal.platform} className={s.link} disabled={brands.isFetching}
             onClick={e => start(goal, e.currentTarget)}>调整 {name(goal)} 目标</button>)}
-        {(!version || needsConfirmation) && <p>{version ? '部分目标仍关联旧定位。' : '暂无可核对的定位定稿。'}
+        {editable.length < targets.length && <p>
+          {!version ? '暂无可核对的定位定稿。' : editable.length ? '部分目标仍关联旧定位。' : '目标仍关联旧定位。'}
           <button className={s.link} onClick={positioning}>回定位画布重新确认</button></p>}
       </div>
     )}
     {editing && <Editor facts={facts} goal={editing} version={version} readOnly={readOnly}
-      pending={pending} lock={lock}
+      pending={pending} lock={lock} positioning={positioning}
       finish={finish} close={() => edit(null)} restoreFocus={() => trigger.current?.focus()} />}
   </>;
 }
 
-type EditorProps = Pick<Props, 'facts' | 'readOnly'> & {
+type EditorProps = Pick<Props, 'facts' | 'readOnly' | 'positioning'> & {
   goal: Goal;
   version: string | null;
   pending: Request | null;
@@ -89,7 +97,7 @@ type EditorProps = Pick<Props, 'facts' | 'readOnly'> & {
   restoreFocus: () => void;
 };
 
-function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, restoreFocus }: EditorProps) {
+function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, restoreFocus, positioning }: EditorProps) {
   const { businessId } = facts;
   const utils = trpc.useUtils();
   const save = trpc.growth.acceptGoals.useMutation({ retry: false });
@@ -104,7 +112,10 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   const next = command?.goals[0].weeks;
   const candidate = adjustment(facts, goal, total, version);
   const current = facts.goals.find(row => row.platform === goal.platform);
-  const blocked = readOnly || !version ? unavailable : version !== goal.positioningVersionId ? stale : '';
+  const blocked = readOnly ? expired : !version ? unavailable : version !== goal.positioningVersionId ? stale : '';
+  const showPosition = !readOnly && (blocked === stale || !version || error === stale);
+  const saving = busy && !!pending && !!preview && !error;
+  const week = facts.stage && stageWeek(facts.stage.startsOn, facts.today);
   const conflict = !pending && (preview ? changed(facts, preview.request, preview.today) :
     current?.version !== goal.version || current.positioningVersionId !== goal.positioningVersionId ? '目标已变化，请关闭后重新打开。' : '');
   // A focus refresh or navigation may invalidate the open editor during the preflight reads.
@@ -120,6 +131,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
     running.current = true;
     setBusy(true);
     setError('');
+    let submitted = !!pending;
     try {
       const request = command ?? goalsAcceptInput.parse({ ...candidate.input, requestId: crypto.randomUUID() });
       const [latest, businesses, member] = await Promise.all([
@@ -129,14 +141,14 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
       ]);
       if (!canSend.current) return;
       if (latest.businessId !== businessId) return setError(unavailable);
-      if (pending && applied(latest, pending)) {
+      if (pending && resolution(latest, pending)) {
         utils.growth.summary.setData({ businessId }, latest);
-        return finish(pending, name(goal) + ' 目标已更新。');
+        return;
       }
       const brand = businesses.find(row => row.businessId === businessId && !row.isArchived);
       if (!['pro', 'gold'].includes(member.level)) {
         void utils.user.getEntitlements.invalidate();
-        return setError(unavailable);
+        return setError(expired);
       }
       if (!brand?.drafts.length || brand.currentSourceVersionId !== goal.positioningVersionId) {
         utils.opc.businesses.setData(undefined, businesses);
@@ -157,9 +169,11 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         return;
       }
       if (!pending) lock(request);
+      submitted = true;
       try {
         await save.mutateAsync(request);
       } catch (cause) {
+        setPreview(null);
         const code = cause instanceof Error ? cause.message : '';
         if (/^GROWTH_(VERSION_CONFLICT|PAST_WEEK_CHANGED|STAGE_ENDED|STAGE_OVERLAP|REQUEST_REUSED|GOAL_INVALID|INPUT_INVALID|GOAL_BELOW_PAST)$/.test(code)) {
           finish(request, '这次调整未保存。请核对最新阶段和目标，再重新预览。');
@@ -169,6 +183,10 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         if (/^GROWTH_(OFF|MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND)$/.test(code)) {
           void utils.opc.businesses.invalidate();
           void utils.user.getEntitlements.invalidate();
+          if (code === 'GROWTH_POSITIONING_REQUIRED') {
+            if (!pending) return finish(request, stale);
+            return setError(stale);
+          }
           if (!pending) return finish(request, unavailable);
           return setError(unavailable);
         }
@@ -180,7 +198,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
       finish(request, name(goal) + (pending ? ' 原调整已确认，以最新目标为准。' : ' 目标已保存。'));
       void utils.growth.summary.invalidate({ businessId });
     } catch {
-      setError(command ? '暂时无法核对结果，请稍后重试。' : '暂时无法核对最新目标，请稍后重新预览。');
+      setError(submitted ? uncertain : '暂时无法核对最新目标，请稍后重新预览。');
     } finally {
       running.current = false;
       setBusy(false);
@@ -190,33 +208,37 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   return <Dialog open onOpenChange={open => { if (!open && !running.current) close(); }}>
     <DialogContent tone="light" className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={restoreFocus} aria-busy={busy}>
       <DialogTitle ref={title} tabIndex={-1} className="pr-7">
-        {pending ? '核对' : preview ? '预览' : '调整'} {name(goal)} 目标
+        {pending && !saving ? '核对' : preview ? '预览' : '调整'} {name(goal)} 目标
       </DialogTitle>
       <DialogDescription>只调整 {name(goal)} 本阶段的{unit}目标，其他平台、计划和作品保持不变。</DialogDescription>
       {!next ? <label className="grid gap-2 text-sm">四周{unit}总目标（次）
         <input className="rounded-lg border px-3 py-2 text-base" inputMode="numeric" value={total}
           disabled={busy || !!blocked || !!conflict} onChange={e => { setTotal(e.target.value); setError(''); }} />
-        <span className="text-neutral-600">当前 {formatGoal(sum(goal.weeks))} 次。新目标按十位取整，已结束的周保持不变。</span>
+        {!conflict && <span className="text-neutral-600">当前 {formatGoal(sum(goal.weeks))} 次。新目标按十位取整，已结束的周保持不变。</span>}
       </label> : <>
-        <p className="text-lg font-semibold tabular-nums">{!pending && formatGoal(sum(goal.weeks)) + ' → '}{formatGoal(sum(next))} 次{unit}</p>
+        <p className="text-lg font-semibold tabular-nums">{(!pending || saving) && formatGoal(sum(goal.weeks)) + ' → '}{formatGoal(sum(next))} 次{unit}</p>
         <ol className="divide-y rounded-xl bg-neutral-50 px-4 text-sm tabular-nums">
           {next.map((value, i) => <li key={i} className="flex items-center justify-between gap-2 py-3">
-            <span>第 {i + 1} 周</span>
-            <span>{!pending && (value === goal.weeks[i] ? '不变 · ' : formatGoal(goal.weeks[i]) + ' → ')}
+            <span>第 {i + 1} 周{!pending && week === i + 1 && ' · 本周'}</span>
+            <span>{(!pending || saving) && (value === goal.weeks[i] ? '不变 · ' : formatGoal(goal.weeks[i]) + ' → ')}
               <strong>{formatGoal(value)}</strong></span>
           </li>)}
         </ol>
         {!pending && <p className="text-sm text-neutral-600">还未保存。剩余目标按各周原有占比分配，最后一周补齐差额。</p>}
       </>}
-      {(blocked || conflict || error || invalid || pending) && <p role="alert" className="text-sm text-amber-900">
+      {!saving && (blocked || conflict || error || invalid || pending) && <p role="alert" className="text-sm text-amber-900">
         {busy ? '正在核对这次调整…' : blocked || conflict || error || invalid || uncertain}
       </p>}
       <div className={actions.actions}>
         {!pending && preview && <button className={actions.secondary} disabled={busy}
           onClick={() => { setPreview(null); setError(''); }}>返回修改</button>}
         <button className={actions.secondary} disabled={busy} onClick={close}>{pending ? '稍后核对' : '先不改'}</button>
-        <button className={actions.primary} disabled={busy || !!blocked || !!conflict || (!command && !candidate.input)}
-          onClick={() => void check()}>{busy ? '正在核对…' : pending ? '核对并重试原请求' : preview ? '确认调整' : '预览调整'}</button>
+        {showPosition && <button className={actions.primary} disabled={busy} onClick={positioning}>回定位画布重新确认</button>}
+        <button className={showPosition ? actions.secondary : actions.primary}
+          disabled={busy || showPosition || !!blocked || !!conflict || (!command && !candidate.input)}
+          onClick={() => void check()}>
+          {saving ? '正在保存…' : busy ? '正在核对…' : pending ? '再次核对' : preview ? '确认调整' : '预览调整'}
+        </button>
       </div>
     </DialogContent>
   </Dialog>;

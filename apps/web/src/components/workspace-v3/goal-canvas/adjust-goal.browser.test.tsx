@@ -46,6 +46,12 @@ const client = `
     date(day) { snapshot = {...snapshot,today:day} },
     member(v) {level=v},
     replace() {businesses=[{...businesses[0],currentSourceVersionId:other}]},
+    reconfirmElsewhere() {
+      businesses=[{...businesses[0],currentSourceVersionId:other}];
+      snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
+        goals:snapshot.goals.map(g=>({...g,version:g.version+1,positioningVersionId:other,source:'revision'}))};
+      refresh();
+    },
     conflict() {snapshot={...snapshot,stage:{...stage,revision:5},goals:goals.map((g,i)=>i?g:{...g,version:3,weeks:[1000,2000,3000,5000]})}},
   };
   trpc.opc.businesses.useQuery = () => answer(current().businesses);
@@ -73,6 +79,13 @@ const client = `
     if(mode==='offline') throw Error('offline');
     if(mode==='slow') await new Promise(resolve=>test.resume=resolve);
     if(input.stage.expectedRevision!==snapshot.stage.revision) throw Error('GROWTH_VERSION_CONFLICT');
+    const past = Math.max(0, Math.floor((Date.parse(snapshot.today)-Date.parse(startsOn))/604800000));
+    for (const update of input.goals) {
+      const prior = snapshot.goals.find(g=>g.platform===update.platform);
+      if(update.expectedVersion!==prior.version) throw Error('GROWTH_VERSION_CONFLICT');
+      if(update.positioningVersionId!==businesses[0].currentSourceVersionId) throw Error('GROWTH_POSITIONING_REQUIRED');
+      if(update.weeks.slice(0,past).some((value,i)=>value!==prior.weeks[i])) throw Error('GROWTH_PAST_WEEK_CHANGED');
+    }
     snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},goals:snapshot.goals.map(g=>{
       const update=input.goals.find(row=>g.platform===row.platform);
       return update?{...g,...update,version:g.version+1}:g;
@@ -190,12 +203,12 @@ it('keeps an unresolved request immutable on dismissal, date change, refresh, na
     await preview(page);
     await shot(page, 'preview-1280');
     await click(page, '确认调整');
-    await ui(button(page, '核对并重试原请求')).toBeVisible();
+    await ui(button(page, '再次核对')).toBeVisible();
     await click(page, '稍后核对');
     await scenario(page, 'date("2027-01-01")');
     await scenario(page, 'refresh()');
     await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
-    await click(page, '查看原请求');
+    await click(page, '查看这次调整');
     await ui(page.getByRole('textbox')).toHaveCount(0);
     await shot(page, 'pending-1280');
     const first = await requests(page);
@@ -203,9 +216,9 @@ it('keeps an unresolved request immutable on dismissal, date change, refresh, na
     await page.goto(ORIGIN + '/app/workspace?business=50000000-0000-4000-a000-000000000000');
     await ui(button(page, '调整 TikTok 目标')).toBeVisible();
     await page.goto(ORIGIN + '/app/workspace?platform=tiktok');
-    await click(page, '查看原请求');
+    await click(page, '查看这次调整');
     await ui(page.getByRole('dialog')).toContainText('Instagram');
-    await click(page, '核对并重试原请求');
+    await click(page, '再次核对');
     await ui(page.getByRole('dialog')).toHaveCount(0);
     const sent = await requests(page);
     expect(sent).toEqual(first);
@@ -220,11 +233,11 @@ it.each(['member("free")','replace()'])('retains the unresolved request when %s 
     await preview(page);
     await click(page, '确认调整');
     await scenario(page, change);
-    await click(page, '核对并重试原请求');
+    await click(page, '再次核对');
     await ui(page.getByRole('alert')).toContainText(/定位|会员/);
     expect(await requests(page)).toHaveLength(1);
     await page.keyboard.press('Escape');
-    await ui(button(page, '查看原请求')).toBeVisible();
+    await ui(button(page, '查看这次调整')).toBeVisible();
     await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
   } finally { await close(); }
 }, 15000);
@@ -250,11 +263,11 @@ it('locks through lost response and failed reads, then reconciles from a refresh
   try {
     await preview(page);
     await click(page, '确认调整');
-    await ui(button(page, '核对并重试原请求')).toBeEnabled();
+    await ui(button(page, '再次核对')).toBeEnabled();
     await page.keyboard.press('Escape');
-    await click(page, '查看原请求');
+    await click(page, '查看这次调整');
     await scenario(page, 'date("2027-01-01")');
-    await click(page, '核对并重试原请求');
+    await click(page, '再次核对');
     await ui(page.getByRole('alert')).toContainText('暂时无法核对');
     await ui(page.getByRole('textbox')).toHaveCount(0);
     await scenario(page, 'unreadable = false');
@@ -287,7 +300,7 @@ it('distinguishes X impressions, real zero and incomplete views, and cannot dism
     await ui(page.getByLabel('合计 四周播放')).toContainText('数据还没读全');
     await ui(page.getByLabel('X 四周展示')).toContainText('0 / 5,000 次展示');
     await click(page, '调整 X 目标');
-    await page.getByRole('textbox').fill('4502');
+    await page.getByRole('textbox').fill('4,502');
     await click(page, '预览调整');
     await ui(page.getByRole('dialog')).toContainText('5,000 → 4,500 次展示');
     await click(page, '确认调整');
@@ -313,14 +326,98 @@ it('ignores an earlier receipt after summary confirmation and a second unresolve
     await click(page, '预览调整');
     await scenario(page, 'mode = "offline"');
     await click(page, '确认调整');
-    await ui(button(page, '核对并重试原请求')).toBeEnabled();
+    await ui(button(page, '再次核对')).toBeEnabled();
     await scenario(page, 'deliver()');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标', { timeout: 1500 });
-    await click(page, '核对并重试原请求');
+    await click(page, '再次核对');
     await ui(page.getByRole('dialog')).toHaveCount(0);
     const sent = await requests(page);
     expect(sent).toHaveLength(3);
     expect(sent[2]).toEqual(sent[1]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps the uncertain goal locked until explicit positioning reconfirmation, then restores both platforms', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'replace()');
+    await scenario(page, 'refresh()');
+    await ui(button(page, '再次核对')).toBeDisabled();
+    await click(page, '稍后核对');
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+    await click(page, '查看这次调整');
+    await shot(page, 'changed-position');
+    await click(page, '回定位画布重新确认');
+    await ui(button(page, '重新确认目标')).toBeVisible();
+    await click(page, '返回当前阶段');
+    await ui(button(page, '查看这次调整')).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+    await click(page, '查看这次调整');
+    await click(page, '回定位画布重新确认');
+    await click(page, '重新确认目标');
+    await ui(button(page, '重新确认目标')).toHaveCount(0);
+    await click(page, '返回当前阶段');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    await ui(button(page, '调整 TikTok 目标')).toBeEnabled();
+    await shot(page, 'reconfirmed');
+    const sent = await requests(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({goals:[
+      {platform:'instagram', weeks:[1000,2000,3000,4000],expectedVersion:2},
+      {platform:'tiktok', weeks:[500,1000,1500,2000],expectedVersion:2},
+    ]});
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('growth:adjust-goal:')))).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('ends a pending retry if a newer stage revision arrives only during the preflight read', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'conflict()');
+    await click(page, '再次核对');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps a saved adjustment after a lost reply and a later positioning reconfirmation elsewhere', async () => {
+  const { page, close } = await workspace('mode=lostRead');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'reconfirmElsewhere()');
+    await ui(page.getByText(/之前那次调整不再继续/)).toBeVisible();
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await scenario(page, 'data.goals[0].weeks')).toEqual([1000,1560,2330,3110]);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
+
+it('replays the identical unresolved request across weeks without changing a closed week', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'date("2027-01-01")');
+    await scenario(page, 'refresh()');
+    await click(page, '再次核对');
+    await ui(page.getByText(/这次调整未保存/)).toBeVisible();
+    const sent = await requests(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(await scenario(page,'data.goals[0].weeks')).toEqual([1000,2000,3000,4000]);
+    await ui(button(page,'调整 Instagram 目标')).toBeEnabled();
   } finally { await close(); }
 }, 15000);

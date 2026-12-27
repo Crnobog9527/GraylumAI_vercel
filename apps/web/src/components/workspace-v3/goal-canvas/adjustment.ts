@@ -18,9 +18,10 @@ export function adjustment(facts: Facts, goal: Goal, total: string, version: str
   const open = firstOpenWeek(stage.startsOn, facts.today);
   if (open > 4) return { error: '本阶段已结束，请在下一阶段设定新目标。' };
   assertWeeks(weeks);
-  const value = Number(total);
+  const digits = /^\d{1,3}(,\d{3})+$/.test(total) ? total.replaceAll(',', '') : total;
+  const value = Number(digits);
   const past = sum(weeks.slice(0, open - 1));
-  if (!/^\d{1,10}$/.test(total) || value < 10 || value > 1_000_000_000)
+  if (!/^\d{1,10}$/.test(digits) || value < 10 || value > 1_000_000_000)
     return { error: '请输入 10 到 10 亿之间的整数。' };
   if (value < past || Math.round(value / 10) * 10 < past)
     return { error: '新目标不能低于已结束各周的目标合计 ' + formatGoal(past) + ' 次。' };
@@ -33,15 +34,18 @@ export function adjustment(facts: Facts, goal: Goal, total: string, version: str
   } };
 }
 
-// An equal total alone cannot confirm the request. Match the next version and the full distribution.
-export function applied(facts: Facts, request: Request) {
+// growth_accept_goals locks the stage and requires the exact revision before writing.
+// Once it advances the old request cannot write again, even if another platform changed.
+export function resolution(facts: Facts, request: Request) {
+  const { stage } = facts;
+  if (facts.businessId !== request.businessId || stage?.number !== request.stage.number ||
+      stage.revision <= request.stage.expectedRevision) return null;
   const [change] = request.goals;
   const actual = facts.goals.find(row => row.platform === change.platform);
-  return facts.businessId === request.businessId && facts.stage?.number === request.stage.number &&
-    facts.stage.startsOn === request.stage.startsOn && facts.stage.timeZone === request.stage.timeZone &&
-    facts.stage.revision > request.stage.expectedRevision && actual?.version === change.expectedVersion + 1 &&
-    actual.positioningVersionId === change.positioningVersionId && actual.source === change.source &&
-    change.weeks.every((value, index) => value === actual.weeks[index]);
+  const matches = stage.startsOn === request.stage.startsOn && stage.timeZone === request.stage.timeZone &&
+    actual?.version === change.expectedVersion + 1 && actual.positioningVersionId === change.positioningVersionId &&
+    actual.source === change.source && change.weeks.every((value, index) => value === actual.weeks[index]);
+  return matches ? 'applied' : 'superseded';
 }
 
 export function changed(facts: Facts, request: Request, today: string) {
