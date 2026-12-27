@@ -13,7 +13,7 @@ const header = summary.stage.unwrap().extend({ endExclusive: day, today: day, en
 const goals = summary.goals.element.extend({ current: z.boolean(), rates: z.array(z.number()).nullable() }).array();
 const envelope = { businessId: id, asOf: at };
 
-export const historyListInput = z.object({ businessId: id, cursor: id.nullish() }).strict();
+export const historyListInput = z.object({ businessId: id, cursor: id.nullish(), direction: z.enum(['forward', 'backward']).optional() }).strict();
 export const historyInput = z.object({ businessId: id, stageId: id }).strict();
 export const receiptInput = historyInput.extend({ requestId: id.optional() });
 export const historyList = z.object({ ...envelope, rows: header.array(), nextCursor: id.nullable() });

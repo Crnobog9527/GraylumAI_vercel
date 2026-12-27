@@ -38,7 +38,14 @@ export function remember(scope: Scope, request: Request, done = false) {
   else memory.set(key, request);
   try {
     if (!done) sessionStorage.setItem(key, JSON.stringify(request));
-    else if (read(key)?.requestId === request.requestId) sessionStorage.removeItem(key);
+    else {
+      // A full store may have kept the legacy key even after the in-memory migration.
+      for (const name of [key, original(scope.businessId)]) {
+        const saved = read(name);
+        if (saved?.requestId === request.requestId && saved.businessId === scope.businessId && sameStage(scope.stage, saved))
+          sessionStorage.removeItem(name);
+      }
+    }
   } catch { /* Keep this tab's copy when storage is disabled. */ }
 }
 

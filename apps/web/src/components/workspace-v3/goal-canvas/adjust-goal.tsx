@@ -48,7 +48,7 @@ function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor
   const finish = useCallback((command: Request, message: string) => {
     if (activeId.current !== command.requestId) return;
     remember(identity, command, true);
-    const next = recover(identity)[0] ?? null;
+    const next = recover(identity).find(r => r.requestId !== command.requestId) ?? null;
     activeId.current = next?.requestId;
     setPending(next);
     edit(null);
@@ -122,7 +122,7 @@ function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'fini
           return;
         }
         if (result && !result.includes('待查') && resolution(facts, request))
-          finish(request, result + '。之前那次调整不再继续，请以当前目标为准。');
+          finish(request, result.startsWith('已保存') ? result + '。' : result + '。之前那次调整不再继续，请以当前目标为准。');
       }).catch(() => {
         // Even offline, an authenticated newer revision proves the old command can no longer write.
         if (live && resolution(facts, request))
@@ -155,6 +155,11 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   const conflict = !pending && (preview ? changed(facts, preview.request, preview.today) :
     current?.version !== goal.version || current.positioningVersionId !== goal.positioningVersionId ? '目标已变化，请关闭后重新打开。' : '');
   // A focus refresh or navigation may invalidate the open editor during the preflight reads.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const canSend = useRef(false);
   useLayoutEffect(() => {
     canSend.current = !blocked && !conflict;
@@ -219,7 +224,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
       try {
         await save.mutateAsync(request);
       } catch (cause) {
-        if (!canSend.current) return;
+        if (!mounted.current) return;
         setPreview(null);
         const code = cause instanceof Error ? cause.message : '';
         if (/^GROWTH_(VERSION_CONFLICT|PAST_WEEK_CHANGED|STAGE_ENDED|STAGE_OVERLAP|REQUEST_REUSED|GOAL_INVALID|INPUT_INVALID|GOAL_BELOW_PAST)$/.test(code)) {
@@ -242,7 +247,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         if (canSend.current && result.businessId === businessId) utils.growth.summary.setData({ businessId }, result);
         return;
       }
-      if (!canSend.current) return;
+      if (!mounted.current) return;
       finish(request, name(goal) + (pending ? ' 原调整已确认，以最新目标为准。' : ' 目标已保存。'));
       void utils.growth.summary.invalidate({ businessId });
     } catch {

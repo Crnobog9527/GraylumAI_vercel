@@ -58,3 +58,14 @@ it('distinguishes an expired receipt, equal current values and a proven earlier 
   page.receipts.push({requestId:request.requestId,stageId:stage.id,revision:5,goals:[goal]});
   expect(outcome(page,request)).toBe('已保存 · 第 3 版');
 });
+
+it('retires the exact legacy request even if storage was full during migration', () => {
+  const db: Record<string,string> = { [legacy]:JSON.stringify(request) };
+  vi.stubGlobal('sessionStorage',{getItem:(k:string)=>db[k],removeItem:(k:string)=>delete db[k],
+    setItem:()=>{throw Error('quota');}});
+  migrate(scope);
+  expect(recover(scope)).toEqual([request]);
+  remember(scope,request,true);
+  expect(recover(scope)).toEqual([]);
+  expect(db[legacy]).toBeUndefined();
+});

@@ -83,6 +83,11 @@ const client = `
   trpc.growth.stageDetail={useQuery:({stageId})=>answer(stageId==='stage'?past:{
     ...past,stage:second,daysFrom:second.startsOn,posts:[],publications:[],slots:[],tries:[],days:[],connections:[]})};
   trpc.growth.stageReceipts={useQuery:({stageId})=>answer(stageId==='stage'?past:{...past,stage:second,receipts:[]})};
+  trpc.user.getUserProfile.useQuery = () => {
+    current();
+    return {...answer({id:'u1',nickname:'陶艺'}),isError:!!window.scenario.profileError,
+      refetch:()=>{window.scenario.profileError=false;refresh()}};
+  };
   trpc.opc.businesses.useQuery = () => answer(current().businesses);
   trpc.opc.read = { useQuery: () => answer({ draftId:'draft', snapshot:{state:'published'},
     report:{available:true,id:businesses[0].currentSourceVersionId,report:{generatedReport:{data:{data:{
@@ -520,3 +525,33 @@ it('shows capped progress and historical evidence separately from latest observa
     await ui(button(page,'调整 Instagram 目标')).toHaveCount(0);
   } finally { await close(); }
 }, 20000);
+
+it('preserves the verified owner’s editor through a failed profile refresh', async () => {
+  const {page,close} = await workspace();
+  try {
+    await click(page,'调整 Instagram 目标');
+    await page.getByRole('textbox').fill('8120');
+    await scenario(page,'profileError=true');
+    await scenario(page,'refresh()');
+    await ui(page.getByRole('textbox')).toHaveValue('8120');
+    await click(page,'先不改');
+    await click(page,'重新读取资料');
+    await ui(button(page,'阶段回看')).toBeVisible();
+  } finally { await close(); }
+},15000);
+
+it('clears a definite rejection after positioning changes during the write', async () => {
+  const {page,close} = await workspace('mode=slow');
+  try {
+    await preview(page);
+    await click(page,'确认调整');
+    await page.waitForFunction('!!window.scenario.resume');
+    await scenario(page,'replace()');
+    await scenario(page,'refresh()');
+    await ui(page.getByRole('button',{name:'回定位画布重新确认'}).last()).toBeVisible();
+    await scenario(page,'resume()');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    await ui(button(page,'查看这次调整')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+},15000);
