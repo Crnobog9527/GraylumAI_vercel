@@ -11,7 +11,7 @@ const { goalProgress } = await import('../../../api/src/shared/growth/goals.ts')
 const { platformActual } = await import('../../../api/src/shared/growth/actuals.ts');
 const db = await localDb();
 try {
-  const { c, v, member, svc, refused, summary, goals, run, today, post, work } = await tools(db);
+  const { c, v, member, svc, refused, summary, goals, run, today, post, work, job, receipt } = await tools(db);
   const m = await member(), other = await member();
   const scope = [m.a, m.business];
   const list = (cursor = null, limit = 1) => svc('SELECT stage_history_list($1,$2,$3,$4) v', [...scope, cursor, limit]);
@@ -21,7 +21,7 @@ try {
 
   const functions = (await c.query(`SELECT oid,proname,provolatile,prosecdef,proconfig FROM pg_proc
     WHERE pronamespace='public'::regnamespace AND proname LIKE 'stage_history_%'`)).rows;
-  assert.equal(functions.length, 7);
+  assert.equal(functions.length, 8);
   for (const f of functions) {
     const entry = ['list','detail','receipts','posts'].includes(f.proname.slice('stage_history_'.length));
     assert.equal(f.provolatile, 's');
@@ -143,6 +143,66 @@ try {
   assert.equal(await v("SELECT count(*)::int v FROM growth_post_counts($1,$2,$3,$4)",[...scope,first,end]),samples.length);
   assert.equal(report.posts.find(p => p.id===originalPost).accountProjectId,m.accounts.instagram);
 
+  // Real imports may duplicate a provider row by id or only by URL. Choose a single
+  // representative before assigning its date, even when the losing row is undated.
+  const imported = (postKey,url,postedAt) => svc('SELECT publish_monitor_manual_import($1,$2,$3,$4) v',
+    [m.a,m.accounts.instagram,postKey===url?'link':'table',JSON.stringify([{postKey,url,postedAt,titleExcerpt:null,metrics:{views:8000}}])]);
+  await c.query('BEGIN');
+  try {
+    await imported('first',null,null);
+    await imported('https://example.com/hidden','https://example.com/hidden',null);
+    const merged = await detail(old);
+    assert.deepEqual(merged.undated,[]);
+    assert.deepEqual(merged.days,report.days);
+    assert.deepEqual(goalProgress(current,actuals(merged)),progress);
+    const lastDay = '2023-03-20T03:59:59Z';
+    await ig(8000,{key:'boundary',at:lastDay});
+    await imported('boundary',null,end);
+    const url = 'https://example.com/boundary';
+    await ig(7000,{url,at:lastDay});
+    await imported(url,url,end);
+    assert.equal((await posts(old)).length,samples.length+2);
+    assert.equal((await posts(next)).length,3);
+    assert.equal((await detail(next)).posts.length,3);
+    await ig(8000,{key:'no-date',at:null});
+    await imported('no-date',null,first);
+    assert.equal((await posts(old)).length,samples.length+2);
+    const missingDate = await detail(old);
+    assert.deepEqual(missingDate.undated,[{platform:'instagram',posts:1}]);
+    assert.equal(missingDate.posts.length,samples.length+2);
+  } finally { await c.query('ROLLBACK'); }
+
+  // Unknown is a real publish-job outcome. Its timing can narrow uncertainty but cannot
+  // establish an actual publication. A deleted job leaves no timing evidence.
+  await c.query('BEGIN');
+  try {
+    const item = await work(m);
+    const jobId = await job(m,item,['instagram']);
+    const recorded = await run('record_publication',m,{source:'job',jobId,contentVersionId:null});
+    const pubId = recorded.publications[0].id;
+    await receipt(jobId,{state:'unknown'});
+    const uncertain = async (id, expected) => {
+      const r = await detail(id);
+      assert.deepEqual(r.waiting,expected ? [{platform:'instagram',on:null,publications:1}] : []);
+      const pub = r.publications.find(p => p.id===pubId);
+      assert.equal(Boolean(pub),expected);
+      if (expected) assert.deepEqual([pub.state,pub.actualStageId,pub.publishedAt],['unknown',null,null]);
+      if (!expected && id===old) assert.deepEqual(goalProgress(current,actuals(r)),progress);
+    };
+    await c.query('UPDATE social_publish_jobs SET dispatched_at=$2,created_at=$3 WHERE id=$1',[jobId,end,first]);
+    await uncertain(old,false);
+    await uncertain(next,true);
+    await c.query('UPDATE social_publish_jobs SET scheduled_at=$2 WHERE id=$1',[jobId,first]);
+    await uncertain(old,true);
+    await uncertain(next,false);
+    await c.query('UPDATE social_publish_jobs SET scheduled_at=NULL,dispatched_at=NULL WHERE id=$1',[jobId]);
+    await uncertain(old,true);
+    await uncertain(next,false);
+    await c.query('DELETE FROM social_publish_jobs WHERE id=$1',[jobId]);
+    await uncertain(old,true);
+    await uncertain(next,true);
+  } finally { await c.query('ROLLBACK'); }
+
   await c.query(`INSERT INTO social_metric_snapshots(actor_id,connection_id,post_id,captured_on,captured_at,source,metrics)
     SELECT actor_id,connection_id,id,d,d::timestamptz,'postforme',metrics FROM social_posts
     CROSS JOIN (VALUES ('2023-02-21'::date,'{"views":42,"likes":0,"shares":3}'::jsonb),
@@ -173,11 +233,10 @@ try {
     VALUES(gen_random_uuid(),$1,$2,$3,'2023-02-21','{instagram}',$4,'taken') RETURNING id v`, [...scope,old,w]);
   const publication = (item,at,simulated=false,id=null) => v(`INSERT INTO growth_publications
     (actor_id,business_id,work_item_id,platform,source,state,published_at,simulated,post_id)
-    VALUES($1,$2,$3,'instagram','manual',CASE WHEN $4::timestamptz IS NULL THEN 'unknown' ELSE 'published' END,$4,$5,$6) RETURNING id v`,
+    VALUES($1,$2,$3,'instagram','manual','published',$4,$5,$6) RETURNING id v`,
   [...scope,item,at,simulated,id]);
   const cross = await publication(w,end);
   const unrelated = await publication(w2,end);
-  await publication(w2,null);
   const simulated = await publication(w,first,true,await ig(77777));
   await c.query(`INSERT INTO growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
     SELECT $1,$2,$3,'instagram','manual','published',$4::timestamptz+interval '1 minute'*i FROM generate_series(1,205) i`,[...scope,w2,first]);
@@ -196,7 +255,7 @@ try {
   assert.equal(oldDetail.tries.find(t => t.id===bySource).basis.facts[0].value,13);
   assert.equal(oldDetail.publications.length,207);
   assert.equal(oldDetail.waiting.find(x => x.on==='2023-02-20').publications,205);
-  assert.equal(oldDetail.waiting.find(x => x.on===null).publications,1);
+  assert.equal(oldDetail.waiting.length,1);
   assert.equal(oldDetail.posts.some(p => p.reach===77777),false);
   assert.equal(oldDetail.publications.find(p => p.id===simulated).actualStageId,null);
   for (const r of [oldDetail,await detail(next)]) {

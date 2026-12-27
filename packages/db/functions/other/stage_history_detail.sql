@@ -10,8 +10,10 @@ CREATE OR REPLACE FUNCTION public.stage_history_detail(a uuid, b uuid, sid uuid)
 AS $function$
 DECLARE s public.growth_stages:=public.stage_history_scope(a,b,sid);
 BEGIN
- RETURN (WITH posts AS MATERIALIZED (
-   SELECT p.*,(p.posted_at AT TIME ZONE s.time_zone)::date AS day FROM public.stage_history_posts(a,b,sid) p
+ RETURN (WITH samples AS MATERIALIZED (
+   SELECT * FROM public.stage_history_samples(s,statement_timestamp())
+  ), posts AS (
+   SELECT p.*,(p.posted_at AT TIME ZONE s.time_zone)::date AS day FROM samples p WHERE p.posted_at IS NOT NULL
   ), days AS (
    SELECT platform,metric,day,count(*) n,count(*)-count(reach) unread,sum(reach) value
    FROM posts GROUP BY platform,metric,day
@@ -20,27 +22,27 @@ BEGIN
     CASE WHEN c.refresh_cursor IS NULL THEN (c.last_success_at AT TIME ZONE s.time_zone)::date-1 END read_through
    FROM public.social_connections c WHERE c.business_id=b AND c.actor_id=a AND c.role='own'
     AND c.status<>'deleting' AND c.platform IN ('instagram','tiktok','youtube','x')
-  ), undated_ids AS (
-   SELECT DISTINCT ON (c.platform,p.platform_post_id) c.platform,coalesce(p.post_url,p.platform_post_id) link
-   FROM connections c JOIN public.social_posts p ON p.connection_id=c.id AND p.actor_id=a
-   WHERE p.posted_at IS NULL AND NOT p.work_erased
-    AND NOT EXISTS(SELECT FROM public.growth_publications g WHERE g.post_id=p.id AND g.simulated)
-   ORDER BY c.platform,p.platform_post_id,p.source='manual',p.updated_at DESC,p.id
   ), slots AS (
    SELECT * FROM public.growth_plan_slots WHERE actor_id=a AND business_id=b
   ), publications AS (
    SELECT g.id,g.platform,g.work_item_id,g.post_id,g.state,g.simulated,g.revision,g.source,
+    -- Unknown is not an actual. Bound it by the job's intended send time. If the
+    -- job is gone there is no evidence to rule this stage out.
+    g.state='unknown' AND NOT g.simulated AND g.post_id IS NULL AND (j.id IS NULL OR
+     (coalesce(j.scheduled_at,j.dispatched_at,j.created_at) AT TIME ZONE s.time_zone)::date
+       BETWEEN s.starts_on AND s.starts_on+27) unresolved,
     l.stage_id planned,coalesce(p.posted_at,g.published_at) published,
     CASE WHEN g.state='published' AND NOT g.simulated AND coalesce(p.posted_at,g.published_at)<=statement_timestamp()
      THEN (SELECT x.id FROM public.growth_stages x
       WHERE x.actor_id=a AND x.business_id=b AND (coalesce(p.posted_at,g.published_at) AT TIME ZONE x.time_zone)::date
        BETWEEN x.starts_on AND x.starts_on+27 ORDER BY x.number DESC LIMIT 1) END actual
    FROM public.growth_publications g LEFT JOIN slots l ON l.work_item_id=g.work_item_id
+   LEFT JOIN public.social_publish_jobs j ON j.id=g.job_id AND j.actor_id=a AND j.business_id=b AND g.state='unknown'
    LEFT JOIN public.social_posts p ON p.id=g.post_id AND p.actor_id=a AND NOT p.work_erased
    WHERE g.actor_id=a AND g.business_id=b
   ), waiting AS (
    SELECT platform,CASE WHEN actual=sid THEN (published AT TIME ZONE s.time_zone)::date END AS day,count(*) n
-   FROM publications WHERE NOT simulated AND post_id IS NULL AND (state='unknown' OR actual=sid)
+   FROM publications WHERE unresolved OR (actual=sid AND post_id IS NULL)
    GROUP BY 1,2
   ), trials AS (
    SELECT t.*,src.simulated simulated_source,res.simulated simulated_result
@@ -65,13 +67,13 @@ BEGIN
     'status',status,'consentRead',consent_read,'lastSuccessAt',last_success_at,'readThrough',read_through)
     ORDER BY platform,id) FROM connections),'[]'),
    'undated',coalesce((SELECT jsonb_agg(jsonb_build_object('platform',platform,'posts',n) ORDER BY platform)
-    FROM (SELECT platform,count(DISTINCT link) n FROM undated_ids GROUP BY platform) u),'[]'),
+    FROM (SELECT platform,count(*) n FROM samples WHERE posted_at IS NULL GROUP BY platform) u),'[]'),
    'waiting',coalesce((SELECT jsonb_agg(jsonb_build_object('platform',platform,'on',day,'publications',n)
     ORDER BY platform,day) FROM waiting),'[]'),
    'publications',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'revision',revision,'platform',platform,
     'workItemId',work_item_id,'source',source,'state',state,'simulated',simulated,'postId',post_id,
     'publishedAt',published,'plannedStageId',planned,'actualStageId',actual)
-    ORDER BY published,id) FROM publications WHERE planned=sid OR actual=sid),'[]'),
+    ORDER BY published,id) FROM publications WHERE planned=sid OR actual=sid OR unresolved),'[]'),
    'tries',coalesce((SELECT jsonb_agg(jsonb_build_object('id',t.id,'revision',t.revision,'platform',t.platform,
     'variable',t.variable,'change',t.change,'metric',t.metric,'state',t.state,'sourceDeleted',t.source_deleted,
     'publicationId',t.publication_id,'targetSlotId',t.target_slot_id,'targetWorkItemId',t.target_work_item_id,
