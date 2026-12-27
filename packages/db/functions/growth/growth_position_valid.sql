@@ -18,6 +18,6 @@ AS $function$
   AND growth_position_source(a,b,l.brand_version_id) AND growth_position_source(a,b,l.effective_version_id)
   AND (l.mode='follow' OR growth_revision_root(a,b,c,l.effective_version_id)=l.root_version_id)
   AND NOT EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN opc_drafts d USING(draft_id)
-    JOIN artifact_rounds r ON r.id=d.round_id WHERE q.account_project_id=c AND
+    JOIN artifact_rounds r ON r.id=d.round_id WHERE q.account_project_id=c AND r.erased_at IS NULL AND
     (q.ownership='unresolved' OR q.ownership='revision' AND q.current AND r.state='draft')))
 $function$;

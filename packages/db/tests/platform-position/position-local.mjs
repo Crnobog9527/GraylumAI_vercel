@@ -4,6 +4,8 @@ import {legacy} from './legacy.mjs';
 import {protection} from './protection.mjs';
 import {platforms} from './platforms.mjs';
 import {delivery} from './delivery.mjs';
+import {recoveryCases} from './recovery.mjs';
+import {concurrency} from './concurrency.mjs';
 
 export async function run(db) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -13,6 +15,8 @@ export async function run(db) {
   await platforms(db);
   await protection(db);
   await legacy(db);
+  await concurrency(db);
+  await recoveryCases(db);
 }
 if (process.argv[1]===import.meta.filename) {
   const db=await localDb();

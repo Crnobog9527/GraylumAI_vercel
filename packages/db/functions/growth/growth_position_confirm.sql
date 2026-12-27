@@ -26,7 +26,7 @@ BEGIN
  IF preview IS NULL OR preview IS DISTINCT FROM inv->>'previewHash' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;proposal:=inv->'proposal';
  SELECT count(*) INTO before_count FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND current;
- refs:=ARRAY[src]; c:=(ch->>'accountId')::uuid;
+ refs:=CASE WHEN inv->'brandUnavailable'='true' THEN ARRAY[]::uuid[] ELSE ARRAY[src] END; c:=(ch->>'accountId')::uuid;
  IF op='enable' THEN
   UPDATE opc_businesses SET strategy_version=1 WHERE actor_id=a AND id=b AND strategy_version IS NULL;
   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
@@ -60,13 +60,27 @@ BEGIN
  ELSIF op='brand' THEN
   src:=growth_derive_position(a,b,NULL,(ch->>'sourceId')::uuid,coalesce(ch->'overrides','{}'),req,preview);
   refs:=refs||src||(ch->>'sourceId')::uuid;
+ ELSIF op IN ('review','workflow') THEN
+  IF op='review' THEN
+   PERFORM set_config('graylum.position_review',ch->>'revisionId',true);
+   saved:=report_revision(a,(ch->>'draftId')::uuid,'apply',req,(ch->>'revisionId')::uuid,NULL,NULL,NULL,ch->>'diffHash');
+   PERFORM set_config('graylum.position_review','',true);
+  ELSE
+   PERFORM set_config('graylum.position_round',proposal->>'roundId',true);
+   saved:=artifact_publish_current(a,(proposal->>'moduleId')::uuid,(proposal->>'skillId')::uuid,
+    (proposal->>'projectId')::uuid,(proposal->>'roundId')::uuid,req,ch->'expectedSteps');
+  END IF;
+  PERFORM set_config('graylum.position_round','',true);
+  src:=(saved->>'versionId')::uuid;refs:=refs||src;
  ELSIF op='publish' THEN
   PERFORM set_config('graylum.position_round',proposal->>'roundId',true);
   saved:=report_document(a,(ch->>'executionId')::uuid,'finalize',req,(ch->>'revision')::bigint,NULL,ch->>'bodyHash',checked);
   PERFORM set_config('graylum.position_round','',true);
   src:=(saved->>'versionId')::uuid;refs:=refs||src;
  END IF;
- IF op IN ('enable','brand','publish','bind','undoBinding') THEN
+ IF NOT growth_position_source(a,b,src) OR NOT EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND current_source_version_id=src)
+  THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ IF op IN ('enable','brand','publish','review','workflow','bind','undoBinding') THEN
   FOR x IN SELECT j FROM jsonb_array_elements(inv->'affected') j WHERE j->'apply'='true'
    ORDER BY CASE j->>'mode' WHEN 'follow' THEN 1 WHEN 'adapt' THEN 2 ELSE 3 END,j->>'accountId' LOOP
    c:=(x->>'accountId')::uuid;mode:=x->>'mode';
@@ -84,7 +98,8 @@ BEGIN
     END IF;
     patch:=previous.overrides;
    ELSIF mode='adapt' OR (mode='independent' AND op='bind' AND ch?'overrides') THEN
-    v:=growth_derive_position(a,b,c,src,patch,req,preview);
+    v:=growth_derive_position(a,b,c,CASE WHEN mode='independent' AND rev->>'mode'='independent'
+     THEN (rev->>'sourceId')::uuid ELSE src END,patch,req,preview);
     IF growth_position_fields(v) IS DISTINCT FROM x->'fields' OR (SELECT report#>>'{generatedReport,body}' FROM artifact_versions WHERE id=v)
      IS DISTINCT FROM x->>'body' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    END IF;

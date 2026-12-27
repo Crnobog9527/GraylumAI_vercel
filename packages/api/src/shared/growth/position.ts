@@ -36,6 +36,10 @@ const change = z.discriminatedUnion('action', [
     account: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._:-]{0,127}$/) }),
   z.strictObject({ action: z.literal('bind'), accountId: id, mode, ...edits }),
   z.strictObject({ action: z.literal('brand'), sourceId: id, include, ...edits }),
+  z.strictObject({ action: z.literal('review'), draftId: id, revisionId: id, diffHash: hash }),
+  z.strictObject({ action: z.literal('workflow'), draftId: id, roundId: id, expectedSteps: z.record(key,
+    z.strictObject({ version: z.int().nonnegative(), reviewVersion: z.int().nonnegative() }))
+    .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 32) }),
   z.strictObject({ action: z.literal('publish'), executionId: id, revision: z.int().nonnegative(), bodyHash: hash, include }),
 ]).refine(x => {
   if (x.action !== 'brand' && x.action !== 'bind') return true;
@@ -56,6 +60,7 @@ const fields = z.array(field);
 const sources = z.record(z.string(), z.object({ kind: z.enum(['manual', 'inherited', 'simulated', 'authorized']), at: z.string(), ref: id }));
 const account = z.object({
   id, platform: z.string(), name: z.string(), bio: z.string(), assignment, directions, sources,
+  body: z.string().nullish(), canReplace: z.boolean().optional(), pendingDraftId: id.nullish(),
   authorizedName: z.string().nullable().optional(), mode: mode.nullable(), active: z.boolean(), reason: z.string().nullable(),
   profileId: id.nullable(), previousProfileId: id.nullable(), profileSeq: z.int(), bindingSeq: z.int(),
   previousBindingId: id.nullable(), bindingId: id.nullable(), sourceId: id.nullable(), basisId: id.nullable(), rootId: id.nullable(),
@@ -63,8 +68,8 @@ const account = z.object({
   profileHistory: z.array(z.object({ id, seq: z.int(), at: z.string(), name: z.string(), bio: z.string(), assignment, sources, directions })),
 });
 export const positionView = z.object({
-  businessId: id, brandId: id, enabled: z.boolean(), revision: z.int(), fields, accounts: z.array(account),
-  history: z.array(z.object({ id, version: z.int(), body: z.string().nullable(), fields, createdAt: z.string() })),
+  businessId: id, brandId: id, brandUnavailable: z.boolean().optional(), enabled: z.boolean(), revision: z.int(), fields, accounts: z.array(account),
+  history: z.array(z.object({ id, draftId: id.optional(), version: z.int(), body: z.string().nullable(), fields, createdAt: z.string() })),
   goals: z.array(z.object({ platform: z.string(), id, stageId: id, bindingId: id.nullable(), brandId: id.nullable() })),
   drafts: z.array(z.object({ id })),
   previewHash: hash.optional(),

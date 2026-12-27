@@ -15,7 +15,7 @@ BEGIN
  SELECT * INTO o FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL;
  IF o.id IS NULL OR NOT publish_monitor_actor_open(a) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  brand:=o.current_source_version_id;
- IF NOT growth_position_source(a,b,brand) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ IF brand IS NULL OR (o.strategy_version IS NULL AND NOT growth_position_source(a,b,brand)) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  FOR ac IN SELECT x.* FROM opc_accounts x JOIN artifact_projects ap ON ap.id=x.project_id
   WHERE x.actor_id=a AND x.business_id=b AND x.erased_at IS NULL AND ap.actor_id=a AND ap.erased_at IS NULL
    AND ap.content_deleted_at IS NULL ORDER BY x.project_id LOOP
@@ -27,15 +27,16 @@ BEGIN
   SELECT * INTO h FROM growth_account_profile_versions WHERE actor_id=a AND business_id=b AND account_project_id=ac.project_id ORDER BY seq DESC LIMIT 1;
   SELECT d.draft_id INTO pending FROM opc_account_strategy_drafts q JOIN opc_drafts d USING(draft_id)
    JOIN artifact_rounds r ON r.id=d.round_id WHERE q.account_project_id=ac.project_id AND q.actor_id=a
-    AND q.ownership='revision' AND q.current AND r.state='draft';
+    AND q.ownership='revision' AND q.current AND r.state='draft' AND r.erased_at IS NULL
+    AND EXISTS(SELECT FROM artifact_projects ap WHERE ap.id=d.project_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL);
   src:=ac.source_version_id;
   readable:=growth_position_source(a,b,src);
   current_ok:=growth_position_valid(a,b,ac.project_id,l.id);
   root:=NULL;kind:=NULL;reason:=NULL;
-  IF NOT readable THEN reason:='unavailable';
+  IF pending IS NOT NULL THEN reason:='draft';
+  ELSIF NOT readable THEN reason:='unavailable';
   ELSIF (SELECT count(*) FROM opc_accounts x WHERE x.actor_id=a AND x.business_id=b AND x.platform=ac.platform AND x.erased_at IS NULL)<>1
    THEN reason:='multiple';
-  ELSIF pending IS NOT NULL THEN reason:='draft';
   ELSIF EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.account_project_id=ac.project_id AND q.ownership='unresolved')
    THEN reason:='unresolved';
   ELSIF l.id IS NOT NULL THEN
@@ -51,14 +52,24 @@ BEGIN
   result:=result||jsonb_build_object('id',ac.project_id,'platform',ac.platform,'revision',ac.revision,
    'uiRevision',coalesce(u.revision,1),'name',coalesce(u.display_name,ac.account_key),
    'authorizedName',CASE WHEN readable THEN btrim(auth.display_hint) END,'connectionId',auth.id,
-   'profileId',h.id,'profileSeq',coalesce(h.seq,0),'bio',CASE WHEN readable THEN coalesce(h.bio,'') ELSE '' END,'assignment',coalesce(h.assignment,'unset'),
+   'profileId',h.id,'profileSeq',coalesce(h.seq,0),'bio',CASE WHEN readable THEN growth_position_bio(h) ELSE '' END,'assignment',coalesce(h.assignment,'unset'),
    'directions',coalesce(to_jsonb(h.directions),'[]'),'sources',coalesce(h.sources,'{}'),
    'bindingId',l.id,'bindingSeq',coalesce(l.seq,0),'mode',kind,'active',current_ok,'reason',reason,'pendingDraftId',pending,
    'sourceId',CASE WHEN readable THEN src END,'rootId',CASE WHEN readable THEN root END,'basisId',l.brand_version_id,
    'overrides',CASE WHEN readable THEN coalesce(l.overrides,'{}') ELSE '{}' END,
+   'body',CASE WHEN readable AND kind='independent' THEN (SELECT report_body_parts(v.report#>>'{generatedReport,body}')->>'text'
+    FROM artifact_versions v WHERE v.id=src) END,
+   'canReplace',NOT readable AND pending IS NULL AND EXISTS(
+     SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id JOIN opc_draft_businesses m USING(draft_id)
+     JOIN runtime_sessions rs ON rs.id=d.session_id WHERE v.id=src AND m.business_id=b AND d.actor_id=a
+      AND (v.erased_at IS NOT NULL OR rs.erased_at IS NOT NULL OR rs.content_deleted_at IS NOT NULL
+       OR EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN artifact_versions root_v ON root_v.id=q.root_source_version_id
+        JOIN opc_drafts root_d ON root_d.project_id=root_v.project_id JOIN runtime_sessions root_s ON root_s.id=root_d.session_id
+        WHERE q.draft_id=d.draft_id AND q.ownership='revision' AND q.account_project_id=ac.project_id
+         AND (root_v.erased_at IS NOT NULL OR root_s.content_deleted_at IS NOT NULL OR root_s.erased_at IS NOT NULL)))),
    'fields',CASE WHEN readable THEN growth_position_fields(src) ELSE '[]' END,
    'profileHistory',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',pr.id,'seq',pr.seq,'name',pr.display_name,
-    'bio',pr.bio,'assignment',pr.assignment,'directions',pr.directions,'sources',pr.sources,'at',pr.created_at) ORDER BY pr.seq DESC),'[]')
+    'bio',growth_position_bio(pr),'assignment',pr.assignment,'directions',pr.directions,'sources',pr.sources,'at',pr.created_at) ORDER BY pr.seq DESC),'[]')
     FROM growth_account_profile_versions pr WHERE pr.actor_id=a AND pr.business_id=b AND pr.account_project_id=ac.project_id AND readable),
    'previousProfileId',h.previous_id,'previousBindingId',(SELECT z.id FROM growth_strategy_bindings z WHERE z.id=l.previous_id AND z.business_id=b
     AND z.account_project_id=ac.project_id AND z.actor_id=a AND z.brand_version_id=brand AND current_ok
@@ -70,13 +81,16 @@ BEGIN
  WHERE d.actor_id=a AND m.business_id=b AND growth_position_source(a,b,v.id)
   AND NOT EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
   AND NOT EXISTS(SELECT FROM artifact_requests h0 WHERE h0.project_id=d.project_id AND h0.action='opc_account_inherit');
- IF NOT EXISTS(SELECT FROM jsonb_array_elements(history) x WHERE x->>'id'=brand::text) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ IF growth_position_source(a,b,brand) AND NOT EXISTS(SELECT FROM jsonb_array_elements(history) x WHERE x->>'id'=brand::text) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',g.id,'platform',g.platform,'version',g.version,'bindingId',g.binding_id,
   'stageId',g.stage_id,'brandId',g.positioning_version_id) ORDER BY g.stage_id,g.platform),'[]') INTO goals
  FROM (SELECT DISTINCT ON (stage_id,platform) * FROM growth_goals WHERE actor_id=a AND business_id=b ORDER BY stage_id,platform,version DESC) g;
  RETURN jsonb_build_object('businessId',b,'enabled',o.strategy_version IS NOT NULL,'revision',o.revision,
-  'brandId',brand,'accounts',result,'history',history,'goals',goals,'fields',growth_position_fields(brand),
+  'brandId',brand,'accounts',result,'history',history,'goals',goals,
+  'brandUnavailable',NOT growth_position_source(a,b,brand),
+  'fields',CASE WHEN growth_position_source(a,b,brand) THEN growth_position_fields(brand) ELSE '[]' END,
   'drafts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',d.draft_id,'roundId',r.id,'hash',artifact_hash(r.steps)) ORDER BY d.draft_id),'[]')
     FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id) JOIN artifact_rounds r ON r.id=d.round_id
-    WHERE d.actor_id=a AND m.business_id=b AND r.state='draft' AND r.erased_at IS NULL));
+    WHERE d.actor_id=a AND m.business_id=b AND r.state='draft' AND r.erased_at IS NULL
+     AND EXISTS(SELECT FROM artifact_projects ap WHERE ap.id=d.project_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL)));
 END $function$;

@@ -32,7 +32,8 @@ export function revisionHooks(revisions: Pick<ReturnType<typeof reportRevisionSe
   return {
     propose: async (input: unknown) => {
       const r = await revisions.propose(input);
-      return { revisionId: r.revisionId, diffHash: r.diffHash, diff: r.diff };
+      return { revisionId: r.revisionId, diffHash: r.diffHash, diff: r.diff,
+        ...(r.positionBusinessId && { positionBusinessId: r.positionBusinessId, decision: r.decision }) };
     },
     apply: async (input: unknown) => ({ versionId: (await revisions.apply(input)).versionId }),
     decline: (input: unknown) => revisions.decline(input),
@@ -92,6 +93,7 @@ export const fusionReviewRouter = router({
   adopt: reader.input(review.extend({ requestId: uuid, choices: adoptionChoices })).mutation(({ ctx, input }) => ctx.flow.adopt(input)),
   /** Step 2 after the user saw the R14 diff and cascade: apply (new formal version) or decline (nothing changes). */
   confirmAdoption: reader.input(review.extend({ requestId: uuid, choices: adoptionChoices,
+    positionHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     expectedDiffHash: z.string().regex(/^[a-f0-9]{64}$/), decision: z.enum(['apply', 'decline']) }))
     .mutation(({ ctx, input }) => ctx.flow.confirmAdoption(input)),
   /** The owner's full record (Owner 2026-10-14): every seat's complete reasoning and the rulings by section; seats only. */

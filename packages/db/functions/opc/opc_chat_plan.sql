@@ -21,7 +21,9 @@ BEGIN
  SELECT * INTO ap FROM artifact_projects WHERE id=d.project_id AND actor_id=a FOR SHARE;
  SELECT * INTO r FROM artifact_rounds WHERE id=v.round_id AND project_id=ap.id;
  IF ac.project_id IS NULL OR d.draft_id IS NULL OR v.id IS NULL OR ap.id IS NULL OR r.id IS NULL
-  OR ac.source_version_id IS DISTINCT FROM source_id OR ap.current_version IS DISTINCT FROM v.version
+  OR ac.source_version_id IS DISTINCT FROM source_id OR (CASE WHEN EXISTS(SELECT FROM opc_businesses o WHERE o.id=ac.business_id AND o.strategy_version=1)
+   THEN NOT EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.account_project_id=account_id AND l.effective_version_id=source_id
+    AND growth_position_valid(a,ac.business_id,account_id,l.id)) ELSE ap.current_version IS DISTINCT FROM v.version END)
   OR r.state<>'published' OR opc_draft_readonly(a,draft) OR NOT opc_source_allowed(a,source_id)
   OR NOT EXISTS(SELECT FROM opc_draft_businesses b WHERE b.draft_id=draft AND b.business_id=ac.business_id)
   OR EXISTS(SELECT FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b WHERE b.account_project_id=account_id AND b.current AND b.draft_id<>draft)

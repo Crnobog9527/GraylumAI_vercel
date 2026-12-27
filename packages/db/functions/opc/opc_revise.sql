@@ -22,6 +22,8 @@ BEGIN
  PERFORM 1 FROM opc_accounts a JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') asd ON asd.account_project_id=a.project_id
   WHERE asd.draft_id=p_draft_id AND asd.actor_id=p_actor_id AND a.actor_id=p_actor_id FOR UPDATE OF a;
  SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=p_draft_id AND actor_id=p_actor_id FOR UPDATE;
+ IF binding.draft_id IS NOT NULL AND EXISTS(SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id
+  WHERE ac.project_id=binding.account_project_id AND o.strategy_version=1) THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  IF binding.draft_id IS NOT NULL AND NOT binding.current AND NOT EXISTS(
   SELECT 1 FROM artifact_requests WHERE project_id=d.project_id AND request_id=p_request_id
    AND action='opc_revision' AND payload->>'fromRoundId'=p_expected_round_id::text

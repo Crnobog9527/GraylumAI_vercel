@@ -54,7 +54,7 @@ const positionMember = memberProcedure.use(({ next }) => {
 });
 export const growthRouter = router({
   positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
-    requirePositions();
+    if (input.change.action !== 'publish' || input.change.include.length) requirePositions();
     return guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
   }),
   positionConfirm: positionMember.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action)))
@@ -62,7 +62,8 @@ export const growthRouter = router({
   // A completed, already paid report keeps its original finalize permission after expiry.
   positionPublish: growthProcedure.input(positionConfirm.refine(p => p.change.action === 'publish'))
     .mutation(({ ctx, input }) => {
-      requirePositions();
+      // Closing the experiment must not strand a paid report. No optional account edits while closed.
+      if (input.change.action !== 'publish' || input.change.include.length) requirePositions();
       return guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input));
     }),
   positionReceipt: growthProcedure.input(positionLookup)

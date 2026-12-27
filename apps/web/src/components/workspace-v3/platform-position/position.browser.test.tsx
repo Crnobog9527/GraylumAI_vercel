@@ -60,7 +60,10 @@ it('keeps the other platform intact and recovers a lost reply after reopening th
     await ui(page.getByLabel(/^简介/)).toHaveValue('新介绍');
     expect(await page.evaluate(() => sessionStorage.calls)).toBeUndefined();
     await click('预览分工和资料');
-    await click('确认采用');
+    const confirm = page.getByRole('button', { name: '确认采用', exact: true });
+    await ui(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.dblclick();
+    await ui(page.getByRole('dialog')).toBeVisible();
     await ui(page.getByText('核对保存结果')).toBeVisible();
     await page.reload();
     await click('平台分工与定位');

@@ -53,6 +53,13 @@ export function Review({ proposal, adoption }: { proposal: AdoptProposed; adopti
   return (
     <section ref={ref} className={styles.review} aria-labelledby="jury-review-title">
       <DisplayHeading as="h4" id="jury-review-title">确认前先看一眼：采用 {proposal.adopted.length} 章会改动这些定位内容</DisplayHeading>
+      {proposal.impact && <>
+        <p>采用后会更新品牌定位，已有作品和排期保留。</p>
+        {proposal.impact.accounts.map((ac, i) => <p key={i}>{ac.platform} · {ac.name}　{ac.follow
+          ? '跟随品牌更新' : '保留原文，确认前不能开新稿'}</p>)}
+        {!!proposal.impact.goals && <p>请重新确认各平台目标。</p>}
+        {!!proposal.impact.drafts && <p>请核对 {proposal.impact.drafts} 份草稿的定位依据。</p>}
+      </>}
       {changes.length > 0 ? (
         <ul className={styles.diff}>
           {changes.map(item => (

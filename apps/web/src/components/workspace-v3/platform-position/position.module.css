@@ -34,3 +34,15 @@
 .notice { margin-bottom: 10px; padding: 12px; background: #fff7e6; border-radius: 10px; }
 .notice button { margin-left: 10px; }
 .copy { white-space: pre-wrap; }
+.body { height: min(66dvh, 620px, calc(100dvh - 170px)); scroll-padding-bottom: 72px; }
+.body h4 { margin: 10px 0 4px; font-weight: 600; }
+.actions, .buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.actions {
+  position: sticky; bottom: 0; z-index: 1; justify-content: flex-end;
+  margin-top: 12px; padding: 12px 0 4px; background: white; border-top: 1px solid #e7e7e7;
+}
+.tag {
+  display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 6px;
+  color: #74460b; background: #ffedbf; font-size: 13px; font-weight: 600;
+}
+.tag + span { font-size: 13px; color: #694619; }

@@ -9,12 +9,13 @@ CREATE OR REPLACE FUNCTION public.growth_position_preview(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
+ candidate artifact_rounds; project artifact_projects; draft opc_drafts; rv artifact_requests;
  inv jsonb; row_data jsonb; src uuid; account_id uuid; mode text; projected jsonb; patch jsonb;
  affected jsonb:='[]'; selected jsonb:=coalesce(ch->'include','[]'); conflict boolean; report jsonb;
  previous growth_strategy_bindings; old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
 BEGIN
  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR p-ARRAY['businessId','change']<>'{}' OR octet_length(p::text)>95000
-  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','undoBinding','add','bind','brand','publish')
+  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','undoBinding','add','bind','brand','publish','review','workflow')
   OR jsonb_typeof(selected)<>'array' OR jsonb_array_length(selected)>32
   OR jsonb_array_length(selected)<>(SELECT count(DISTINCT value) FROM jsonb_array_elements_text(selected))
   OR ch-(CASE op WHEN 'read' THEN ARRAY['action'] WHEN 'enable' THEN ARRAY['action']
@@ -23,6 +24,8 @@ BEGIN
    WHEN 'undoBinding' THEN ARRAY['action','accountId','bindingId']
    WHEN 'bind' THEN ARRAY['action','accountId','mode','overrides','reviewed']
    WHEN 'brand' THEN ARRAY['action','sourceId','overrides','include','reviewed']
+   WHEN 'review' THEN ARRAY['action','draftId','revisionId','diffHash']
+   WHEN 'workflow' THEN ARRAY['action','draftId','roundId','expectedSteps']
    ELSE ARRAY['action','executionId','revision','bodyHash','include'] END)<>'{}'
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  inv:=growth_position_inventory(a,b);
@@ -31,10 +34,14 @@ BEGIN
   WHERE v.id::text=inv->>'brandId' AND r.workflow->>'id'='sim-blank-seven') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  IF (inv->>'enabled')::boolean=(op='enable') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;
+ IF inv->'brandUnavailable'='true' AND op NOT IN ('publish','workflow','review') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ IF op='enable' AND EXISTS(SELECT FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'pendingDraftId' IS NOT NULL)
+  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  IF op IN ('profile','undoProfile','bind','undoBinding') THEN
   account_id:=(ch->>'accountId')::uuid;
   SELECT x INTO row_data FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'id'=account_id::text;
-  IF row_data IS NULL OR row_data->>'sourceId' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF row_data IS NULL OR (row_data->>'sourceId' IS NULL AND NOT (op='bind' AND ch->>'mode' IS NOT DISTINCT FROM 'follow'
+   AND row_data->'canReplace'='true')) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   IF op='undoBinding' THEN
    SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=account_id
     AND id::text=row_data->>'previousBindingId';
@@ -48,7 +55,7 @@ BEGIN
     AND pr.actor_id=a AND pr.business_id=b AND pr.account_project_id<>account_id AND EXISTS(
      SELECT FROM growth_account_profile_versions newer WHERE newer.account_project_id=pr.account_project_id AND newer.seq>pr.seq AND newer.request_id<>pr.request_id))
     THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
-   action_data:=jsonb_build_object('name',old.display_name,'bio',old.bio,'assignment',old.assignment,'directions',old.directions);
+   action_data:=jsonb_build_object('name',old.display_name,'bio',growth_position_bio(old),'assignment',old.assignment,'directions',old.directions);
   ELSIF op='profile' THEN
    action_data:=ch->'profile';
    IF action_data IS NULL OR jsonb_typeof(action_data)<>'object' OR action_data='{}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
@@ -58,8 +65,8 @@ BEGIN
    ELSIF action_data->'suggest'='true' THEN
     IF action_data<>'{"suggest":true}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
     action_data:=jsonb_build_object('name',left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120),
-     'bio',coalesce((SELECT x->>'value' FROM jsonb_array_elements(row_data->'fields') x WHERE x->>'value'<>'' LIMIT 1),
-     left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120)));
+     'bio',left(coalesce((SELECT x->>'value' FROM jsonb_array_elements(row_data->'fields') x WHERE x->>'value'<>'' LIMIT 1),
+     left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120)),500));
    END IF;
   ELSE
    IF coalesce(ch->>'mode','') NOT IN ('follow','adapt','independent') OR row_data->>'reason' IN ('multiple','draft','unresolved','conflict')
@@ -68,8 +75,35 @@ BEGIN
   END IF;
  ELSIF op='brand' THEN
   src:=(ch->>'sourceId')::uuid;
+  IF EXISTS(SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id JOIN artifact_rounds r ON r.id=d.round_id
+    WHERE v.id=src AND d.actor_id=a AND r.state='draft') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   IF NOT EXISTS(SELECT FROM jsonb_array_elements(inv->'history') x WHERE x->>'id'=src::text)
    OR (src=(inv->>'brandId')::uuid AND coalesce(ch->'overrides','{}')='{}') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ ELSIF op IN ('review','workflow') THEN
+  SELECT d.* INTO draft FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id)
+   WHERE d.actor_id=a AND d.draft_id::text=ch->>'draftId' AND m.business_id=b
+    AND NOT EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery');
+  IF draft.draft_id IS NULL OR opc_draft_readonly(a,draft.draft_id) OR NOT bill2_scope_allowed(a,
+   jsonb_build_object('kind','positioning_draft','draftId',draft.draft_id)) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  SELECT * INTO project FROM artifact_projects WHERE id=draft.project_id AND actor_id=a AND erased_at IS NULL AND content_deleted_at IS NULL;
+  SELECT * INTO candidate FROM artifact_rounds WHERE project_id=project.id AND id=draft.round_id AND erased_at IS NULL;
+  IF candidate.id IS NULL OR candidate.workflow->>'id'='sim-blank-seven' THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  action_data:=jsonb_build_object('projectId',project.id,'moduleId',project.module_id,'skillId',project.skill_id,'roundId',candidate.id);
+  IF op='review' THEN
+   SELECT * INTO rv FROM artifact_requests WHERE project_id=project.id AND request_id::text=ch->>'revisionId'
+    AND action='report_revision' AND round_id=candidate.id AND erased_at IS NULL AND payload->>'draftId'=draft.draft_id::text;
+   IF rv.request_id IS NULL OR candidate.state<>'published' OR rv.response->>'diffHash' IS DISTINCT FROM ch->>'diffHash'
+    OR NOT growth_position_source(a,b,(rv.payload->>'sourceVersionId')::uuid)
+    OR NOT report_revision_readable(a,project.id,rv) OR report_revision_state(project.id,rv)->>'decision' IS NOT NULL
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   action_data:=action_data||jsonb_build_object('body',rv.payload->'body','changes',rv.response#>'{diff,changes}');
+  ELSE
+   IF candidate.state<>'draft' OR candidate.id::text IS DISTINCT FROM ch->>'roundId' OR candidate.workflow?'reportGeneration'
+    OR EXISTS(SELECT FROM jsonb_each(candidate.steps) st WHERE st.value->'valid' IS DISTINCT FROM 'true')
+    OR ch->'expectedSteps' IS DISTINCT FROM (SELECT jsonb_object_agg(key,jsonb_build_object('version',value->'version',
+      'reviewVersion',value->'reviewVersion')) FROM jsonb_each(candidate.steps))
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  END IF;
  ELSIF op='publish' THEN
   report:=report_document_source(a,(ch->>'executionId')::uuid);
   IF report->>'candidate' IS DISTINCT FROM 'true' OR report->>'bodyHash' IS DISTINCT FROM ch->>'bodyHash'
@@ -105,17 +139,18 @@ BEGIN
    IF mode='follow' THEN fields:=inv->'fields';
    ELSIF mode='adapt' OR ch?'overrides' THEN
     IF NOT ch?'overrides' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-    projected:=growth_project_position(src,patch);fields:=projected->'fields';
+    projected:=growth_project_position(CASE WHEN mode='independent' AND row_data->>'mode'='independent'
+     THEN (row_data->>'sourceId')::uuid ELSE src END,patch);fields:=projected->'fields';
    ELSE fields:=row_data->'fields'; END IF;
-  ELSIF op IN ('brand','publish') THEN
-   IF mode IS NULL AND EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id::text=row_data->>'bindingId'
+  ELSIF op IN ('brand','publish','review','workflow') THEN
+   IF mode IS NULL AND reason IS DISTINCT FROM 'unavailable' AND EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id::text=row_data->>'bindingId'
     AND l.mode='follow') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    IF mode='follow' AND row_data->>'bindingId' IS NOT NULL THEN
     IF reason IS NOT NULL THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
     fields:=base->'fields';
    ELSIF mode='adapt' AND row_data->>'bindingId' IS NOT NULL THEN
     BEGIN
-     IF op='publish' OR reason IS NOT NULL THEN conflict:=true;
+     IF op<>'brand' OR reason IS NOT NULL THEN conflict:=true;
      ELSE
       projected:=growth_project_position(src,row_data->'overrides',base);
       fields:=projected->'fields';
@@ -131,7 +166,7 @@ BEGIN
   END IF;
   affected:=affected||jsonb_build_object('accountId',row_data->'id','mode',mode,'conflict',conflict,'fields',fields,
    'body',projected#>'{report,body}','textEdited',projected#>'{report,data,textEdited}',
-   'apply',CASE WHEN op IN ('brand','publish') THEN coalesce((mode='follow' AND row_data->>'bindingId' IS NOT NULL)
+   'apply',CASE WHEN op IN ('brand','publish','review','workflow') THEN coalesce((mode='follow' AND row_data->>'bindingId' IS NOT NULL)
      OR selected?(row_data->>'id'),false) ELSE NOT conflict END);
  END LOOP;
  IF EXISTS(SELECT FROM jsonb_array_elements_text(selected) id WHERE NOT EXISTS(SELECT FROM jsonb_array_elements(affected) x

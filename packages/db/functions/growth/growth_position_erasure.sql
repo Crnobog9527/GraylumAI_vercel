@@ -8,6 +8,9 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ UPDATE growth_account_profile_versions SET bio='',sources=sources-'bio'||
+  jsonb_build_object('bio',jsonb_build_object('kind','inherited','ref',account_project_id,'at',created_at))
+ WHERE actor_id=a AND sources#>>'{bio,kind}'='simulated' AND (sources#>>'{bio,ref}')::uuid=ANY(versions);
  UPDATE growth_requests SET deleted=true,business_id=NULL,command=NULL,input_hash=NULL,result=NULL,object_ids='{}',created_at=NULL
  WHERE actor_id=a AND durable AND NOT deleted AND object_ids && (projects||versions);
 END $function$;

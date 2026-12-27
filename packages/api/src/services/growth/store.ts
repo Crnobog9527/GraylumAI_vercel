@@ -56,7 +56,8 @@ const KNOWN: ReadonlySet<string> = new Set(GROWTH_ERRORS);
 function refused(call: string, error: { message?: string; code?: string } | null): GrowthRefused {
   if (error?.message && KNOWN.has(error.message)) return new GrowthRefused(error.message as GrowthError);
   if (error?.message === 'REPORT_MEMBERSHIP_REQUIRED') return new GrowthRefused('GROWTH_MEMBERSHIP_REQUIRED');
-  if (['REPORT_SOURCE_CONFLICT', 'REPORT_VERSION_CONFLICT', 'REPORT_ALREADY_FINALIZED', 'PUBLISH_MONITOR_ACCOUNT_CONFLICT']
+  if (['REPORT_REVISION_DECIDED', 'REPORT_REVISION_STALE', 'REPORT_POSITION_PREVIEW_REQUIRED', 'CONTENT_ERASED',
+    'REPORT_SOURCE_CONFLICT', 'REPORT_VERSION_CONFLICT', 'REPORT_ALREADY_FINALIZED', 'PUBLISH_MONITOR_ACCOUNT_CONFLICT']
     .includes(error?.message ?? '')) return new GrowthRefused('GROWTH_VERSION_CONFLICT');
   if (error?.message === 'OPC_VERSION_CONFLICT' || error?.message === 'REPORT_ACCOUNT_CONFLICT') return new GrowthRefused('GROWTH_VERSION_CONFLICT');
   if (error?.message === 'PUBLISH_MONITOR_ACCOUNT_CLOSED') return new GrowthRefused('GROWTH_OFF');

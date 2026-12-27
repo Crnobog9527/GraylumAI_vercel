@@ -62,6 +62,24 @@ describe('growth router', () => {
     await expect(fixture({ listed: false }).caller.positionReceipt(write)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('keeps paid report preview and finalization open after expiry and shutdown, without new account changes', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const change = { action: 'publish' as const, executionId: id(4), bodyHash: 'a'.repeat(64), revision: 0, include: [] };
+    const view = { businessId: id(2), enabled: true, brandId: id(20), revision: 1, fields: [], accounts: [], history: [],
+      goals: [], drafts: [], previewHash: 'b'.repeat(64) };
+    const f = fixture({ reply: { data: view, error: null } });
+    await expect(f.caller.positionPreview({ businessId: id(2), change })).resolves.toMatchObject(view);
+    const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 1 };
+    const ready = fixture({ reply: { data: record, error: null } });
+    const input = { ...write, previewHash: view.previewHash, change };
+    await expect(ready.caller.positionPublish(input)).resolves.toMatchObject(record);
+    await expect(ready.caller.positionPublish({ ...input, change: { ...change, include: [id(5)] } }))
+      .rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    await expect(ready.caller.positionPreview({ businessId: id(2), change: { action: 'enable' } }))
+      .rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    expect(ready.growthCalls()).toHaveLength(1);
+  });
+
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',

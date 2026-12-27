@@ -17,8 +17,9 @@ BEGIN
  SELECT * INTO p FROM artifact_projects WHERE id=src.project_id AND actor_id=a;
  SELECT * INTO d FROM opc_drafts WHERE project_id=p.id AND actor_id=a;
  SELECT * INTO r FROM artifact_rounds WHERE id=src.round_id AND state='published';
- IF EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
-  OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit')
+ IF ((EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
+  OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit'))
+  AND (c IS NULL OR growth_revision_root(a,b,c,v) IS NULL))
   OR r.workflow->>'id'='sim-blank-seven' OR src.report_hash IS DISTINCT FROM artifact_hash(src.report)
  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  PERFORM artifact_validate_workflow(r.workflow,read_skill_package(a,p.module_id,p.skill_id,r.revision_id,r.package_hash,NULL));
@@ -26,9 +27,10 @@ BEGIN
  IF c IS NOT NULL THEN
   kind:='adapt';pid:=gen_random_uuid();
   SELECT * INTO ac FROM opc_accounts WHERE actor_id=a AND business_id=b AND project_id=c AND erased_at IS NULL FOR UPDATE;
-  IF ac.project_id IS NULL OR v IS DISTINCT FROM (SELECT current_source_version_id FROM opc_businesses WHERE id=b)
+  IF ac.project_id IS NULL OR (v IS DISTINCT FROM (SELECT current_source_version_id FROM opc_businesses WHERE id=b)
+    AND (ac.source_version_id IS DISTINCT FROM v OR growth_revision_root(a,b,c,v) IS NULL))
    OR EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN opc_drafts dd USING(draft_id) JOIN artifact_rounds rr ON rr.id=dd.round_id
-    WHERE q.account_project_id=c AND (q.ownership='unresolved' OR q.current AND rr.state='draft'))
+    WHERE q.account_project_id=c AND rr.erased_at IS NULL AND (q.ownership='unresolved' OR q.current AND rr.state='draft'))
   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   new_scope:=runtime_start(a,gen_random_uuid(),jsonb_build_object('scope',jsonb_build_object('kind','positioning_draft')));
   did:=(new_scope#>>'{scope,draftId}')::uuid;

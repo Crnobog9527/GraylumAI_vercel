@@ -20,7 +20,7 @@ BEGIN
     CASE x.key WHEN 'directions' THEN 'array' WHEN 'suggest' THEN 'boolean' WHEN 'readName' THEN 'boolean' ELSE 'string' END)
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  label:=btrim(coalesce(patch->>'name',u.display_name,ac.account_key));
- bio_text:=coalesce(patch->>'bio',prev.bio,'');
+ bio_text:=coalesce(patch->>'bio',growth_position_bio(prev));
  pref:=coalesce(patch->>'assignment',prev.assignment,'unset');
  IF patch?'readName' THEN
   SELECT sc.id,btrim(sc.display_hint) INTO connection,label FROM social_connections sc WHERE sc.actor_id=a AND sc.business_id=b
@@ -55,7 +55,8 @@ BEGIN
  src:=coalesce(prev.sources,'{}');
  FOREACH k IN ARRAY ARRAY['name','bio','assignment','directions'] LOOP
   IF patch?k OR (k='name' AND connection IS NOT NULL) OR NOT src?k OR (k IN ('name','bio') AND patch->'suggest'='true') THEN
-   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',CASE WHEN k='name' THEN coalesce(connection,req) ELSE req END,'kind',CASE
+   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',CASE WHEN k='name' THEN coalesce(connection,req)
+    WHEN k='bio' AND patch->'suggest'='true' THEN ac.source_version_id ELSE req END,'kind',CASE
     WHEN k='name' AND connection IS NOT NULL THEN 'authorized'
     WHEN k IN ('name','bio') AND patch->'suggest'='true' THEN 'simulated'
     WHEN patch?k THEN 'manual' ELSE 'inherited' END));

@@ -10,7 +10,9 @@ CREATE OR REPLACE FUNCTION public.growth_project_position(v uuid, patch jsonb, b
 AS $function$
 DECLARE r artifact_rounds; doc jsonb; data jsonb; fields jsonb; states jsonb; f jsonb; x jsonb;
  key text; sid text; fid text; pk text; txt text; before_text text; body text; block text;
- changed text[]:='{}'; edited text[]:='{}'; mapped text[]:='{}'; step jsonb; merged jsonb; line text; check_data jsonb:='{}';
+ changed text[]:='{}'; edited text[]:='{}'; mapped text[]:='{}'; touched text[]:='{}'; heading text;
+ -- The same chapter keys as REPORT_DATA_CHAPTER. Only the edited section needs review.
+ chapters jsonb:='{"summary":"一句话结论", "thisWeek":"一句话结论", "situation":"现状盘点", "goal":"目标和可行性", "audience":"受众", "platforms":"平台选择", "benchmarks":"对标账号分析", "positioning":"账号定位", "accountKit":"账号三件套", "content":"内容规划", "topics":"内容规划", "roadmap":"运营手册", "plan30":"运营手册", "routine":"运营手册", "adjustments":"运营手册", "redLines":"运营手册", "funnel":"变现路径", "upgrades":"变现路径", "income":"变现路径", "compliance":"合规提醒", "assumptions":"待验证的假设"}'; step jsonb; merged jsonb; line text; check_data jsonb:='{}';
 BEGIN
  SELECT ar.* INTO r FROM artifact_versions av JOIN artifact_rounds ar ON ar.id=av.round_id WHERE av.id=v;
  SELECT report->'generatedReport' INTO doc FROM artifact_versions WHERE id=v;
@@ -36,6 +38,9 @@ BEGIN
   states:=jsonb_set(states,ARRAY[sid,'fieldMeta'],coalesce(states#>ARRAY[sid,'fieldMeta'],'{}')||
     jsonb_build_object(fid,jsonb_build_object('source','user','basis','user_statement','fp',artifact_hash(x))));
   pk:=f->>'profileKey';
+  IF txt IS DISTINCT FROM f->>'value' THEN
+   touched:=array_append(touched,pk);
+  END IF;
   IF pk IS NOT NULL AND jsonb_typeof(data#>ARRAY['data',pk])='string' AND data#>>ARRAY['data',pk]=f->>'value'
      AND length(btrim(txt)) BETWEEN 1 AND 120 THEN
    data:=jsonb_set(data,ARRAY['data',pk],to_jsonb(txt));mapped:=array_append(mapped,pk);
@@ -58,12 +63,19 @@ BEGIN
    OR length(txt)>4000 OR txt LIKE '%```graylum-report-data%' OR before_text LIKE '## %'
    OR (SELECT count(*) FROM unnest(string_to_array(body,E'\n')) t WHERE t=before_text)<>1
    OR txt LIKE E'%\n%' THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  IF before_text<>txt THEN
+   SELECT l INTO heading FROM unnest(string_to_array(body,E'\n')) WITH ORDINALITY t(l,n)
+    WHERE n<array_position(string_to_array(body,E'\n'),before_text) AND l LIKE '## %' ORDER BY n DESC LIMIT 1;
+   touched:=touched||ARRAY(SELECT k FROM jsonb_object_keys(data->'data') k WHERE
+    position((chapters->>k) IN heading)>0 OR (k='goal' AND heading ~ '你真正想要的结果|这条路能不能走通')
+    OR (length(data#>>ARRAY['data',k])>1 AND position((data#>>ARRAY['data',k]) IN before_text)>0));
+  END IF;
   body:=array_to_string(array_replace(string_to_array(body,E'\n'),before_text,txt),E'\n');
  END LOOP;
  IF doc IS NOT NULL AND patch<>'{}' AND (cardinality(changed)>0 OR jsonb_array_length(patch->'paragraphs')>0) THEN
   IF data IS NOT NULL THEN
    edited:=ARRAY(SELECT DISTINCT k FROM (SELECT jsonb_array_elements_text(data->'textEdited') k
-    UNION ALL (SELECT jsonb_object_keys(data->'data') EXCEPT SELECT unnest(mapped))) q ORDER BY k);
+    UNION ALL (SELECT key_name FROM unnest(touched) key_name WHERE data->'data'?key_name EXCEPT SELECT unnest(mapped))) q ORDER BY k);
    data:=jsonb_set(data,'{textEdited}',to_jsonb(edited));
    SELECT E'```graylum-report-data\n'||string_agg(jsonb_build_object('v',1,'field',j.key,'value',j.value)::text,E'\n' ORDER BY j.key)||E'\n```'
     INTO block FROM jsonb_each(data->'data') j;

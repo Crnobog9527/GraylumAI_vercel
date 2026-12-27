@@ -187,7 +187,8 @@ BEGIN
  UPDATE opc_plans SET request=NULL,body=NULL,erased_at=stamp WHERE erased_at IS NULL AND source_version_id=ANY(versions);
  -- Same private-setting removal as account erasure, restricted to the selected family.
  DELETE FROM opc_work_ui WHERE actor_id=a AND work_item_id=ANY(projects);
- PERFORM growth_position_erasure(a,projects,versions);
+ PERFORM growth_position_erasure(a,projects,versions||ARRAY(
+  SELECT v.id FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id WHERE d.actor_id=a AND d.session_id=ANY(sessions)));
  DELETE FROM growth_account_profile_versions WHERE actor_id=a AND account_project_id=ANY(projects);
  DELETE FROM growth_strategy_bindings WHERE actor_id=a AND (account_project_id=ANY(projects)
   OR brand_version_id=ANY(versions) OR effective_version_id=ANY(versions) OR root_version_id=ANY(versions) OR base_version_id=ANY(versions));

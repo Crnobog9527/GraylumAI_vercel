@@ -21,7 +21,9 @@ export async function legacy(db) {
   await db.query('update opc_businesses set current_source_version_id=$2 where id=$1',[b,second.versionId]);
   await db.query(`insert into opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,
     base_source_version_id,base_account_revision) values($1,$2,$3,$4,$5,1)`,[yt,draft,a,f.first.versionId,third.versionId]);
-  await assert.rejects(rpc(db,'content_erasure_scope',a,'artifact',yt),/OPC_VERSION_CONFLICT/);
+  const scoped=await rpc(db,'content_erasure_scope',a,'artifact',yt);
+  assert.ok(!scoped.projects.includes(f.project));
+  assert.ok(scoped.affectedSources.some(x=>x.kind==='reference' && x.id===f.project));
   const file=readdirSync(new URL('../../migrations/',import.meta.url)).find(x=>/^\d{4}_platform_position\.sql$/.test(x));
   const sql=read('packages/db/migrations/'+file);
   const inventory=(change={action:'read'})=>rpc(db,'growth_position_preview',a,{businessId:b,change});
@@ -56,6 +58,10 @@ export async function legacy(db) {
       assert.equal(item.projectId,id);
     } finally { await db.query('reset role'); }
   };
+  const topic=await rpc(db,'opc_chat_plan',a,ig,draft,second.versionId,null,randomUUID(),'按当前品牌定稿排选题');
+  assert.equal((await db.query('select source_version_id from opc_topic_workspaces where session_id=$1',[topic]))
+    .rows[0].source_version_id,second.versionId);
+  await assert.rejects(rpc(db,'opc_chat_plan',a,yt,draft,third.versionId,null,randomUUID(),'待确认'),/OPC_TOPIC_SOURCE_CHANGED/);
   await handoff(ig,'instagram',second.versionId);
   const restored=await confirm({action:'brand',sourceId:third.versionId,include:[]});
   assert.notEqual(restored.brandId,third.versionId);

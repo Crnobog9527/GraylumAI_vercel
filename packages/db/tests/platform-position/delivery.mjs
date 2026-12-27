@@ -9,7 +9,7 @@ import {erase} from '../content-erasure/cases.mjs';
 export const original='## One\nOriginal confirmed facts.\n## Two\nKnown limitations.';
 export const hash=body=>createHash('sha256').update(body).digest('hex');
 
-export async function brand(db) {
+export async function brand(db,extra={}) {
   const f=await seed(db,'complete',0,{},null,[
     {id:'intro',title:'定位',profileKey:'summary',required:true,value:'Original confirmed facts.'},
     {id:'extra',title:'方向',profileKey:'topic',required:false,value:'细节'},
@@ -18,10 +18,11 @@ export async function brand(db) {
   await db.query('insert into opc_draft_businesses(draft_id,business_id) values($1,$2)',[f.draft,business]);
   const finish=(execution,target,request=randomUUID())=>rpc(db,'report_account_finalize',
     f.actor,execution,request,0,hash(original),null,target);
-  const body=original+'\n\n```graylum-report-data\n'+JSON.stringify({v:1,field:'summary',value:'Original confirmed facts.'})+'\n```';
+  const fields={summary:'Original confirmed facts.',...extra};
+  const body=original+'\n\n```graylum-report-data\n'+Object.entries(fields).map(([field,value])=>JSON.stringify({v:1,field,value})).join('\n')+'\n```';
   await db.query("update session_messages set content=$2,content_hash=encode(sha256(convert_to($2,'utf8')),'hex') where session_id=$1",[f.session,body]);
   const data={dataVersion:1,validatedAt:new Date().toISOString(),dropped:[],textEdited:[],
-    data:{summary:'Original confirmed facts.'},bodyHash:hash(body)};
+    data:fields,bodyHash:hash(body)};
   const first=await rpc(db,'report_account_finalize',f.actor,f.execution,randomUUID(),0,hash(body),data,
     {kind:'new',platform:'youtube',account:'yt'});
   const yt=first.destinationId;

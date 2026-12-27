@@ -27,12 +27,21 @@ BEGIN
   SELECT * INTO root_p FROM artifact_projects WHERE id=target AND actor_id=a;
   IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
   projects:=ARRAY[root_p.id];deleted:=root_p.content_deleted_at IS NOT NULL OR root_p.erased_at IS NOT NULL;
-  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=a AND x.account_project_id=root_p.id
-   AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
   -- Account-specific strategy drafts are private copies in separate projects.
-  projects:=projects||ARRAY(SELECT d.project_id FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b
+  projects:=projects||ARRAY(SELECT d.project_id FROM opc_account_strategy_drafts b
    JOIN opc_drafts d ON d.draft_id=b.draft_id JOIN artifact_projects p ON p.id=d.project_id
-   WHERE b.account_project_id=root_p.id AND b.actor_id=a AND d.actor_id=a AND p.actor_id=a);
+   WHERE b.account_project_id=root_p.id AND b.actor_id=a AND d.actor_id=a AND p.actor_id=a
+    AND (b.ownership='revision' OR (b.ownership='unresolved' AND EXISTS(
+      SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id AND o.actor_id=a
+      JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
+      JOIN artifact_versions v ON v.id=b.root_source_version_id AND v.project_id<>d.project_id
+      JOIN opc_drafts origin ON origin.project_id=v.project_id AND origin.actor_id=a
+      JOIN opc_draft_businesses om ON om.draft_id=origin.draft_id AND om.business_id=o.id
+      WHERE ac.project_id=b.account_project_id AND ac.actor_id=a
+       AND NOT EXISTS(SELECT FROM artifact_versions cv WHERE cv.project_id=d.project_id AND cv.id=o.current_source_version_id)
+       AND EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=d.project_id AND h.action='opc_account_inherit' AND h.erased_at IS NOT NULL)
+       AND NOT EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=d.project_id AND h.action='report_account' AND h.erased_at IS NULL AND h.response->>'destinationId' IS DISTINCT FROM b.account_project_id::text)
+    ))));
   versions:=ARRAY(SELECT id FROM artifact_versions WHERE project_id=ANY(projects) ORDER BY id);
   sessions:=ARRAY(SELECT w.session_id FROM opc_topic_workspaces w WHERE w.actor_id=a AND w.source_version_id=ANY(versions));
   content_ids:=ARRAY(SELECT id FROM opc_content_versions WHERE actor_id=a AND work_item_id=ANY(projects) ORDER BY id);
@@ -97,6 +106,9 @@ BEGIN
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
    WHERE p.actor_id=a AND i.source_version_id=ANY(versions)
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i WHERE i.account_project_id=target AND k='artifact'
+  UNION SELECT 'reference',d.project_id FROM opc_account_strategy_drafts l JOIN opc_drafts d USING(draft_id)
+   WHERE k='artifact' AND l.actor_id=a AND d.actor_id=a AND l.account_project_id=target
+   AND l.ownership='unresolved' AND NOT d.project_id=ANY(projects)
   UNION SELECT 'reference',r.project_id FROM artifact_work_references r JOIN artifact_projects p ON p.id=r.project_id
    WHERE p.actor_id=a AND r.source_version_id=ANY(versions)
   UNION SELECT 'content',c.id FROM opc_content_versions c WHERE c.actor_id=a AND NOT c.id=ANY(content_ids)

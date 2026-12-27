@@ -7,21 +7,21 @@ import type { PositionChange, PositionCommand, PositionView } from '@repo/api/sr
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import { recover } from '../goal-canvas/adjustment';
-import { Add, modes, platform, Profile, Strategy } from './editor';
+import { Add, limit, modes, platform, Profile, Strategy } from './editor';
 import s from './position.module.css';
 
 const reasons: Record<string, string> = {
   multiple: '同平台有多个账号，请先核对归属', draft: '有未完成的修订，请先处理草稿',
   unresolved: '来源有冲突，请先核对', unknown: '底稿来源待核对', unavailable: '原稿已不可用',
-  unbound: '请确认定位', reconfirm: '品牌已换版，请确认是否继续沿用', conflict: '定位有变化，请重新核对',
+  unbound: '请确认定位', reconfirm: '品牌已换版，请核对当前定位', conflict: '定位有变化，请重新核对',
 };
 const key = (businessId: string) => 'growth:position:' + businessId;
 function pendingId(businessId: string) {
   try { return sessionStorage.getItem(key(businessId)) ?? ''; } catch { return ''; }
 }
 
-type Props = { businessId: string; report?: Extract<PositionChange, { action: 'publish' }>; disabled?: boolean };
-export function PlatformPosition({ businessId, report, disabled }: Props) {
+type Props = { businessId: string; report?: Extract<PositionChange, { action: 'publish' | 'review' | 'workflow' }>; onSaved?: () => void; disabled?: boolean };
+export function PlatformPosition({ businessId, report, disabled, onSaved }: Props) {
   const [open, toggle] = useState(false);
   return <Dialog open={open} onOpenChange={toggle}>
     <DialogTrigger disabled={disabled} className={report ? s.publish : s.open}><SlidersHorizontal size={15}/>
@@ -29,12 +29,12 @@ export function PlatformPosition({ businessId, report, disabled }: Props) {
     {open && <DialogContent tone="light" className="max-w-3xl">
       <DialogTitle>平台分工与定位</DialogTitle>
       <DialogDescription>先看影响再采用。已有作品和排期都保留。</DialogDescription>
-      <Panel key={businessId} businessId={businessId} report={report} />
+      <Panel key={businessId} businessId={businessId} report={report} onSaved={onSaved} />
     </DialogContent>}
   </Dialog>;
 }
 
-function Panel({ businessId, report }: Props) {
+function Panel({ businessId, report, onSaved }: Props) {
   const utils = trpc.useUtils();
   const save = trpc.growth.positionConfirm.useMutation({ retry: false });
   const publish = trpc.growth.positionPublish.useMutation({ retry: false });
@@ -52,14 +52,16 @@ function Panel({ businessId, report }: Props) {
   const active = useRef(false);
   const busy = useRef(false);
   const client = utils.client.growth;
+  const reportKey = JSON.stringify(report);
   useEffect(() => {
     let live = true;
     active.current = true;
-    client.positionPreview.query({ businessId, change: { action: 'read' } }).then(data => {
+    const change: PositionChange = reportKey ? JSON.parse(reportKey) : { action: 'read' };
+    client.positionPreview.query({ businessId, change }).then(data => {
       if (live && data.businessId === businessId) show(data);
     }).catch(() => { if (live) notify('暂时无法读取定位，请关闭后重试。'); });
     return () => { live = false; active.current = false; };
-  }, [businessId, client]);
+  }, [businessId, client, reportKey]);
   const run = async (fn: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
@@ -84,6 +86,16 @@ function Panel({ businessId, report }: Props) {
     remember('');
   }
   async function refresh(message: string) {
+    if (report) {
+      review(undefined);
+      notify(message);
+      if (report.action === 'publish') void utils.runtime.reportDocument.invalidate({ executionId: report.executionId });
+      void utils.opc.read.invalidate();
+      void utils.opc.businesses.invalidate();
+      void utils.growth.summary.invalidate({ businessId });
+      onSaved?.();
+      return;
+    }
     const next = await client.positionPreview.query({ businessId, change: { action: 'read' } });
     if (!active.current || next.businessId !== businessId) return;
     show(next);
@@ -93,15 +105,15 @@ function Panel({ businessId, report }: Props) {
     void utils.growth.summary.invalidate({ businessId });
     void utils.opc.businesses.invalidate();
     void utils.opc.read.invalidate();
-    if (report) void utils.runtime.reportDocument.invalidate({ executionId: report.executionId });
   }
   const preview = (change: PositionChange) => void run(async () => {
     if (recover(businessId)) return notify('有一笔目标调整待核对，请先回到当前阶段查看结果。');
     const result = await client.positionPreview.query({ businessId, change });
     if (!active.current || result.businessId !== businessId || !result.previewHash) return;
-    if (result.brandId !== view?.brandId || result.revision !== view.revision ||
+    if (!view || result.brandId !== view.brandId || result.revision !== view.revision ||
       JSON.stringify(result.accounts) !== JSON.stringify(view.accounts)) {
-      await refresh('账号或定位已变动，请核对后重新编辑。');
+      if (report) { show(result); notify('平台已变化，请再次核对。'); }
+      else await refresh('账号或定位已变动，请核对后重新编辑。');
       return;
     }
     review({ command: { businessId, change, previewHash: result.previewHash, requestId: crypto.randomUUID() }, result });
@@ -115,14 +127,19 @@ function Panel({ businessId, report }: Props) {
     const result = await (command.change.action === 'publish' ? publish : save).mutateAsync(command);
     if (!active.current || result.requestId !== command.requestId) return;
     clearPending();
-    await refresh(report ? '品牌报告已定稿。' : '已采用。可在资料历史或品牌定稿中查看。');
+    await refresh(report ? '品牌报告已定稿。' : '已采用。');
   });
   const check = () => void run(async () => {
     const receipt = await client.positionReceipt.query({ businessId, requestId: pending });
     if (!active.current) return;
     clearPending();
+    if (receipt && report && proposal?.command.requestId !== pending) {
+      notify('已核对，上一笔修改已生效。请重新核对本次定稿。');
+      return;
+    }
     if (receipt) await refresh('已核对，这次修改已生效。');
     else if (proposal?.command.requestId === pending) notify('尚未查到结果，可按原内容重试。');
+    else if (report) notify('暂未查到结果，请核对当前版本。');
     else await refresh('暂未查到结果，请核对当前版本。');
   });
   const [tab, id] = editing.split(':');
@@ -130,19 +147,25 @@ function Panel({ businessId, report }: Props) {
   const go = (page: string) => { edit(page); notify(''); };
   return <div ref={body} className={s.body} aria-busy={working}>
     {notice && <div role="status" className={s.notice}>{notice}
-      {!pending && <button disabled={working} onClick={() => void run(() => refresh('已读取最新版本。'))}>重新读取</button>}</div>}
+      {!pending && !report && /未自动覆盖|重试/.test(notice) && <button disabled={working} onClick={() => void run(() => refresh('已读取最新版本。'))}>重新读取</button>}
+    </div>}
     {pending ? <div className={s.notice}>正在核对这次修改，暂不提交新的修改。
       <button disabled={working} onClick={check}>核对保存结果</button></div> :
       !view ? !notice && <p>正在读取定位…</p> :
       <fieldset disabled={working}>
         {proposal && <Impact view={proposal.result} command={proposal.command} confirm={confirm} cancel={() => review(undefined)} />}
-        {report ? !proposal && <button className={s.primary} onClick={() => preview(report)}>查看定稿对各平台的影响</button> :
+        {report ? !proposal && !notice.includes('已定稿') && <button className={s.primary} onClick={() => preview(report)}>查看定稿对各平台的影响</button> :
         <div hidden={!!proposal}>
           {tab !== 'list' && <button className={s.back} onClick={() => go('list')}>‹ 返回平台列表</button>}
           {tab === 'list' && <>
-            <div className={s.line}><h3>品牌共用定位 · 第 {view.history.length} 版</h3>
-              {view.enabled && <button onClick={() => go('brand')}>修改定位或恢复旧版</button>}</div>
-            <p>{view.fields.map(f => f.value).filter(Boolean).slice(0, 2).join(' · ') || '已有定位定稿'}</p>
+            {view.brandUnavailable ? <p className={s.notice}>原品牌定位不可用。请在定位页把新报告定稿，再逐个平台核对。</p> : <>
+              <div className={s.line}><h3>品牌共用定位 · 第 {view.history.length} 版</h3>
+                {view.enabled && <div className={s.buttons}>
+                  <button onClick={() => go('brand')}>修改定位或恢复旧版</button>
+                  <button className={s.primary} onClick={() => go('add')}><Plus size={16}/>添加平台</button>
+                </div>}</div>
+              <p>{view.fields.map(f => f.value).filter(Boolean).slice(0, 2).join(' · ') || '已有定位定稿'}</p>
+            </>}
             {view.accounts.map(x => <div key={x.id} className={s.row}>
               <div><b>{platform(x.platform)} · {x.name}</b>
                 <p>{x.mode ? modes[x.mode] : '待核对'} · {x.assignment === 'primary' ? '主平台' : x.assignment === 'secondary' ? '协作平台' : '分工未指定'}</p>
@@ -150,20 +173,24 @@ function Panel({ businessId, report }: Props) {
                   '单独保留 · ' + [...x.overrides.fields.map(f => x.fields.find(k => k.step === f.step && k.field === f.field)?.title || f.field),
                     ...(x.overrides.paragraphs?.length ? ['报告段落'] : [])].join('、') : x.mode === 'independent' ?
                     '保留本账号定稿' : '全部沿用品牌字段'}</p>}
-                <small>{x.reason ? reasons[x.reason] : x.active ? '已确认 · 账号第 ' + x.bindingSeq + ' 版' : '根据已发布的定位判断'}</small>
+                {x.reason === 'reconfirm' ? <>
+                  <strong className={s.tag}>待确认</strong>
+                  <span>品牌已换版。{x.mode === 'independent' ? '确认这份独立定位仍适用' : '核对适配内容'}后，才能开新稿。</span>
+                </> : <small>{x.reason ? reasons[x.reason] : x.active ? '已确认 · 账号第 ' + x.bindingSeq + ' 版' : '根据已发布的定位判断'}</small>}
               </div>
-              {view.enabled && x.sourceId && <div className={s.line}>
-                <button onClick={() => go('profile:' + x.id)}>分工与简介</button>
-                <button onClick={() => go('bind:' + x.id)}>调整定位<ChevronRight size={14}/></button>
+              {view.enabled && !view.brandUnavailable && (x.sourceId || x.canReplace) && <div className={s.line}>
+                {x.sourceId && <button onClick={() => go('profile:' + x.id)}>分工与简介</button>}
+                <button onClick={() => go('bind:' + x.id)}>
+                  {x.reason === 'reconfirm' ? '核对并确认' : x.canReplace ? '采用新品牌定位' : '调整定位'}<ChevronRight size={14}/></button>
               </div>}
             </div>)}
-            <div className={s.line}>{view.enabled ?
-              <button className={s.primary} onClick={() => go('add')}><Plus size={16}/>添加平台</button> :
-              <button className={s.primary} onClick={() => preview({ action: 'enable' })}>核对平台定位</button>}</div>
+            {!view.enabled && <div className={s.actions}>{view.accounts.some(x => x.pendingDraftId) ?
+              <p>请先完成账号修订草稿，再启用平台定位。</p> :
+              <button className={s.primary} onClick={() => preview({ action: 'enable' })}>核对平台定位</button>}</div>}
           </>}
           {tab === 'profile' && ac && <Profile view={view} ac={ac} preview={preview}/>}
           {tab === 'add' && <Add view={view} preview={preview}/>}
-          {(tab === 'bind' || tab === 'brand') && <Strategy view={view} ac={ac} preview={preview}/>}
+          {(tab === 'bind' || tab === 'brand') && <Strategy key={editing} check={account => go('bind:' + account)} view={view} ac={ac} preview={preview}/>}
         </div>}
       </fieldset>}
   </div>;
@@ -173,18 +200,22 @@ function Impact({ view, command, confirm, cancel }: {
   view: PositionView; command: PositionCommand; confirm: () => void; cancel: () => void;
 }) {
   const { action } = command.change;
+  const switching = ['brand', 'publish', 'review', 'workflow'].includes(action);
+  const role = { primary: '主平台', secondary: '协作平台', unset: '暂不指定' };
   const profile = action === 'profile' || action === 'undoProfile';
   const p = view.proposal;
   return <>
     <h3>采用后会有什么变化</h3>
     {action === 'add' && command.change.action === 'add' &&
       <p>{platform(command.change.platform)} · {command.change.account} 将沿用当前品牌定稿。</p>}
+    {command.change.action === 'add' && limit(command.change.platform)}
+    {command.change.action === 'profile' && 'suggest' in command.change.profile && <p>来源 · 模拟建议</p>}
     {profile && <p>只改账号资料和后续新稿的默认分工，现有目标保持不变。</p>}
     {p?.fields?.map(f => {
       const old = view.fields.find(x => x.step === f.step && x.field === f.field)?.value;
       return old === f.value ? null : <p key={f.step + f.field}>品牌 · {f.title}　{old || '留空'} → {f.value || '留空'}</p>;
     })}
-    {(action === 'brand' || action === 'publish') && <p>品牌将新增一版定位。沿用账号一起更新，未确认的账号保持原文，暂停新开作。</p>}
+    {switching && <p>品牌将新增一版定位。沿用账号一起更新，未确认的账号保持原文，暂停新开作。</p>}
     {p?.body && <details><summary>核对新报告正文</summary><p className={s.copy}>{p.body.split('```graylum-report-data')[0]}</p></details>}
     {view.affected?.map(row => {
       const ac = view.accounts.find(x => x.id === row.accountId)!;
@@ -192,26 +223,32 @@ function Impact({ view, command, confirm, cancel }: {
       return <section className={s.field} key={row.accountId}>
         <b>{platform(ac.platform)} · {ac.name}</b>
         {profile && selected && <>
-          {p?.name && <p>名称　{ac.name} → {p.name}</p>}
-          {p?.bio !== undefined && <p>简介　{ac.bio || '留空'} → {p.bio || '留空'}</p>}
-          {p?.assignment && <p>分工改为{{ primary: '主平台', secondary: '协作平台', unset: '暂不指定' }[p.assignment]}</p>}
-          {p?.directions && <p>适用方向 · {p.directions.map(key =>
+          {p?.name && p.name !== ac.name && <p>名称　{ac.name} → {p.name}</p>}
+          {p?.bio !== undefined && p.bio !== ac.bio && <p>简介　{ac.bio || '留空'} → {p.bio || '留空'}</p>}
+          {p?.assignment && p.assignment !== ac.assignment && <p>分工　{role[ac.assignment]} → {role[p.assignment]}</p>}
+          {p?.directions && p.directions.join() !== ac.directions.join() && <p>适用方向 · {p.directions.map(key =>
             view.fields.find(f => f.step + '.' + f.field === key)?.title || key).join('、') || '暂不指定'}</p>}
         </>}
         {profile && !selected && <p>{action === 'undoProfile' ? '一并恢复原分工' : '改为协作平台'}</p>}
-        {!profile && <p>{row.conflict ? '请先核对，不会覆盖' : !row.apply ? '保留原版，稍后确认' : row.mode && modes[row.mode]}</p>}
+        {!profile && <p>{!row.apply ? '内容不变，确认前不能开新稿' : row.mode && modes[row.mode]}</p>}
+        {switching && row.apply && row.mode === 'independent' && <p>内容不变，继续用本账号定稿。</p>}
+        {switching && row.apply && row.mode === 'adapt' && 'fields' in ac.overrides && <>
+          {ac.overrides.fields.map(f => <p key={f.step + f.field}>
+            {ac.fields.find(k => k.step === f.step && k.field === f.field)?.title}　保留本平台内容 · {f.value || '留空'}</p>)}
+          {!!ac.overrides.paragraphs?.length && <p>保留本平台改过的报告段落。</p>}
+        </>}
         {row.apply && row.fields?.map(f => {
           const old = ac.fields.find(x => x.step === f.step && x.field === f.field)?.value;
           return old === f.value ? null : <p key={f.step + f.field}>{f.title}　{old || '留空'} → {f.value || '留空'}</p>;
         })}
         {row.apply && row.body && <details><summary>核对平台正文</summary>
           <p className={s.copy}>{row.body.split('```graylum-report-data')[0]}</p></details>}
-        {!!row.textEdited?.length && <small>有策略项无法逐一对应，写稿以确认字段为准。</small>}
+        {!!row.textEdited?.length && <small>报告里有些内容没有同步修改，写稿时以上面确认的内容为准。</small>}
       </section>;
     })}
     {!!view.drafts.length && <p>正在修改的草稿 · {view.drafts.length} 份，采用后请逐份核对依据。</p>}
     {!profile && action !== 'add' && !!view.goals.length && <p>相关平台要重新确认目标。每周数字和原计划都保留。</p>}
-    <div className={s.line}><button onClick={cancel}>取消</button>
+    <div className={s.actions}><button onClick={cancel}>取消</button>
       <button className={s.primary} onClick={confirm}>确认采用</button></div>
   </>;
 }

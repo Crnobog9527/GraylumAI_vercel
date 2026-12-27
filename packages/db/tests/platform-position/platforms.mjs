@@ -6,7 +6,8 @@ import {rpc} from '../erasure-b2a/cases.mjs';
 import {brand} from './delivery.mjs';
 
 export async function platforms(db) {
-  const f=await brand(db);
+  const extra={platforms:[{role:'main',platform:'Instagram'}],content:{pillars:['A']},topics:[{title:'B'}]};
+  const f=await brand(db,extra);
   const {actor:a,business,first,yt,ig,add}=f;
   const tt=await add('tiktok');
   await add('linkedin');
@@ -69,6 +70,9 @@ export async function platforms(db) {
   assert.equal((await get(yt)).sourceId,second.brandId);
   const adapted=await get(ig);
   assert.equal(adapted.fields[1].value,'');
+  const stored=await rpc(db,'opc_strategy_data',adapted.sourceId);
+  assert.deepEqual(stored.textEdited,[]);
+  for (const [key,value] of Object.entries(extra)) assert.deepEqual(stored.data[key],value);
   assert.equal(adapted.fields[0].value,'新方向');
   assert.equal((await get(tt)).sourceId,own.sourceId);
   assert.equal((await get(tt)).rootId,first.versionId);
@@ -76,6 +80,21 @@ export async function platforms(db) {
   assert.equal((await rpc(db,'opc_profile',adapted.sourceId)).summary.value,'新方向');
   assert.equal((await rpc(db,'opc_strategy_data',adapted.sourceId)).data.summary,'新方向');
   assert.match(await rpc(db,'opc_source_material',adapted.sourceId,''),/新方向/);
+  const bodyEdit={...independent,overrides:{fields:[],paragraphs:[{before:'Original confirmed facts.',after:'单独的正文'}]}};
+  await apply(bodyEdit);
+  const beforeEdit=await get(tt);
+  assert.match(beforeEdit.body,/单独的正文/);
+  const editDirection={...independent,overrides:{fields:[override(1,'独立方向')]}};
+  const check=(await read(editDirection)).affected[0];
+  assert.equal(check.fields[0].value,'保留');
+  assert.match(check.body,/单独的正文/);
+  assert.deepEqual(check.textEdited,[]);
+  await apply(editDirection);
+  const afterEdit=await get(tt);
+  assert.equal(afterEdit.fields[0].value,'保留');
+  assert.equal(afterEdit.fields[1].value,'独立方向');
+  assert.equal(afterEdit.rootId,own.rootId);
+  assert.equal(afterEdit.body,beforeEdit.body);
   await handoff(db,f,read,service,prepare,submit);
   console.log('F01–F03 • mixed modes, membership, replay, stale edit, selective rebasing, profile history');
 }

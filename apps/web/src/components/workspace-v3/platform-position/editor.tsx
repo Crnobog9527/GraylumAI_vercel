@@ -9,6 +9,8 @@ const names: Record<string, string> = {
   facebook: 'Facebook', threads: 'Threads', xiaohongshu: '小红书', douyin: '抖音', pinterest: 'Pinterest', bluesky: 'Bluesky',
 };
 export const platform = (key: string) => names[key] ?? key;
+export const limit = (site: string) => !['youtube', 'instagram', 'tiktok', 'x'].includes(site) &&
+  <p className={s.notice}>目前只能保存定位和资料，还不能设目标和安排发布。</p>;
 export const sourceName = { inherited: '沿用', manual: '本人填写', authorized: '授权读取', simulated: '模拟建议' };
 const identifier = (f: Pick<PositionField, 'step' | 'field'>) => f.step + '.' + f.field;
 type Actions = { preview: (change: PositionChange) => void; view: PositionView };
@@ -22,10 +24,11 @@ export function Add({ view, preview }: Actions) {
     <h3>从品牌定稿添加平台</h3>
     <div className={s.tabs}>{available.map(key => <button key={key} aria-pressed={key === site}
       onClick={() => choose(key)}>{platform(key)}</button>)}</div>
+    {limit(site)}
     <label>账号标识<input value={account} onChange={e => type(e.target.value)} maxLength={128} placeholder="例如 garden.studio" /></label>
     <p>用字母或数字开头，可包含点、短横线和下划线。先沿用当前定稿，添加后可以单独调整。不连接外部平台。</p>
-    <button className={s.primary} disabled={!/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(account.trim())}
-      onClick={() => preview({ action: 'add', platform: site, account })}>预览添加</button>
+    <div className={s.actions}><button className={s.primary} disabled={!/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(account.trim())}
+      onClick={() => preview({ action: 'add', platform: site, account })}>预览添加</button></div>
   </>;
 }
 
@@ -44,7 +47,7 @@ export function Profile({ ac, view, preview }: Actions & { ac: PositionAccount }
   return <>
     <h3>{platform(ac.platform)} 的账号资料</h3>
     <label>名称 · {source('name')}<input value={name} onChange={e => setName(e.target.value)} maxLength={120} /></label>
-    <label>简介 · {source('bio')}<textarea value={bio} rows={3} onChange={e => setBio(e.target.value)} maxLength={500} /></label>
+    <label>简介 · {ac.bio ? source('bio') : '未填写'}<textarea value={bio} rows={3} onChange={e => setBio(e.target.value)} maxLength={500} /></label>
     <div className={s.line}>
       {ac.authorizedName ? <button onClick={() => preview({ action: 'profile', accountId: ac.id, profile: { readName: true } })}>
         读取已授权名称</button> : <small>暂无授权资料，可直接填写</small>}
@@ -58,18 +61,18 @@ export function Profile({ ac, view, preview }: Actions & { ac: PositionAccount }
         <input type="checkbox" checked={directions.includes(identifier(f))} onChange={e =>
           setDirections(e.target.checked ? [...directions, identifier(f)] : directions.filter(x => x !== identifier(f)))} />
         {f.title} · {f.value || '留空'}</label>)}</details>
-    <div className={s.line}><button className={s.primary} disabled={!name.trim() || !Object.keys(profile).length}
-      onClick={() => preview({ action: 'profile', accountId: ac.id, profile })}>预览分工和资料</button>
-      {ac.previousProfileId && ac.profileId && <button onClick={() =>
-        preview({ action: 'undoProfile', accountId: ac.id, profileId: ac.profileId! })}>撤销上次修改</button>}</div>
     {!!ac.profileHistory.length && <details><summary>资料历史 · {ac.profileSeq} 版</summary>
       {ac.profileHistory.map(h => <p key={h.id}>第 {h.seq} 版 · {h.name} · {h.at.slice(0, 10)}<br/>
         名称来自{sourceName[h.sources.name.kind]} · 简介来自{sourceName[h.sources.bio.kind]}<br/>{h.bio || '简介留空'}</p>)}
     </details>}
+    <div className={s.actions}><button className={s.primary} disabled={!name.trim() || !Object.keys(profile).length}
+      onClick={() => preview({ action: 'profile', accountId: ac.id, profile })}>预览分工和资料</button>
+      {ac.previousProfileId && ac.profileId && <button onClick={() =>
+        preview({ action: 'undoProfile', accountId: ac.id, profileId: ac.profileId! })}>撤销上次修改</button>}</div>
   </>;
 }
 
-export function Strategy({ ac, view, preview }: Actions & { ac?: PositionAccount }) {
+export function Strategy({ ac, view, preview, check }: Actions & { ac?: PositionAccount; check: (id: string) => void }) {
   const [mode, choose] = useState(ac?.mode ?? 'follow');
   const [sourceId, setSource] = useState(view.brandId);
   const [include, select] = useState<string[]>([]);
@@ -79,7 +82,10 @@ export function Strategy({ ac, view, preview }: Actions & { ac?: PositionAccount
     ac && 'paragraphs' in ac.overrides ? Object.fromEntries((ac.overrides.paragraphs ?? []).map(x => [x.before, x.after])) : {});
   const [direction, type] = useState('');
   const [target, direct] = useState('');
-  const source = view.history.find(h => h.id === sourceId)!;
+  const brand = view.history.find(h => h.id === sourceId)!;
+  const independent = ac?.mode === 'independent' && mode === 'independent';
+  const source = independent ? ac : brand;
+  const revising = !ac && view.drafts.some(d => d.id === brand.draftId);
   const removed = Object.keys(changes).filter(key => !source.fields.some(f => identifier(f) === key));
   const fields = source.fields.filter(f => identifier(f) in changes).map(f => ({
     step: f.step, field: f.field, schema: f.schema, value: changes[identifier(f)],
@@ -96,7 +102,10 @@ export function Strategy({ ac, view, preview }: Actions & { ac?: PositionAccount
     {ac ? <>
       <h3>{platform(ac.platform)} 的定位从哪里来</h3>
       <div className={s.tabs}>{(['follow', 'adapt', 'independent'] as const).map(key =>
-        <button key={key} aria-pressed={key === mode} onClick={() => choose(key)}>{modes[key]}</button>)}</div>
+        <button key={key} aria-pressed={key === mode} disabled={!ac.sourceId && key !== 'follow'} onClick={() => {
+          if (mode !== key && ac.mode === 'independent') { set({}); replace({}); }
+          choose(key);
+        }}>{modes[key]}</button>)}</div>
       <p>{follow ? '品牌换版时一起更新。' : mode === 'adapt' ? '勾选要单独保留的字段，其他字段跟随品牌更新。'
         : '独立稿保留自己的内容。品牌换版后，需要确认这份稿是否仍适用。'}</p>
     </> : <label>修改定位、增加方向或恢复旧版
@@ -104,7 +113,14 @@ export function Strategy({ ac, view, preview }: Actions & { ac?: PositionAccount
         {view.history.map((h, i) => <option key={h.id} value={h.id}>{h.id === view.brandId ? '当前定稿' : '恢复历史'}
           {' · 第 '}{view.history.length - i} 版 · {h.createdAt.slice(0, 10)}</option>)}
       </select></label>}
-    {ac?.mode === 'independent' && !follow && <p>不改内容即可沿用原独立稿。勾选修改项会从品牌定稿另起一版，采用前请核对所有变化。</p>}
+    {independent && <>
+      <p>正在编辑本账号独立定稿。只修改勾选项和改过的段落。</p>
+      <details><summary>对照品牌定稿</summary>
+        {brand.fields.map(f => <p key={identifier(f)}>{f.title} · {f.value || '留空'}</p>)}
+        {brand.body && <p className={s.copy}>{brand.body}</p>}
+      </details>
+    </>}
+    {revising && <p role="alert">这份品牌定位正在修改，请先完成草稿再换版。</p>}
     {!!removed.length && !follow && <p role="alert">品牌已移除适配字段，请先核对原设置，暂不能沿用这份适配。</p>}
     {!ac && <details><summary>增加内容方向</summary>
       <label>写入定稿的哪一项<select value={target} onChange={e => direct(e.target.value)}>
@@ -135,18 +151,21 @@ export function Strategy({ ac, view, preview }: Actions & { ac?: PositionAccount
       </div>;
     })}
     {!follow && source.body && <details><summary>核对报告正文与变动段落</summary>
-      {source.body.split('\n').map((line, i) => !line.trim() || line.startsWith('#') ? <b key={i}>{line}</b>
+      {source.body.split('\n').map((line, i) => !line.trim() || line.startsWith('#') ? <h4 key={i}>{line.replace(/^#+\s*/, '')}</h4>
         : <textarea key={i} aria-label={'正文第 ' + (i + 1) + ' 行'} rows={2} maxLength={4000}
           value={lines[line] ?? line} onChange={e => replace({ ...lines, [line]: e.target.value })} />)}
     </details>}
-    {!ac && view.accounts.filter(x => x.mode && x.mode !== 'follow' && x.bindingId).map(x => <label className={s.check} key={x.id}>
+    {!ac && view.accounts.filter(x => x.mode && x.mode !== 'follow' && x.bindingId).map(x => x.reason ?
+      <div key={x.id} className={s.notice}>{platform(x.platform)} 上次换版还没确认，请先核对。
+        <button onClick={() => check(x.id)}>核对并确认</button></div> : <label className={s.check} key={x.id}>
       <input type="checkbox" checked={include.includes(x.id)} onChange={e => select(e.target.checked ?
         [...include, x.id] : include.filter(id => id !== x.id))}/>同时确认 {platform(x.platform)} 的{modes[x.mode!]}
     </label>)}
+    <div className={s.actions}>
     {ac?.previousBindingId && ac.bindingId && <button onClick={() =>
       preview({action: 'undoBinding', accountId: ac.id, bindingId: ac.bindingId!})}>撤销上次定位调整</button>}
-    <button className={s.primary} disabled={!!direction.trim() || !confirmable || (!follow && invalid)}
+    <button className={s.primary} disabled={revising || !!direction.trim() || !confirmable || (!follow && invalid)}
       onClick={() => preview(ac ? { action: 'bind', mode, accountId: ac.id, ...(!follow && edits) }
-        : { action: 'brand', sourceId, include, ...edits })}>查看影响</button>
+        : { action: 'brand', sourceId, include, ...edits })}>查看影响</button></div>
   </>;
 }

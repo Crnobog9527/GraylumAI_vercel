@@ -11,14 +11,14 @@ DECLARE old growth_strategy_bindings; ac opc_accounts; brand uuid; root uuid; di
 BEGIN
  SELECT current_source_version_id INTO brand FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1;
  SELECT * INTO ac FROM opc_accounts WHERE business_id=b AND project_id=c AND actor_id=a AND erased_at IS NULL FOR UPDATE;
- IF ac.project_id IS NULL OR NOT growth_position_source(a,b,brand) OR NOT growth_position_source(a,b,ac.source_version_id)
+ IF ac.project_id IS NULL OR NOT growth_position_source(a,b,brand) OR (NOT growth_position_source(a,b,ac.source_version_id) AND NOT (kind='follow' AND why='bind'))
  OR EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN opc_drafts d USING(draft_id) JOIN artifact_rounds r ON r.id=d.round_id
-   WHERE q.account_project_id=c AND (q.ownership='unresolved' OR q.ownership='revision' AND q.current AND r.state='draft'))
+   WHERE q.account_project_id=c AND r.erased_at IS NULL AND (q.ownership='unresolved' OR q.ownership='revision' AND q.current AND r.state='draft'))
  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  SELECT * INTO old FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=c AND current;
  IF kind='follow' THEN
   UPDATE opc_account_strategy_drafts SET current=false WHERE account_project_id=c AND actor_id=a AND ownership='revision' AND current;
-  UPDATE opc_accounts SET source_version_id=brand,revision=revision+1 WHERE project_id=c AND source_version_id<>brand;
+  UPDATE opc_accounts SET source_version_id=brand,revision=revision+1 WHERE project_id=c AND source_version_id IS DISTINCT FROM brand;
   ac.source_version_id:=brand;root:=brand;base:=brand;
  ELSE
   root:=growth_revision_root(a,b,c,ac.source_version_id);
@@ -29,7 +29,8 @@ BEGIN
  UPDATE growth_strategy_bindings SET current=false WHERE id=old.id;
  INSERT INTO growth_strategy_bindings(actor_id,business_id,account_project_id,platform,seq,mode,brand_version_id,
   effective_version_id,root_version_id,base_version_id,draft_id,overrides,previous_id,origin,request_id)
- VALUES(a,b,c,ac.platform,coalesce(old.seq,0)+1,kind,brand,ac.source_version_id,root,base,did,changes,old.id,why,req) RETURNING id INTO made;
+ VALUES(a,b,c,ac.platform,
+  (SELECT coalesce(max(seq),0)+1 FROM growth_strategy_bindings WHERE actor_id=a AND account_project_id=c),kind,brand,ac.source_version_id,root,base,did,changes,old.id,why,req) RETURNING id INTO made;
  IF NOT growth_position_valid(a,b,c,made) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  RETURN made;
 END $function$;

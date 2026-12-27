@@ -72,7 +72,7 @@ beforeAll(async () => {
   css = output.filter((item: { type: string; fileName: string }) => item.type === 'asset' && item.fileName.endsWith('.css'))
     .map((item: { source: string | Uint8Array }) => String(item.source)).join('\n');
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.FUSION_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
@@ -92,6 +92,8 @@ async function open(state: string, opts: { draftId?: string; width?: number; lon
     const result = name === 'fusionReview.detail' ? detail(state, opts.draftId, opts.long, opts.adoption) : name === 'fusionReview.events' ? events(state)
       : name === 'fusionReview.panel' ? PANEL : name === 'opc.list' ? { drafts: [{ draftId: DRAFT, businessName: '小林做饭' }] }
         : name === 'fusionReview.adopt' ? { state: 'proposed', revisionId: 'rev', diffHash: 'a'.repeat(64), adopted: ['定位'], kept: [],
+          impact: { hash: 'b'.repeat(64), goals: 1, drafts: 2, accounts: [
+            { platform: 'youtube', name: '主账号', follow: true }, { platform: 'tiktok', name: '独立账号', follow: false }] },
           diff: { changes: [{ stepId: 's', stepTitle: '定位', fieldId: 'f', fieldTitle: '一句话定位', before: { value: '旧', status: 'confirmed' },
             after: { value: '新', status: 'confirmed' } }], cascade: [] } }
           : name === 'fusionReview.confirmAdoption' ? (JSON.parse(route.request().postData() ?? '{}').decision === 'decline'
@@ -121,7 +123,11 @@ it('shows an ended review as the whole report with the 全文 card, and submits 
     await page.getByRole('button', { name: '确认', exact: true }).dblclick();
     await ui(page.getByText('确认前先看一眼')).toBeVisible({ timeout: 5000 });
     expect(calls['fusionReview.adopt']).toBe(1);
+    await ui(page.getByText(/主账号.*跟随品牌更新/)).toBeVisible();
+    await ui(page.getByText(/独立账号.*确认前不能开新稿/)).toBeVisible();
+    const adopting = page.waitForRequest(r => r.url().includes('fusionReview.confirmAdoption'));
     await page.getByRole('button', { name: '确认采用，生成新版本' }).dblclick();
+    expect((await adopting).postDataJSON().positionHash).toBe('b'.repeat(64));
     await ui(page.getByText('新版本已生成')).toBeVisible({ timeout: 5000 });
     expect(calls['fusionReview.confirmAdoption']).toBe(1);
     expect(calls['fusionReview.markSeen']).toBeGreaterThanOrEqual(1);
