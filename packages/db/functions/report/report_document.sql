@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.report_document(p_actor_id uuid, p_execution_i
 AS $function$
 DECLARE source jsonb;request jsonb;prior artifact_requests;result jsonb;pid uuid;rid uuid;spec jsonb;generated text;parts jsonb;
 BEGIN
+ IF p_action='finalize' THEN PERFORM growth_position_fence(p_actor_id,NULL,(SELECT d.draft_id FROM opc_drafts d WHERE d.actor_id=p_actor_id
+  AND d.session_id=(report_turn_source(p_actor_id,p_execution_id)->>'sessionId')::uuid),NULL); END IF;
  -- 0324 archived business guard
  -- CORE-PATH-V2 V2-12 B6: p_execution_id is the report turn's request id; its conversation names the business.
  IF p_action IS DISTINCT FROM 'read' THEN PERFORM opc_assert_business_writable(p_actor_id,

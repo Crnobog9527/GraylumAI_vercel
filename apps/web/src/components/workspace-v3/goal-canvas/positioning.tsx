@@ -6,6 +6,8 @@ import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draf
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
+import { PlatformPosition } from '../platform-position';
+import { needsReconfirmation } from '../platform-position/goals';
 import { LocalPlan } from './local-plan';
 import { Reconfirm } from '../positioning/reconfirm';
 import { isSimPositioning, localPosition } from '../position-start/simulation';
@@ -76,7 +78,7 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
 function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPageProps, 'facts'>) {
   const canPlan = !facts.stage?.planRevision;
   const version = report.id;
-  const reconfirm = version && facts.stage && facts.goals.some(g => g.positioningVersionId !== version)
+  const reconfirm = version && facts.stage && facts.goals.some(g => needsReconfirmation(facts, g, version))
     ? <Reconfirm key={facts.stage.id + ':' + facts.stage.revision} facts={facts} version={version} busy={busy} /> : null;
   if (local && report.id && !report.report?.generatedReport) {
     return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} hasGoal={!!facts.stage} reconfirm={reconfirm} busy={busy} />;
@@ -129,7 +131,9 @@ export function Positioning({ facts, canSwitch = false }: Pick<LoopPageProps, 'f
   if (!brand?.currentSourceVersionId) return <PositionStart businessId={facts.businessId} />;
   const unavailable = <PositionStart recovery={{ canSwitch, origin: brand.businessId }} />;
   return <section className={panel.canvas} aria-label="定位画布">
-    <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small></header>
+    <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small>
+      {facts.positionAvailable && <PlatformPosition key={brand.businessId} businessId={brand.businessId} />}
+    </header>
     {brand.drafts.length ? <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts}
       version={brand.currentSourceVersionId} missing={unavailable}>
       {match => <Report {...match} facts={facts} />}

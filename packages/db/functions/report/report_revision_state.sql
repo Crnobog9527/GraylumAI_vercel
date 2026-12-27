@@ -21,5 +21,7 @@ BEGIN
   'decision',CASE dec.action WHEN 'report_revision_apply' THEN 'applied' WHEN 'report_revision_decline' THEN 'declined' END,
   'fieldsSynced',CASE dec.action WHEN 'report_revision_apply' THEN true WHEN 'report_revision_decline' THEN false END,
   'versionId',v.id,'version',v.version,
-  'next',CASE WHEN v.id IS NOT NULL THEN jsonb_build_object('kind','first_week_topics','draftId',draft,'sourceVersionId',v.id) END);
+  'next',CASE WHEN v.id IS NOT NULL THEN jsonb_build_object('kind','first_week_topics','draftId',draft,'sourceVersionId',v.id) END)||
+  coalesce((SELECT jsonb_build_object('positionBusinessId',o.id) FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id)
+    JOIN opc_businesses o ON o.id=m.business_id AND o.actor_id=d.actor_id WHERE d.project_id=pid AND d.draft_id=draft AND o.strategy_version=1),'{}');
 END $function$;

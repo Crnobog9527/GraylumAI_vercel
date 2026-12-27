@@ -15,7 +15,7 @@ BEGIN
  FOR business IN SELECT x.value FROM jsonb_array_elements(source->'businesses') x LOOP
   accounts:='[]';
   FOR account IN SELECT x.value FROM jsonb_array_elements(business->'accounts') x LOOP
-   SELECT * INTO binding FROM opc_account_strategy_drafts WHERE account_project_id=(account->>'projectId')::uuid AND actor_id=p_actor_id AND current;
+   SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND account_project_id=(account->>'projectId')::uuid AND actor_id=p_actor_id AND current;
    -- The library remains readable with redacted content after a source is
    -- withdrawn. Direct strategy-history reads still require a live source.
    -- Only the number of versions is shown here: count the history's visible set without building its details.

@@ -46,7 +46,7 @@ const stored = z.object({
   data: z.record(z.string(), z.unknown()), textEdited: z.array(z.string()),
 }).passthrough();
 
-async function benchmarkRows(admin: SupabaseClient, actorId: string, sessionId: string | null, frozenHash: string | null) {
+async function benchmarkRows(admin: Pick<SupabaseClient, 'rpc'>, actorId: string, sessionId: string | null, frozenHash: string | null) {
   // A report frozen without a table was written without benchmark accounts: any account it names is not the host's.
   if (!frozenHash || !sessionId) return { rows: [] as BenchmarkRow[], current: true, hash: undefined as string | undefined };
   const { data, error } = await admin.rpc('research_benchmark_rows', { a: actorId, s: sessionId });
@@ -61,7 +61,7 @@ async function benchmarkRows(admin: SupabaseClient, actorId: string, sessionId: 
  * The strategy data of a report document. A finalized report answers with what 定稿 stored (its numbers are the
  * ones checked then); a draft is checked now. `body` and `bodyHash` are the document's current ones.
  */
-export async function reportStrategy(admin: SupabaseClient, actorId: string, executionId: string,
+export async function reportStrategy(admin: Pick<SupabaseClient, 'rpc'>, actorId: string, executionId: string,
   doc: { body: string; finalized: boolean; manuallyEdited: boolean }): Promise<ReportStrategy> {
   if (typeof doc.body !== 'string') return null;
   const parsed = parseReportBody(doc.body);

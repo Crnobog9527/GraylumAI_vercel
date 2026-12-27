@@ -1,5 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
+import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
+import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
+import { positionsOn } from '../services/firstLoopAccess';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -41,9 +44,37 @@ async function guarded<T>(work: Promise<T>): Promise<T> {
   try { return await work; } catch (cause) { throw toTrpc(cause); }
 }
 
+// Only isolated fixtures until the account migration and both clients are verified.
+function requirePositions() {
+  if (!positionsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
+const positionMember = memberProcedure.use(({ next }) => {
+  requirePositions();
+  return next();
+});
+// These two finalize existing work with its pinned inputs. Neither accepts account edits.
+const existingDraft = (action: string) => action === 'review' || action === 'workflow';
 export const growthRouter = router({
+  positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
+    if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
+    return guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  positionConfirm: positionMember.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action) && !existingDraft(p.change.action)))
+    .mutation(({ ctx, input }) => guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input))),
+  // A completed, already paid report keeps its original finalize permission after expiry.
+  positionPublish: growthProcedure.input(positionConfirm.refine(p => p.change.action === 'publish' || existingDraft(p.change.action)))
+    .mutation(({ ctx, input }) => {
+      // Closing the experiment must not strand a paid report. No optional account edits while closed.
+      if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
+      return guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input));
+    }),
+  positionReceipt: growthProcedure.input(positionLookup)
+    .query(({ ctx, input }) => guarded(positionReceipt(ctx.supabaseAdmin, ctx.profileId, input))),
   startWork: memberProcedure.input(startWorkInput)
-    .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_start_work', input))),
+    .mutation(({ ctx, input }) => {
+      if (input.bindingId) requirePositions();
+      return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_start_work', input));
+    }),
   simulateScript: memberProcedure.input(simulateScriptInput)
     .mutation(({ ctx, input }) => {
       if (!firstLoopHost()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
@@ -61,12 +92,18 @@ export const growthRouter = router({
   saveCopy: memberProcedure.input(saveCopyInput)
     .mutation(({ ctx, input }) => guarded(saveWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   summary: growthProcedure.input(growthSummaryInput)
-    .query(({ ctx, input }) => guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input))),
+    .query(async ({ ctx, input }) => {
+      const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
+      return positionsOn() ? { ...facts, positionAvailable: true } : facts;
+    }),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
-    .mutation(({ ctx, input }) => guarded(requireCurrentPositioning(ctx.supabaseAdmin, ctx.profileId, input)
-      .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', input)))),
+    .mutation(({ ctx, input }) => {
+      if (input.goals.some(goal => goal.bindingId)) requirePositions();
+      return guarded(requireCurrentPositioning(ctx.supabaseAdmin, ctx.profileId, input)
+        .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', input)));
+    }),
   saveSlots: memberProcedure.input(slotsSaveInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_save_slots', input))),
   takeSlot: memberProcedure.input(slotTakeInput)

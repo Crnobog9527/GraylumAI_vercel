@@ -84,13 +84,16 @@ export type RevisionDiff = {
   cascade: { stepId: string; stepTitle: string; fields: { fieldId: string; fieldTitle: string; before: FieldState; after: FieldState }[] }[];
 };
 /** fusionReview.adopt with at least one adopted chapter: a proposal to show before confirming; nothing changed yet. */
-export type AdoptProposed = { state: 'proposed'; revisionId: string; diff: RevisionDiff; diffHash: string; adopted: string[]; kept: string[] };
+export type AdoptProposed = {
+  impact?: { hash: string; goals: number; drafts: number; accounts: { name: string; platform: string; follow: boolean }[] };
+  state: 'proposed'; revisionId: string; diff: RevisionDiff; diffHash: string; adopted: string[]; kept: string[] };
 export type JuryDetail = {
   reviewId: string; state: string; outcome: string; revisionId: string | null;
   seats: { seat: Seat; rounds: DetailRound[] }[];
   summary: { status: 'usable' | 'failed' | 'none'; sections: DetailSection[] };
   /** The user's chapter choices once made (fusionReview.adopt can be called once), otherwise null. */
   adoption: AdoptRecorded | null;
+  reservation?: { requestId: string; choices: AdoptChoice[]; decision: 'apply' | 'decline' };
   /** The review has ended and waits for the chapter choices; the draft is not locked meanwhile. */
   awaitingChoice: boolean;
   /** What the server's evidence check held back (reviews started with it); absent on the demo and older reviews. */
