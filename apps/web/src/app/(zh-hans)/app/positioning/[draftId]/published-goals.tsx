@@ -8,6 +8,7 @@ import { localDate } from '@repo/api/src/shared/growth';
 import { reportPlatform } from './auto-account';
 import { PLATFORM_IDS, isPlatformId } from '@/components/workspace-v3/platforms';
 import { FirstGoal } from '@/components/workspace-v3/positioning/first-goal';
+import type { Rate } from '@/components/workspace-v3/positioning/cadence';
 import { FirstPlan } from '@/components/workspace-v3/positioning/first-plan';
 import { savedFormalStrategy, type FormalReport } from './saved-report';
 
@@ -86,6 +87,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   brand: Brand; source: Source; busy: boolean; draft: Draft; canvas?: Canvas; stillCurrent: () => Promise<boolean | null>;
 }) {
   const { businessId } = brand;
+  const [rate, setRate] = useState<Rate>('three');
   const [preview, setPreview] = useState(false);
   const utils = trpc.useUtils();
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
@@ -150,7 +152,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   const common = { ...source, businessId, summary: facts, subscribed: true };
   const disabled = busy || summary.isFetching || goal.isPending || slots.isPending;
   const first = <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
-    modal={canvas ? { open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
+    modal={canvas ? { rate, setRate, open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
     save={input => save(() => slots.mutateAsync(input))} />;
   if (canvas && facts.stage) return first;
   return <fieldset className="min-w-0" disabled={disabled}>

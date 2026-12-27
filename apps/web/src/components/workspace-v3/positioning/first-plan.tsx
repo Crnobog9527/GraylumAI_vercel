@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { addDays, localDate, slotsSaveInput, type GrowthPlatform, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { firstPlanDates } from '@repo/api/src/shared/firstPlanDates';
+import { options, schedule } from './cadence';
 import { PlanDialog, type PlanModal } from './plan-dialog';
 import { MonthGrid, planIntro } from './month-grid';
 import { PLATFORMS } from '../platforms';
@@ -42,8 +43,7 @@ export function firstPlan(input: Context) {
   }));
 }
 
-export function planCommand(context: Context, uuid = () => crypto.randomUUID()) {
-  const slots = firstPlan(context);
+export function planCommand(context: Context, uuid = () => crypto.randomUUID(), slots = firstPlan(context)) {
   const { stage } = context.summary;
   if (!slots || !stage) return null;
   return slotsSaveInput.parse({ businessId: context.businessId, requestId: uuid(), stageId: stage.id,
@@ -61,7 +61,7 @@ function PlanForm(props: Props) {
   const [state, setState] = useState<'preview' | 'asking' | 'saving' | 'retry' | 'done'>('preview');
   const pending = useRef<Command | null>(null);
   const busy = useRef(false);
-  const slots = firstPlan(props);
+  const base = firstPlan(props);
   if (!props.subscribed) return <p>订阅后可确认首月计划。</p>;
   const { stage, asOf, goals, businessId } = props.summary;
   const matches = stage && businessId === props.businessId && goals.length === 1 && goals[0]?.platform === props.platform &&
@@ -72,14 +72,18 @@ function PlanForm(props: Props) {
     return <p role="status">首月已没有可安排的日期，请到目标页查看下一阶段。</p>;
   if (props.firstTitle.trim().length > 200 || props.directions.some(d => d.trim().length > 80))
     return <p role="status">请将第一条标题缩短到 200 字以内、方向缩短到 80 字以内，再预览计划。</p>;
-  if (!slots || !stage) return <p role="status">计划或定位已变化，请刷新后查看当前目标和计划。</p>;
+  if (!base || !stage) return <p role="status">计划或定位已变化，请刷新后查看当前目标和计划。</p>;
+  const today = localDate(asOf, stage.timeZone);
+  const directions = [...new Set(props.directions.map(d => d.trim()).filter(Boolean))];
+  const rates = options(stage.startsOn, today, props.modal?.rate ?? 'three');
+  const slots = rates.current === 'three' ? base : schedule(stage.startsOn, rates.dates[rates.current], rates.current, directions, base[0]!);
   if (state === 'done') return <p role="status">首月计划已确认，第一条是「{slots[0]!.title}」。</p>;
   const confirm = async () => {
     if (busy.current || props.modal?.disabled || (!props.modal && state !== 'asking' && state !== 'retry')) return;
     busy.current = true;
     setState('saving');
     try {
-      const command = pending.current ?? planCommand(props);
+      const command = pending.current ?? planCommand(props, undefined, slots);
       if (!command) throw new Error('GROWTH_VERSION_CONFLICT');
       pending.current = command;
       await props.save(command);
@@ -87,7 +91,8 @@ function PlanForm(props: Props) {
     } catch { setState('retry'); }
     finally { busy.current = false; }
   };
-  if (props.modal) return <PlanDialog modal={props.modal} slots={slots} startsOn={stage.startsOn}
+  if (props.modal) return <PlanDialog modal={props.modal} rates={rates} directions={directions} today={today}
+    base={base} slots={slots} startsOn={stage.startsOn}
     saving={state === 'saving'} retry={state === 'retry'} confirm={confirm} />;
   return (
     <section data-first-month="" className="mx-auto grid min-w-0 max-w-6xl gap-5 py-4 [overflow-wrap:anywhere]">
