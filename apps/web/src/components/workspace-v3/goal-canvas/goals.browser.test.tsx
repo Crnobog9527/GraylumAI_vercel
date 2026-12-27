@@ -14,6 +14,7 @@ const client = `
   import { useState, useSyncExternalStore } from 'react';
   const businessId = '${id}', version = '40000000-0000-4000-a000-000000000000';
   const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '一只杯子怎么做', forWhom: '陶艺爱好者', tests: '开头吸引力' }], content: { pillars: ['手作'] } };
+  if (location.search.includes('fourDirections')) data.content.pillars.push('工具', '上釉', '烧制');
   const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
   const readers = new Set();
   let snapshot = {
@@ -140,6 +141,34 @@ beforeAll(async () => {
   browser = await chromium.launch();
 }, 60000);
 afterAll(async () => { await browser?.close(); });
+
+it('uses the same five rail labels on a formal report and updates the coach only after goal confirmation', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, summary });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?fourDirections');
+    const rail = page.getByLabel('定位进度');
+    const coach = page.getByLabel('定位教练');
+    await ui(coach).toContainText('填写指引');
+    await ui(coach).toContainText('先选平台账号，确认首月目标后，再决定是否采用安排。');
+    await ui(rail.locator('li')).toHaveText(['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿']);
+    await ui(rail).toContainText('4 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(4);
+    await ui(rail.locator('[aria-current=step]')).toHaveText('定稿');
+    await ui(page.locator('[data-phase=active] b').first()).toHaveText('第一个月');
+    await page.getByRole('button', { name: '查看首月目标和计划' }).click();
+    await page.getByRole('button', { name: '确认目标，预览计划' }).click();
+    const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
+    await ui(plan).toBeVisible();
+    expect(await plan.locator('li').evaluateAll(rows => rows.slice(0, 4).map(row => getComputedStyle(row).borderTopColor)))
+      .toEqual(['rgb(246, 238, 219)', 'rgb(248, 232, 221)', 'rgb(246, 229, 231)', 'rgb(235, 231, 243)']);
+    await plan.getByRole('button', { name: '再看看' }).click();
+    await ui(coach).toContainText('目标已确认，看看第一个月怎么安排。');
+    await page.reload();
+    await ui(coach).toContainText('目标已确认，看看第一个月怎么安排。');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
 
 it.each([1440, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
   const { page, close, errors } = await openTab(browser, html, { width, summary });

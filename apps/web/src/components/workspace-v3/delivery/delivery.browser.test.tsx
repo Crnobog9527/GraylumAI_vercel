@@ -542,6 +542,7 @@ it('survives repeated Escape while saving, then closes and reopens the same revi
     await browserExpect(page).toHaveURL(platform + '&slot=' + id(5));
     await page.evaluate('window.finishWrite()');
     await browserExpect(modal).toContainText('已采纳 · 待验证');
+    await browserExpect(modal.getByText('已采纳 · 待验证', { exact: true })).toHaveCSS('font-size', '14px');
     expect(await page.evaluate('window.deliveryLog.filter(entry => typeof entry === "object").length')).toBe(1);
     await button('关闭单条复盘').click();
     await browserExpect(page).toHaveURL(platform);

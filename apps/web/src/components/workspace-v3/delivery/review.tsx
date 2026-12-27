@@ -180,7 +180,7 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
   if (prior?.state === 'accepted') {
     return <div className={s.suggestion}>
       {basis}
-      <strong>已采纳 · 待验证</strong>
+      <strong className={s.accepted}>已采纳 · 待验证</strong>
       {destination ? <p>已带到 {displayDate(destination.plannedOn)} 的{namedTarget(destination)}。</p>
         : <p>这条安排已更改，请回到计划查看。</p>}
       <div className={s.row}>

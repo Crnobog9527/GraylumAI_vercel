@@ -6,12 +6,12 @@ import s from './month-grid.module.css';
 
 export type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
 const colors = [
-  { plan: '#fcf9f1', done: '#faf6eb', text: '#665020', border: '#cdb274' },
-  { plan: '#fcf6f2', done: '#fbf2ec', text: '#7a4a30', border: '#d6a283' },
-  { plan: '#fcf5f6', done: '#faf1f2', text: '#7a4350', border: '#cc949f' },
-  { plan: '#f7f6fa', done: '#f4f2f8', text: '#574a7a', border: '#a79bca' },
+  { plan: '#fcf9f1', done: '#faf6eb', text: '#665020', border: '#cdb274', dialogBorder: '#f6eedb' },
+  { plan: '#fcf6f2', done: '#fbf2ec', text: '#7a4a30', border: '#d6a283', dialogBorder: '#f8e8dd' },
+  { plan: '#fcf5f6', done: '#faf1f2', text: '#7a4350', border: '#cc949f', dialogBorder: '#f6e5e7' },
+  { plan: '#f7f6fa', done: '#f4f2f8', text: '#574a7a', border: '#a79bca', dialogBorder: '#ebe7f3' },
 ];
-const undecided = { plan: '#f9f8f7', done: '#f6f5f3', text: '#55524c', border: '#b5b1a8' };
+const undecided = { plan: '#f9f8f7', done: '#f6f5f3', text: '#55524c', border: '#b5b1a8', dialogBorder: '#eeedea' };
 
 export function directionColor(name: string | null, directions: readonly string[]) {
   const index = name ? directions.indexOf(name) : -1;
@@ -32,8 +32,7 @@ export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slot
         <h4>{purpose}</h4>
         <ol>{rows.map((slot, n) => {
           const color = directionColor(slot.direction, directions);
-          const borderColor = compact && color === undecided ? '#eeedea'
-            : compact && color === colors[0] ? '#f6eedb' : color.border;
+          const borderColor = compact ? color.dialogBorder : color.border;
           return <li key={n} style={{ color: color.text, background: color.plan, borderColor }}>
             <small>{displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
             {compact ? <>

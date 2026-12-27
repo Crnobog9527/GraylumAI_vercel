@@ -163,6 +163,7 @@
   box-shadow: 0 12px 22px -18px #92631680;
 }
 .suggestion > h3 { color: #805d1d; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.suggestion > .accepted { font-size: 14px; }
 .suggestion > label { max-width: 540px; font-size: 13px; }
 .suggestion select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .suggestion > .row { font-size: 13px; }

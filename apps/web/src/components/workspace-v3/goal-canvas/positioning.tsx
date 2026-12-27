@@ -92,6 +92,7 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
   const titles = body?.split('\n').filter(line => /^##\s+/.test(line)).map(line => line.replace(/^##\s+/, ''));
   const platformName = source && PLATFORMS[source.platform].name;
   return <PositionCanvas current={reconfirm || (canPlan && source) ? 5 : 4} complete={!canPlan && !reconfirm}
+    planPending={!!facts.stage && canPlan && !!source && !reconfirm}
     results={[current('audience', audience), platformName, source?.directions.join(' / '), '已定稿']} nodes={[
     current('audience', audience) && <p key="who">核心受众 · {audience}</p>,
     source && <p key="platform">主平台 · {PLATFORMS[source.platform].name}</p>,

@@ -48,7 +48,7 @@ export function LocalPlan({ draftId, version, position, busy, canPlan, hasGoal, 
   const source = { platform: 'youtube' as const, positioningVersionId: version, directions: [topicPrefix(position.topic, 80)],
     firstTitle: topicPrefix(position.topic, 120) };
   const planOnly = hasGoal && canPlan && !reconfirm && accounts.length === 1 && supportsSimulatedPlan(position.platform);
-  return <PositionCanvas current={5} complete={!canPlan && !reconfirm} results={localResults(position, true)} simulation
+  return <PositionCanvas current={5} planPending={planOnly} complete={!canPlan && !reconfirm} results={localResults(position, true)} simulation
     nodes={[...localNodes(position, true), <section key="account">
       {!planOnly && <>
       <small>模拟定位 · 已定稿</small>
