@@ -70,6 +70,10 @@ it('keeps report matching on the planned title while displaying only active same
   ] };
   const taken = { ...slot, state: 'taken', workItemId: 'w' };
   const facts = { businessId: 'b', slots: [slot, taken, { ...taken, title: null }, { ...taken, workItemId: 'd' }] } as GrowthSummary;
+  const loading = withWorkNames(facts, '正在读取作品名…');
+  expect(loading.slots[0]).toBe(slot);
+  expect(loading.slots[1]?.title).toBe('正在读取作品名…');
+  expect(loading.slots.map(planTitle)).toEqual([slot.title, slot.title, undefined, slot.title]);
   const view = withWorkNames(facts, library);
   expect(view.slots.map(row => row.title)).toEqual([slot.title, '新名', '新名', slot.title]);
   expect(view.slots.map(planTitle)).toEqual([slot.title, slot.title, undefined, slot.title]);

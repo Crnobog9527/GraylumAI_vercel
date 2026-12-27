@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { withWorkNames } from './writing/model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -82,9 +82,15 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
   const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
     && query.data.slots.some(slot => !!slot.workItemId);
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    enabled: !!hasWorks, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    enabled: !!hasWorks, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
-  const names = hasWorks && library.isFetchedAfterMount && !library.isError ? library.data : undefined;
+  // A failed refetch can also mark the query fetched after mount. Trust retained
+  // data only after a successful read in this keyed account view.
+  const [verified, setVerified] = useState(false);
+  if (!verified && hasWorks && library.isFetchedAfterMount && !library.isError && library.data) setVerified(true);
+  const failed = hasWorks && !verified && library.isError;
+  const names = !hasWorks ? undefined : verified && library.data ? library.data
+    : failed ? '作品名暂不可用' : '正在读取作品名…';
   const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
   if (membership.isError) return <main className={styles.pane}>
     <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>
@@ -95,7 +101,8 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
   if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
-  return <AccountArea view={view} origin={origin} paid={paid} facts={facts} />;
+  return <AccountArea view={view} origin={origin} paid={paid} facts={facts}
+    retryNames={failed ? () => void library.refetch() : undefined} />;
 }
 
 function LoopPage(props: LoopPageProps) {
@@ -109,8 +116,8 @@ function LoopPage(props: LoopPageProps) {
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid }: {
-  view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean;
+function AccountArea({ view, origin, facts, paid, retryNames }: {
+  view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
 }) {
   const { search } = useWorkspaceHistory();
   const { brand, tab, platform } = view;
@@ -136,6 +143,9 @@ function AccountArea({ view, origin, facts, paid }: {
         <AccountHeader view={view} origin={origin} sample={!facts} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
         <main key={JSON.stringify([tab, platform, slotId, scheduleDate])} className={styles.pane} data-workspace-pane="">
+          {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
+            作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
+          </p>}
           {loop && (!paid && tab === 'goals' && !facts?.stage
             ? <PositionStart businessId={brand.id} /> : <LoopPage {...loop} />)}
           {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}

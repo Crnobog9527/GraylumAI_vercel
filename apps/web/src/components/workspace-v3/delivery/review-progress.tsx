@@ -101,9 +101,10 @@ function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: Pla
   const missed = choices.find(row => row.status === '计划' && row.slot.plannedOn < facts.today);
   const published = choices.find(row => row.status === '已发布');
   const upcoming = choices.find(row => row.status === '计划');
+  const unnamed = sample && 'nameUnavailable' in sample.source;
   const choice = issue ?? (readOnly ? undefined : missed) ?? published ?? upcoming;
   if (sample) return <>
-    <p>打开模拟作品「{slotName(sample.source)}」，查看下一条的练习建议。</p>
+    <p>{unnamed ? '打开这条模拟作品' : <>打开模拟作品「{slotName(sample.source)}」</>}，查看下一条的练习建议。</p>
     <button type="button" onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看练习建议</button>
   </>;
   if (!choice) return <p>先核对发布计划，等作品有了真实数据再判断。</p>;
