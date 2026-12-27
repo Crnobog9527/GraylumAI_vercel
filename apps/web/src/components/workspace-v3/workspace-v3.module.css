@@ -18,8 +18,20 @@
 .frame :is(a, button):focus-visible { outline: 2px solid #262626; outline-offset: 2px; }
 .frame button { cursor: pointer; }
 
+.sidebar { display: none; }
+.mobileProfile { display: flex; flex-direction: row-reverse; align-items: center; gap: 10px; }
+.mobileProfile .credits { padding: 5px 11px; border: 1px solid #e8e8e8; border-radius: 8px; font-size: 12px; white-space: nowrap; }
+.railFoot { display: flex; align-items: center; gap: 2px; padding: 4px; }
+.railFoot :is(a, button) {
+  display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border-radius: 8px;
+  color: #444; font-size: 13px; font-variant-numeric: tabular-nums; flex: none;
+}
+.railFoot :is(a, button):hover { background: rgba(255,255,255,.8); }
+.railFoot .profile { flex: 1; min-width: 0; padding: 0 6px 0 2px; gap: 8px; }
+.railFoot .avatar { width: 26px; height: 26px; }
+.railFoot .nickname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.railFoot small { flex: none; color: #6a5118; font-size: 12px; }
 .topEnd { display: flex; align-items: center; gap: 10px; }
-.credits { padding: 5px 11px; border: 1px solid #e8e8e8; border-radius: 8px; font-size: 12px; white-space: nowrap; }
 .avatar { display: block; flex: none; width: 30px; height: 30px; border-radius: 50%; }
 .avatarImage {
   display: grid; place-items: center; width: 100%; height: 100%; border-radius: inherit;
@@ -27,6 +39,7 @@
 }
 
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px 8px; }
+.center:only-child { grid-column: 1 / -1; }
 .center {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(2, 4, 26, .04); container-type: inline-size;
@@ -60,12 +73,6 @@
 .tabs a[aria-current] { border-bottom-color: #262626; color: #262626; font-weight: 500; }
 .headerEnd { display: flex; flex: none; align-items: center; gap: 10px; margin-left: auto; }
 .sample { padding: 2px 8px; border-radius: 6px; background: #f4efe3; color: #6a5118; font-size: 12px; white-space: nowrap; }
-.oldVersion {
-  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px; border: 1px solid #e5e5e5; border-radius: 8px;
-  font-size: 13px; white-space: nowrap;
-}
-.oldVersion:hover { background: #faf9f5; }
-
 .placeholder { padding: 20px 22px; border: 1px solid #e9e6de; border-radius: 14px; }
 .placeholder :is(h2, h3) { margin: 0 0 4px; font-size: 17px; font-weight: 600; line-height: 1.4; }
 .placeholder p { margin: 0; color: #6b6b6b; }
@@ -108,16 +115,18 @@
   display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid #e9e6de; border-radius: 10px;
   color: #444; font-size: 14px;
 }
-.sheetAction {
-  display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 10px;
-  background: #262626; color: #fff; font-size: 15px; font-weight: 500; text-decoration: none;
-}
 @media (min-width: 768px) {
   .sheet { inset: 18vh auto auto max(16px, calc(50% - 220px)); width: 440px; border: 0; border-radius: 16px; padding: 20px; }
 }
 
 /* A computer: the left column, and a header that gives up labels as its panel gets narrower. */
-@media (min-width: 1200px) { .body { grid-template-columns: 292px minmax(0, 1fr); } }
+@media (min-width: 1200px) {
+  .body { grid-template-columns: 284px minmax(0, 1fr); }
+  .mobileProfile { display: none; }
+  .sidebar { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .sidebar > aside { flex: 1; }
+  .railFoot { margin-top: auto; }
+}
 @container (max-width: 980px) {
   .accountHeader { gap: 10px; padding: 0 14px; }
   .tabs a { padding: 0 9px; }
@@ -144,7 +153,6 @@
   .back { height: 44px; }
   .accountName { font-size: 14px; }
   .accountName button { height: 44px; }
-  .oldVersion { height: 44px; border-color: transparent; padding: 0 4px; }
   .tabs { display: none; }
   .bottomTabs {
     flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(max-content, 1fr); padding: 5px 4px env(safe-area-inset-bottom, 0px);
@@ -157,11 +165,6 @@
   .bottomTabs a[aria-current] { color: #262626; font-weight: 600; }
   .bottomTabs a:focus-visible { outline-offset: -2px; }
   .bottomTabs span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-/* The smallest phones: the account's name needs the room (回到旧版 is in the menu too). */
-@media (max-width: 374px) {
-  .oldVersion { position: relative; justify-content: center; min-width: 44px; }
-  .oldVersion span { position: absolute; clip-path: inset(50%); }
 }
 /* Where the site's top bar shows its menu button (639px and below), the button's sheet holds every page of the site. */
 @media (max-width: 639px) {

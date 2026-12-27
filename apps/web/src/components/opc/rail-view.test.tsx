@@ -90,3 +90,11 @@ it('lists the main pages in the top bar, 发布排期 and 数据复盘 only with
   // 集成 is reached from 个人中心, which stays marked on the integrations page.
   expect(renderToStaticMarkup(<GlobalHeader area="integrations"/>)).toMatch(/<a aria-current="page" href="\/app\/profile">个人中心<\/a>/);
 });
+
+it('keeps the discussion link to an unfinished positioning draft', () => {
+  const html = renderToStaticMarkup(<RailStrategyRow draftId="sim-draft" accountName="号" confirmed={false}
+    menuOpen menuPosition={menuPosition}/>);
+  expect(html).toContain('href="/app/positioning/sim-draft"');
+  expect(html).toContain('回到策略讨论');
+  expect(html).not.toContain('模拟报告不能改定位');
+});

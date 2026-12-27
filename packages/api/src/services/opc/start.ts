@@ -3,6 +3,7 @@ import {z} from "zod";
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {isEmailVerified} from '../../lib/auth';
 import {readPositioningProfileEntitlement} from '../membershipEntitlements';
+import { simulationAllowed, simulationRegistration } from '../firstLoopAccess';
 const uuid = z.string().uuid();
 export const opcStart = z
   .object({
@@ -23,6 +24,10 @@ export async function startWithPositioningProfileLimit<T>(
   const input = opcStart.parse(value);
   const auth = await user.auth.getUser();
   if (auth.error || !auth.data.user || !isEmailVerified(auth.data.user)) throw new Error('OPC_AUTH_REQUIRED');
+  if (input.registration === simulationRegistration &&
+    (input.mode !== 'manual' || input.businessId || input.businessName || !await simulationAllowed(admin, auth.data.user.id))) {
+    throw new Error('OPC_AUTH_REQUIRED');
+  }
   const entitlement = await readPositioningProfileEntitlement(admin, auth.data.user.id);
   return rpc('opc_start_b1', {
     p_request_id: input.requestId,

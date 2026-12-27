@@ -14,7 +14,7 @@ BEGIN
  -- null but whose adopted plan already declared a type.
  previous_type:=opc_item_content_type(NEW.work_item_id);
  IF NEW.content_type IS DISTINCT FROM previous_type AND
-  (EXISTS(SELECT 1 FROM opc_content_versions WHERE work_item_id=NEW.work_item_id) OR
+  (EXISTS(SELECT 1 FROM opc_content_versions WHERE work_item_id=NEW.work_item_id AND kind<>'copy') OR
    EXISTS(SELECT 1 FROM opc_publication_ui WHERE work_item_id=NEW.work_item_id AND status='published'))
  THEN RAISE EXCEPTION 'OPC_LIBRARY_INVALID';END IF;
  RETURN NEW;

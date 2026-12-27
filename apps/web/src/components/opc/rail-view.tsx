@@ -29,16 +29,17 @@ type Click = (event: SyntheticEvent<HTMLElement>) => void;
  * 数据复盘 (both while the data review is switched on, `dataReview`) and 功能广场; 集成 is reached from 个人中心. A phone's bar keeps
  * 首页, 对话 and 个人中心, plus 资料库 and 数字分身 together where the studio is available.
  */
-export function GlobalHeader({ area, onOpenNav, end, dataReview = false }: { area: RailArea; onOpenNav?: () => void; end?: ReactNode;
-  dataReview?: boolean }) {
+export function GlobalHeader({ area, onOpenNav, end, dataReview = false, libraryHref = '/app/library', chatHref = '/app/positioning' }: {
+  area: RailArea; onOpenNav?: () => void; end?: ReactNode; libraryHref?: string;
+  chatHref?: string; dataReview?: boolean }) {
   const studio = useAvatarVideoNav();
   const at = (...areas: RailArea[]) => areas.includes(area) ? 'page' as const : undefined;
   return <header className={styles.global}>
     <Link prefetch={false} href="/app" className={styles.brand}><img src="/graylum-logo.png" alt="" />Graylum</Link>
     <button type="button" className={styles.mobileGlobalMenu} aria-label="打开导航" onClick={onOpenNav}><Grid2X2 size={17}/></button>
     <nav aria-label="全局导航" className={studio ? styles.studioNav : undefined}><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
-      <Link prefetch={false} href="/app/positioning" aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
-      <Link prefetch={false} href="/app/library" className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
+      <Link prefetch={false} href={chatHref} aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
+      <Link prefetch={false} href={libraryHref} className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
         资料库</Link>
       {studio && <a href="/app/avatar-video" aria-current={at('avatar-video')}>数字分身</a>}
       {dataReview && <Link prefetch={false} href="/app/publish-schedule" className={styles.wideOnly} aria-current={at('schedule')}>
@@ -151,10 +152,11 @@ export function RailAccount({ name, open, onToggle, renaming, renameValue, onRen
  * the others link to the unfinished positioning draft ("进行中").
  */
 export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, reviewNote = '', onOpen, menuOpen, menuPosition, onOpenMenu, onView,
-  opening = false, onBackToDiscussion, active = false, onDelete }: {
+  opening = false, discussionNotice, onBackToDiscussion, active = false, onDelete }: {
   draftId: string; accountName: string; confirmed: boolean; statusLabel?: string; reviewNote?: string; onOpen?: () => void;
   /** The positioning on screen (rail-active-draft.ts). */ active?: boolean;
-  menuOpen: boolean; menuPosition: CSSProperties; onOpenMenu?: Click; onView?: () => void; opening?: boolean; onBackToDiscussion?: () => void;
+  menuOpen: boolean; menuPosition: CSSProperties; onOpenMenu?: Click; onView?: () => void;
+  opening?: boolean; discussionNotice?: string; onBackToDiscussion?: () => void;
   /** A strategy still in progress can be deleted with its conversation (Owner 2026-12-20, g-graylum#1182). */
   onDelete?: () => void;
 }) {
@@ -170,8 +172,9 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
     {menuOpen&&<div className={styles.workMenu} style={menuPosition} role="menu">
       {confirmed&&<button role="menuitem" onClick={onView}>查看或修改定位</button>}
       {confirmed
-        ?<button role="menuitem" disabled={opening} onClick={onBackToDiscussion}>{opening?'正在打开…':'回到策略讨论'}</button>
+        ?<button role="menuitem" disabled={opening||!!discussionNotice} onClick={onBackToDiscussion}>{opening?'正在打开…':'回到策略讨论'}</button>
         :<Link prefetch={false} role="menuitem" href={draftHref}>回到策略讨论</Link>}
+      {confirmed&&discussionNotice&&<small>{discussionNotice}</small>}
       {!confirmed&&onDelete&&<button role="menuitem" className={styles.danger} onClick={onDelete}>删除对话</button>}
     </div>}</div>;
 }

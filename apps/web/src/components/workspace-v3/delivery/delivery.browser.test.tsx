@@ -1,0 +1,410 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { chromium, expect as browserExpect, type Browser } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
+
+const id = (n: number) => '60000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const businessId = id(1);
+const brand = { id: businessId, name: '手作', asOf: '2026-12-26', works: [],
+  platforms: [{ platform: 'instagram', name: '手作', handle: null, fans: 55, weekNewFans: null, readOn: null }] };
+const fixture = `
+  const log = window.deliveryLog = [];
+  const businessId = '${businessId}';
+  const workItemId = '${id(2)}';
+  const item = { workItemId, sourceAvailable: true, contentType: 'video', archived: false, deleted: false, content: [
+    { id: '${id(3)}', kind: 'script', version: 3, status: 'final', body: '已存的正文', contentAvailable: true, sourceAvailable: true }
+  ] };
+  const readSummary = trpc.growth.summary.useQuery;
+  const args = new URLSearchParams(location.search);
+  if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
+  const reviewing = args.get('tab') === 'review' || args.has('receipt');
+  const attempt = { id: '${id(8)}', publicationId: '${id(6)}', targetSlotId: '${id(7)}', revision: 4,
+    platform: 'instagram', state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
+  const platforms = args.has('multi') ? ['instagram', 'tiktok'] : args.has('wrongKind') ? ['youtube'] : ['instagram'];
+  if (args.has('wrongKind')) {
+    item.contentType = 'image_text';
+    item.content[0].kind = 'brief';
+  }
+  if (args.has('noBody')) item.content = [];
+  let tries = args.has('accepted') ? [attempt] : [];
+  let refresh;
+  trpc.growth.summary.useQuery = input => {
+    const [, setVersion] = useSummaryState(0);
+    refresh = () => setVersion(v => v + 1);
+    const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
+    const failed = args.has('failureAfter') && log.includes('check');
+    return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
+      publications: reviewing || failed ? platforms.map(platform => ({
+        id: platform === 'tiktok' ? '${id(9)}' : '${id(6)}', workItemId, platform,
+        publishedAt: args.has('clock') ? '2026-12-26T23:47:00Z' : null,
+        state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
+      })) : [],
+      slots: [
+        { id: '${id(7)}', workItemId: null, revision: moved ? 2 : 1, title: '周日手作', state: 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: ['instagram'] },
+        { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
+      ]
+    });
+  };
+  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [item] }] }] }) };
+  trpc.growth.workCopy = { useQuery: () => answer({ copy: {
+    id: '${id(4)}', title: args.has('noTitle') ? '' : '一起来做手工', description: '', version: 2,
+  } }) };
+  trpc.growth.simulatePublication = { useMutation: () => ({ mutateAsync: async cmd => {
+    log.push(cmd);
+    if (args.has('move') && localStorage.getItem('moved') && cmd.target?.expectedRevision !== 2) {
+      throw new Error('GROWTH_VERSION_CONFLICT');
+    }
+    if (args.has('refuse')) {
+      item.content[0] = { ...item.content[0], version: 4, id: '${id(10)}', body: '另一个窗口刚保存的新稿' };
+      throw new Error('GROWTH_VERSION_CONFLICT');
+    }
+    if (args.has('commit')) {
+      const state = cmd.result?.kind || cmd.decision;
+      tries = [{ ...attempt, state }];
+    }
+    throw new Error('response lost');
+  } }) };
+  trpc.growth.decideReview = trpc.growth.simulatePublication;
+  trpc.growth.settleTry = trpc.growth.simulatePublication;
+  trpc.growth.simulationReceipt = { useQuery: input => {
+    if (input.businessId === businessId && input.publicationId === '${id(9)}') return answer({ contentVersion: 4, copyVersion: 3 });
+    if (input.businessId !== businessId || input.publicationId !== '${id(6)}') throw Error('wrong receipt');
+    return args.has('missing') ? { isError: true } : answer({ contentVersion: 2, copyVersion: 1 });
+  } };
+  trpc.useUtils = () => ({ growth: { summary: { invalidate: async () => { log.push('check'); refresh(); } } } });
+`;
+
+let browser: Browser;
+let html: string;
+beforeAll(async () => {
+  html = await buildWorkspacePage(fixture);
+  browser = await chromium.launch({ headless: true });
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+it('reviews the selected date and rechecks then reuses the identical simulation after a lost response', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 340, height: 780, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all');
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await click('下一个月');
+    await browserExpect(page.getByRole('heading', { name: '2027年1月' })).toBeVisible();
+    await click('今天');
+    await click('周');
+    await click('12月26日 周六 · Instagram · 周末手作 · 计划');
+    await browserExpect(page.getByText('已存的正文')).toHaveCount(0);
+    await browserExpect(page.getByText('已保存正文 · 第 3 版')).toBeVisible();
+    await click('预览模拟发布');
+    await browserExpect(page.getByText('已存的正文')).toBeVisible();
+    await browserExpect(page.getByText('模拟发布 · 不会发到平台，不扣积分')).toBeVisible();
+    await browserExpect(page.getByText(/视频.*未附成片/)).toBeVisible();
+    await click('返回修改');
+    const read = () => page.evaluate(() => (window as unknown as { deliveryLog: unknown[] }).deliveryLog);
+    expect(await read()).toEqual([]);
+    await click('预览模拟发布');
+    await click('确认模拟发布');
+    await click('重试同一次模拟');
+    await browserExpect(page.getByRole('button', { name: '重试同一次模拟' })).toBeVisible();
+    const log = await read();
+    expect(log[0]).toMatchObject({ businessId, workItemId: id(2), contentVersionId: id(3), copyVersionId: id(4),
+      slotId: id(5), platform: 'instagram', requestId: expect.any(String) });
+    expect(log).toEqual([log[0], 'check', log[0], 'check']);
+    expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=all');
+    await click('查看单条复盘');
+    await click('预览下一条');
+    await click('确认采纳');
+    await click('重试同一决定');
+    await browserExpect(page.getByRole('button', { name: '重试同一决定' })).toBeVisible();
+    const decisions = await read();
+    expect(decisions[0]).toMatchObject({ publicationId: id(6), target: { kind: 'slot', id: id(7), expectedRevision: 1, contentVersionId: null, copyVersionId: null },
+      decision: 'accepted', basis: { watchedVideo: false, comparedPosts: 0, facts: [] } });
+    expect(decisions).toEqual([decisions[0], 'check', decisions[0], 'check']);
+    expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60000);
+
+it('reopens the exact receipt in schedule and review and retries withdrawal without a second decision', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 360, height: 780, summary: { source: 'live', brands: [brand] } });
+  try {
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&slot=' + id(5) + '&tab=';
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+    const main = page.getByRole('main');
+    await page.goto(base + 'schedule&receipt');
+    await browserExpect(main).toContainText('正文第 2 版 · 标题和简介第 1 版');
+    await browserExpect(main).not.toContainText('正文第 3 版');
+    await page.goto(base + 'schedule&receipt&missing');
+    await browserExpect(main).toContainText('暂时无法核对原稿版本');
+    await browserExpect(page.getByRole('button', { name: '预览模拟发布' })).toHaveCount(0);
+    await page.goto(base + 'review&accepted');
+    await browserExpect(main).toContainText('Instagram · 单条复盘');
+    await browserExpect(main).toContainText('正文第 2 版 · 标题和简介第 1 版');
+    await browserExpect(main).toContainText('Instagram · 周末手作');
+    for (const text of ['从这条看出来的', '用到下一条', '怎么做', '依据', '练习建议，没有真实数据，也没有观看成片', '看哪个数', '观察播放量'])
+      await browserExpect(main).toContainText(text);
+    await browserExpect(main).toContainText('周日手作');
+    await click('撤回采纳');
+    await click('取消');
+    const read = () => page.evaluate(() => (window as unknown as { deliveryLog: unknown[] }).deliveryLog);
+    expect(await read()).toEqual([]);
+    await click('撤回采纳');
+    await click('确认撤回');
+    await click('重试同一次撤回');
+    await browserExpect(page.getByRole('button', { name: '重试同一次撤回' })).toBeVisible();
+    const log = await read();
+    expect(log[0]).toEqual({ businessId, tryId: id(8), expectedRevision: 4, result: { kind: 'withdrawn' }, requestId: expect.any(String) });
+    expect(log).toEqual([log[0], 'check', log[0], 'check']);
+    expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60000);
+
+it('uses the refreshed decision after lost replies, including withdraw then reject without reusing the old acceptance', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=all&commit');
+    await click('查看单条复盘');
+    await click('预览下一条');
+    await click('确认采纳');
+    await click('撤回采纳');
+    await click('确认撤回');
+    await browserExpect(page.getByRole('main')).toContainText('已撤回');
+    await browserExpect(page.getByRole('button', { name: '打开下一条' })).toHaveCount(0);
+    await click('不采纳');
+    await browserExpect(page.getByRole('main')).toContainText('没有采纳');
+    const log = await page.evaluate(() => (window as unknown as { deliveryLog: unknown[] }).deliveryLog);
+    expect(log).toMatchObject([
+      { decision: 'accepted', target: { id: id(7) } }, 'check', { result: { kind: 'withdrawn' } }, 'check',
+      { decision: 'rejected', target: null }, 'check',
+    ]);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('keeps the exact platform across schedule and review and blocks a YouTube image post', async () => {
+  const platforms = ['instagram', 'tiktok', 'youtube'].map(platform => ({ ...brand.platforms[0], platform }));
+  const summary = { source: 'live', brands: [{ ...brand, platforms }] };
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all&slot=' + id(5);
+    const main = page.getByRole('main');
+    const click = (name: string) => main.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+    await page.goto(base + '&multi&receipt');
+    await click('TikTok');
+    await browserExpect(main).toContainText('正文第 4 版 · 标题和简介第 3 版');
+    await click('看复盘');
+    await browserExpect(main).toContainText('TikTok · 单条复盘');
+    await browserExpect(main).toContainText('正文第 4 版 · 标题和简介第 3 版');
+    await browserExpect(main).toContainText('当前平台没有可用的下一条安排');
+    await browserExpect(main).not.toContainText('Instagram');
+    await page.goto(base + '&wrongKind');
+    await browserExpect(main).toContainText('YouTube 需要视频作品');
+    await browserExpect(main.getByRole('button', { name: '预览模拟发布' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('shows previous receipts and accepted advice without offering any new writes after membership expires', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&expired&platform=all&slot=' + id(5) + '&tab=';
+    const main = page.getByRole('main');
+    const writes = main.getByRole('button', { name: /就做这条|模拟发布|编辑|撤回|采纳|预览下一条/ });
+    await page.goto(base + 'schedule');
+    await browserExpect(main).toContainText('尚未发布');
+    await browserExpect(writes).toHaveCount(0);
+    await main.getByRole('button', { name: '收起作品卡' }).click({ timeout: 4000 });
+    await main.getByRole('button', { name: '12月27日 周日 · Instagram · 周日手作 · 计划' }).click({ timeout: 4000 });
+    await browserExpect(main).toContainText('尚未开始');
+    await browserExpect(writes).toHaveCount(0);
+    await page.goto(base + 'schedule&receipt&accepted');
+    await browserExpect(main).toContainText('正文第 2 版 · 标题和简介第 1 版');
+    await main.getByRole('button', { name: '看复盘' }).click({ timeout: 4000 });
+    await browserExpect(main).toContainText('先给观众看结果');
+    await browserExpect(main).toContainText('已采纳 · 待验证');
+    await browserExpect(writes).toHaveCount(0);
+    await page.goto(base + 'review');
+    await browserExpect(main).toContainText('订阅后可以为下一条采纳建议');
+    await browserExpect(writes).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('distinguishes simulated, real and unresolved results across platforms without moving the calendar', async () => {
+  const platforms = ['instagram', 'tiktok'].map(platform => ({ ...brand.platforms[0], platform }));
+  const summary = { source: 'live', brands: [{ ...brand, platforms }] };
+  const { page, errors, close } = await openTab(browser, html, { width: 1440, height: 940, summary });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all&receipt&multi';
+    const chip = (status: string) => page.getByRole('button', { name: '12月26日 周六 · Instagram、TikTok · 周末手作 · ' + status });
+    const dialog = page.getByRole('dialog', { name: '作品卡' });
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await page.goto(base);
+    const simulated = chip('模拟成功');
+    await browserExpect(simulated).toHaveCSS('height', '47px');
+    await browserExpect(simulated).toHaveCSS('border-top-style', 'dashed');
+    await browserExpect(simulated).toHaveCSS('background-color', 'rgb(252, 249, 241)');
+    await browserExpect(simulated).toContainText('模拟');
+    await browserExpect(simulated.locator('svg')).toHaveCount(3);
+    await page.goto(base + '&real');
+    await browserExpect(chip('已发布')).toHaveCSS('background-color', 'rgb(250, 246, 235)');
+    await browserExpect(chip('已发布')).toHaveCSS('border-top-style', 'solid');
+    await chip('已发布').click();
+    await browserExpect(dialog).toContainText('已发布');
+    await browserExpect(dialog.getByText('刷新结果')).toHaveCount(0);
+    await browserExpect(dialog.getByText('预览模拟发布')).toHaveCount(0);
+    await page.goto(base + '&state=unknown');
+    const unresolved = chip('结果待核');
+    await browserExpect(unresolved).toHaveCSS('border-top-color', 'rgb(180, 83, 42)');
+    const before = await unresolved.boundingBox();
+    await unresolved.click();
+    await browserExpect(dialog).toBeVisible();
+    expect(await unresolved.boundingBox()).toEqual(before);
+    await browserExpect(dialog).toContainText('结果待核');
+    await browserExpect(dialog).toContainText('模拟成功');
+    await browserExpect(dialog.getByText('预览模拟发布')).toHaveCount(0);
+    await click('刷新结果');
+    await page.keyboard.press('Escape');
+    await browserExpect(dialog).toHaveCount(0);
+    expect(await unresolved.boundingBox()).toEqual(before);
+    await page.goto(base + '&state=failed');
+    await chip('上次没成功').click();
+    await browserExpect(dialog).toContainText('上次没成功');
+    await click('重新预览');
+    await browserExpect(dialog).toContainText('Instagram · 视频脚本');
+    await click('返回修改');
+    await browserExpect(dialog).toContainText('上次没成功');
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all&failureAfter&slot=' + id(5));
+    await click('预览模拟发布');
+    await click('确认模拟发布');
+    await browserExpect(dialog).toContainText('上次没成功');
+    await browserExpect(dialog.getByText('重新预览')).toBeVisible();
+    await browserExpect(dialog.getByText('重试同一次模拟')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('opens the requested empty day and distinguishes a missing title from a missing manuscript', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 340, height: 780, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all';
+    await page.goto(base + '&date=2027-01-05');
+    await browserExpect(page.getByText('1月5日没有安排')).toBeVisible();
+    await browserExpect(page.getByRole('heading', { name: '2027年1月' })).toBeVisible();
+    await page.getByRole('button', { name: '周', exact: true }).click();
+    await browserExpect(page.getByRole('heading', { name: '1月4日 – 1月10日' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: '作品卡' });
+    await page.goto(base + '&slot=' + id(5) + '&noBody');
+    await browserExpect(dialog).toContainText('缺少已保存的正文');
+    await browserExpect(dialog).toContainText('已保存标题');
+    await browserExpect(dialog.getByText('预览模拟发布')).toHaveCount(0);
+    await page.goto(base + '&slot=' + id(5) + '&noTitle');
+    await browserExpect(dialog).toContainText('缺少已保存的标题');
+    await browserExpect(dialog).toContainText('已保存正文');
+    await browserExpect(dialog.getByText('预览模拟发布')).toHaveCount(0);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.goto(base + '&slot=' + id(7));
+    await browserExpect(dialog).toContainText('计划 12月27日 周日 · 待定方向 · Instagram');
+    await browserExpect(dialog.getByText('就做这条')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('re-reads a stale preview and never offers a replay after an explicit refusal', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&slot=' + id(5) + '&refuse&platform=all&tab=';
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await page.goto(base + 'schedule');
+    await browserExpect(dialog.getByRole('button', { name: 'Instagram' })).toHaveCount(0);
+    await click('预览模拟发布');
+    await click('确认模拟发布');
+    await browserExpect(dialog).toContainText('稿件有新版本，请重新预览');
+    await browserExpect(dialog).not.toContainText('结果待核');
+    await click('重新预览');
+    await browserExpect(dialog).toContainText('正文 · 第 4 版');
+    await browserExpect(dialog).toContainText('另一个窗口刚保存的新稿');
+    await page.goto(base + 'review');
+    await click('预览下一条');
+    await click('确认采纳');
+    await browserExpect(page.getByText('未保存。下一条的安排有变化，请重新预览。')).toBeVisible();
+    await browserExpect(page.getByText('重试同一决定')).toHaveCount(0);
+    await page.goto(base + 'review&accepted');
+    await click('撤回采纳');
+    await click('确认撤回');
+    await browserExpect(page.getByText('撤回未执行。记录已更新，请重新核对。')).toBeVisible();
+    await browserExpect(page.getByText('重试同一次撤回')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('renders each hour and an untimed plan together with the actual off-grid publication clock', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=';
+    await page.goto(base + 'schedule&receipt&real&clock');
+    const calendar = page.getByRole('region', { name: '发布排期表' });
+    await browserExpect(calendar.getByText('12月1日', { exact: true })).toBeVisible();
+    await calendar.getByRole('button', { name: '周', exact: true }).click();
+    await browserExpect(calendar.getByText(/^([89]|1[0-9]|2[0-2]):00$/)).toHaveCount(15);
+    await browserExpect(calendar.getByText('23:47 已发布', { exact: true })).toBeVisible();
+    await browserExpect(calendar.getByText('周日手作')).toBeVisible();
+    await page.goto(base + 'review');
+    await page.getByRole('button', { name: '查看练习建议' }).click();
+    await browserExpect(page.getByRole('main')).toContainText('Instagram · 单条复盘');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('refuses a rescheduled target from a second tab and requires a fresh preview', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&slot=' + id(5) + '&move&commit&platform=all&tab=review';
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto(base);
+    await button('预览下一条').click();
+    await browserExpect(page.getByRole('main')).toContainText('将带到 12月27日 周日');
+    const other = await page.context().newPage();
+    await other.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
+    await other.goto(ORIGIN);
+    await other.evaluate(() => localStorage.setItem('moved', 'yes'));
+    await button('确认采纳').click();
+    await browserExpect(page.getByRole('alert')).toContainText('下一条的安排有变化，请重新预览');
+    await browserExpect(button('确认采纳')).toHaveCount(0);
+    await browserExpect(page.getByRole('combobox')).toContainText('12月28日 周一');
+    await button('预览下一条').click();
+    await browserExpect(page.getByRole('main')).toContainText('将带到 12月28日 周一');
+    await button('确认采纳').click();
+    await browserExpect(page.getByRole('main')).toContainText('已带到 12月28日 周一');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);

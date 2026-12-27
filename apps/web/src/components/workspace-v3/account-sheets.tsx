@@ -1,9 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { OLD_WORKSPACE_PATH } from './global-menu';
 import { PlatformIcon } from './platform-icon';
 import { PLATFORM_IDS, PLATFORMS } from './platforms';
 import { workspaceHistory, type WorkspaceSheet } from './workspace-history';
@@ -47,11 +45,10 @@ export function AccountSheets({ sheet, brands, brand, onBrand }: {
       <Sheet open={sheet === 'platforms'} onOpenChange={close}>
         <SheetContent tone="light" side="bottom" className={styles.sheet}>
           <SheetTitle className={styles.sheetTitle}>添加平台</SheetTitle>
-          <SheetDescription className={styles.sheetNote}>新版的添加平台还在制作，现在不能在这里添加。要连接账号，请先到旧版。</SheetDescription>
+          <SheetDescription className={styles.sheetNote}>新版的添加平台还在制作，现在不能在这里添加。</SheetDescription>
           <ul className={styles.sheetPlatforms} aria-label="还没添加的平台">
             {missing.map(id => <li key={id}><PlatformIcon platform={id} size={18} />{PLATFORMS[id].name}</li>)}
           </ul>
-          <Link replace prefetch={false} href={OLD_WORKSPACE_PATH} className={styles.sheetAction}>去旧版</Link>
         </SheetContent>
       </Sheet>
     </>

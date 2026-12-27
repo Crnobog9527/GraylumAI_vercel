@@ -41,3 +41,11 @@ describe('pressing a platform card', () => {
     expect(viewFromCard({ tab: null, platform: 'tiktok' }, 'tiktok')).toEqual({ tab: 'goals', platform: 'tiktok' });
   });
 });
+
+it('keeps valid dates only on the schedule page', () => {
+  const view = { businessId: 'sample-bakery', tab: 'schedule', platform: 'tiktok' } as const;
+  expect(workspaceHref({ ...view, scheduleDate: '2028-02-29' })).toBe(workspaceHref(view) + '&date=2028-02-29');
+  expect(workspaceHref({ ...view, scheduleDate: '2026-02-29' })).toBe(workspaceHref(view));
+  expect(workspaceHref({ ...view, scheduleDate: '2026-12-28&slot=x' })).toBe(workspaceHref(view));
+  expect(workspaceHref({ ...view, tab: 'topics', scheduleDate: '2026-12-27' })).not.toContain('date=');
+});

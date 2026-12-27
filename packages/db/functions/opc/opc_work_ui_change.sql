@@ -23,7 +23,7 @@ BEGIN
  SELECT * INTO saved FROM opc_library_requests WHERE actor_id=p_actor_id AND request_id=p_request_id;
  IF FOUND THEN IF saved.payload<>payload THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;RETURN saved.result;END IF;
  SELECT i.* INTO item FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
-  WHERE i.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,i.source_version_id) FOR UPDATE OF i;
+  WHERE i.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,i.source_version_id) FOR NO KEY UPDATE OF i;
  IF NOT FOUND THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT * INTO state FROM opc_work_ui WHERE actor_id=p_actor_id AND work_item_id=p_work_item_id FOR UPDATE;
  IF FOUND THEN
@@ -48,6 +48,7 @@ BEGIN
    INSERT INTO opc_item_edits(work_item_id,revision,title,brief,day,content_type)
    VALUES(p_work_item_id,2,trim(p_name),item.brief,item.day,opc_item_content_type(p_work_item_id)) RETURNING * INTO ed;
   END IF;
+  PERFORM 1 FROM profiles WHERE id=p_actor_id FOR KEY SHARE;
   UPDATE artifact_projects SET work_title=trim(p_name) WHERE id=p_work_item_id AND actor_id=p_actor_id;
   SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','work_item','projectId',item.account_project_id,'workItemId',item.work_item_id);
   SELECT coalesce(max(revision),0) INTO n FROM runtime_scope_material WHERE session_id=s.id;

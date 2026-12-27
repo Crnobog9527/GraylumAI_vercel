@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { displayDate } from '../display-date';
 import { useRef, useState } from 'react';
 import { trpc } from '@/trpc/client';
 import { profileTabHref } from '@/lib/profile-tabs';
@@ -145,7 +146,8 @@ function Interview() {
             {phase === 'plan' && facts && strategy && <FirstPlan summary={facts} businessId={facts.businessId} subscribed={paid}
               positioningVersionId={report.id} goalVersion={facts.goals[0]!.version} platform="instagram" directions={strategy.directions}
               firstTitle={report.sample} save={input => save({ kind: 'plan', input })}/>}
-            {phase === 'done' && facts && <p role="status">已确认 {facts.slots.length} 个模拟计划位。第一条 · {facts.slots[0]?.plannedOn} {facts.slots[0]?.title}</p>}
+            {phase === 'done' && facts && <p role="status">已确认 {facts.slots.length} 个模拟计划位。
+              {facts.slots[0] && <>第一条 · {displayDate(facts.slots[0].plannedOn)} {facts.slots[0].title}</>}</p>}
           </>}
       </div>
     </section>

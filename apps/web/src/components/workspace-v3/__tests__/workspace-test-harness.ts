@@ -31,6 +31,7 @@ const STUBS: Record<string, string> = {
     import { useState as useSummaryState } from 'react';
     const answer = data => ({ data, isFetchedAfterMount: data !== undefined, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
+      firstLoop: { access: { useQuery: () => answer(null) } },
       workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, isError: true, isFetchedAfterMount: true, error: new Error('x') }
         : answer(window.testAccess) },
         summary: { useQuery: (_, options) => {
@@ -61,8 +62,11 @@ export async function buildWorkspacePage(extraClient = ""): Promise<string> {
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
-        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null} }) } };
-        trpc.opc = { businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
+        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26',
+          days:[], goals:[], slots:[], lessons:[], tries:[], publications:[], connections:[], undated:[], waiting:[] } }) } };
+        trpc.user.getEntitlements = { useQuery: () => answer({ level: 'pro' }) };
+        trpc.useUtils = () => ({});
+        trpc.opc = { catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
       ` + extraClient;
       if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
       if (id !== entry) return undefined;
@@ -94,6 +98,9 @@ export async function openTab(browser: Browser, html: string, options: { width?:
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => route.request().isNavigationRequest()
     ? route.fulfill({ contentType: 'text/html', body: html }) : route.fulfill({ status: 204, body: '' }));
+  await page.route('**/graylum-logo.png', route => route.fulfill({
+    path: fileURLToPath(new URL('../../../../public/graylum-logo.png', import.meta.url)),
+  }));
   const access = 'access' in options ? options.access : { enabled: true };
   await page.addInitScript(value => { Object.assign(window, value); }, { testAccess: access, testSummary: options.summary });
   return { page, errors, close: () => context.close() };

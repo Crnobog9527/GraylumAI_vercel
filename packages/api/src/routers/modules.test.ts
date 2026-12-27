@@ -301,12 +301,12 @@ function createModulesCaller(rows: ModuleRow[] = []) {
   const supabasePublic = {
     from(table: string) {
       operations.push({ op: 'from', table });
-      const filters: Array<{ column: string; value: unknown }> = [];
+      const filters: Array<{ column: string; value: unknown; exclude?: boolean }> = [];
       const orders: Array<{ column: string; ascending?: boolean }> = [];
 
       const executeRows = () => {
         const filtered = rows.filter((row) =>
-          filters.every((filter) => row[filter.column] === filter.value),
+          filters.every((filter) => (row[filter.column] === filter.value) !== !!filter.exclude),
         );
 
         return [...filtered].sort((a, b) => {
@@ -324,6 +324,11 @@ function createModulesCaller(rows: ModuleRow[] = []) {
       const builder = {
         select(columns: string, options?: unknown) {
           operations.push({ op: 'select', columns, options });
+          return builder;
+        },
+        neq(column: string, value: unknown) {
+          operations.push({ op: 'neq', column, value });
+          filters.push({ column, value, exclude: true });
           return builder;
         },
         eq(column: string, value: unknown) {
@@ -371,6 +376,7 @@ function createModulesCaller(rows: ModuleRow[] = []) {
 describe('modulesRouter public marketplace queries', () => {
   it('lists only active modules using admin-controlled sort order before created date', async () => {
     const { caller, operations } = createModulesCaller([
+      { id: '41500000-0000-4000-8000-000000004403', title: 'Simulation', active: true, sort_order: 1000 },
       { id: 'inactive', title: 'Inactive', active: false, is_featured: true, sort_order: 999, created_at: '2026-01-03' },
       { id: 'second', title: 'Second', active: true, is_featured: false, sort_order: 10, created_at: '2026-01-02' },
       { id: 'first', title: 'First', active: true, is_featured: true, sort_order: 99, created_at: '2026-01-01' },
@@ -383,6 +389,7 @@ describe('modulesRouter public marketplace queries', () => {
     expect(operations).toEqual(expect.arrayContaining([
       { op: 'from', table: 'modules' },
       { op: 'eq', column: 'active', value: true },
+      { op: 'neq', column: 'id', value: '41500000-0000-4000-8000-000000004403' },
       { op: 'order', column: 'sort_order', ascending: false },
       { op: 'order', column: 'created_at', ascending: false },
       { op: 'range', from: 0, to: 11 },
@@ -404,6 +411,7 @@ describe('modulesRouter public marketplace queries', () => {
     expect(operations).toEqual(expect.arrayContaining([
       { op: 'from', table: 'modules' },
       { op: 'eq', column: 'active', value: true },
+      { op: 'neq', column: 'id', value: '41500000-0000-4000-8000-000000004403' },
       { op: 'eq', column: 'is_featured', value: true },
       { op: 'order', column: 'sort_order', ascending: false },
       { op: 'order', column: 'created_at', ascending: false },

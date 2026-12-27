@@ -59,6 +59,20 @@ export const slotsSaveInput = z.object({
 /** Binds an existing work to a slot. One slot has one work and one work has one slot; a second click returns the same work. */
 export const slotTakeInput = z.object({ ...write, slotId: id, workItemId: id, expectedRevision: revision }).strict();
 
+export const startWorkInput = z.object({
+  ...write, slotId: id, expectedRevision: revision, title: text(160), platform,
+}).strict();
+
+export const simulateScriptInput = z.object({ ...write, slotId: id, workItemId: id }).strict();
+export const simulationReceiptInput = z.object({ businessId: id, publicationId: id }).strict();
+export const simulationReceiptResult = z.object({
+  contentVersion: z.number().int().positive(), copyVersion: z.number().int().positive(),
+}).strict();
+
+export const simulatePublicationInput = z.object({
+  ...write, slotId: id, workItemId: id, platform, contentVersionId: id, copyVersionId: id,
+}).strict();
+
 export const publicationRecordInput = z.discriminatedUnion('source', [
   /** One publication per target of an existing publish job; safe to repeat at any time.
    *  `contentVersionId`: the saved text that was sent. */
@@ -87,7 +101,10 @@ export const reviewDecideInput = z.object({
   }).strict(),
   decision: z.enum(['accepted', 'rejected']),
   /** Accepted advice names the exact next step: a plan slot or a work. */
-  target: z.object({ kind: z.enum(['slot', 'work']), id }).strict().nullable(),
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('slot'), id, expectedRevision: revision, contentVersionId: id.nullable(), copyVersionId: id.nullable() }).strict(),
+    z.object({ kind: z.literal('work'), id }).strict(),
+  ]).nullable(),
   /** The lesson this try tests again; null starts a new one. */
   lessonId: id.nullable(),
 }).strict().refine(value => value.decision === 'accepted' ? value.target !== null : value.target === null && value.lessonId === null,
@@ -148,6 +165,10 @@ export const growthSummary = z.object({
   /** Today in the stage time zone (UTC without a stage). */
   today: day,
   stage: z.object({ id, number: z.number().int(), startsOn: day, timeZone: z.string(), revision, planRevision: revision }).strict().nullable(),
+  engagement: z.array(z.object({
+    platform, rates: z.array(z.number().nonnegative()).length(3).nullable(),
+    likes: z.number().nonnegative().nullable(), comments: z.number().nonnegative().nullable(), shares: z.number().nonnegative().nullable(),
+  }).strict()).optional(),
   goals: z.array(z.object({ id, platform, version: z.number().int().min(1), weeks: z.array(z.number().int()).length(4),
     source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), confirmedAt: at }).strict()),
   slots: z.array(z.object({ id, revision, platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),
