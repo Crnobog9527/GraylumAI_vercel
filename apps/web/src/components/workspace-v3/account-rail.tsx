@@ -1,13 +1,15 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { ChevronLeft, ChevronsUpDown } from 'lucide-react';
+import { ChevronLeft, ChevronsUpDown, Plus } from 'lucide-react';
 import { PlatformCards, type PlatformCardsProps } from './platform-cards';
 import styles from './platform-cards.module.css';
 import { fansTotal, formatNumber } from './summary-totals';
+import type { LoopPageProps } from './loop-page';
+import { WeekRail } from './week-rail';
 import { workspaceHistory } from './workspace-history';
 
 /** The left column on a computer: the account (press it for all platforms), its platforms' cards, and 添加平台 last. */
-export function AccountRail({ onAll, ...cards }: PlatformCardsProps & { onAll: () => void }) {
+export function AccountRail({ onAll, loop, ...cards }: PlatformCardsProps & { onAll: () => void; loop?: LoopPageProps }) {
   const { brand, scope } = cards;
   const fans = fansTotal(brand);
   const count = brand.platforms.length;
@@ -23,10 +25,14 @@ export function AccountRail({ onAll, ...cards }: PlatformCardsProps & { onAll: (
             <small>{one ? <><ChevronLeft size={13} aria-hidden="true" />看全部平台</>
               : `${count} 个平台${fans.value === null ? '' : ` · ${formatNumber(fans.value)} 粉丝${covered}`}`}</small></span>
         </button>
-        <button type="button" className={styles.swap} data-brand-button="" aria-haspopup="dialog" onClick={() => workspaceHistory.openSheet('brands')}>
-          <ChevronsUpDown size={14} aria-hidden="true" />切换账号</button>
+        {loop && <button type="button" className={styles.swap} onClick={() => loop.open('topics')}>
+          <Plus size={14} aria-hidden="true" />新作品</button>}
+        <button type="button" aria-label="切换账号" className={styles.swap} data-brand-button=""
+          aria-haspopup="dialog" onClick={() => workspaceHistory.openSheet('brands')}>
+          <ChevronsUpDown size={14} aria-hidden="true" />{!loop && '切换账号'}</button>
       </div>
       <PlatformCards {...cards} />
+      {loop && <WeekRail {...loop} />}
     </aside>
   );
 }

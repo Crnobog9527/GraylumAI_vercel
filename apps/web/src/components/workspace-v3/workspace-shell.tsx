@@ -14,7 +14,13 @@ import { AccountSheets } from './account-sheets';
 import { BottomTabs } from './bottom-tabs';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
+import { PositionStart } from './position-start';
+import { GoalCanvas } from './goal-canvas';
+import { WritingCanvas } from './writing';
+import { DeliveryCanvas } from './delivery';
+import type { LoopPageProps } from './loop-page';
 import { PageBody } from './page-body';
+import type { GrowthSummary } from '@repo/api/src/shared/growth';
 import type { PlatformId, PlatformScope, WorkspaceSummary } from './workspace-types';
 import { useWorkspaceHistory, workspaceHistory } from './workspace-history';
 import type { WorkspaceTab } from './workspace-pages';
@@ -39,23 +45,64 @@ function TopBar() {
   );
 }
 
+function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
+  const businessId = view.brand.id;
+  const membership = trpc.user.getEntitlements.useQuery(undefined, {
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+  });
+  const paid = membership.isFetchedAfterMount && !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const query = trpc.growth.summary.useQuery({ businessId }, {
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+  });
+  if (membership.isError) return <main className={styles.pane}>
+    <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>
+  </main>;
+  if (!membership.isFetchedAfterMount) return <main className={styles.pane} role="status">正在核对会员资格…</main>;
+  if (query.isError || (query.data && query.data.businessId !== businessId)) {
+    return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
+      <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
+  }
+  if (!query.isFetchedAfterMount || !query.data) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
+  return <AccountArea view={view} origin={origin} paid={paid} facts={query.data} />;
+}
+
+function LoopPage(props: LoopPageProps) {
+  switch (props.view.tab) {
+    case 'goals': return <GoalCanvas {...props} />;
+    case 'topics':
+    case 'works': return <WritingCanvas {...props} />;
+    case 'schedule':
+    case 'review': return <DeliveryCanvas {...props} />;
+  }
+}
+
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, summary }: { view: WorkspaceView; origin: unknown; summary: WorkspaceSummary }) {
+function AccountArea({ view, origin, facts, paid }: {
+  view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean;
+}) {
+  const { search } = useWorkspaceHistory();
   const { brand, tab, platform } = view;
-  const openTab = (next: WorkspaceTab) => workspaceHistory.open(
-    workspaceHref({ businessId: brand.id, tab: next, platform }), { businessId: brand.id, tab, platform });
+  const selected = new URLSearchParams(search).get('slot');
+  const slotId = facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
+    && (platform === 'all' || slot.platforms.includes(platform)))?.id ?? null;
+  const openTab = (next: WorkspaceTab, target?: string | null) => workspaceHistory.open(
+    workspaceHref({ businessId: brand.id, tab: next, platform }) + (target ? '&slot=' + encodeURIComponent(target) : ''),
+    { businessId: brand.id, tab, platform });
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next }), { keepOrigin: true });
   const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
   const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
+  const loop = facts && { facts, view, slotId, open: openTab, onPick: cards.onPick };
   return (
     <div className={styles.body}>
-      <AccountRail {...cards} onAll={() => showScope('all')} />
+      <AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} />
       <div className={styles.center}>
-        <AccountHeader view={view} origin={origin} sample={summary.source === 'sample'} onOpenTab={openTab} onScope={showScope} />
-        <main key={tab} className={styles.pane} data-workspace-pane="">
-          {tab === 'goals' ? <GoalsPage {...cards} live={summary.source === 'live'} /> : <PageBody view={view} />}
+        <AccountHeader view={view} origin={origin} sample={!facts} onOpenTab={openTab} onScope={showScope} />
+        <main key={JSON.stringify([tab, platform, slotId])} className={styles.pane} data-workspace-pane="">
+          {loop && paid && <LoopPage {...loop} />}
+          {loop && !paid && (tab === 'goals' ? <PositionStart businessId={brand.id} /> : <p>订阅后可使用选题、创作、排期和复盘。</p>)}
+          {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}
         </main>
         <BottomTabs view={view} onOpenTab={openTab} />
       </div>
@@ -70,12 +117,13 @@ function AccountArea({ view, origin, summary }: { view: WorkspaceView; origin: u
 export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
   const { search, from, sheet } = useWorkspaceHistory();
   const view = viewFromSearch(search, summary.brands);
+  const Account = summary.source === 'live' ? LiveAccount : AccountArea;
   return (
     <div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
       <TopBar />
       {view
-        ? <AccountArea key={view.brand.id} view={view} origin={from} summary={summary} />
-        : <main className={styles.pane}><p>还没有账号。先在旧版里完成定位，账号会出现在这里。</p></main>}
+        ? <Account key={view.brand.id} view={view} origin={from} />
+        : <main className={styles.pane}><h1>还没有账号</h1><PositionStart /></main>}
       <GlobalMenu open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
         workspaceHref({ businessId: id, tab: view.tab, platform: 'all' }), { businessId: view.brand.id, tab: view.tab, platform: view.platform })} />}

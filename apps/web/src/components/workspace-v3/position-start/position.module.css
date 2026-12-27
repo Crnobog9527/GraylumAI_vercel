@@ -1,0 +1,26 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.canvas {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 18px; margin-block: 16px;
+  background: radial-gradient(#e6e3da .8px, transparent 1px) 0 0/14px 14px #faf9f6;
+  border: 1px solid #ebe8e1; border-radius: 14px; text-align: left; overflow-wrap: anywhere;
+}
+.canvas > header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.canvas > header h2, .steps h3 { font-weight: 600; font-size: 16px; }
+.canvas > header select { max-width: 100%; padding: 6px 12px; border: 1px solid #dcdad6; border-radius: 8px; background: white; }
+.primary {
+  display: inline-flex; gap: 8px; align-items: center; justify-self: start; padding: 0 14px; min-height: 36px;
+  background: #262626; color: white; font-size: 13px; border-radius: 8px;
+}
+.canvas button:disabled { opacity: .55; cursor: default; }
+.steps { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); align-items: start; }
+.steps > section { display: grid; gap: 12px; padding: 16px; background: white; border-radius: 12px; border: 1px solid #e6e3da; }
+.steps small { font-size: 12px; color: #705622; }
+.steps label { display: grid; gap: 6px; font-size: 13px; }
+.steps textarea {
+  width: 100%; border: 1px solid #dedede; border-radius: 8px; padding: 8px 10px; font-size: 14px; resize: vertical;
+}
+@media (max-width: 767px) {
+  .canvas { padding: 12px; }
+  .primary { min-height: 44px; }
+  .steps textarea { font-size: 16px; }
+}

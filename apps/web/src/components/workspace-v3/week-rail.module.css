@@ -1,0 +1,25 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.panel { color:#262626; background:white; border:1px solid #e9e5db; border-radius:14px; font-size:13px; margin:4px 0 10px; }
+.panel section, .stage { padding:12px 14px; border-top:1px solid #efede7; }
+.panel header, .stage b { display:flex; align-items:center; justify-content:space-between; font-size:14px; }
+.panel header { margin-bottom:8px; }
+.panel small { color:#73716c; font-size:12px; }
+.panel button { cursor:pointer; text-align:left; border-radius:8px; }
+.panel button:hover { background:#faf9f5; }
+.panel p button { text-decoration:underline; text-underline-offset:3px; }
+.panel .stage { width:100%; border:0; display:grid; gap:4px; }
+.stage span, .days { display:flex; gap:4px; }
+.stage i { height:4px; flex:1; border-radius:4px; background:#eeeae3; }
+.stage i[data-active=true] { background:#d4ab55; }
+.task { display:flex; width:100%; gap:8px; padding:6px 0; align-items:baseline; overflow-wrap:anywhere; }
+.task i, .days i { display:grid; place-items:center; font-size:11px; font-style:normal; border-radius:50%; border:1px solid #dedbd3; }
+.task i { width:14px; height:14px; align-self:flex-start; margin-top:3px; flex:none; }
+.task strong { display:block; width:fit-content; padding:5px 12px; border-radius:7px; background:#242424; color:white; margin-top:8px; font-weight:500; }
+.panel .task[data-next=true] { padding:8px; background:#fbf6e9; }
+.task[data-next=true] i { border:2px solid #c5973f; }
+.task small { display:block; }
+.days button { display:grid; flex:1; place-items:center; gap:5px; padding:5px 0; }
+.days i:not([data-planned=true]) { width:4px; height:4px; background:#e5dfd4; align-self:center; }
+.days button[aria-current] { background:#fbf1da; }
+.days i { width:18px; height:18px; }
+.days i[data-planned=true] { color:#47370e; border-color:#cf9d3d; }
