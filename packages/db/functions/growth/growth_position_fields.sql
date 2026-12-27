@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_position_fields(v uuid)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
  SELECT coalesce(jsonb_agg(jsonb_build_object('step',s->>'id','field',f->>'id','title',f->>'title',
-  'profileKey',f->>'profileKey','required',f->'required','schema',artifact_hash(f),
+  'profileKey',f->>'profileKey','required',coalesce(f->'required','false'),'schema',artifact_hash(f),
   'value',coalesce(r.steps#>>ARRAY[s->>'id','information',f->>'id','value'],''))
   ORDER BY si,fi),'[]')
  FROM artifact_versions x JOIN artifact_rounds r ON r.id=x.round_id,

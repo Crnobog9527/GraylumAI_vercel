@@ -80,7 +80,10 @@ BEGIN
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1 AND erased_at IS NULL) THEN
   result:=result||jsonb_build_object('bindings',(SELECT coalesce(jsonb_object_agg(l.platform,l.id),'{}')
    FROM growth_strategy_bindings l WHERE l.actor_id=a AND l.business_id=b AND l.current
-   AND growth_position_valid(a,b,l.account_project_id,l.id)));
+   AND growth_position_valid(a,b,l.account_project_id,l.id)),
+   'primaryPlatform',(SELECT CASE WHEN count(*)=1 THEN min(platform) END FROM
+    (SELECT DISTINCT ON (account_project_id) platform,assignment FROM growth_account_profile_versions
+     WHERE actor_id=a AND business_id=b ORDER BY account_project_id,seq DESC) profile WHERE assignment='primary'));
  END IF;
  IF NOT p_engagement THEN RETURN result; END IF;
  SELECT * INTO s FROM growth_stages WHERE id=(result#>>'{stage,id}')::uuid;

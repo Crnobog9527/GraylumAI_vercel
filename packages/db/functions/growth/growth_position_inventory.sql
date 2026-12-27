@@ -10,7 +10,7 @@ CREATE OR REPLACE FUNCTION public.growth_position_inventory(a uuid, b uuid)
 AS $function$
 DECLARE o opc_businesses; ac opc_accounts; l growth_strategy_bindings; u opc_account_ui;
  h growth_account_profile_versions; result jsonb:='[]'; pending uuid; reason text; root uuid; kind text;
- current_ok boolean; brand uuid; src uuid; readable boolean; history jsonb; goals jsonb;
+ auth social_connections; current_ok boolean; brand uuid; src uuid; readable boolean; history jsonb; goals jsonb;
 BEGIN
  SELECT * INTO o FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL;
  IF o.id IS NULL OR NOT publish_monitor_actor_open(a) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
@@ -19,6 +19,9 @@ BEGIN
  FOR ac IN SELECT x.* FROM opc_accounts x JOIN artifact_projects ap ON ap.id=x.project_id
   WHERE x.actor_id=a AND x.business_id=b AND x.erased_at IS NULL AND ap.actor_id=a AND ap.erased_at IS NULL
    AND ap.content_deleted_at IS NULL ORDER BY x.project_id LOOP
+  SELECT * INTO auth FROM social_connections sc WHERE sc.actor_id=a AND sc.business_id=b AND sc.account_project_id=ac.project_id
+   AND sc.platform=ac.platform AND sc.role='own' AND sc.status='connected' AND sc.consent_read AND btrim(sc.display_hint)<>''
+   ORDER BY sc.created_at DESC,sc.id LIMIT 1;
   SELECT * INTO l FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=ac.project_id AND current;
   SELECT * INTO u FROM opc_account_ui WHERE actor_id=a AND account_project_id=ac.project_id;
   SELECT * INTO h FROM growth_account_profile_versions WHERE actor_id=a AND business_id=b AND account_project_id=ac.project_id ORDER BY seq DESC LIMIT 1;
@@ -47,6 +50,7 @@ BEGIN
   IF o.strategy_version IS NOT NULL AND l.id IS NULL AND reason IS NULL THEN reason:='unbound'; END IF;
   result:=result||jsonb_build_object('id',ac.project_id,'platform',ac.platform,'revision',ac.revision,
    'uiRevision',coalesce(u.revision,1),'name',coalesce(u.display_name,ac.account_key),
+   'authorizedName',CASE WHEN readable THEN btrim(auth.display_hint) END,'connectionId',auth.id,
    'profileId',h.id,'profileSeq',coalesce(h.seq,0),'bio',CASE WHEN readable THEN coalesce(h.bio,'') ELSE '' END,'assignment',coalesce(h.assignment,'unset'),
    'directions',coalesce(to_jsonb(h.directions),'[]'),'sources',coalesce(h.sources,'{}'),
    'bindingId',l.id,'bindingSeq',coalesce(l.seq,0),'mode',kind,'active',current_ok,'reason',reason,'pendingDraftId',pending,
@@ -56,7 +60,9 @@ BEGIN
    'profileHistory',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',pr.id,'seq',pr.seq,'name',pr.display_name,
     'bio',pr.bio,'assignment',pr.assignment,'directions',pr.directions,'sources',pr.sources,'at',pr.created_at) ORDER BY pr.seq DESC),'[]')
     FROM growth_account_profile_versions pr WHERE pr.actor_id=a AND pr.business_id=b AND pr.account_project_id=ac.project_id AND readable),
-   'previousProfileId',h.previous_id,'previousBindingId',l.previous_id);
+   'previousProfileId',h.previous_id,'previousBindingId',(SELECT z.id FROM growth_strategy_bindings z WHERE z.id=l.previous_id AND z.business_id=b
+    AND z.account_project_id=ac.project_id AND z.actor_id=a AND z.brand_version_id=brand AND current_ok
+    AND growth_position_source(a,b,z.effective_version_id)));
  END LOOP;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version,'draftId',d.draft_id,
    'createdAt',v.created_at,'body',report_body_parts(v.report#>>'{generatedReport,body}')->>'text','fields',growth_position_fields(v.id)) ORDER BY v.created_at DESC,v.id),'[]')

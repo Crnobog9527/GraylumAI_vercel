@@ -8,7 +8,8 @@ CREATE OR REPLACE FUNCTION public.turn_mentor_source_live(p_draft_id uuid)
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  SELECT NOT EXISTS (SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a
+  SELECT NOT EXISTS(SELECT FROM opc_account_strategy_drafts WHERE draft_id=p_draft_id AND ownership='unresolved')
+   AND NOT EXISTS (SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a
     JOIN artifact_versions v ON v.id IN (a.base_source_version_id, a.root_source_version_id)
     JOIN opc_drafts sd ON sd.project_id = v.project_id JOIN bill2_drafts b ON b.id = sd.draft_id
     WHERE a.draft_id = p_draft_id AND (b.revoked OR v.erased_at IS NOT NULL))

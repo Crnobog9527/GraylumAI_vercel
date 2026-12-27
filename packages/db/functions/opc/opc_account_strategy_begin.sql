@@ -27,6 +27,8 @@ BEGIN
  IF p_request_id IS NULL OR p_account_project_id IS NULL THEN RAISE EXCEPTION 'OPC_INPUT';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text||p_account_project_id::text,125));
  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.account_project_id=p_account_project_id AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
+ IF EXISTS(SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id WHERE ac.actor_id=p_actor_id
+  AND ac.project_id=p_account_project_id AND o.strategy_version=1) THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  SELECT * INTO a FROM opc_accounts WHERE project_id=p_account_project_id AND actor_id=p_actor_id FOR UPDATE;
  IF a.project_id IS NULL OR NOT opc_source_allowed(p_actor_id,a.source_version_id) THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT * INTO d FROM opc_drafts WHERE actor_id=p_actor_id AND request_id=p_request_id;

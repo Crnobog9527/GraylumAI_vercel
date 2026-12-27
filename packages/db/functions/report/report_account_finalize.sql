@@ -15,6 +15,8 @@ BEGIN
  -- Same actor and handoff fences as publish_monitor_account_add. Never upgrade a shared profile lock.
  PERFORM publish_monitor_actor(p_actor_id);
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text,107));
+ PERFORM growth_position_fence(p_actor_id,NULL,(SELECT d.draft_id FROM opc_drafts d WHERE d.actor_id=p_actor_id
+  AND d.session_id=(report_turn_source(p_actor_id,p_execution_id)->>'sessionId')::uuid),NULL);
  src:=report_document_source(p_actor_id,p_execution_id);
  did:=(src->>'draftId')::uuid; pid:=(src->>'projectId')::uuid;
  IF p_target IS NULL OR jsonb_typeof(p_target)<>'object' THEN RAISE EXCEPTION 'REPORT_ACCOUNT_REQUIRED'; END IF;
@@ -28,7 +30,6 @@ BEGIN
  IF src->>'finalized'='true' THEN RAISE EXCEPTION 'REPORT_ALREADY_FINALIZED'; END IF;
  IF did IS NULL OR opc_draft_readonly(p_actor_id,did) THEN RAISE EXCEPTION 'REPORT_SOURCE_CONFLICT'; END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',did));
- PERFORM growth_position_fence(p_actor_id,NULL,did,NULL);
  SELECT b.id INTO business FROM opc_draft_businesses m JOIN opc_businesses b ON b.id=m.business_id
  WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR UPDATE OF b,m;
  IF business IS NULL THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;

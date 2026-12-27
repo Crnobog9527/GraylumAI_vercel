@@ -8,21 +8,26 @@ CREATE OR REPLACE FUNCTION public.growth_save_profile(a uuid, b uuid, c uuid, re
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE ac opc_accounts; u opc_account_ui; prev growth_account_profile_versions; made uuid; src jsonb;
- pref text; bio_text text; label text; dirs text[]; k text; stamp timestamptz:=clock_timestamp(); brand uuid; other record;
+ connection uuid; pref text; bio_text text; label text; dirs text[]; k text; stamp timestamptz:=clock_timestamp(); brand uuid; other record;
 BEGIN
  SELECT * INTO ac FROM opc_accounts WHERE actor_id=a AND business_id=b AND project_id=c AND erased_at IS NULL;
  SELECT current_source_version_id INTO brand FROM opc_businesses WHERE actor_id=a AND id=b;
  SELECT * INTO prev FROM growth_account_profile_versions WHERE actor_id=a AND account_project_id=c ORDER BY seq DESC LIMIT 1;
  SELECT * INTO u FROM opc_account_ui WHERE actor_id=a AND account_project_id=c;
  IF ac.project_id IS NULL OR NOT growth_position_source(a,b,ac.source_version_id)
-  OR jsonb_typeof(patch)<>'object' OR patch-ARRAY['name','bio','assignment','directions','suggest']<>'{}'
+  OR jsonb_typeof(patch)<>'object' OR patch-ARRAY['name','bio','assignment','directions','suggest','readName']<>'{}'
   OR patch='{}' OR EXISTS(SELECT FROM jsonb_each(patch) x WHERE jsonb_typeof(x.value)<>
-    CASE x.key WHEN 'directions' THEN 'array' WHEN 'suggest' THEN 'boolean' ELSE 'string' END)
+    CASE x.key WHEN 'directions' THEN 'array' WHEN 'suggest' THEN 'boolean' WHEN 'readName' THEN 'boolean' ELSE 'string' END)
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  label:=btrim(coalesce(patch->>'name',u.display_name,ac.account_key));
  bio_text:=coalesce(patch->>'bio',prev.bio,'');
  pref:=coalesce(patch->>'assignment',prev.assignment,'unset');
- IF patch->'suggest'='true' THEN
+ IF patch?'readName' THEN
+  SELECT sc.id,btrim(sc.display_hint) INTO connection,label FROM social_connections sc WHERE sc.actor_id=a AND sc.business_id=b
+   AND sc.account_project_id=c AND sc.platform=ac.platform AND sc.role='own' AND sc.status='connected' AND sc.consent_read
+   AND btrim(sc.display_hint)<>'' ORDER BY sc.created_at DESC,sc.id LIMIT 1 FOR SHARE;
+  IF connection IS NULL OR patch<>'{"readName":true}' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ ELSIF patch->'suggest'='true' THEN
   IF patch ?|ARRAY['bio','name'] THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   label:=left((SELECT name FROM opc_businesses WHERE id=b)||' · '||ac.platform,120);
   bio_text:=left(coalesce((SELECT x->>'value' FROM jsonb_array_elements(growth_position_fields(ac.source_version_id)) x
@@ -49,8 +54,9 @@ BEGIN
  END IF;
  src:=coalesce(prev.sources,'{}');
  FOREACH k IN ARRAY ARRAY['name','bio','assignment','directions'] LOOP
-  IF patch?k OR NOT src?k OR (k IN ('name','bio') AND patch->'suggest'='true') THEN
-   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',req,'kind',CASE
+  IF patch?k OR (k='name' AND connection IS NOT NULL) OR NOT src?k OR (k IN ('name','bio') AND patch->'suggest'='true') THEN
+   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',CASE WHEN k='name' THEN coalesce(connection,req) ELSE req END,'kind',CASE
+    WHEN k='name' AND connection IS NOT NULL THEN 'authorized'
     WHEN k IN ('name','bio') AND patch->'suggest'='true' THEN 'simulated'
     WHEN patch?k THEN 'manual' ELSE 'inherited' END));
   END IF;

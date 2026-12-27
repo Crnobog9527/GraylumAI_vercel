@@ -28,5 +28,7 @@ BEGIN
   AND h.draft_id<>p_draft_id AND r.state='draft');
  SELECT coalesce(jsonb_agg(platform),'[]') INTO taken FROM opc_accounts
  WHERE actor_id=p_actor_id AND business_id=business AND erased_at IS NULL;
- RETURN jsonb_build_object('accounts',choices,'bound',bound,'taken',taken);
+ RETURN jsonb_build_object('accounts',choices,'bound',bound,'taken',taken)||
+  CASE WHEN bound IS NULL AND EXISTS(SELECT FROM opc_businesses WHERE id=business AND strategy_version=1)
+   THEN jsonb_build_object('positionBusinessId',business) ELSE '{}'::jsonb END;
 END $function$;

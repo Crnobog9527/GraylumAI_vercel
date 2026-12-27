@@ -12,5 +12,5 @@ BEGIN
  IF c IS NOT NULL THEN SELECT business_id INTO b FROM opc_accounts WHERE project_id=c AND actor_id=a AND erased_at IS NULL;
  ELSE SELECT m.business_id INTO b FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id)
   WHERE d.actor_id=a AND (d.project_id=pid OR d.draft_id=did); END IF;
- IF b IS NOT NULL THEN PERFORM growth_position_lock(a,b); END IF;
+ IF b IS NOT NULL AND EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL) THEN PERFORM growth_position_lock(a,b); END IF;
 END $function$;

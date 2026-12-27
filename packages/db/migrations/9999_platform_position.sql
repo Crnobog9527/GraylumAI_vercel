@@ -394,6 +394,8 @@ BEGIN
  IF p_request_id IS NULL OR p_account_project_id IS NULL THEN RAISE EXCEPTION 'OPC_INPUT';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text||p_account_project_id::text,125));
  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.account_project_id=p_account_project_id AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
+ IF EXISTS(SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id WHERE ac.actor_id=p_actor_id
+  AND ac.project_id=p_account_project_id AND o.strategy_version=1) THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  SELECT * INTO a FROM opc_accounts WHERE project_id=p_account_project_id AND actor_id=p_actor_id FOR UPDATE;
  IF a.project_id IS NULL OR NOT opc_source_allowed(p_actor_id,a.source_version_id) THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT * INTO d FROM opc_drafts WHERE actor_id=p_actor_id AND request_id=p_request_id;
@@ -610,12 +612,12 @@ BEGIN
  RETURN QUERY
   SELECT v.id,v.version,v.created_at,CASE WHEN v.project_id=root.project_id THEN 'shared' ELSE 'account' END,
    (row_number() OVER (ORDER BY v.created_at,v.id))::integer
-  FROM artifact_versions v WHERE opc_source_allowed(p_actor_id,v.id) AND
+  FROM (SELECT v.* FROM artifact_versions v WHERE
    (v.project_id=root.project_id AND v.version<=root.version OR
     EXISTS(SELECT 1 FROM artifact_requests receipt WHERE receipt.project_id=v.project_id AND receipt.round_id=v.round_id
      AND receipt.action='report_account' AND receipt.erased_at IS NULL AND receipt.response->>'destinationId'=a.project_id::text) OR
     v.project_id IN (SELECT d.project_id FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') h JOIN opc_drafts d ON d.draft_id=h.draft_id
-      WHERE h.account_project_id=a.project_id AND h.actor_id=p_actor_id));
+      WHERE h.account_project_id=a.project_id AND h.actor_id=p_actor_id)) OFFSET 0) v WHERE opc_source_allowed(p_actor_id,v.id);
 END $function$;
 
 CREATE OR REPLACE FUNCTION public.opc_business_context_before_memo(p_actor_id uuid, p_session_id uuid, p_round_id uuid)
@@ -1075,7 +1077,7 @@ BEGIN
   SELECT * INTO d FROM opc_drafts WHERE actor_id = a AND session_id = s;
   IF d.draft_id IS NULL THEN RETURN jsonb_build_object('source', jsonb_build_object('allowed', false)); END IF;
   -- Only a draft with a source pays for the whole chain, as turn_open requires.
-  IF EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id = d.draft_id)
+  IF EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership<>'delivery' AND draft_id = d.draft_id)
     OR EXISTS (SELECT 1 FROM opc_draft_businesses db JOIN opc_businesses b ON b.id = db.business_id
       WHERE db.draft_id = d.draft_id AND b.current_source_version_id IS NOT NULL) THEN
     source := mentor_source_check(a, s);
@@ -1135,7 +1137,9 @@ BEGIN
   AND h.draft_id<>p_draft_id AND r.state='draft');
  SELECT coalesce(jsonb_agg(platform),'[]') INTO taken FROM opc_accounts
  WHERE actor_id=p_actor_id AND business_id=business AND erased_at IS NULL;
- RETURN jsonb_build_object('accounts',choices,'bound',bound,'taken',taken);
+ RETURN jsonb_build_object('accounts',choices,'bound',bound,'taken',taken)||
+  CASE WHEN bound IS NULL AND EXISTS(SELECT FROM opc_businesses WHERE id=business AND strategy_version=1)
+   THEN jsonb_build_object('positionBusinessId',business) ELSE '{}'::jsonb END;
 END $function$;
 
 CREATE OR REPLACE FUNCTION public.report_account_finalize(p_actor_id uuid, p_execution_id uuid, p_request_id uuid, p_expected_revision bigint, p_expected_body_hash text, p_report_data jsonb, p_target jsonb)
@@ -1151,6 +1155,8 @@ BEGIN
  -- Same actor and handoff fences as publish_monitor_account_add. Never upgrade a shared profile lock.
  PERFORM publish_monitor_actor(p_actor_id);
  PERFORM pg_advisory_xact_lock(hashtextextended(p_actor_id::text,107));
+ PERFORM growth_position_fence(p_actor_id,NULL,(SELECT d.draft_id FROM opc_drafts d WHERE d.actor_id=p_actor_id
+  AND d.session_id=(report_turn_source(p_actor_id,p_execution_id)->>'sessionId')::uuid),NULL);
  src:=report_document_source(p_actor_id,p_execution_id);
  did:=(src->>'draftId')::uuid; pid:=(src->>'projectId')::uuid;
  IF p_target IS NULL OR jsonb_typeof(p_target)<>'object' THEN RAISE EXCEPTION 'REPORT_ACCOUNT_REQUIRED'; END IF;
@@ -1164,7 +1170,6 @@ BEGIN
  IF src->>'finalized'='true' THEN RAISE EXCEPTION 'REPORT_ALREADY_FINALIZED'; END IF;
  IF did IS NULL OR opc_draft_readonly(p_actor_id,did) THEN RAISE EXCEPTION 'REPORT_SOURCE_CONFLICT'; END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',did));
- PERFORM growth_position_fence(p_actor_id,NULL,did,NULL);
  SELECT b.id INTO business FROM opc_draft_businesses m JOIN opc_businesses b ON b.id=m.business_id
  WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR UPDATE OF b,m;
  IF business IS NULL THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
@@ -1420,7 +1425,7 @@ BEGIN
    WHERE db.draft_id = d.draft_id;
   IF b.archived_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_MENTOR_ARCHIVED' USING ERRCODE='42501'; END IF;
   IF p_mentor->'sourceChecked' IS DISTINCT FROM 'true'::jsonb AND (b.current_source_version_id IS NOT NULL
-      OR EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id = d.draft_id)) THEN
+      OR EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership<>'delivery' AND draft_id = d.draft_id)) THEN
     RAISE EXCEPTION 'TURN_SOURCE_CHECK_REQUIRED' USING ERRCODE='42501';
   END IF;
   SELECT * INTO p FROM artifact_projects WHERE id = d.project_id AND actor_id = p_actor_id;
@@ -1494,7 +1499,8 @@ CREATE OR REPLACE FUNCTION public.turn_mentor_source_live(p_draft_id uuid)
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  SELECT NOT EXISTS (SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a
+  SELECT NOT EXISTS(SELECT FROM opc_account_strategy_drafts WHERE draft_id=p_draft_id AND ownership='unresolved')
+   AND NOT EXISTS (SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a
     JOIN artifact_versions v ON v.id IN (a.base_source_version_id, a.root_source_version_id)
     JOIN opc_drafts sd ON sd.project_id = v.project_id JOIN bill2_drafts b ON b.id = sd.draft_id
     WHERE a.draft_id = p_draft_id AND (b.revoked OR v.erased_at IS NOT NULL))
@@ -1614,6 +1620,7 @@ BEGIN
  IF d.draft_id IS NULL OR p_request_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT o.id INTO managed FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id
   WHERE m.draft_id=p_draft_id AND o.actor_id=p_actor_id AND o.strategy_version=1;
+ IF managed IS NOT NULL THEN PERFORM report_membership_check(p_actor_id); END IF;
  SELECT * INTO src FROM artifact_projects WHERE id=d.project_id FOR UPDATE;
  SELECT * INTO p FROM opc_plans WHERE id=p_plan_id AND draft_id=d.draft_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p.source_version_id AND project_id=d.project_id;
@@ -1957,8 +1964,12 @@ CREATE OR REPLACE FUNCTION public.growth_take_slot(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'take_slot'); b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; w uuid;
+DECLARE done jsonb; b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; w uuid;
 BEGIN
+ PERFORM 1 FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE ac.actor_id=a
+  AND ac.business_id=b AND i.work_item_id=(p->>'workItemId')::uuid FOR NO KEY UPDATE OF i;
+ IF EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN PERFORM growth_position_lock(a,b); END IF;
+ done:=growth_begin(a,p,'take_slot');
  IF done IS NOT NULL THEN RETURN done; END IF;
  w:=growth_work(a,b,(p->>'workItemId')::uuid);
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
@@ -2658,7 +2669,10 @@ BEGIN
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1 AND erased_at IS NULL) THEN
   result:=result||jsonb_build_object('bindings',(SELECT coalesce(jsonb_object_agg(l.platform,l.id),'{}')
    FROM growth_strategy_bindings l WHERE l.actor_id=a AND l.business_id=b AND l.current
-   AND growth_position_valid(a,b,l.account_project_id,l.id)));
+   AND growth_position_valid(a,b,l.account_project_id,l.id)),
+   'primaryPlatform',(SELECT CASE WHEN count(*)=1 THEN min(platform) END FROM
+    (SELECT DISTINCT ON (account_project_id) platform,assignment FROM growth_account_profile_versions
+     WHERE actor_id=a AND business_id=b ORDER BY account_project_id,seq DESC) profile WHERE assignment='primary'));
  END IF;
  IF NOT p_engagement THEN RETURN result; END IF;
  SELECT * INTO s FROM growth_stages WHERE id=(result#>>'{stage,id}')::uuid;
@@ -2675,6 +2689,103 @@ BEGIN
   ) x USING(platform)
   WHERE g.id IN (SELECT (goal->>'id')::uuid FROM jsonb_array_elements(result->'goals') goal)
  ));
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.growth_work_deleted()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE b uuid; r record; pubs uuid[];
+BEGIN
+ PERFORM growth_position_erasure(NEW.actor_id,ARRAY[NEW.id],ARRAY[]::uuid[]);
+ SELECT ac.business_id INTO b FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE i.work_item_id=NEW.id;
+ IF b IS NULL THEN RETURN NULL; END IF;
+ FOR r IN SELECT s.platform_post_id,s.post_url,s.provider_publish_id,c.platform FROM social_posts s JOIN social_connections c ON c.id=s.connection_id
+  WHERE s.actor_id=NEW.actor_id AND (s.work_item_id=NEW.id OR s.id IN (SELECT post_id FROM growth_publications WHERE work_item_id=NEW.id)) LOOP
+  PERFORM growth_erase_ref(NEW.actor_id,b,'post',r.platform,r.platform_post_id);
+  PERFORM growth_erase_ref(NEW.actor_id,b,'publish',NULL,r.provider_publish_id);
+  PERFORM growth_erase_ref(NEW.actor_id,b,'url',NULL,r.post_url);
+ END LOOP;
+ FOR r IN SELECT provider_post_id AS ref,'publish' AS kind FROM social_publish_jobs WHERE actor_id=NEW.actor_id AND work_item_id=NEW.id
+  UNION SELECT e.value->>'url','url' FROM social_publish_jobs j,jsonb_each(j.results) e WHERE j.actor_id=NEW.actor_id AND j.work_item_id=NEW.id
+  UNION SELECT url,'url' FROM growth_publications WHERE work_item_id=NEW.id LOOP
+  PERFORM growth_erase_ref(NEW.actor_id,b,r.kind,NULL,r.ref);
+ END LOOP;
+ pubs:=ARRAY(SELECT id FROM growth_publications WHERE work_item_id=NEW.id ORDER BY id FOR UPDATE);
+ UPDATE growth_lessons SET source_deleted=true,revision=revision+1,updated_at=clock_timestamp()
+  WHERE id IN (SELECT lesson_id FROM growth_tries WHERE publication_id=ANY(pubs)) AND NOT source_deleted;
+ UPDATE growth_tries SET source_deleted=true,basis='{}',revision=revision+1,updated_at=clock_timestamp() WHERE publication_id=ANY(pubs);
+ -- The next step itself is gone: the change was never tried there and can be planned again.
+ UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp()
+  WHERE state='accepted' AND (target_work_item_id=NEW.id OR target_slot_id IN (SELECT id FROM growth_plan_slots WHERE work_item_id=NEW.id));
+ UPDATE growth_tries SET target_work_item_id=NULL WHERE target_work_item_id=NEW.id;
+ UPDATE growth_plan_slots SET state='removed',work_item_id=NULL,title=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE work_item_id=NEW.id;
+ DELETE FROM growth_publications WHERE id=ANY(pubs);
+ RETURN NULL;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.report_document(p_actor_id uuid, p_execution_id uuid, p_action text, p_request_id uuid DEFAULT NULL::uuid, p_expected_revision bigint DEFAULT NULL::bigint, p_body text DEFAULT NULL::text, p_expected_body_hash text DEFAULT NULL::text, p_report_data jsonb DEFAULT NULL::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE source jsonb;request jsonb;prior artifact_requests;result jsonb;pid uuid;rid uuid;spec jsonb;generated text;parts jsonb;
+BEGIN
+ IF p_action='finalize' THEN PERFORM growth_position_fence(p_actor_id,NULL,(SELECT d.draft_id FROM opc_drafts d WHERE d.actor_id=p_actor_id
+  AND d.session_id=(report_turn_source(p_actor_id,p_execution_id)->>'sessionId')::uuid),NULL); END IF;
+ -- 0324 archived business guard
+ -- CORE-PATH-V2 V2-12 B6: p_execution_id is the report turn's request id; its conversation names the business.
+ IF p_action IS DISTINCT FROM 'read' THEN PERFORM opc_assert_business_writable(p_actor_id,
+  jsonb_build_object('sessionId',report_turn_source(p_actor_id,p_execution_id)->>'sessionId')); END IF;
+
+ IF p_action IS NULL OR p_action NOT IN ('read','save','finalize') THEN RAISE EXCEPTION 'REPORT_BODY_INVALID'; END IF;
+ source:=report_document_source(p_actor_id,p_execution_id);
+ pid:=(source->>'projectId')::uuid;rid:=(source->>'roundId')::uuid;
+ IF p_action='read' THEN RETURN source; END IF;
+ IF p_request_id IS NULL OR p_expected_revision IS NULL OR p_expected_revision<0 THEN
+  RAISE EXCEPTION 'REPORT_BODY_INVALID'; END IF;
+ IF p_action='save' THEN
+  request:=jsonb_build_object('executionId',p_execution_id,'expectedRevision',p_expected_revision,'body',p_body);
+  SELECT * INTO prior FROM artifact_requests WHERE project_id=pid AND request_id=p_request_id;
+  IF FOUND THEN
+   IF prior.erased_at IS NOT NULL THEN RAISE EXCEPTION 'CONTENT_ERASED'; END IF;
+   IF prior.round_id IS DISTINCT FROM rid OR prior.action<>'report_edit' OR prior.payload IS DISTINCT FROM request THEN
+    RAISE EXCEPTION 'REPORT_REQUEST_CONFLICT'; END IF;
+   -- Return the current document, never a stale body paired with a newer revision.
+   RETURN source;
+  END IF;
+  IF source->>'finalized'='true' OR source->>'state'<>'draft' THEN RAISE EXCEPTION 'REPORT_ALREADY_FINALIZED'; END IF;
+  IF (source->>'revision')::bigint<>p_expected_revision THEN RAISE EXCEPTION 'REPORT_VERSION_CONFLICT'; END IF;
+  -- The report turn of that request id (report_document_source has already proved it is the actor's).
+  SELECT n->'spec',n->>'body' INTO spec,generated FROM report_turn_source(p_actor_id,p_execution_id) n;
+  parts:=report_body_parts(p_body);
+  IF p_body IS NULL OR btrim(parts->>'text')='' OR char_length(parts->>'text')>(spec->>'maxCharacters')::integer
+   OR parts->>'block' IS DISTINCT FROM report_body_parts(generated)->>'block' THEN
+   RAISE EXCEPTION 'REPORT_BODY_INVALID'; END IF;
+  INSERT INTO artifact_requests(project_id,request_id,round_id,action,payload,response)
+   VALUES(pid,p_request_id,rid,'report_edit',request,jsonb_build_object('revision',p_expected_revision+1));
+ ELSE
+  request:=jsonb_build_object('reportExecutionId',p_execution_id,'reportRevision',p_expected_revision,'reportBodyHash',p_expected_body_hash);
+  SELECT * INTO prior FROM artifact_requests WHERE project_id=pid AND request_id=p_request_id;
+  IF FOUND THEN
+   IF prior.erased_at IS NOT NULL THEN RAISE EXCEPTION 'CONTENT_ERASED'; END IF;
+   IF prior.round_id IS DISTINCT FROM rid OR prior.action<>'publish' OR prior.payload IS DISTINCT FROM request THEN
+    RAISE EXCEPTION 'REPORT_REQUEST_CONFLICT'; END IF;
+   RETURN source;
+  END IF;
+  IF source->>'finalized'='true' OR source->>'state'<>'draft' THEN RAISE EXCEPTION 'REPORT_ALREADY_FINALIZED'; END IF;
+  IF source->>'candidate' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'REPORT_NOT_COMPLETE'; END IF;
+  IF (source->>'revision')::bigint<>p_expected_revision OR source->>'bodyHash' IS DISTINCT FROM p_expected_body_hash THEN
+   RAISE EXCEPTION 'REPORT_VERSION_CONFLICT'; END IF;
+  PERFORM set_config('graylum.report_data',coalesce(p_report_data::text,''),true);
+  result:=artifact_transition(p_actor_id,(source->>'moduleId')::uuid,(source->>'skillId')::uuid,
+   'publish',pid,rid,p_request_id,request);
+  PERFORM set_config('graylum.report_data','',true);
+ END IF;
+ RETURN report_document_source(p_actor_id,p_execution_id);
 END $function$;
 
 -- Classify only after all readers and erasure paths understand ownership.
@@ -2783,7 +2894,7 @@ BEGIN
  IF c IS NOT NULL THEN SELECT business_id INTO b FROM opc_accounts WHERE project_id=c AND actor_id=a AND erased_at IS NULL;
  ELSE SELECT m.business_id INTO b FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id)
   WHERE d.actor_id=a AND (d.project_id=pid OR d.draft_id=did); END IF;
- IF b IS NOT NULL THEN PERFORM growth_position_lock(a,b); END IF;
+ IF b IS NOT NULL AND EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL) THEN PERFORM growth_position_lock(a,b); END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid,projects uuid[],versions uuid[])
@@ -2806,7 +2917,7 @@ CREATE OR REPLACE TRIGGER growth_business_receipts BEFORE DELETE ON public.opc_b
 CREATE OR REPLACE FUNCTION public.growth_position_fields(v uuid)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
  SELECT coalesce(jsonb_agg(jsonb_build_object('step',s->>'id','field',f->>'id','title',f->>'title',
-  'profileKey',f->>'profileKey','required',f->'required','schema',artifact_hash(f),
+  'profileKey',f->>'profileKey','required',coalesce(f->'required','false'),'schema',artifact_hash(f),
   'value',coalesce(r.steps#>>ARRAY[s->>'id','information',f->>'id','value'],''))
   ORDER BY si,fi),'[]')
  FROM artifact_versions x JOIN artifact_rounds r ON r.id=x.round_id,
@@ -2820,7 +2931,7 @@ CREATE OR REPLACE FUNCTION public.growth_position_inventory(a uuid,b uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=public,pg_temp AS $$
 DECLARE o opc_businesses; ac opc_accounts; l growth_strategy_bindings; u opc_account_ui;
  h growth_account_profile_versions; result jsonb:='[]'; pending uuid; reason text; root uuid; kind text;
- current_ok boolean; brand uuid; src uuid; readable boolean; history jsonb; goals jsonb;
+ auth social_connections; current_ok boolean; brand uuid; src uuid; readable boolean; history jsonb; goals jsonb;
 BEGIN
  SELECT * INTO o FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL;
  IF o.id IS NULL OR NOT publish_monitor_actor_open(a) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
@@ -2829,6 +2940,9 @@ BEGIN
  FOR ac IN SELECT x.* FROM opc_accounts x JOIN artifact_projects ap ON ap.id=x.project_id
   WHERE x.actor_id=a AND x.business_id=b AND x.erased_at IS NULL AND ap.actor_id=a AND ap.erased_at IS NULL
    AND ap.content_deleted_at IS NULL ORDER BY x.project_id LOOP
+  SELECT * INTO auth FROM social_connections sc WHERE sc.actor_id=a AND sc.business_id=b AND sc.account_project_id=ac.project_id
+   AND sc.platform=ac.platform AND sc.role='own' AND sc.status='connected' AND sc.consent_read AND btrim(sc.display_hint)<>''
+   ORDER BY sc.created_at DESC,sc.id LIMIT 1;
   SELECT * INTO l FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=ac.project_id AND current;
   SELECT * INTO u FROM opc_account_ui WHERE actor_id=a AND account_project_id=ac.project_id;
   SELECT * INTO h FROM growth_account_profile_versions WHERE actor_id=a AND business_id=b AND account_project_id=ac.project_id ORDER BY seq DESC LIMIT 1;
@@ -2857,6 +2971,7 @@ BEGIN
   IF o.strategy_version IS NOT NULL AND l.id IS NULL AND reason IS NULL THEN reason:='unbound'; END IF;
   result:=result||jsonb_build_object('id',ac.project_id,'platform',ac.platform,'revision',ac.revision,
    'uiRevision',coalesce(u.revision,1),'name',coalesce(u.display_name,ac.account_key),
+   'authorizedName',CASE WHEN readable THEN btrim(auth.display_hint) END,'connectionId',auth.id,
    'profileId',h.id,'profileSeq',coalesce(h.seq,0),'bio',CASE WHEN readable THEN coalesce(h.bio,'') ELSE '' END,'assignment',coalesce(h.assignment,'unset'),
    'directions',coalesce(to_jsonb(h.directions),'[]'),'sources',coalesce(h.sources,'{}'),
    'bindingId',l.id,'bindingSeq',coalesce(l.seq,0),'mode',kind,'active',current_ok,'reason',reason,'pendingDraftId',pending,
@@ -2866,7 +2981,9 @@ BEGIN
    'profileHistory',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',pr.id,'seq',pr.seq,'name',pr.display_name,
     'bio',pr.bio,'assignment',pr.assignment,'directions',pr.directions,'sources',pr.sources,'at',pr.created_at) ORDER BY pr.seq DESC),'[]')
     FROM growth_account_profile_versions pr WHERE pr.actor_id=a AND pr.business_id=b AND pr.account_project_id=ac.project_id AND readable),
-   'previousProfileId',h.previous_id,'previousBindingId',l.previous_id);
+   'previousProfileId',h.previous_id,'previousBindingId',(SELECT z.id FROM growth_strategy_bindings z WHERE z.id=l.previous_id AND z.business_id=b
+    AND z.account_project_id=ac.project_id AND z.actor_id=a AND z.brand_version_id=brand AND current_ok
+    AND growth_position_source(a,b,z.effective_version_id)));
  END LOOP;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version,'draftId',d.draft_id,
    'createdAt',v.created_at,'body',report_body_parts(v.report#>>'{generatedReport,body}')->>'text','fields',growth_position_fields(v.id)) ORDER BY v.created_at DESC,v.id),'[]')
@@ -2917,21 +3034,26 @@ END $$;
 CREATE OR REPLACE FUNCTION public.growth_save_profile(a uuid,b uuid,c uuid,req uuid,patch jsonb)
 RETURNS uuid LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE ac opc_accounts; u opc_account_ui; prev growth_account_profile_versions; made uuid; src jsonb;
- pref text; bio_text text; label text; dirs text[]; k text; stamp timestamptz:=clock_timestamp(); brand uuid; other record;
+ connection uuid; pref text; bio_text text; label text; dirs text[]; k text; stamp timestamptz:=clock_timestamp(); brand uuid; other record;
 BEGIN
  SELECT * INTO ac FROM opc_accounts WHERE actor_id=a AND business_id=b AND project_id=c AND erased_at IS NULL;
  SELECT current_source_version_id INTO brand FROM opc_businesses WHERE actor_id=a AND id=b;
  SELECT * INTO prev FROM growth_account_profile_versions WHERE actor_id=a AND account_project_id=c ORDER BY seq DESC LIMIT 1;
  SELECT * INTO u FROM opc_account_ui WHERE actor_id=a AND account_project_id=c;
  IF ac.project_id IS NULL OR NOT growth_position_source(a,b,ac.source_version_id)
-  OR jsonb_typeof(patch)<>'object' OR patch-ARRAY['name','bio','assignment','directions','suggest']<>'{}'
+  OR jsonb_typeof(patch)<>'object' OR patch-ARRAY['name','bio','assignment','directions','suggest','readName']<>'{}'
   OR patch='{}' OR EXISTS(SELECT FROM jsonb_each(patch) x WHERE jsonb_typeof(x.value)<>
-    CASE x.key WHEN 'directions' THEN 'array' WHEN 'suggest' THEN 'boolean' ELSE 'string' END)
+    CASE x.key WHEN 'directions' THEN 'array' WHEN 'suggest' THEN 'boolean' WHEN 'readName' THEN 'boolean' ELSE 'string' END)
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  label:=btrim(coalesce(patch->>'name',u.display_name,ac.account_key));
  bio_text:=coalesce(patch->>'bio',prev.bio,'');
  pref:=coalesce(patch->>'assignment',prev.assignment,'unset');
- IF patch->'suggest'='true' THEN
+ IF patch?'readName' THEN
+  SELECT sc.id,btrim(sc.display_hint) INTO connection,label FROM social_connections sc WHERE sc.actor_id=a AND sc.business_id=b
+   AND sc.account_project_id=c AND sc.platform=ac.platform AND sc.role='own' AND sc.status='connected' AND sc.consent_read
+   AND btrim(sc.display_hint)<>'' ORDER BY sc.created_at DESC,sc.id LIMIT 1 FOR SHARE;
+  IF connection IS NULL OR patch<>'{"readName":true}' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ ELSIF patch->'suggest'='true' THEN
   IF patch ?|ARRAY['bio','name'] THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   label:=left((SELECT name FROM opc_businesses WHERE id=b)||' · '||ac.platform,120);
   bio_text:=left(coalesce((SELECT x->>'value' FROM jsonb_array_elements(growth_position_fields(ac.source_version_id)) x
@@ -2958,8 +3080,9 @@ BEGIN
  END IF;
  src:=coalesce(prev.sources,'{}');
  FOREACH k IN ARRAY ARRAY['name','bio','assignment','directions'] LOOP
-  IF patch?k OR NOT src?k OR (k IN ('name','bio') AND patch->'suggest'='true') THEN
-   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',req,'kind',CASE
+  IF patch?k OR (k='name' AND connection IS NOT NULL) OR NOT src?k OR (k IN ('name','bio') AND patch->'suggest'='true') THEN
+   src:=src||jsonb_build_object(k,jsonb_build_object('at',stamp,'ref',CASE WHEN k='name' THEN coalesce(connection,req) ELSE req END,'kind',CASE
+    WHEN k='name' AND connection IS NOT NULL THEN 'authorized'
     WHEN k IN ('name','bio') AND patch->'suggest'='true' THEN 'simulated'
     WHEN patch?k THEN 'manual' ELSE 'inherited' END));
   END IF;
@@ -2975,7 +3098,7 @@ END $$;
 -- One projection for preview and publication. Missing keys inherit. An empty
 -- string explicitly clears an optional field. Stable IDs and schema pins are
 -- checked on every rebase, including a brand restored from history.
-CREATE OR REPLACE FUNCTION public.growth_project_position(v uuid,patch jsonb)
+CREATE OR REPLACE FUNCTION public.growth_project_position(v uuid,patch jsonb,base jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=public,pg_temp AS $$
 DECLARE r artifact_rounds; doc jsonb; data jsonb; fields jsonb; states jsonb; f jsonb; x jsonb;
  key text; sid text; fid text; pk text; txt text; before_text text; body text; block text;
@@ -2986,9 +3109,12 @@ BEGIN
  IF r.id IS NULL OR r.state<>'published' OR jsonb_typeof(patch) IS DISTINCT FROM 'object' OR
   patch-ARRAY['fields','paragraphs']<>'{}' OR jsonb_typeof(coalesce(patch->'fields','[]'))<>'array'
   OR jsonb_typeof(coalesce(patch->'paragraphs','[]'))<>'array' OR octet_length(patch::text)>40000
-  OR jsonb_array_length(coalesce(patch->'fields','[]'))>64
+  OR jsonb_array_length(coalesce(patch->'fields','[]'))>64 OR jsonb_array_length(coalesce(patch->'paragraphs','[]'))>16
   OR (r.workflow?'reportGeneration' AND doc->>'body' IS NULL) THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  fields:=growth_position_fields(v); states:=r.steps; data:=opc_strategy_data(v);
+ IF base IS NOT NULL THEN
+  fields:=base->'fields'; states:=base->'steps';doc:=base->'report';data:=doc->'data';
+ END IF;
  body:=report_body_parts(doc->>'body')->>'text';
  FOR x IN SELECT * FROM jsonb_array_elements(patch->'fields') LOOP
   sid:=x->>'step';fid:=x->>'field';key:=sid||'.'||fid;txt:=x->>'value';
@@ -3159,15 +3285,16 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp A
 DECLARE b uuid:=(p->>'businessId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
  inv jsonb; row_data jsonb; src uuid; account_id uuid; mode text; projected jsonb; patch jsonb;
  affected jsonb:='[]'; selected jsonb:=coalesce(ch->'include','[]'); conflict boolean; report jsonb;
- old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
+ previous growth_strategy_bindings; old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
 BEGIN
  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR p-ARRAY['businessId','change']<>'{}' OR octet_length(p::text)>95000
-  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','add','bind','brand','publish')
+  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','undoBinding','add','bind','brand','publish')
   OR jsonb_typeof(selected)<>'array' OR jsonb_array_length(selected)>32
   OR jsonb_array_length(selected)<>(SELECT count(DISTINCT value) FROM jsonb_array_elements_text(selected))
   OR ch-(CASE op WHEN 'read' THEN ARRAY['action'] WHEN 'enable' THEN ARRAY['action']
    WHEN 'add' THEN ARRAY['action','account','platform'] WHEN 'profile' THEN ARRAY['action','accountId','profile']
    WHEN 'undoProfile' THEN ARRAY['action','accountId','profileId']
+   WHEN 'undoBinding' THEN ARRAY['action','accountId','bindingId']
    WHEN 'bind' THEN ARRAY['action','accountId','mode','overrides','reviewed']
    WHEN 'brand' THEN ARRAY['action','sourceId','overrides','include','reviewed']
    ELSE ARRAY['action','executionId','revision','bodyHash','include'] END)<>'{}'
@@ -3178,11 +3305,16 @@ BEGIN
   WHERE v.id::text=inv->>'brandId' AND r.workflow->>'id'='sim-blank-seven') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  IF (inv->>'enabled')::boolean=(op='enable') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;
- IF op IN ('profile','undoProfile','bind') THEN
+ IF op IN ('profile','undoProfile','bind','undoBinding') THEN
   account_id:=(ch->>'accountId')::uuid;
   SELECT x INTO row_data FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'id'=account_id::text;
   IF row_data IS NULL OR row_data->>'sourceId' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-  IF op='undoProfile' THEN
+  IF op='undoBinding' THEN
+   SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=account_id
+    AND id::text=row_data->>'previousBindingId';
+   IF previous.id IS NULL OR row_data->>'bindingId' IS DISTINCT FROM ch->>'bindingId'
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  ELSIF op='undoProfile' THEN
    SELECT * INTO old FROM growth_account_profile_versions WHERE actor_id=a AND business_id=b AND account_project_id=account_id
     AND id::text=row_data->>'previousProfileId';
    IF row_data->>'profileId' IS DISTINCT FROM ch->>'profileId' OR old.id IS NULL THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
@@ -3194,7 +3326,11 @@ BEGIN
   ELSIF op='profile' THEN
    action_data:=ch->'profile';
    IF action_data IS NULL OR jsonb_typeof(action_data)<>'object' OR action_data='{}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-   IF action_data->'suggest'='true' THEN
+   IF action_data?'readName' THEN
+    IF action_data<>'{"readName":true}' OR row_data->>'authorizedName' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+    action_data:=jsonb_build_object('name',row_data->'authorizedName');
+   ELSIF action_data->'suggest'='true' THEN
+    IF action_data<>'{"suggest":true}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
     action_data:=jsonb_build_object('name',left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120),
      'bio',coalesce((SELECT x->>'value' FROM jsonb_array_elements(row_data->'fields') x WHERE x->>'value'<>'' LIMIT 1),
      left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120)));
@@ -3218,6 +3354,8 @@ BEGIN
    THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   action_data:=jsonb_build_object('roundId',report->'roundId','body',report->'body');
  ELSIF op='add' THEN
+  IF EXISTS(SELECT FROM opc_accounts ac WHERE ac.actor_id=a AND ac.platform=ch->>'platform'
+    AND ac.account_key=ch->>'account' AND ac.erased_at IS NULL) THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   IF coalesce(ch->>'platform','') NOT IN ('youtube','instagram','tiktok','x','facebook','threads','linkedin','pinterest','bluesky','douyin')
    OR coalesce(ch->>'account','') !~ '^[a-z0-9][a-z0-9._:-]{0,127}$'
    OR EXISTS(SELECT FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'platform'=ch->>'platform')
@@ -3231,7 +3369,11 @@ BEGIN
  END IF;
  FOR row_data IN SELECT * FROM jsonb_array_elements(inv->'accounts') LOOP
   mode:=row_data->>'mode';reason:=row_data->>'reason';conflict:=false;fields:=NULL;projected:=NULL;
-  IF op='bind' THEN
+  IF op='undoBinding' THEN
+   CONTINUE WHEN row_data->>'id'<>account_id::text;
+   mode:=previous.mode;fields:=growth_position_fields(previous.effective_version_id);
+   projected:=growth_project_position(previous.effective_version_id,'{}');
+  ELSIF op='bind' THEN
    CONTINUE WHEN row_data->>'id'<>account_id::text;
    mode:=ch->>'mode';patch:=coalesce(ch->'overrides','{}');
    IF mode='follow' THEN fields:=inv->'fields';
@@ -3240,21 +3382,20 @@ BEGIN
     projected:=growth_project_position(src,patch);fields:=projected->'fields';
    ELSE fields:=row_data->'fields'; END IF;
   ELSIF op IN ('brand','publish') THEN
+   IF mode IS NULL AND EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id::text=row_data->>'bindingId'
+    AND l.mode='follow') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    IF mode='follow' AND row_data->>'bindingId' IS NOT NULL THEN
     IF reason IS NOT NULL THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
     fields:=base->'fields';
    ELSIF mode='adapt' AND row_data->>'bindingId' IS NOT NULL THEN
     BEGIN
-     IF op='publish' THEN conflict:=true;
+     IF op='publish' OR reason IS NOT NULL THEN conflict:=true;
      ELSE
-      projected:=growth_project_position(src,row_data->'overrides');
-      SELECT jsonb_agg(coalesce(ov,br) ORDER BY n) INTO fields FROM jsonb_array_elements(base->'fields') WITH ORDINALITY ef(br,n)
-       LEFT JOIN LATERAL (SELECT j AS ov FROM jsonb_array_elements(projected->'fields') j
-        WHERE j->>'step'=br->>'step' AND j->>'field'=br->>'field' AND EXISTS(SELECT FROM jsonb_array_elements(row_data#>'{overrides,fields}') f
-         WHERE f->>'step'=j->>'step' AND f->>'field'=j->>'field')) matches ON true;
+      projected:=growth_project_position(src,row_data->'overrides',base);
+      fields:=projected->'fields';
      END IF;
     EXCEPTION WHEN SQLSTATE 'PT409' OR invalid_parameter_value THEN conflict:=true; END;
-   ELSE fields:=row_data->'fields'; END IF;
+   ELSE fields:=row_data->'fields';conflict:=reason IS NOT NULL; END IF;
   ELSIF op IN ('profile','undoProfile') THEN
    CONTINUE WHEN row_data->>'id'<>account_id::text AND NOT (coalesce(action_data->>'assignment','')='primary' AND row_data->>'assignment'='primary')
     AND NOT (op='undoProfile' AND EXISTS(SELECT FROM growth_account_profile_versions pr WHERE pr.account_project_id::text=row_data->>'id'
@@ -3293,15 +3434,19 @@ END $$;
 CREATE OR REPLACE FUNCTION public.growth_position_confirm(a uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE b uuid:=(p->>'businessId')::uuid; req uuid:=(p->>'requestId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
- prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
+ previous growth_strategy_bindings; checked jsonb:=p->'checkedReport'; prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
  v uuid; saved jsonb; counts int:=0; refs uuid[]:='{}'; rev jsonb; done jsonb; before_count int; preview text:=p->>'previewHash';
 BEGIN
+ -- Strategy metadata is calculated server-side. Its validation time is not part of the client request.
+ IF op='publish' THEN p:=p-'checkedReport';
+
+ END IF;
  IF req IS NULL OR b IS NULL OR op='read' OR p-ARRAY['businessId','requestId','previewHash','change']<>'{}' THEN
   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  PERFORM growth_position_lock(a,b);
  prior:=growth_begin(a,p,'position');
  IF prior IS NOT NULL THEN RETURN growth_position_receipt(a,b,req); END IF;
- IF op<>'publish' THEN PERFORM report_membership_check(a); END IF;
+ IF op<>'publish' OR ch->'include'<>'[]' THEN PERFORM report_membership_check(a); END IF;
  inv:=growth_position_preview(a,p-ARRAY['requestId','previewHash']);
  IF preview IS NULL OR preview IS DISTINCT FROM inv->>'previewHash' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;proposal:=inv->'proposal';
@@ -3318,8 +3463,17 @@ BEGIN
   c:=(saved->>'accountProjectId')::uuid;
   bid:=growth_bind_position(a,b,c,'follow','{}',req,op);counts:=1;refs:=refs||c;
  ELSIF op IN ('profile','undoProfile') THEN
+  IF ch#>'{profile,readName}'='true' THEN
+   PERFORM 1 FROM social_connections sc WHERE sc.id::text=(SELECT j->>'connectionId' FROM jsonb_array_elements(inv->'accounts') j WHERE j->>'id'=c::text)
+     AND sc.actor_id=a AND sc.business_id=b AND sc.account_project_id=c AND sc.role='own' AND sc.status='connected' AND sc.consent_read
+     AND btrim(sc.display_hint)=proposal->>'name' FOR SHARE;
+   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  END IF;
   bid:=growth_save_profile(a,b,c,req,CASE WHEN op='profile' THEN ch->'profile' ELSE proposal END);
   IF op='undoProfile' THEN
+   UPDATE growth_account_profile_versions pr SET sources=old.sources FROM growth_account_profile_versions old
+    WHERE pr.id=bid AND old.id::text=(SELECT j->>'previousProfileId' FROM jsonb_array_elements(inv->'accounts') j WHERE j->>'id'=c::text)
+     AND old.actor_id=a AND old.account_project_id=c;
    FOR rev IN SELECT jsonb_build_object('id',pr.account_project_id,'assignment',prev.assignment)
     FROM growth_account_profile_versions pr JOIN growth_account_profile_versions prev ON prev.id=pr.previous_id
     WHERE pr.actor_id=a AND pr.business_id=b AND pr.account_project_id<>c AND pr.request_id=
@@ -3333,19 +3487,31 @@ BEGIN
   refs:=refs||src||(ch->>'sourceId')::uuid;
  ELSIF op='publish' THEN
   PERFORM set_config('graylum.position_round',proposal->>'roundId',true);
-  saved:=report_document(a,(ch->>'executionId')::uuid,'finalize',req,(ch->>'revision')::bigint,NULL,ch->>'bodyHash',NULL);
+  saved:=report_document(a,(ch->>'executionId')::uuid,'finalize',req,(ch->>'revision')::bigint,NULL,ch->>'bodyHash',checked);
   PERFORM set_config('graylum.position_round','',true);
   src:=(saved->>'versionId')::uuid;refs:=refs||src;
  END IF;
- IF op IN ('enable','brand','publish','bind') THEN
+ IF op IN ('enable','brand','publish','bind','undoBinding') THEN
   FOR x IN SELECT j FROM jsonb_array_elements(inv->'affected') j WHERE j->'apply'='true'
    ORDER BY CASE j->>'mode' WHEN 'follow' THEN 1 WHEN 'adapt' THEN 2 ELSE 3 END,j->>'accountId' LOOP
    c:=(x->>'accountId')::uuid;mode:=x->>'mode';
    SELECT y INTO rev FROM jsonb_array_elements(inv->'accounts') y WHERE y->>'id'=c::text;
    patch:=CASE WHEN op='bind' THEN coalesce(ch->'overrides','{}') ELSE rev->'overrides' END;
-   IF mode='adapt' OR (mode='independent' AND op='bind' AND ch?'overrides') THEN
+   IF op='undoBinding' THEN
+    SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=c
+     AND id::text=rev->>'previousBindingId';
+    IF previous.mode<>'follow' THEN
+     UPDATE opc_account_strategy_drafts SET current=false WHERE actor_id=a AND account_project_id=c AND ownership='revision' AND current;
+     UPDATE opc_account_strategy_drafts q SET current=true WHERE q.actor_id=a AND q.account_project_id=c AND q.ownership='revision'
+      AND q.draft_id=previous.draft_id AND q.base_source_version_id=previous.effective_version_id;
+     IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+     UPDATE opc_accounts SET source_version_id=previous.effective_version_id,revision=revision+1 WHERE project_id=c AND actor_id=a;
+    END IF;
+    patch:=previous.overrides;
+   ELSIF mode='adapt' OR (mode='independent' AND op='bind' AND ch?'overrides') THEN
     v:=growth_derive_position(a,b,c,src,patch,req,preview);
-    IF growth_position_fields(v) IS DISTINCT FROM x->'fields' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+    IF growth_position_fields(v) IS DISTINCT FROM x->'fields' OR (SELECT report#>>'{generatedReport,body}' FROM artifact_versions WHERE id=v)
+     IS DISTINCT FROM x->>'body' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    END IF;
    bid:=growth_bind_position(a,b,c,mode,CASE WHEN mode='adapt' THEN patch ELSE '{}' END,req,op);
    refs:=refs||c||(SELECT effective_version_id FROM growth_strategy_bindings WHERE id=bid);counts:=counts+1;

@@ -21,7 +21,7 @@ const revision = z.number().int().nonnegative().safe();
 const existing = z.object({ projectId: uuid, revision, uiRevision: revision });
 const choicesSchema = z.object({
   accounts: z.array(existing.extend({ platform: z.string(), name: z.string() })),
-  bound: uuid.nullable(), taken: z.array(z.string()),
+  bound: uuid.nullable(), positionBusinessId: uuid.optional(), taken: z.array(z.string()),
 });
 export type ReportAccounts = z.infer<typeof choicesSchema>;
 export type ReportTarget = z.infer<typeof reportFinalizeInput>['target'];

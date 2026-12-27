@@ -24,10 +24,10 @@ BEGIN
  RETURN QUERY
   SELECT v.id,v.version,v.created_at,CASE WHEN v.project_id=root.project_id THEN 'shared' ELSE 'account' END,
    (row_number() OVER (ORDER BY v.created_at,v.id))::integer
-  FROM artifact_versions v WHERE opc_source_allowed(p_actor_id,v.id) AND
+  FROM (SELECT v.* FROM artifact_versions v WHERE
    (v.project_id=root.project_id AND v.version<=root.version OR
     EXISTS(SELECT 1 FROM artifact_requests receipt WHERE receipt.project_id=v.project_id AND receipt.round_id=v.round_id
      AND receipt.action='report_account' AND receipt.erased_at IS NULL AND receipt.response->>'destinationId'=a.project_id::text) OR
     v.project_id IN (SELECT d.project_id FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') h JOIN opc_drafts d ON d.draft_id=h.draft_id
-      WHERE h.account_project_id=a.project_id AND h.actor_id=p_actor_id));
+      WHERE h.account_project_id=a.project_id AND h.actor_id=p_actor_id)) OFFSET 0) v WHERE opc_source_allowed(p_actor_id,v.id);
 END $function$;

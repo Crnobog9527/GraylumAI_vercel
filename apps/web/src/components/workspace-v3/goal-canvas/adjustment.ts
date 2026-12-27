@@ -3,9 +3,9 @@ import {
   assertWeeks, firstOpenWeek, goalsAcceptInput, goalTotal, reviseWeeks, type GrowthSummary,
 } from '@repo/api/src/shared/growth';
 
-export type Goal = Pick<GrowthSummary['goals'][number], 'platform' | 'positioningVersionId' | 'version' | 'weeks'>;
+export type Goal = Pick<GrowthSummary['goals'][number], 'platform' | 'positioningVersionId' | 'bindingId' | 'version' | 'weeks'>;
 export type Request = ReturnType<typeof goalsAcceptInput.parse>;
-type Facts = Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'today'>;
+type Facts = Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'today' | 'bindings'>;
 
 export const formatGoal = (n: number) => n.toLocaleString('zh-CN');
 export const sum = (weeks: number[]) => weeks.reduce((total, n) => total + n, 0);
@@ -13,7 +13,8 @@ export const sum = (weeks: number[]) => weeks.reduce((total, n) => total + n, 0)
 export function adjustment(facts: Facts, goal: Goal, total: string, version: string | null) {
   const { stage, businessId } = facts;
   const { platform, weeks, positioningVersionId, version: expectedVersion } = goal;
-  if (!stage || !version || positioningVersionId !== version)
+  if (!stage || !version || positioningVersionId !== version ||
+      (facts.bindings && (!goal.bindingId || goal.bindingId !== facts.bindings[platform])))
     return { error: '请回到定位画布重新确认目标。' };
   const open = firstOpenWeek(stage.startsOn, facts.today);
   if (open > 4) return { error: '本阶段已结束，请在下一阶段设定新目标。' };
@@ -30,7 +31,8 @@ export function adjustment(facts: Facts, goal: Goal, total: string, version: str
   return { input: {
     businessId,
     stage: { number: stage.number, startsOn: stage.startsOn, timeZone: stage.timeZone, expectedRevision: stage.revision },
-    goals: [{ platform, weeks: [...next], expectedVersion, positioningVersionId, source: 'revision' as const }],
+    goals: [{ platform, weeks: [...next], expectedVersion, positioningVersionId,
+      ...(goal.bindingId ? { bindingId: goal.bindingId } : {}), source: 'revision' as const }],
   } };
 }
 
@@ -44,7 +46,7 @@ export function resolution(facts: Facts, request: Request) {
   const actual = facts.goals.find(row => row.platform === change.platform);
   const matches = stage.startsOn === request.stage.startsOn && stage.timeZone === request.stage.timeZone &&
     actual?.version === change.expectedVersion + 1 && actual.positioningVersionId === change.positioningVersionId &&
-    actual.source === change.source && change.weeks.every((value, index) => value === actual.weeks[index]);
+    actual.bindingId === change.bindingId && actual.source === change.source && change.weeks.every((value, index) => value === actual.weeks[index]);
   return matches ? 'applied' : 'superseded';
 }
 
@@ -55,7 +57,7 @@ export function changed(facts: Facts, request: Request, today: string) {
   if (facts.businessId !== request.businessId || !stage || stage.number !== request.stage.number ||
       stage.revision !== request.stage.expectedRevision || stage.startsOn !== request.stage.startsOn ||
       stage.timeZone !== request.stage.timeZone || actual?.version !== change.expectedVersion ||
-      actual.positioningVersionId !== change.positioningVersionId)
+      actual.positioningVersionId !== change.positioningVersionId || actual.bindingId !== change.bindingId)
     return '目标或阶段已更新，请核对最新数字后重新预览。';
   if (facts.today !== today) return '日期已变化，请按新的日期重新预览。';
   return '';

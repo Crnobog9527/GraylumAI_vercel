@@ -11,15 +11,16 @@ AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
  inv jsonb; row_data jsonb; src uuid; account_id uuid; mode text; projected jsonb; patch jsonb;
  affected jsonb:='[]'; selected jsonb:=coalesce(ch->'include','[]'); conflict boolean; report jsonb;
- old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
+ previous growth_strategy_bindings; old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
 BEGIN
  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR p-ARRAY['businessId','change']<>'{}' OR octet_length(p::text)>95000
-  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','add','bind','brand','publish')
+  OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','undoBinding','add','bind','brand','publish')
   OR jsonb_typeof(selected)<>'array' OR jsonb_array_length(selected)>32
   OR jsonb_array_length(selected)<>(SELECT count(DISTINCT value) FROM jsonb_array_elements_text(selected))
   OR ch-(CASE op WHEN 'read' THEN ARRAY['action'] WHEN 'enable' THEN ARRAY['action']
    WHEN 'add' THEN ARRAY['action','account','platform'] WHEN 'profile' THEN ARRAY['action','accountId','profile']
    WHEN 'undoProfile' THEN ARRAY['action','accountId','profileId']
+   WHEN 'undoBinding' THEN ARRAY['action','accountId','bindingId']
    WHEN 'bind' THEN ARRAY['action','accountId','mode','overrides','reviewed']
    WHEN 'brand' THEN ARRAY['action','sourceId','overrides','include','reviewed']
    ELSE ARRAY['action','executionId','revision','bodyHash','include'] END)<>'{}'
@@ -30,11 +31,16 @@ BEGIN
   WHERE v.id::text=inv->>'brandId' AND r.workflow->>'id'='sim-blank-seven') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  IF (inv->>'enabled')::boolean=(op='enable') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;
- IF op IN ('profile','undoProfile','bind') THEN
+ IF op IN ('profile','undoProfile','bind','undoBinding') THEN
   account_id:=(ch->>'accountId')::uuid;
   SELECT x INTO row_data FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'id'=account_id::text;
   IF row_data IS NULL OR row_data->>'sourceId' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-  IF op='undoProfile' THEN
+  IF op='undoBinding' THEN
+   SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=account_id
+    AND id::text=row_data->>'previousBindingId';
+   IF previous.id IS NULL OR row_data->>'bindingId' IS DISTINCT FROM ch->>'bindingId'
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  ELSIF op='undoProfile' THEN
    SELECT * INTO old FROM growth_account_profile_versions WHERE actor_id=a AND business_id=b AND account_project_id=account_id
     AND id::text=row_data->>'previousProfileId';
    IF row_data->>'profileId' IS DISTINCT FROM ch->>'profileId' OR old.id IS NULL THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
@@ -46,7 +52,11 @@ BEGIN
   ELSIF op='profile' THEN
    action_data:=ch->'profile';
    IF action_data IS NULL OR jsonb_typeof(action_data)<>'object' OR action_data='{}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-   IF action_data->'suggest'='true' THEN
+   IF action_data?'readName' THEN
+    IF action_data<>'{"readName":true}' OR row_data->>'authorizedName' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+    action_data:=jsonb_build_object('name',row_data->'authorizedName');
+   ELSIF action_data->'suggest'='true' THEN
+    IF action_data<>'{"suggest":true}' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
     action_data:=jsonb_build_object('name',left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120),
      'bio',coalesce((SELECT x->>'value' FROM jsonb_array_elements(row_data->'fields') x WHERE x->>'value'<>'' LIMIT 1),
      left((SELECT name FROM opc_businesses WHERE id=b)||' · '||(row_data->>'platform'),120)));
@@ -70,6 +80,8 @@ BEGIN
    THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   action_data:=jsonb_build_object('roundId',report->'roundId','body',report->'body');
  ELSIF op='add' THEN
+  IF EXISTS(SELECT FROM opc_accounts ac WHERE ac.actor_id=a AND ac.platform=ch->>'platform'
+    AND ac.account_key=ch->>'account' AND ac.erased_at IS NULL) THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   IF coalesce(ch->>'platform','') NOT IN ('youtube','instagram','tiktok','x','facebook','threads','linkedin','pinterest','bluesky','douyin')
    OR coalesce(ch->>'account','') !~ '^[a-z0-9][a-z0-9._:-]{0,127}$'
    OR EXISTS(SELECT FROM jsonb_array_elements(inv->'accounts') x WHERE x->>'platform'=ch->>'platform')
@@ -83,7 +95,11 @@ BEGIN
  END IF;
  FOR row_data IN SELECT * FROM jsonb_array_elements(inv->'accounts') LOOP
   mode:=row_data->>'mode';reason:=row_data->>'reason';conflict:=false;fields:=NULL;projected:=NULL;
-  IF op='bind' THEN
+  IF op='undoBinding' THEN
+   CONTINUE WHEN row_data->>'id'<>account_id::text;
+   mode:=previous.mode;fields:=growth_position_fields(previous.effective_version_id);
+   projected:=growth_project_position(previous.effective_version_id,'{}');
+  ELSIF op='bind' THEN
    CONTINUE WHEN row_data->>'id'<>account_id::text;
    mode:=ch->>'mode';patch:=coalesce(ch->'overrides','{}');
    IF mode='follow' THEN fields:=inv->'fields';
@@ -92,21 +108,20 @@ BEGIN
     projected:=growth_project_position(src,patch);fields:=projected->'fields';
    ELSE fields:=row_data->'fields'; END IF;
   ELSIF op IN ('brand','publish') THEN
+   IF mode IS NULL AND EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id::text=row_data->>'bindingId'
+    AND l.mode='follow') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    IF mode='follow' AND row_data->>'bindingId' IS NOT NULL THEN
     IF reason IS NOT NULL THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
     fields:=base->'fields';
    ELSIF mode='adapt' AND row_data->>'bindingId' IS NOT NULL THEN
     BEGIN
-     IF op='publish' THEN conflict:=true;
+     IF op='publish' OR reason IS NOT NULL THEN conflict:=true;
      ELSE
-      projected:=growth_project_position(src,row_data->'overrides');
-      SELECT jsonb_agg(coalesce(ov,br) ORDER BY n) INTO fields FROM jsonb_array_elements(base->'fields') WITH ORDINALITY ef(br,n)
-       LEFT JOIN LATERAL (SELECT j AS ov FROM jsonb_array_elements(projected->'fields') j
-        WHERE j->>'step'=br->>'step' AND j->>'field'=br->>'field' AND EXISTS(SELECT FROM jsonb_array_elements(row_data#>'{overrides,fields}') f
-         WHERE f->>'step'=j->>'step' AND f->>'field'=j->>'field')) matches ON true;
+      projected:=growth_project_position(src,row_data->'overrides',base);
+      fields:=projected->'fields';
      END IF;
     EXCEPTION WHEN SQLSTATE 'PT409' OR invalid_parameter_value THEN conflict:=true; END;
-   ELSE fields:=row_data->'fields'; END IF;
+   ELSE fields:=row_data->'fields';conflict:=reason IS NOT NULL; END IF;
   ELSIF op IN ('profile','undoProfile') THEN
    CONTINUE WHEN row_data->>'id'<>account_id::text AND NOT (coalesce(action_data->>'assignment','')='primary' AND row_data->>'assignment'='primary')
     AND NOT (op='undoProfile' AND EXISTS(SELECT FROM growth_account_profile_versions pr WHERE pr.account_project_id::text=row_data->>'id'

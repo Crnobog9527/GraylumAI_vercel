@@ -47,9 +47,25 @@ const accept = (positioningVersionId: string | null, businessId = id(2)) => ({ r
 beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' }); });
 
 describe('growth router', () => {
+  it('keeps platform writes isolated, rejects forged approvals and permits receipt lookup after expiry', async () => {
+    const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 0 };
+    const f = fixture({ reply: { data: record, error: null } });
+    const input = { ...write, previewHash: 'a'.repeat(64), change: { action: 'enable' as const } };
+    await expect(f.caller.positionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.positionPublish(input)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(f.caller.positionPreview({ businessId: id(2), change: { action: 'profile',
+      accountId: id(3), profile: { name: 'fake', sources: {} } } } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([]);
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.positionReceipt(write)).resolves.toEqual(record);
+    await expect(fixture({ signedIn: false }).caller.positionReceipt(write)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(fixture({ listed: false }).caller.positionReceipt(write)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
+      'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {

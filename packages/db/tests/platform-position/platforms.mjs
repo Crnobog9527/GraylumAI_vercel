@@ -50,6 +50,13 @@ export async function platforms(db) {
   const own=await get(tt);
   assert.equal(own.rootId,first.versionId);
   assert.equal(own.mode,'independent');
+  await apply({action:'bind',mode:'follow',accountId:tt});
+  const undo={action:'undoBinding',accountId:tt,bindingId:(await get(tt)).bindingId};
+  await apply(undo);
+  assert.equal((await get(tt)).sourceId,own.sourceId);
+  await assert.rejects(prepare(undo),/GROWTH_VERSION_CONFLICT/);
+  await assert.rejects(prepare({...adapt,overrides:{fields:[{...override(1,'test'),field:'missing'}]}}),/GROWTH_POSITIONING_REQUIRED/);
+  await assert.rejects(prepare({action:'profile',accountId:tt,profile:{readName:true}}),/GROWTH_NOT_FOUND/);
   const edit={action:'brand',sourceId:first.versionId,include:[ig,tt],reviewed:true,
     overrides:{fields:[override(0,'新方向')],paragraphs:[{before:'Original confirmed facts.',after:'新方向'}]}};
   const stale=await prepare(edit);

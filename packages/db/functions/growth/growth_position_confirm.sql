@@ -9,15 +9,19 @@ CREATE OR REPLACE FUNCTION public.growth_position_confirm(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; req uuid:=(p->>'requestId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
- prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
+ previous growth_strategy_bindings; checked jsonb:=p->'checkedReport'; prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
  v uuid; saved jsonb; counts int:=0; refs uuid[]:='{}'; rev jsonb; done jsonb; before_count int; preview text:=p->>'previewHash';
 BEGIN
+ -- Strategy metadata is calculated server-side. Its validation time is not part of the client request.
+ IF op='publish' THEN p:=p-'checkedReport';
+
+ END IF;
  IF req IS NULL OR b IS NULL OR op='read' OR p-ARRAY['businessId','requestId','previewHash','change']<>'{}' THEN
   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  PERFORM growth_position_lock(a,b);
  prior:=growth_begin(a,p,'position');
  IF prior IS NOT NULL THEN RETURN growth_position_receipt(a,b,req); END IF;
- IF op<>'publish' THEN PERFORM report_membership_check(a); END IF;
+ IF op<>'publish' OR ch->'include'<>'[]' THEN PERFORM report_membership_check(a); END IF;
  inv:=growth_position_preview(a,p-ARRAY['requestId','previewHash']);
  IF preview IS NULL OR preview IS DISTINCT FROM inv->>'previewHash' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;proposal:=inv->'proposal';
@@ -34,8 +38,17 @@ BEGIN
   c:=(saved->>'accountProjectId')::uuid;
   bid:=growth_bind_position(a,b,c,'follow','{}',req,op);counts:=1;refs:=refs||c;
  ELSIF op IN ('profile','undoProfile') THEN
+  IF ch#>'{profile,readName}'='true' THEN
+   PERFORM 1 FROM social_connections sc WHERE sc.id::text=(SELECT j->>'connectionId' FROM jsonb_array_elements(inv->'accounts') j WHERE j->>'id'=c::text)
+     AND sc.actor_id=a AND sc.business_id=b AND sc.account_project_id=c AND sc.role='own' AND sc.status='connected' AND sc.consent_read
+     AND btrim(sc.display_hint)=proposal->>'name' FOR SHARE;
+   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  END IF;
   bid:=growth_save_profile(a,b,c,req,CASE WHEN op='profile' THEN ch->'profile' ELSE proposal END);
   IF op='undoProfile' THEN
+   UPDATE growth_account_profile_versions pr SET sources=old.sources FROM growth_account_profile_versions old
+    WHERE pr.id=bid AND old.id::text=(SELECT j->>'previousProfileId' FROM jsonb_array_elements(inv->'accounts') j WHERE j->>'id'=c::text)
+     AND old.actor_id=a AND old.account_project_id=c;
    FOR rev IN SELECT jsonb_build_object('id',pr.account_project_id,'assignment',prev.assignment)
     FROM growth_account_profile_versions pr JOIN growth_account_profile_versions prev ON prev.id=pr.previous_id
     WHERE pr.actor_id=a AND pr.business_id=b AND pr.account_project_id<>c AND pr.request_id=
@@ -49,19 +62,31 @@ BEGIN
   refs:=refs||src||(ch->>'sourceId')::uuid;
  ELSIF op='publish' THEN
   PERFORM set_config('graylum.position_round',proposal->>'roundId',true);
-  saved:=report_document(a,(ch->>'executionId')::uuid,'finalize',req,(ch->>'revision')::bigint,NULL,ch->>'bodyHash',NULL);
+  saved:=report_document(a,(ch->>'executionId')::uuid,'finalize',req,(ch->>'revision')::bigint,NULL,ch->>'bodyHash',checked);
   PERFORM set_config('graylum.position_round','',true);
   src:=(saved->>'versionId')::uuid;refs:=refs||src;
  END IF;
- IF op IN ('enable','brand','publish','bind') THEN
+ IF op IN ('enable','brand','publish','bind','undoBinding') THEN
   FOR x IN SELECT j FROM jsonb_array_elements(inv->'affected') j WHERE j->'apply'='true'
    ORDER BY CASE j->>'mode' WHEN 'follow' THEN 1 WHEN 'adapt' THEN 2 ELSE 3 END,j->>'accountId' LOOP
    c:=(x->>'accountId')::uuid;mode:=x->>'mode';
    SELECT y INTO rev FROM jsonb_array_elements(inv->'accounts') y WHERE y->>'id'=c::text;
    patch:=CASE WHEN op='bind' THEN coalesce(ch->'overrides','{}') ELSE rev->'overrides' END;
-   IF mode='adapt' OR (mode='independent' AND op='bind' AND ch?'overrides') THEN
+   IF op='undoBinding' THEN
+    SELECT * INTO previous FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND account_project_id=c
+     AND id::text=rev->>'previousBindingId';
+    IF previous.mode<>'follow' THEN
+     UPDATE opc_account_strategy_drafts SET current=false WHERE actor_id=a AND account_project_id=c AND ownership='revision' AND current;
+     UPDATE opc_account_strategy_drafts q SET current=true WHERE q.actor_id=a AND q.account_project_id=c AND q.ownership='revision'
+      AND q.draft_id=previous.draft_id AND q.base_source_version_id=previous.effective_version_id;
+     IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+     UPDATE opc_accounts SET source_version_id=previous.effective_version_id,revision=revision+1 WHERE project_id=c AND actor_id=a;
+    END IF;
+    patch:=previous.overrides;
+   ELSIF mode='adapt' OR (mode='independent' AND op='bind' AND ch?'overrides') THEN
     v:=growth_derive_position(a,b,c,src,patch,req,preview);
-    IF growth_position_fields(v) IS DISTINCT FROM x->'fields' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+    IF growth_position_fields(v) IS DISTINCT FROM x->'fields' OR (SELECT report#>>'{generatedReport,body}' FROM artifact_versions WHERE id=v)
+     IS DISTINCT FROM x->>'body' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    END IF;
    bid:=growth_bind_position(a,b,c,mode,CASE WHEN mode='adapt' THEN patch ELSE '{}' END,req,op);
    refs:=refs||c||(SELECT effective_version_id FROM growth_strategy_bindings WHERE id=bid);counts:=counts+1;

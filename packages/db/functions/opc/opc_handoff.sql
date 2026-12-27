@@ -24,6 +24,7 @@ BEGIN
  IF d.draft_id IS NULL OR p_request_id IS NULL THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT o.id INTO managed FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id
   WHERE m.draft_id=p_draft_id AND o.actor_id=p_actor_id AND o.strategy_version=1;
+ IF managed IS NOT NULL THEN PERFORM report_membership_check(p_actor_id); END IF;
  SELECT * INTO src FROM artifact_projects WHERE id=d.project_id FOR UPDATE;
  SELECT * INTO p FROM opc_plans WHERE id=p_plan_id AND draft_id=d.draft_id;
  SELECT * INTO v FROM artifact_versions WHERE id=p.source_version_id AND project_id=d.project_id;
