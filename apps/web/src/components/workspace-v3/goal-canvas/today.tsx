@@ -1,0 +1,204 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+'use client';
+
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { AlertCircle, ArrowUpRight, Check, RotateCw } from 'lucide-react';
+import {
+  dayCommand, dayList, dayReceipt, routeProgress, type DayCommand, type DayList, type DayTask,
+} from '@repo/api/src/shared/growth/dayTasks';
+import type { PlatformScope } from '../workspace-types';
+import { displayDate, monthDay } from '../display-date';
+import s from './today.module.css';
+
+const platform = { instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok', x: 'X' };
+const action = { start: '接手选题', final: '定稿', schedule: '确认排期', publish: '核对发布', review: '做复盘' };
+const state = {
+  open: '待处理', failed: '发布失败', paused: '改版暂停', unknown: '结果待查', await_review: '已发待复盘', done: '已完成',
+};
+const reason = {
+  no_date: '没有设置提醒', imminent: '即将到期', steps: '剩余步骤较多', soon: '三天内到期', later: '距提醒日超过三天',
+};
+const levels = ['P0', 'P1', 'P2'] as const;
+function explain(item: DayTask, today: string) {
+  if (item.reason !== 'imminent' || !item.dueOn) return reason[item.reason];
+  return item.dueOn < today ? '已过提醒日' : item.dueOn === today ? '今天到期' : '明天到期';
+}
+type Api = {
+  read: () => Promise<unknown>;
+  apply: (request: DayCommand) => Promise<unknown>;
+  receipt: (requestId: string) => Promise<unknown>;
+};
+type Props = {
+  actorId: string;
+  businessId: string;
+  scope: PlatformScope;
+  readOnly: boolean;
+  api: Api;
+  open: (item: DayTask) => void;
+  route: Parameters<typeof routeProgress>[0];
+};
+
+export function Today(props: Props) {
+  return <TodayList key={[props.actorId, props.businessId, props.readOnly].join('/')} {...props} />;
+}
+
+function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: Props) {
+  const [data, setData] = useState<DayList>();
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [message, setMessage] = useState('');
+  const request = useRef<string | null>(null);
+  const lock = useRef(false);
+  const key = 'today/' + actorId + '/' + businessId;
+  const mounted = useRef(false);
+
+
+  async function update(edit?: { item: DayTask; level: DayTask['manual'] }, viewLatest = false) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setMessage('');
+    setUnconfirmed(false);
+    const service = api;
+    const load = async () => {
+      const list = dayList.parse(await service.read());
+      if (list.businessId !== businessId || list.global[0] !== list.selected[0]) throw new Error('scope');
+      return list;
+    };
+    const remember = (id: string | null) => {
+      request.current = id;
+      try {
+        if (id) sessionStorage.setItem(key, id);
+        else sessionStorage.removeItem(key);
+      } catch { /* Keep the original request in this view when storage is unavailable. */ }
+    };
+    try {
+      const before = edit && data ? data : await load();
+      if (!mounted.current) return;
+      if (viewLatest) {
+        remember(null);
+        setMessage('已重新读取清单。上次操作结果未知，请以最新记录为准。');
+        setData(before);
+        return;
+      }
+      if (readOnly) {
+        setData(before);
+        return;
+      }
+      if (request.current) {
+        const result = await service.receipt(request.current);
+        if (!mounted.current) return;
+        if (!result) {
+          setData(before);
+          setUnconfirmed(true);
+          setMessage('还没查到这次操作的结果，请稍后再核对。');
+          return;
+        }
+        dayReceipt.parse(result);
+        remember(null);
+      } else {
+        const basis = { businessId, requestId: crypto.randomUUID(), day: before.day, zone: before.zone };
+        const payload = dayCommand.parse(edit
+          ? { ...basis, op: 'priority', taskKey: edit.item.taskKey, revision: edit.item.revision, level: edit.level }
+          : { ...basis, op: 'sync' });
+        remember(payload.requestId);
+        const receipt = dayReceipt.parse(await service.apply(payload));
+        if (!mounted.current) return;
+        if (receipt.op !== payload.op || receipt.day !== payload.day) throw new Error('receipt');
+        remember(null);
+      }
+      const after = await load();
+      if (mounted.current) setData(after);
+    } catch (error) {
+      if (!mounted.current) return;
+      const refused = error instanceof Error && (
+        /^GROWTH_(VERSION_CONFLICT|NOT_FOUND|OFF|INPUT_INVALID|REQUEST_REUSED)$/.test(error.message)
+        || error.message === 'REPORT_MEMBERSHIP_REQUIRED'
+      );
+      if (refused) remember(null);
+      setData(undefined);
+      setMessage(request.current ? '这次操作的结果还没确认，请先核对。' : '任务已变化或暂时无法读取，请刷新。');
+    } finally {
+      lock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  const initialise = useEffectEvent(() => { void update(); });
+  useEffect(() => {
+    mounted.current = true;
+    try { request.current = sessionStorage.getItem(key); } catch { /* no saved request */ }
+    initialise();
+    return () => { mounted.current = false; };
+    // Actor, brand and write access remount this view. Platform changes only filter the full list.
+  }, [key]);
+
+  const rows = data?.tasks.filter(t => scope === 'all' || t.platforms.includes(scope)) ?? [];
+  const real = rows.filter(t => !t.simulated);
+  const done = real.filter(t => t.status === 'done').length;
+  const sims = rows.filter(t => t.simulated);
+  const progress = routeProgress(route);
+  const shown = expanded ? rows : rows.slice(0, 3);
+  return <section className={s.today} aria-label="今日任务" aria-busy={busy}>
+    <header>
+      <h3>今日任务</h3>
+      {data && <small>{displayDate(data.day)} · {data.zone}</small>}
+      <button className={s.refresh} onClick={() => void update()} disabled={busy}>
+        <RotateCw size={14} />{busy ? '读取中' : request.current && !readOnly ? '核对结果' : '刷新'}
+      </button>
+    </header>
+    {message && <p role="status">{message}</p>}
+    {unconfirmed && <button onClick={() => void update(undefined, true)}>返回查看最新清单</button>}
+    {data && <>
+      <div className={s.summary}>
+        <span>全部平台 <b>{data.global[1]} / {data.global[0]}</b></span>
+        {scope !== 'all' && <span>{platform[scope]} <b>{done} / {real.length}</b></span>}
+        {sims.length > 0 && <span>模拟 <b>{sims.filter(t => t.status === 'done').length} / {sims.length}</b></span>}
+      </div>
+      {progress && <p className={s.route}>阶段路线 · {progress.denominator} 项
+        <progress max="100" value={progress.percent} aria-label="阶段路线" />{progress.percent}%</p>}
+      {!rows.length && <p>{readOnly && !data.recorded ? '今天还没有任务记录。' : '今天没有待办。'}</p>}
+      <ol>{shown.map(t => {
+        const warning = t.status === 'failed' || t.status === 'paused';
+        const finished = t.status === 'done';
+        const title = t.label || action[t.node] + ' · ' + t.platforms.map(p => platform[p]).join('、');
+        return <li key={t.taskKey} data-alert={warning} data-finished={finished}>
+          <div className={s.info}>
+            <div className={s.meta}>
+              {warning ? <AlertCircle size={14} /> : finished && <Check size={14} />}
+              <strong>{state[t.status]}</strong>
+              {t.simulated && <span>模拟</span>}
+              {t.platforms.map(p => platform[p]).join(' · ')}
+            </div>
+            <h4>{title}</h4>
+            <small>{finished ? action[t.node] + ' · ' + new Intl.DateTimeFormat('zh-CN', {
+              timeZone: data.zone, hour: '2-digit', minute: '2-digit',
+            }).format(new Date(t.occurredAt!)) : <>
+              {t.dueOn && monthDay(t.dueOn) + ' · '}自动 {t.auto} · {explain(t, data.day)}
+              {t.reason === 'steps' && '，还剩 ' + t.remaining + ' 步'}
+            </>}</small>
+          </div>
+          <div className={s.actions}>
+            {!finished && (readOnly ? <small>{t.manual ?? t.auto}</small> :
+              <select aria-label={title + '优先级'} disabled={busy || !!request.current} value={t.manual ?? ''}
+                onChange={e => {
+                  const level = levels.find(l => l === e.target.value) ?? null;
+                  void update({ item: t, level });
+                }}>
+                <option value="">{t.manual ? '恢复自动' : '自动 ' + t.auto}</option>
+                {levels.map(l => <option key={l} value={l}>手动 {l}</option>)}
+              </select>)}
+            <button disabled={busy} onClick={() => open(t)}>
+              {finished ? '查看记录' : t.status === 'unknown' ? '查回结果' : warning ? '查看原因' : action[t.node]}
+              <ArrowUpRight size={14} />
+            </button>
+          </div>
+        </li>;
+      })}</ol>
+      {rows.length > 3 && <button className={s.more} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起' : '查看全部 ' + rows.length + ' 项'}
+      </button>}
+    </>}
+  </section>;
+}

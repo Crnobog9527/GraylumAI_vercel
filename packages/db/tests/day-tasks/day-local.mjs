@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {Client} from 'pg';
+import {registerHooks} from 'node:module';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {brand} from '../platform-position/delivery.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
+registerHooks({resolve:(name,ctx,next)=>next(name==='./platforms' && ctx.parentURL?.endsWith('/growth/dayTasks.ts') ? name+'.ts' : name,ctx)});
+const {dayCommand,dayList,dayReceipt}=await import('../../../api/src/shared/growth/dayTasks.ts');
 const db=await localDb();
 const c=db.client;
 const q=(s,args=[])=>c.query(s,args);
@@ -38,7 +41,7 @@ try {
   for(const n of [1,2,3,4]) changes.push({op:'add',slotId:id(),slot:{
     plannedOn:await date(n),platforms:n===1?['instagram','youtube']:[n===2?'instagram':'youtube'],title:'Private topic',direction:null}});
   await write('save_slots',{stageId,expectedPlanRevision:0,changes});
-  const list=(platform=null,history=null)=>rpc(c,'growth_day_read',a,b,platform,history);
+  const list=async(platform=null,history=null)=>dayList.parse(await rpc(c,'growth_day_read',a,b,platform,history));
   const request=(op='sync')=>({businessId,day,zone:'UTC',op,requestId:id()});
   const sync=(p=request(),conn=c)=>call('day_apply',p,conn);
   const priority=(t,level)=>({...request('priority'),taskKey:t.taskKey,revision:t.revision,level});
@@ -82,7 +85,7 @@ try {
   await q('commit');
   const find=async(node,ref)=>(await list()).tasks.find(t=>t.node===node && [t.publicationId,t.slotId,t.workId].includes(ref));
   const edit=priority(await find('final',w),'P2');
-  const saved=await sync(edit);
+  const saved=dayReceipt.parse(await sync(dayCommand.parse(edit)));
   const receipt=req=>rpc(c,'growth_day_receipt',a,b,req);
   assert.deepEqual(await receipt(edit.requestId),saved);
   assert.equal(await receipt(id()),null);
@@ -133,6 +136,17 @@ try {
   await q('alter table opc_work_ui add column if not exists reminder_on date,add column if not exists reminder_revision bigint default 1');
   await q('update growth_plan_slots set reminder_enabled=false,revision=revision+1 where id=$1',[changes[1].slotId]);
   await sync();
+  await q('begin');
+  await q("update growth_plan_slots set work_item_id=null,state='removed' where work_item_id=$1",[w]);
+  await q("insert into opc_work_ui(actor_id,work_item_id,reminder_on) values($1,$2,$3) on conflict(actor_id,work_item_id) do update set reminder_on=$3",
+    [a,w,await date(3)]);
+  await sync();
+  const direct=await find('final',w);
+  assert.equal(direct.stageId,null);
+  assert.deepEqual(direct.platforms,['youtube']);
+  assert.equal(direct.dueOn,await date(3));
+  assert.equal(direct.manual,null);
+  await q('rollback');
   const disabled=await find('start',changes[1].slotId);
   assert.equal(disabled.reason,'no_date');
   assert.equal(disabled.auto,'P2');
@@ -169,10 +183,14 @@ try {
     const {publications}=await write('record_publication',{source:'job',jobId,contentVersionId:body});
     return {jobId,pub:publications[0].id};
   };
+  await sync();
+  const prep=await find('schedule',w);
+  assert.equal(prep.status,'open');
   const {jobId,pub}=await makeJob();
   await q("update social_publish_jobs set state='scheduled',provider_post_id='day_post' where id=$1",[jobId]);
   await sync();
   assert.equal((await find('schedule',pub)).status,'done');
+  assert.equal(await value('select status from growth_day_tasks where task_key=$1',[prep.taskKey]),'replaced');
   const secondBody=await manuscript(2);
   await sync();
   const paused=await find('publish',pub);
