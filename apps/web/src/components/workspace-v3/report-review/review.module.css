@@ -1,0 +1,69 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.entry, .dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid #deddd9;
+  border-radius: 9px;
+  color: #292927;
+  background: white;
+  font-size: 13px;
+  cursor: pointer;
+}
+.entry { flex: none; margin-left: auto; }
+@media (max-width: 1199px) { .entry { display: none; } }
+.dialog {
+  width: min(94vw, 960px);
+  max-height: 88vh;
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 18px;
+  color: #262626;
+  background: white;
+  box-shadow: 0 22px 80px #28231b26;
+  line-height: 1.65;
+  font-size: 14px;
+}
+.dialog::backdrop { background: #16151257; }
+.dialog > header, .caption, .actions { display: flex; align-items: center; gap: 10px; }
+.dialog > header { border-bottom: 1px solid #ecebe7; padding: 16px 24px; }
+.dialog > header button { margin-left: auto; border: none; padding: 6px; }
+.dialog > header h2 { font-size: 18px; }
+.dialog > p, .layout > :is(p, div) { padding: 24px; }
+.dialog :is(h3, h4) { font-size: 16px; font-weight: 600; }
+.dialog small { color: #656460; font-size: 12px; }
+.dialog [role=alert] { color: #904414; }
+.dialog button:disabled { opacity: .5; cursor: default; }
+.dialog button:hover:enabled, .entry:hover { border-color: #82765d; }
+.layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); height: min(680px, 88vh - 68px); }
+.layout nav { padding: 14px 10px; background: #faf9f7; overflow: auto; }
+.layout nav button {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  justify-content: start;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  margin-bottom: 6px;
+  padding: 12px;
+}
+.layout nav [aria-current] { background: white; border-color: #dfd3b8; }
+.layout nav span { font-size: 12px; color: #795617; }
+.reader { overflow: auto; overscroll-behavior: contain; padding: 22px 28px; overflow-wrap: anywhere; }
+.reader > * + *, .reader > article, .reader > details { margin-top: 16px; }
+.reader summary { cursor: pointer; }
+.caption { justify-content: space-between; }
+.caption strong { font-size: 13px; color: #715621; }
+.rules, .reader article { display: grid; gap: 10px; padding: 18px; border-radius: 12px; background: #f8f7f4; }
+.rules { background: #fcf8ec; }
+.actions { justify-content: flex-end; }
+.dialog .primary, .actions [aria-pressed=true] { color: white; background: #262626; border-color: #262626; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.compare div { min-width: 0; padding: 12px; border-radius: 9px; background: white; white-space: pre-wrap; }
+.compare div:last-child { box-shadow: inset 0 0 0 1px #e0c990; }
+.reader footer { position: sticky; bottom: -22px; background: white; padding: 12px 0; border-top: 1px solid #ecebe7; }
