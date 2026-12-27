@@ -59,6 +59,7 @@ export function ReportHistory({ businessId }: { businessId: string }) {
 function History({ actor, businessId, close }: { actor: string; businessId: string; close: () => void }) {
   const history = trpc.firstLoop.fusionReview.history.useQuery({ businessId }, fresh);
   const [selected, select] = useState('');
+  const [restored, done] = useState(false);
   const rows = history.data?.rows ?? [];
   const groups = new Map<string | null, Set<string>>();
   for (const item of [...rows].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.draftId.localeCompare(b.draftId))) {
@@ -76,7 +77,10 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
   return <>
     <header><h2>定位报告与评审</h2><small>模拟修订仅供预览</small>
       <button aria-label="关闭报告" onClick={close}><X size={18} /></button></header>
-    {history.isError ? <p role="alert">无法读取报告历史。<button onClick={() => void history.refetch()}>重试</button></p>
+    {restored ? <section className={s.reader}>
+      <p role="status">原报告已恢复为新的品牌定稿，旧版本仍可查看。</p>
+      <button onClick={close}>完成</button>
+    </section> : history.isError ? <p role="alert">无法读取报告历史。<button onClick={() => void history.refetch()}>重试</button></p>
       : !history.isFetchedAfterMount ? <p role="status">正在查找历史报告…</p>
         : history.data?.actor !== actor ? <p role="alert">账号已变更，请重新打开。</p>
           : !rows.length ? <p>没有可查看的定稿报告。</p> : <div className={s.layout}>
@@ -89,7 +93,7 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
               {failed.includes(item.roundId) ? <span>模拟评审失败</span>
                 : (active === item.roundId || saved(key(item.roundId))) && <span>查看模拟评审</span>}
             </button>)}</nav>
-            {row ? <Reader key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
+            {row ? <Reader onRestored={() => done(true)} key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
               onFailure={setFailed} target={{ businessId, draftId: row.draftId, roundId: row.roundId }}
               started={() => setActive(row.roundId)} />
               : <p role="alert">该版本已不可用，请选择其他报告。</p>}
@@ -98,11 +102,11 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
 }
 
 type ReaderProps = {
-  target: Target; storageKey: string; actor: string; started: () => void; close: () => void;
+  onRestored: () => void; target: Target; storageKey: string; actor: string; started: () => void; close: () => void;
   onFailure: (update: (previous: string[]) => string[]) => void;
 };
 
-function Reader({ target, storageKey, actor, started, close, onFailure }: ReaderProps) {
+function Reader({ onRestored, target, storageKey, actor, started, close, onFailure }: ReaderProps) {
   const [reviewId, resume] = useState(() => saved(storageKey) ?? undefined);
   const [restoring, restore] = useState(false);
   const [rules, explain] = useState(false);
@@ -151,7 +155,7 @@ function Reader({ target, storageKey, actor, started, close, onFailure }: Reader
     return <p role="alert">报告已变化，请重新打开。</p>;
   const canRestore = doc.canRestore && !doc.current && doc.platform === null;
   if (restoring && canRestore) return <section className={s.reader}>
-    <RestorePanel key={doc.versionId} businessId={target.businessId} onSaved={close}
+    <RestorePanel key={doc.versionId} businessId={target.businessId} onSaved={onRestored}
       restore={{ sourceId: doc.versionId, draftId: target.draftId, cancel: () => restore(false) }}/>
   </section>;
   const restoreButton = canRestore && <button disabled={read.isFetching || start.isPending}

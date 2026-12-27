@@ -19,16 +19,21 @@ const client = `
     draftId: 'platform', roundId: 'tik', platform: 'tiktok', current: true, version: 1, createdAt: '2026-12-24T01:00:00Z',
   });
   if (params.has('duplicate')) rows.push({ ...rows[1], draftId: 'second', roundId: 'other', createdAt: '2026-12-25T01:00:00Z' });
-  const view = { businessId, enabled: true, brandId: 'new', revision: 1, fields: [], goals: [], drafts: [],
+  if (params.has('previous')) sessionStorage.setItem('growth:position:' + businessId, 'previous');
+  const fields = [{ step: 'intro', field: 'direction', title: '方向', value: '细节' }];
+  const view = { businessId, enabled: true, brandId: 'new', revision: 1, fields, goals: [], drafts: [],
     history: params.has('missing') ? [] : [{ id: 'old', draftId: 'ceramics' }],
-    accounts: [{ id: 'ig', platform: 'instagram', name: '山间陶房', bindingId: 'binding', mode: 'independent', fields: [] }] };
+    accounts: [{ id: 'yt', platform: 'youtube', name: '陶艺', mode: 'follow', fields },
+      { id: 'ig', platform: 'instagram', name: '山间陶房', bindingId: 'binding', mode: 'independent', fields: [] }] };
   const invalid = { invalidate() {} };
   const utils = { growth: { summary: invalid }, opc: { read: invalid, businesses: invalid }, client: { growth: {
     positionPreview: { query: async ({ change }) => {
       if (change.action === 'read') return view;
       sessionStorage.preview = JSON.stringify(change);
-      return { ...view, previewHash: 'hash', affected: [{ accountId: 'ig', mode: 'independent', apply: change.include.includes('ig') }],
-        proposal: { body: '旧报告正文' } };
+      return { ...view, previewHash: 'hash', affected: [
+        { accountId: 'yt', mode: 'follow', apply: true, fields: [] },
+        { accountId: 'ig', mode: 'independent', apply: change.include.includes('ig') }],
+        proposal: { fields: [], body: '旧报告正文' } };
     } },
     positionReceipt: { query: async ({ requestId }) => ({ requestId }) },
   } } };
@@ -226,7 +231,7 @@ it.each([1280, 1440])('keeps charts, formatted comparisons and independent platf
   } finally { await close(); }
 }, 30000);
 
-it.each(['duplicate', 'stale', 'lost', 'missing'])('restores only a verified old brand report after impact and confirmation (%s)', async mode => {
+it.each(['duplicate', 'stale', 'lost', 'missing', 'previous'])('restores only a verified old brand report after impact and confirmation (%s)', async mode => {
   const { page, close, errors } = await openTab(browser, html, { width: 1280 });
   try {
     await page.goto(url + '&' + mode);
@@ -237,6 +242,11 @@ it.each(['duplicate', 'stale', 'lost', 'missing'])('restores only a verified old
     if (mode === 'duplicate') await ui(dialog.getByText('稿件 2 · 第 1 版')).toBeVisible();
     await dialog.getByText(mode === 'duplicate' ? '稿件 1 · 第 1 版' : '第 1 版').click();
     await click('恢复这份原报告');
+    if (mode === 'previous') {
+      await click('核对保存结果');
+      await ui(dialog).toContainText('上一笔修改已生效');
+      await ui(dialog).not.toContainText('原报告已恢复');
+    }
     if (mode === 'missing') {
       await ui(dialog).toContainText('已不能恢复');
       await ui(dialog.getByText('查看恢复影响')).toHaveCount(0);
@@ -245,6 +255,8 @@ it.each(['duplicate', 'stale', 'lost', 'missing'])('restores only a verified old
     await dialog.getByRole('checkbox').check();
     await click('查看恢复影响');
     await ui(dialog).toContainText('继续用本账号定稿');
+    await ui(dialog).toContainText('品牌 · 将不再包含「方向」 · 细节');
+    await ui(dialog.getByText('将不再包含「方向」 · 细节', { exact: true })).toBeVisible();
     await click('取消');
     expect(await page.evaluate(() => sessionStorage.writes)).toBeUndefined();
     await click('查看恢复影响');
@@ -253,7 +265,11 @@ it.each(['duplicate', 'stale', 'lost', 'missing'])('restores only a verified old
     if (mode === 'stale') {
       await ui(dialog).toContainText('权限或账号有变化');
       await ui(dialog.getByText('确认定稿为新版')).toHaveCount(0);
-    } else await ui(dialog).toBeHidden();
+    } else {
+      await ui(dialog).toContainText('原报告已恢复为新的品牌定稿');
+      await click('完成');
+      await ui(dialog).toBeHidden();
+    }
     expect(await page.evaluate(() => sessionStorage.writes)).toBe('1');
     expect(await page.evaluate(() => JSON.parse(sessionStorage.command))).toMatchObject({
       change: { action: 'brand', sourceId: 'old', include: ['ig'] }, previewHash: 'hash',

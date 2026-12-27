@@ -80,7 +80,7 @@ function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Res
       if (refused) {
         clearPending();
         review(undefined);
-        notify(restore ? '版本、权限或账号有变化，请返回报告重新核对，或取消一并确认有冲突的账号。'
+        notify(restore ? '版本、权限或账号有变化，请返回报告并核对平台定位。'
           : '版本、字段或权限有变化。请重新读取后核对，未自动覆盖。');
       } else notify('暂时无法核对，请稍后重试。');
     } finally {
@@ -141,7 +141,7 @@ function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Res
     if (!active.current) return;
     clearPending();
     if (receipt && (report || restore) && proposal?.command.requestId !== pending) {
-      if (restore) return refresh('已核对，上一笔修改已生效。');
+      if (restore) { review(undefined); select([]); }
       notify('已核对，上一笔修改已生效。请重新核对本次定稿。');
       return;
     }
@@ -230,6 +230,11 @@ function RestoreOptions({ view, restore, include, select, preview }: {
   </div>;
 }
 
+function removedFields(before: PositionView['fields'], after: PositionView['fields'], prefix = '') {
+  return before.filter(f => !after.some(x => x.step === f.step && x.field === f.field)).map(f =>
+    <p key={f.step + '.' + f.field}>{prefix}将不再包含「{f.title}」 · {f.value || '留空'}</p>);
+}
+
 function Impact({ view, command, confirm, cancel, restoring }: {
   restoring: boolean;
   view: PositionView; command: PositionCommand; confirm: () => void; cancel: () => void;
@@ -246,6 +251,7 @@ function Impact({ view, command, confirm, cancel, restoring }: {
     {command.change.action === 'add' && limit(command.change.platform)}
     {command.change.action === 'profile' && 'suggest' in command.change.profile && <p>来源 · 模拟建议</p>}
     {profile && <p>只改账号资料和后续新稿的默认分工，现有目标保持不变。</p>}
+    {action === 'brand' && p?.fields && removedFields(view.fields, p.fields, '品牌 · ')}
     {p?.fields?.map(f => {
       const old = view.fields.find(x => x.step === f.step && x.field === f.field)?.value;
       return old === f.value ? null : <p key={f.step + f.field}>品牌 · {f.title}　{old || '留空'} → {f.value || '留空'}</p>;
@@ -279,6 +285,7 @@ function Impact({ view, command, confirm, cancel, restoring }: {
             {row.fields?.find(k => k.step === f.step && k.field === f.field)?.title ?? f.field}　保留本平台内容 · {f.value || '留空'}</p>)}
           {!!retained.paragraphs?.length && <p>保留本平台改过的报告段落。</p>}
         </>}
+        {action === 'brand' && row.apply && row.fields && removedFields(ac.fields, row.fields)}
         {row.apply && row.fields?.map(f => {
           const old = ac.fields.find(x => x.step === f.step && x.field === f.field)?.value;
           return old === f.value ? null : <p key={f.step + f.field}>{f.title}　{old || '留空'} → {f.value || '留空'}</p>;

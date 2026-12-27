@@ -3,10 +3,10 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { workspaceReview, reportInput } from './workspaceReview';
 
 const mocks = vi.hoisted(() => ({
-  report: vi.fn(), rounds: vi.fn(), allowed: vi.fn(), businesses: vi.fn(), membership: vi.fn(), settings: vi.fn(),
+  read: vi.fn(), report: vi.fn(), rounds: vi.fn(), allowed: vi.fn(), businesses: vi.fn(), membership: vi.fn(), settings: vi.fn(),
 }));
 vi.mock('../artifacts/workbench', () => ({ workbenchService: () => mocks }));
-vi.mock('../firstLoopAccess', () => ({ positionsOn: () => true, simulationAllowed: mocks.allowed }));
+vi.mock('../firstLoopAccess', () => ({ positionsOn: () => true, simulationRegistration: 'sim-blank-seven', simulationAllowed: mocks.allowed }));
 vi.mock('../opc/businessArchive', () => ({ listBusinesses: mocks.businesses }));
 vi.mock('../membershipEntitlements', () => ({ readMembershipEntitlements: mocks.membership }));
 vi.mock('./settings', () => ({ readFusionSettings: mocks.settings }));
@@ -28,6 +28,7 @@ beforeEach(() => {
   mocks.businesses.mockResolvedValue([{ businessId: target.businessId, currentSourceVersionId: 'newer',
     drafts: [{ draftId: target.draftId, projectId }] }]);
   mocks.rounds.mockResolvedValue([{ state: 'draft' }, { ...target, state: 'published', version: 1, createdAt: '2026-01-01' }]);
+  mocks.read.mockResolvedValue({ workflow: { id: 'formal' } });
   mocks.report.mockResolvedValue(document);
   rpc.mockResolvedValue({ data: { draftId: target.draftId, projectId, conversationDeleted: false } });
 });
@@ -131,4 +132,10 @@ it('resolves brand and platform versions independently, including an older activ
   expect((await client.history(target)).rows.map(r => r.platform)).toEqual(['tiktok', 'tiktok']);
   mocks.rounds.mockRejectedValueOnce(new Error('ARTIFACT_UNAVAILABLE'));
   await expect(client.history(target)).rejects.toThrow('ARTIFACT_UNAVAILABLE');
+});
+
+it('keeps a simulated historical round readable without offering restoration', async () => {
+  mocks.read.mockResolvedValueOnce({ workflow: { id: 'sim-blank-seven' } });
+  expect(await client.read(target)).toMatchObject({ canRestore: false, current: false });
+  expect(mocks.read).toHaveBeenCalledWith(projectId, target.roundId);
 });
