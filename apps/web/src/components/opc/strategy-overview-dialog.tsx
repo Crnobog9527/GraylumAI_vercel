@@ -36,8 +36,8 @@ export function StrategyOverviewDialog({account,onClose,onSaved}:{account:Accoun
  const data=read.data;
  const simulated=(latestSchema.data as Schema|undefined)?.registrationId==='sim-blank-seven'
    || (data?.draftId===draftId&&data?.snapshot?.workflow?.id==='sim-blank-seven');
- const discussionNotice=simulated?'模拟报告不能改定位':latestSchema.data||data?.snapshot?.workflow?.id
-  ?null:read.error||latestSchema.error?'定位暂时无法读取':'正在读取定位…';
+ const discussionNotice=simulated?'模拟报告不能改定位'
+  :read.isLoading||latestSchema.isLoading?'正在读取定位…':null;
  const discussionAction=(resume=false)=><>
   <button type="button" className={resume?undefined:styles.primary} disabled={discussion.opening||!!discussionNotice}
    onClick={()=>void discussion.open(account.projectId,onClose)}>
@@ -84,7 +84,10 @@ export function StrategyOverviewDialog({account,onClose,onSaved}:{account:Accoun
  }
  return <div className={`${styles.backdrop} ${sheet.host}`} onMouseDown={event=>{if(event.target===event.currentTarget&&!saving)onClose();}}><section role="dialog" aria-modal="true" aria-label="定位详情" className={`${styles.dialog} ${sheet.panel}${editing?' '+styles.editDialog:''}`}>
   <header><h2>{editing?'修改定位':'定位详情'}</h2><button type="button" aria-label="关闭定位详情" disabled={saving} onClick={onClose}>×</button></header>
-  <div className={styles.body}>{read.isLoading?<PageSkeleton compact rows={4} label="定位读取中"/>:read.error?<p role="alert">当前账号的定位无法读取。请确认登录状态后重试。</p>:<>
+  <div className={styles.body}>{read.isLoading?<PageSkeleton compact rows={4} label="定位读取中"/>:read.error?<>
+   <p role="alert">当前账号的定位无法读取。请确认登录状态后重试。</p>
+   {history&&account.pendingStrategyDraftId&&discussionAction(true)}
+  </>:<>
    {simulated&&<p className={styles.notice}>模拟报告，内容不是真实分析。</p>}
    <div className={styles.meta}><span>{platformName(account.platform)}</span><span>{account.account}</span><span>{officialVersion?`当前${simulated?'模拟':'正式'}版本 v${officialVersion}`:'策略待确认'}</span>{account.pendingStrategyDraftId?<span>已保存但未定稿的修改</span>:null}</div>
    {(editing||recoverable)&&<p className={styles.notice}>{recoverable?'上一次保存结果待核实。请先恢复原请求，再继续编辑。':'仅修改当前账号的定位草稿；取消不写入，自动保存不会增加正式版本；核对后通过“确认正式定位”更新。'}</p>}

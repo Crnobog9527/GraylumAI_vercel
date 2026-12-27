@@ -77,10 +77,15 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<'positioning' | 'other'>();
   const [dateChanged, setDateChanged] = useState(false);
   const facts = summary.data;
   const reload = <button type="button" className="underline" onClick={() => window.location.reload()}>重新核对</button>;
+  if (blocked === 'positioning') return <p role="alert" ref={revealNotice}>
+    这份定位已更新或已被收回，本次目标未保存。请先核对最新定稿，没有可用定稿时请重新完成定位。
+    <a className="inline-flex min-h-11 items-center underline"
+      href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>核对当前品牌的最新定稿</a>
+  </p>;
   if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
   if (summary.isError) return <p role="alert" ref={revealNotice}>暂时读不到目标和计划，请重试。
     <button type="button" disabled={summary.isFetching} onClick={() => void summary.refetch()}>重试</button></p>;
@@ -95,7 +100,7 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
     const latest = result.data;
     if (result.isError || !latest || current === null) throw new Error('GROWTH_UNAVAILABLE');
     if (!current || latest.businessId !== businessId) {
-      setBlocked(true);
+      setBlocked('other');
       throw new Error('GROWTH_UNAVAILABLE');
     }
     if (latest.stage?.id !== facts.stage?.id || latest.stage?.revision !== facts.stage?.revision ||
@@ -107,8 +112,9 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
     try {
       await write();
     } catch (error) {
-      if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|POSITIONING_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
-        setBlocked(true);
+      if (error instanceof Error && error.message === 'GROWTH_POSITIONING_REQUIRED') setBlocked('positioning');
+      else if (error instanceof Error && /^GROWTH_(MEMBERSHIP_REQUIRED|NOT_FOUND|OFF|VERSION_CONFLICT)$/.test(error.message))
+        setBlocked('other');
       else {
         const check = await summary.refetch();
         if (check.data && localDate(check.data.asOf, zone) !== day) setDateChanged(true);

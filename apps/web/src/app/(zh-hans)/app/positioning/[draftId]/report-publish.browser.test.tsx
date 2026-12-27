@@ -218,7 +218,7 @@ it('offers a new review next to an ended one of the same version', async () => {
   } finally { await page.close(); }
 }, 20000);
 
-it.each(['normal', 'interrupted', 'midnight', 'offline'])('only the current finalized brand can save and reopen a plan (%s)', async scenario => {
+it.each(['normal', 'interrupted', 'midnight', 'offline', 'stale-positioning'])('only the current finalized brand can save and reopen a plan (%s)', async scenario => {
   const interrupted = scenario === 'interrupted', midnight = scenario === 'midnight';
   const page = await browser.newPage({ viewport: { width: interrupted ? 390 : 1280, height: 850 }, timezoneId: 'Asia/Shanghai' });
   let failRead = false;
@@ -243,6 +243,9 @@ it.each(['normal', 'interrupted', 'midnight', 'offline'])('only the current fina
       }
       if (op === 'growth.acceptGoals') {
         attempts.push(input.requestId);
+        if (scenario === 'stale-positioning') return route.fulfill({
+          status: 409, json: { error: { message: 'GROWTH_POSITIONING_REQUIRED', code: -32009, data: { code: 'CONFLICT' } } },
+        });
         if (interrupted && attempts.length === 1) {
           snapshot.asOf = '2026-12-28T05:00:00Z';
           return route.abort();
@@ -292,6 +295,16 @@ it.each(['normal', 'interrupted', 'midnight', 'offline'])('only the current fina
     expect(writes).toEqual([]);
     const amount = page.getByLabel('四周播放目标');
     await amount.fill('9000');
+    if (scenario === 'stale-positioning') {
+      await click('确认目标，预览计划');
+      await ui(page.getByText(/这份定位已更新或已被收回/)).toBeInViewport();
+      await ui(page.getByRole('link', { name: '核对当前品牌的最新定稿' }))
+        .toHaveAttribute('href', '/app/workspace?business=' + businessId + '&tab=goals&platform=all');
+      await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toHaveCount(0);
+      expect(attempts).toHaveLength(1);
+      expect(writes).toEqual([]);
+      return;
+    }
     if (scenario === 'offline') {
       failRead = true;
       await click('确认目标，预览计划');

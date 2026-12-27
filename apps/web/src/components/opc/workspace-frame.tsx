@@ -224,7 +224,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  const menuAccount=listedAccounts.find(account=>account.sourceVersionId&&menuId==='strategy:'+account.projectId);
  const menuSchema=trpc.opc.accountStrategySchema.useQuery({accountProjectId:menuAccount?.projectId??''},{enabled:!!menuAccount,retry:false});
  const discussionNotice=menuSchema.data?.registrationId==='sim-blank-seven'?'模拟报告不能改定位'
-  :menuSchema.data?undefined:menuSchema.error?'定位暂时无法读取':'正在读取定位…';
+  :menuSchema.isLoading?'正在读取定位…':undefined;
  // A deleted positioning conversation leaves the rail (Owner 2026-12-20, replacing the read-only row of 2026-10-14).
 
  const strategyArchived=(id?:string|null)=>Boolean(chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'')?.archived);

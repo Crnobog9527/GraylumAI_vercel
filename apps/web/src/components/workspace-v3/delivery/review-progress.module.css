@@ -22,7 +22,7 @@
 .breakdown {display:grid;gap:8px;}
 .delta {display:grid;grid-template-columns:minmax(4em,auto) 1fr auto;align-items:center;gap:5px 12px;font-size:13px;font-variant-numeric:tabular-nums;}
 .delta b, .delta strong {font-weight:600;}
-.delta strong {color:#35705c;}
+.delta strong {color:#262626;}
 .delta[data-negative=true] strong {color:#9a4320;}
 .delta > div {grid-column:1 / -1;position:relative;background:#f3f1ed;border-radius:4px;height:6px;}
 .delta > div::before {content:'';position:absolute;left:50%;top:-2px;height:10px;border-left:1px solid #96928a;}
