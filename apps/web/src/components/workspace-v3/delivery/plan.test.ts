@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
 import type { GrowthPublication, GrowthSummary } from '@repo/api/src/shared/growth';
-import { calendarEntries, calendar, decision, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
+import { calendarEntries, calendar, decision, parts, watch, metricName, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
 import { checkedWrite } from './write';
 import { manuscript } from './publish';
 
@@ -71,9 +71,11 @@ it('keeps a live acceptance tied to its exact platform and publication, never to
   const live = { ...facts.tries[0]!, publicationId: pub.id, variable: 'opening' as const };
   const inconsistent = [
     { ...live, sourceDeleted: true }, { ...live, platform: 'tiktok' as const },
-    { ...live, publicationId: id(42) }, { ...live, variable: 'title' as const },
+    { ...live, publicationId: id(42) },
   ];
   expect(priorDecision({ ...facts, tries: inconsistent }, pub)).toBeUndefined();
+  const title = { ...live, variable: 'title' as const };
+  expect(priorDecision({ ...facts, tries: [title] }, pub)).toBe(title);
   const withdrawn = { ...live, state: 'withdrawn' as const };
   expect(priorDecision({ ...facts, tries: [withdrawn, live] }, pub)).toEqual(live);
   expect(priorDecision({ ...facts, tries: [withdrawn] }, pub)).toEqual(withdrawn);
@@ -108,4 +110,15 @@ it('separates refusals from transport failures even when refreshing fails', asyn
   expect(await checkedWrite(conflict, failure, true)).toEqual({ state: 'refused', message: '稿件有新版本，请重新预览。' });
   expect(await checkedWrite(conflict, failure)).toMatchObject({ state: 'refused' });
   expect(await checkedWrite(async () => { throw Error('GROWTH_MEMBERSHIP_REQUIRED'); }, failure)).toMatchObject({ state: 'refused' });
+});
+
+it('limits each simulated change by platform and uses Chinese metrics', () => {
+  expect(parts('youtube')).toEqual(['opening','title','cover','ending']);
+  expect(parts('instagram')).toEqual(['opening','cover','ending']);
+  expect(parts('tiktok')).toEqual(parts('instagram'));
+  expect(parts('x')).toEqual(['opening','ending']);
+  expect(metricName(watch('x','opening'))).toBe('展示次数');
+  expect(metricName(watch('youtube','ending'))).toBe('评论数');
+  expect(decision(facts, pub, null, id(10), undefined, 'ending')).toMatchObject({ variable:'ending', metric:'comments', decision:'rejected' });
+  expect(() => decision(facts, pub, null, id(10), undefined, 'title')).toThrow();
 });

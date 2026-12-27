@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { reviewSources, slotName, type Slot } from '../delivery/plan';
+import { metricName, coverNote, reviewSources, slotName, type Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
@@ -17,10 +17,11 @@ export function Advice({ facts, view, slot, open }: Context) {
       && row.platforms.includes(t.platform));
     const canOpen = source && pub && pub.simulated &&
       reviewSources(facts, t.platform).find(row => row.source.id === source.id)?.pub.id === pub.id;
-    const metric = t.metric === 'views' ? '播放量' : t.metric === 'impressions' ? '展示次数' : t.metric;
+    const metric = metricName(t.metric);
     return <div className={s.note} key={t.id}>
       <small>上次复盘，这次试试</small>
       <p><b>{t.change}</b></p>
+      {t.variable === 'cover' && <p>{coverNote}</p>}
       {!t.sourceDeleted && <p>观察指标 · {metric}</p>}
       <p>{PLATFORMS[t.platform].name} · {source ? `《${slotName(source)}》` : t.sourceDeleted ? '来源作品已删除' : '来源作品暂不可用'}</p>
       {pub && pub.simulated && <p>模拟发布 · 练习建议，未看成片，没有真实效果数据。</p>}
