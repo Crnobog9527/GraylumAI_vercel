@@ -6,11 +6,11 @@ import { manuscriptCompare, manuscriptInput, manuscriptOptions } from './manuscr
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const models = [id(11), id(12), id(13)];
 const state = vi.hoisted(() => ({
-  allowed: true, compare: true, budget: '5', price: '0.01', locale: 'zh-Hans', pages: vi.fn(), settings: vi.fn(), quoted: vi.fn(),
+  allowed: true, level: 'gold', compare: true, budget: '5', price: '0.01', locale: 'zh-Hans', pages: vi.fn(), settings: vi.fn(), quoted: vi.fn(),
 }));
 vi.mock('../firstLoopAccess', () => ({ firstLoopHost: () => 'local', simulationAllowed: async () => state.allowed }));
 vi.mock('../membershipEntitlements', async original => ({ ...await original<typeof import('../membershipEntitlements')>(),
-  readMembershipEntitlements: async () => ({ allowFusionCompare: state.compare, fusionCompareMaxModels: 2 }) }));
+  readMembershipEntitlements: async () => ({ level: state.level, allowFusionCompare: state.compare, fusionCompareMaxModels: 2 }) }));
 vi.mock('../fusion/settings', async original => ({ ...await original<typeof import('../fusion/settings')>(), readFusionSettings: state.settings }));
 vi.mock('../fusion/compareOptions', () => ({ compareModelNames: async () => Object.fromEntries(models.map((id, i) => [id, '模拟 ' + i])) }));
 vi.mock('../growth/store', () => ({ readGrowthPublications: state.pages,
@@ -35,7 +35,7 @@ function setup() {
   const save = vi.fn(async value => {
     if (value.expectedVersion !== source.version) throw Error('OPC_VERSION_CONFLICT');
     source.version++;
-    return { ...value, version: source.version, id: id(7) };
+    return { ...value, body: value.body.trim(), version: source.version, id: id(7) };
   });
   const run = async (step: unknown, patch = {}) => manuscriptCompare(admin, id(9), { library, contentManualSave: save },
     manuscriptInput.parse({ ...input, ...patch, step }));
@@ -57,7 +57,7 @@ function setup() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(state, { allowed: true, compare: true, budget: '5', price: '0.01', locale: 'zh-Hans' });
+  Object.assign(state, { allowed: true, level: 'gold', compare: true, budget: '5', price: '0.01', locale: 'zh-Hans' });
   state.settings.mockImplementation(async () => ({ compare: { enabled: true, minModels: 2, allowedModelIds: models, defaultModelIds: models,
     answerOutputTokens: 512, maxBudgetUsd: state.budget, breaker: { platformUsd: '2', noDeliveryCalls: 5 } } }));
   state.pages.mockResolvedValue({ rows: [], nextCursor: null });
@@ -127,4 +127,23 @@ it('declines an overlength column, allows its sibling and never truncates the or
   expect(results[0]!.text?.endsWith(f.source.body)).toBe(true);
   await expect(f.run({ ...adopt, modelId: results[1]!.modelId, proposal: results[1]!.proposal })).rejects.toThrow();
   expect(await f.run(adopt)).toMatchObject({ state: 'saved' });
+});
+
+it('requires Gold even with the compare plan switch on, including a downgrade after preview', async () => {
+  const f = setup();
+  const { adopt } = await f.preview();
+  state.level = 'pro';
+  const forbidden = { code: 'FORBIDDEN' };
+  await expect(manuscriptOptions(f.admin, id(9))).rejects.toMatchObject(forbidden);
+  await expect(f.quote()).rejects.toMatchObject(forbidden);
+  await expect(f.run({ action: 'compare', quote: adopt.quote })).rejects.toMatchObject(forbidden);
+  await expect(f.run(adopt)).rejects.toMatchObject(forbidden);
+  expect(f.save).not.toHaveBeenCalled();
+});
+
+it('previews the same normalized text as the saved version even with trailing newlines', async () => {
+  const f = setup();
+  f.source.body += '\n';
+  const { adopt, results } = await f.preview();
+  await expect(f.run(adopt)).resolves.toMatchObject({ state: 'saved', row: { body: results[0]!.text } });
 });

@@ -19,8 +19,8 @@
 .dialog footer { justify-content: flex-end; border-top: 1px solid #eee; padding-top: 14px; flex-wrap: wrap; }
 .cost { background: #f8f7f4; border-radius: 12px; padding: 10px 14px; }
 .cost p { line-height: 2; }
-.columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(242px, 1fr); gap: 10px; overflow: auto; }
+.columns { display: grid; grid-auto-flow: column; grid-template-rows: minmax(0, 1fr); grid-auto-columns: minmax(242px, 1fr); gap: 10px; overflow-x: auto; overflow-y: hidden; min-height: 0; }
 .columns article { background: #f8f7f4; padding: 14px; border-radius: 12px; border: 1px solid transparent; display: flex; flex-direction: column; gap: 12px; }
 .columns article[data-picked=true] { border-color: #c7a357; background: #fcf8ee; }
-.columns article p { flex: 1; white-space: pre-wrap; max-height: 42vh; overflow: auto; line-height: 1.7; }
+.columns article p { flex: 1 1 auto; min-height: 0; white-space: pre-wrap; max-height: 42vh; overflow: auto; line-height: 1.7; }
 .columns mark { color: inherit; background: #f6e1ab; border-radius: 3px; }

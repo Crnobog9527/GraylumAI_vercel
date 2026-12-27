@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Columns2, X } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
@@ -14,7 +14,7 @@ type Options = Extract<Api['manuscriptOptions'], { enabled: true }>;
 type Quote = Extract<Api['manuscriptCompare'], { state: 'quoted' }>;
 type Result = Extract<Api['manuscriptCompare'], { state: 'compared' }>['results'][number];
 type Props = {
-  businessId: string; workItemId: string; manuscript: Body; copy: Copy; disabled: boolean;
+  businessId: string; workItemId: string; manuscript: Body; copy: Copy; disabled: boolean; modified: boolean;
   saving: (busy: boolean) => void; saved: (body: Body) => void; reconcile: (message: string) => Promise<void>;
 };
 const fresh = { retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
@@ -25,12 +25,13 @@ export function ManuscriptCompare(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, show] = useState(false);
   if (!access.isFetchedAfterMount || !plan.isFetchedAfterMount || access.isError || plan.isError
-    || !access.data?.localSimulation || !plan.data?.allowFusionCompare || plan.data.level === 'free') return null;
+    || !access.data?.localSimulation || !plan.data?.allowFusionCompare || plan.data.level !== 'gold') return null;
   return <>
-    <button disabled={props.disabled} onClick={() => { show(true); dialog.current?.showModal(); }}>
+    <button disabled={props.disabled || props.modified} onClick={() => { show(true); dialog.current?.showModal(); }}>
       <Columns2 size={15} />多版对比
     </button>
-    <dialog ref={dialog} aria-label="共用稿对比" className={c.dialog} onClose={() => show(false)}
+    {props.modified && <small>先保存修改，再对比。</small>}
+    <dialog ref={dialog} aria-label="多版对比" className={c.dialog} onClose={() => show(false)}
       onCancel={e => { if (props.disabled) e.preventDefault(); }}>
       {open && <Load {...props} close={() => dialog.current?.close()} />}
     </dialog>
@@ -42,7 +43,7 @@ function Load(props: Open) {
   const options = trpc.opc.manuscriptOptions.useQuery(undefined, fresh);
   const data = options.data;
   return <>
-    <header><h3>共用稿对比 <small>模拟练习</small></h3>
+    <header><h3>多版对比 <small>模拟练习</small></h3>
       <button aria-label="退出对比" disabled={props.disabled} onClick={props.close}><X size={16} /></button>
     </header>
     {options.isError ? <p role="alert">无法核对可用模型和权限。<button onClick={() => void options.refetch()}>重试</button></p>
@@ -59,6 +60,18 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
   const [models, choose] = useState(options.defaultModelIds);
   const [quote, setQuote] = useState<Quote>();
   const [rows, setRows] = useState<Result[]>();
+  const columns = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (skill !== 'ending') return;
+    columns.current?.querySelectorAll('article > p').forEach(text => {
+      text.scrollTop = text.scrollHeight;
+      const mark = text.querySelector('mark');
+      if (mark) {
+        const offset = mark.getBoundingClientRect().top - text.getBoundingClientRect().top;
+        if (offset < 0) text.scrollTop += offset - 4;
+      }
+    });
+  }, [rows, skill]);
   const [picked, pick] = useState<Result>();
   const [issue, warn] = useState('');
   const [pending, wait] = useState('');
@@ -95,9 +108,11 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
         close();
       }
     } catch (error) {
+      const denied = error instanceof Error && error.message === 'OPC_COMPARE_DENIED';
       const stale = error instanceof Error && ['OPC_COMPARE_STALE', 'OPC_VERSION_CONFLICT'].includes(error.message);
       reset();
-      const message = stale ? '稿件或报价已变化，请核对后重新对比。' : action === 'adopt'
+      const message = denied ? '当前无法使用这份稿件进行对比，请核对权限和作品状态。'
+        : stale ? '稿件或报价已变化，请核对后重新对比。' : action === 'adopt'
         ? '未收到保存确认，请核对当前稿件和历史版本。' : '无法确认报价或使用权限，请稍后重试。';
       if (stale || action === 'adopt') {
         close();
@@ -111,7 +126,7 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
   }
 
   return <>
-    <p>只改共用稿第 {manuscript.version} 版的{skill === 'opening' ? '开头' : '结尾'}，保留原稿。不改包装和平台稿。</p>
+    <p>只改第 {manuscript.version} 版共用正文的{skill === 'opening' ? '开头' : '结尾'}，原稿会保留。标题、简介和平台稿不变。</p>
     {!quote ? <>
       <fieldset disabled={!!pending}>
         <legend>改写技巧 · 模拟 Skill</legend>
@@ -135,18 +150,20 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
             onClick={() => choose([...new Set([...models, ...options.models.map(m => m.id)])].slice(0, n))}>{n} 版</button>)}
       </fieldset>
       <fieldset disabled={!!pending}>
-        <legend>模型 · 已选 {models.length} 款</legend>
+        <legend>模型 · 已选 {models.length} 款（最少 {options.minModels} 款，最多 {max} 款）</legend>
         {options.models.map(m => <button key={m.id} aria-pressed={models.includes(m.id)}
           disabled={!models.includes(m.id) && models.length >= max}
           onClick={() => choose(models.includes(m.id) ? models.filter(id => id !== m.id) : [...models, m.id])}>{m.name}</button>)}
       </fieldset>
     </> : <>
+      {rows ? <p>标黄的是新增内容。本次为模拟练习，不扣积分。</p> : <>
       <p>{quick === 'question' ? '用提问引导' : '给一个行动建议'} · 引用正文、标题{include && '和简介'}</p>
-      {!rows && <div className={c.cost}>{quote.columns.map(column =>
-        <p key={column.modelId}>{column.name}<b>最多 {column.credits} 积分</b></p>)}</div>}
+      <div className={c.cost}>{quote.columns.map(column =>
+        <p key={column.modelId}>{column.name}<b>最多 {column.credits} 积分</b></p>)}</div>
       <p>按当前配置最多 {quote.credits} 积分。本次仅用模板模拟，不调用模型，不扣积分。</p>
+      </>}
       {rows && !rows.some(row => row.text) && <p role="status">没有可采纳的稿件，请重新选择。</p>}
-      {rows && <div className={c.columns}>
+      {rows && <div ref={columns} className={c.columns}>
         <article><b>原稿 · 第 {manuscript.version} 版</b><p>{manuscript.body}</p></article>
         {rows.map(row => <article key={row.modelId} data-picked={picked === row}>
           <b>{row.name}</b>

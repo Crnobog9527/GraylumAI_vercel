@@ -9,7 +9,7 @@ import { assertCompareAllowed } from '../fusion/compareAdmission';
 import { compareModelNames, compareOptions } from '../fusion/compareOptions';
 import { snapshotHash, type CompareParts } from '../fusion/compareSnapshot';
 import { COMPARE_MAX_MODELS, readFusionSettings } from '../fusion/settings';
-import { readGrowthPublications, readWorkCopy } from '../growth/store';
+import { GrowthRefused, readGrowthPublications, readWorkCopy } from '../growth/store';
 import { readAdmissionConfiguration } from '../turn/admission/admissionConfiguration';
 import { readReplyLocale } from '../turn/agent/replyLanguage';
 import { priceCompareColumns } from '../turn/compareQuote';
@@ -53,10 +53,12 @@ function stale(): never {
 // membership limits. Every selected model still has to pass turn admission and exact pricing below.
 export async function manuscriptOptions(admin: SupabaseClient, actor: string) {
   if (!await simulationAllowed(admin, actor)) deny();
+  // Simulations never open a paid turn, so enforce turn_fusion_open's tier check here too.
+  const plan = await readMembershipEntitlements(admin, actor);
+  if (plan.level !== 'gold' || !plan.allowFusionCompare) deny();
   if (firstLoopHost() !== 'local') return compareOptions(admin, actor);
   const { compare } = await readFusionSettings(admin);
-  const plan = await readMembershipEntitlements(admin, actor);
-  if (!compare.enabled || !plan.allowFusionCompare) deny();
+  if (!compare.enabled) deny();
   const names = await compareModelNames(admin, compare.allowedModelIds);
   const models = compare.allowedModelIds.filter(id => names[id]).map(id => ({ id, name: names[id]! }));
   const maxModels = Math.min(COMPARE_MAX_MODELS, plan.fusionCompareMaxModels, models.length);
@@ -66,7 +68,10 @@ export async function manuscriptOptions(admin: SupabaseClient, actor: string) {
 
 async function source(admin: SupabaseClient, actor: string, opc: Opc, input: Input) {
   const { businessId, workItemId } = input;
-  const { copy } = await readWorkCopy(admin, actor, { businessId, workItemId });
+  const { copy } = await readWorkCopy(admin, actor, { businessId, workItemId }).catch(error => {
+    if (error instanceof GrowthRefused && ['GROWTH_NOT_FOUND', 'GROWTH_WORK_DELETED', 'GROWTH_OFF'].includes(error.code)) deny();
+    throw error;
+  });
   if (!copy?.title || copy.version !== input.copyVersion) stale();
   const library: Library = await opc.library({ search: '', from: null, to: null });
   const item = library.businesses.find(b => b.businessId === businessId)?.accounts
@@ -97,7 +102,7 @@ function suggest(input: Input, body: string, topic: string, index: number, local
   const line = input.quick === 'question'
     ? locale === 'en' ? `${lead[index]} — ${topic}?` : `${topic}，${lead[index]}？`
     : `${action[index]} · ${topic}`;
-  const text = input.skill === 'opening' ? line + '\n' + body : body + '\n' + line;
+  const text = (input.skill === 'opening' ? line + '\n' + body : body + '\n' + line).trim();
   return text.length > 20000 ? null : text;
 }
 
@@ -119,7 +124,7 @@ export async function manuscriptCompare(admin: SupabaseClient, actor: string, op
     history: [], workspace: [], references: [], positioningFallback: true };
   // No provider, price refresh, ledger or chat write. Only use the turn's offline price computation.
   const quotes = await Promise.all(modelIds.map(modelId => fusionQuote(admin, { configuration, modelId,
-    phase: 'fusion_compare', outputTokens: settings.answerOutputTokens, key: '', deps: { read: async () => deny() } })));
+    phase: 'fusion_compare', outputTokens: settings.answerOutputTokens, key: '', deps: { refresh: false } })));
   const priced = priceCompareColumns({ quotes, parts, answerTokens: settings.answerOutputTokens, maxBudgetUsd: settings.maxBudgetUsd });
   if (priced.tooLarge.length || priced.overBudget || priced.columns.length !== modelIds.length
     || !Number.isSafeInteger(priced.credits) || priced.credits <= 0) deny();

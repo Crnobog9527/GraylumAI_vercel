@@ -25,12 +25,13 @@ beforeAll(async () => {
       slots:[{id:'first',title:'薄荷分盆',plannedOn:'2026-12-26',platforms:['instagram'],state:'taken',workItemId:'mint'}],
     });
     trpc.firstLoop.access = query(()=>enabled ? { actor:'test',localSimulation:true }:null);
-    trpc.user.getEntitlements = query(()=>({level:enabled?'gold':'free',allowFusionCompare:enabled && !flags.has('denied')}));
+    trpc.user.getEntitlements = query(()=>({level:flags.has('pro')?'pro':enabled?'gold':'free',allowFusionCompare:enabled && !flags.has('denied')}));
     const title = '薄荷分盆，先选对花盆';
     const copy = {title,description:'给薄荷新手的分盆指南',version:1};
     trpc.growth.workCopy = query(()=>({copy}));
     const original = {id:'v1',kind:flags.has('video')?'script':'brief',title,contentAvailable:true,version:1,status:'draft',
-      body:flags.has('long')?'First check the drainage holes. '.repeat(400):'先检查盆底的排水孔。\\n轻轻分开根系，填土后再浇水。'};
+      body:flags.has('medium')?'薄荷长得快，盆太小根就会挤在一起。先看盆底有没有排水孔，再看土是不是板结。'.repeat(9)
+        :flags.has('long')?'First check the drainage holes. '.repeat(400):'先检查盆底的排水孔。\\n轻轻分开根系，填土后再浇水。'};
     const key = 'mock-' + location.search;
     const read = () => JSON.parse(localStorage.getItem(key) || 'null') || [original];
     const write = next => localStorage.setItem(key,JSON.stringify([...read(),next]));
@@ -91,7 +92,7 @@ afterAll(async () => { await browser?.close(); });
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function open(flags: string, width = 1280) {
-  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const page = await browser.newPage({ viewport: { width, height: width === 1440 ? 900 : 800 } });
   page.setDefaultTimeout(3500);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -143,7 +144,7 @@ it.each([1280,1440])('quotes the chosen models and adopts one proposal only on e
     await ui(f.dialog).toContainText('第 2 版 / 共 2 版');
   } finally { await f.close(); }
 });
-it.each(['&denied','&free','&locked'])('has no new proposal action without access (%s)',async flags=>{
+it.each(['&pro','&denied','&free','&locked'])('has no new proposal action without access (%s)',async flags=>{
   const f = await open(flags);
   try {
     await ui(f.body).toBeVisible();
@@ -172,7 +173,8 @@ it.each(['&partial','&slow','&lost','&conflict'])('protects the manuscript throu
       await f.body.fill('本地手改');
       await f.page.waitForTimeout(1300);
       await ui(f.body).toHaveValue('本地手改');
-      await ui(button(f.page,'多版对比')).toHaveCount(0);
+      await ui(button(f.page,'多版对比')).toBeDisabled();
+      await ui(f.page.getByText('先保存修改，再对比。')).toBeVisible();
       expect(await f.calls()).toEqual(['quote','compare']);
       return;
     }
@@ -211,3 +213,46 @@ it('keeps the old long manuscript readable and allows an explicit manual save ba
     expect(await f.calls()).toEqual(['quote','compare','adopt','manual']);
   } finally { await f.close(); }
 });
+
+it.each([1280, 1440])('shows the change and complete controls without manual scrolling at %i', async width => {
+  const f = await open('&medium', width);
+  try {
+    for (const skill of ['强化开头', '补充结尾']) {
+      for (const count of [2, 3]) {
+        await f.click('多版对比');
+        await f.click(skill);
+        await f.click(count + ' 版');
+        await f.click('查看报价');
+        await f.click('开始模拟对比');
+        await ui(f.dialog.locator('article')).toHaveCount(count + 1);
+        const visible = await f.dialog.evaluate(dialog => {
+          const articles = Array.from(dialog.querySelectorAll('article'));
+          const clipped = (element: Element) => {
+            const rect = element.getBoundingClientRect();
+            for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+              const box = parent.getBoundingClientRect();
+              if (rect.top < box.top - 1 || rect.bottom > box.bottom + 1) return true;
+              if (parent === dialog) break;
+            }
+            return rect.bottom > window.innerHeight;
+          };
+          return articles.map((article, i) => {
+            const mark = article.querySelector('mark');
+            const text = article.querySelector('p')!;
+            return {
+              controls: !Array.from(article.querySelectorAll('button')).some(clipped),
+              change: i === 0 || (!!mark && !clipped(mark)),
+              end: text.scrollHeight - text.scrollTop - text.clientHeight <= 1,
+            };
+          });
+        });
+        for (const item of visible) {
+          expect(item.controls).toBe(true);
+          expect(item.change).toBe(true);
+          if (skill === '补充结尾') expect(item.end).toBe(true);
+        }
+        await f.click('拒绝全部');
+      }
+    }
+  } finally { await f.close(); }
+}, 20000);

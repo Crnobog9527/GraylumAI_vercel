@@ -291,8 +291,8 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
             <div className={s.actions}>
               {!locked && <button disabled={readOnly || !draft.text.trim() || !latest.title || changed || !bodyChanged}
                 onClick={() => save('body')}>保存正文</button>}
-              {!locked && savedBody && latest.title && !modified && <ManuscriptCompare
-                key={[savedBody.id, latest.copyVersion].join(':')} businessId={facts.businessId} workItemId={workItemId}
+              {!locked && savedBody && latest.title && <ManuscriptCompare modified={modified}
+                key={[savedBody.id, latest.copyVersion, modified].join(':')} businessId={facts.businessId} workItemId={workItemId}
                 manuscript={savedBody} copy={savedCopy} disabled={readOnly} saved={savedManuscript} saving={setSaving} reconcile={reconcile} />}
               {savedBody && <VersionHistory source={{ versions: [...versions, ...savedHere], latest: savedBody, script }} />}
               {!locked && (!latest.title || changed) && <small>请先保存上面的标题和简介。</small>}
