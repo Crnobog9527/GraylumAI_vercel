@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
+import { allowsFirstLoopHost } from './firstLoop';
+import { startWorkInput, simulatePublicationInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
 import { GrowthRefused, readGrowthPublications, readGrowthSummary, readWorkCopy, saveWorkCopy, writeGrowth } from '../services/growth/store';
 import { requireCurrentPositioning, requireGrowthMember } from '../services/growth/admission';
@@ -39,6 +41,13 @@ async function guarded<T>(work: Promise<T>): Promise<T> {
 }
 
 export const growthRouter = router({
+  startWork: memberProcedure.input(startWorkInput)
+    .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_start_work', input))),
+  simulatePublication: memberProcedure.input(simulatePublicationInput)
+    .mutation(({ ctx, input }) => {
+      if (!allowsFirstLoopHost(process.env)) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+      return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_simulate_publication', input));
+    }),
   workCopy: growthProcedure.input(workCopyInput)
     .query(({ ctx, input }) => guarded(readWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   saveCopy: memberProcedure.input(saveCopyInput)

@@ -59,6 +59,14 @@ export const slotsSaveInput = z.object({
 /** Binds an existing work to a slot. One slot has one work and one work has one slot; a second click returns the same work. */
 export const slotTakeInput = z.object({ ...write, slotId: id, workItemId: id, expectedRevision: revision }).strict();
 
+export const startWorkInput = z.object({
+  ...write, slotId: id, expectedRevision: revision, title: text(160), platform,
+}).strict();
+
+export const simulatePublicationInput = z.object({
+  ...write, slotId: id, workItemId: id, platform, contentVersionId: id, copyVersionId: id,
+}).strict();
+
 export const publicationRecordInput = z.discriminatedUnion('source', [
   /** One publication per target of an existing publish job; safe to repeat at any time.
    *  `contentVersionId`: the saved text that was sent. */

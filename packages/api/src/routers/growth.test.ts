@@ -50,7 +50,7 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.simulatePublication', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('is off for users who are not listed, without a service-role client and when signed out; nothing is read or written', async () => {
     for (const options of [{ listed: false }, { admin: false }]) {
@@ -168,4 +168,43 @@ it('a title edit sends and returns just that change, without a history or descri
   await expect(f.caller.saveCopy(empty)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   const g = fixture({ reply: { data: receipt, error: null } });
   expect(await g.caller.saveCopy({ ...empty, description: '' })).toEqual({ ...receipt, description: '' });
+});
+
+describe('first loop writes', () => {
+  const input = { ...write, slotId: id(3), platform: 'instagram' as const };
+  const start = { ...input, title: '我的选题', expectedRevision: 1 };
+  const send = { ...input, workItemId: id(4), contentVersionId: id(5), copyVersionId: id(6) };
+  it('checks fresh membership and the account gate before either write', async () => {
+    for (const f of [fixture({ listed: false }), fixture()]) {
+      mocks.member.mockResolvedValue({ level: 'free' });
+      await expect(f.caller.startWork(start)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toEqual([]);
+    }
+  });
+  it('allows only the authenticated actor and never accepts an unsaved payload', async () => {
+    const f = fixture();
+    await f.caller.startWork(start);
+    await expect(f.caller.simulatePublication({ ...send, text: 'unsaved' } as typeof send)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_start_work', args: { a: id(1), p: start } }]);
+  });
+  it('requires a verified test environment and issues only a simulated receipt', async () => {
+    const f = fixture();
+    try {
+      vi.stubEnv('VERCEL', '1');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toEqual([]);
+      vi.stubEnv('VERCEL', '');
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('SIM_KEEP_COMPILED', '1');
+      for (const host of ['SIM_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SUPABASE_URL']) vi.stubEnv(host, 'http://127.0.0.1:3600');
+      for (const mode of ['PRODUCTION', 'STAGING']) {
+        vi.stubEnv(`V3_RUNTIME_${mode}_PROJECT_ID`, '');
+        vi.stubEnv(`V3_RUNTIME_${mode}_DATABASE_HOST`, '');
+      }
+      await f.caller.simulatePublication(send);
+      expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_simulate_publication', args: { a: id(1), p: send } }]);
+    } finally { vi.unstubAllEnvs(); }
+  });
 });

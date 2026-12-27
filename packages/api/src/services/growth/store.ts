@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { z } from 'zod';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { logger } from '../../lib/logger';
+import type { startWorkInput, simulatePublicationInput } from '../../shared/growth/contract';
 import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
   type lessonSaveInput, type publicationAttachInput, type publicationRecordInput, type publicationsPageInput, type reviewDecideInput,
   type slotsSaveInput, type slotTakeInput, type trySettleInput } from '../../shared/growth/contract';
@@ -17,6 +18,8 @@ export class GrowthRefused extends Error {
 
 type Db = Pick<SupabaseClient, 'rpc'>;
 type WriteInputs = {
+  growth_start_work: z.output<typeof startWorkInput>;
+  growth_simulate_publication: z.output<typeof simulatePublicationInput>;
   growth_save_copy: z.output<typeof saveCopyInput>;
   growth_accept_goals: z.output<typeof goalsAcceptInput>;
   growth_save_slots: z.output<typeof slotsSaveInput>;
@@ -30,6 +33,8 @@ type WriteInputs = {
 export type GrowthWrite = keyof WriteInputs;
 /** Ids and new versions only: the page reads the summary again for everything else. */
 type WriteResults = {
+  growth_start_work: { workItemId: string };
+  growth_simulate_publication: { publicationId: string };
   growth_save_copy: { id: string; version: number };
   growth_accept_goals: { stageId: string; revision: number; goals: { id: string; platform: string; version: number }[] };
   growth_save_slots: { stageId: string; planRevision: number };
