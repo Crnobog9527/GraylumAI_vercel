@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, Plus, SlidersHorizontal } from 'lucide-react';
 import type { PositionChange, PositionCommand, PositionView } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -44,6 +44,11 @@ function Panel({ businessId, report }: Props) {
   const [working, wait] = useState(false);
   const [pending, remember] = useState(() => pendingId(businessId));
   const [proposal, review] = useState<{ command: PositionCommand; result: PositionView }>();
+  const body = useRef<HTMLDivElement>(null);
+  // A long editor and its confirmation share the same scroller. Never skip the first change.
+  useLayoutEffect(() => {
+    body.current?.scrollTo({ top: 0 });
+  }, [editing, proposal, pending, notice]);
   const active = useRef(false);
   const busy = useRef(false);
   const client = utils.client.growth;
@@ -123,7 +128,7 @@ function Panel({ businessId, report }: Props) {
   const [tab, id] = editing.split(':');
   const ac = view?.accounts.find(x => x.id === id);
   const go = (page: string) => { edit(page); notify(''); };
-  return <div className={s.body} aria-busy={working}>
+  return <div ref={body} className={s.body} aria-busy={working}>
     {notice && <div role="status" className={s.notice}>{notice}
       {!pending && <button disabled={working} onClick={() => void run(() => refresh('已读取最新版本。'))}>重新读取</button>}</div>}
     {pending ? <div className={s.notice}>正在核对这次修改，暂不提交新的修改。

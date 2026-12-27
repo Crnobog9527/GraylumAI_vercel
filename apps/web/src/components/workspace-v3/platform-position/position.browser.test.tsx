@@ -53,7 +53,9 @@ it('keeps the other platform intact and recovers a lost reply after reopening th
     await click('平台分工与定位');
     await page.getByRole('button', { name: '分工与简介' }).nth(1).click();
     await page.getByLabel(/^简介/).fill('新介绍');
+    await page.setViewportSize({ width: 1280, height: 580 });
     await click('预览分工和资料');
+    await ui(page.getByText('采用后会有什么变化')).toBeInViewport({ ratio: 1 });
     await click('取消');
     await ui(page.getByLabel(/^简介/)).toHaveValue('新介绍');
     expect(await page.evaluate(() => sessionStorage.calls)).toBeUndefined();
