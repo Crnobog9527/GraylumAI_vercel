@@ -10,20 +10,37 @@ let browser: Browser;
 let html: string;
 beforeAll(async () => {
   html = await buildWorkspacePage(`
-    const change = { platform: 'instagram', id: 'test', state: 'accepted', targetSlotId: 'first', change: '开头先展示成品' };
+    const platform = window.testSummary.brands[0].platforms[0].platform;
+    const change = { platform, id: 'test', state: 'accepted', targetSlotId: 'first', change: '开头先展示成品',
+      metric: 'views', publicationId: 'pub', variable: 'opening' };
     const query = fn => ({ useQuery(input) {
       const [, refresh] = useSummaryState(0);
       return { ...answer(fn(input)), refetch: async () => refresh(n => n + 1) };
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
     trpc.growth.summary = query(({businessId}) => ({
-      businessId, today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' }, publications: [], tries: [change],
-      slots: [{ id: 'first', title:'如何种好薄荷', platforms:['instagram'], plannedOn:'2026-12-26',
+      businessId, today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
+      goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
+      lessons: [], connections: [], days: [], undated: [], waiting: [], daysFrom: '2026-12-26',
+      publications: [{id: 'pub', platform, state: 'published', simulated: true, workItemId: 'previous'}],
+      tries: [{...change, sourceDeleted: !!sessionStorage.deleted}],
+      slots: [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
+        { id: 'first', title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
     trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
-    trpc.growth.startWork = mutation(async ({slotId}) => {
-      if (slotId !== 'first' || sessionStorage.work) throw Error();
+    trpc.growth.simulationReceipt = query(() => ({ contentVersion: 4, copyVersion: 3 }));
+    trpc.growth.decideReview = mutation(async () => { throw Error(); });
+    trpc.growth.settleTry = mutation(async () => { throw Error(); });
+    trpc.opc.businesses = query(() => [{ businessId:'${account}', drafts:[{draftId:'older'}, {draftId:'draft'}], currentSourceVersionId:'version' }]);
+    trpc.opc.read = query(({draftId}) => ({ draftId, snapshot:{ state:'published' }, report:{
+      available:true, id:draftId === 'older' ? 'old' : 'version', report:{ generatedReport:{ data:{ data:{
+        audience:{core:'花园爱好者'}, topics:[{title:'如何种好薄荷', tests:draftId === 'older' ? '旧试验' : '养护技巧能否带来收藏', forWhom:'薄荷新手', watch:'收藏量'}]
+      } } } }
+    }}));
+    trpc.growth.startWork = mutation(async ({slotId, title, platform: selected}) => {
+      if (slotId !== 'first' || sessionStorage.work || selected !== platform) throw Error();
+      sessionStorage.topic = title;
       sessionStorage.work = 'writing';
       return { workItemId:'writing' };
     });
@@ -37,7 +54,8 @@ beforeAll(async () => {
       return copy;
     });
     trpc.opc.library = query(() => ({businesses: [{businessId: '${account}', accounts: [{items: [{
-      title: '如何种好薄荷', workItemId:'writing', contentType:'image_text', sourceAvailable:true,
+      title: sessionStorage.topic, workItemId:'writing', sourceAvailable:true,
+      contentType: platform === 'youtube' && !sessionStorage.wrongFormat ? 'video' : 'image_text',
       content: JSON.parse(sessionStorage.bodies || '[]'),
     }]}]}]}));
     trpc.opc.saveContentManual = mutation(async input => {
@@ -58,8 +76,22 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
   const input = (name: string) => page.getByRole('textbox', { name, exact: true });
   try {
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=instagram&slot=first`);
-    await check(page.getByText('开头先展示成品')).toBeVisible();
+    const advice = async () => {
+      await check(page.getByText('开头先展示成品')).toBeVisible();
+      await check(page.getByText('观察指标 · 播放量')).toBeVisible();
+      await check(page.getByText('Instagram · 《如何选好花盆》')).toBeVisible();
+      await check(page.getByText(/模拟发布 · 练习建议/)).toBeVisible();
+      await check(button('查看来源复盘')).toBeVisible();
+    };
+    await advice();
+    await check(page.getByText('薄荷新手')).toBeVisible();
+    await check(page.getByText(/养护技巧能否带来收藏/)).toBeVisible();
+    await input('定下选题').fill('薄荷分盆');
+    await check(page.getByText(/账号核心受众 · 花园爱好者/)).toBeVisible();
+    await check(page.getByText(/养护技巧能否带来收藏/)).toHaveCount(0);
     await button('就做这条').click({ timeout: 5000 });
+    await check(page.getByRole('heading', { name:'薄荷分盆' })).toBeVisible();
+    await advice();
     await check(button('用这条')).toHaveCount(10);
     await button('用这条').first().click();
     await input('简介').fill('花盆也能种');
@@ -91,9 +123,58 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
     await button('历史版本').click();
     await button('上一版').click();
     await check(page.getByText('另一页的改动')).toBeVisible();
+    await advice();
+    await page.evaluate(() => { sessionStorage.deleted = '1'; });
+    await page.reload();
+    await check(page.getByText(/来源作品已删除/)).toBeVisible();
+    await check(button('查看来源复盘')).toHaveCount(0);
+    await check(page.getByText(/如何选好花盆/)).toHaveCount(0);
     expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
   } finally {
     await close();
   }
 }, 30000);
+
+it('creates a YouTube video and blocks both missing first scripts and incompatible legacy works', async () => {
+  const brand = summary.brands[0];
+  const youtube = { ...brand, platforms: [{ ...brand.platforms[0], platform: 'youtube' }] };
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [youtube] } });
+  page.setDefaultTimeout(5000);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
+    await check(page.getByText(/YouTube 只支持视频/)).toBeVisible();
+    await button('就做这条').click();
+    await check(page.getByText('YouTube · 自录视频 · 未附成片')).toBeVisible();
+    await check(page.getByText(/还没有可追溯的口播首稿/)).toBeVisible();
+    await check(page.getByLabel('正文')).toHaveCount(0);
+    await page.getByLabel('标题', { exact: true }).fill('先写标题');
+    await button('保存标题和简介').click();
+    await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
+    await check(button('下一步：模拟发布')).toBeDisabled();
+    await page.evaluate(() => { sessionStorage.wrongFormat = '1'; });
+    await page.reload();
+    await check(page.getByText(/当前作品格式不符/)).toBeVisible();
+    await check(button('下一步：模拟发布')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 20000);
+
+it('opens the originating platform and work from an all-platform topic', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=all&slot=first`);
+    await page.getByRole('button', { name: '查看来源复盘' }).click();
+    await check(page.getByText('模拟来源 · Instagram · 如何选好花盆')).toBeVisible();
+    const params = new URL(page.url()).searchParams;
+    expect(params.get('platform')).toBe('instagram');
+    expect(params.get('slot')).toBe('before');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 15000);

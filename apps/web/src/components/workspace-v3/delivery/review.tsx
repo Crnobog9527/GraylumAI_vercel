@@ -1,11 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useRef, useState } from 'react';
-import { addDays, coachFacts, platformActual, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
+import { addDays, coachFacts, PLATFORM_METRIC, platformActual, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
-import { change, decision, nextSlots, reviewSources, slotName, type Slot } from './plan';
+import { change, decision, nextSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { Receipt } from './publish';
 import s from './delivery.module.css';
 
 const num = (value: number | null) => value === null ? '—' : value.toLocaleString('zh-CN');
@@ -35,26 +36,30 @@ function Weeks({ facts, platform }: { facts: GrowthSummary; platform: PlatformId
 
 export function Review(props: LoopPageProps) {
   const { facts, slotId, view, open } = props;
-  const sources = reviewSources(facts, view.platform);
-  const [selected, select] = useState(sources.find(row => row.source.id === slotId)?.pub.id);
-  const active = sources.find(row => row.pub.id === selected) ?? sources[0];
-  const { goal } = coachFacts(facts, view.platform);
-  const goals = goal?.platforms.filter(g => view.platform === 'all' || view.platform === g.platform) ?? [];
-  const adopted = active && facts.tries.find(t => t.publicationId === active.pub.id && t.state === 'accepted');
+  const accounts = view.brand.platforms;
+  const scope = view.platform === 'all' && accounts.length === 1 ? accounts[0]!.platform : view.platform;
+  const sources = reviewSources(facts, scope);
+  const [selected, select] = useState<string | null>(null);
+  const active = selected ? sources.find(row => row.pub.id === selected)
+    : slotId ? sources.find(row => row.source.id === slotId) : sources[0];
+  const { goal } = coachFacts(facts, scope);
+  const goals = goal?.platforms.filter(g => scope === 'all' || scope === g.platform) ?? [];
+  const prior = active && priorDecision(facts, active.pub);
   const steps = [
     ['定目标', goals.length ? '已确认' : '未设置'],
     ['做事', sources.length ? '已模拟' : '等发布'],
     ['看数据', goals.some(g => (g.value ?? 0) > 0) ? '有实绩' : '等数据'],
     ['找差距', goals.length && goals.every(g => g.missing !== null) ? '已核对' : '待核对'],
-    ['改下一轮', adopted ? '已采纳' : '等你定'],
+    ['改下一轮', prior?.state === 'accepted' ? '已采纳' : prior?.state === 'rejected' ? '不采纳' : '等你定'],
   ];
   return <section className={s.panel}>
     <ol className={s.steps}>
       {steps.map(([name, label]) => <li key={name}><small>{name}</small><b>{label}</b></li>)}
     </ol>
     <div>
-      <small>{view.platform === 'all' ? '全平台' : PLATFORMS[view.platform].name} · 阶段复盘</small>
-      <h2>{active ? '模拟发布完成，下一条只换开头试试' : '先发出一条，再看下一条改哪里'}</h2>
+      <small>{scope === 'all' ? '全平台' : PLATFORMS[scope].name} · 阶段复盘</small>
+      <h2>{props.readOnly ? '查看历史复盘'
+        : active ? '模拟发布完成，下一条只换开头试试' : '先发出一条，再看下一条改哪里'}</h2>
       <p>模拟结果单独展示，不参与目标计算。各平台按自己的目标核对。</p>
     </div>
     <div className={s.columns}>
@@ -78,9 +83,13 @@ export function Review(props: LoopPageProps) {
           {PLATFORMS[pub.platform].name} · {source.plannedOn} 计划 · {slotName(source)}
         </button>)}
         {active
-          ? <Suggestion key={active.pub.id} pub={active.pub} {...props} />
+          ? <>
+            <h3>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</h3>
+            <Receipt businessId={facts.businessId} publicationId={active.pub.id} />
+            <Suggestion key={[active.pub.id, prior?.id, prior?.revision, prior?.state].join(':')} pub={active.pub} prior={prior} {...props} />
+          </>
           : <>
-            <p>当前计划还没有成功的模拟发布。</p>
+            <p>{slotId || selected ? '找不到这条作品的模拟回执，请重新选择。' : '当前计划还没有成功的模拟发布。'}</p>
             <button type="button" onClick={() => open('schedule')}>去发布排期</button>
           </>}
       </div>
@@ -88,7 +97,9 @@ export function Review(props: LoopPageProps) {
   </section>;
 }
 
-function Suggestion({ pub, facts, open }: LoopPageProps & { pub: GrowthPublication }) {
+function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
+  pub: GrowthPublication; prior: ReturnType<typeof priorDecision>;
+}) {
   const candidates = nextSlots(facts, pub);
   const [slotId, select] = useState(candidates[0]?.id);
   const target = candidates.find(slot => slot.id === slotId) ?? candidates[0];
@@ -98,17 +109,28 @@ function Suggestion({ pub, facts, open }: LoopPageProps & { pub: GrowthPublicati
   const command = useRef<ReturnType<typeof decision> | null>(null);
   const save = trpc.growth.decideReview.useMutation({ retry: false });
   const utils = trpc.useUtils();
-  const prior = facts.tries.find(t => t.publicationId === pub.id && t.variable === 'opening'
-    && (t.state === 'accepted' || t.state === 'rejected'));
-  if (prior) return <div className={s.suggestion}>
-    {prior.state === 'accepted' ? <>
+  const metric = prior?.state === 'accepted' ? prior.metric : PLATFORM_METRIC[pub.platform];
+  const basis = <p>练习建议 · 观察{metric === 'views' ? '播放量' : metric === 'impressions' ? '展示次数' : metric}。
+    没有观看成片，也没有真实效果数据，不评输赢。</p>;
+  if (prior?.state === 'accepted') {
+    const destination = facts.slots.find(row => row.id === prior.targetSlotId && row.platforms.includes(pub.platform)
+      && (!prior.targetWorkItemId || row.workItemId === prior.targetWorkItemId) && (row.state === 'open' || row.state === 'taken'));
+    return <div className={s.suggestion}>
       <h3>已采纳 · 待验证</h3>
-      <p>{prior.change}</p>
-      {prior.targetSlotId && facts.slots.some(row => row.id === prior.targetSlotId && (row.state === 'open' || row.state === 'taken'))
-        ? <button type="button" className={s.main} onClick={() => open('topics', prior.targetSlotId)}>打开下一条</button>
-        : <p>这条安排已更改，请回到计划查看。</p>}
-    </> : <p>没有采纳，原计划保持不变。</p>}
-  </div>;
+      <strong>{prior.change}</strong>
+      {basis}
+      {destination ? <>
+        <p>已带到 {destination.plannedOn} 的「{slotName(destination)}」。</p>
+        <button type="button" className={s.main} onClick={() => open('topics', destination.id, pub.platform)}>
+          {readOnly ? '查看下一条' : '打开下一条'}
+        </button>
+      </> : <p>这条安排已更改，请回到计划查看。</p>}
+      {!readOnly && <Withdraw businessId={facts.businessId} attempt={prior} />}
+    </div>;
+  }
+  if (prior?.state === 'rejected') return <p>没有采纳，原计划保持不变。</p>;
+  if (prior?.state === 'settled') return <p>这次尝试已结束。</p>;
+  if (readOnly) return <p>{prior?.state === 'withdrawn' && '已撤回。'}订阅后可以为下一条采纳建议。</p>;
   const respond = async (slot: Slot | null) => {
     if (pending.current) return;
     pending.current = true;
@@ -128,7 +150,8 @@ function Suggestion({ pub, facts, open }: LoopPageProps & { pub: GrowthPublicati
   return <div className={s.suggestion}>
     <h3>下一条只试一处</h3>
     <strong>{change}</strong>
-    <p>这是一条练习建议。没有观看成片，也没有真实效果数据，不评输赢。</p>
+    {basis}
+    {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
       <p role="alert">还没确认是否保存。请核对会员和计划状态。</p>
       <button type="button" onClick={() => respond(null)}>重试同一决定</button>
@@ -150,4 +173,43 @@ function Suggestion({ pub, facts, open }: LoopPageProps & { pub: GrowthPublicati
       </div>
     </>}
   </div>;
+}
+
+function Withdraw({ businessId, attempt }: { businessId: string; attempt: GrowthSummary['tries'][number] }) {
+  const settle = trpc.growth.settleTry.useMutation({ retry: false });
+  const utils = trpc.useUtils();
+  const pending = useRef(false);
+  const request = useRef<string | null>(null);
+  const [phase, setPhase] = useState<'ready' | 'confirm' | 'saving' | 'uncertain'>('ready');
+  const submit = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setPhase('saving');
+    try {
+      request.current ??= crypto.randomUUID();
+      await settle.mutateAsync({
+        businessId, requestId: request.current, tryId: attempt.id, expectedRevision: attempt.revision,
+        result: { kind: 'withdrawn' },
+      });
+    } catch {
+      // If the reply was lost, the refreshed summary may still show a successful withdrawal.
+    } finally {
+      await utils.growth.summary.invalidate({ businessId }).catch(() => {});
+      setPhase('uncertain');
+      pending.current = false;
+    }
+  };
+  if (phase === 'ready') return <button type="button" onClick={() => setPhase('confirm')}>撤回采纳</button>;
+  if (phase === 'saving') return <p role="status">正在核对撤回结果…</p>;
+  if (phase === 'uncertain') return <>
+    <p role="alert">尚未确认撤回成功。</p>
+    <button type="button" onClick={submit}>重试同一次撤回</button>
+  </>;
+  return <>
+    <p>撤回后，下一条不再关联这个建议。保留选题、日期和已经保存的稿件。</p>
+    <div className={s.row}>
+      <button type="button" onClick={() => setPhase('ready')}>取消</button>
+      <button type="button" onClick={submit}>确认撤回</button>
+    </div>
+  </>;
 }

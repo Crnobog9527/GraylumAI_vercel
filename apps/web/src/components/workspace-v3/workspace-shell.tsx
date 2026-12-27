@@ -12,8 +12,10 @@ import { AccountHeader } from './account-header';
 import { AccountRail } from './account-rail';
 import { AccountSheets } from './account-sheets';
 import { BottomTabs } from './bottom-tabs';
+import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
+import { PositionEdits } from './position-start/edits';
 import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { WritingCanvas } from './writing';
@@ -28,12 +30,12 @@ import { viewFromCard, viewFromSearch, workspaceHref, type WorkspaceView } from 
 import styles from './workspace-v3.module.css';
 
 /** The site's top bar with the user's credits and avatar at its right end. */
-function TopBar() {
+function TopBar({ libraryHref }: { libraryHref: string }) {
   const profile = trpc.user.getUserProfile.useQuery();
   const credits = useCreditsBalance();
   const initial = (accountDisplayName(profile) ?? '我').slice(0, 1);
   return (
-    <GlobalHeader area="chat" onOpenNav={() => workspaceHistory.openSheet('menu')} end={(
+    <GlobalHeader libraryHref={libraryHref} area="chat" onOpenNav={() => workspaceHistory.openSheet('menu')} end={(
       <div className={styles.topEnd}>
         <LanguageSwitch />
         <Link prefetch={false} href="/app/profile?tab=subscription" className={styles.credits}>
@@ -85,23 +87,23 @@ function AccountArea({ view, origin, facts, paid }: {
   const selected = new URLSearchParams(search).get('slot');
   const slotId = facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
     && (platform === 'all' || slot.platforms.includes(platform)))?.id ?? null;
-  const openTab = (next: WorkspaceTab, target?: string | null) => workspaceHistory.open(
-    workspaceHref({ businessId: brand.id, tab: next, platform }) + (target ? '&slot=' + encodeURIComponent(target) : ''),
+  const openTab = (next: WorkspaceTab, target?: string | null, targetPlatform: PlatformScope = platform) => workspaceHistory.open(
+    workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform }) + (target ? '&slot=' + encodeURIComponent(target) : ''),
     { businessId: brand.id, tab, platform });
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next }), { keepOrigin: true });
   const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
   const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
-  const loop = facts && { facts, view, slotId, open: openTab, onPick: cards.onPick };
+  const loop = facts && { facts, readOnly: !paid, view, slotId, open: openTab, onPick: cards.onPick };
   return (
     <div className={styles.body}>
       <AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} />
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} onOpenTab={openTab} onScope={showScope} />
         <main key={JSON.stringify([tab, platform, slotId])} className={styles.pane} data-workspace-pane="">
-          {loop && paid && <LoopPage {...loop} />}
-          {loop && !paid && (tab === 'goals' ? <PositionStart businessId={brand.id} /> : <p>订阅后可使用选题、创作、排期和复盘。</p>)}
+          {loop && (!paid && tab === 'goals' && !facts?.stage
+            ? <PositionStart businessId={brand.id} /> : <LoopPage {...loop} />)}
           {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}
         </main>
         <BottomTabs view={view} onOpenTab={openTab} />
@@ -117,16 +119,17 @@ function AccountArea({ view, origin, facts, paid }: {
 export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
   const { search, from, sheet } = useWorkspaceHistory();
   const view = viewFromSearch(search, summary.brands);
+  const libraryHref = libraryHrefForView(view, new URLSearchParams(search).get('slot'));
   const Account = summary.source === 'live' ? LiveAccount : AccountArea;
   return (
-    <div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
-      <TopBar />
+    <PositionEdits><div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
+      <TopBar libraryHref={libraryHref} />
       {view
         ? <Account key={view.brand.id} view={view} origin={from} />
         : <main className={styles.pane}><h1>还没有账号</h1><PositionStart /></main>}
-      <GlobalMenu open={sheet === 'menu'} />
+      <GlobalMenu libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
         workspaceHref({ businessId: id, tab: view.tab, platform: 'all' }), { businessId: view.brand.id, tab: view.tab, platform: view.platform })} />}
-    </div>
+    </div></PositionEdits>
   );
 }

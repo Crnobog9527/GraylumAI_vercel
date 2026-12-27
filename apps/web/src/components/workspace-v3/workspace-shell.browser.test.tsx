@@ -211,7 +211,7 @@ describe('a phone', () => {
     // A page opened from the sheet takes the sheet's place: back shows the workspace without it.
     await open.click();
     await sheet.getByRole('link', { name: '资料库' }).click();
-    await browserExpect(page).toHaveURL(`${ORIGIN}/app/library`);
+    await browserExpect(page).toHaveURL(/\/app\/library\?returnTo=%2Fapp%2Fworkspace/);
     await page.goBack();
     await browserExpect(open).toBeVisible();
     await browserExpect(sheet).toBeHidden();

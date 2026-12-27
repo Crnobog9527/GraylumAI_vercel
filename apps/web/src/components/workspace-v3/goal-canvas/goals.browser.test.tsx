@@ -13,8 +13,8 @@ const summary = { source: 'live', brands: [brand] };
 const client = `
   import { useSyncExternalStore } from 'react';
   const businessId = '${id}', version = '40000000-0000-4000-a000-000000000000';
-  const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '一只杯子怎么做' }], content: { pillars: ['手作'] } };
-  const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
+  const data = { platforms: [{ role: 'main', platform: 'Instagram' }], topics: [{ title: '一只杯子怎么做', forWhom: '陶艺爱好者', tests: '开头吸引力' }], content: { pillars: ['手作'] } };
+  const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
   const readers = new Set();
   let snapshot = {
     businessId, today: '2026-12-27', asOf: '2026-12-27T06:00:00Z', slots: [], goals: [], stage: null, tries: [], lessons: [],
@@ -22,8 +22,8 @@ const client = `
   };
   const refresh = () => { readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
   trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
-  trpc.opc.read = { useQuery: () => answer({ draftId: 'draft', snapshot: { state: 'published' },
-    report: { available: true, id: version, report: { generatedReport: { data: { data } } } } }) };
+  trpc.opc.read = { useQuery: ({ draftId }) => answer({ draftId, snapshot: { state: 'published' },
+    report: { available: true, id: draftId === 'draft' ? version : 'old', report: { generatedReport: { data: { data } } } } }) };
   trpc.growth.summary.useQuery = () => ({
     ...answer(useSyncExternalStore(notify => { readers.add(notify); return () => readers.delete(notify); }, () => snapshot)),
     refetch: refresh,
@@ -36,31 +36,47 @@ const client = `
     snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
       slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
   } }) };
-  let copy = null, item = null;
+  const copies = new Map(), items = new Map(), receipts = new Map();
   trpc.useUtils = () => ({ growth: { summary: { invalidate: refresh } } });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
   trpc.growth.startWork = mutation(input => {
-    item = { title: input.title, workItemId: 'work', sourceAvailable: true, contentType: 'image_text', content: [] };
+    const workItemId = crypto.randomUUID();
+    items.set(workItemId, { title: input.title, workItemId, sourceAvailable: true, contentType: 'image_text', content: [] });
     snapshot = { ...snapshot, slots: snapshot.slots.map(row => row.id === input.slotId ?
-      { ...row, revision: 2, state: 'taken', workItemId: 'work' } : row) };
-    return { workItemId: 'work' };
+      { ...row, title: input.title, revision: 2, state: 'taken', workItemId } : row),
+      tries: snapshot.tries.map(t => t.targetSlotId === input.slotId ? { ...t, targetWorkItemId: workItemId } : t) };
+    return { workItemId };
   });
-  trpc.growth.workCopy = { useQuery: () => answer({ copy }) };
-  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [item] }] }] }) };
-  trpc.growth.saveCopy = mutation(input => copy = { ...input, version: 1, id: 'copy' });
+  trpc.growth.workCopy = { useQuery: ({ workItemId }) => answer({ copy: copies.get(workItemId) ?? null }) };
+  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [...items.values()] }] }] }) };
+  trpc.growth.saveCopy = mutation(input => {
+    const copy = { ...copies.get(input.workItemId), ...input, version: input.expectedVersion + 1, id: crypto.randomUUID() };
+    copies.set(input.workItemId, copy);
+    return copy;
+  });
   trpc.opc.saveContentManual = mutation(input => {
-    const text = { ...input, version: 1, id: 'body', sourceAvailable: true, contentAvailable: true };
-    item.content.push(text);
+    const text = { ...input, version: input.expectedVersion + 1, id: crypto.randomUUID(), sourceAvailable: true, contentAvailable: true };
+    items.get(input.workItemId).content.push(text);
     return text;
   });
+  trpc.growth.simulationReceipt = { useQuery: ({ publicationId }) => answer(receipts.get(publicationId)) };
   trpc.growth.simulatePublication = mutation(input => {
-    if (input.contentVersionId !== 'body' || input.copyVersionId !== 'copy' || snapshot.publications.length) throw Error();
-    snapshot = { ...snapshot, publications: [{ ...input, id: crypto.randomUUID(), state: 'published', simulated: true }] };
-    return { publicationId: 'pub' };
+    const body = items.get(input.workItemId).content.at(-1), copy = copies.get(input.workItemId);
+    if (input.contentVersionId !== body.id || input.copyVersionId !== copy.id || snapshot.publications.length) throw Error();
+    const id = crypto.randomUUID();
+    receipts.set(id, { contentVersion: body.version, copyVersion: copy.version });
+    snapshot = { ...snapshot, publications: [{ ...input, id, state: 'published', simulated: true }] };
+    return { publicationId: id };
   });
   trpc.growth.decideReview = mutation(input => {
-    snapshot = { ...snapshot, tries: [{ ...input, id: 'attempt', state: input.decision, targetSlotId: input.target.id }] };
-    return { tryId: 'attempt' };
+    const id = crypto.randomUUID();
+    snapshot = { ...snapshot, tries: [{ ...input, id, state: input.decision, platform: 'instagram', revision: 1,
+      sourceDeleted: false, targetWorkItemId: null, targetSlotId: input.target?.id ?? null }] };
+    return { tryId: id };
+  });
+  trpc.growth.settleTry = mutation(input => {
+    snapshot = { ...snapshot, tries: snapshot.tries.map(t => t.id === input.tryId ? { ...t, revision: 2, state: 'withdrawn' } : t) };
+    return { tryId: input.tryId, revision: 2 };
   });
 `;
 
@@ -97,6 +113,7 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     };
     await click('去定选题');
     await shot('topics');
+    await page.getByLabel('定下选题').fill('杯子的三种做法');
     await click('就做这条');
     await page.getByRole('button', { name: '用这条' }).first().click({ timeout: 5000 });
     await page.getByLabel('简介', { exact: true }).fill('一个手作练习');
@@ -105,15 +122,30 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await click('保存正文');
     await shot('writing');
     await click('下一步：模拟发布');
+    await ui(page.locator('main')).toContainText('杯子的三种做法');
     await click('预览模拟发布');
     await shot('schedule');
     await click('确认模拟发布');
+    await ui(page.locator('main')).toContainText('模拟回执 · 正文第 1 版 · 标题和简介第 1 版');
     await click('看复盘');
+    await ui(page.locator('main')).toContainText('杯子的三种做法');
     await click('预览下一条');
     await shot('review');
     await click('确认采纳');
     await click('打开下一条');
     await ui(page.getByText('上次复盘，这次试试')).toBeVisible();
+    await ui(page.locator('main')).toContainText('《杯子的三种做法》');
+    await click('就做这条');
+    await ui(page.locator('main')).toContainText('观察指标');
+    await page.getByLabel('标题', { exact: true }).fill('第二条的标题');
+    await click('保存标题和简介');
+    await page.getByLabel('正文', { exact: true }).fill('第二条正文');
+    await click('保存正文');
+    await ui(page.locator('main')).toContainText('正文已存为第 1 版');
+    await click('查看来源复盘');
+    await click('撤回采纳');
+    await click('确认撤回');
+    await ui(page.locator('main')).toContainText('已撤回');
     expect(new URL(page.url()).pathname).toBe('/app/workspace');
     expect(errors).toEqual([]);
   } finally {

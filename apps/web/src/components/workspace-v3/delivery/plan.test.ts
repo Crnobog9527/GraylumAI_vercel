@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
 import type { GrowthPublication, GrowthSummary } from '@repo/api/src/shared/growth';
-import { calendar, decision, nextSlots, reviewSources, shift, type Slot } from './plan';
+import { calendar, decision, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
 import { manuscript } from './publish';
 
 const id = (i: number) => '50000000-0000-4000-8000-' + String(i).padStart(12, '0');
@@ -58,10 +58,26 @@ it('never falls back to an older manuscript, another account or withdrawn text',
   const script = { id: id(11), kind: 'script', version: 1, status: 'final', body: '正文', contentAvailable: true, sourceAvailable: true };
   const item = { workItemId: id(3), contentType: 'video', sourceAvailable: true, archived: false, deleted: false, content: [script] };
   const data = [{ businessId: id(1), accounts: [{ items: [item] }] }];
-  expect(manuscript(data, id(1), id(3))).toEqual(script);
+  expect(manuscript(data, id(1), id(3))).toEqual({ ...script, contentType: 'video' });
   expect(manuscript(data, id(2), id(3))).toBeNull();
   item.content.push({ ...script, version: 2, status: 'draft' });
   expect(manuscript(data, id(1), id(3))).toBeNull();
   item.content.push({ ...script, version: 3, sourceAvailable: false });
   expect(manuscript(data, id(1), id(3))).toBeNull();
+});
+
+it('keeps a live acceptance tied to its exact platform and publication, never to a deleted source', () => {
+  const live = { ...facts.tries[0]!, publicationId: pub.id, variable: 'opening' as const };
+  const inconsistent = [
+    { ...live, sourceDeleted: true }, { ...live, platform: 'tiktok' as const },
+    { ...live, publicationId: id(42) }, { ...live, variable: 'title' as const },
+  ];
+  expect(priorDecision({ ...facts, tries: inconsistent }, pub)).toBeUndefined();
+  const withdrawn = { ...live, state: 'withdrawn' as const };
+  expect(priorDecision({ ...facts, tries: [withdrawn, live] }, pub)).toEqual(live);
+  expect(priorDecision({ ...facts, tries: [withdrawn] }, pub)).toEqual(withdrawn);
+  const stale = { ...facts, slots: [slot(1, { workItemId: pub.workItemId }), slot(7)] };
+  expect(reviewSources(stale, 'all')).toEqual([]);
+  expect(nextSlots(stale, pub)).toEqual([]);
+  expect(() => decision(stale, pub, slot(7), id(9))).toThrow('PLAN_CHANGED');
 });

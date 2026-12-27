@@ -1,17 +1,18 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { trpc } from '@/trpc/client';
 import { visibleStep, type StepInformation } from '@/components/opc/capture-state';
 import { useTurnReport } from '@/app/(zh-hans)/app/positioning/[draftId]/use-turn-report';
 import { ReportDiagnosis } from '@/app/(zh-hans)/app/positioning/[draftId]/report-diagnosis';
 import { ReportDocumentPanel } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document-panel';
 import { workspaceHref } from '../workspace-url';
+import { usePositionEdits } from './edits';
 import s from './position.module.css';
 
 type Props = {
-  draftId: string; sessionId: string; roundId: string; businessId: string; setDirty: (dirty: boolean) => void;
+  memoryKey: string; draftId: string; sessionId: string; roundId: string; businessId: string; setDirty: (dirty: boolean) => void;
 };
 type Step = { id: string; title: string };
 type DraftData = {
@@ -60,20 +61,13 @@ function Current(props: FormProps) {
     generatedComplete busy={false} onUnsaved={setDirty} onTopics={finish} onFinalized={finish} />;
 }
 
-type Edit = { stepId: string; expectedVersion: number; requestId: string; values: ReturnType<typeof visibleStep>['values'] };
-
-function Fields({ draft, draftId, roundId, refresh, setDirty }: FormProps) {
+function Fields({ draft, draftId, sessionId, roundId, refresh, memoryKey }: FormProps) {
   const write = trpc.opc.information.useMutation({ retry: false });
-  const [edit, setEdit] = useState<Edit>();
+  const { edits, change, saved } = usePositionEdits();
+  const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  useEffect(() => {
-    if (!edit) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [edit]);
   const save = async () => {
     if (!edit || lock.current) return;
     lock.current = true;
@@ -82,12 +76,12 @@ function Fields({ draft, draftId, roundId, refresh, setDirty }: FormProps) {
     try {
       await write.mutateAsync({ draftId, ...edit });
       const next = await refresh();
-      if (!next || next.roundId !== roundId || next.snapshot.steps[edit.stepId]?.version !== edit.expectedVersion + 1) {
+      if (!next || next.draftId !== draftId || next.sessionId !== sessionId || next.roundId !== roundId || next.conversationDeleted
+        || next.accountRevision || next.snapshot.steps[edit.stepId]?.version !== edit.expectedVersion + 1) {
         notify('没有核对到刚保存的版本，请保留输入并重新核对。');
         return;
       }
-      setEdit(undefined);
-      setDirty(false);
+      saved(memoryKey, edit.requestId);
       notify('这一步的资料已保存到定位草稿。');
     } catch {
       notify('没有确认保存成功。若其他窗口修改了资料，请先复制输入再刷新核对。');
@@ -116,12 +110,13 @@ function Fields({ draft, draftId, roundId, refresh, setDirty }: FormProps) {
                 const text = e.target.value;
                 if (protectedValue || lock.current) return;
                 notify('');
-                setDirty(true);
-                setEdit({ stepId: id, expectedVersion: current?.expectedVersion ?? state.version, requestId: crypto.randomUUID(),
+                change(memoryKey, { stepId: id, expectedVersion: current?.expectedVersion ?? state.version, requestId: crypto.randomUUID(),
                   values: { ...values, [field.id]: { value: text, status: text.trim() ? 'provisional' : 'unknown', nature: 'unknown' } } });
               }} />
           </label>;
         })}
+        {current && !busy && state.version !== current.expectedVersion &&
+          <p role="alert">资料版本已变化。这里保留了你的输入，请先复制内容，再刷新核对。</p>}
         {current && <button type="button" className={s.primary} disabled={busy} onClick={save}>
           {busy ? '保存中…' : '保存这一步'}</button>}
       </section>;

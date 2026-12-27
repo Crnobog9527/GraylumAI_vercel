@@ -5,19 +5,18 @@ import { useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { Draft } from './draft';
+import { editKey, usePositionEdits } from './edits';
 import s from './position.module.css';
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-function Create({ businessId, created }: { businessId?: string; created: (id: string) => Promise<void> }) {
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+function Create({ businessId, actor, created }: { businessId?: string; actor: string; created: (id: string) => Promise<void> }) {
   const catalog = trpc.opc.catalog.useQuery(undefined, fresh);
   const start = trpc.opc.start.useMutation({ retry: false });
   const [problem, problemText] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const registration = catalog.data?.[0]?.id;
-  const actor = profile.data?.id;
   const begin = async () => {
     if (!actor || !registration || lock.current) return;
     lock.current = true;
@@ -40,8 +39,8 @@ function Create({ businessId, created }: { businessId?: string; created: (id: st
       setBusy(false);
     }
   };
-  if (profile.isError || catalog.isError) return <button onClick={() => { void profile.refetch(); void catalog.refetch(); }}>重新读取定位入口</button>;
-  if (!profile.isFetchedAfterMount || !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
+  if (catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
+  if (!catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
   return <>
     <p>先填账号资料，保存为定位草稿。新报告生成暂未开放，不会调用模型或扣积分。</p>
     {registration && actor ? <button type="button" className={s.primary} disabled={busy} onClick={begin}>
@@ -52,15 +51,22 @@ function Create({ businessId, created }: { businessId?: string; created: (id: st
 
 export function PositionStart({ businessId }: { businessId?: string }) {
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
+  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const { edits } = usePositionEdits();
   const [selected, select] = useState('');
   const [dirty, setDirty] = useState(false);
+  const actor = profile.data?.id;
+  if (profile.isError || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
+    <button onClick={() => void profile.refetch()}>重试</button></p>;
+  if (!profile.isFetchedAfterMount || !actor) return <p>正在核对账号…</p>;
   if (list.isError) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount) return <p role="status">正在查找定位记录…</p>;
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),
   })));
-  const chosen = choices.find(row => row.draftId === selected) ?? choices[0];
+  const pending = choices.find(row => edits.has(editKey(actor, row)));
+  const chosen = pending ?? choices.find(row => row.draftId === selected) ?? choices[0];
   const created = async (id: string) => {
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
@@ -69,12 +75,12 @@ export function PositionStart({ businessId }: { businessId?: string }) {
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>账号定位</h2>
-      {chosen && <select aria-label="选择定位记录" disabled={dirty} value={chosen.draftId} onChange={e => select(e.target.value)}>
+      {chosen && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
-    {chosen ? <Draft key={chosen.draftId + chosen.roundId} {...chosen} setDirty={setDirty} /> :
+    {chosen ? <Draft key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)} {...chosen} setDirty={setDirty} /> :
       businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
-        <Create businessId={businessId} created={created} />}
+        <Create actor={actor} businessId={businessId} created={created} />}
   </section>;
 }

@@ -21,7 +21,7 @@ const ENTRIES = [
  * A phone's list of the site's pages (a computer has them in the top bar). The links replace the sheet's own history entry, so
  * back from the page they open returns to the workspace with the sheet closed.
  */
-export function GlobalMenu({ open }: { open: boolean }) {
+export function GlobalMenu({ open, libraryHref }: { open: boolean; libraryHref: string }) {
   return (
     <Sheet open={open} onOpenChange={next => { if (!next) workspaceHistory.closeSheet(); }}>
       <SheetContent tone="light" side="bottom" className={styles.sheet}>
@@ -29,7 +29,8 @@ export function GlobalMenu({ open }: { open: boolean }) {
         <SheetDescription className="sr-only">选择要去的页面</SheetDescription>
         <nav aria-label="全部入口" className={styles.sheetList}>
           {ENTRIES.map(({ href, name, Icon }) => (
-            <Link key={name} replace prefetch={false} href={href}><Icon size={20} strokeWidth={1.8} aria-hidden="true" />{name}</Link>
+            <Link key={name} replace prefetch={false} href={href === '/app/library' ? libraryHref : href}>
+              <Icon size={20} strokeWidth={1.8} aria-hidden="true" />{name}</Link>
           ))}
         </nav>
       </SheetContent>

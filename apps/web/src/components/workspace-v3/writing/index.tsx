@@ -7,13 +7,14 @@ import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import { planSlots, type Slot } from '../delivery/plan';
 import { PLATFORMS } from '../platforms';
-import { suggestions } from './model';
+import { startIssue } from './model';
+import { Advice, TopicBasis } from './topic-context';
 import { WorkCanvas } from './work-canvas';
 import s from './writing.module.css';
 
 type Selection = LoopPageProps & { slot: Slot };
 
-function Choose({ facts, view, slot, open }: Selection) {
+function Choose({ facts, view, slot, open, readOnly }: Selection) {
   const [title, setTitle] = useState(slot.title ?? slot.direction ?? '');
   const [revision] = useState(slot.revision);
   const [issue, setIssue] = useState('');
@@ -28,9 +29,10 @@ function Choose({ facts, view, slot, open }: Selection) {
     return () => { mounted.current = false; };
   }, []);
   const platform = view.platform === 'all' ? slot.platforms[0] : view.platform;
+  const video = slot.platforms.includes('youtube');
   async function create() {
     const text = title.trim();
-    if (busy.current || !platform || !text || text.length > 160 || slot.state !== 'open') return;
+    if (readOnly || busy.current || !platform || !text || text.length > 160 || slot.state !== 'open') return;
     busy.current = true;
     setSaving(true);
     setIssue('');
@@ -44,8 +46,7 @@ function Choose({ facts, view, slot, open }: Selection) {
       await utils.growth.summary.invalidate({ businessId: facts.businessId });
       if (mounted.current && location.href === origin) open('works', slot.id);
     } catch (error) {
-      setIssue(error instanceof Error && error.message === 'GROWTH_MEMBERSHIP_REQUIRED'
-        ? '当前账号需要有效会员才能新建作品。' : '还没确认创建结果。可以重试，或刷新查看计划是否已变化。');
+      setIssue(startIssue(error));
     } finally {
       busy.current = false;
       setSaving(false);
@@ -57,11 +58,12 @@ function Choose({ facts, view, slot, open }: Selection) {
       <small><CalendarDays size={14} /> {slot.plannedOn} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
-      {suggestions(facts, slot, view.platform).map(t =>
-        <p className={s.note} key={t.id}>上次复盘，这次试试<br /><b>{t.change}</b></p>)}
+      {video && <p>自录视频 · YouTube 只支持视频。{!slot.workItemId && '当前无法生成口播首稿，新建后可先保存标题和简介。'}</p>}
+      {!readOnly && platform && <TopicBasis facts={facts} platform={platform} title={title} />}
+      <Advice facts={facts} slot={slot} view={view} open={open} />
       {slot.workItemId
         ? <button className={s.next} onClick={() => open('works', slot.id)}>打开作品 <ArrowRight size={15} /></button>
-        : <>
+        : readOnly ? <p>可以查看原计划。订阅后可创建新作品。</p> : <>
           <label>定下选题
             <textarea aria-label="定下选题" rows={4} disabled={saving} value={title} maxLength={160}
               placeholder="这条想讲什么？" onChange={e => setTitle(e.target.value)} />
@@ -88,7 +90,7 @@ export function WritingCanvas(props: LoopPageProps) {
     <header className={s.header}>
       <h2>{works ? '作品' : '选题画布'}</h2>
       <small>{slots.length} 条 · 按计划日期</small>
-      {works && <button onClick={() => open('topics')}>＋ 新作品</button>}
+      {works && !props.readOnly && <button onClick={() => open('topics')}>＋ 新作品</button>}
     </header>
     <div className={s.canvas}>
       <div className={s.flow}>
@@ -110,7 +112,7 @@ export function WritingCanvas(props: LoopPageProps) {
           </button>)}
         </div>
       </div>
-      {!works && selected && <Choose key={selected.id} {...props} slot={selected} />}
+      {!works && selected && <Choose key={selected.id + view.platform} {...props} slot={selected} />}
     </div>
   </section>;
 }

@@ -25,7 +25,7 @@ export function manuscript(businesses: Business[], businessId: string, workItemI
   const kind = item.contentType === 'video' ? 'script' : 'brief';
   const version = item.content.filter(v => v.kind === kind).sort((a, b) => b.version - a.version)[0];
   return version?.status === 'final' && version.contentAvailable && version.sourceAvailable
-    && version.body?.trim() ? version : null;
+    && version.body?.trim() ? { ...version, contentType: item.contentType } : null;
 }
 
 type Props = LoopPageProps & { slot: Slot; workItemId: string };
@@ -39,7 +39,7 @@ export function PublishPanel(props: Props) {
   const utils = trpc.useUtils();
   if (!platform || slot.state !== 'taken') return <p>当前安排有变化，请重新选择。</p>;
   const receipts = facts.publications.filter(p => p.workItemId === workItemId && p.platform === platform);
-  const done = receipts.some(p => p.state === 'published' && p.simulated);
+  const done = receipts.find(p => p.state === 'published' && p.simulated);
   const occupied = receipts.some(p => p.state === 'pending' || p.state === 'unknown' || p.state === 'published');
   return <>
     <div className={s.row}>
@@ -47,16 +47,33 @@ export function PublishPanel(props: Props) {
         <PlatformIcon platform={p} />{PLATFORMS[p].name}</button>)}
     </div>
     {done ? <div className={s.row}>
-      <p role="status">模拟成功 · 没有发到平台，不计入实绩。</p>
-      <button type="button" className={s.main} onClick={() => open('review', slot.id)}>看复盘</button>
+      <div>
+        <p role="status">模拟成功 · 没有发到平台，不计入实绩。</p>
+        <Receipt businessId={facts.businessId} publicationId={done.id} />
+      </div>
+      <button type="button" className={s.main} onClick={() => open('review', slot.id, platform)}>看复盘</button>
     </div> : occupied ? <div className={s.row}>
       <p>已有发布记录或正在等待回执，暂不重复提交。</p>
       <button type="button" onClick={() => void utils.growth.summary.invalidate({ businessId: facts.businessId })}>刷新结果</button>
+    </div> : props.readOnly ? <div className={s.row}>
+      <p>尚未发布，订阅后可以模拟发布。</p>
+      <button type="button" onClick={() => open('works', slot.id, platform)}>查看已存稿件</button>
     </div> : <Preview key={workItemId + platform} {...props} platform={platform} />}
   </>;
 }
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 } as const;
+
+/** A saved draft can change after publication. Only the receipt identifies the two versions that were confirmed. */
+export function Receipt({ businessId, publicationId }: { businessId: string; publicationId: string }) {
+  const receipt = trpc.growth.simulationReceipt.useQuery({ businessId, publicationId }, fresh);
+  if (receipt.isError || (receipt.isFetchedAfterMount && !receipt.data)) return <div className={s.row}>
+    <small role="alert">暂时无法核对原稿版本。</small>
+    <button type="button" onClick={() => void receipt.refetch()}>重查回执</button>
+  </div>;
+  if (!receipt.isFetchedAfterMount || !receipt.data) return <small role="status">正在核对回执…</small>;
+  return <small>模拟回执 · 正文第 {receipt.data.contentVersion} 版 · 标题和简介第 {receipt.data.copyVersion} 版</small>;
+}
 
 function Preview({ facts, workItemId, slot, platform, open }: Props & { platform: PlatformId }) {
   const { businessId } = facts;
@@ -71,12 +88,19 @@ function Preview({ facts, workItemId, slot, platform, open }: Props & { platform
   </div>;
   if (!source.isFetchedAfterMount || !saved.isFetchedAfterMount) return <p role="status">核对已保存的版本…</p>;
   const body = manuscript(source.data?.businesses ?? [], businessId, workItemId);
+  const kind = body?.contentType;
   const copy = saved.data?.copy;
   const edit = <button type="button" onClick={() => open('works', slot.id)}>回到画布编辑</button>;
+  if (platform === 'youtube' && kind && kind !== 'video') return <div className={s.row}>
+    <p role="alert">YouTube 需要视频作品，当前稿件不能模拟发布。</p>{edit}
+  </div>;
   if (!body || !copy?.title) return <div className={s.row}>
-    <p>请先在画布保存正文和标题，再来预览。</p>{edit}
+    <p>{platform === 'youtube' && !body
+      ? '缺少已保存的视频脚本。请先在画布核对脚本来源和标题。'
+      : '请先在画布保存正文和标题，再来预览。'}</p>{edit}
   </div>;
   return <>
+    <strong>{PLATFORMS[platform].name} · {kind === 'video' ? '视频脚本 · 未附成片' : kind === 'article' ? '文章' : '图文'}</strong>
     <div className={s.preview}>
       <div><small>正文 · 第 {body.version} 版</small><p>{body.body}</p></div>
       <div><small>标题和简介 · 第 {copy.version} 版</small><h3>{copy.title}</h3><p>{copy.description || '未填写简介'}</p></div>

@@ -115,7 +115,7 @@ function Coach({ page }: { page: LoopPageProps }) {
       })}
     </ol>
     {selected !== current && <button className={s.link} onClick={() => setFocus(null)}>返回当前阶段</button>}
-    {selected === 0 || (selected === current && !planned) ? <Positioning facts={facts} /> :
+    {selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> : <Positioning facts={facts} />) :
       <div className={s.columns}>
         <section className={s.chapter}>
           <div>
@@ -144,7 +144,7 @@ export function GoalCanvas(props: LoopPageProps) {
     {membership.isError ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
-        paid ? <Coach key={brand.id} page={props} /> : <p>订阅后可查看带练目标和计划。</p>}
+        paid || facts.stage ? <Coach key={brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
     <MonthTotals brand={brand} asOf={brand.asOf} scope={platform} />
   </>;
 }

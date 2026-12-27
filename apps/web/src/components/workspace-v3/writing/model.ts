@@ -23,8 +23,9 @@ export function findWork(library: Library | undefined, businessId: string, workI
 }
 
 export function suggestions(facts: GrowthSummary, slot: Slot, scope: PlatformScope) {
-  return facts.tries.filter(t => t.state === 'accepted' && (scope === 'all' || t.platform === scope)
-    && (t.targetSlotId === slot.id || (slot.workItemId !== null && t.targetWorkItemId === slot.workItemId)));
+  return facts.tries.filter(t => t.state === 'accepted' && slot.platforms.includes(t.platform) && (scope === 'all' || t.platform === scope)
+    && (t.targetSlotId ? t.targetSlotId === slot.id && (!t.targetWorkItemId || t.targetWorkItemId === slot.workItemId)
+      : !!slot.workItemId && t.targetWorkItemId === slot.workItemId));
 }
 
 // The paid model stays off. These are editable writing prompts using only the actual topic.
@@ -50,4 +51,15 @@ export function copyPatch(saved: Copy, title: string, description: string) {
   if ((!t && !d) || t.length > 160 || d.length > 5000) return null;
   if (t === saved.title && d === saved.description) return null;
   return { ...(t !== saved.title && { title: t }), ...(d !== saved.description && { description: d }) };
+}
+
+export function startIssue(error: unknown) {
+  switch (error instanceof Error ? error.message : '') {
+    case 'GROWTH_MEMBERSHIP_REQUIRED': return '当前账号需要有效会员才能新建作品。';
+    case 'GROWTH_PLATFORM_MISMATCH': return '没有找到唯一匹配的平台账号。请检查是否尚未添加账号，或同一平台有多个账号。';
+    case 'GROWTH_POSITIONING_REQUIRED': return '当前计划的定位已变更或不可用。请回到目标页核对最新定稿和目标。';
+    case 'GROWTH_VERSION_CONFLICT': return '计划已变化。请刷新后重新选择，已建成的作品可以直接打开。';
+    case 'GROWTH_NOT_FOUND': return '找不到这项计划或作品暂不可用。请回到目标页查看当前安排。';
+    default: return '还没确认创建结果。可以重试，或刷新查看计划是否已变化。';
+  }
 }

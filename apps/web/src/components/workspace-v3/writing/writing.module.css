@@ -95,3 +95,7 @@
   .footer { padding-block: 8px; }
   .footer button { width: 100%; }
 }
+.reasons { margin: 0; font-size: 13px; line-height: 1.55; }
+.reasons dt { color: #6b6862; font-size: 12px; }
+.reasons dd { margin: 2px 0 0; }
+.reasons dd + dt { margin-top: 8px; }

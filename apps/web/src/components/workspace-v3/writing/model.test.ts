@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
 import { planSlots, type Slot } from '../delivery/plan';
-import { copyPatch, findWork, suggestions, titleIdeas } from './model';
+import { copyPatch, findWork, startIssue, suggestions, titleIdeas } from './model';
 
 const slot: Slot = {
   id: 'slot', plannedOn: '2026-12-30', title: '如何种好薄荷', direction: null,
@@ -19,6 +19,7 @@ it('limits the branch list to the platform and orders by date without changing t
 it('shows accepted advice only for its exact slot or linked work and platform', () => {
   const choice = { state: 'accepted', platform: 'instagram', targetSlotId: 'slot', targetWorkItemId: null };
   const facts = { tries: [choice, { ...choice, targetSlotId: 'other' }, { ...choice, state: 'withdrawn' },
+    { ...choice, targetWorkItemId: 'unlinked' }, { ...choice, platform: 'x' },
     { ...choice, targetSlotId: null, targetWorkItemId: 'work' }] } as GrowthSummary;
   expect(suggestions(facts, slot, 'all')).toEqual([choice]);
   expect(suggestions(facts, slot, 'x')).toHaveLength(0);
@@ -51,4 +52,12 @@ it('excludes archived, deleted and other-account work', () => {
   expect(findWork(library, 'other', 'w')).toBeUndefined();
   expect(findWork(library, 'b', 'a')).toBeUndefined();
   expect(findWork(library, 'b', 'd')).toBeUndefined();
+});
+
+it('explains a rejected creation and reports uncertainty only for unknown errors', () => {
+  expect(startIssue(Error('GROWTH_POSITIONING_REQUIRED'))).toContain('最新定稿');
+  expect(startIssue(Error('GROWTH_VERSION_CONFLICT'))).toContain('计划已变化');
+  expect(startIssue(Error('GROWTH_PLATFORM_MISMATCH'))).toContain('平台账号');
+  expect(startIssue(Error('GROWTH_NOT_FOUND'))).toContain('计划或作品');
+  expect(startIssue(Error('TIMEOUT'))).toContain('还没确认');
 });

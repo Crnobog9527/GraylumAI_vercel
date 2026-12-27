@@ -16,6 +16,8 @@ import { platformName } from '@/components/publish-monitor/labels';
 import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
+import { WorkspaceReturn } from './workspace-return';
+import { WORKSPACE_PATH } from '@/components/workspace-v3/workspace-url';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
 import { isNewUser } from '@/lib/confirmed-positioning';
@@ -98,8 +100,31 @@ export default function LibraryPage(){
  }
  const [search,setSearch]=useState(''),[selectedProject,setSelectedProject]=useState(''),[statusFilter,setStatusFilter]=useState<'all'|'new'|'draft'|'final'|'published'>('all'),[sortOrder,setSortOrder]=useState<'updated'|'created'|'scheduled'>('updated'),[page,setPage]=useState(1),[error,setError]=useState(''),[returnHref,setReturnHref]=useState('/app/positioning'),[focusedItemId,setFocusedItemId]=useState(''),[hydrated,setHydrated]=useState(false);
  const [strategyAccount,setStrategyAccount]=useState<(Account&{currentVersion?:number;profile?:Record<string,{label?:string;value?:string;status?:string}>|null})|null>(null);
+ const [workspaceTarget,setWorkspaceTarget]=useState('');
  const scroll=useRef(0),contentRef=useRef<HTMLDivElement>(null);
- useEffect(()=>{const params=new URL(location.href).searchParams;const target=params.get('returnTo')??sessionStorage.getItem('opc-work-return')??'';const oldSession=params.get('return')??'';const safe=/^\/app\/(runtime\?session=[0-9a-f-]{36}|positioning\/[0-9a-f-]{36}(\/topics)?)([&#?].*)?$/i.test(target)?target:oldSession&&/^[0-9a-f-]{36}$/i.test(oldSession)?'/app/runtime?session='+oldSession:'/app/positioning';setReturnHref(safe);setFocusedItemId(params.get('item')??'');try{const value=JSON.parse(sessionStorage.getItem('opc-library-view')??'null') as ViewState|null;if(value){setSearch(value.search);setSelectedProject(value.selectedProject);if(value.statusFilter)setStatusFilter(value.statusFilter);if(value.sortOrder&&['updated','created','scheduled'].includes(value.sortOrder))setSortOrder(value.sortOrder);if(value.page)setPage(value.page);scroll.current=value.scrollTop;}}catch{/* Ignore a stale view preference, not the library data. */}setHydrated(true);},[]);
+ useEffect(()=>{const params=new URL(location.href).searchParams;const from=params.get('returnTo');
+  if (from && params.getAll('returnTo').length===1 && (from===WORKSPACE_PATH || from.startsWith(WORKSPACE_PATH+'?'))) {
+   setWorkspaceTarget(from);
+  }
+  const target=from??sessionStorage.getItem('opc-work-return')??'';
+  const oldSession=params.get('return')??'';
+  const safe=/^\/app\/(runtime\?session=[0-9a-f-]{36}|positioning\/[0-9a-f-]{36}(\/topics)?)([&#?].*)?$/i.test(target)?target:
+   oldSession&&/^[0-9a-f-]{36}$/i.test(oldSession)?'/app/runtime?session='+oldSession:'/app/positioning';
+  setReturnHref(safe);
+  setFocusedItemId(params.get('item')??'');
+  try {
+   const value=JSON.parse(sessionStorage.getItem('opc-library-view')??'null') as ViewState|null;
+   if(value){
+    setSearch(value.search);
+    setSelectedProject(value.selectedProject);
+    if(value.statusFilter)setStatusFilter(value.statusFilter);
+    if(value.sortOrder&&['updated','created','scheduled'].includes(value.sortOrder))setSortOrder(value.sortOrder);
+    if(value.page)setPage(value.page);
+    scroll.current=value.scrollTop;
+   }
+  } catch { /* Ignore a stale view preference, not the library data. */ }
+  setHydrated(true);
+ },[]);
  useEffect(()=>{if(hydrated)sessionStorage.setItem('opc-library-view',JSON.stringify({search,selectedProject,statusFilter,sortOrder,page,scrollTop:scroll.current}));},[hydrated,search,selectedProject,statusFilter,sortOrder,page]);
  const library=trpc.opc.library.useQuery({search:'',from:null,to:null},{refetchOnMount:'always'});
  useEffect(()=>{if(library.data&&contentRef.current&&scroll.current){contentRef.current.scrollTop=scroll.current;}},[library.data]);
@@ -153,8 +178,9 @@ export default function LibraryPage(){
  },[sorted,search,statusFilter]);
  const pages=Math.max(1,Math.ceil(rows.length/15));const currentPage=Math.min(page,pages);const pagedRows=rows.slice((currentPage-1)*15,currentPage*15);
  return <WorkspaceFrame area="library" idleMenuReady={tab === 'topics' && libraryReady}><main className={styles.page}>
+  {workspaceTarget ? <WorkspaceReturn target={workspaceTarget} /> :
   <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
-   :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>
+   :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>}
   <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
    <button type="button" role="tab" aria-selected={tab==='topics'} onClick={()=>chooseTab('topics')}>选题与稿件</button>
    <button type="button" role="tab" aria-selected={tab==='documents'} onClick={()=>chooseTab('documents')}>我的文档</button>

@@ -7,9 +7,10 @@ import type { WorkspaceView } from './workspace-url';
 export type LoopPageProps = {
   view: WorkspaceView;
   facts: GrowthSummary;
+  readOnly?: boolean;
   onPick: (card: import('./workspace-types').PlatformId) => void;
   slotId: string | null;
-  open: (tab: WorkspaceTab, slotId?: string | null) => void;
+  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope) => void;
 };
 
 export const phases = [

@@ -6,7 +6,8 @@ import { ArrowRight, ChevronLeft, CopyPlus } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
-import { copyPatch, findWork, suggestions, titleIdeas, type Body, type Copy } from './model';
+import { Advice } from './topic-context';
+import { copyPatch, findWork, titleIdeas, type Body, type Copy } from './model';
 import s from './writing.module.css';
 
 type Props = LoopPageProps & { slot: Slot; workItemId: string };
@@ -35,10 +36,14 @@ export function WorkCanvas(props: Props) {
   const item = findWork(library.data, facts.businessId, workItemId);
   if (!item) return <p role="alert">作品暂不可用。<button onClick={() => props.open('works')}>返回作品</button></p>;
   const script = item.contentType === 'video';
+  if (props.slot.platforms.includes('youtube') && !script) return <p role="alert">
+    YouTube 需要自录视频。当前作品格式不符，不能作为视频改稿或模拟发布。
+    <button onClick={() => props.open('works')}>返回作品</button>
+  </p>;
   const manuscript = item.content.filter(v => v.kind === (script ? 'script' : 'brief')).sort((a, b) => b.version - a.version)[0];
   const sent = item.publication?.status === 'published' || facts.publications.some(row =>
     row.workItemId === workItemId && !['cancelled', 'failed'].includes(row.state));
-  const locked = sent ? '这条作品已登记发布，只能查看。' : !item.sourceAvailable || manuscript?.contentAvailable === false
+  const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。' : sent ? '这条作品已登记发布，只能查看。' : !item.sourceAvailable || manuscript?.contentAvailable === false
     ? '来源已不可用，不能继续改稿。' : '';
   return <Editor key={locked} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}
     script={script} copy={copy.data.copy ?? { version: 0, title: '', description: '' }} />;
@@ -114,7 +119,6 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   const readOnly = !!locked || saving || stale;
   const bodyUnavailable = script && !savedBody;
   const canContinue = !locked && !stale && !saving && latest.title && latest.description && latest.text && !changed && !bodyChanged;
-  const hints = suggestions(facts, slot, view.platform);
 
   useEffect(() => {
     if (locked) return;
@@ -191,7 +195,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         </div>}
         <Node number={1} label="选题" status="已定">
           <p>{topic}</p>
-          {hints.map(t => <p className={s.note} key={t.id}>上次复盘 · 这次只改一处<br /><b>{t.change}</b></p>)}
+          {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
+          <Advice facts={facts} slot={slot} view={view} open={open} />
         </Node>
         <Node number={2} label="包装" current={!savedCopy.title || changed} status={latest.copyVersion ? `第 ${latest.copyVersion} 版` : '待保存'}>
           <label>标题<input ref={titleField} aria-label="标题" readOnly={readOnly} maxLength={160} value={draft.title}
@@ -205,8 +210,10 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
           {history && <History businessId={facts.businessId} workItemId={workItemId} version={latest.copyVersion} />}
         </Node>
         <Node number={3} label={script ? '口播稿' : '写稿'} current={!!savedCopy.title && !changed}
-          status={latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
-          {bodyUnavailable ? <p>此视频还没有可修改的口播稿，暂时只能保存标题和简介。</p> : <>
+          status={bodyUnavailable ? '缺少首稿' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
+          {bodyUnavailable ? <p className={s.note}>
+            还没有可追溯的口播首稿。当前暂停生成，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}
+          </p> : <>
             <label>正文<textarea aria-label="正文" rows={8} readOnly={readOnly} maxLength={20000} value={draft.text}
               placeholder="先写一句开场…" onChange={e => edit({ text: e.target.value })} /></label>
             {!locked && <div className={s.actions}>

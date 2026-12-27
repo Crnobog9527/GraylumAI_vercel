@@ -8,7 +8,14 @@ const client = `
   const businessId = 'brand', draftId = 'draft', sessionId = 'session', roundId = 'round';
   const brand = {businessId, name:'手工作坊', drafts: [{draftId,sessionId,roundId}]};
   const readers = new Set();
-  let rows = [];
+  let rows = window.testSummary?.brands?.length ? [brand] : [];
+  let actor = 'u1';
+  const subscribe = fn => { readers.add(fn); return () => readers.delete(fn); };
+  const signal = () => readers.forEach(fn => fn());
+  let readError = false;
+  window.failPositionRead = () => { readError = true; signal(); };
+  window.switchPositionActor = newActor => { actor = newActor; signal(); };
+  trpc.user.getUserProfile.useQuery = () => answer({id:useSyncExternalStore(subscribe, () => actor),nickname:'小王'});
   const writes = window.positionWrites = [];
   const answers = data => ({ ...answer(data), refetch: async () => answer(data) });
   const registration = 'manual-workflow';
@@ -27,11 +34,13 @@ const client = `
     values:{given:{value:'保留',status:'confirmed',nature:'fact'}}}} };
   trpc.opc.read = { useQuery: () => ({
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => draft)),
-    refetch:async () => { readers.forEach(fn => fn()); return answer(draft); },
+    isError:useSyncExternalStore(subscribe, () => readError),
+    refetch:async () => { readError = false; signal(); return answer(draft); },
   }) };
   trpc.opc.information = {useMutation: () => ({mutateAsync: async input => {
     writes.push(input);
     if (writes.length === 2) throw new Error('unknown');
+    if (window.holdPositionSave) await new Promise(resolve => { window.finishPositionSave = resolve; });
     draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:{valid:false,version:4}} },
       information:{goal:{ ...draft.information.goal, values:input.values }} };
   }})};
@@ -90,6 +99,65 @@ it.each([true, false])('never exposes a full report to a free account (restricte
     await ui(page.getByText(restricted ? '一只陶杯的诞生' : '订阅后可查看完整报告。')).toBeVisible();
     expect(await page.locator('body').innerText()).not.toMatch(/不应展示完整报告|修改报告|确定定稿/);
     expect(reads).toEqual(['GET /api/turn/report']);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('restores only the same actor’s unsaved input after tab changes and a failed read, without storing text', async () => {
+  const summary = { source: 'live', brands: [{ id: 'brand', name: '手工作坊', asOf: '2026-12-26', platforms: [], works: [] }] };
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.route('**/api/turn/**', route => route.fulfill({ json: { report: null } }));
+    await page.goto(url);
+    const field = page.getByLabel('目标受众');
+    const text = '未提交的定位资料';
+    await field.fill(text, { timeout: 4000 });
+    const navigation = page.getByRole('navigation', { name: '账号页面' });
+    await navigation.getByRole('link', { name: '选题' }).click();
+    await ui(field).toHaveCount(0);
+    expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
+    await navigation.getByRole('link', { name: '目标' }).click();
+    await ui(field).toHaveValue(text);
+    const switchUser = (user: string) => page.evaluate(actor => {
+      (window as unknown as { switchPositionActor: (id: string) => void }).switchPositionActor(actor);
+    }, user);
+    await switchUser('u2');
+    await ui(field).toHaveValue('');
+    await switchUser('u1');
+    await ui(field).toHaveValue(text);
+    await page.evaluate(() => (window as unknown as { failPositionRead: () => void }).failPositionRead());
+    await ui(page.getByRole('alert')).toContainText('暂时无法读取定位草稿');
+    await ui(field).toHaveCount(0);
+    await page.getByRole('button', { name: '重试' }).click();
+    await ui(field).toHaveValue(text);
+    expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, location.href, history.state]))).not.toContain(text);
+    await page.getByRole('button', { name: '保存这一步' }).click();
+    await ui(page.getByRole('status')).toContainText('资料已保存');
+    expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('does not clear newer typing when an earlier save returns after navigation', async () => {
+  const summary = { source: 'live', brands: [{ id: 'brand', name: '手工作坊', asOf: '2026-12-26', platforms: [], works: [] }] };
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.route('**/api/turn/**', route => route.fulfill({ json: { report: null } }));
+    await page.goto(url);
+    await page.evaluate(() => { Object.assign(window, { holdPositionSave: true }); });
+    const field = page.getByLabel('目标受众');
+    await field.fill('先保存的内容', { timeout: 4000 });
+    await page.getByRole('button', { name: '保存这一步' }).click();
+    await ui(page.getByRole('button', { name: '保存中…' })).toBeDisabled();
+    const navigation = page.getByRole('navigation', { name: '账号页面' });
+    await navigation.getByRole('link', { name: '选题' }).click();
+    await ui(field).toHaveCount(0);
+    await navigation.getByRole('link', { name: '目标' }).click();
+    await field.fill('返回后继续修改的内容');
+    await page.evaluate(() => (window as unknown as { finishPositionSave: () => void }).finishPositionSave());
+    await ui(page.getByRole('alert')).toContainText('资料版本已变化');
+    await ui(field).toHaveValue('返回后继续修改的内容');
+    expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

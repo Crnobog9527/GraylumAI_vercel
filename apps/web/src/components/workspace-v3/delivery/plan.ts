@@ -36,14 +36,20 @@ export function reviewSources(facts: GrowthSummary, scope: PlatformScope) {
   const slots = planSlots(facts, scope);
   return facts.publications.flatMap(pub => {
     if (!pub.simulated || pub.state !== 'published' || (scope !== 'all' && scope !== pub.platform)) return [];
-    const source = slots.find(slot => slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
+    const source = slots.find(slot => slot.state === 'taken' && slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
     return source ? [{ source, pub }] : [];
   });
 }
 
+export function priorDecision(facts: GrowthSummary, pub: GrowthPublication) {
+  const matches = facts.tries.filter(t => !t.sourceDeleted && t.publicationId === pub.id && t.platform === pub.platform && t.variable === 'opening');
+  return matches.find(t => t.state === 'accepted') ?? matches.at(0);
+}
+
 export function nextSlots(facts: GrowthSummary, pub: GrowthPublication) {
-  const source = facts.slots.find(slot => slot.workItemId === pub.workItemId);
-  if (!source || !source.platforms.includes(pub.platform) || !pub.simulated || pub.state !== 'published') return [];
+  if (!pub.simulated || pub.state !== 'published') return [];
+  const source = facts.slots.find(slot => slot.state === 'taken' && slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
+  if (!source) return [];
   return planSlots(facts, pub.platform).filter(slot => slot.plannedOn >= source.plannedOn
     && slot.id !== source.id && slot.workItemId !== pub.workItemId
     && !facts.tries.some(t => t.state === 'accepted' &&

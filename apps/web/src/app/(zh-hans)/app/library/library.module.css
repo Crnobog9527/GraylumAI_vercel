@@ -43,6 +43,14 @@
 .documentsPane{display:flex;flex-direction:column;flex:1;min-height:0}.documentsPane[hidden]{display:none}
 .evidencePane{flex:1;min-height:0;overflow:auto;padding-bottom:24px}
 
+.header.fromWorkspace { justify-content: flex-start; gap: 14px; }
+.header.fromWorkspace a {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px 0 8px;
+  color: #262626; font-size: 13px; font-weight: 500; background: white; border: 1px solid #e0e0e0; border-radius: 999px;
+}
+.header.fromWorkspace a:hover { background: #f6f5f2; border-color: #c9c4b8; }
+.header.fromWorkspace h1 { padding-inline-start: 14px; border-inline-start: 1px solid #e0e0e0; white-space: nowrap; }
+
 /*
  * A phone (under 640px; Owner 2026-11-12, phone plan A: "把它当成一个原生的网页 APP 界面来做……不要像现在这样，就是生硬地挤压").
  * The same page, laid out the way an app lays one out: the page's name large, the four kinds of material as a row of

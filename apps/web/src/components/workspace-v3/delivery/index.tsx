@@ -13,7 +13,7 @@ import s from './delivery.module.css';
 
 export function DeliveryCanvas(props: LoopPageProps) {
   const { view, facts, slotId } = props;
-  const key = [facts.businessId, view.platform, view.tab, slotId].join(':');
+  const key = [facts.businessId, view.platform, view.tab, slotId, props.readOnly].join(':');
   if (view.brand.id !== facts.businessId) return null;
   return <div className={s.view} key={key}>
     {view.tab === 'schedule' ? <Schedule {...props} /> : <Review {...props} />}
@@ -42,7 +42,7 @@ function Schedule(props: LoopPageProps) {
       </div>
       {slot.workItemId
         ? <PublishPanel {...props} slot={slot} workItemId={slot.workItemId} />
-        : <div className={s.row}>
+        : props.readOnly ? <p>尚未开始，订阅后可以创建作品。</p> : <div className={s.row}>
           <p>还没开始。先选题、写稿，保存后再模拟发布。</p>
           <button type="button" className={s.main} onClick={() => open('topics', slot.id)}>就做这条</button>
         </div>}

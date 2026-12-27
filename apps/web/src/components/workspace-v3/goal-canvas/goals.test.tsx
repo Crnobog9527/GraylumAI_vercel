@@ -55,11 +55,14 @@ it('keeps the four-week calendar and metrics separate and routes only active slo
   expect(filtered).not.toMatch(/open-title|taken-title|次展示/);
 });
 
-it('hides other accounts, cached grants and member-only plans', () => {
+it('rejects foreign accounts and cached grants but allows reading an existing plan after expiry', () => {
   entitlement.mockReturnValue({ isFetchedAfterMount: false, data: { level: 'pro' } });
   expect(render(<GoalCanvas {...props} />)).not.toContain('open-title');
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'free' } });
-  expect(render(<GoalCanvas {...props} />)).not.toContain('open-title');
+  const expired = render(<GoalCanvas {...props} />);
+  expect(expired).toContain('open-title');
+  expect(expired).not.toContain('查看首月目标和计划');
+  expect(render(<GoalCanvas {...props} facts={{ ...props.facts, stage: null }} />)).not.toContain('定位画布');
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'pro' } });
   expect(render(<GoalCanvas {...props} facts={{ ...props.facts, businessId: 'other' }} />)).toBe('');
 });
