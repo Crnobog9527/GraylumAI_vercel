@@ -101,3 +101,37 @@
   .editor .top .back { justify-self: start; }
   .editor .top .switches { order: 0; margin: auto; }
 }
+
+.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.stage .scroll { min-height: 0; padding-bottom: 8px; }
+.flow[data-fit=true] { width: 680px; }
+.tools {
+  align-self: center; display: flex; margin: 6px 0 12px; padding: 3px; border-radius: 12px;
+  background: white; border: 1px solid #e7e6e2; box-shadow: 0 3px 12px #3c322310;
+}
+.editor .tools button { font-size: 12px; padding: 4px 9px; min-height: 30px; border: none; }
+.editor .tools button:nth-child(2) { min-width: 56px; font-variant-numeric: tabular-nums; }
+.editor .tools [aria-pressed=true] { background: #f2e4c3; color: #5f4716; }
+@container (max-width: 760px) {
+  .stage .scroll { overflow: auto; }
+  .stage:has([data-fit=true]) { height: 68vh; }
+}
+.history {
+  margin: auto; width: min(92vw, 900px); max-height: 84vh; overflow: auto; color: #262626;
+  padding: 20px; border-radius: 16px; border: 1px solid #e7e6e2; font-size: 14px;
+}
+.history::backdrop { background: rgba(36,32,27,.32); }
+.history header, .pager, .pair { display: flex; align-items: center; gap: 12px; }
+.history header { justify-content: space-between; font-size: 16px; }
+.history > p, .pair small { color: #706e68; font-size: 13px; }
+.pager { margin: 16px 0; justify-content: center; flex-wrap: wrap; }
+.history[open] { display: flex; flex-direction: column; }
+.pair { align-items: stretch; margin-top: 12px; overflow: auto; }
+.pair article { flex: 1; min-width: 0; background: #f8f7f4; padding: 14px; border-radius: 12px; }
+.pair article:last-child { background: #fcf8ee; }
+.pair h4, .pair p { margin-bottom: 12px; }
+.pair p { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .pair { flex-direction: column; } .pair article { flex: none; } }
+.history { zoom: var(--history-scale, 1); }
+.pair mark { color: inherit; background: #e8e5df; border-radius: 3px; }
+.pair article:last-child mark { background: #f6e1ab; }
