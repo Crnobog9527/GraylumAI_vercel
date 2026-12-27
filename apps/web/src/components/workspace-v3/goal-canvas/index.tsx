@@ -3,11 +3,11 @@
 
 import { displayDate, monthDay } from '../display-date';
 import { useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
-import { directionColor, MonthGrid } from '../positioning/month-grid';
-import month from '../positioning/month-grid.module.css';
+import { directionColor } from '../positioning/month-grid';
+import { PlanMonth } from './plan-month';
 import { planSlots } from '../delivery/plan';
 import { MonthTotals } from '../goals-page';
 import { phases, type LoopPageProps } from '../loop-page';
@@ -44,7 +44,6 @@ function targetLabel(goals: Goals, week?: number) {
 
 function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
   const { open, facts } = page;
-  const dialog = useRef<HTMLDialogElement>(null);
   const { days } = weekAgenda(page);
   const week = days.flatMap(day => day.items);
   const sent = week.filter(slot => slot.published).length;
@@ -59,11 +58,7 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
     <section className={s.week}>
       <header>
         <h3>{week.length ? (target ? '这周要拿到 ' + target + '，就做这 ' : '这周做这 ') + week.length + ' 条' : '这周还没排作品'}</h3>
-        <button className={s.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
-        {facts.stage && <dialog className={month.dialog} ref={dialog} aria-label="四周计划">
-          <header>四周计划<button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={17} /></button></header>
-          <MonthGrid startsOn={facts.stage.startsOn} slots={planSlots(facts, page.view.platform)} />
-        </dialog>}
+        {facts.stage && <PlanMonth key={page.view.platform} page={page} />}
       </header>
       <div className={s.slots}>{week.map(slot => {
         const done = slot.published || slot.simulated;
