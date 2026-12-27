@@ -46,6 +46,11 @@ const client = `
     date(day) { snapshot = {...snapshot,today:day} },
     member(v) {level=v},
     replace() {businesses=[{...businesses[0],currentSourceVersionId:other}]},
+    updateTikTok() {
+      snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
+        goals:snapshot.goals.map(g=>g.platform==='tiktok'?{...g,version:g.version+1,weeks:[500,1000,1500,3000],source:'revision'}:g)};
+      refresh();
+    },
     reconfirmElsewhere() {
       businesses=[{...businesses[0],currentSourceVersionId:other}];
       snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
@@ -585,3 +590,18 @@ it('names the platform and written version when a delayed confirmation has a rec
     expect(await requests(page)).toHaveLength(1);
   } finally { await close(); }
 },15000);
+
+it('does not report an Instagram update when only TikTok changed elsewhere', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'updateTikTok()');
+    await ui(page.getByText(/之前那次调整不再继续/)).toHaveText('本阶段目标已更新，之前那次调整不再继续，请以当前目标为准。');
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await scenario(page, 'data.goals[0]')).toMatchObject({platform:'instagram',version:2,weeks:[1000,2000,3000,4000]});
+    expect(await scenario(page, 'data.goals[1]')).toMatchObject({platform:'tiktok',version:3,weeks:[500,1000,1500,3000]});
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 15000);
