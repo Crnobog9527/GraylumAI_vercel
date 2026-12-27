@@ -33,8 +33,7 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
 function Reasons({ audience, tests, watch }: { audience?: string; tests?: string; watch?: string }) {
   return <dl className={s.reasons}>
-    <dt>做了有什么好处</dt>
-    <dd>{tests ? `可以验证「${tests}」` : '暂未找到这条选题的试验依据'}</dd>
+    {tests && <><dt>做了有什么好处</dt><dd>可以验证「{tests}」</dd></>}
     <dt>给谁看</dt>
     <dd>{audience || '暂无可核对的受众资料'}</dd>
     {watch && <><dt>看哪个数</dt><dd>{watch}</dd></>}
@@ -44,7 +43,7 @@ function Reasons({ audience, tests, watch }: { audience?: string; tests?: string
 export function TopicBasis({ brief, facts, platform, title }: Pick<Context, 'facts'> & { brief: Brief; platform: PlatformId; title: string }) {
   const version = facts.goals.find(g => g.platform === platform)?.positioningVersionId;
   if (!version || version !== brief.version) return <Reasons />;
-  if (brief.local) return <Reasons audience={brief.local.audience} tests={brief.local.goal} />;
+  if (brief.local) return <Reasons audience={brief.local.audience} />;
   const matches = brief.topics.filter(topic => text(topic.title) === title.trim());
   const match = matches.length === 1 ? matches[0] : null;
   return <Reasons tests={text(match?.tests)} watch={text(match?.watch)}

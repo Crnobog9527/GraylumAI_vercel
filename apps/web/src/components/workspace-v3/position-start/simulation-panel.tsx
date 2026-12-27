@@ -3,10 +3,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
-import { isLocalSimulationHost, simulationPreview } from './simulation';
+import { localPosition, simulationPreview } from './simulation';
 import { workspaceHref } from '../workspace-url';
 import s from './position.module.css';
-import { localNodes, PositionCanvas } from './canvas';
+import { localNodes, localResults, PositionCanvas } from './canvas';
 
 type Props = {
   actor: string; businessId: string; draft: DraftData; refresh: () => Promise<DraftData | null>;
@@ -22,17 +22,22 @@ export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, for
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const request = useRef<{ signature: string; requestId: string } | null>(null);
-  const allowed = (data: typeof access.data) => isLocalSimulationHost() && data?.actor === actor
+  const allowed = (data: typeof access.data) => data?.actor === actor
     && 'localSimulation' in data && data.localSimulation === true;
-  if (!access.isFetchedAfterMount || access.isError || !allowed(access.data)) {
-    return form ? <PositionCanvas current={1} nodes={[form]} coach={coach} /> : <p>无法核对当前账号的模拟权限。</p>;
+  if (access.isError) return <button onClick={() => void access.refetch()}>重新核对模拟权限</button>;
+  if (!access.isFetchedAfterMount) return <p>正在核对模拟权限…</p>;
+  if (!allowed(access.data)) return <p>当前账号没有模拟报告权限。</p>;
+  if (draft.snapshot.state === 'published') {
+    const facts = localPosition(draft);
+    if (!facts) return <p>没有核对到完整的模拟定稿资料。请刷新核对。</p>;
+    return <PositionCanvas current={5} simulation results={localResults(facts, true)}
+      nodes={[...localNodes(facts, true), <div key="saved">
+        <h3>定位已定稿</h3>
+        <p>接下来请新建平台账号。</p>
+        <button type="button" className={s.primary}
+          onClick={() => window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }))}>归到账号</button>
+      </div>]} />;
   }
-  if (draft.snapshot.state === 'published') return <PositionCanvas current={5} simulation nodes={[null, null, null, null, <div key="saved">
-    <h3>定位已定稿</h3>
-    <p>本机模拟 · 接下来请选择已有的平台账号或新建一个账号。</p>
-    <button type="button" className={s.primary} onClick={() => window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }))}>
-      归到账号</button>
-  </div>]} />;
   const preview = simulationPreview(draft);
   const close = () => show(null);
   const finalize = async () => {
@@ -69,8 +74,8 @@ export function SimulationPanel({ actor, businessId, draft, refresh, onBusy, for
     {message && <p role="alert">{message}</p>}
   </>} />;
   const nodes = localNodes(review.facts, false);
-  return <PositionCanvas key="review" current={2} nodes={nodes} simulation actions={<>
-    <p className={s.note}>本机模拟，仅将三步已确认资料汇编定稿。定稿后还需要你明确选择或新建平台账号。</p>
+  return <PositionCanvas key="review" current={2} results={localResults(review.facts, false)} nodes={nodes} simulation actions={<>
+    <p className={s.note}>仅将三步已确认资料汇编定稿。不调用模型，不扣积分。定稿后请新建平台账号。</p>
     <div className={s.actions}>
       <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); notify(''); }}>取消</button>
       <button type="button" className={s.primary} disabled={busy} onClick={finalize}>{busy ? '正在核对…' : '确认定稿'}</button>

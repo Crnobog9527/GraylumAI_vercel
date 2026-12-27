@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { displayDate } from '../display-date';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, PenLine } from 'lucide-react';
 import { trpc } from '@/trpc/client';
@@ -58,7 +59,7 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   return <aside className={s.dock}>
     <h3><PenLine size={16} />选题策划</h3>
     <div className={s.details}>
-      <small><CalendarDays size={14} /> {slot.plannedOn} · {platform && PLATFORMS[platform].name}</small>
+      <small><CalendarDays size={14} /> {displayDate(slot.plannedOn)} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
       {video && <p>自录视频 · YouTube 只支持视频。

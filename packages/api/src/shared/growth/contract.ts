@@ -162,6 +162,10 @@ export const growthSummary = z.object({
   /** Today in the stage time zone (UTC without a stage). */
   today: day,
   stage: z.object({ id, number: z.number().int(), startsOn: day, timeZone: z.string(), revision, planRevision: revision }).strict().nullable(),
+  engagement: z.array(z.object({
+    platform, rates: z.array(z.number().nonnegative()).length(3).nullable(),
+    likes: z.number().nonnegative().nullable(), comments: z.number().nonnegative().nullable(), shares: z.number().nonnegative().nullable(),
+  }).strict()).optional(),
   goals: z.array(z.object({ id, platform, version: z.number().int().min(1), weeks: z.array(z.number().int()).length(4),
     source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), confirmedAt: at }).strict()),
   slots: z.array(z.object({ id, revision, platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),

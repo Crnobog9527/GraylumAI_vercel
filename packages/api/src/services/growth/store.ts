@@ -65,7 +65,7 @@ export async function writeGrowth<K extends GrowthWrite>(db: Db, actorId: string
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from });
+  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
   if (!parsed?.success) throw refused('growth_summary', error);
   return parsed.data;

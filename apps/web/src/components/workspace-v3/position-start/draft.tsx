@@ -12,13 +12,14 @@ import { ReportDocumentPanel } from '@/app/(zh-hans)/app/positioning/[draftId]/r
 import { workspaceHref } from '../workspace-url';
 import { usePositionEdits } from './edits';
 import { useConfirmStep, type DraftData } from './confirmation';
-import { isLocalSimulationHost, isSimPositioning } from './simulation';
+import { isSimPositioning } from './simulation';
 import { SimulationPanel } from './simulation-panel';
+import { Existing } from './existing';
 import { PositionCanvas } from './canvas';
 import s from './position.module.css';
 
 type Props = {
-  actor: string;
+  actor: string; existing: boolean;
   memoryKey: string; draftId: string; sessionId: string; roundId: string; businessId: string; setDirty: (dirty: boolean) => void;
 };
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
@@ -36,7 +37,7 @@ export function Draft(props: Props) {
     return next.isError ? null : next.data as DraftData;
   };
   const form = { ...props, draft, refresh };
-  if (isLocalSimulationHost() && isSimPositioning(draft)) {
+  if (isSimPositioning(draft)) {
     if (draft.snapshot.state === 'published') return <SimulationPanel {...form} />;
     if (draft.snapshot.state === 'draft') return <Fields {...form} simulation />;
   }
@@ -80,7 +81,9 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
   const titles = lines.filter(line => /^##\s+/.test(line)).map(line => line.replace(/^##\s+/, ''));
   const brief = doc.strategy && !doc.strategy.textEdited.includes('summary') ? doc.strategy.data.data.summary : null;
   return <PositionCanvas current={4} nodes={[null, null, null, <div key="read">
-    <h3>30 秒看懂</h3><p>{brief || lines.find(line => line.trim() && !line.startsWith('#'))?.slice(0, 200)}</p>
+    <div className={s.brief}><h3>30 秒看懂</h3>
+      <p className={s.statement}>{brief || lines.find(line => line.trim() && !line.startsWith('#'))?.slice(0, 200)}</p>
+    </div>
     <details><summary>目录与完整报告</summary>
       <ol>{titles.map((title, i) => <li key={i}>{title}</li>)}</ol>
       {children}
@@ -88,13 +91,14 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
   </div>]} />;
 }
 
-function Fields({ actor, businessId, draft, draftId, sessionId, roundId, refresh, memoryKey, simulation }: FormProps & { simulation?: boolean }) {
+function Fields({ actor, existing, businessId, draft, draftId, sessionId, roundId, refresh, memoryKey, simulation }: FormProps & { simulation?: boolean }) {
   const write = trpc.opc.information.useMutation({ retry: false });
   const { edits, change, saved } = usePositionEdits();
   const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
+  const [checked, setChecked] = useState('');
   const [focus, setFocus] = useState('');
   const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify);
   const { workflow, steps } = draft.snapshot;
@@ -155,7 +159,20 @@ function Fields({ actor, businessId, draft, draftId, sessionId, roundId, refresh
       {active.value.trim() && next && <button type="button" className={s.modify} onClick={() => setFocus(next.key)}>下一项 · {next.field.title}</button>}
     </div>
   </> : <p className={s.bubble}>{count === workflow.steps.length ? '资料已确认，请再核对一次。' : '请先保存并确认当前内容，再接着填写。'}</p>;
+  const step = active?.step.id;
+  const blanks = available.filter(row => row.step.id === step && !row.value.trim()).map(row => row.field);
   const form = <>
+    {count < workflow.steps.length && <Existing memoryKey={memoryKey} fields={blanks} active={active} open={existing}
+      importStep={items => {
+        if (!step || lock.current || !items.length) return;
+        const values = { ...(edit?.values ?? visibleStep(draft.information[step]!).values) };
+        for (const { field, value } of items) {
+          values[field.id] = { value, status: 'provisional', nature: 'unknown' };
+        }
+        change(memoryKey, { stepId: step, expectedVersion: edit?.expectedVersion ?? steps[step]!.version,
+          requestId: crypto.randomUUID(), values });
+        notify('已填入这一步。请核对并保存。');
+      }} />}
     <p>已确认 {count} / {workflow.steps.length} 步。先保存，再核对并确认。{!simulation && '暂不生成新报告。'}</p>
     <div className={s.steps}>{workflow.steps.map((step, i) => {
       const { id, title } = step;
@@ -180,14 +197,23 @@ function Fields({ actor, businessId, draft, draftId, sessionId, roundId, refresh
               onFocus={() => setFocus(row.key)} onChange={e => row.update(e.target.value)} />
           </label>
         ))}
-        {!!missing.length && <p className={s.note}>请补充{missing.map(field => '「' + field.title + '」').join('、')}</p>}
+        {checked === id && !!missing.length && <p role="alert" className={s.note}>请补充{missing.map(field => '「' + field.title + '」').join('、')}</p>}
         {!state.valid && dependsOn && <p className={s.note}>请先确认「{dependsOn.title}」</p>}
         {modify && <p className={s.note}>保存修改后，这一步和依赖它的步骤需要重新确认。</p>}
         {protectedFields && !current && !pending && <button type="button" className={s.modify} disabled={blocked}
           onClick={() => { setEditing(modify ? '' : id); notify(''); }}>{modify ? '取消修改' : '修改这一步'}</button>}
         {!current && (resume || !state.valid) && <button type="button" className={s.primary}
-          disabled={busy || !!edit || (resume ? pending.running : !!pending || !!missing.length || !!dependsOn || !draft.projectId)}
-          onClick={() => { setEditing(''); void confirm(step); }}>
+          disabled={busy || !!edit || (resume ? pending.running : !!pending || !!dependsOn || !draft.projectId)}
+          onClick={() => {
+            if (!resume && missing.length) {
+              setChecked(id);
+              setFocus(id + ':' + missing[0]!.id);
+              return;
+            }
+            setChecked('');
+            setEditing('');
+            void confirm(step);
+          }}>
           {resume ? pending.running ? '确认中…' : '重试确认' : '确认这一步'}
         </button>}
         {current && !busy && state.version !== current.expectedVersion &&

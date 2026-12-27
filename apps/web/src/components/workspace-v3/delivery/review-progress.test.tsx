@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
+import { Review } from './review';
 import { ReviewProgress, reviewProgress } from './review-progress';
 
 function fixture(): LoopPageProps {
@@ -36,6 +37,12 @@ it('decomposes the gap with two works on one day and retains missed slots', () =
   const page = fixture();
   expect(reviewProgress(page, 'all')[0]?.gap).toMatchObject({ duePosts: 3, fromCount: -200, fromResult: -144 });
   expect(html(page)).toContain('比计划少 344 次播放');
+  expect(html(page)).toContain('每条 128');
+  expect(html(page)).toContain('差在条数');
+  expect(html(page)).toContain('计划 3 条，发了 2 条');
+  expect(html(page)).toContain('计划 200，实际 128');
+  expect(html(page)).toContain('−200');
+  expect(html(page)).toContain('−144');
   expect(html(page)).toContain('拉高 · 拉坯');
   expect(html(page)).toContain('拖低 · 杯把');
   expect(reviewProgress(page, 'x')).toEqual([]);
@@ -56,4 +63,23 @@ it('does not rank an incomplete calendar, an unresolved publish or a simulated p
   expect(preview).toContain('已模拟 2 条');
   expect(preview).toContain('还没有真实数据');
   expect(preview.match(/data-state="done"/g)).toHaveLength(1);
+});
+
+it('shows two opposite contributions and the real per-work values in the review list', () => {
+  const page = fixture();
+  const { slots } = page.facts;
+  // Four extra planned slots, one of them not due, give six due posts out of seven.
+  slots.push(...['4', '5', '6', '7'].map((id, i) => ({
+    ...slots[2]!, id, plannedOn: i < 3 ? '2026-12-22' : '2026-12-27',
+  })));
+  const markup = renderToStaticMarkup(<Review {...page} />);
+  expect(markup).toContain('每条 128');
+  expect(markup).toContain('差在条数');
+  expect(markup).toContain('计划 6 条，发了 2 条');
+  expect(markup).toContain('计划 86，实际 128');
+  expect(markup).toContain('−343');
+  expect(markup).toContain('+85');
+  const list = markup.split('每条作品').at(-1)!;
+  expect(list).toContain('220 次播放');
+  expect(list).toContain('36 次播放');
 });

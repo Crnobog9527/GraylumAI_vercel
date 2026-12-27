@@ -5,6 +5,7 @@ import {
 import type { PlatformScope } from '../workspace-types';
 import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
+import { Engagement } from './engagement';
 import s from './goals.module.css';
 
 const format = (n: number | null) => n === null ? '—' : n.toLocaleString('zh-CN');
@@ -28,7 +29,7 @@ export function GoalProgress({ facts, scope }: { facts: GrowthSummary; scope: Pl
   if (!progress.total) return null;
   return <div className={s.progress}>
     {progress.total > 1 && <b>{progress.total} 个平台，{progress.met} 个达标</b>}
-    {progress.metrics.map(group => {
+    {progress.metrics.map((group, index) => {
       const rows = progress.platforms.filter(p => p.metric === group.metric);
       const plans = targets.filter(t => rows.some(row => row.platform === t.platform));
       const unit = group.metric === 'views' ? '播放' : '展示';
@@ -50,7 +51,9 @@ export function GoalProgress({ facts, scope }: { facts: GrowthSummary; scope: Pl
         <div className={s.total}>
           <small>{name} · 这一段的目标</small>
           <span><strong>{group.value !== null && rows.some(partial) && '≥ '}{format(group.value)}</strong> / {format(group.target)} 次{unit}</span>
-          <span>{status(group)}</span>
+          <span>{group.value === null || rows.some(partial) ? status(group) :
+            '按计划今天该到 ' + format(due) + (group.value === due ? '，正好赶上计划' :
+              (group.value < due ? '，差 ' : '，超出 ') + format(Math.abs(group.value - due)))}</span>
         </div>
         <div className={s.track} title={'按计划到今天应有 ' + format(due) + ' 次' + unit}>
           <i style={{ width: (group.ratio ?? 0) * 100 + '%' }} />
@@ -65,6 +68,7 @@ export function GoalProgress({ facts, scope }: { facts: GrowthSummary; scope: Pl
             <small>{status(row)}</small>
           </li>)}
         </ul>}
+        {index === 0 && <Engagement goals={progress.platforms} entries={facts.engagement} />}
         <ol className={s.chart}>{weeks.map(({ value, target, complete }, i) => (
           <li key={i} aria-current={week === i + 1 ? 'step' : undefined}>
             <div aria-hidden="true">

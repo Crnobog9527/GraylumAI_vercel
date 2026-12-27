@@ -31,6 +31,7 @@ const STUBS: Record<string, string> = {
     import { useState as useSummaryState } from 'react';
     const answer = data => ({ data, isFetchedAfterMount: data !== undefined, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
+      firstLoop: { access: { useQuery: () => answer(null) } },
       workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, isError: true, isFetchedAfterMount: true, error: new Error('x') }
         : answer(window.testAccess) },
         summary: { useQuery: (_, options) => {

@@ -40,7 +40,9 @@ BEGIN
    JOIN opc_drafts d ON d.draft_id=link.draft_id AND d.actor_id=a
    JOIN artifact_versions v ON v.project_id=d.project_id AND v.id=ac.source_version_id
    JOIN opc_draft_businesses db ON db.draft_id=d.draft_id AND db.business_id=b
-   WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND link.root_source_version_id=src;
+   WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND (link.root_source_version_id=src
+    OR EXISTS(SELECT 1 FROM opc_account_strategy_drafts h JOIN opc_drafts hd ON hd.draft_id=h.draft_id AND hd.actor_id=a
+     JOIN artifact_versions bv ON bv.project_id=hd.project_id AND bv.id=src WHERE h.account_project_id=ac.project_id AND h.actor_id=a));
   IF draft IS NULL OR opc_source_allowed(a,ac.source_version_id) IS NOT TRUE THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   src:=ac.source_version_id;
  END IF;
@@ -103,14 +105,20 @@ END $$;
 
 -- Separate read keeps the existing strict publication summary compatible.
 CREATE OR REPLACE FUNCTION public.growth_simulation_receipt(a uuid,b uuid,p_id uuid) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE pub growth_publications; receipt jsonb;
 BEGIN
  IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
  SELECT * INTO pub FROM growth_publications
   WHERE id=p_id AND actor_id=a AND business_id=b AND simulated AND state='published';
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
- PERFORM growth_copy_access(a,b,pub.work_item_id);
+ PERFORM 1 FROM opc_items i JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  JOIN opc_accounts ac ON ac.project_id=i.account_project_id AND ac.actor_id=a AND ac.business_id=b
+  JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a
+  WHERE i.work_item_id=pub.work_item_id AND biz.archived_at IS NULL AND ac.erased_at IS NULL
+   AND ap.content_deleted_at IS NULL AND ap.erased_at IS NULL AND i.erased_at IS NULL AND opc_source_allowed(a,i.source_version_id)
+   AND NOT EXISTS(SELECT 1 FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=i.work_item_id AND ui.deleted);
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT jsonb_build_object('contentVersion',body.version,'copyVersion',cp.version) INTO receipt
   FROM opc_content_versions body JOIN opc_content_versions cp ON cp.work_item_id=body.work_item_id
   WHERE body.id=pub.content_version_id AND cp.id=pub.copy_version_id AND body.work_item_id=pub.work_item_id
@@ -171,4 +179,104 @@ REVOKE ALL ON FUNCTION public.growth_simulation_receipt(uuid,uuid,uuid),public.g
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.growth_simulation_receipt(uuid,uuid,uuid),public.growth_simulate_script(uuid,jsonb),
  public.growth_start_work(uuid,jsonb),public.growth_simulate_publication(uuid,jsonb) TO service_role;
+-- Freeze the reference at first confirmation, even if the stage is later amended.
+ALTER TABLE public.growth_goals ADD COLUMN IF NOT EXISTS engagement_rates numeric[];
+
+-- Same ownership, post identity and simulation exclusions as the reach summary.
+CREATE OR REPLACE FUNCTION public.growth_post_counts(a uuid,b uuid,lo timestamptz,hi timestamptz)
+RETURNS TABLE(platform text,posted_at timestamptz,reach numeric,likes numeric,comments numeric,shares numeric)
+LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
+ WITH own AS (
+   SELECT DISTINCT ON (c.platform,p.platform_post_id) c.platform,p.id,p.posted_at,
+    coalesce(p.post_url,p.platform_post_id) AS link,p.source
+   FROM social_connections c JOIN social_posts p ON p.connection_id=c.id
+   WHERE c.business_id=b AND c.actor_id=a AND c.role='own' AND NOT p.work_erased
+    AND p.posted_at>=lo AND p.posted_at<hi
+    AND NOT EXISTS(SELECT 1 FROM growth_publications g WHERE g.post_id=p.id AND g.simulated)
+   ORDER BY c.platform,p.platform_post_id,p.source='manual',p.updated_at DESC
+ ), counts AS (
+   SELECT o.*, (m.n->>CASE WHEN o.platform='x' THEN 'impressions' ELSE 'views' END)::numeric AS reach,
+    (m.n->>'likes')::numeric AS likes,(m.n->>'comments')::numeric AS comments,(m.n->>'shares')::numeric AS shares
+   FROM own o CROSS JOIN LATERAL (
+    SELECT jsonb_object_agg(k,v ORDER BY captured_on) n FROM social_metric_snapshots snap
+    CROSS JOIN LATERAL jsonb_each(snap.metrics) AS kv(k,v)
+    WHERE snap.post_id=o.id AND snap.actor_id=a AND k IN ('views','impressions','likes','comments','shares')
+     AND jsonb_typeof(v)='number' AND v>='0'::jsonb
+   ) m
+ )
+ SELECT DISTINCT ON (platform,link) platform,posted_at,reach,likes,comments,shares FROM counts
+ ORDER BY platform,link,source='manual',reach DESC NULLS LAST,id
+$$;
+
+CREATE OR REPLACE FUNCTION public.growth_goal_rates() RETURNS trigger
+LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+DECLARE s growth_stages;
+BEGIN
+ SELECT * INTO s FROM growth_stages WHERE id=NEW.stage_id;
+ IF NEW.version>1 THEN
+  SELECT engagement_rates INTO NEW.engagement_rates FROM growth_goals
+   WHERE stage_id=NEW.stage_id AND platform=NEW.platform AND version=1;
+ ELSIF s.number>1 THEN
+  SELECT ARRAY[avg(likes/reach),avg(comments/reach),avg(shares/reach)] INTO NEW.engagement_rates FROM (
+    SELECT * FROM growth_post_counts(NEW.actor_id,NEW.business_id,'-infinity',s.starts_on::timestamp AT TIME ZONE s.time_zone)
+    WHERE platform=NEW.platform AND reach>0 AND likes IS NOT NULL AND comments IS NOT NULL AND shares IS NOT NULL
+    ORDER BY posted_at DESC LIMIT 5
+  ) recent HAVING count(*)=5;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER growth_goal_rates BEFORE INSERT ON public.growth_goals
+ FOR EACH ROW EXECUTE FUNCTION public.growth_goal_rates();
+
+-- Keep the three-argument response unchanged for previously deployed strict clients.
+CREATE OR REPLACE FUNCTION public.growth_summary(a uuid,b uuid,p_from date,p_engagement boolean)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE result jsonb:=growth_summary(a,b,p_from); s growth_stages;
+BEGIN
+ IF NOT p_engagement THEN RETURN result; END IF;
+ SELECT * INTO s FROM growth_stages WHERE id=(result#>>'{stage,id}')::uuid;
+ IF NOT FOUND THEN RETURN result || '{"engagement":[]}'::jsonb; END IF;
+ RETURN result || jsonb_build_object('engagement',(
+  SELECT coalesce(jsonb_agg(jsonb_build_object('platform',g.platform,'rates',g.engagement_rates,
+   'likes',x.likes,'comments',x.comments,'shares',x.shares) ORDER BY g.platform),'[]')
+  FROM growth_goals g LEFT JOIN (
+   SELECT platform,CASE WHEN count(likes)=count(*) THEN sum(likes) END likes,
+    CASE WHEN count(comments)=count(*) THEN sum(comments) END comments,
+    CASE WHEN count(shares)=count(*) THEN sum(shares) END shares
+   FROM growth_post_counts(a,b,s.starts_on::timestamp AT TIME ZONE s.time_zone,(s.starts_on+28)::timestamp AT TIME ZONE s.time_zone)
+   GROUP BY platform
+  ) x USING(platform)
+  WHERE g.id IN (SELECT (goal->>'id')::uuid FROM jsonb_array_elements(result->'goals') goal)
+ ));
+END $$;
+REVOKE ALL ON FUNCTION public.growth_post_counts(uuid,uuid,timestamptz,timestamptz),public.growth_goal_rates(),
+ public.growth_summary(uuid,uuid,date,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.growth_summary(uuid,uuid,date,boolean) TO service_role;
+-- A stale or concurrent handoff must not rebind an existing account or replace
+-- another final report. Check the immutable round, not a client-supplied flag.
+CREATE OR REPLACE FUNCTION public.growth_protect_positioning() RETURNS trigger
+LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+DECLARE src uuid; previous uuid;
+BEGIN
+ IF TG_TABLE_NAME='opc_businesses' THEN
+  src:=NEW.current_source_version_id; previous:=OLD.current_source_version_id;
+ ELSE
+  src:=NEW.source_version_id; previous:=OLD.source_version_id;
+ END IF;
+ IF src IS DISTINCT FROM previous AND EXISTS (
+  SELECT 1 FROM artifact_versions v JOIN artifact_rounds r ON r.id=v.round_id
+   WHERE v.id=src AND r.workflow->>'id'='sim-blank-seven'
+ ) AND (TG_TABLE_NAME='opc_accounts' OR previous IS NOT NULL OR
+    EXISTS(SELECT 1 FROM opc_accounts ac WHERE ac.business_id=(to_jsonb(NEW)->>'id')::uuid)) THEN
+  RAISE EXCEPTION 'OPC_VERSION_CONFLICT';
+ END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.growth_protect_positioning() FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE TRIGGER growth_keep_brand_source BEFORE UPDATE OF current_source_version_id ON public.opc_businesses
+ FOR EACH ROW WHEN (NEW.current_source_version_id IS DISTINCT FROM OLD.current_source_version_id)
+ EXECUTE FUNCTION public.growth_protect_positioning();
+CREATE OR REPLACE TRIGGER growth_keep_account_source BEFORE UPDATE OF source_version_id ON public.opc_accounts
+ FOR EACH ROW WHEN (NEW.source_version_id IS DISTINCT FROM OLD.source_version_id)
+ EXECUTE FUNCTION public.growth_protect_positioning();
 COMMIT;

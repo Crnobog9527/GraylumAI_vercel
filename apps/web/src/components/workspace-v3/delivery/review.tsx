@@ -8,6 +8,8 @@ import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { change, decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
+import { displayDate } from '../display-date';
+import { checkedWrite, type Outcome } from './write';
 import s from './delivery.module.css';
 
 export function Review(props: LoopPageProps) {
@@ -28,16 +30,21 @@ export function Review(props: LoopPageProps) {
       const practice = records.find(pub => pub.simulated && pub.state === 'published');
       const status = live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
         : records.some(pub => pub.state === 'pending' || pub.state === 'unknown') ? '结果待核' : '未发布';
-      return { source, platform, status, practice, live };
+      const posts = live ? view.brand.works.find(w => w.id === source.workItemId)?.publications
+        .filter(p => p.platform === platform && p.status === 'published') : undefined;
+      return { source, platform, status, practice, live, posts };
     }));
   if (!slotId) return <section className={s.panel}>
     <ReviewProgress page={props} scope={scope} next={sources.some(row => priorDecision(facts, row.pub)?.state === 'accepted')} />
     <section className={r.works}>
       <h3>每条作品</h3>
       {!rows.length && <p>当前计划还没有作品。</p>}
-      {rows.map(({ source, platform, status, practice, live }) => <div className={r.item} key={source.id + platform}>
-        <div><strong>{slotName(source)}</strong><small>{PLATFORMS[platform].name} · 计划 {source.plannedOn} · {status}</small></div>
+      {rows.map(({ source, platform, status, practice, live, posts }) => <div className={r.item} key={source.id + platform}>
+        <div><strong>{slotName(source)}</strong><small>{PLATFORMS[platform].name} · 计划 {displayDate(source.plannedOn)} · {status}</small></div>
         {live && practice && <small>另有一次模拟</small>}
+        {live && <strong>{posts?.length && posts.every(post => post.reach !== null)
+          ? posts.reduce((sum, post) => sum + (post.reach ?? 0), 0).toLocaleString('zh-CN') + (platform === 'x' ? ' 次展示' : ' 次播放')
+          : '暂无数据'}</strong>}
         {practice || live ? <button type="button" onClick={() => open('review', source.id, platform)}>查看单条复盘</button>
           : <button type="button" onClick={() => open('schedule', source.id, platform)}>查看排期</button>}
       </div>)}
@@ -46,15 +53,13 @@ export function Review(props: LoopPageProps) {
   return <section className={s.panel}>
     <div className={s.row}>
       <button type="button" onClick={() => open('review')}>返回平台复盘</button>
-      <small>{scopeLabel} · 阶段复盘</small>
+      <small>{scopeLabel} · 单条复盘</small>
     </div>
     <h2>{selected ? slotName(selected) : '这条作品已不在当前计划里'}</h2>
-    {rows.filter(row => row.source.id === slotId && row.live).map(({ platform, source }) => {
-      const actual = view.brand.works.find(w => w.id === source.workItemId)?.publications
-        .filter(p => p.platform === platform && p.status === 'published');
+    {rows.filter(row => row.source.id === slotId && row.live).map(({ platform, posts: actual }) => {
       return <section key={platform}>
         <h3>{PLATFORMS[platform].name} · 已发布</h3>
-        {actual?.length ? actual.map((post,i) => <p key={i}>{post.publishedOn} · {post.reach === null ? '暂无数据'
+        {actual?.length ? actual.map((post,i) => <p key={i}>{post.publishedOn ? displayDate(post.publishedOn) : '日期待核'} · {post.reach === null ? '暂无数据'
           : post.reach.toLocaleString('zh-CN') + (platform === 'x' ? ' 次展示' : ' 次播放')}</p>) : <p>暂无单条数据。</p>}
       </section>;
     })}
@@ -82,7 +87,8 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
   const [slotId, select] = useState(candidates[0]?.id);
   const target = candidates.find(slot => slot.id === slotId) ?? candidates[0];
   const [preview, setPreview] = useState<string | null>(null);
-  const [status, setStatus] = useState<'ready' | 'saving' | 'uncertain'>('ready');
+  const [status, setStatus] = useState<'ready' | 'saving' | Outcome['state']>('ready');
+  const [error, setError] = useState<string>();
   const pending = useRef(false);
   const command = useRef<ReturnType<typeof decision> | null>(null);
   const save = trpc.growth.decideReview.useMutation({ retry: false });
@@ -100,7 +106,7 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
       <h3>已采纳 · 待验证</h3>
       {basis}
       {destination ? <>
-        <p>已带到 {destination.plannedOn} 的「{slotName(destination)}」。</p>
+        <p>已带到 {displayDate(destination.plannedOn)} 的「{slotName(destination)}」。</p>
         <button type="button" className={s.main} onClick={() => open('topics', destination.id, pub.platform)}>
           {readOnly ? '查看下一条' : '打开下一条'}
         </button>
@@ -115,27 +121,30 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
     if (pending.current) return;
     pending.current = true;
     setStatus('saving');
-    try {
+    setError(undefined);
+    const result = await checkedWrite(() => {
       command.current ??= decision(facts, pub, slot, crypto.randomUUID());
-      await save.mutateAsync(command.current);
-    } catch {
-      // A lost response can still mean a committed decision. Re-read before replaying.
-    } finally {
-      await utils.growth.summary.invalidate({ businessId: facts.businessId }).catch(() => {});
-      setStatus('uncertain');
-      pending.current = false;
-    }
+      return save.mutateAsync(command.current);
+    }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }));
+    pending.current = false;
+    if (result.state === 'refused') {
+      command.current = null;
+      setPreview(null);
+      setError(result.message);
+      setStatus('ready');
+    } else setStatus(result.state);
   };
   const key = target && target.id + ':' + target.revision;
   return <div className={s.suggestion}>
     <h3>下一条只试一处</h3>
     {basis}
     {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
-    {status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
-      <p role="alert">还没确认是否保存。请核对会员和计划状态。</p>
+    {error && <p role="alert" className={s.warning}>未保存。{error}</p>}
+    {status === 'confirmed' ? <p role="status">决定已保存，刷新后查看。</p> : status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
+      <p role="alert">未收到明确回复，还没确认是否保存。</p>
       <button type="button" onClick={() => respond(null)}>重试同一决定</button>
     </> : target && key === preview ? <>
-      <p>将带到 {target.plannedOn} 的「{slotName(target)}」，同时记为待验证的经验。选题和日期不变。</p>
+      <p>将带到 {displayDate(target.plannedOn)} 的「{slotName(target)}」，同时记为待验证的经验。选题和日期不变。</p>
       <div className={s.row}>
         <button type="button" onClick={() => setPreview(null)}>返回</button>
         <button className={s.main} type="button" onClick={() => respond(target)}>确认采纳</button>
@@ -143,7 +152,7 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
     </> : <>
       {target ? <label>用在哪一条
         <select value={target.id} onChange={e => select(e.target.value)}>
-          {candidates.map(row => <option key={row.id} value={row.id}>{row.plannedOn} · {slotName(row)}</option>)}
+          {candidates.map(row => <option key={row.id} value={row.id}>{displayDate(row.plannedOn)} · {slotName(row)}</option>)}
         </select>
       </label> : <p>当前平台没有可用的下一条安排。</p>}
       <div className={s.row}>
@@ -159,25 +168,23 @@ function Withdraw({ businessId, attempt }: { businessId: string; attempt: Growth
   const utils = trpc.useUtils();
   const pending = useRef(false);
   const request = useRef<string | null>(null);
-  const [phase, setPhase] = useState<'ready' | 'confirm' | 'saving' | 'uncertain'>('ready');
+  const [phase, setPhase] = useState<'ready' | 'confirm' | 'saving' | Outcome['state']>('ready');
+  const [error, setError] = useState<string>();
   const submit = async () => {
     if (pending.current) return;
     pending.current = true;
     setPhase('saving');
-    try {
-      request.current ??= crypto.randomUUID();
-      await settle.mutateAsync({
-        businessId, requestId: request.current, tryId: attempt.id, expectedRevision: attempt.revision,
-        result: { kind: 'withdrawn' },
-      });
-    } catch {
-      // If the reply was lost, the refreshed summary may still show a successful withdrawal.
-    } finally {
-      await utils.growth.summary.invalidate({ businessId }).catch(() => {});
-      setPhase('uncertain');
-      pending.current = false;
-    }
+    request.current ??= crypto.randomUUID();
+    const requestId = request.current;
+    const result = await checkedWrite(() => settle.mutateAsync({
+      businessId, requestId, tryId: attempt.id, expectedRevision: attempt.revision, result: { kind: 'withdrawn' },
+    }), () => utils.growth.summary.invalidate({ businessId }));
+    pending.current = false;
+    if (result.state === 'refused') setError(result.message);
+    setPhase(result.state);
   };
+  if (phase === 'confirmed') return <p role="status">已撤回，刷新后查看。</p>;
+  if (phase === 'refused') return <p role="alert" className={s.warning}>撤回未执行。{error}</p>;
   if (phase === 'ready') return <button type="button" onClick={() => setPhase('confirm')}>撤回采纳</button>;
   if (phase === 'saving') return <p role="status">正在核对撤回结果…</p>;
   if (phase === 'uncertain') return <>

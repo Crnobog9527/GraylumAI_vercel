@@ -5,11 +5,11 @@ import { TaskProgress, planProgress } from '../goal-canvas/tasks';
 import { phases, type LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
-import { slotName } from './plan';
+import { deliveryRows, planSlots, reviewSources, slotName } from './plan';
 import s from './review-progress.module.css';
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
-const signed = (n: number) => (n > 0 ? '+' : '') + fmt(n);
+const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
 const noData = '有真实数据后，才看得出差在条数还是单条播放。';
 
 export function reviewProgress({ facts, view }: LoopPageProps, scope: PlatformScope) {
@@ -40,7 +40,8 @@ export function reviewProgress({ facts, view }: LoopPageProps, scope: PlatformSc
     const unit = platform === 'x' ? '展示' : '播放';
     const label = PLATFORMS[platform].name;
     const target = weeks.reduce((n,w) => n + w, 0);
-    return { gap, platform, ranked, label, unit, target, actual };
+    const mean = actual.complete && matched && posts.length && actual.value !== null ? Math.round(actual.value / posts.length) : null;
+    return { gap, platform, ranked, label, unit, target, actual, mean };
   });
 }
 
@@ -65,6 +66,62 @@ function Ranking({ row }: { row: Progress }) {
   </div>;
 }
 
+function Breakdown({ row }: { row: Progress }) {
+  const { label, unit, gap, mean } = row;
+  const { fromCount, fromResult, dueValue, duePosts, published } = gap;
+  if (fromCount === null || fromResult === null) return <p>{label} · 暂时无法拆解</p>;
+  const scale = Math.max(1, Math.abs(fromCount), Math.abs(fromResult));
+  const parts: [string, string, number][] = [
+    ['条数', `计划 ${duePosts} 条，发了 ${published} 条`, fromCount],
+    ['每条' + unit, '计划 ' + fmt(Math.round(dueValue / duePosts)) + (mean === null ? '，暂无数据' : '，实际 ' + fmt(mean)), fromResult],
+  ];
+  return <div className={s.breakdown}>
+    <small>{label} · 对{unit}的影响</small>
+    {parts.map(([name, text, value]) => <div key={name} className={s.delta} data-negative={value < 0}>
+      <b>{name}</b><span>{text}</span><strong>{signed(value)}</strong>
+      <div aria-hidden><i style={{ width: Math.abs(value) / scale * 50 + '%' }} /></div>
+    </div>)}
+  </div>;
+}
+
+function reason(row: Progress) {
+  const { fromCount: count, fromResult: perPost } = row.gap;
+  if (count === null || perPost === null) return '待核对';
+  if (count + perPost >= 0) return '跟上计划';
+  if (count === perPost) return '两项都偏低';
+  return count < perPost ? '差在条数' : '差在每条' + row.unit;
+}
+
+function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: PlatformScope; practice: boolean }) {
+  const { facts, open, readOnly } = page;
+  const sample = practice && reviewSources(facts, scope)[0];
+  const choices = planSlots(facts, scope).flatMap(slot => deliveryRows(facts, slot, scope).map(row => ({ ...row, slot })));
+  const issue = choices.find(row => row.status === '结果待核' || row.status === '上次没成功');
+  const missed = choices.find(row => row.status === '计划' && row.slot.plannedOn < facts.today);
+  const published = choices.find(row => row.status === '已发布');
+  const upcoming = choices.find(row => row.status === '计划');
+  const choice = issue ?? (readOnly ? undefined : missed) ?? published ?? upcoming;
+  if (sample) return <>
+    <p>打开模拟作品「{slotName(sample.source)}」，查看下一条的练习建议。</p>
+    <button type="button" onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看练习建议</button>
+  </>;
+  if (!choice) return <p>先核对发布计划，等作品有了真实数据再判断。</p>;
+  const { slot, platform, status } = choice;
+  const name = '「' + slotName(slot) + '」';
+  if (choice === issue) return <>
+    <p>{name}{status}，先核对发布状态。</p>
+    <button type="button" onClick={() => open('schedule', slot.id, platform)}>核对发布</button>
+  </>;
+  if (choice === published) return <>
+    <p>查看{name}的{platform === 'x' ? '展示' : '播放'}数据，下一条只试一个改动。</p>
+    <button type="button" onClick={() => open('review', slot.id, platform)}>查看这条作品</button>
+  </>;
+  return <>
+    <p>{choice === missed ? '先检查过了计划日的' : '看看计划里的'}{name}。</p>
+    <button type="button" onClick={() => open(slot.workItemId ? 'works' : 'topics', slot.id, platform)}>打开这条作品</button>
+  </>;
+}
+
 export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; scope: PlatformScope; next: boolean }) {
   const { facts } = page;
   const rows = reviewProgress(page, scope);
@@ -75,11 +132,14 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
   const truncated = facts.publications.length >= 200;
   const practiced = !truncated && simulated > 0 && !published && !rows.some(r => r.gap.published);
   const target = rows.length === 1 ? fmt(rows[0]!.target) + ' ' + rows[0]!.unit : rows.length ? rows.length + ' 个平台' : '未设置';
+  const single = rows.length === 1 ? rows[0] : undefined;
+  const data = single?.mean != null ? '每条 ' + fmt(single.mean) : complete ? '已读 ' + published + ' 条' : '等数据';
+  const gap = single ? reason(single) : known ? '分平台看' : '待核对';
   const steps: [string,string,boolean][] = [
     ['定目标', target, !!rows.length],
     ['做事', truncated ? '部分记录未读全' : practiced ? '已模拟 ' + simulated + ' 条' : published + ' / ' + total + ' 条', !truncated && total > 0 && published >= total],
-    ['看数据', complete ? '已读取' : '等数据', complete && !practiced],
-    ['找差距', known ? '已核对' : '待核对', known && !practiced],
+    ['看数据', practiced ? '等数据' : data, complete && !practiced],
+    ['找差距', practiced ? '待核对' : gap, known && !practiced],
     ['改下一轮', next ? '已采纳' : '等你定', next],
   ];
   const phase = phases[Math.min(facts.stage?.number ?? 0, phases.length - 1)]!;
@@ -96,9 +156,7 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
       {rows.length ? <GoalProgress facts={facts} scope={scope} /> : <p>这个平台还没有目标。</p>}
       <div className={s.facts}>
         <section><h3>差距拆解</h3>
-          {!known && <p>{noData}</p>}
-          {known && rows.map(({ label, unit, gap }) => <p key={label}>{label} · {gap.fromCount === null || gap.fromResult === null
-            ? '暂时无法拆解' : '条数 ' + signed(gap.fromCount) + '，单条表现 ' + signed(gap.fromResult) + ' 次' + unit}</p>)}
+          {!known || practiced ? <p>{noData}</p> : rows.map(row => <Breakdown key={row.platform} row={row} />)}
         </section>
         <section><h3>事情做到哪</h3><TaskProgress facts={facts} scope={scope} /></section>
         <section><h3>作品表现</h3>{rows.map(r => <Ranking row={r} key={r.platform} />)}
@@ -106,8 +164,9 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
         </section>
       </div>
     </div>
-    <div className={s.tip}><strong>下一步建议</strong><p>{practiced ? '打开模拟作品，练习只改下一条的开头。'
-      : !known ? '先核对发布和平台数据。数据不全时，先不判断效果。'
-        : rows.some(r => (r.gap.fromCount ?? 0) < 0) ? '先检查过了计划日还没发的作品，挑一条继续做。' : '看同一方向的两条作品，下一条只改一处。'}</p></div>
+    <div className={s.tip}>
+      <strong>下一步建议</strong>
+      <NextAction page={page} scope={scope} practice={practiced} />
+    </div>
   </>;
 }

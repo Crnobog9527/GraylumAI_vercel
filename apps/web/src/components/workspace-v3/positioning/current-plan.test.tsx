@@ -20,7 +20,8 @@ it('reads saved weeks and dates, respecting the active platform and excluding re
   summary.mockReturnValue({ isFetchedAfterMount: true, data: facts });
   const page = all();
   expect(page).toContain('四周展示目标 10,000 次');
-  expect(page).toContain('2026-12-26 至 2027-01-22');
+  expect(page).toContain('12月26日 周六 至 1月22日 周五');
+  expect(page).toContain('上海时间');
   expect(page).toContain('我的第一条');
   expect(page).not.toMatch(/播放|已移除/);
   expect(render(<CurrentPlan businessId="mine" scope="instagram" />)).not.toContain('我的第一条');

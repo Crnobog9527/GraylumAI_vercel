@@ -92,7 +92,7 @@ function PlanForm(props: Props) {
       <p>{slots.length === 12 ? '每周三条。' : '只安排明天起的剩余日期。'}前两周轮流试方向，之后等有了数据再决定。</p>
       <MonthGrid startsOn={stage.startsOn} slots={slots} />
       {state === 'preview'
-        ? <button onClick={() => setState('asking')} className="min-h-11 rounded-full border">采用这个安排</button>
+        ? <button onClick={() => setState('asking')} type="button" className="h-9 justify-self-start rounded-lg bg-neutral-900 px-4 text-white">采用这个安排</button>
         : <section className="grid gap-3 rounded-xl bg-neutral-100 p-4">
           <p>确认后新增 {slots.length} 个计划位，第一条是「{slots[0]!.title}」。不会改目标、扣积分、排期或发布。</p>
           {state === 'retry' && <p role="alert">目标已保留。计划结果未确认，重试只核对这次计划。版本变化时请刷新。</p>}

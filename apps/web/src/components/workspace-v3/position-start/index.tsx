@@ -11,14 +11,16 @@ import s from './position.module.css';
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-function Create({ businessId, actor, created }: { businessId?: string; actor: string; created: (id: string) => Promise<void> }) {
+function Create({ businessId, actor, created }: { businessId?: string; actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
+  const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
   const catalog = trpc.opc.catalog.useQuery(undefined, fresh);
   const start = trpc.opc.start.useMutation({ retry: false });
   const [problem, problemText] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const registration = catalog.data?.[0]?.id;
-  const begin = async () => {
+  const simulation = !businessId && access.data?.actor === actor && access.data.localSimulation === true;
+  const registration = simulation ? access.data?.simulationRegistration : catalog.data?.[0]?.id;
+  const begin = async (existing: boolean) => {
     if (!actor || !registration || lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -29,7 +31,7 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
       const requestId = sessionStorage.getItem(key) || crypto.randomUUID();
       sessionStorage.setItem(key, requestId);
       const draft = await start.mutateAsync({ requestId, registration, mode: 'manual', businessId: businessId ?? null });
-      await created(draft.draftId);
+      await created(draft.draftId, existing);
       sessionStorage.removeItem(key);
     } catch (cause) {
       problemText(cause instanceof Error && cause.message === 'OPC_PROFILE_LIMIT'
@@ -40,12 +42,18 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
       setBusy(false);
     }
   };
-  if (catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
-  if (!catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
-  return <PositionCanvas current={1} nodes={[<div key="create">
-    <p>先填账号资料，保存为定位草稿。新报告生成暂未开放，不会调用模型或扣积分。</p>
-    {registration && actor ? <button type="button" className={s.primary} disabled={busy} onClick={begin}>
-      {busy ? '正在建立…' : '建立定位草稿'} <ArrowRight size={14} /></button> : <p>当前没有可用的定位方式。</p>}
+  if (!businessId && access.isError) return <button onClick={() => void access.refetch()}>重新核对定位权限</button>;
+  if (!businessId && !access.isFetchedAfterMount) return <p>正在核对定位权限…</p>;
+  if (!simulation && catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
+  if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
+  return <PositionCanvas current={1} simulation={simulation} nodes={[<div key="create">
+    <p>{simulation ? '填写并确认七项资料后，可预览模拟报告。' :
+      '先填账号资料，保存为定位草稿。新报告生成暂未开放。'}不会调用模型或扣积分。</p>
+    {registration && actor ? <div className={s.actions}>
+      <button type="button" className={s.primary} disabled={busy} onClick={() => begin(false)}>
+        {busy ? '正在建立…' : '建立定位草稿'} <ArrowRight size={14} /></button>
+      <button type="button" className={s.modify} disabled={busy} onClick={() => begin(true)}>我已有定位</button>
+    </div> : <p>当前没有可用的定位方式。</p>}
     {problem && <p role="alert">{problem}</p>}
   </div>]} />;
 }
@@ -55,6 +63,7 @@ export function PositionStart({ businessId }: { businessId?: string }) {
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
   const { edits, confirmations } = usePositionEdits();
   const [selected, select] = useState('');
+  const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
   const actor = profile.data?.id;
   if (profile.isError || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
@@ -68,7 +77,8 @@ export function PositionStart({ businessId }: { businessId?: string }) {
   })));
   const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
   const chosen = pending ?? choices.find(row => row.draftId === selected) ?? choices[0];
-  const created = async (id: string) => {
+  const created = async (id: string, existing: boolean) => {
+    if (existing) setExistingId(id);
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
     select(id);
@@ -80,7 +90,8 @@ export function PositionStart({ businessId }: { businessId?: string }) {
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
-    {chosen ? <Draft actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)} {...chosen} setDirty={setDirty} /> :
+    {chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
+      {...chosen} setDirty={setDirty} /> :
       businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
         <Create actor={actor} businessId={businessId} created={created} />}
   </section>;

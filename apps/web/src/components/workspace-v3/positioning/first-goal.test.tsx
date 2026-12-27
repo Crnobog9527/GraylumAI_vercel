@@ -23,7 +23,7 @@ describe('first goal from a confirmed positioning version', () => {
     const html = renderToStaticMarkup(<FirstGoal {...input} platform="x" accept={accept}/>);
     expect(html).toContain('次展示');
     expect(html).not.toContain('播放');
-    expect(html).toContain('2027-01-21');
+    expect(html).toContain('1月21日 周四');
     expect(accept).not.toHaveBeenCalled();
   });
   it('keeps the same editable form across reads but resets it for another positioning version', () => {

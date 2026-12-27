@@ -120,7 +120,7 @@ function Plan({ brand, source, busy, draft, stillCurrent }: {
   };
   const common = { ...source, businessId, summary: facts, subscribed: true };
   return <fieldset className="min-w-0" disabled={busy || summary.isFetching || goal.isPending || slots.isPending}>
-    <legend>{brand.name} · {zone}</legend>
+    <legend>{brand.name} · {zone === 'Asia/Shanghai' ? '上海时间' : zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
     {facts.stage ? <FirstPlan {...common} goalVersion={facts.goals[0]?.version ?? 0}
       save={input => save(() => slots.mutateAsync(input))}/> :

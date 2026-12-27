@@ -1,20 +1,17 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import Link from 'next/link';
-import { BookOpen, Home, LayoutGrid, MessageCircle, Undo2, UserRound } from 'lucide-react';
+import { BookOpen, Home, LayoutGrid, MessageCircle, UserRound } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { workspaceHistory } from './workspace-history';
 import styles from './workspace-v3.module.css';
 
-/** The old workspace's own first page: where 「回到旧版」 goes. */
-export const OLD_WORKSPACE_PATH = '/app/positioning';
 const ENTRIES = [
   { href: '/app', name: '首页', Icon: Home },
   { href: '/app/workspace', name: '对话', Icon: MessageCircle },
   { href: '/app/library', name: '资料库', Icon: BookOpen },
   { href: '/app/workbench/marketplace', name: '功能广场', Icon: LayoutGrid },
   { href: '/app/profile', name: '个人中心', Icon: UserRound },
-  { href: OLD_WORKSPACE_PATH, name: '回到旧版', Icon: Undo2 },
 ];
 
 /**

@@ -6,7 +6,6 @@ import light from '@/components/design/light-tokens.module.css';
 import { SignedInShell } from '@/components/opc/signed-in-shell';
 import { trpc } from '@/trpc/client';
 import { READ_RETRY, statusOf } from '@/trpc/read-retry';
-import { OLD_WORKSPACE_PATH } from './global-menu';
 import { SAMPLE_WORKSPACE } from './sample-data';
 import { useWorkspaceHistory } from './workspace-history';
 import { WorkspaceShell } from './workspace-shell';
@@ -36,7 +35,7 @@ function LiveWorkspace() {
       <p role="alert">账号数据没有读到，请再试一次。</p>
       <div>
         <button type="button" disabled={summary.isFetching} onClick={() => void summary.refetch()}>{summary.isFetching ? '正在读取…' : '重试'}</button>
-        <Link prefetch={false} href={OLD_WORKSPACE_PATH}>回到旧版</Link>
+        <Link prefetch={false} href="/app">回首页</Link>
       </div>
     </main>
   );

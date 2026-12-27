@@ -75,7 +75,7 @@ describe('growth router', () => {
   it('reads as the signed-in user, never as a user the caller names', async () => {
     const f = fixture();
     expect(await f.caller.summary({ businessId: id(2) })).toEqual(summary);
-    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_summary', args: { a: id(1), b: id(2), p_from: null } }]);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_summary', args: { a: id(1), b: id(2), p_from: null, p_engagement: true } }]);
     await expect(f.caller.takeSlot({ ...take, actorId: id(9) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toHaveLength(1);
   });
