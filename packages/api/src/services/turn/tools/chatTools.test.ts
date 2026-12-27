@@ -69,6 +69,15 @@ describe('a free chat\'s tools from the route\'s dependencies (CORE-PATH-V2 V2-6
     expect(off.sharedInstructions(false)).not.toContain(LIBRARY_RETRIEVAL_INSTRUCTIONS);
   });
 
+  it('unavailable attachments refuse new turns but let a saved pause resume without library access', async () => {
+    const setup = await prepare({ library: true });
+    const chosen = { references: [{ documentId: actorId, version: 1 }] };
+    expect(setup.selection(chosen)).toEqual({ refused: 'TURN_REFERENCES_UNAVAILABLE' });
+    expect(setup.selection(chosen, true)).toEqual({ note: expect.stringContaining('unavailable') });
+    expect(setup.context.libraryRetrieval).toBeUndefined();
+    expect(setup.plan.offered).not.toContain('read_source');
+  });
+
   it('the workspace keeps read_source offered with the library off, its rules per user, and own posts raise the reads', async () => {
     const posts = { windowDays: 30, benchmarks: false, review: false };
     const setup = await prepare({ library: true, workspace: async () => ({ sources: ['v1'], strategy: true, posts }) });

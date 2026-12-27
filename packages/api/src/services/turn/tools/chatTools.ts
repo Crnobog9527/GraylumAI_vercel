@@ -82,7 +82,8 @@ export type ChatToolsSetup = {
   /** VOICE-2 PR-3: the reply may be shown past passages, so one more model call is frozen for rewriting copied sentences. */
   voiceRewrite?: true;
   /** What the user chose for this message, as a line for the model, or the code that refuses it before anything opens. */
-  selection(chosen: ChatSelection): { note: string; skill?: WorkSkill; social?: true; contentSource?: 'script' | 'storyboard' } | { refused: string };
+  selection(chosen: ChatSelection, resuming?: boolean):
+    { note: string; skill?: WorkSkill; social?: true; contentSource?: 'script' | 'storyboard' } | { refused: string };
   /** Context fields of the request format (providerRequest.ts): the tools it may carry. */
   context: { tools: string[]; research?: { freeChat: string }; skillCatalog?: SkillCatalogEntry[]; libraryRetrieval?: boolean; workspaceContext?: boolean;
     imageGeneration?: boolean; minutesSignal?: boolean };
@@ -179,7 +180,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
     ...(skillOffered && voice?.examples ? { voiceRewrite: true as const } : {}),
     userInstructions: (voice?.text ?? '') + workspaceText + (plan.sourceRoom?.strategy ? WORKSPACE_STRATEGY_INSTRUCTIONS : '')
       + (plan.sourceRoom?.posts ? postsText : ''), ...(voice?.versionId ? { voiceVersionId: voice.versionId } : {}),
-    selection(chosen) {
+    selection(chosen, resuming) {
       let note = '', skill: WorkSkill | undefined, social = false;
       if (chosen.moduleId) {
         // A chosen Skill never silently falls back to a turn without it (as the old page's "不会自动换用其他功能").
@@ -190,8 +191,13 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
         social = Boolean(entry.social);
       }
       if (chosen.references?.length) {
-        if (!library || !plan.available.includes('read_source')) return { refused: 'TURN_REFERENCES_UNAVAILABLE' };
-        note += `\nThe user attached ${chosen.references.map((_item, index) => `doc-${index + 1}`).join(', ')}: read them with read_source before answering.`;
+        // A paused request cannot be edited. Never reuse its documents if the live check failed.
+        if (!library && resuming) note += '\nThe previous attachments are unavailable. Do not rely on them.';
+        else if (!library || !plan.available.includes('read_source')) return { refused: 'TURN_REFERENCES_UNAVAILABLE' };
+        else {
+          const names = chosen.references.map((_item, index) => `doc-${index + 1}`).join(', ');
+          note += `\nThe user attached ${names}: read them with read_source before answering.`;
+        }
       }
       // Only the pinned Skill: the saved content a derived work method reads (workflow.yaml contentSource).
       const contentSource = skill && skill.moduleId === input.pin?.moduleId ? skills?.contentSource : undefined;

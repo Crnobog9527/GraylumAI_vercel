@@ -23,6 +23,9 @@ BEGIN
  -- Server preflight, before a turn opens. Resolve all attachments or refuse the entire set.
  IF q='admission' THEN
   IF p_refs IS NULL OR jsonb_array_length(p_refs)>8 THEN RETURN jsonb_build_object('kind','unavailable'); END IF;
+  IF p_refs='[]'::jsonb THEN
+   RETURN jsonb_build_object('kind','library_admission','revisions','[]'::jsonb);
+  END IF;
   SELECT jsonb_agg(coalesce(to_jsonb(a.access_revision),'null'::jsonb) ORDER BY f.pos) INTO result
    FROM jsonb_array_elements(p_refs) WITH ORDINALITY f(item,pos)
    JOIN library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform) a ON a.id::text=f.item->>'documentId' AND a.content_version::text=f.item->>'version';

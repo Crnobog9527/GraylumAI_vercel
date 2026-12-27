@@ -85,11 +85,48 @@ export async function scopeCases({ db, account, doc, one, report }) {
       returning id v`, [a.actor, brand, acct]);
     await exec(`insert into library_document_imports(document_id,actor_id,connection_id,platform,platform_post_id)
       values($1,$2,$3,'fixture','sample')`, [designated, a.actor, conn]);
+    await exec(`insert into library_document_imports(document_id,actor_id,connection_id,platform,platform_post_id)
+      values($1,$2,$3,'fixture','old')`, [old, a.actor, conn]);
+    const legacy = async session => {
+      assert.ok((await names(session)).includes(old));
+      assert.ok(ids((await rpc(session, 'search:old')).hits).includes(old));
+      assert.equal((await rpc(session, 'doc-1/segment-1', ref(old, null))).body, 'canary old');
+      assert.deepEqual((await rpc(session, 'admission', [...ref(old), ...ref(shared)])).revisions, [null, '1']);
+    };
+    const additionalAccount = async business => {
+      const project = randomUUID();
+      await exec(`insert into artifact_projects(id,actor_id,module_id,skill_id,account,work_title,current_version)
+        values($1::uuid,$2,$3,$4,'account-'||$1::text,'sample',0)`, [project, a.actor, f.module, f.skill]);
+      await exec(`insert into opc_accounts(project_id,actor_id,platform,account_key,source_version_id,business_id)
+        values($1::uuid,$2,'fixture','acct-'||$1::text,$3,$4)`, [project, a.actor, f.version, business]);
+      return project;
+    };
+    const sibling = await additionalAccount(brand), across = await additionalAccount(brand2);
+    await exec('update social_connections set account_project_id=$2 where id=$1', [conn, sibling]);
+    await legacy(f.session);
+    assert.equal((await rpc(f.session, 'doc-1', ref(designated))).kind, 'unavailable');
+    const crossChat = await one("select opc_account_chat_start($1,$2,$3)->>'sessionId' v", [a.actor, randomUUID(), across]);
+    assert.equal((await rpc(crossChat, 'doc-1', ref(old, null))).kind, 'unavailable');
+    await exec('savepoint archive_source');
+    await exec('update opc_businesses set archived_at=now() where id=$1', [brand]);
+    assert.equal((await rpc(a.session, 'doc-1', ref(old, null))).kind, 'library_directory');
+    await exec('rollback to savepoint archive_source');
+    await exec('update social_connections set account_project_id=$2 where id=$1', [conn, acct]);
+    await exec("update social_connections set status='reauth_required' where id=$1", [conn]);
+    for (const session of [a.session, chat, f.session]) await legacy(session);
+    assert.equal((await rpc(f.session, 'doc-1', ref(designated))).kind, 'unavailable');
+    await exec("update social_connections set status='connected' where id=$1", [conn]);
     assert.equal((await rpc(f.session, 'doc-1', ref(designated))).kind, 'library_directory');
     await adjust(designated, 'business_id=$2', [brand2]);
     assert.equal((await rpc(a.session, 'doc-1', ref(designated, '2'))).kind, 'unavailable');
     await adjust(designated, 'business_id=$2', [brand]);
     await exec('update social_connections set consent_read=false where id=$1', [conn]);
+    assert.equal((await rpc(chat, 'doc-1', ref(designated, '3'))).kind, 'unavailable');
+
+    await exec('set local role service_role');
+    await exec('select publish_monitor_disconnect($1,$2)', [a.actor, conn]);
+    await exec('reset role');
+    for (const session of [a.session, chat, f.session]) await legacy(session);
     assert.equal((await rpc(chat, 'doc-1', ref(designated, '3'))).kind, 'unavailable');
     await adjust(shared, 'direction_id=gen_random_uuid(),direction_version_id=gen_random_uuid()');
     assert.equal((await rpc(f.session, 'doc-1', ref(shared, '2'))).kind, 'unavailable');
@@ -169,8 +206,6 @@ export async function scopeCases({ db, account, doc, one, report }) {
   assert.equal((await rpc(f.session, 'library')).kind, 'unavailable');
   await exec('update runtime_sessions set chat_account_id=null where id=$1', [chat]);
   assert.equal((await rpc(chat, 'library')).kind, 'unavailable');
-  await exec("update profiles set status='deleted',is_deleted='true' where id=$1", [other.actor]);
-  assert.equal((await rpc(other.session, 'library', [], other.actor)).kind, 'unavailable');
   assert.deepEqual(await counts(), before);
   report.checks.push('archived brand, synthetic detach/rebind keeps legacy voice, true deletion cleans it, no turn/billing/publish writes');
 }

@@ -11,10 +11,8 @@ AS $function$
 DECLARE s runtime_sessions; v_account_project uuid;
 BEGIN
  SELECT rs.* INTO s FROM runtime_sessions rs
- -- The first column of profiles is its owner key, id.
- JOIN profiles AS owner_profile(profile_id) ON owner_profile.profile_id=p_actor_id
  WHERE rs.actor_id=p_actor_id AND rs.id=p_session_id AND rs.erased_at IS NULL AND rs.content_deleted_at IS NULL
-   AND owner_profile.status='active' AND owner_profile.is_deleted='false'
+   -- turn_open validates the profile before any model call. Recheck erasure here on each read.
    AND NOT EXISTS (SELECT FROM account_erasure_requests e WHERE e.profile_id=p_actor_id);
  IF NOT FOUND THEN RETURN; END IF;
  IF s.start_payload ? 'scope' AND (s.start_payload->'scope'->>'kind' IS DISTINCT FROM s.scope->>'kind'

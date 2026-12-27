@@ -63,10 +63,8 @@ LANGUAGE plpgsql STABLE SET search_path=public,pg_temp AS $$
 DECLARE s runtime_sessions; v_account_project uuid;
 BEGIN
  SELECT rs.* INTO s FROM runtime_sessions rs
- -- The first column of profiles is its owner key, id.
- JOIN profiles AS owner_profile(profile_id) ON owner_profile.profile_id=p_actor_id
  WHERE rs.actor_id=p_actor_id AND rs.id=p_session_id AND rs.erased_at IS NULL AND rs.content_deleted_at IS NULL
-   AND owner_profile.status='active' AND owner_profile.is_deleted='false'
+   -- turn_open validates the profile before any model call. Recheck erasure here on each read.
    AND NOT EXISTS (SELECT FROM account_erasure_requests e WHERE e.profile_id=p_actor_id);
  IF NOT FOUND THEN RETURN; END IF;
  IF s.start_payload ? 'scope' AND (s.start_payload->'scope'->>'kind' IS DISTINCT FROM s.scope->>'kind'
@@ -119,15 +117,20 @@ LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
  LEFT JOIN (SELECT * FROM library_document_imports WHERE actor_id=p_actor_id) imp ON imp.document_id=d.id
  WHERE d.actor_id=p_actor_id AND d.kind='document' AND d.status='ready' AND d.deleted_at IS NULL
    AND (p_document_id IS NULL OR d.id=p_document_id)
-   AND (imp.document_id IS NULL OR EXISTS (
+   -- An unclaimed import is an independent document, including after disconnect.
+   -- Still exclude a known different brand from a branded free conversation.
+   AND (imp.document_id IS NULL OR CASE WHEN x.source_id IS NULL THEN
+     NOT EXISTS (SELECT FROM social_connections origin WHERE origin.actor_id=p_actor_id AND origin.id=imp.connection_id
+       AND p_mode='free' AND origin.business_id<>p_business_id)
+   ELSE EXISTS (
      SELECT FROM social_connections c JOIN opc_accounts a ON a.project_id=c.account_project_id AND a.actor_id=p_actor_id
      JOIN opc_businesses ib ON ib.id=a.business_id AND ib.actor_id=p_actor_id
      WHERE c.actor_id=p_actor_id AND c.id=imp.connection_id AND c.platform=imp.platform AND a.platform=c.platform
        AND c.business_id=ib.id AND c.role='own' AND c.status='connected' AND c.consent_read
        AND ib.archived_at IS NULL AND ib.erased_at IS NULL AND a.erased_at IS NULL
-       AND (x.source_id IS NULL OR x.business_id=ib.id)
+       AND x.business_id=ib.id
        AND (p_business_id IS NULL OR p_business_id=ib.id)
-       AND (p_mode='free' OR (p_mode IN ('legacy','target') AND a.project_id=p_account_id AND a.platform=p_platform))))
+       AND (p_mode='free' OR (p_mode IN ('legacy','target') AND a.project_id=p_account_id AND a.platform=p_platform))) END)
    AND (CASE
      WHEN x.source_id IS NULL THEN p_mode IN ('free','legacy')
      WHEN x.archived_at IS NOT NULL OR x.source_version<>d.content_version OR x.source_purpose IS DISTINCT FROM d.purpose THEN false
@@ -166,6 +169,9 @@ BEGIN
  -- Server preflight, before a turn opens. Resolve all attachments or refuse the entire set.
  IF q='admission' THEN
   IF p_refs IS NULL OR jsonb_array_length(p_refs)>8 THEN RETURN jsonb_build_object('kind','unavailable'); END IF;
+  IF p_refs='[]'::jsonb THEN
+   RETURN jsonb_build_object('kind','library_admission','revisions','[]'::jsonb);
+  END IF;
   SELECT jsonb_agg(coalesce(to_jsonb(a.access_revision),'null'::jsonb) ORDER BY f.pos) INTO result
    FROM jsonb_array_elements(p_refs) WITH ORDINALITY f(item,pos)
    JOIN library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform) a ON a.id::text=f.item->>'documentId' AND a.content_version::text=f.item->>'version';
