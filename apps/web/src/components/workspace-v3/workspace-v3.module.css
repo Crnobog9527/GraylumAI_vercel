@@ -45,6 +45,8 @@
   border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(2, 4, 26, .04); container-type: inline-size;
 }
 .pane { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 32px; }
+.nameError { margin-bottom: 12px; }
+.nameError button { text-decoration: underline; text-underline-offset: 3px; }
 
 /* The account's row: back, name, pages, and what is on the right. */
 .accountHeader {

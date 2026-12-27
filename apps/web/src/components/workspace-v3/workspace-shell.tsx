@@ -143,7 +143,7 @@ function AccountArea({ view, origin, facts, paid, retryNames }: {
         <AccountHeader view={view} origin={origin} sample={!facts} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
         <main key={JSON.stringify([tab, platform, slotId, scheduleDate])} className={styles.pane} data-workspace-pane="">
-          {retryNames && tab !== 'works' && <p role="alert">
+          {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}
           {loop && (!paid && tab === 'goals' && !facts?.stage
