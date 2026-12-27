@@ -16,6 +16,7 @@ type Ready = Props & {
   copy: Copy;
   manuscript: Body | null;
   script: boolean;
+  simulatedScript: boolean;
   locked: string;
   reload: () => Promise<unknown>;
 };
@@ -40,13 +41,58 @@ export function WorkCanvas(props: Props) {
     YouTube 需要自录视频。当前作品格式不符，不能作为视频改稿或模拟发布。
     <button onClick={() => props.open('works')}>返回作品</button>
   </p>;
-  const manuscript = item.content.filter(v => v.kind === (script ? 'script' : 'brief')).sort((a, b) => b.version - a.version)[0];
+  const versions = item.content.filter(v => v.kind === (script ? 'script' : 'brief'));
+  const simulatedScript = script && versions.some(v => v.version === 1 && v.contentAvailable && v.body.startsWith('【模拟脚本】'));
+  const manuscript = versions.sort((a, b) => b.version - a.version)[0];
   const sent = item.publication?.status === 'published' || facts.publications.some(row =>
     row.workItemId === workItemId && !['cancelled', 'failed'].includes(row.state));
-  const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。' : sent ? '这条作品已登记发布，只能查看。' : !item.sourceAvailable || manuscript?.contentAvailable === false
-    ? '来源已不可用，不能继续改稿。' : '';
+  const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。'
+    : sent ? '这条作品已登记发布，只能查看。'
+      : !item.sourceAvailable || manuscript?.contentAvailable === false ? '来源已不可用，不能继续改稿。' : '';
   return <Editor key={locked} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}
-    script={script} copy={copy.data.copy ?? { version: 0, title: '', description: '' }} />;
+    script={script} simulatedScript={simulatedScript} copy={copy.data.copy ?? { version: 0, title: '', description: '' }} />;
+}
+
+function FirstScript({ businessId, workItemId, slotId, disabled, reload }: {
+  businessId: string; workItemId: string; slotId: string; disabled: boolean; reload: Ready['reload'];
+}) {
+  const access = trpc.firstLoop.access.useQuery(undefined, fresh);
+  const simulate = trpc.growth.simulateScript.useMutation({ retry: false });
+  const request = useRef<string | null>(null);
+  const busy = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [issue, setIssue] = useState('');
+  if (access.isError) return <p role="alert">暂时无法核对模拟权限。
+    <button type="button" onClick={() => void access.refetch()}>重试</button></p>;
+  if (!access.isFetchedAfterMount) return <p role="status">正在核对模拟权限…</p>;
+  if (!access.data?.actor) return <p>还没有可追溯的口播首稿。当前账号暂不能模拟，可先保存标题和简介。</p>;
+
+  async function create() {
+    if (disabled || busy.current || access.isFetching) return;
+    busy.current = true;
+    setPending(true);
+    setIssue('');
+    request.current ??= crypto.randomUUID();
+    try {
+      await simulate.mutateAsync({ businessId, workItemId, slotId, requestId: request.current });
+    } catch (error) {
+      setIssue(error instanceof Error && error.message === 'GROWTH_VERSION_CONFLICT'
+        ? '作品已有新版本，请核对最新内容。' : '创建结果待核对。请检查已保存的稿件后再重试。');
+    } finally {
+      // A lost response or a competing tab can both leave a valid first version on the server.
+      await reload().catch(() => setIssue('暂时无法读取最新稿件，请刷新核对。'));
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return <div className={s.note}>
+    <p>用模板模拟一版口播稿，仅用于练习。不会调用真实模型，不扣积分，也不会生成成片。</p>
+    <button type="button" disabled={disabled || pending || access.isFetching} onClick={create}>
+      {pending ? '正在核对首稿…' : '生成模拟口播首稿'}
+    </button>
+    {issue && <p role="alert">{issue}</p>}
+  </div>;
 }
 
 function Node({ number, label, status, children, current }: {
@@ -88,7 +134,7 @@ function restored(key: string, fallback: Draft): Draft {
   return fallback;
 }
 
-function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, script, workItemId, reload }: Ready) {
+function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, script, simulatedScript, workItemId, reload }: Ready) {
   const key = `writing:${facts.businessId}:${workItemId}`;
   const [lastCopy, setLastCopy] = useState<Copy | null>(null);
   const [lastBody, setLastBody] = useState<Body | null>(null);
@@ -211,9 +257,11 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         </Node>
         <Node number={3} label={script ? '口播稿' : '写稿'} current={!!savedCopy.title && !changed}
           status={bodyUnavailable ? '缺少首稿' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
-          {bodyUnavailable ? <p className={s.note}>
-            还没有可追溯的口播首稿。当前暂停生成，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}
-          </p> : <>
+          {simulatedScript && <p className={s.note}>首稿来源 · 模拟脚本（模板练习，未附成片）</p>}
+          {bodyUnavailable && (locked || !slot.platforms.includes('youtube'))
+            ? <p className={s.note}>还没有可追溯的口播首稿，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}</p>
+            : bodyUnavailable ? <FirstScript businessId={facts.businessId} workItemId={workItemId} slotId={slot.id}
+              disabled={readOnly} reload={reload} /> : <>
             <label>正文<textarea aria-label="正文" rows={8} readOnly={readOnly} maxLength={20000} value={draft.text}
               placeholder="先写一句开场…" onChange={e => edit({ text: e.target.value })} /></label>
             {!locked && <div className={s.actions}>

@@ -50,7 +50,7 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -181,12 +181,14 @@ it('a title edit sends and returns just that change, without a history or descri
 
 describe('first loop writes', () => {
   const input = { ...write, slotId: id(3), platform: 'instagram' as const };
+  const script = { ...write, slotId: id(3), workItemId: id(4) };
   const start = { ...input, title: '我的选题', expectedRevision: 1 };
   const send = { ...input, workItemId: id(4), contentVersionId: id(5), copyVersionId: id(6) };
   it('checks fresh membership and the account gate before either write', async () => {
     for (const f of [fixture({ listed: false }), fixture()]) {
       mocks.member.mockResolvedValue({ level: 'free' });
       await expect(f.caller.startWork(start)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.simulateScript(script)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(f.growthCalls()).toEqual([]);
     }
@@ -202,6 +204,7 @@ describe('first loop writes', () => {
     try {
       vi.stubEnv('VERCEL', '1');
       vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      await expect(f.caller.simulateScript(script)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(f.caller.simulatePublication(send)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(f.growthCalls()).toEqual([]);
       vi.stubEnv('VERCEL', '');
@@ -212,8 +215,11 @@ describe('first loop writes', () => {
         vi.stubEnv(`V3_RUNTIME_${mode}_PROJECT_ID`, '');
         vi.stubEnv(`V3_RUNTIME_${mode}_DATABASE_HOST`, '');
       }
+      await expect(f.caller.simulateScript({ ...script, body: 'fake' } as typeof script)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       await f.caller.simulatePublication(send);
       expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_simulate_publication', args: { a: id(1), p: send } }]);
+      await f.caller.simulateScript(script);
+      expect(f.growthCalls().at(-1)).toEqual({ client: 'admin', name: 'growth_simulate_script', args: { a: id(1), p: script } });
     } finally { vi.unstubAllEnvs(); }
   });
 });

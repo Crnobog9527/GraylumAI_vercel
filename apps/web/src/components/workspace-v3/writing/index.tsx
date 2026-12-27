@@ -58,7 +58,7 @@ function Choose({ facts, view, slot, open, readOnly }: Selection) {
       <small><CalendarDays size={14} /> {slot.plannedOn} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
-      {video && <p>自录视频 · YouTube 只支持视频。{!slot.workItemId && '当前无法生成口播首稿，新建后可先保存标题和简介。'}</p>}
+      {video && <p>自录视频 · YouTube 只支持视频。{!slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}
       {!readOnly && platform && <TopicBasis facts={facts} platform={platform} title={title} />}
       <Advice facts={facts} slot={slot} view={view} open={open} />
       {slot.workItemId

@@ -99,6 +99,32 @@ try {
     assert.equal(await v('SELECT opc_item_content_type($1) v', [first.workItemId]), 'video');
     await refused(svc("SELECT opc_content_manual_save($1,$2,$3,0,null,'script','final','title','text') v",
       [m.a,first.workItemId,randomUUID()]), 'OPC_CONTENT_SOURCE');
+    const command = { requestId: randomUUID(), slotId: ids[0], workItemId: first.workItemId };
+    await refused(run('simulate_script', other, command), 'GROWTH_NOT_FOUND');
+    await refused(run('simulate_script', m, { ...command, slotId: ids[1] }), 'GROWTH_PLATFORM_MISMATCH');
+    await c.query(`INSERT INTO system_settings(key,value) VALUES ('core_path_v2',$1)
+      ON CONFLICT (key) DO UPDATE SET value=excluded.value`, [JSON.stringify({ enabled: true,
+      stopLoss: { limitUsd: 100, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 } })]);
+    const script = await run('simulate_script', m, command);
+    assert.deepEqual(await run('simulate_script', m, command), script);
+    await refused(run('simulate_script', m, { ...command, requestId: randomUUID() }), 'GROWTH_VERSION_CONFLICT');
+    assert.equal(script.version, 1);
+    const source = await row('opc_content_versions', script.id);
+    assert.match(source.body, /^【模拟脚本】/);
+    assert.ok(source.turn_id);
+    const turn = await row('turns', source.turn_id);
+    assert.deepEqual([turn.policy.simulation,turn.delivered,turn.reserved_credits,turn.charged_credits],
+      ['youtube-script-v1',true,0,0]);
+    assert.equal(await v('SELECT count(*)::int v FROM turn_calls WHERE turn_id=$1',[source.turn_id]), 0);
+    const edited = await svc("SELECT opc_content_manual_save($1,$2,$3,1,$4,'script','final','title','edited text') v",
+      [m.a,first.workItemId,randomUUID(),script.id]);
+    const copy = await run('save_copy', m, { workItemId:first.workItemId, title:'Video',description:'About',expectedVersion:0 });
+    const video = await run('simulate_publication',m,{slotId:ids[0],workItemId:first.workItemId,platform:'youtube',
+      contentVersionId:edited.id,copyVersionId:copy.id});
+    assert.deepEqual(await svc('SELECT growth_simulation_receipt($1,$2,$3) v',[m.a,m.business,video.publicationId]),
+      {contentVersion:2,copyVersion:1});
+    assert.equal(await v('SELECT credits v FROM profiles WHERE id=$1',[m.a]),100);
+    assert.equal(await v('SELECT count(*)::int v FROM social_publish_jobs WHERE actor_id=$1',[m.a]),0);
     await v('SELECT opc_account_refresh_confirmations($1,$2,$3)::text v', [m.a,project,round]);
     const made = await v('SELECT artifact_transition($1,$2,$3,$4,$5,$6,$7,$8) v',
       [m.a,g.module_id,g.skill_id,'publish',project,round,randomUUID(),{}]);

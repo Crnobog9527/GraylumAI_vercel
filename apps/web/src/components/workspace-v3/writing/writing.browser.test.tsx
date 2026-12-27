@@ -58,10 +58,24 @@ beforeAll(async () => {
       contentType: platform === 'youtube' && !sessionStorage.wrongFormat ? 'video' : 'image_text',
       content: JSON.parse(sessionStorage.bodies || '[]'),
     }]}]}]}));
+    trpc.firstLoop = { access: query(() => sessionStorage.allowed ? { actor:'writer' } : null) };
+    trpc.growth.simulateScript = mutation(async input => {
+      sessionStorage.simulations = String(Number(sessionStorage.simulations || 0) + 1);
+      if (!sessionStorage.allowed || platform !== 'youtube' || input.businessId !== '${account}' ||
+        input.workItemId !== 'writing' || input.slotId !== 'first' || !input.requestId) throw Error();
+      if (sessionStorage.bodies) throw Error('GROWTH_VERSION_CONFLICT');
+      const body = sessionStorage.concurrent ? '其他窗口保存的口播稿' : '【模拟脚本】\\n先从养薄荷讲起。';
+      const first = {body, kind:'script', id:'first-script', version:1, status:'draft', sourceAvailable:true, contentAvailable:true};
+      sessionStorage.bodies = JSON.stringify([first]);
+      if (sessionStorage.concurrent) throw Error('GROWTH_VERSION_CONFLICT');
+      return {id:first.id,version:first.version};
+    });
     trpc.opc.saveContentManual = mutation(async input => {
-      if (input.expectedVersion || input.sourceContentId || input.status !== 'final') throw Error();
-      const saved = {...input,id:'body1',version:1,sourceAvailable:true,contentAvailable:true};
-      sessionStorage.bodies = JSON.stringify([saved]);
+      const rows = JSON.parse(sessionStorage.bodies || '[]');
+      if (input.expectedVersion !== rows.length || input.sourceContentId !== (rows.at(-1)?.id || null)
+        || input.status !== 'final' || (input.kind === 'script' && !rows.length)) throw Error();
+      const saved = {...input,id:'body'+(rows.length+1),version:rows.length+1,sourceAvailable:true,contentAvailable:true};
+      sessionStorage.bodies = JSON.stringify([...rows, saved]);
       return saved;
     });
   `);
@@ -149,6 +163,7 @@ it('creates a YouTube video and blocks both missing first scripts and incompatib
     await check(page.getByText('YouTube · 自录视频 · 未附成片')).toBeVisible();
     await check(page.getByText(/还没有可追溯的口播首稿/)).toBeVisible();
     await check(page.getByLabel('正文')).toHaveCount(0);
+    await check(button('生成模拟口播首稿')).toHaveCount(0);
     await page.getByLabel('标题', { exact: true }).fill('先写标题');
     await button('保存标题和简介').click();
     await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
@@ -178,3 +193,44 @@ it('opens the originating platform and work from an all-platform topic', async (
     await close();
   }
 }, 15000);
+
+it.each([false, true])('re-reads the first script and preserves the actual source on revision (competing tab %s)', async concurrent => {
+  const brand = summary.brands[0];
+  const youtube = { ...brand, platforms: [{ ...brand.platforms[0], platform: 'youtube' }] };
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [youtube] } });
+  page.setDefaultTimeout(5000);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const body = page.getByLabel('正文', { exact: true });
+  try {
+    await page.addInitScript(other => {
+      sessionStorage.allowed = '1';
+      if (other) sessionStorage.concurrent = '1';
+    }, concurrent);
+    await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
+    await button('就做这条').click();
+    await check(page.getByText(/用模板模拟一版口播稿.*不扣积分/)).toBeVisible();
+    await page.getByLabel('标题', { exact: true }).fill('薄荷养护');
+    await page.getByLabel('简介', { exact: true }).fill('第一课');
+    await button('生成模拟口播首稿').evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+    await check(body).toHaveValue(concurrent ? '其他窗口保存的口播稿' : '【模拟脚本】\n先从养薄荷讲起。');
+    await check(page.getByLabel('标题', { exact: true })).toHaveValue('薄荷养护');
+    await check(button('生成模拟口播首稿')).toHaveCount(0);
+    await check(button('下一步：模拟发布')).toBeDisabled();
+    await button('保存标题和简介').click();
+    await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
+    await body.fill('养薄荷，先从选盆讲起。');
+    await button('保存正文').click();
+    await check(button('下一步：模拟发布')).toBeEnabled();
+    await page.reload();
+    await check(body).toHaveValue('养薄荷，先从选盆讲起。');
+    await check(page.getByText(/首稿来源 · 模拟脚本/)).toHaveCount(concurrent ? 0 : 1);
+    await check(button('生成模拟口播首稿')).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.simulations)).toBe('1');
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.bodies)[1])).toMatchObject({
+      kind: 'script', expectedVersion: 1, sourceContentId: 'first-script', version: 2,
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 20000);
