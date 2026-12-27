@@ -14,7 +14,11 @@ const context = { summary, businessId, positioningVersionId, platform: goal.plat
   directions: ['过程', '问题'], firstTitle: '第一条', subscribed: true };
 it('shows a read-only preview and creates twelve single-platform slots only for a confirmed plan', () => {
   const save = vi.fn();
-  expect(renderToStaticMarkup(<FirstPlan {...context} save={save}/>)).toContain('采用这个安排');
+  const preview = renderToStaticMarkup(<FirstPlan {...context} save={save}/>);
+  expect(preview).toContain('采用这个安排');
+  expect(preview).toContain('怎样算有结论');
+  expect(preview.match(/等前两周的数据定方向/g)).toHaveLength(6);
+  expect(preview.match(/第 [1-4] 周/g)).toHaveLength(4);
   expect(save).not.toHaveBeenCalled();
   const command = planCommand(context)!;
   expect(command).toMatchObject({ businessId, stageId: stage.id, expectedPlanRevision: 0 });
@@ -39,6 +43,7 @@ it('resumes on the original calendar, labels the first remaining day and reports
     const later = { ...context, summary: { ...summary, asOf: today + 'T01:30:00Z' } };
     expect(firstPlan(later)?.[0]).toMatchObject({ plannedOn: next, title: '第一条' });
     expect(planCommand(later)?.changes).toHaveLength(count);
+    expect(firstPlan(later)?.filter(s => s.plannedOn >= '2027-01-09').every(s => !s.direction)).toBe(true);
   }
   const late = { ...summary, asOf: '2027-01-23T01:30:00Z' };
   expect(renderToStaticMarkup(<FirstPlan {...context} summary={late} save={vi.fn()}/>)).toContain('下一阶段');

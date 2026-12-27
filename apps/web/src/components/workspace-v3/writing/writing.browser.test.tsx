@@ -106,14 +106,32 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
     await button('就做这条').click({ timeout: 5000 });
     await check(page.getByRole('heading', { name:'薄荷分盆' })).toBeVisible();
     await advice();
+    await check(button('包装')).toHaveAttribute('aria-expanded', 'true');
+    await check(button('稿子')).toHaveAttribute('aria-expanded', 'false');
+    await check(button('分镜')).toBeDisabled();
+    await check(button('数字人口播')).toBeDisabled();
+    await button('作品卡').click();
+    await check(page.getByRole('dialog')).toContainText('薄荷分盆');
+    await button('关闭').click();
+    await button('依据和要求').click();
+    await check(page.getByRole('dialog')).toContainText('已采用的计划');
+    await page.keyboard.press('Escape');
     await check(button('用这条')).toHaveCount(10);
+    if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/writing-pack-' + width + '.png' });
     await button('用这条').first().click();
     await input('简介').fill('花盆也能种');
     await button('保存标题和简介').click();
     await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
     await input('正文').fill('先从选盆开始');
+    await check(button('稿子')).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('tab', { name: '成品预览' }).click();
+    await check(page.getByRole('tabpanel')).toContainText('先从选盆开始');
+    await check(page.getByRole('tabpanel')).toContainText('含未保存修改');
+    if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/writing-preview-' + width + '.png' });
+    await button('全部展开').click();
     await input('简介').fill('我的改动');
     await page.reload();
+    await button('全部展开').click();
     await check(input('正文')).toHaveValue('先从选盆开始');
     await check(input('简介')).toHaveValue('我的改动');
     await page.evaluate(() => {
@@ -131,6 +149,7 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
     await button('保存正文').click();
     await check(button('下一步：模拟发布')).toBeEnabled();
     await page.reload();
+    await button('全部展开').click();
     await check(input('正文')).toHaveValue('先从选盆开始');
     await check(input('标题')).toHaveValue('另一页的新标题');
     await check(button('下一步：模拟发布')).toBeEnabled();
@@ -160,6 +179,7 @@ it('creates a YouTube video and blocks both missing first scripts and incompatib
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
     await check(page.getByText(/YouTube 只支持视频/)).toBeVisible();
     await button('就做这条').click();
+    await button('全部展开').click();
     await check(page.getByText('YouTube · 自录视频 · 未附成片')).toBeVisible();
     await check(page.getByText(/还没有可追溯的口播首稿/)).toBeVisible();
     await check(page.getByLabel('正文')).toHaveCount(0);
@@ -208,6 +228,7 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     }, concurrent);
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
     await button('就做这条').click();
+    await button('全部展开').click();
     await check(page.getByText(/用模板模拟一版口播稿.*不扣积分/)).toBeVisible();
     await page.getByLabel('标题', { exact: true }).fill('薄荷养护');
     await page.getByLabel('简介', { exact: true }).fill('第一课');
@@ -222,6 +243,7 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await button('保存正文').click();
     await check(button('下一步：模拟发布')).toBeEnabled();
     await page.reload();
+    await button('全部展开').click();
     await check(body).toHaveValue('养薄荷，先从选盆讲起。');
     await check(page.getByText(/首稿来源 · 模拟脚本/)).toHaveCount(concurrent ? 0 : 1);
     await check(button('生成模拟口播首稿')).toHaveCount(0);

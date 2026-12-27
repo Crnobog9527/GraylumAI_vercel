@@ -115,3 +115,8 @@
   .switch button { height: 44px; padding: 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .card, .card:hover { transition: none; transform: none; } }
+.progress { display: grid; gap: 6px; }
+.progress li { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 10px; color: #666; font-size: 14px; }
+.progress span { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid #ccc; border-radius: 50%; }
+.progress [aria-current] { background: white; font-weight: 600; color: #191919; }
+.progress [aria-current] span { background: #191919; color: white; border-color: #191919; }

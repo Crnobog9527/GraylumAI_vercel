@@ -105,3 +105,27 @@ it.each(['changed','revoked'])('refuses to publish when the pre-write check sees
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 12000);
+
+it('opens the local summary before the full text and returns to the diagnostic without publishing', async () => {
+  const { page, close, errors } = await load('review');
+  try {
+    await page.evaluate(() => window.addEventListener('workspace-position-step', event => {
+      document.body.dataset.position = String((event as CustomEvent).detail);
+    }));
+    await page.getByRole('button', { name: '预览定位' }).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '2');
+    await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '3');
+    await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
+    await ui(page.getByRole('heading', {name:'30 秒看懂'})).toBeVisible();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '4');
+    await page.getByText('目录与完整报告', {exact:true}).click();
+    await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
+    await page.getByRole('button', {name:'返回当前步骤'}).click();
+    await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
+    await page.getByRole('button', {name:'取消'}).click();
+    await ui(page.locator('body')).toHaveAttribute('data-position', '1');
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

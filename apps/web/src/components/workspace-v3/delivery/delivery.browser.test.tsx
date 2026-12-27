@@ -128,7 +128,8 @@ it('reopens the exact receipt in schedule and review and retries withdrawal with
     await browserExpect(main).toContainText('Instagram · 阶段复盘');
     await browserExpect(main).toContainText('正文第 2 版 · 标题和简介第 1 版');
     await browserExpect(main).toContainText('Instagram · 周末手作');
-    await browserExpect(main).toContainText('观察播放量');
+    for (const text of ['从这条看出来的', '用到下一条', '怎么做', '依据', '练习建议，没有真实数据，也没有观看成片', '看哪个数', '观察播放量'])
+      await browserExpect(main).toContainText(text);
     await browserExpect(main).toContainText('周日手作');
     await click('撤回采纳');
     await click('取消');

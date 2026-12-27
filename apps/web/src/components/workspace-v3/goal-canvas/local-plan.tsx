@@ -7,6 +7,7 @@ import { trpc } from '@/trpc/client';
 import { isLocalSimulationHost, isSimPositioning } from '../position-start/simulation';
 import type { DraftData } from '../position-start/confirmation';
 import s from './goals.module.css';
+import { localNodes, PositionCanvas } from '../position-start/canvas';
 
 // The local document workflow publishes the user's confirmed sections. It has
 // no generatedReport. Keep this separate from the paid report parser and data.
@@ -60,15 +61,13 @@ export function LocalPlan({ draftId, version, position, busy, canPlan }: {
   };
   const source = { platform: 'youtube' as const, positioningVersionId: version, directions: [position.topic.slice(0, 120)],
     firstTitle: position.topic.slice(0, 120) };
-  return <div className={s.nodes}>
-    <section><small>本机模拟定位 · 已定稿</small>
+  return <PositionCanvas current={5} simulation nodes={[...localNodes(position, true), <section key="account"><small>本机模拟定位 · 已定稿</small>
       <h3>{position.topic}</h3>
       <p>目标 · {position.goal}</p><p>给谁看 · {position.audience}</p><p>主平台 · {position.platform}</p>
       <details><summary>核对定稿资料</summary>
         <p>对标 · {position.reference}</p><p>投入与限制 · {position.limits}</p><p>已有条件 · {position.resources}</p>
       </details>
-    </section>
-    <section><h3>选择平台账号</h3>
+    <h3>选择平台账号</h3>
       {!/^youtube$/i.test(position.platform) ? <p>当前本机模拟仅支持 YouTube。</p> :
         accounts.length > 1 ? <p>找到多个 YouTube 账号，无法确定归属。</p> :
           !accounts.length ? <>
@@ -79,6 +78,5 @@ export function LocalPlan({ draftId, version, position, busy, canPlan }: {
             <p>YouTube · {accounts[0].account}</p>
             {canPlan && <ConfirmedPlan draftId={draftId} source={source} busy={busy} />}
           </>}
-    </section>
-  </div>;
+    </section>]} />;
 }

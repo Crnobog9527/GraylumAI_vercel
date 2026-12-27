@@ -9,6 +9,7 @@ import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
 import { AccountHeader } from './account-header';
+import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
 import { AccountSheets } from './account-sheets';
 import { BottomTabs } from './bottom-tabs';
@@ -98,7 +99,7 @@ function AccountArea({ view, origin, facts, paid }: {
   const loop = facts && { facts, readOnly: !paid, view, slotId, open: openTab, onPick: cards.onPick };
   return (
     <div className={styles.body}>
-      <AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} />
+      <PositionProgress><AccountRail {...cards} loop={paid ? loop : undefined} onAll={() => showScope('all')} /></PositionProgress>
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} onOpenTab={openTab} onScope={showScope} />
         <main key={JSON.stringify([tab, platform, slotId])} className={styles.pane} data-workspace-pane="">
@@ -126,7 +127,9 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
       <TopBar libraryHref={libraryHref} />
       {view
         ? <Account key={view.brand.id} view={view} origin={from} />
-        : <main className={styles.pane}><h1>还没有账号</h1><PositionStart /></main>}
+        : <div className={styles.body}><PositionProgress />
+          <div className={styles.center}><main className={styles.pane}><h1>还没有账号</h1><PositionStart /></main></div>
+        </div>}
       <GlobalMenu libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
         workspaceHref({ businessId: id, tab: view.tab, platform: 'all' }), { businessId: view.brand.id, tab: view.tab, platform: view.platform })} />}

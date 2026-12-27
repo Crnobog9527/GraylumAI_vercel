@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { Draft } from './draft';
+import { PositionCanvas } from './canvas';
 import { editKey, usePositionEdits } from './edits';
 import s from './position.module.css';
 
@@ -41,12 +42,12 @@ function Create({ businessId, actor, created }: { businessId?: string; actor: st
   };
   if (catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
   if (!catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
-  return <>
+  return <PositionCanvas current={1} nodes={[<div key="create">
     <p>先填账号资料，保存为定位草稿。新报告生成暂未开放，不会调用模型或扣积分。</p>
     {registration && actor ? <button type="button" className={s.primary} disabled={busy} onClick={begin}>
       {busy ? '正在建立…' : '建立定位草稿'} <ArrowRight size={14} /></button> : <p>当前没有可用的定位方式。</p>}
     {problem && <p role="alert">{problem}</p>}
-  </>;
+  </div>]} />;
 }
 
 export function PositionStart({ businessId }: { businessId?: string }) {
@@ -74,7 +75,7 @@ export function PositionStart({ businessId }: { businessId?: string }) {
   };
   return <section className={s.canvas} aria-label="定位资料">
     <header>
-      <h2>账号定位</h2>
+      <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
       {chosen && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}

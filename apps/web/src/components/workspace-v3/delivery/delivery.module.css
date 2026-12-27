@@ -90,3 +90,10 @@
   .toolbar h2 { width: 100%; }
   .steps b { font-size: 11px; }
 }
+.legend, .legend span { display: flex; align-items: center; gap: 6px; }
+.legend { flex-wrap: wrap; gap: 8px 18px; color: #555; font-size: 12px; }
+.legend i { width: 9px; height: 9px; border-radius: 3px; }
+.comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 20px; border-top: 1px solid #e6e6e6; padding-top: 20px; }
+.evidence { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 14px; font-size: 14px; }
+.evidence dt { color: #666; }
+.evidence dd { margin: 0; }

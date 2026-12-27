@@ -1,11 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
-import { trpc } from '@/trpc/client';
 import { reviewSources, slotName, type Slot } from '../delivery/plan';
-import { CurrentReport, fresh } from '../goal-canvas/positioning';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
+import type { Brief } from './directory-brief';
 import { suggestions } from './model';
 import s from './writing.module.css';
 
@@ -43,28 +41,12 @@ function Reasons({ audience, tests, watch }: { audience?: string; tests?: string
   </dl>;
 }
 
-function ReportTopic({ report, title }: { report: FormalReport; title: string }) {
-  const saved = savedFormalStrategy(report);
-  if (!saved) return <Reasons />;
-  const { topics, audience } = saved.data.data;
-  const matches = !saved.textEdited.includes('topics') && Array.isArray(topics) && title.trim()
-    ? topics.filter(topic => text(topic?.title) === title.trim()) : [];
-  const match = matches.length === 1 ? matches[0] : null;
-  const core = !saved.textEdited.includes('audience') && text(audience?.core);
-  return <Reasons tests={text(match?.tests)} watch={text(match?.watch)}
-    audience={text(match?.forWhom) || (core ? `账号核心受众 · ${core}` : '')} />;
-}
-
-export function TopicBasis({ facts, platform, title }: Pick<Context, 'facts'> & { platform: PlatformId; title: string }) {
-  const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
-  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
-  if (membership.isError || !membership.isFetchedAfterMount || !['pro', 'gold'].includes(membership.data?.level ?? '')) return null;
-  if (brands.isError) return <p role="alert">暂时无法核对定位。<button onClick={() => void brands.refetch()}>重试</button></p>;
-  if (!brands.isFetchedAfterMount) return <small>正在核对定位…</small>;
+export function TopicBasis({ brief, facts, platform, title }: Pick<Context, 'facts'> & { brief: Brief; platform: PlatformId; title: string }) {
   const version = facts.goals.find(g => g.platform === platform)?.positioningVersionId;
-  const brand = brands.data?.find(b => !b.isArchived && b.businessId === facts.businessId && b.currentSourceVersionId === version);
-  if (!version || !brand?.drafts.length) return <Reasons />;
-  return <CurrentReport key={version} drafts={brand.drafts} version={version} missing={<Reasons />}>
-    {({ report, local }) => local ? <Reasons audience={local.audience} tests={local.goal} /> : <ReportTopic report={report} title={title} />}
-  </CurrentReport>;
+  if (!version || version !== brief.version) return <Reasons />;
+  if (brief.local) return <Reasons audience={brief.local.audience} tests={brief.local.goal} />;
+  const matches = brief.topics.filter(topic => text(topic.title) === title.trim());
+  const match = matches.length === 1 ? matches[0] : null;
+  return <Reasons tests={text(match?.tests)} watch={text(match?.watch)}
+    audience={text(match?.forWhom) || (brief.audience ? `账号核心受众 · ${brief.audience}` : '')} />;
 }

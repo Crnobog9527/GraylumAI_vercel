@@ -8,6 +8,8 @@ import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
 import { LocalPlan, localPosition } from './local-plan';
 import { PositionStart } from '../position-start';
+import { PositionCanvas } from '../position-start/canvas';
+import panel from '../position-start/position.module.css';
 import { PLATFORMS } from '../platforms';
 import type { LoopPageProps } from '../loop-page';
 import s from './goals.module.css';
@@ -53,26 +55,30 @@ function Report({ draftId, report, local, busy, canPlan }: Match & { canPlan: bo
   const current = (field: string, value?: string) =>
     saved && !saved.textEdited.includes(field) && typeof value === 'string' && value.trim() ? value : null;
 
-  return <div className={s.nodes}>
-    <section>
-      <small>01 · 定位已确认</small>
-      <h3>账号怎么做</h3>
-      {current('summary', summary) && <p>{summary}</p>}
-      {current('audience', audience) && <p>核心受众 · {audience}</p>}
-      {source && <p>主平台 · {PLATFORMS[source.platform].name}</p>}
-      {body && <details><summary>查看定位定稿</summary>
-        <ReportView body={body} data={saved?.data} editedFields={saved?.textEdited} /></details>}
-    </section>
-    {source && <section>
-      <small>02 · 内容方向</small>
+  const titles = body?.split('\n').filter(line => /^##\s+/.test(line)).map(line => line.replace(/^##\s+/, ''));
+  return <PositionCanvas current={canPlan && source ? 5 : 4} nodes={[
+    current('audience', audience) && <p key="who">核心受众 · {audience}</p>,
+    source && <p key="platform">主平台 · {PLATFORMS[source.platform].name}</p>,
+    source && <section key="direction">
       <h3>{source.directions.join(' / ')}</h3>
       <p>第一条选题 · {source.firstTitle}</p>
-    </section>}
-    {canPlan && <section>
-      <small>03 · 目标和计划</small>
+    </section>,
+    <section key="report">
+      <small>定位已确认</small>
+      <h3>30 秒看懂</h3>
+      {current('summary', summary) && <p>{summary}</p>}
+      {current('audience', audience) && <p>核心受众 · {audience}</p>}
+      {source && <><p>主平台 · {PLATFORMS[source.platform].name}</p><p>内容方向 · {source.directions.join(' / ')}</p>
+        <p>第一条选题 · {source.firstTitle}</p></>}
+      {body && <details><summary>查看定位定稿 · 目录与完整报告</summary>
+        <ol>{titles?.map((title, i) => <li key={i}>{title}</li>)}</ol>
+        <ReportView body={body} hideOverview data={saved?.data} editedFields={saved?.textEdited} /></details>}
+    </section>,
+    canPlan && <section key="plan">
+      <h3>目标和计划</h3>
       <PublishedGoals draftId={draftId} report={report} busy={busy} />
-    </section>}
-  </div>;
+    </section>,
+  ]} />;
 }
 
 export function Positioning({ facts }: Pick<LoopPageProps, 'facts'>) {
@@ -82,7 +88,8 @@ export function Positioning({ facts }: Pick<LoopPageProps, 'facts'>) {
   if (!brands.isFetchedAfterMount) return <p role="status">正在核对这个账号的定位…</p>;
   const brand = brands.data?.find(row => row.businessId === facts.businessId && !row.isArchived);
   if (!brand?.currentSourceVersionId || !brand.drafts.length) return <PositionStart businessId={facts.businessId} />;
-  return <section className={s.canvas} aria-label="定位画布">
+  return <section className={panel.canvas} aria-label="定位画布">
+    <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small></header>
     <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts} version={brand.currentSourceVersionId}>
       {match => <Report {...match} canPlan={!facts.stage?.planRevision} />}
     </CurrentReport>

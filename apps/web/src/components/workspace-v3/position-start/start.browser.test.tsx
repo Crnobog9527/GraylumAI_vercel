@@ -229,3 +229,22 @@ it('refuses to confirm changed server values the user has not reviewed', async (
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+it('keeps the coach answer and the selected field in sync while changing the canvas display', async () => {
+  const { page, close, errors } = await setup(null);
+  try {
+    const coach = page.getByRole('complementary', { name: '定位教练' });
+    await ui(page.getByRole('heading', { name: '梳理账号定位' })).toBeVisible();
+    await coach.getByLabel('回答教练').fill('初学者');
+    const target = page.getByLabel('目标受众', {exact: true});
+    await ui(target).toHaveValue('初学者');
+    await target.fill('第一次拉坯的人');
+    await ui(coach.getByLabel('回答教练')).toHaveValue('第一次拉坯的人');
+    await page.getByRole('button', {name:'全部展开'}).click();
+    await ui(page.getByRole('button', {name:'全部展开'})).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', {name:'只展开当前'}).click();
+    await ui(target).toHaveValue('第一次拉坯的人');
+    expect(await page.locator('main').evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

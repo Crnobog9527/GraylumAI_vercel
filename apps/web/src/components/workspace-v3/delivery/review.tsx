@@ -82,18 +82,24 @@ export function Review(props: LoopPageProps) {
           aria-pressed={pub.id === active?.pub.id} onClick={() => select(pub.id)}>
           {PLATFORMS[pub.platform].name} · {source.plannedOn} 计划 · {slotName(source)}
         </button>)}
-        {active
-          ? <>
-            <h3>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</h3>
-            <Receipt businessId={facts.businessId} publicationId={active.pub.id} />
-            <Suggestion key={[active.pub.id, prior?.id, prior?.revision, prior?.state].join(':')} pub={active.pub} prior={prior} {...props} />
-          </>
-          : <>
+        {!active && <>
             <p>{slotId || selected ? '找不到这条作品的模拟回执，请重新选择。' : '当前计划还没有成功的模拟发布。'}</p>
             <button type="button" onClick={() => open('schedule')}>去发布排期</button>
           </>}
       </div>
     </div>
+    {active && <div className={s.comparison}>
+      <div className={s.stack}>
+        <h3>从这条看出来的</h3>
+        <strong>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</strong>
+        <Receipt businessId={facts.businessId} publicationId={active.pub.id} />
+        <p>这条只做了模拟发布。还没有真实数据，无法判断开头的效果。</p>
+      </div>
+      <div className={s.stack}>
+        <h3>用到下一条</h3>
+        <Suggestion key={[active.pub.id, prior?.id, prior?.revision, prior?.state].join(':')} pub={active.pub} prior={prior} {...props} />
+      </div>
+    </div>}
   </section>;
 }
 
@@ -110,14 +116,16 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
   const save = trpc.growth.decideReview.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const metric = prior?.state === 'accepted' ? prior.metric : PLATFORM_METRIC[pub.platform];
-  const basis = <p>练习建议 · 观察{metric === 'views' ? '播放量' : metric === 'impressions' ? '展示次数' : metric}。
-    没有观看成片，也没有真实效果数据，不评输赢。</p>;
+  const basis = <dl className={s.evidence}>
+    <dt>怎么做</dt><dd>{prior?.state === 'accepted' ? prior.change : change}</dd>
+    <dt>依据</dt><dd>练习建议，没有真实数据，也没有观看成片。</dd>
+    <dt>看哪个数</dt><dd>观察{metric === 'views' ? '播放量' : metric === 'impressions' ? '展示次数' : metric}</dd>
+  </dl>;
   if (prior?.state === 'accepted') {
     const destination = facts.slots.find(row => row.id === prior.targetSlotId && row.platforms.includes(pub.platform)
       && (!prior.targetWorkItemId || row.workItemId === prior.targetWorkItemId) && (row.state === 'open' || row.state === 'taken'));
     return <div className={s.suggestion}>
       <h3>已采纳 · 待验证</h3>
-      <strong>{prior.change}</strong>
       {basis}
       {destination ? <>
         <p>已带到 {destination.plannedOn} 的「{slotName(destination)}」。</p>
@@ -149,7 +157,6 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
   const key = target && target.id + ':' + target.revision;
   return <div className={s.suggestion}>
     <h3>下一条只试一处</h3>
-    <strong>{change}</strong>
     {basis}
     {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>

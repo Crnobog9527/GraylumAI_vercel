@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { LoopPageProps } from '../loop-page';
+import { directionColor } from '../positioning/month-grid';
 import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
 import { calendar, planSlots, shift, slotName, type Slot } from './plan';
@@ -23,6 +24,7 @@ export function DeliveryCanvas(props: LoopPageProps) {
 function Schedule(props: LoopPageProps) {
   const { facts, slotId, open, view } = props;
   const slots = planSlots(facts, view.platform);
+  const directions = [...new Set(slots.flatMap(row => row.direction ? [row.direction] : []))];
   const [picked, pick] = useState(slotId);
   const slot = slots.find(row => row.id === picked);
   const [day, setDay] = useState(slot?.plannedOn ?? facts.today);
@@ -66,6 +68,10 @@ function Schedule(props: LoopPageProps) {
           <button type="button" aria-pressed={weekly} onClick={() => setWeekly(true)}>周</button>
         </span>
       </header>
+      {slots.length > 0 && <div className={s.legend} aria-label="内容方向">
+        {Array.from(new Set(slots.map(row => row.direction))).map(direction =>
+          <span key={direction ?? ''}><i style={{ background: directionColor(direction, directions) }} />{direction || '待定方向'}</span>)}
+      </div>}
       <div className={s.days}>
         {Array.from('一二三四五六日').map(d => <span key={d}>周{d}</span>)}
         {dates.map(date => <div key={date} className={s.day} data-out={!weekly && date.slice(0, 7) !== day.slice(0, 7)}
@@ -77,6 +83,7 @@ function Schedule(props: LoopPageProps) {
               && p.workItemId === row.workItemId && p.platform === platform));
             const title = [date, platforms.map(p => PLATFORMS[p].name).join('、'), slotName(row), done ? '模拟成功' : '计划'].join(' · ');
             return <button type="button" className={s.chip} key={row.id} aria-label={title} title={title}
+              style={{ borderInlineStart: `3px solid ${directionColor(row.direction, directions)}` }}
               data-done={done} aria-pressed={picked === row.id} onClick={() => select(row)}>
               {done ? <Check size={14} /> : <b>计划</b>}
               <PlatformIcon platform={platforms[0]!} size={13} /><span>{slotName(row)}</span>

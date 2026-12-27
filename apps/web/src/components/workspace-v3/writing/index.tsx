@@ -9,12 +9,15 @@ import { planSlots, type Slot } from '../delivery/plan';
 import { PLATFORMS } from '../platforms';
 import { startIssue } from './model';
 import { Advice, TopicBasis } from './topic-context';
+import { AccountBrief, WithBrief, type Brief } from './directory-brief';
+import { TopicDirectory, WorksDirectory } from './directories';
+import d from './directory.module.css';
 import { WorkCanvas } from './work-canvas';
 import s from './writing.module.css';
 
-type Selection = LoopPageProps & { slot: Slot };
+type Selection = LoopPageProps & { slot: Slot; brief: Brief };
 
-function Choose({ facts, view, slot, open, readOnly }: Selection) {
+function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   const [title, setTitle] = useState(slot.title ?? slot.direction ?? '');
   const [revision] = useState(slot.revision);
   const [issue, setIssue] = useState('');
@@ -58,8 +61,9 @@ function Choose({ facts, view, slot, open, readOnly }: Selection) {
       <small><CalendarDays size={14} /> {slot.plannedOn} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
-      {video && <p>自录视频 · YouTube 只支持视频。{!slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}
-      {!readOnly && platform && <TopicBasis facts={facts} platform={platform} title={title} />}
+      {video && <p>自录视频 · YouTube 只支持视频。
+        {!readOnly && !slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}
+      {!readOnly && platform && <TopicBasis brief={brief} facts={facts} platform={platform} title={title} />}
       <Advice facts={facts} slot={slot} view={view} open={open} />
       {slot.workItemId
         ? <button className={s.next} onClick={() => open('works', slot.id)}>打开作品 <ArrowRight size={15} /></button>
@@ -82,37 +86,22 @@ export function WritingCanvas(props: LoopPageProps) {
   if (view.brand.id !== facts.businessId) return null;
   const works = view.tab === 'works';
   const slots = planSlots(facts, view.platform).filter(slot => !works || slot.workItemId);
-  const selected = slotId ? slots.find(slot => slot.id === slotId) : slots[0];
+  const selected = slots.find(slot => slot.id === slotId);
   if (works && slotId && selected?.workItemId) {
     return <WorkCanvas key={selected.workItemId} {...props} slot={selected} workItemId={selected.workItemId} />;
   }
-  return <section className={s.frame}>
-    <header className={s.header}>
-      <h2>{works ? '作品' : '选题画布'}</h2>
-      <small>{slots.length} 条 · 按计划日期</small>
-      {works && !props.readOnly && <button onClick={() => open('topics')}>＋ 新作品</button>}
-    </header>
-    <div className={s.canvas}>
-      <div className={s.flow}>
-        <div className={s.basis}>
-          <b>{works ? '当前计划的作品' : '选题依据'}</b>
-          <p>{view.brand.name} · {view.platform === 'all' ? '全部平台' : PLATFORMS[view.platform].name}</p>
-          {!works && facts.stage && <span>第 {facts.stage.number} 阶段 · 从已确认的计划里选一条</span>}
-          {!slots.length && <p>{works ? '还没有作品，先定下一个选题。' : '还没有可用的安排。'}
-            <button onClick={() => open(works ? 'topics' : 'goals')}>{works ? '去选题' : '查看目标和计划'}</button></p>}
-          {slotId && !selected && <p role="status">这项安排不在当前列表，请重新选择。</p>}
-        </div>
-        <div className={s.branches}>
-          {slots.map((slot, index) => <button key={slot.id} aria-pressed={!works && selected === slot}
-            className={s.card} onClick={() => open(view.tab, slot.id)}>
-            <i>{works ? index + 1 : `2.${index + 1}`}</i>
-            <small>{slot.plannedOn} · {slot.platforms.map(p => PLATFORMS[p].name).join(' / ')}</small>
-            <b>{slot.title || slot.direction || '待定选题'}</b>
-            <span>{works ? '打开作品' : slot.workItemId ? '已建成作品' : '选择这条'} <ArrowRight size={13} /></span>
-          </button>)}
-        </div>
-      </div>
-      {!works && selected && <Choose key={selected.id + view.platform} {...props} slot={selected} />}
-    </div>
-  </section>;
+  return <WithBrief page={props}>
+    {brief => <section className={d.page} key={[view.brand.id, view.platform, view.tab, slotId].join(':')}>
+      <AccountBrief page={props} brief={brief} />
+      {slotId && !selected && <p role="status">这项安排不在当前列表，请重新选择。</p>}
+      {works ? <WorksDirectory page={props} slots={slots} />
+        : selected && slotId ? <div className={s.frame}>
+          <header className={s.header}>
+            <h2>选题画布</h2>
+            <button onClick={() => open('topics')}>返回选题目录</button>
+          </header>
+          <Choose {...props} slot={selected} brief={brief} />
+        </div> : <TopicDirectory page={props} slots={slots} brief={brief} />}
+    </section>}
+  </WithBrief>;
 }

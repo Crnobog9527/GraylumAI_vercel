@@ -1,13 +1,16 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronLeft, CopyPlus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
+import { CanvasHeader, Node, WorkDock } from './canvas-parts';
+import { PLATFORMS } from '../platforms';
+import c from './canvas.module.css';
 import { Advice } from './topic-context';
-import { copyPatch, findWork, titleIdeas, type Body, type Copy } from './model';
+import { copyPatch, findWork, type Body, type Copy } from './model';
 import s from './writing.module.css';
 
 type Props = LoopPageProps & { slot: Slot; workItemId: string };
@@ -95,18 +98,6 @@ function FirstScript({ businessId, workItemId, slotId, disabled, reload }: {
   </div>;
 }
 
-function Node({ number, label, status, children, current }: {
-  number: number; label: string; status: string; children: ReactNode; current?: boolean;
-}) {
-  return <section className={s.row} data-current={current}>
-    <i>{number}</i>
-    <div className={s.node}>
-      <h3>{label} <small>{status}</small></h3>
-      {children}
-    </div>
-  </section>;
-}
-
 function History({ businessId, workItemId, version }: { businessId: string; workItemId: string; version: number }) {
   const [number, setNumber] = useState(version);
   const history = trpc.growth.workCopy.useQuery({ businessId, workItemId, version: number }, fresh);
@@ -149,6 +140,9 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   const [status, setStatus] = useState('');
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
+  const [all, showAll] = useState(false);
+  const [collapsed, collapse] = useState<number | null>(null);
+  const [picked, pick] = useState<number | null>(null);
   const [history, setHistory] = useState(false);
   const [storageIssue, setStorageIssue] = useState(false);
   const busy = useRef(false);
@@ -165,6 +159,21 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   const readOnly = !!locked || saving || stale;
   const bodyUnavailable = script && !savedBody;
   const canContinue = !locked && !stale && !saving && latest.title && latest.description && latest.text && !changed && !bodyChanged;
+
+  const platform = view.platform === 'all' ? slot.platforms[0] : view.platform;
+  const publication = facts.publications.find(p => p.workItemId === workItemId && p.platform === platform && p.state === 'published');
+  const reviewed = publication && facts.tries.some(t => !t.sourceDeleted && t.publicationId === publication.id && t.state !== 'withdrawn');
+  const packaged = !!latest.title && !!latest.description && !changed;
+  const written = !!latest.text && !bodyChanged;
+  const count = 1 + Number(packaged) + Number(written) + Number(!!publication) + Number(!!reviewed);
+  const progress = `完成 ${count * 20}%　共 5 个开放步骤`;
+  const current = publication ? 7 : !latest.title || changed ? 2 : !written ? 3 : packaged ? 6 : 2;
+  const active = picked ?? current;
+  const mode = { active, all, collapsed, select: (n: number) => {
+    collapse(n === active && collapsed !== n && !all ? n : null);
+    showAll(false);
+    pick(n);
+  } };
 
   useEffect(() => {
     if (locked) return;
@@ -201,6 +210,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         const result = await saveCopy.mutateAsync({ ...input, requestId: requestId(JSON.stringify(input)) });
         const next = { ...savedCopy, ...patch, version: result.version };
         setLastCopy(next);
+        collapse(null);
+        pick(next.title ? 3 : 2);
         setLocal({ ...base, text: local.text, copyVersion: next.version });
         setStatus(`标题和简介已存为第 ${result.version} 版。`);
       } else if (part === 'body' && !changed && !bodyUnavailable) {
@@ -210,6 +221,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         };
         const result = await writeBody.mutateAsync({ ...input, requestId: requestId(JSON.stringify(input)) }) as Body;
         setLastBody(result);
+        collapse(null);
+        pick(null);
         setLocal({ ...base, bodyVersion: result.version });
         setStatus(`正文已存为第 ${result.version} 版。`);
       }
@@ -223,13 +236,15 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
     }
   }
 
-  return <section className={s.frame}>
-    <header className={s.header}>
-      <button onClick={() => open('works')}><ChevronLeft size={15} />返回作品</button>
-      <h2>{topic}</h2><small>{slot.plannedOn}</small>
-    </header>
-    <div className={s.canvas}>
-      <div className={s.flow}>
+  return <section className={`${s.frame} ${c.editor}`}>
+    <CanvasHeader topic={topic} slot={slot} all={all} showAll={value => { showAll(value); collapse(null); }}
+      back={() => open('works')} progress={progress}
+      details={<>
+        <p>{script ? '自录视频 · 未附成片' : '图文'}{simulatedScript && ' · 模拟脚本'}{modified && ' · 含未保存修改'}</p>
+        <strong>{draft.title || '还没有标题'}</strong><p>{draft.description || '还没有简介'}</p><p>{draft.text || '还没有稿子'}</p>
+      </>} />
+    <div className={c.canvas}>
+      <div className={c.scroll}><div className={c.flow}>
         {locked && <p className={s.note}>{locked}</p>}
         {!locked && stale && <div role="alert" className={s.note}>
           <b>已有新版本，你的编辑还在。请先核对。</b>
@@ -239,14 +254,16 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
           <button onClick={() => edit(latest)}>改用已保存版本</button>
           <button onClick={() => edit({})}>保留我的编辑，继续修改</button>
         </div>}
-        <Node number={1} label="选题" status="已定">
+        <Advice facts={facts} slot={slot} view={view} open={open} />
+        <Node mode={mode} number={1} done status="已定" summary={topic}>
           <p>{topic}</p>
-          {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
-          <Advice facts={facts} slot={slot} view={view} open={open} />
+          <small>{slot.plannedOn} · {slot.direction || '来自已采用的计划'} · {PLATFORMS[platform].name}</small>
         </Node>
-        <Node number={2} label="包装" current={!savedCopy.title || changed} status={latest.copyVersion ? `第 ${latest.copyVersion} 版` : '待保存'}>
+        <Node mode={mode} number={2} done={packaged} summary={draft.title || '还没定标题'}
+          status={changed ? '未保存' : latest.copyVersion ? `第 ${latest.copyVersion} 版` : '待保存'}>
           <label>标题<input ref={titleField} aria-label="标题" readOnly={readOnly} maxLength={160} value={draft.title}
             placeholder="写一个标题，或从标题提案中选一条" onChange={e => edit({ title: e.target.value })} /></label>
+          <small>封面 · 暂未开放</small>
           <label>简介<textarea aria-label="简介" readOnly={readOnly} maxLength={5000} rows={3} value={draft.description}
             placeholder="读者能从这条作品里带走什么？" onChange={e => edit({ description: e.target.value })} /></label>
           <div className={s.actions}>
@@ -255,8 +272,10 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
           </div>
           {history && <History businessId={facts.businessId} workItemId={workItemId} version={latest.copyVersion} />}
         </Node>
-        <Node number={3} label={script ? '口播稿' : '写稿'} current={!!savedCopy.title && !changed}
-          status={bodyUnavailable ? '缺少首稿' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
+        <Node mode={mode} number={3} done={written}
+          summary={(simulatedScript ? '模拟脚本 · ' : '') + (draft.text || (script ? '自录视频 · 未附成片' : '还没有稿子'))}
+          status={bodyUnavailable ? '缺少首稿' : draft.text !== latest.text ? '未保存' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
+          {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
           {simulatedScript && <p className={s.note}>首稿来源 · 模拟脚本（模板练习，未附成片）</p>}
           {bodyUnavailable && (locked || !slot.platforms.includes('youtube'))
             ? <p className={s.note}>还没有可追溯的口播首稿，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}</p>
@@ -271,25 +290,31 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
             </div>}
           </>}
         </Node>
-      </div>
-      {!locked && <aside className={s.dock}>
-        <h3><CopyPlus size={16} />标题提案 <small>本地模板 · 10 条</small></h3>
-        <ol className={s.ideas}>{titleIdeas(topic).map((title, i) =>
-          <li key={title}><small>{i + 1}</small><span>{title}</span>
-            <button disabled={readOnly || title === draft.title} onClick={() => {
-              edit({ title });
-              titleField.current?.focus();
-            }}>
-              {title === draft.title ? '已选' : '用这条'}</button></li>)}</ol>
-      </aside>}
+        <Node mode={mode} number={4} status="未开放" summary={script ? '自录可跳过' : '图文不需要分镜'} />
+        <Node mode={mode} number={5} status="未开放" summary={script ? '本次自己录制' : '图文不需要录制'} />
+        <Node mode={mode} number={6} done={!!publication} status={publication?.simulated ? '模拟成功' : publication ? '已发布' : '待发布'}
+          summary={`${PLATFORMS[platform].name} · 计划 ${slot.plannedOn}`}>
+          <p>{PLATFORMS[platform].name} · 计划 {slot.plannedOn} · {script ? '自录视频 · 未附成片' : '图文'}</p>
+          {publication ? <p>{publication.simulated ? '已模拟发布，不计入实绩。' : '作品已发布。'}</p> :
+            <p>{canContinue ? '稿件已保存，去排期核对版本。只做模拟发布，不扣积分。' : '先保存标题、简介和正文，再去排期预览。'}</p>}
+        </Node>
+        <Node mode={mode} number={7} done={!!reviewed} status={reviewed ? '已复盘' : ''} summary={publication ? '查看这条作品的复盘' : '发布后查看'}>
+          <p>{publication?.simulated ? '模拟复盘只用于练习，没有真实效果数据。' : '完成模拟发布后，在这里查看练习建议。'}</p>
+        </Node>
+      </div></div>
+      <WorkDock active={active} topic={topic} platform={PLATFORMS[platform].name} account={view.brand.name} script={script}
+        draft={draft} modified={modified} simulated={simulatedScript} locked={!!locked} disabled={readOnly}
+        choose={title => { collapse(null); edit({ title }); requestAnimationFrame(() => titleField.current?.focus()); }} />
     </div>
-    <footer className={s.footer}>
+    <footer className={c.footer}>
+      <small>{progress}</small>
       {storageIssue && <span role="alert">浏览器未能暂存草稿，请在离开前保存。</span>}
       {issue && <span role="alert">{issue}</span>}
       <small role="status">{saving ? '保存中…' : status}</small>
       {!locked && !latest.description && !changed && latest.title && <small>模拟发布前，请补充简介。</small>}
-      {locked ? <button className={s.next} onClick={() => open('review', slot.id)}>查看复盘</button>
-        : <button className={s.next} disabled={!canContinue} onClick={() => open('schedule', slot.id)}>
+      {publication?.simulated ? <button className={s.next} onClick={() => open('review', slot.id, platform)}>查看复盘</button>
+        : locked ? <button onClick={() => open('works')}>回到作品列表</button>
+          : <button className={s.next} disabled={!canContinue} onClick={() => open('schedule', slot.id)}>
           下一步：模拟发布 <ArrowRight size={15} /></button>}
     </footer>
   </section>;
