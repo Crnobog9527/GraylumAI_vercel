@@ -8,8 +8,18 @@ CREATE OR REPLACE FUNCTION public.voice_profile_current(a uuid)
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+ SELECT voice_profile_current(a,NULL::uuid)
+$function$;
+
+-- voice_profile_current(uuid,uuid)
+CREATE OR REPLACE FUNCTION public.voice_profile_current(a uuid, sid uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
  SELECT jsonb_build_object('enabled',coalesce(p.enabled,true),'versionId',CASE WHEN p.enabled THEN v.id END,
   'version',CASE WHEN p.enabled THEN v.version END)
  FROM (SELECT a AS actor_id) x LEFT JOIN voice_profiles p ON p.actor_id=x.actor_id
-  LEFT JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.status='confirmed';
+  LEFT JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.actor_id=a AND v.status='confirmed' AND voice_visible(v,sid);
 $function$;

@@ -4,6 +4,16 @@
 -- voice_profile_confirm(uuid,uuid,integer,jsonb)
 CREATE OR REPLACE FUNCTION public.voice_profile_confirm(a uuid, vid uuid, expected_revision integer, result jsonb)
  RETURNS jsonb
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+ SELECT voice_profile_confirm(a,vid,expected_revision,result,NULL::uuid,false)
+$function$;
+
+-- voice_profile_confirm(uuid,uuid,integer,jsonb,uuid,boolean)
+CREATE OR REPLACE FUNCTION public.voice_profile_confirm(a uuid, vid uuid, expected_revision integer, result jsonb, sid uuid, restore boolean)
+ RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
@@ -16,28 +26,43 @@ BEGIN
  SELECT * INTO p FROM voice_profiles WHERE actor_id=a FOR UPDATE;
  IF p.revision IS DISTINCT FROM expected_revision THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  SELECT * INTO v FROM voice_profile_versions WHERE id=vid AND actor_id=a FOR UPDATE;
- IF v.id IS NULL THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
+ IF NOT voice_visible(v,sid) THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
+ IF sid IS NULL AND EXISTS(SELECT FROM voice_profile_versions current_v WHERE current_v.actor_id=a
+  AND current_v.id=p.confirmed_version_id AND current_v.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
+ IF restore AND (v.status<>'superseded' OR v.profile IS DISTINCT FROM result) THEN RAISE EXCEPTION 'VOICE_NOT_CONFIRMABLE'; END IF;
+ IF v.selection_mode='selected' THEN
+  PERFORM report_membership_check(a);
+  IF NOT voice_result_valid(result) OR NOT voice_result_valid(v.profile) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
+  IF EXISTS(SELECT FROM voice_profile_versions x WHERE x.actor_id=a AND (x.status='generating'
+    OR (x.status='draft' AND x.version>v.version AND voice_corpus_matches(x))))
+    THEN RAISE EXCEPTION 'VOICE_PENDING_RESULT'; END IF;
+  IF NOT voice_corpus_matches(v) OR EXISTS(
+   SELECT FROM jsonb_each_text(v.sample_access) m(k,rev) LEFT JOIN voice_samples(a,v.origin_business_id) s ON s.id::text=m.k
+   WHERE s.access_revision IS DISTINCT FROM m.rev OR (v.allow_shared AND NOT s.shared)
+     OR (NOT s.shared AND NOT s.targets @> v.allowed_targets))
+   THEN RAISE EXCEPTION 'VOICE_STALE'; END IF;
+ END IF;
  -- Checked again when it takes effect (LIBRARY-VOICE "保存和生效前比对"): a draft whose corpus changed is stale.
- IF v.status='stale' OR (v.status='draft' AND v.corpus IS DISTINCT FROM voice_current_corpus(a)) THEN
+ IF v.status='stale' OR (v.status='draft' AND NOT voice_corpus_matches(v)) THEN
   RAISE EXCEPTION 'VOICE_STALE'; END IF;
  old:=p.confirmed_version_id;
  IF v.status='draft' THEN
   UPDATE voice_profile_versions SET profile=result,status='confirmed',confirmed_at=clock_timestamp(),
    updated_at=clock_timestamp() WHERE id=vid RETURNING * INTO v;
- ELSIF v.status='confirmed' AND v.id=old THEN
+ ELSIF (v.status='confirmed' AND v.id=old) OR (restore AND v.status='superseded') THEN
   -- VOICE pending result
-  IF v.profile IS DISTINCT FROM result AND EXISTS(SELECT 1 FROM voice_profile_versions
+  IF (restore OR v.profile IS DISTINCT FROM result) AND EXISTS(SELECT 1 FROM voice_profile_versions
    WHERE actor_id=a AND status IN ('generating','draft') AND version>v.version) THEN
    RAISE EXCEPTION 'VOICE_PENDING_RESULT'; END IF;
-  IF v.profile=result THEN RETURN voice_state(a); END IF;
+  IF NOT restore AND v.profile=result THEN RETURN voice_state(a,sid); END IF;
   -- An edit of the confirmed profile is a new version of the same reading: its stats and document labels go with it (0543).
   INSERT INTO voice_profile_versions(actor_id,request_id,version,status,profile,sources,corpus,billing_settled,confirmed_at,
-   stats,documents)
+   stats,documents,selection_mode,origin_business_id,sample_access,allow_shared,allowed_targets)
   VALUES(a,gen_random_uuid(),(SELECT max(version) FROM voice_profile_versions WHERE actor_id=a)+1,'confirmed',result,
-   v.sources,v.corpus,true,clock_timestamp(),v.stats,v.documents) RETURNING * INTO v;
+   v.sources,v.corpus,true,clock_timestamp(),v.stats,v.documents,v.selection_mode,v.origin_business_id,v.sample_access,v.allow_shared,v.allowed_targets) RETURNING * INTO v;
  ELSE RAISE EXCEPTION 'VOICE_NOT_CONFIRMABLE'; END IF;
  UPDATE voice_profile_versions SET status='superseded',updated_at=clock_timestamp()
   WHERE id=old AND id<>v.id AND status='confirmed';
  UPDATE voice_profiles SET confirmed_version_id=v.id,revision=revision+1,updated_at=clock_timestamp() WHERE actor_id=a;
- RETURN voice_state(a);
+ RETURN voice_state(a,sid);
 END $function$;

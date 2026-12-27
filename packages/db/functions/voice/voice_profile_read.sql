@@ -8,7 +8,19 @@ CREATE OR REPLACE FUNCTION public.voice_profile_read(a uuid, vid uuid)
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+ SELECT voice_profile_read(a,vid,NULL::uuid)
+$function$;
+
+-- voice_profile_read(uuid,uuid,uuid)
+CREATE OR REPLACE FUNCTION public.voice_profile_read(a uuid, vid uuid, sid uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
  SELECT jsonb_build_object('versionId',id,'version',version,'profile',profile,'stats',stats,'documents',coalesce(documents,'[]'))
- FROM voice_profile_versions
- WHERE id=vid AND actor_id=a AND status IN ('confirmed','superseded');
+ FROM voice_profile_versions v
+ WHERE id=vid AND actor_id=a AND status IN ('confirmed','superseded') AND voice_visible(v,sid)
+  AND CASE WHEN v.selection_mode='legacy' THEN NOT EXISTS(SELECT FROM voice_profiles p WHERE p.actor_id=a AND NOT p.enabled)
+    ELSE EXISTS(SELECT FROM voice_profiles p WHERE p.actor_id=a AND p.enabled AND p.confirmed_version_id=v.id) END;
 $function$;

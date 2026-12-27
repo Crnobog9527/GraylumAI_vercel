@@ -10,5 +10,5 @@ CREATE OR REPLACE FUNCTION public.voice_current_corpus(a uuid)
 AS $function$
  SELECT coalesce(jsonb_agg(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version) ORDER BY d.id),'[]')
  FROM library_documents d WHERE d.actor_id=a AND d.kind='document' AND d.purpose='authored'
-  AND d.status='ready' AND d.deleted_at IS NULL;
+  AND d.status='ready' AND d.deleted_at IS NULL AND NOT d.voice_restricted;
 $function$;

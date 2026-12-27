@@ -17,7 +17,7 @@ type Rpc = { rpc(name: string, args: Record<string, unknown>): PromiseLike<{ dat
 /** The confirmed profile, when one of these modules is a writing Skill flagged "使用用户文风" (0337 uses_user_voice) and the
  * user has a confirmed profile with "使用我的文风" on. Any read failure means no voice for this run (never a refused turn). */
 export async function admitVoice(admin: SupabaseClient, actorId: string, moduleIds: string[], flagged = false,
-  guide: (typeof VOICE_GUIDES)[number] = VOICE_GUIDE):
+  guide: (typeof VOICE_GUIDES)[number] = VOICE_GUIDE, sessionId?: string):
   Promise<{ frozen: FrozenVoiceProfile; profile?: VoiceProfile; stats?: VoiceStats | null; documents?: VoiceDocumentLabel[] } | undefined> {
   if (!moduleIds.length) return undefined;
   try {
@@ -29,7 +29,7 @@ export async function admitVoice(admin: SupabaseClient, actorId: string, moduleI
       modules = (rows.data ?? []).filter(row => row.uses_user_voice === true).map(row => String(row.id));
     }
     if (!modules.length) return undefined;
-    const current = await admin.rpc('voice_profile_current', { a: actorId });
+    const current = await admin.rpc('voice_profile_current', { a: actorId, ...(sessionId ? { sid: sessionId } : {}) });
     if (current.error) throw new Error('VOICE_PROFILE_UNAVAILABLE');
     const view = z.object({ enabled: z.boolean(), versionId: z.string().uuid().nullable(),
       version: z.number().int().positive().nullable() }).parse(current.data);
@@ -37,7 +37,7 @@ export async function admitVoice(admin: SupabaseClient, actorId: string, moduleI
     // On, but nothing confirmed yet: the Skill hints once where to set it up (Owner 2026-10-23, A).
     if (!view.versionId || !view.version) return { frozen: { guide, modules } };
     const pointer = { versionId: view.versionId, version: view.version };
-    const read = await readVoiceVersion(admin, actorId, pointer.versionId);
+    const read = await readVoiceVersion(admin, actorId, pointer.versionId, sessionId);
     return read ? { frozen: { guide, ...pointer, modules }, ...read } : undefined;
   } catch (error) {
     logger.warn('api', 'voice_admission_skipped', { code: error instanceof Error ? error.message : 'unknown' });
@@ -53,9 +53,9 @@ export async function readVoiceProfile(db: Rpc, actorId: string, versionId: stri
 
 /** VOICE-2 (0543/0544): the version's profile with its code-computed stats and document labels (null/empty before 0543). Labels
  * or stats that do not parse are left out (no examples, no stats line), never a refused turn. */
-export async function readVoiceVersion(db: Rpc, actorId: string, versionId: string):
+export async function readVoiceVersion(db: Rpc, actorId: string, versionId: string, sessionId?: string):
   Promise<{ profile: VoiceProfile; stats: VoiceStats | null; documents: VoiceDocumentLabel[] } | undefined> {
-  const read = await db.rpc('voice_profile_read', { a: actorId, vid: versionId });
+  const read = await db.rpc('voice_profile_read', { a: actorId, vid: versionId, ...(sessionId ? { sid: sessionId } : {}) });
   if (read.error) throw new Error('VOICE_PROFILE_UNAVAILABLE');
   if (read.data === null) return undefined;
   const data = read.data as { profile?: unknown; stats?: unknown; documents?: unknown };

@@ -12,8 +12,31 @@ DECLARE v voice_profile_versions;
 BEGIN
  PERFORM library_actor(a);
  SELECT * INTO v FROM voice_profile_versions WHERE id=vid AND actor_id=a FOR UPDATE;
+ IF v.selection_mode='selected' THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
  IF v.status='generating' THEN RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  IF v.id IS NOT NULL THEN PERFORM voice_delete_versions(a,ARRAY[v.id]); END IF;
  UPDATE voice_profiles SET revision=revision+1,updated_at=clock_timestamp() WHERE actor_id=a;
  RETURN voice_state(a);
+END $function$;
+
+-- voice_profile_delete(uuid,uuid,uuid,integer)
+CREATE OR REPLACE FUNCTION public.voice_profile_delete(a uuid, vid uuid, sid uuid, expected_revision integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE v voice_profile_versions;
+BEGIN
+ PERFORM library_actor(a);
+ IF NOT EXISTS(SELECT FROM voice_profiles WHERE actor_id=a AND revision=expected_revision FOR UPDATE)
+  THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
+ SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND id=vid FOR UPDATE;
+ IF NOT voice_visible(v,sid) AND NOT (v.id IS NOT NULL AND v.revoked_at IS NOT NULL AND EXISTS(
+   SELECT FROM library_turn_scope(a,sid) ctx WHERE ctx.mode='free' AND ctx.business_id IS NULL))
+   THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
+ IF v.status='generating' THEN RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
+ PERFORM voice_delete_versions(a,ARRAY[vid]);
+ UPDATE voice_profiles SET revision=revision+1,updated_at=clock_timestamp() WHERE actor_id=a;
+ RETURN voice_state(a,sid);
 END $function$;

@@ -9,6 +9,10 @@ CREATE OR REPLACE FUNCTION public.voice_library_trigger()
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ UPDATE voice_profiles p SET revision=revision+1,updated_at=clock_timestamp()
+ WHERE p.actor_id=NEW.actor_id AND EXISTS(SELECT FROM voice_profile_versions v WHERE v.actor_id=NEW.actor_id
+  AND v.id=p.confirmed_version_id AND v.sources @> jsonb_build_array(jsonb_build_object('documentId',NEW.id)));
+ DELETE FROM library_document_imports WHERE actor_id=NEW.actor_id AND document_id=NEW.id;
  PERFORM voice_delete_versions(NEW.actor_id,ARRAY(SELECT id FROM voice_profile_versions
   WHERE actor_id=NEW.actor_id AND sources @> jsonb_build_array(jsonb_build_object('documentId',NEW.id))));
  RETURN NULL;
