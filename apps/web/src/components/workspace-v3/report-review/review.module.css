@@ -32,7 +32,7 @@
 .dialog > header, .caption, .actions { display: flex; align-items: center; gap: 10px; }
 .dialog > header { border-bottom: 1px solid #ecebe7; padding: 16px 24px; }
 .dialog > header button { margin-left: auto; border: none; padding: 6px; }
-.dialog > header h2 { font-size: 18px; }
+.dialog > header h2 { font-size: 18px; font-weight: 600; }
 .dialog > p, .layout > :is(p, div) { padding: 24px; }
 .dialog :is(h3, h4) { font-size: 16px; font-weight: 600; }
 .dialog small { color: #656460; font-size: 12px; }
@@ -64,6 +64,19 @@
 .actions { justify-content: flex-end; }
 .dialog .primary, .actions [aria-pressed=true] { color: white; background: #262626; border-color: #262626; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.compare div { min-width: 0; padding: 12px; border-radius: 9px; background: white; white-space: pre-wrap; }
-.compare div:last-child { box-shadow: inset 0 0 0 1px #e0c990; }
+.compare > div { min-width: 0; padding: 12px; border-radius: 9px; background: white; overflow-wrap: anywhere; }
+.compare > div:last-child { box-shadow: inset 0 0 0 1px #e0c990; }
 .reader footer { position: sticky; bottom: -22px; background: white; padding: 12px 0; border-top: 1px solid #ecebe7; }
+.compare > div > small { display: block; margin-bottom: 6px; }
+.compare > div:last-child > div > p:first-child { background: #fcf8ec; }
+.preview {
+  position: sticky;
+  top: -22px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: white;
+  padding: 12px 0;
+  border-bottom: 1px solid #ecebe7;
+}

@@ -26,7 +26,8 @@ function deny(): never {
 
 // A simulation uses the same immutable sections and all-or-nothing choice validation as Fusion.
 // No model, ledger, review row or formal revision is opened. The same receipt replays the same two edits.
-function simulate(body: string) {
+function simulate(raw: string) {
+  const body = reportBodyText(raw);
   const sections = Array.from(body.matchAll(/^##[ \t]+([^\r\n]+)/gm), match => match[1]!.trim());
   if (new Set(sections).size !== sections.length) return null;
   const selected = sectionTexts(body, sections).chapters.filter(c => c.body.trim() && c.section.length <= 200).slice(0, 2);
@@ -56,42 +57,88 @@ export function workspaceReview(admin: SupabaseClient, user: SupabaseClient, act
     if (!business) deny();
     return business;
   }
+  async function projection(draftId?: string) {
+    const { data, error } = await admin.rpc('opc_query', { p_actor_id: actor, p_draft_id: draftId ?? null });
+    if (error?.code === '42501' || error?.message === 'OPC_DENIED') deny();
+    if (error || !data) throw new Error('OPC_UNAVAILABLE');
+    return data;
+  }
+
+  type Draft = { draftId: string; projectId: string };
+  type Account = { projectId: string; platform: string; sourceVersionId: string | null };
+  async function scope(draft: Draft, shared: string | null, accounts: () => Promise<Account[]>) {
+    const access = await projection(draft.draftId);
+    if (access.draftId !== draft.draftId || access.projectId !== draft.projectId || access.conversationDeleted !== false) deny();
+    const binding = access.accountRevision;
+    const account = binding && (await accounts()).find(item => item.projectId === binding.accountProjectId);
+    if (binding && !account) deny();
+    return { platform: (account?.platform ?? null) as string | null,
+      active: account ? account.sourceVersionId : shared, round: access.roundId, latest: access.report };
+  }
+
+  function inaccessible(error: unknown) {
+    return error instanceof Error && ['ARTIFACT_DENIED', 'CONTENT_ERASED', 'REPORT_UNAVAILABLE'].includes(error.message);
+  }
+
   async function history({ businessId }: z.infer<typeof historyInput>) {
     const business = await brand(businessId);
+    let list: Promise<Account[]> | undefined;
+    const accounts = () => list ??= projection().then(data => data.accounts);
     const rows = [];
-    for (const { draftId, projectId } of business.drafts) {
-      for (const round of await bench.rounds(projectId)) {
-        if (round.state === 'published' && round.version) {
-          rows.push({ draftId, roundId: round.roundId, version: round.version, createdAt: round.createdAt });
+    for (const draft of business.drafts) {
+      try {
+        const rounds = await bench.rounds(draft.projectId);
+        const { platform, active, round, latest } = await scope(draft, business.currentSourceVersionId, accounts);
+        // The ordinal restarts for each positioning. Only an exact version id establishes current use.
+        const known = round && latest?.available && latest.sourceAvailable === true && latest.id === active;
+        for (const item of rounds) {
+          if (item.state !== 'published' || !item.version) continue;
+          let current = known && round === item.roundId;
+          if (!known && active) {
+            try {
+              const saved = await bench.report(draft.projectId, item.roundId);
+              if (!saved.available || saved.sourceAvailable !== true) continue;
+              current = saved.id === active;
+            } catch (error) {
+              if (inaccessible(error)) continue;
+              throw error;
+            }
+          }
+          rows.push({ draftId: draft.draftId, roundId: item.roundId, version: item.version,
+            createdAt: item.createdAt, platform, current: Boolean(current) });
         }
+      } catch (error) {
+        if (!inaccessible(error)) throw error;
       }
     }
-    return { actor, rows: rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) };
+    return { actor, rows: rows.sort((a, b) => Number(b.current) - Number(a.current)
+      || Number(!!a.platform) - Number(!!b.platform) || Date.parse(b.createdAt) - Date.parse(a.createdAt)) };
   }
 
   async function load({ businessId, draftId, roundId }: Target) {
     const business = await brand(businessId);
     const draft = business.drafts.find(d => d.draftId === draftId);
     if (!draft) deny();
-    // opc_query checks the live draft grant, report checks ownership and evidence of this exact saved round.
-    const access = await admin.rpc('opc_query', { p_actor_id: actor, p_draft_id: draftId });
-    if (access.error || access.data?.draftId !== draftId || access.data.projectId !== draft.projectId
-      || access.data.conversationDeleted !== false) deny();
-    const saved = await bench.report(draft.projectId, roundId);
+    const { platform, active } = await scope(draft, business.currentSourceVersionId, async () => (await projection()).accounts);
+    const saved = await bench.report(draft.projectId, roundId).catch(error => {
+      if (inaccessible(error)) deny();
+      throw error;
+    });
     if (!saved.available || saved.sourceAvailable !== true || !saved.id || !saved.report) deny();
-    const body = reportBodyText(saved.report.generatedReport?.body ??
-      saved.report.sections.map(s => '## ' + s.title + '\n' + s.body).join('\n\n'));
-    if (!body.trim()) deny();
+    const strategy = saved.report.generatedReport?.data;
+    const body = saved.report.generatedReport?.body ??
+      saved.report.sections.map(s => '## ' + s.title + '\n' + s.body).join('\n\n');
+    if (!reportBodyText(body).trim()) deny();
     const member = await readMembershipEntitlements(admin, actor);
     if (member.level !== 'pro' && member.level !== 'gold') deny();
-    const review = member.level === 'gold' && member.allowFusionReview ? (await readFusionSettings(admin)).review : null;
+    const review = member.level === 'gold' && member.allowFusionReview ? await readFusionSettings(admin).then(s => s.review, () => null) : null;
     const id = createHash('sha256').update(JSON.stringify(['sim-v1', actor, businessId, draftId, roundId, saved.id, body])).digest('hex');
     // A refresh can lose the acknowledgement. Replaying the confirmed offer still requires its exact version and terms.
     const quote = review?.enabled ? {
       credits: review.fixedPriceCredits, maxRounds: review.maxRounds,
       requestId: createHash('sha256').update(JSON.stringify([id, review.fixedPriceCredits, review.maxRounds])).digest('hex'),
     } : null;
-    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === business.currentSourceVersionId, body, quote };
+    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === active, platform, body, strategy, quote };
     return { document, id };
   }
 
@@ -119,7 +166,7 @@ export function workspaceReview(admin: SupabaseClient, user: SupabaseClient, act
     const result = simulate(document.body);
     if (!result) deny();
     const merged = applyChoices({ originalBody: document.body, ...result, choices: input.choices });
-    return { body: merged.body, adopted: merged.adopted };
+    return { body: merged.body, adopted: merged.adopted, strategy: document.strategy };
   }
   return { history, read, start, compose };
 }

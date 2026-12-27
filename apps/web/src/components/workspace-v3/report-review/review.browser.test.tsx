@@ -5,6 +5,8 @@ import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test
 
 const client = `
   import { useState } from 'react';
+  import { SAMPLE_REPORT_BODY } from '@/components/chat-display/fixtures/report';
+  import { SAMPLE_REPORT_DATA } from '@repo/api/src/shared/reportDataSample';
   const params = new URLSearchParams(location.search);
   const businessId = 'fb5c6059-1d9d-4386-a513-9a29b7ab79e8', actor = 'u1';
   const brand = { id: businessId, name: '山间陶房', asOf: '2026-12-27', works: [], platforms: [
@@ -12,6 +14,10 @@ const client = `
   ] };
   window.testSummary = { source: 'live', brands: [brand] };
   const rows = [2, 1].map(v => ({ draftId: 'ceramics', roundId: 'round' + v, version: v, createdAt: '2026-12-2' + v + 'T01:00:00Z' }));
+  rows[0].current = true;
+  if (params.has('multi') && !params.has('partial')) rows.splice(1, 0, {
+    draftId: 'platform', roundId: 'tik', platform: 'tiktok', current: true, version: 1, createdAt: '2026-12-24T01:00:00Z',
+  });
   trpc.user.getEntitlements.useQuery = () => answer({ level: params.has('free') ? 'free' : 'gold', allowFusionReview: true });
   trpc.firstLoop.access.useQuery = () => answer({ localSimulation: true, actor });
   trpc.opc.businesses.useQuery = () => answer([{ businessId, currentSourceVersionId: 'new', drafts: [{ draftId: 'ceramics' }] }]);
@@ -24,28 +30,39 @@ const client = `
     { section: '更新计划', original: '每周分享一次上釉过程。', note: '加一个可复盘的动作，便于决定下一条怎么改。',
       revised: '发布后记下评论里反复出现的问题，下一条只挑一个展开。\\n\\n每周分享一次上釉过程。' },
   ];
+  const strategy = params.has('charts') ? { data: SAMPLE_REPORT_DATA, textEdited: ['funnel'], dropped: [] } : undefined;
+  const chapters = SAMPLE_REPORT_BODY.split(/^## /m).slice(1);
+  if (strategy) opinions.forEach((row,i) => {
+    row.section = chapters[i].split('\\n')[0];
+    row.original = chapters[i].slice(row.section.length).replace('你已有烘焙手艺和老客户','**能用的优势**：已有烘焙手艺和老客户');
+    row.revised = row.revised.split('\\n')[0] + '\\n' + row.original;
+  });
   const report = (choices = []) => opinions.map((o,i) => '## ' + o.section + '\\n' +
-    (choices[i]?.use === 'revised' ? o.revised : o.original)).join('\\n\\n');
+    (choices[i]?.use === 'revised' ? o.revised : o.original)).join('\\n\\n') + (strategy ? '\\n\\n## ' + chapters.slice(2).join('## ') : '');
   trpc.firstLoop.fusionReview = {
     history: { useQuery: () => answer({ actor, rows }) },
     report: { useQuery: ({ draftId, roundId, reviewId }) => {
       if (params.has('denied') && roundId === 'round1') return { isError: true, refetch() {} };
       if (reviewId && !['receipt-' + roundId, 'request-' + roundId].includes(reviewId)) throw Error('wrong task');
-      const current = roundId === 'round2';
-      return answer({ actor, draftId, roundId, current, versionId: current ? 'new' : 'old',
-        body: current ? '## 账号定位\\n在家做陶艺\\n\\n' + report() : report(), quote: { credits: 1730, maxRounds: 2, requestId: 'request-' + roundId },
+      const current = roundId !== 'round1';
+      return answer({ actor, draftId, roundId, current, platform: roundId === 'tik' ? 'tiktok' : null, strategy, versionId: current ? 'new' : 'old',
+        body: current && !strategy ? '## 账号定位\\n在家做陶艺\\n\\n' + report() : report(), quote: { credits: 1730, maxRounds: 2, requestId: 'request-' + roundId },
         result: !reviewId ? null : params.has('failed') ? { state: 'failed' } : { state: 'completed', reviewId: 'receipt-' + roundId, opinions } });
     } },
-    simulate: { useMutation: () => ({ mutateAsync: async input => {
+    simulate: { useMutation: () => {
+      const [isPending, wait] = useState(false);
+      return { isPending, mutateAsync: async input => {
+      wait(true);
       sessionStorage.count = String(Number(sessionStorage.count || 0) + 1);
       if (input.acceptedCredits !== 1730) throw Error('wrong quote');
       if (params.has('slow')) await new Promise(resolve => setTimeout(resolve, 10000));
+      wait(false);
       return { reviewId: 'receipt-' + input.roundId };
-    } }) },
+    } }; } },
     preview: { useMutation: () => {
       const [data, set] = useState(null);
       return { data, isError: params.has('previewError') && data === false, reset: () => set(null),
-        mutate: ({ choices }) => set(params.has('previewError') ? false : { body: report(choices),
+        mutate: ({ choices }) => set(params.has('previewError') ? false : { body: report(choices), strategy,
         adopted: choices.filter(c => c.use === 'revised').map(c => c.section) }) };
     } },
   };
@@ -134,6 +151,7 @@ it('recovers a lost start acknowledgement without a second start and preserves c
     const dialog = page.getByRole('dialog');
     await dialog.getByText('请评审团审阅').click();
     await dialog.getByText('确认模拟评审').click();
+    await ui(dialog.getByText('正在启动…')).toBeDisabled();
     await page.reload();
     await open();
     await ui(dialog).toContainText('已选 0 / 2');
@@ -146,3 +164,36 @@ it('recovers a lost start acknowledgement without a second start and preserves c
     expect(await page.evaluate(() => sessionStorage.count)).toBe('1');
   } finally { await close(); }
 }, 20000);
+
+it.each([1280, 1440])('keeps charts, formatted comparisons and independent platform labels at %i', async width => {
+  const { page, close, errors } = await openTab(browser, html, { width });
+  try {
+    await page.goto(url + '&multi&charts');
+    await page.getByRole('button', { name: '报告与评审' }).click({ timeout: 4000 });
+    const dialog = page.getByRole('dialog');
+    const list = dialog.getByRole('navigation');
+    const active = list.locator('[aria-current=page]');
+    await ui(active).toContainText('品牌共用');
+    await ui(active).toContainText('当前定稿');
+    await list.getByText('TikTok').click();
+    await ui(dialog).toContainText('TikTok · 当前定稿');
+    await list.getByRole('button', { name: /品牌共用.*第 1 版/ }).click();
+    await ui(dialog).toContainText('品牌共用 · 历史报告');
+    await ui(dialog).toContainText('30 秒看懂');
+    await ui(dialog).toContainText('怎样算过关');
+    await dialog.getByText('请评审团审阅').click();
+    await dialog.getByText('确认模拟评审').click();
+    const comparison = dialog.locator('article').last();
+    await ui(comparison).not.toContainText('**');
+    await ui(comparison.locator('li strong')).toHaveCount(2);
+    await dialog.getByRole('button', { name: '采用修订版' }).first().click();
+    await dialog.getByRole('button', { name: '保留原文' }).last().click();
+    await dialog.getByText('合成修订预览').click();
+    await ui(dialog).toContainText('图表和数据沿用原报告');
+    await ui(dialog).toContainText('采用章节 · 一句话结论');
+    const preview = dialog.locator('section').first().locator('> div').filter({ hasText: '30 秒看懂' });
+    await ui(preview).toContainText('怎样算过关');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);

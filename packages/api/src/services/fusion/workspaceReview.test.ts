@@ -36,7 +36,7 @@ it('reads only published history, quotes before review, resumes and merges only 
   const history = await client.history({ businessId: target.businessId });
   expect(history.rows).toHaveLength(1);
   expect(mocks.rounds).toHaveBeenCalledWith(projectId);
-  expect(mocks.report).not.toHaveBeenCalled();
+  expect(history.rows[0]).not.toHaveProperty('body');
   expect(await client.read(target)).toMatchObject({ current: false, result: null, quote: { credits: 1730, maxRounds: 2 } });
   expect(mocks.report).toHaveBeenCalledWith(projectId, target.roundId);
   const receipt = await client.start(source);
@@ -91,4 +91,43 @@ it('refuses stale quotes, disabled review and a changed source, and never counts
   const request = { ...target, ...await client.start(source) };
   expect((await client.read(request)).result).toEqual({ state: 'failed' });
   await expect(client.compose({ ...request, choices: [] })).rejects.toThrow('UNAVAILABLE');
+});
+
+it('preserves saved charts and edited-field markers for history and partial adoption', async () => {
+  const data = { data: { summary: '只在图表里出现', audience: { core: '手作新手' } }, textEdited: ['audience'], dropped: [] };
+  mocks.report.mockResolvedValue({ ...document, report: { generatedReport: { ...document.report.generatedReport, data } } });
+  expect(await client.read(target)).toMatchObject({ strategy: data });
+  const receipt = await client.start(source);
+  const result = await client.compose({ ...target, ...receipt, choices: [
+    { section: '受众', use: 'revised' }, { section: '方向', use: 'original' },
+  ] });
+  expect(result).toMatchObject({ strategy: data, adopted: ['受众'] });
+  mocks.settings.mockRejectedValueOnce(new Error('FUSION_SETTINGS_INVALID'));
+  expect(await client.read(target)).toMatchObject({ quote: null, strategy: data });
+});
+
+it('resolves brand and platform versions independently, including an older active platform round', async () => {
+  const drafts = [{ draftId: 'shared', projectId: 'brand' }, { draftId: 'specific', projectId: 'social' }];
+  mocks.businesses.mockResolvedValue([{ businessId: target.businessId, currentSourceVersionId: 'shared-v1', drafts }]);
+  mocks.rounds.mockImplementation(async (project: string) => (project === 'brand' ? [1] : [1, 2]).map(version => ({
+    state: 'published', version, roundId: project + version, createdAt: '2026-12-0' + (version + Number(project === 'social')) + 'T00:00:00Z',
+  })));
+  rpc.mockImplementation(async (_, args) => {
+    const draft = drafts.find(d => d.draftId === args.p_draft_id);
+    return { data: draft ? { ...draft, conversationDeleted: false,
+      accountRevision: draft.projectId === 'social' ? { accountProjectId: 'account' } : null }
+      : { accounts: [{ projectId: 'account', platform: 'tiktok', sourceVersionId: 'social1' }] } };
+  });
+  mocks.report.mockImplementation(async (_project, round) => ({ ...document, id: round === 'brand1' ? 'shared-v1' : round }));
+  const { rows } = await client.history(target);
+  expect(rows).toMatchObject([
+    { version: 1, platform: null, current: true },
+    { version: 1, platform: 'tiktok', current: true },
+    { version: 2, platform: 'tiktok', current: false },
+  ]);
+  expect(await client.read({ ...target, draftId: 'specific', roundId: 'social1' })).toMatchObject({ current: true, platform: 'tiktok' });
+  mocks.rounds.mockRejectedValueOnce(new Error('ARTIFACT_DENIED'));
+  expect((await client.history(target)).rows.map(r => r.platform)).toEqual(['tiktok', 'tiktok']);
+  mocks.rounds.mockRejectedValueOnce(new Error('ARTIFACT_UNAVAILABLE'));
+  await expect(client.history(target)).rejects.toThrow('ARTIFACT_UNAVAILABLE');
 });
