@@ -22,7 +22,7 @@ BEGIN
  SELECT * INTO saved FROM opc_library_requests WHERE actor_id=p_actor_id AND request_id=p_request_id;
  IF FOUND THEN IF saved.payload<>payload THEN RAISE EXCEPTION 'OPC_REQUEST_CONFLICT';END IF;RETURN saved.result;END IF;
  PERFORM 1 FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
-  WHERE i.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,i.source_version_id) FOR UPDATE OF i;
+  WHERE i.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,i.source_version_id) FOR NO KEY UPDATE OF i;
  IF NOT FOUND THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  IF p_status='published' THEN
   IF p_published_date>CURRENT_DATE THEN RAISE EXCEPTION 'OPC_LIBRARY_INVALID';END IF;
