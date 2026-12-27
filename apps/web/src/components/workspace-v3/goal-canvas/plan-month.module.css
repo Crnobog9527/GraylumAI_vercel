@@ -23,5 +23,6 @@
 .compare strong { font-weight: 500; }
 .editor [role=alert], .dialog .notice { color: #794618; }
 .dialog .notice { margin-bottom: 12px; }
+.dialog .notice[data-saved=true] { color: #262626; }
 .editor h2:focus, .dialog h3:focus { outline: none; }
 @media (max-width: 1199px) { .desktop { display: none; } }

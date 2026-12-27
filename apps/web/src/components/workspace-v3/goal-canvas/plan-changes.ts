@@ -1,10 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { addDays, slotsSaveInput, STAGE_DAYS, type GrowthSummary, type GrowthPlatform } from '@repo/api/src/shared/growth';
-import { deliveryRows, planSlots, type Slot } from '../delivery/plan';
+import { deliveryRows, planSlots, slotName, type Slot } from '../delivery/plan';
 
 export type Request = ReturnType<typeof slotsSaveInput.parse>;
 type Fields = Pick<Slot, 'plannedOn' | 'platforms' | 'direction' | 'title'>;
 type Change = { op: 'edit' | 'add'; slotId: string; slot: Fields };
+
+export function shortName(slot: Slot) {
+  const chars = Array.from(slotName(slot));
+  return chars.length > 20 ? chars.slice(0, 20).join('') + '…' : chars.join('');
+}
 
 export function skipReason(facts: GrowthSummary, slot: Slot) {
   if (slot.state !== 'open' || slot.workItemId) {
@@ -56,8 +61,8 @@ export function conflict(base: GrowthSummary, latest: GrowthSummary, changes: Ch
   const stage = latest.stage;
   if (base.businessId !== latest.businessId || !stage || stage.id !== base.stage?.id ||
       stage.revision !== base.stage.revision || stage.planRevision !== base.stage.planRevision)
-    return '计划或目标已更新，请回到四周计划重新查看。';
-  if (latest.today !== base.today) return '日期已变化，请回到四周计划重新选择提醒日。';
+    return '计划或目标已更新，请核对最新安排。';
+  if (latest.today !== base.today) return '日期已变化，请重新选择提醒日。';
   if (latest.slots.length + changes.filter(c => c.op === 'add').length > 200) return '本阶段已满 200 条。';
   for (const change of changes) {
     if (!remaining(latest).includes(change.slot.plannedOn)) return '请选择本阶段内、今天或之后的日期。';
@@ -65,7 +70,7 @@ export function conflict(base: GrowthSummary, latest: GrowthSummary, changes: Ch
     const row = latest.slots.find(s => s.id === change.slotId);
     const old = base.slots.find(s => s.id === change.slotId);
     if (!row || !old || row.revision !== old.revision || skipReason(latest, row))
-      return '这条计划已变化、已被接手或有试验，请回到四周计划重新查看。';
+      return (old ? '「' + shortName(old) + '」' : '这条计划') + '已变化、已被接手或有试验，请核对最新安排。';
   }
   return '';
 }

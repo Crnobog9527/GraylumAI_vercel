@@ -115,7 +115,7 @@ async function exchange(page: Page) {
 it.each([1440,1280])('swaps dates in a single save and preserves both platform sets at %i', async width => {
   const { page, close, errors } = await workspace('', width);
   try {
-    for (const reason of ['作品已接手','已发布','结果待核','已安排试验']) await ui(month(page)).toContainText(reason + ' · 本次跳过');
+    for (const reason of ['作品已接手','已发布','结果待核','已安排试验']) await ui(month(page)).toContainText(reason + ' · 暂不能调整');
     await ui(row(page,'手作茶碗')).toContainText('换个例子能否再有回应');
     await shot(page,'month-'+width);
     await exchange(page);
@@ -178,6 +178,10 @@ it.each(['take','tryNext','conflict','date','expire','replace'])('stops the enti
     await page.evaluate('window.scenario.'+command+'()');
     await click(page,'确认调整');
     await ui(month(page)).toContainText(/变化|更新/);
+    if (command === 'take') {
+      await ui(month(page)).toContainText('没有保存。「手捏茶杯」');
+      await shot(page, 'conflict');
+    }
     expect(await requests(page)).toEqual([]);
   } finally { await close(); }
 });
@@ -202,6 +206,7 @@ it.each(['reject','lost','offline','slow'])('handles %s without a partial write'
       return;
     }
     if(mode==='slow'){
+      await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await ui(month(page)).toBeVisible();
       await page.evaluate('window.scenario.resume()');
@@ -242,5 +247,49 @@ it('checks for a new trial after slow membership checks, immediately before subm
     await click(page, '确认调整');
     await ui(month(page)).toContainText('有试验', {timeout:1500});
     expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+});
+
+it('restores text after a conflicting add and focuses the editor and original trigger', async () => {
+  const { page, close } = await workspace();
+  try {
+    await click(page,'加题');
+    const text = '茶'.repeat(187);
+    await page.getByLabel('题目',{exact:true}).fill(text);
+    await page.getByLabel('方向（选填）').fill('新方向');
+    await page.evaluate('window.scenario.conflict()');
+    await click(page,'预览调整');
+    await click(page,'加题');
+    await ui(page.getByLabel('题目',{exact:true})).toHaveValue(text,{timeout:1000});
+    await ui(page.getByLabel('方向（选填）')).toHaveValue('新方向');
+    await ui(month(page).locator('h2')).toBeFocused();
+    await click(page,'先不改');
+    await ui(button(page,'加题')).toBeFocused();
+    await edit(page,'手捏茶杯');
+    await ui(month(page).locator('h2')).toBeFocused();
+    await click(page,'先不改');
+    await ui(row(page,'手捏茶杯').getByRole('button')).toBeFocused();
+    expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+});
+
+it.each(['lost','offline'])('retains the unconfirmed %s request across platform switches', async mode => {
+  const {page,close} = await workspace('mode='+mode);
+  try {
+    await exchange(page);
+    await click(page,'确认调整');
+    await ui(month(page)).toContainText('还没查到');
+    await click(page,'关闭');
+    await page.getByRole('group',{name:'看哪个平台'}).getByRole('button',{name:'Instagram'}).click();
+    await click(page,'看整个月');
+    await ui(button(page,'加题')).toHaveCount(0,{timeout:1000});
+    await ui(month(page)).toContainText('保存结果待核对');
+    await ui(month(page)).toContainText('手捏茶杯');
+    await page.evaluate('window.scenario.unreadable=false');
+    await click(page,'再次核对并重试');
+    await ui(row(page,'上釉试色')).toContainText('12月31日');
+    const sent=await requests(page);
+    expect(sent).toHaveLength(mode==='lost'?1:2);
+    if(mode==='offline') expect(sent[1]).toEqual(sent[0]);
   } finally { await close(); }
 });

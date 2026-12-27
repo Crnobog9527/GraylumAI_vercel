@@ -6,17 +6,22 @@ import { X } from 'lucide-react';
 import { GROWTH_ERRORS, slotsSaveInput, type GrowthSummary, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import { displayDate } from '../display-date';
-import { planSlots, slotName, type Slot } from '../delivery/plan';
+import { planSlots, type Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import { MonthGrid } from '../positioning/month-grid';
 import month from '../positioning/month-grid.module.css';
-import { conflict, edits, matches, remaining, skipReason, swaps, vacancies, type Request } from './plan-changes';
+import { conflict, edits, matches, remaining, shortName, skipReason, swaps, vacancies, type Request } from './plan-changes';
 import { fresh } from './positioning';
 import goals from './goals.module.css';
 import s from './plan-month.module.css';
 
-type Selection = { base: GrowthSummary; slot?: Slot; platforms: GrowthPlatform[]; version: string };
+type Draft = { title: string; direction: string; target: GrowthPlatform };
+type Selection = { base: GrowthSummary; slot?: Slot; platforms: GrowthPlatform[]; version: string; draft?: Draft };
+// The workspace remounts the goals page on each filter change. Retain only unconfirmed
+// submissions in this tab, with the exact preview they came from, until the read-back.
+const unresolved = new Map<string, { selection: Selection; request: Request }>();
+const saved = '计划已更新。';
 const names = (platforms: GrowthPlatform[]) => platforms.map(p => PLATFORMS[p].name).join('、');
 const uncertain = '还没查到保存结果。请再次核对，先别重复调整。';
 
@@ -27,13 +32,22 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   const brand = brands.data?.find(b => b.businessId === businessId && !b.isArchived);
   const version = !readOnly && !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length
     ? brand.currentSourceVersionId : null;
-  const [selection, select] = useState<Selection>();
+  const waiting = unresolved.get(businessId);
+  const initial = waiting?.request.stageId === stage?.id ? waiting : undefined;
+  const [selection, select] = useState<Selection | undefined>(initial?.selection);
+  const drafts = useRef(new Map<string, Draft>());
+  const trigger = useRef('');
   const [notice, notify] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Request>();
+  const [pending, setPending] = useState<Request | undefined>(initial?.request);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { if (dialog.current?.open) heading.current?.focus(); }, [selection]);
+  useLayoutEffect(() => {
+    if (!selection && dialog.current?.open) {
+      const button = dialog.current.querySelector<HTMLButtonElement>('[data-plan-action="' + CSS.escape(trigger.current) + '"]');
+      (notice ? heading.current : button ?? heading.current)?.focus();
+    }
+  }, [selection, notice]);
   if (!stage) return null;
   const slots = planSlots(facts, view.platform);
   const platforms = facts.goals.filter(g => g.positioningVersionId === version && g.weeks.some(n => n > 0))
@@ -43,9 +57,14 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   const start = (slot?: Slot) => {
     if (!editable || !version) return;
     notify('');
-    select({ base: facts, slot, platforms: targets, version });
+    trigger.current = slot?.id ?? 'add';
+    const draft = drafts.current.get(trigger.current);
+    drafts.current.delete(trigger.current);
+    select({ base: facts, slot, platforms: targets, version, draft });
   };
-  const back = (message = '') => {
+  const back = (message = '', draft?: Draft) => {
+    if (draft) drafts.current.set(trigger.current, draft);
+    if (pending && unresolved.get(businessId)?.request.requestId === pending.requestId) unresolved.delete(businessId);
     setPending(undefined);
     select(undefined);
     notify(message);
@@ -53,23 +72,29 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   return <>
     <button className={goals.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
     <dialog className={month.dialog + ' ' + s.dialog} ref={dialog} aria-label="四周计划"
-      onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => { if (!pending) back(); }}>
+      onKeyDown={e => { if (busy && e.key === 'Escape') e.preventDefault(); }}
+      onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => {
+        if (!pending && !busy) {
+          drafts.current.clear();
+          back();
+        }
+      }}>
       <header>
         <h3 ref={heading} tabIndex={-1}>四周计划</h3>
         {!selection && editable && <div className={s.desktop}>
           {facts.slots.length >= 200 ? <small>本阶段已满 200 条</small> :
-            <button type="button" className={s.primary} onClick={() => start()}>加题</button>}
+            <button type="button" data-plan-action="add" className={s.primary} onClick={() => start()}>加题</button>}
         </div>}
         <button type="button" aria-label="关闭" disabled={busy} onClick={() => dialog.current?.close()}><X size={17} /></button>
       </header>
       {selection ? <PlanEditor selection={selection} facts={facts} allowed={version === selection.version}
         busy={busy} setBusy={setBusy} pending={pending} setPending={setPending} back={back} /> : <>
-        {notice && <p className={s.notice} role="status">{notice}</p>}
+        {notice && <p className={s.notice} role="status" data-saved={notice === saved}>{notice}</p>}
         <MonthGrid startsOn={stage.startsOn} slots={slots} action={slot => {
           if (!editable) return null;
           const reason = skipReason(facts, slot) || (slot.platforms.some(p => !platforms.includes(p)) ? '请先核对目标' : '');
-          return <div className={s.desktop}>{reason ? <small>{reason} · 本次跳过</small> :
-            <button type="button" className={s.edit} onClick={() => start(slot)}>调整安排</button>}</div>;
+          return <div className={s.desktop}>{reason ? <small>{reason} · 暂不能调整</small> :
+            <button type="button" data-plan-action={slot.id} className={s.edit} onClick={() => start(slot)}>调整安排</button>}</div>;
         }} />
       </>}
     </dialog>
@@ -77,20 +102,23 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
 }
 
 function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, setPending }: {
-  selection: Selection; facts: GrowthSummary; allowed: boolean; back: (msg?: string) => void;
+  selection: Selection; facts: GrowthSummary; allowed: boolean; back: (msg?: string, draft?: Draft) => void;
   busy: boolean; setBusy: (value: boolean) => void; pending?: Request; setPending: (request?: Request) => void;
 }) {
-  const { base, slot, platforms, version } = selection;
+  const { base, slot, platforms, version, draft } = selection;
   const { businessId, stage } = base;
   const utils = trpc.useUtils();
   const save = trpc.growth.saveSlots.useMutation({ retry: false });
-  const [id] = useState(() => slot?.id ?? crypto.randomUUID());
-  const [title, setTitle] = useState(slot?.title ?? '');
-  const [direction, setDirection] = useState(slot?.direction ?? '');
-  const [target, setTarget] = useState(platforms[0]!);
-  const [day, setDay] = useState(slot && slot.plannedOn >= base.today ? slot.plannedOn : '');
-  const [swap, setSwap] = useState('');
-  const [request, preview] = useState<Request>();
+  const first = pending?.changes[0];
+  const prior = first && 'slot' in first ? first.slot : undefined;
+  const [id] = useState(() => first?.slotId ?? slot?.id ?? crypto.randomUUID());
+  const [title, setTitle] = useState(prior?.title ?? draft?.title ?? slot?.title ?? '');
+  const [direction, setDirection] = useState(prior?.direction ?? draft?.direction ?? slot?.direction ?? '');
+  const [target, setTarget] = useState(prior?.platforms[0] ??
+    (draft && platforms.includes(draft.target) ? draft.target : platforms[0]!));
+  const [day, setDay] = useState(prior?.plannedOn ?? (slot && slot.plannedOn >= base.today ? slot.plannedOn : ''));
+  const [swap, setSwap] = useState(pending?.changes[1]?.slotId ?? '');
+  const [request, preview] = useState(pending);
   const [error, warn] = useState('');
   const running = useRef(false);
   const active = useRef(false);
@@ -121,12 +149,14 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   const reconcile = (latest: GrowthSummary, command: Request) => {
     if (latest.businessId !== businessId || latest.stage?.id !== command.stageId ||
         latest.stage.planRevision <= command.expectedPlanRevision) return false;
+    if (unresolved.get(businessId)?.request.requestId === command.requestId) unresolved.delete(businessId);
     show(latest);
-    back(matches(latest, command) ? '计划已更新。' : '计划已有其他调整，请核对最新安排。');
+    back(matches(latest, command) ? saved : '计划已有其他调整，请核对最新安排。');
     return true;
   };
   const check = async () => {
     if (running.current || (!pending && (invalid || stale))) return;
+    const keep = !other && title !== (slot?.title ?? '') ? { title, direction, target } : undefined;
     running.current = true;
     setBusy(true);
     warn('');
@@ -139,7 +169,8 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
       const problem = conflict(base, latest, changes);
       if (problem) {
         show(latest);
-        return back(problem);
+        if (pending) return back('无法确认上次的保存结果。' + problem);
+        return back('没有保存。' + problem, keep);
       }
       if (!active.current) return;
       if (!['pro', 'gold'].includes(member.level) ||
@@ -154,15 +185,16 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
         if (!parsed.success) return warn('无法保存这份安排，请检查题目、方向和日期。');
         return preview(parsed.data);
       }
+      unresolved.set(businessId, { selection, request });
       setPending(request);
       try {
         await save.mutateAsync(request);
       } catch (e) {
         if (e instanceof Error && GROWTH_ERRORS.some(code => code !== 'GROWTH_UNAVAILABLE' && code === e.message)) {
-          setPending(undefined);
+          if (unresolved.get(businessId)?.request.requestId === request.requestId) unresolved.delete(businessId);
           const result = await read().catch(() => null);
           if (result?.businessId === businessId) show(result);
-          return back('本次调整未保存，请核对最新计划和会员资格后再试。');
+          return back('本次调整未保存，请核对最新计划和会员资格后再试。', keep);
         }
       }
       const result = await read().catch(() => null);
@@ -176,6 +208,7 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   };
   return <section className={s.editor}>
     <h2 tabIndex={-1} ref={heading}>{request ? group ? '互换这两条的提醒日' : '确认新的安排' : slot ? '调整安排' : '加题'}</h2>
+    {pending && !busy && <p role="status">保存结果待核对。再次核对会先查询这次调整。</p>}
     <p>按{stage?.timeZone === 'Asia/Shanghai' ? '上海时间' : stage?.timeZone}提醒，不会自动发布。</p>
     {request ? <>
       {changes.map(change => {
@@ -207,11 +240,11 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
         {slot && slot.plannedOn >= base.today && <option value={slot.plannedOn}>{displayDate(slot.plannedOn)}（原定）</option>}
         {free.length > 0 && <optgroup label="空位">{free.map(date => <option key={date} value={date}>{displayDate(date)}</option>)}</optgroup>}
         {!!choices.length && <optgroup label="互换提醒日" disabled={title !== (slot?.title ?? '')}>
-          {choices.map(row => <option key={row.id} value={row.id}>互换 · {displayDate(row.plannedOn)} · {slotName(row)}</option>)}
+          {choices.map(row => <option key={row.id} value={row.id}>互换 · {displayDate(row.plannedOn)} · {shortName(row)}</option>)}
         </optgroup>}
         {!plannedOn && <option value="">本阶段没有空位</option>}
       </select></label>
-      {other && <p>与「{slotName(other)}」互换，只交换提醒日。</p>}
+      {other && <p>与「{shortName(other)}」互换，只交换提醒日。</p>}
       {!!choices.length && !other && title === (slot?.title ?? '') && <p>想互换两条？在提醒日里选「互换提醒日」。</p>}
       {!!choices.length && title !== (slot?.title ?? '') && <p>互换仅调整提醒日。请先保存题目或改回原题。</p>}
     </fieldset>}
