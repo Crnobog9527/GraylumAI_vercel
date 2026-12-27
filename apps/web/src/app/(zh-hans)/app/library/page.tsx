@@ -17,6 +17,7 @@ import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import styles from './library.module.css';
 import { WorkspaceReturn } from './workspace-return';
+import { previousWorkspace } from '@/components/workspace-v3/library-route';
 import { WORKSPACE_PATH } from '@/components/workspace-v3/workspace-url';
 import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
@@ -143,11 +144,14 @@ export default function LibraryPage(){
  }
  const [search,setSearch]=useState(''),[selectedProject,setSelectedProject]=useState(''),[statusFilter,setStatusFilter]=useState<'all'|'new'|'draft'|'final'|'published'>('all'),[sortOrder,setSortOrder]=useState<'updated'|'created'|'scheduled'>('updated'),[page,setPage]=useState(1),[error,setError]=useState(''),[returnHref,setReturnHref]=useState('/app/positioning'),[focusedItemId,setFocusedItemId]=useState(''),[hydrated,setHydrated]=useState(false);
  const [strategyAccount,setStrategyAccount]=useState<(Account&{currentVersion?:number;profile?:Record<string,{label?:string;value?:string;status?:string}>|null})|null>(null);
- const [workspaceTarget,setWorkspaceTarget]=useState('');
+ const [workspaceTarget,setWorkspaceTarget]=useState<{target:string;previous:string|null}|null>(null);
  const scroll=useRef(0),contentRef=useRef<HTMLDivElement>(null);
  useEffect(()=>{const params=new URL(location.href).searchParams;const from=params.get('returnTo');
+  const previous = !params.size || from===WORKSPACE_PATH ? previousWorkspace() : null;
   if (from && params.getAll('returnTo').length===1 && (from===WORKSPACE_PATH || from.startsWith(WORKSPACE_PATH+'?'))) {
-   setWorkspaceTarget(from);
+   setWorkspaceTarget({target:from,previous});
+  } else if (!params.size && previous) {
+   setWorkspaceTarget({target:WORKSPACE_PATH,previous});
   }
   const target=from??sessionStorage.getItem('opc-work-return')??'';
   const oldSession=params.get('return')??'';
@@ -221,7 +225,7 @@ export default function LibraryPage(){
  },[sorted,search,statusFilter]);
  const pages=Math.max(1,Math.ceil(rows.length/15));const currentPage=Math.min(page,pages);const pagedRows=rows.slice((currentPage-1)*15,currentPage*15);
  return <WorkspaceFrame area="library" idleMenuReady={tab === 'topics' && libraryReady}><main className={styles.page}>
-  {workspaceTarget ? <WorkspaceReturn target={workspaceTarget} /> :
+  {workspaceTarget ? <WorkspaceReturn {...workspaceTarget} /> :
   <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
    :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>}
   <nav className={styles.tabs} role="tablist" aria-label="资料库分类">

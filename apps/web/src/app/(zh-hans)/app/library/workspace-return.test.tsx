@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
-import { libraryHrefForView, workspaceReturn } from '@/components/workspace-v3/library-route';
+import { libraryHrefForView, previousWorkspace, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
 import { WorkspaceReturn } from './workspace-return';
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
@@ -42,4 +42,34 @@ it('never trusts a redirect, foreign brand, extra fields, invalid platform or ca
   expect(render(target)).not.toContain('href=');
   state.query.isError = true;
   expect(render(target)).toContain('返回首页');
+});
+
+it('preserves the previous permitted workspace on a generic entry, even when another brand comes first', () => {
+  const previous = '/app/workspace?business='+id+'&tab=review&platform=instagram';
+  expect(workspaceReturn('/app/workspace',brands,previous)).toEqual({href:previous,label:'返回上一页'});
+  expect(workspaceReturn('/app/workspace',[other],previous)).toBeNull();
+  const explicit = '/app/workspace?business='+other.id+'&tab=goals&platform=all';
+  expect(workspaceReturn(explicit,brands,previous)).toEqual({href:explicit,label:'返回目标'});
+});
+
+it('rebuilds the adjacent same-origin workspace only, dropping unrelated parameters and fragments', () => {
+  const origin = 'https://test.invalid';
+  const address = '/app/workspace?business='+id+'&tab=review&platform=instagram';
+  expect(workspacePathFromHistory(origin+address+'&slot='+slot+'&private=ignored#fragment',origin)).toBe(address+'&slot='+slot);
+  for (const unsafe of [null, '', 'not a url', 'https://outside.invalid'+address, origin+'/app',
+    origin+address+'&business='+other.id, origin+address+'&tab=works', origin+address+'&slot=oops']) {
+    expect(workspacePathFromHistory(unsafe, origin)).toBeNull();
+  }
+  expect(workspaceReturn('/app/workspace',brands,null)?.href).toBe('/app/workspace');
+});
+
+it('ignores a stale same-origin referrer without the Navigation API', () => {
+  const origin = 'https://test.invalid';
+  vi.stubGlobal('window', { location: { origin }, history: { length: 4 } });
+  vi.stubGlobal('document', { referrer: origin+'/app/workspace?business='+other.id+'&tab=goals&platform=all' });
+  try {
+    expect(previousWorkspace()).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
