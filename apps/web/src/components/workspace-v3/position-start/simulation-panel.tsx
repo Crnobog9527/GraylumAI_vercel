@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
-import { localPosition, simulationPreview } from './simulation';
+import { localPosition, simulationPreview, supportsSimulatedPlan } from './simulation';
 import { workspaceHref } from '../workspace-url';
 import s from './position.module.css';
 import { localNodes, localResults, PositionCanvas } from './canvas';
@@ -12,10 +12,11 @@ type Props = {
   actor: string; businessId: string; draft: DraftData; refresh: () => Promise<DraftData | null>;
   coach?: ReactNode; form?: ReactNode; editing?: boolean;
   goToGoals?: boolean;
+  editPlatform?: () => void;
   onBusy?: (busy: boolean) => void;
 };
 
-export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, form, coach, editing }: Props) {
+export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, form, coach, editing, editPlatform }: Props) {
   const access = trpc.firstLoop.access.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
   const write = trpc.workbench.execute.useMutation({ retry: false });
   const [review, show] = useState<ReturnType<typeof simulationPreview>>(null);
@@ -41,9 +42,10 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       </div>]} />;
   }
   const preview = simulationPreview(draft);
+  const unsupported = preview && !supportsSimulatedPlan(preview.facts.platform);
   const close = () => show(null);
   const finalize = async () => {
-    if (!review || lock.current) return;
+    if (!review || lock.current || !supportsSimulatedPlan(review.facts.platform)) return;
     lock.current = true;
     setBusy(true);
     onBusy?.(true);
@@ -72,13 +74,17 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     }
   };
   if (!review || editing) return <PositionCanvas current={1} nodes={[form]} coach={coach} simulation actions={<>
-    {!editing && <button type="button" className={s.primary} disabled={!preview}
+    {!editing && unsupported && <>
+      <p role="alert">模拟只安排 YouTube，请先修改「平台」这一项。请把 YouTube 写在开头。</p>
+      <button type="button" className={s.modify} onClick={editPlatform}>修改平台</button>
+    </>}
+    {!editing && <button type="button" className={s.primary} disabled={!preview || !!unsupported}
       onClick={() => { notify(''); show(preview); }}>预览定位</button>}
     {message && <p role="alert">{message}</p>}
   </>} />;
   const nodes = localNodes(review.facts, false);
   return <PositionCanvas key="review" current={2} results={localResults(review.facts, false)} nodes={nodes} simulation actions={<>
-    <p className={s.note}>仅将三步已确认资料汇编定稿。不调用模型，不扣积分。定稿后请新建平台账号。</p>
+    <p className={s.note}>本次模拟只安排 YouTube，其他平台不会建计划。仅汇编已确认资料，不调用模型，不扣积分。</p>
     <div className={s.actions}>
       <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); notify(''); }}>取消</button>
       <button type="button" className={s.primary} disabled={busy} onClick={finalize}>{busy ? '正在核对…' : '确认定稿'}</button>

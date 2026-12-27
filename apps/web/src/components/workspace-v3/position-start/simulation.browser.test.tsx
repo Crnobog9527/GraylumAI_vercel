@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab } from '../__tests__/workspace-test-harness';
 
 const client = `
-  import { useSyncExternalStore } from 'react';
+  import { useState, useSyncExternalStore } from 'react';
   const opts = new URL(location.href).searchParams;
   const account = {actor:'u1',localSimulation:true,simulationRegistration:'sim-blank-seven'};
   trpc.firstLoop = { access: { useQuery: () => ({
@@ -16,7 +16,7 @@ const client = `
   const info = {}, states = {}, readers = new Set();
   const rows = [
     [['goal','目标','找第一批观众'],['topic','赛道与内容','手作'],['audience','人群','陶艺初学者']],
-    [['platform','平台','YouTube'],['reference','对标','用户填写的对标']],
+    [['platform','平台',opts.get('platformText') || 'YouTube'],['reference','对标','用户填写的对标']],
     [['limits','投入与限制','一周两小时'],['resources','已有条件','手机']]
   ];
   const steps = rows.map((row, i) => {
@@ -57,6 +57,15 @@ const client = `
     trpc.user.getEntitlements.useQuery=()=>answer({level:opts.has('expired')?'free':'gold'});
     trpc.opc.library={useQuery:()=>answer({businesses:[{...made, sourceVersionId:'version', accounts:[]}]})};
     trpc.opc.attachDraftAccount={useMutation:()=>({})};
+    if (opts.has('accessFailure')) {
+      trpc.firstLoop.access.useQuery=()=>{
+        const [phase, update] = useState(window.granted ? 'ok' : 'error');
+        window.finishAccess=()=>{window.granted=true;update('ok');};
+        return {...answer(phase==='ok'?account:undefined), isFetchedAfterMount:true, isPending:phase==='pending',
+          isError:phase==='error', refetch:()=>update('pending')};
+      };
+      trpc.opc.catalog.useQuery=()=>answer([{id:'positioning'}]);
+    }
     const readDraft=trpc.opc.read.useQuery;
     trpc.opc.read.useQuery=({draftId})=>{
       if(draftId==='test') return readDraft();
@@ -252,4 +261,46 @@ it('omits switching for a single brand and cannot restart after expiry', async (
       expect(errors).toEqual([]);
     } finally { await close(); }
   }
+}, 15000);
+
+it('never offers the regular template during a simulation permission retry', async () => {
+  const { page, close, errors } = await recovery('accessFailure');
+  try {
+    const main = page.getByRole('main');
+    await main.getByRole('button', { name: '重新核对定位权限' }).click();
+    await ui(main).toContainText('正在核对定位权限');
+    const start = main.getByRole('button', { name: '重新做一份定位' });
+    await ui(start).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+    await page.evaluate('window.finishAccess()');
+    await start.click();
+    await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
+    expect(await writes(page)).toMatchObject([{ registration: 'sim-blank-seven' }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
+  'keeps %s editable before publishing and accepts a corrected YouTube entry', async platform => {
+  const { page, close, errors } = await load('platformText=' + encodeURIComponent(platform));
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await ui(page.getByRole('alert')).toContainText('模拟只安排 YouTube，请先修改「平台」这一项');
+    await ui(button('预览定位')).toBeDisabled();
+    await ui(button('确认定稿')).toHaveCount(0);
+    await button('修改平台').click();
+    const field = page.getByLabel('平台', { exact: true });
+    await ui(field).toBeEditable();
+    await ui(field).toBeFocused();
+    await field.fill('YouTube，主要发教程');
+    expect(await writes(page)).toEqual([]);
+    // Reopen the corrected, confirmed draft.
+    await page.goto('https://staging.example.test/app/workspace?platformText=' + encodeURIComponent('YouTube，主要发教程'));
+    await button('预览定位').click();
+    await ui(page.getByText(/本次模拟只安排 YouTube/)).toBeVisible();
+    await button('确认定稿').click();
+    await ui(button('归到账号')).toBeVisible();
+    expect(await writes(page)).toMatchObject([{ action: 'publish' }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
 }, 15000);

@@ -2,6 +2,10 @@
 import { stepBody } from '@/components/opc/capture-state';
 import type { DraftData } from './confirmation';
 
+export function supportsSimulatedPlan(platform: string) {
+  return /^youtube(?![a-z0-9])/i.test(platform.trim());
+}
+
 const fields = [
   [['goal', '目标'], ['topic', '赛道与内容'], ['audience', '人群']],
   [['platform', '平台'], ['reference', '对标']],

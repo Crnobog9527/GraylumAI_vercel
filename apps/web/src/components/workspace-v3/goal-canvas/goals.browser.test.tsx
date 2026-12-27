@@ -44,10 +44,32 @@ const client = `
       stage: { ...input.stage, id: '20000000-0000-4000-a000-000000000000', revision: 1, planRevision: 0 } };
   } }) };
   trpc.growth.saveSlots = { useMutation: () => ({ mutateAsync: async input => {
+    window.savedSlots = input.changes;
     snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
       slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
   } }) };
   const copies = new Map(), items = new Map(), receipts = new Map();
+  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [...items.values()] }] }] }) };
+  if (new URLSearchParams(location.search).has('longTopic')) {
+    const platform = new URLSearchParams(location.search).get('platformText') || 'YouTube';
+    const fields = [[['goal','目标'],['topic','赛道与内容'],['audience','人群']],
+      [['platform','平台'],['reference','对标']], [['limits','投入与限制'],['resources','已有条件']]];
+    const steps = fields.map((_, i) => ({ id: 'step-' + i }));
+    const information = Object.fromEntries(fields.map((row, i) => [steps[i].id, {
+      schema: row.map(([id,title]) => ({ id, title, required: true })),
+      values: Object.fromEntries(row.map(([key]) => [key, {
+        status: 'confirmed', value: key === 'platform' ? platform : '陶艺'.repeat(200),
+      }])),
+    }]));
+    trpc.firstLoop.access.useQuery = () => answer({ actor: 'u1', localSimulation: true });
+    trpc.opc.read.useQuery = ({ draftId }) => answer({ draftId, information,
+      snapshot: { state: 'published', workflow: { id: 'sim-blank-seven', kind: 'document', reportGeneration: false, steps } },
+      report: { available: true, id: version } });
+    trpc.opc.attachDraftAccount = { useMutation: () => ({}) };
+    trpc.opc.library = { useQuery: () => answer({ businesses: [{
+      businessId, sourceVersionId: version, accounts: [{ platform: 'youtube', account: '手作', items: [] }],
+    }] }) };
+  }
   trpc.useUtils = () => ({ growth: { summary: { invalidate: refresh } } });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
   trpc.growth.startWork = mutation(input => {
@@ -59,7 +81,6 @@ const client = `
     return { workItemId };
   });
   trpc.growth.workCopy = { useQuery: ({ workItemId }) => answer({ copy: copies.get(workItemId) ?? null }) };
-  trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [...items.values()] }] }] }) };
   trpc.growth.saveCopy = mutation(input => {
     const copy = { ...copies.get(input.workItemId), ...input, version: input.expectedVersion + 1, id: crypto.randomUUID() };
     copies.set(input.workItemId, copy);
@@ -202,4 +223,35 @@ it('retries the temporary error and opens the current report after an earlier 40
   } finally {
     await close();
   }
+});
+
+it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391) + '）'])('accepts a plan from a 400-character simulated topic, case %#', async platform => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent(platform));
+    await ui(page.getByText('本次模拟只安排 YouTube，其他平台不会建计划。')).toBeVisible();
+    await click('查看首月目标和计划');
+    await click('确认目标，预览计划');
+    await ui(page.locator('[data-first-month]')).toContainText('YouTube · 首月计划');
+    await click('采用这个安排');
+    await click('确认计划和第一条');
+    await ui(page.getByRole('button', { name: '去定选题', exact: true })).toBeVisible();
+    const changes = await page.evaluate<{ slot: unknown }[]>('window.savedSlots');
+    expect(changes).toHaveLength(12);
+    expect(changes[0].slot).toMatchObject({
+      title: '陶艺'.repeat(60), direction: '陶艺'.repeat(40), platforms: ['youtube'],
+    });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('does not infer YouTube from another primary platform mentioning it', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=TikTok%20and%20YouTube');
+    await ui(page.getByText('当前模拟仅支持 YouTube。')).toBeVisible();
+    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
 });

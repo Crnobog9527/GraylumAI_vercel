@@ -47,7 +47,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     }
   };
   if (!businessId && access.isError) return <button onClick={() => void access.refetch()}>重新核对定位权限</button>;
-  if (!businessId && !access.isFetchedAfterMount) return <p>正在核对定位权限…</p>;
+  if (!businessId && (!access.isFetchedAfterMount || access.isPending)) return <p>正在核对定位权限…</p>;
   if (!simulation && catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
   if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
   if (recovery) return <section className={s.recovery} aria-labelledby="position-unavailable">
