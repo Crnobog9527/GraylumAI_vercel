@@ -24,7 +24,7 @@ export const PRICE_REFRESH_COOLDOWN_MS = 60_000;
 
 export type PricingQuote = { modelId: string; model: string; providerLimits?: OpenRouterLimits };
 type Row = { id: string; model_id: string; config: unknown; updated_at: string };
-export type PricingDeps = { read?: (model: string) => Promise<PricingSnapshot>; now?: () => number };
+export type PricingDeps = { read?: (model: string) => Promise<PricingSnapshot>; now?: () => number; refresh?: boolean };
 
 /** Per server process: a model whose renewal failed is not re-read for 60 s, so an
  * OpenRouter outage does not add a 15 s wait to every request (plan 3.4). */
@@ -116,7 +116,8 @@ export async function readPricingStates(admin: SupabaseClient, quotes: readonly 
   deps: PricingDeps = {}, storedOnly = false,
   /** DB-PERF PR-3: model rows a new admission already read with these columns; any other model is read now. */
   prefetched: readonly Record<string, unknown>[] = []) {
-  const resolved: Required<PricingDeps> = { read: deps.read ?? (model => readOpenRouterPricing(model)), now: deps.now ?? Date.now };
+  const resolved: Required<PricingDeps> = { refresh: deps.refresh ?? true,
+    read: deps.read ?? (model => readOpenRouterPricing(model)), now: deps.now ?? Date.now };
   const ids = [...new Set(quotes.map(quote => quote.modelId))];
   const known = prefetched.filter(row => ids.includes(row.id as string)
     && ROW_COLUMNS.split(',').every(column => Object.hasOwn(row, column)));
@@ -130,6 +131,8 @@ export async function readPricingStates(admin: SupabaseClient, quotes: readonly 
     if (!row) throw new StagingAccessError('RUNTIME_STAGING_MODEL_DENIED');
     const snapshot = readPricingSnapshot(row.config);
     if (!snapshot) throw new StagingAccessError('RUNTIME_PRICE_SNAPSHOT_MISSING');
+    // Offline simulations must not trigger a network renewal or its shared failure cooldown.
+    if (!resolved.refresh && isStale(snapshot, now)) throw new StagingAccessError('RUNTIME_PRICE_SNAPSHOT_STALE');
     const state = isStale(snapshot, now) ? await renew(admin, row, snapshot, resolved, storedOnly) : { row, snapshot };
     if (storedOnly && isStale(state.snapshot, resolved.now())) throw new StagingAccessError('RUNTIME_PRICE_SNAPSHOT_STALE');
     return state;

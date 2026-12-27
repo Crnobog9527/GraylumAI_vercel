@@ -279,3 +279,14 @@ describe('admitPricing offline admission', () => {
     await admitPricing(database([initial]).admin, [quote()], offline());
   });
 });
+
+it('declines stale offline estimates without reading, writing or blocking a subsequent renewal', async () => {
+  const db = database([row('primary', snapshot(MODEL, PRICE_SNAPSHOT_MAX_AGE_MS + 1))]);
+  const deps = offline();
+  const frozen = { ...deps, refresh: false };
+  await expect(admitPricing(db.admin, [quote()], frozen)).rejects.toThrow('RUNTIME_PRICE_SNAPSHOT_STALE');
+  expect(deps.read).not.toHaveBeenCalled();
+  expect(db.updates).toHaveLength(0);
+  await admitPricing(db.admin, [quote()], deps);
+  expect(deps.read).toHaveBeenCalledOnce();
+});

@@ -1,3 +1,4 @@
+import { manuscriptCompare, manuscriptInput, manuscriptOptions } from '../services/opc/manuscript';
 import { listSessionMinutes, sessionMinutesList } from '../services/opc/sessionMinutes';
 import { archiveBusinessInput, archiveBusiness, listBusinesses } from '../services/opc/businessArchive';
 import { attachDraftAccount, draftAttachInput } from '../services/opc/draftAttach';
@@ -201,6 +202,9 @@ export const opcRouter = router({
   saveContentFromTurn: procedure
     .input(opcContentFromTurn)
     .mutation(({ ctx, input }) => ctx.opc.contentFromTurn(input)),
+  manuscriptOptions: procedure.query(({ ctx }) => manuscriptOptions(ctx.supabaseAdmin, ctx.user.id)),
+  manuscriptCompare: procedure.input(manuscriptInput)
+    .mutation(({ ctx, input }) => manuscriptCompare(ctx.supabaseAdmin, ctx.user.id, ctx.opc, input)),
   saveContentManual: procedure
     .input(opcContentManualSave)
     .mutation(({ ctx, input }) => ctx.opc.contentManualSave(input)),

@@ -1,0 +1,26 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.dialog {
+  margin: auto; padding: 22px; width: min(92vw, 640px); max-height: 86vh; border: 1px solid #e7e6e2;
+  color: #262626; background: white; border-radius: 18px; font-size: 14px; zoom: var(--history-scale, 1);
+}
+.dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+.dialog:has(.columns) { width: min(94vw, 1100px); }
+.dialog::backdrop { background: rgba(36,32,27,.32); }
+.dialog header, .dialog footer, .cost p { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dialog header h3 { font-size: 16px; }
+.dialog header small { border-radius: 6px; padding: 3px 6px; background: #f8f1e1; color: #735218; }
+.dialog header button { border: none; }
+.dialog > p { font-size: 13px; color: #66635e; }
+.dialog fieldset { border: none; display: flex; flex-wrap: wrap; gap: 7px; min-inline-size: 0; }
+.dialog legend { margin-bottom: 6px; font-weight: 550; }
+.dialog fieldset p { width: 100%; max-height: 100px; overflow: auto; }
+.dialog fieldset button { white-space: normal; max-width: 100%; }
+.dialog button[aria-pressed=true] { border-color: #c7a357; background: #fcf6e9; color: #674809; }
+.dialog footer { justify-content: flex-end; border-top: 1px solid #eee; padding-top: 14px; flex-wrap: wrap; }
+.cost { background: #f8f7f4; border-radius: 12px; padding: 10px 14px; }
+.cost p { line-height: 2; }
+.columns { display: grid; grid-auto-flow: column; grid-template-rows: minmax(0, 1fr); grid-auto-columns: minmax(242px, 1fr); gap: 10px; overflow-x: auto; overflow-y: hidden; min-height: 0; }
+.columns article { background: #f8f7f4; padding: 14px; border-radius: 12px; border: 1px solid transparent; display: flex; flex-direction: column; gap: 12px; }
+.columns article[data-picked=true] { border-color: #c7a357; background: #fcf8ee; }
+.columns article p { flex: 1 1 auto; min-height: 0; white-space: pre-wrap; max-height: 42vh; overflow: auto; line-height: 1.7; }
+.columns mark { color: inherit; background: #f6e1ab; border-radius: 3px; }

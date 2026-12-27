@@ -62,8 +62,6 @@
 .content .message { padding: 10px 12px; line-height: 1.6; margin-bottom: 12px; background: #f8f7f4; border-radius: 0 12px 12px; }
 .ideas { padding: 0; list-style: none; }
 .ideas li { display: grid; align-items: center; grid-template-columns: 16px minmax(0,1fr) auto; gap: 6px; padding: 10px 0; border-bottom: 1px solid #ededed; }
-.editor .composer { margin: 10px; color: #6b6b6b; font-size: 12px; }
-.editor .composer textarea { cursor: not-allowed; resize: none; background: #fafafa; }
 .previewHead { justify-content: space-between; }
 .preview { margin: 10px 0; display: grid; gap: 10px; border: 1px solid #e7e6e2; padding: 14px; border-radius: 14px; }
 .preview p, .dialog p { white-space: pre-wrap; }

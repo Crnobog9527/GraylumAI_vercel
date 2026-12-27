@@ -116,8 +116,6 @@ export function WorkDock({ active, topic, platform, account, script, draft, modi
                 : '模拟发布后可查看练习建议，再选下一条要修改的地方。'
         }</p>}
       </div>
-      <label className={c.composer}>真实模型已暂停，暂不能发送对话。
-        <textarea rows={1} disabled aria-label="对话输入" placeholder="对话暂不可用" /></label>
     </>}
   </aside>;
 }
