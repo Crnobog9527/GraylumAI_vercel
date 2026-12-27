@@ -43,3 +43,11 @@ it('never trusts a redirect, foreign brand, extra fields, invalid platform or ca
   state.query.isError = true;
   expect(render(target)).toContain('返回首页');
 });
+
+it('preserves the previous permitted workspace on a generic entry, even when another brand comes first', () => {
+  const previous = '/app/workspace?business='+id+'&tab=review&platform=instagram';
+  expect(workspaceReturn('/app/workspace',brands,previous)).toEqual({href:previous,label:'返回上一页'});
+  expect(workspaceReturn('/app/workspace',[other],previous)).toBeNull();
+  const explicit = '/app/workspace?business='+other.id+'&tab=goals&platform=all';
+  expect(workspaceReturn(explicit,brands,previous)).toEqual({href:explicit,label:'返回目标'});
+});
