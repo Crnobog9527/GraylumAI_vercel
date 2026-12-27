@@ -19,7 +19,10 @@ it('shows a read-only preview and creates twelve single-platform slots only for 
   expect(preview).toContain('怎样算有结论');
   expect(preview).toContain('12月27日 周日');
   expect(preview.match(/等前两周的数据定方向/g)).toHaveLength(6);
-  expect(preview.match(/第 [1-4] 周/g)).toHaveLength(4);
+  expect(preview.match(/<b>第 [1-4] 周<\/b>/g)).toEqual([1, 2, 3, 4].map(n => `<b>第 ${n} 周</b>`));
+  expect(preview).toContain('试开头：只在靠前的两个方向里，换第一句');
+  expect(preview).toContain('试节奏：只换前 10 秒的画面节奏');
+  expect(preview).toContain('做过 3 条、又有 5 条没这样做的可比，才算数。1–2 条只当观察。模拟发布不计入结果。');
   expect(save).not.toHaveBeenCalled();
   const command = planCommand(context)!;
   expect(command).toMatchObject({ businessId, stageId: stage.id, expectedPlanRevision: 0 });
@@ -29,6 +32,13 @@ it('shows a read-only preview and creates twelve single-platform slots only for 
     '2027-01-10','2027-01-12','2027-01-14','2027-01-17','2027-01-19','2027-01-21']);
   expect(slots[0]).toMatchObject({ platforms: ['instagram'], title: '第一条' });
   expect(slots.slice(6).every(s => s.direction === null && s.title === null)).toBe(true);
+});
+it('describes paragraph rhythm for a partial X plan', () => {
+  const later = { ...summary, asOf: '2027-01-02T01:30:00Z', goals: [{ ...goal, platform: 'x' as const }] };
+  const preview = renderToStaticMarkup(<FirstPlan {...context} platform="x" summary={later} save={vi.fn()}/>);
+  expect(preview).toContain('只安排明天起的剩余日期。');
+  expect(preview).toContain('试节奏：只换段落长短');
+  expect(preview).not.toContain('画面节奏');
 });
 it('rejects absent, stale, expired, foreign or already used contexts before writing', () => {
   for (const patch of [{ subscribed: false }, { businessId: crypto.randomUUID() }, { goalVersion: 2 },

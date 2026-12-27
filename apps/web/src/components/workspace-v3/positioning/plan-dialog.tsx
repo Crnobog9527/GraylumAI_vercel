@@ -36,7 +36,7 @@ export function PlanDialog({ modal, slots, startsOn, saving, retry, confirm }: P
       <div className={s.body}>
         <DialogDescription className={s.intro}>
           {slots.length === 12 ? '这个月是测试期。' : '只安排明天起的剩余日期。'}
-          前两周轮流试方向，之后看数据再决定。每条只试一处，才知道哪里起了作用。
+          前两周试方向，第 3 周试开头，第 4 周试节奏。每条只试一处，才知道是哪里起了作用。
         </DialogDescription>
         <MonthGrid startsOn={startsOn} slots={slots} compact />
       </div>

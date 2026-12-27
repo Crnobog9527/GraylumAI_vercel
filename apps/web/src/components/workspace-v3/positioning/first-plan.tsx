@@ -92,7 +92,7 @@ function PlanForm(props: Props) {
   return (
     <section data-first-month="" className="mx-auto grid min-w-0 max-w-6xl gap-5 py-4 [overflow-wrap:anywhere]">
       <h3 className="text-xl font-semibold">{PLATFORMS[props.platform].name} · 首月计划</h3>
-      <p>{slots.length === 12 ? '每周三条。' : '只安排明天起的剩余日期。'}前两周轮流试方向，之后等有了数据再决定。</p>
+      <p>{slots.length === 12 ? '每周三条。' : '只安排明天起的剩余日期。'}前两周试方向，第 3 周试开头，第 4 周试节奏。</p>
       <MonthGrid startsOn={stage.startsOn} slots={slots} />
       {state === 'preview'
         ? <button onClick={() => setState('asking')} type="button" className="h-9 justify-self-start rounded-lg bg-neutral-900 px-4 text-white">采用这个安排</button>
