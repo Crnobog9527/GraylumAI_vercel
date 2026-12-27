@@ -16,6 +16,7 @@ const fixture = `
   ] };
   const readSummary = trpc.growth.summary.useQuery;
   const args = new URLSearchParams(location.search);
+  if (args.has('renamed')) item.title = '新作品名';
   if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
   const reviewing = args.get('tab') === 'review' || args.has('receipt');
   const attempt = { id: '${id(8)}', publicationId: '${id(6)}', targetSlotId: '${id(7)}', revision: 4,
@@ -408,3 +409,17 @@ it('refuses a rescheduled target from a second tab and requires a fresh preview'
     await close();
   }
 }, 30000);
+
+it('uses the current library name on schedule and review without renaming the next plan',async()=>{
+  const {page,errors,close}=await openTab(browser,html,{summary:{source:'live',brands:[brand]}});
+  try {
+    for(const tab of ['schedule','review']){
+      await page.goto(ORIGIN+'/app/workspace?business='+businessId+'&platform=all&renamed&tab='+tab);
+      const main=page.getByRole('main');
+      await browserExpect(main).toContainText('新作品名',{timeout:2000});
+      await browserExpect(main).not.toContainText('周末手作');
+      if(tab==='schedule')await browserExpect(main).toContainText('周日手作');
+    }
+    expect(errors).toEqual([]);
+  }finally{await close();}
+});
