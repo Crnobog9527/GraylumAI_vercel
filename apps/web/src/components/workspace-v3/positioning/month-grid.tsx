@@ -4,7 +4,7 @@ import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
 import s from './month-grid.module.css';
 
-type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
+export type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
 const colors = [
   { plan: '#fcf9f1', done: '#faf6eb', text: '#665020', border: '#cdb274' },
   { plan: '#fcf6f2', done: '#fbf2ec', text: '#7a4a30', border: '#d6a283' },
@@ -19,10 +19,10 @@ export function directionColor(name: string | null, directions: readonly string[
 }
 
 const focus = ['试不同的内容方向', '再试一次，看看能否重复', '多做有回应的方向', '验证能否稳定复现'];
-export function MonthGrid({ startsOn, slots }: { startsOn: string; slots: PlanRow[] }) {
+export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slots: PlanRow[]; compact?: boolean }) {
   const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
   const directions = [...new Set(ordered.flatMap(slot => slot.direction ? [slot.direction] : []))];
-  return <div className={s.month}>
+  return <div className={s.month} data-compact={compact}>
     <div className={s.grid}>{focus.map((purpose, i) => {
       const start = addDays(startsOn, i * 7);
       const end = addDays(start, 6);
@@ -34,9 +34,15 @@ export function MonthGrid({ startsOn, slots }: { startsOn: string; slots: PlanRo
           const colors = directionColor(slot.direction, directions);
           return <li key={n} style={{ color: colors.text, background: colors.plan, borderColor: colors.border }}>
             <small>{displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
+            {compact ? <>
+              {slot.direction && <span title={slot.direction}>方向 · {slot.direction}</span>}
+              {slot.title && <strong title={slot.title}>{slot.title}</strong>}
+              {!slot.direction && !slot.title && <strong>等前两周的数据定方向</strong>}
+            </> : <>
             <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : '等前两周的数据定方向')}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
             <span>{slot.direction ? i === 0 ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
+            </>}
           </li>;
         })}</ol>
         {!rows.length && <small>这周没有安排</small>}

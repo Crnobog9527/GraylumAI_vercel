@@ -1,0 +1,38 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.sheet[data-first-month] {
+  width: min(1200px, 96vw);
+  max-width: none;
+  max-height: 94dvh;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+  line-height: 1.55;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sheet > header { display: flex; align-items: center; gap: 10px; padding: 0 44px 0 20px; min-height: 54px; border-bottom: 1px solid #ededed; }
+.sheet .title { font-size: 16px; font-weight: 600; }
+.sheet > header span { background: #f4f4f4; font-size: 11px; padding: 1px 6px; border-radius: 6px; color: #606060; }
+.sheet > button { top: 5px; right: 12px; }
+.sheet[aria-busy=true] > button { pointer-events: none; opacity: .4; }
+.body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px 20px; }
+.sheet .intro { font-size: 13px; margin-bottom: 26px; color: #666; }
+.sheet footer {
+  text-align: center;
+  color: #555;
+  font-size: 13px;
+  border-top: 1px solid #ededed;
+  padding: 12px 20px;
+}
+.sheet footer p { max-height: 12dvh; overflow: auto; }
+.sheet footer [role] { font-weight: 500; color: #9a4320; }
+.actions { margin-top: 10px; display: flex; justify-content: center; gap: 8px; }
+.primary, .secondary { padding: 0 14px; min-height: 36px; font-size: 13px; border-radius: 8px; }
+.primary { color: white; background: #262626; }
+.secondary { color: #262626; border: 1px solid #dedede; }
+.actions button:disabled { opacity: .55; }
+@media (max-width: 640px) {
+  .body, .sheet footer { padding: 12px; }
+  .sheet .intro { margin-bottom: 16px; }
+  .primary, .secondary { min-height: 44px; }
+}

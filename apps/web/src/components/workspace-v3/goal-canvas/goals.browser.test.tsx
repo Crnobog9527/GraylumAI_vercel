@@ -20,6 +20,7 @@ const client = `
     businessId, today: '2026-12-27', asOf: '2026-12-27T06:00:00Z', slots: [], goals: [], stage: null, tries: [], lessons: [],
     connections: [], publications: [], waiting: [], undated: [], days: [], daysFrom: '2026-12-27',
   };
+  if (sessionStorage.testGoal) snapshot = JSON.parse(sessionStorage.testGoal);
   const refresh = () => { readers.forEach(notify => notify()); return Promise.resolve(answer(snapshot)); };
   trpc.opc.businesses.useQuery = () => ({ ...answer(brands), refetch: async () => answer(brands) });
   trpc.opc.read = { useQuery: ({ draftId }) => {
@@ -42,11 +43,22 @@ const client = `
   trpc.growth.acceptGoals = { useMutation: () => ({ mutateAsync: async input => {
     snapshot = { ...snapshot, goals: input.goals.map(goal => ({ ...goal, version: 1 })),
       stage: { ...input.stage, id: '20000000-0000-4000-a000-000000000000', revision: 1, planRevision: 0 } };
+    sessionStorage.testGoal = JSON.stringify(snapshot);
   } }) };
   trpc.growth.saveSlots = { useMutation: () => ({ mutateAsync: async input => {
+    (window.planRequests ??= []).push(input);
+    if (window.pausePlan) {
+      window.pausePlan = false;
+      await new Promise(resolve => window.finishSaving = resolve);
+      throw Error('offline');
+    }
     window.savedSlots = input.changes;
     snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
       slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
+    if (window.loseResponse) {
+      window.readOffline = true;
+      throw Error('offline');
+    }
   } }) };
   const copies = new Map(), items = new Map(), receipts = new Map();
   trpc.opc.library = { useQuery: () => answer({ businesses: [{ businessId, accounts: [{ items: [...items.values()] }] }] }) };
@@ -70,7 +82,16 @@ const client = `
       businessId, sourceVersionId: version, accounts: [{ platform: 'youtube', account: '手作', items: [] }],
     }] }) };
   }
-  trpc.useUtils = () => ({ growth: { summary: { invalidate: refresh } } });
+  trpc.useUtils = () => ({
+    client: {
+      opc: { businesses: { query: async () => brands } },
+      growth: { summary: { query: async () => {
+        if (window.readOffline) throw Error('offline');
+        return snapshot;
+      } } },
+    },
+    growth: { summary: { invalidate: refresh, setData: refresh } },
+  });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
   trpc.growth.startWork = mutation(input => {
     const workItemId = crypto.randomUUID();
@@ -130,19 +151,22 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await click('查看首月目标和计划');
     await click('确认目标，预览计划');
     expect(await overflow()).toBe(0);
+    const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
+    await ui(plan).toBeVisible();
+    await ui(plan.getByRole('button', { name: '就按这个来' })).toBeInViewport({ ratio: 1 });
+    expect(await plan.evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
     if (width === 1440) {
       const stage = page.locator('[data-first-month]');
       await ui(page.getByLabel('定位教练')).toHaveCSS('width', '372px');
-      await ui(page.getByRole('main')).toHaveCSS('padding', '0px');
+      await ui(page.locator('main')).toHaveCSS('padding', '0px');
       await ui(stage.locator('li').first()).toHaveCSS('padding', '11px 12px');
       await ui(stage.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
-      await ui(stage.getByRole('button', { name: '采用这个安排' })).toHaveCSS('height', '36px');
+      await ui(stage.getByRole('button', { name: '就按这个来' })).toHaveCSS('height', '36px');
       const columns = await stage.locator('li').evaluateAll(nodes =>
         new Set(nodes.map(row => row.getBoundingClientRect().left)).size);
       expect(columns).toBe(4);
     }
-    await click('采用这个安排');
-    await click('确认计划和第一条');
+    await click('就按这个来');
     await ui(page.getByRole('region', { name: 'AI 教练' })).toContainText(/这周要拿到 .+ 次播放，就做这 3 条/);
     await page.getByRole('list', { name: '阶段路线' }).getByRole('button').nth(2).click({ timeout: 5000 });
     await ui(page.getByText('还没到这个阶段')).toBeVisible();
@@ -199,7 +223,7 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await click('查看来源复盘');
     await click('撤回采纳');
     await click('确认撤回');
-    await ui(page.locator('main')).toContainText('已撤回');
+    await ui(page.getByRole('dialog')).toContainText('已撤回');
     expect(new URL(page.url()).pathname).toBe('/app/workspace');
     expect(errors).toEqual([]);
   } finally {
@@ -233,9 +257,17 @@ it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391
     await ui(page.getByText('本次模拟只安排 YouTube，其他平台不会建计划。')).toBeVisible();
     await click('查看首月目标和计划');
     await click('确认目标，预览计划');
-    await ui(page.locator('[data-first-month]')).toContainText('YouTube · 首月计划');
-    await click('采用这个安排');
-    await click('确认计划和第一条');
+    const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
+    await ui(plan).toContainText('YouTube');
+    await ui(plan.getByText('12 条')).toBeVisible();
+    const first = plan.locator('li').first();
+    await ui(first.locator('strong')).toHaveAttribute('title', '陶艺'.repeat(60));
+    await ui(first.locator('span')).toHaveAttribute('title', '陶艺'.repeat(40));
+    await ui(first.locator('strong')).toHaveCSS('-webkit-line-clamp', '3');
+    await ui(first.locator('span')).toHaveCSS('white-space', 'nowrap');
+    await ui(plan.getByRole('button', { name: '就按这个来' })).toBeInViewport({ ratio: 1 });
+    expect(await plan.evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+    await click('就按这个来');
     await ui(page.getByRole('button', { name: '去定选题', exact: true })).toBeVisible();
     const changes = await page.evaluate<{ slot: unknown }[]>('window.savedSlots');
     expect(changes).toHaveLength(12);
@@ -255,3 +287,75 @@ it('does not infer YouTube from another primary platform mentioning it', async (
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+it('keeps the confirmed goal when dismissing, reopens by keyboard and retries exactly the original plan', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary, width: 1280 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const trigger = button('看第一个月怎么安排');
+  const dialog = page.getByRole('dialog', { name: '第一个月测试计划' });
+  const requests = () => page.evaluate('window.planRequests || []');
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    const backdrop = () => page.locator('body > div[data-state=open]:not([role])').click({ position: { x: 10, y: 10 } });
+    const cancel = () => button('再看看').click();
+    const cross = () => button('关闭').click();
+    const escape = () => page.keyboard.press('Escape');
+    for (const dismiss of [cancel, cross, escape, backdrop]) {
+      await ui(dialog).toBeVisible();
+      await ui(button('再看看')).toBeFocused();
+      await dismiss();
+      await ui(dialog, dismiss.name).toHaveCount(0);
+      await ui(trigger).toBeFocused();
+      expect(await requests()).toEqual([]);
+      await page.keyboard.press('Enter');
+    }
+    await ui(dialog).toBeVisible();
+    await button('再看看').click();
+    await page.reload();
+    await ui(trigger).toBeVisible();
+    await ui(dialog).toBeHidden();
+    await ui(page.getByText('首月目标已确认，计划还未采用。')).toBeVisible();
+    await trigger.click();
+    await page.evaluate('window.readOffline = true');
+    await button('就按这个来').click();
+    await ui(dialog.getByRole('alert')).toContainText('目标已保留');
+    expect(await requests()).toEqual([]);
+    await page.evaluate('window.readOffline = false; window.pausePlan = true');
+    await button('重试原计划').dblclick();
+    await ui(button('保存中…')).toBeDisabled();
+    await ui(button('再看看')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await backdrop();
+    await ui(dialog).toBeVisible();
+    await page.evaluate('window.finishSaving()');
+    await ui(dialog.getByRole('alert')).toContainText('目标已保留');
+    await button('重试原计划').press('Enter');
+    await ui(button('去定选题')).toBeVisible();
+    const attempts = await requests() as unknown[];
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toEqual(attempts[1]);
+    expect(await page.evaluate('window.savedSlots')).toHaveLength(12);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('reads back the saved month without a second write after the adoption response was lost', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    await page.evaluate('window.loseResponse = true');
+    await button('就按这个来').click();
+    await ui(page.getByRole('dialog').getByRole('alert')).toContainText('计划结果未确认');
+    await page.evaluate('window.readOffline = false');
+    await button('重试原计划').click();
+    await ui(button('去定选题')).toBeVisible();
+    expect(await page.evaluate('window.planRequests')).toHaveLength(1);
+    expect(await page.evaluate('window.savedSlots')).toHaveLength(12);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

@@ -6,7 +6,7 @@ import styles from './platform-cards.module.css';
 import { titles } from './position-start/canvas';
 import s from './position-start/position.module.css';
 
-const previewSteps = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '第一个月'];
+const previewSteps = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿'];
 type Progress = { current: number; done: number; simulation?: boolean };
 
 export function PositionProgress({ children }: { children?: ReactNode }) {
