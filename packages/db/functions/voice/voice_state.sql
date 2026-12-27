@@ -46,6 +46,11 @@ BEGIN
  RETURN jsonb_build_object('enabled',coalesce(p.enabled,true),'revision',coalesce(p.revision,1),
   'confirmed',voice_version_view(c),'latest',voice_version_view(l),'needsUpdate',c.id IS NOT NULL AND NOT voice_corpus_matches(c),
   'documents',coalesce(docs,'[]')) || CASE WHEN sid IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+    'archived',CASE WHEN personal THEN
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version) ORDER BY v.version DESC),'[]')
+      FROM voice_profile_versions v JOIN opc_businesses b ON b.actor_id=a AND b.id=v.origin_business_id
+      WHERE v.actor_id=a AND v.selection_mode='selected' AND v.revoked_at IS NULL
+        AND b.archived_at IS NOT NULL AND b.erased_at IS NULL AND v.status<>'generating') ELSE '[]'::jsonb END,
     'revoked',CASE WHEN personal THEN
      (SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version) ORDER BY v.version DESC),'[]')
       FROM voice_profile_versions v WHERE v.actor_id=a AND v.revoked_at IS NOT NULL) ELSE '[]'::jsonb END,

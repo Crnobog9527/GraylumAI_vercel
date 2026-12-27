@@ -19,6 +19,13 @@ describe('选择文风演示', () => {
     expect(preview).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   });
+  it('只显示不可用版本的编号和原因，删除前需确认', () => {
+    const hidden = { id: 'hidden-id', version: 4, profile: { tone: '隐藏的语气' } };
+    const html = render({ archived: [hidden], revoked: [{ id: 'gone', version: 3 }] });
+    for (const text of ['所属品牌已归档', '文章授权已撤回', '删除第 4 版', '删除第 3 版']) expect(html).toContain(text);
+    for (const text of ['hidden-id', '隐藏的语气', '预览第 4 版', '确认删除']) expect(html).not.toContain(text);
+    expect(render({})).not.toContain('暂不可用的文风');
+  });
   it('采用前说明替换、适用范围和同句对照，过期后不可确认', () => {
     const draft = { id: 'v', version: 2, status: 'draft' as const, failure: null, confirmedAt: null, createdAt: '', sources: [],
       shared: false, targets: { ac: 'x' }, profile: { tone: '自然', openings: '', sentenceLength: '短', stance: '',

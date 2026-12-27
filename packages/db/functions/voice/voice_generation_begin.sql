@@ -22,6 +22,13 @@ BEGIN
   RETURN jsonb_build_object('replayed',true,'version',jsonb_build_object('id',v.id,'version',v.version,'status',v.status));
  END IF;
  PERFORM report_membership_check(a);
+ -- Even on first use there may be no committed voice_profiles row for a revocation trigger to lock.
+ -- Hold the grant sources through insertion so a concurrent withdrawal sees this generation.
+ PERFORM 1 FROM opc_businesses WHERE actor_id=a AND id=b FOR SHARE;
+ PERFORM 1 FROM opc_accounts WHERE actor_id=a AND business_id=b AND erased_at IS NULL ORDER BY project_id FOR SHARE;
+ PERFORM 1 FROM social_connections c JOIN library_document_imports i ON i.actor_id=a AND i.connection_id=c.id
+  WHERE c.actor_id=a AND c.business_id=b AND i.document_id::text IN
+   (SELECT e->>'documentId' FROM jsonb_array_elements(chosen) e) ORDER BY c.id FOR SHARE OF c;
  plan:=voice_selection_material(a,sid,b,chosen);
  IF EXISTS(SELECT FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
@@ -49,7 +56,7 @@ BEGIN
  IF v.selection_mode='selected' THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
  IF v.id IS NOT NULL THEN RETURN jsonb_build_object('replayed',true,'version',voice_version_view(v)); END IF;
  IF EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions x ON x.actor_id=a AND x.id=p.confirmed_version_id
-    WHERE p.actor_id=a AND x.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
+    WHERE p.actor_id=a AND x.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_SELECTED_ACTIVE'; END IF;
  IF EXISTS(SELECT 1 FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  INSERT INTO voice_profiles(actor_id,preferred_document_ids) VALUES(a,ARRAY(SELECT DISTINCT unnest(preferred)))

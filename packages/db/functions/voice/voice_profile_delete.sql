@@ -32,7 +32,10 @@ BEGIN
  IF NOT EXISTS(SELECT FROM voice_profiles WHERE actor_id=a AND revision=expected_revision FOR UPDATE)
   THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND id=vid FOR UPDATE;
- IF NOT voice_visible(v,sid) AND NOT (v.id IS NOT NULL AND v.revoked_at IS NOT NULL AND EXISTS(
+ IF NOT voice_visible(v,sid) AND NOT (v.id IS NOT NULL AND v.selection_mode='selected'
+   AND (v.revoked_at IS NOT NULL OR EXISTS(SELECT FROM opc_businesses b WHERE b.actor_id=a
+     AND b.id=v.origin_business_id AND b.archived_at IS NOT NULL AND b.erased_at IS NULL))
+   AND EXISTS(
    SELECT FROM library_turn_scope(a,sid) ctx WHERE ctx.mode='free' AND ctx.business_id IS NULL))
    THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
  IF v.status='generating' THEN RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;

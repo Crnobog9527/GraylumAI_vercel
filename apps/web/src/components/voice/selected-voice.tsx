@@ -13,8 +13,9 @@ type Choice = { documentId: string; contentVersion: number; accessRevision: stri
 type Sentence = { original: string; rewrite: string; shorter: string };
 type Preview = Grant & { replaces: boolean; skipped: { documentId: string; filename: string; reason: 'limit' | 'empty' }[];
   material: { documentId: string; filename: string; truncated: boolean }[] };
+type HiddenVersion = Pick<Version, 'id' | 'version'>;
 export type SelectedState = { revision: number; enabled: boolean; needsUpdate: boolean; documents: Sample[];
-  confirmed: Version | null; latest: Version | null; history: Version[] };
+  confirmed: Version | null; latest: Version | null; history: Version[]; archived?: HiddenVersion[]; revoked?: HiddenVersion[] };
 export type VoiceAction =
   | { kind: 'generate'; chosen: Choice[] }
   | { kind: 'adopt' | 'edit' | 'restore'; id: string; profile: VoiceProfile }
@@ -41,7 +42,7 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
   const [savedPlan, setPlan] = useState<{ key: string; data: Preview }>();
   const [restore, setRestore] = useState<Version>();
   const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<string>();
   const [short, setShort] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ action: string; message: string }>();
@@ -55,7 +56,11 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
     ({ documentId: id, contentVersion, accessRevision }));
   const planKey = JSON.stringify([state.revision, choices]);
   const plan = savedPlan?.key === planKey ? savedPlan.data : undefined;
-  const locked = busy || editing || deleting;
+  const hidden = [
+    ...(state.archived ?? []).map(v => ({ ...v, reason: '所属品牌已归档' })),
+    ...(state.revoked ?? []).map(v => ({ ...v, reason: '文章授权已撤回' })),
+  ];
+  const locked = busy || editing || !!deleting;
   const reason = editing ? '先保存或取消当前修改。' : restore ? '先结束历史版本预览。' : draft ? '先处理这份草稿。' : '';
   const scope = (grant: Grant) => grant.shared ? '本品牌共用稿、本品牌各账号' :
     Object.keys(grant.targets).map(id => accountNames[id] ?? grant.targets[id]).join('、');
@@ -86,6 +91,18 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
   const send = (action: VoiceAction) => run(action.kind, () => submit(action, state.revision));
   const feedback = (...actions: string[]) => failure && actions.includes(failure.action) &&
     <p className={styles.warn} role="alert">{failure.message}</p>;
+  function deletion(v: HiddenVersion, label: string, note: string) {
+    if (deleting !== v.id) return <button className={styles.danger} disabled={locked} onClick={() => setDeleting(v.id)}>{label}</button>;
+    return <>
+      <span className={styles.hint}>只删除第 {v.version} 版，保留文章。{note}</span>
+      <button className={styles.danger} disabled={busy} onClick={() => void run('delete', async () => {
+        await submit({ kind: 'delete', id: v.id }, state.revision);
+        setDeleting(undefined);
+      })}>确认删除</button>
+      <button disabled={busy} onClick={() => { setDeleting(undefined); setFailure(undefined); }}>取消</button>
+      {feedback('delete')}
+    </>;
+  }
   return <div className={styles.root}>
     <section className={styles.panel}>
       <div className={styles.cardHead}>
@@ -132,17 +149,12 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
     {draft && <VoiceProfileCard version={draft} title="文风草稿" busy={busy} submitError={failure?.message}
       onConfirm={profile => void send({ kind: 'adopt', id: draft.id, profile })} onDelete={() => void send({ kind: 'discard', id: draft.id })} />}
     {current && !candidate && <>
-      <VoiceProfileCard version={current} title="当前文风" busy={busy || deleting}
+      <VoiceProfileCard version={current} title="当前文风" busy={busy || !!deleting}
         submitError={failure?.action === 'edit' ? failure.message : ''}
         onEditingChange={value => { setEditing(value); setFailure(undefined); }}
         onConfirm={profile => void send({ kind: 'edit', id: current.id, profile })} />
       <div className={styles.actions}>
-        {!deleting ? <button className={styles.danger} disabled={locked} onClick={() => setDeleting(true)}>删除当前文风</button> : <>
-          <span className={styles.hint}>只删除第 {current.version} 版，保留文章。写稿不再使用文风，不自动切换到旧版。</span>
-          <button className={styles.danger} disabled={busy} onClick={() => void send({ kind: 'delete', id: current.id })}>确认删除</button>
-          <button disabled={busy} onClick={() => { setDeleting(false); setFailure(undefined); }}>取消</button>
-          {feedback('delete')}
-        </>}
+        {deletion(current, '删除当前文风', '写稿不再使用文风，不自动切换到旧版。')}
       </div>
     </>}
     {!state.latest && !!state.history.length && <section className={styles.panel} hidden={!!restore}>
@@ -154,6 +166,14 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
           setRestore(v);
         }}>预览第 {v.version} 版</button>
         <span className={styles.hint}>{v.profile?.tone}</span>
+      </div>)}
+    </section>}
+    {!state.latest && !restore && hidden.length > 0 && <section className={styles.panel}>
+      <h2>暂不可用的文风</h2>
+      <p className={styles.hint}>这里只显示版本号和原因。删除后无法恢复，不会切换到其他版本。</p>
+      {hidden.map(v => <div className={styles.actions} key={v.id}>
+        <span>第 {v.version} 版 · {v.reason}</span>
+        {deletion(v, `删除第 ${v.version} 版`, '删除后无法恢复。')}
       </div>)}
     </section>}
     {!state.latest && !restore && <section className={styles.panel}>

@@ -53,8 +53,8 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     const state = (sid = same) => svc('voice_state($1,$2)', [a, sid]);
     const current = sid => svc('voice_profile_current($1,$2)', [a, sid]).then(r => r.versionId);
     const get = (id, sid) => svc('voice_profile_read($1,$2,$3)', [a, id, sid]);
-    const begin = (items, r = randomUUID(), sid = same) =>
-      svc('voice_generation_begin($1,$2,$3,$4,$5)', [a, r, sid, b, JSON.stringify(items)]);
+    const begin = (items, r = randomUUID(), sid = same, client = c) =>
+      svc('voice_generation_begin($1,$2,$3,$4,$5)', [a, r, sid, b, JSON.stringify(items)], client);
     const confirm = (id, revision, result = profile, restore = false, client = c) =>
       svc('voice_profile_confirm($1,$2,$3,$4,$5,$6)', [a, id, revision, result, same, restore], client);
     const finish = id => svc('voice_generation_finish($1,$2,$3,null,false)', [a, id, profile]);
@@ -174,7 +174,7 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     assert.equal(edited.history[0].id, id);
     assert.ok(!(await state(across)).history.some(v => v.id === id));
     assert.equal((await svc('voice_profile_current($1,$2)', [a, across])).applicable, false);
-    await assert.rejects(svc('voice_generation_begin($1,$2)', [a, randomUUID()]), /VOICE_REVISION_CONFLICT/);
+    await assert.rejects(svc('voice_generation_begin($1,$2)', [a, randomUUID()]), /VOICE_SELECTED_ACTIVE/);
     await sql("update profiles set membership_level='gold' where id=$1", [a]);
     const restored = await confirm(id, edited.revision, profile, true);
     assert.notEqual(restored.confirmed.id, id);
@@ -282,6 +282,25 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     await confirm(active, (await state()).revision);
     assert.equal(await current(free), active);
     assert.equal(await current(f.session), null);
+    // Hiding an archived brand must not strand its current profile or disclose its contents elsewhere.
+    await sql('begin');
+    try {
+      await sql('update opc_businesses set archived_at=now() where id=$1', [b]);
+      const personal = await state(free);
+      assert.equal(personal.confirmed, null);
+      const item = personal.archived.find(x => x.id === active);
+      assert.deepEqual(item, { id: active, version: item.version });
+      assert.equal(await get(active, free), null);
+      assert.deepEqual((await state(across)).archived, []);
+      assert.equal((await svc('voice_state($1)', [a])).archived, undefined);
+      await sql('savepoint hidden');
+      await assert.rejects(svc('voice_profile_delete($1,$2,$3,$4)', [a, active, across, personal.revision]), /VOICE_VERSION_GONE/);
+      await sql('rollback to hidden');
+      await svc('voice_profile_delete($1,$2,$3,$4)', [a, active, free, personal.revision]);
+      assert.equal(await one('select count(*)::int v from voice_profile_versions where id=$1', [active]), 0);
+      assert.equal(await one('select confirmed_version_id v from voice_profiles where actor_id=$1', [a]), null);
+    } finally { await sql('rollback'); }
+    assert.equal(await current(free), active);
     for (const [changeSql, key] of [
       ["update opc_accounts set account_key='erased:'||project_id,erased_at=now() where project_id=$1", sibling],
       ['update opc_businesses set name=null,erased_at=now() where id=$1', b],
@@ -311,32 +330,58 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
       for (const table of ['voice_profile_versions', 'library_document_imports', 'library_item_scopes', 'library_document_segments'])
         assert.equal(await one(`select count(*)::int v from ${table} where actor_id=$1`, [a]), 0);
     } finally { await sql('rollback'); }
-    // The change transaction deliberately takes no profile lock. Wait for the actual lock conflict before committing the edit.
+    // Avoid relying on the future grants writer taking the account lock. Roll the withdrawal
+    // back after verifying its effects, so each interleaving starts with the same live grant.
     const raceDoc = await doc('race');
-    await bind(raceDoc);
-    const race = (await begin([chosen(raceDoc)])).version.id;
-    await finish(race);
-    const before = await confirm(race, (await state()).revision);
+    await bind(raceDoc, b, { [ac]: 'fixture' });
     const writer = await peer(), observer = await peer();
+    const withdrawals = [
+      () => change(raceDoc, "access_mode='private',targets='{}'"),
+      () => sql('delete from library_item_scopes where source_id=$1', [raceDoc]),
+      () => sql('update social_connections set consent_read=false where id=$1', [conn]),
+      () => sql("update opc_accounts set account_key='erased:'||project_id,erased_at=now() where project_id=$1", [ac]),
+      () => sql('update opc_businesses set name=null,erased_at=now() where id=$1', [b]),
+    ];
     try {
-      await writer.query('begin');
-      const changed = await confirm(race, before.revision, { ...profile, tone: 'race' }, false, writer);
-      const pending = change(raceDoc, "access_mode='private',targets='{}'");
-      let waiting = false;
-      for (let i = 0; i < 100 && !waiting; i++) {
-        waiting = await one('select $1=any(pg_blocking_pids($2)) v', [writer.processID, c.processID], observer);
-        if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+      for (const [i, withdraw] of withdrawals.entries()) {
+        const picks = [chosen(i === 2 ? imported : raceDoc)];
+        const original = (await begin(picks)).version.id;
+        await finish(original);
+        const before = await confirm(original, (await state()).revision);
+        for (const edit of [true, false]) {
+          await sql('begin');
+          try {
+            await writer.query('begin');
+            const id = edit
+              ? (await confirm(original, before.revision, { ...profile, tone: 'race' }, false, writer)).confirmed.id
+              : (await begin(picks, randomUUID(), same, writer)).version.id;
+            const pending = withdraw();
+            let waiting = false;
+            for (let n = 0; n < 100 && !waiting; n++) {
+              waiting = await one('select $1=any(pg_blocking_pids($2)) v', [writer.processID, c.processID], observer);
+              if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            await writer.query('commit');
+            await pending;
+            assert.ok(waiting, 'withdrawal ' + i + ' did not wait for ' + (edit ? 'edit' : 'begin'));
+            assert.equal(await current(free), null);
+            assert.equal(await get(id, free), null);
+            if (!edit) assert.equal((await finish(id)).status, 'stale');
+            const personal = await state(free);
+            const revoked = personal.revoked.find(v => v.id === id);
+            assert.deepEqual(revoked, { id, version: revoked.version });
+            assert.deepEqual((await state(same)).revoked, []);
+            await svc('voice_profile_delete($1,$2,$3,$4)', [a, id, free, personal.revision]);
+          } finally { await sql('rollback'); }
+          if (!edit) {
+            const latest = (await state()).latest;
+            await finish(latest.id);
+            await remove(latest.id, (await state()).revision);
+          }
+        }
       }
-      await writer.query('commit');
-      await pending;
-      assert.ok(waiting);
-      assert.equal(await current(same), null);
-      assert.equal(await get(changed.confirmed.id, free), null);
-      const revoked = (await state(free)).revoked.find(v => v.id === changed.confirmed.id);
-      assert.deepEqual(revoked, { id: changed.confirmed.id, version: changed.confirmed.version });
-      assert.deepEqual((await state(same)).revoked, []);
-      await svc('voice_profile_delete($1,$2,$3,$4)', [a, revoked.id, free, (await state(free)).revision]);
     } finally { await writer.end(); await observer.end(); }
+    report.checks.push('selected: archived brand cleanup, 5 withdrawals racing both edit and generation start');
     report.checks.push('selected: over limit, legacy claims, partial withdrawal, lapse after learning, withdrawal racing edit');
     report.checks.push('selected: target and brand erasure, rollback, account source cleanup');
     report.checks.push('selected: membership, 31-day retry, import consent, target intersection and narrowing');
