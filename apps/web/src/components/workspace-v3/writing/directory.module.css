@@ -39,7 +39,7 @@
 .tabs button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px;
   white-space: nowrap; color: #6b6b6b; }
 .page .tabs button[aria-pressed=true] { color: #262626; background: #f5f3ec; font-weight: 500; }
-.page :is(.summary button,.tabs button,.action,.workRow):hover { background: #fafafa; }
+.page :is(.summary button,.action,.workRow):hover, .page .tabs button[aria-pressed=false]:hover { background: #fafafa; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px,100%),1fr)); gap: 16px; align-items: start; }
 .column { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
 .column header { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px 8px; align-items: center; padding-top: 4px; position: relative; }
@@ -73,7 +73,7 @@
 .toolbar label:focus-within { border-color: #262626; }
 .group h3 { font-size: 12px; font-weight: 500; color: #6b6b6b; display: flex; gap: 6px; padding-bottom: 6px; }
 .work { display: grid; grid-template-columns: minmax(0,1fr) 56px; gap: 6px; align-items: center; border-bottom: 1px solid #ededed; }
-.workRow { display: grid; grid-template-columns: 28px minmax(0,1fr) 14% 116px 54px 78px 68px; gap: 12px; align-items: center;
+.workRow { display: grid; grid-template-columns: 28px minmax(0,1fr) 14% 116px 54px 122px 68px; gap: 12px; align-items: center;
   width: 100%; min-height: 50px; padding: 6px 8px; text-align: left; font-size: 13px; }
 .thumb { width: 28px; height: 36px; border-radius: 6px; background: #f6f5f2; display: grid; place-items: center; color: #6b6b6b; }
 .workRow b { font-weight: 500; }
@@ -109,4 +109,4 @@
   .work { grid-template-columns: minmax(0,1fr); gap: 0; }
   .review { justify-self: end; padding: 6px 0; }
 }
-.direction i { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }
+.dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }

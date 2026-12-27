@@ -43,10 +43,10 @@ const props: LoopPageProps = {
 it('keeps the four-week calendar and metrics separate and routes only active slots', () => {
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'gold' } });
   const html = render(<GoalCanvas {...props} />);
-  expect(html).toContain('2026-12-27 至 2027-01-23');
+  expect(html).toContain('12月27日 – 1月23日');
   expect(html).toContain('这周要拿到 100 次播放、100 次展示，就做这 2 条');
   expect(html).toContain('已模拟');
-  expect(html).toContain('周一 · 12/28');
+  expect(html).toContain('12月28日 周一');
   expect(html).toContain('连着更新</dt><dd>0 周');
   expect(html).toContain('还差 2 条');
   expect(html).toContain('已登记发布 0 / 2 条');

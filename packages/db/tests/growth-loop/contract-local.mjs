@@ -305,7 +305,8 @@ try {
   });
   const decide = (m, publicationId, target, extra = {}) => run('decide_review', m, { publicationId, variable: 'ending', change: 'end with one question', metric: 'comments',
     basis: { watchedVideo: false, comparedPosts: 3, asOf: new Date().toISOString(), facts: [{ name: 'views', value: 7653, source: 'platform' }] },
-    decision: target ? 'accepted' : 'rejected', target, lessonId: null, ...extra });
+    decision: target ? 'accepted' : 'rejected', lessonId: null,
+    target: target?.kind === 'slot' ? { expectedRevision: 1, contentVersionId: null, copyVersionId: null, ...target } : target, ...extra });
   const settle = (m, id, result, extra = {}) => run('settle_try', m, { tryId: id, expectedRevision: 1, result, ...extra });
   await it('27 benchmark accounts, other brands and pretend publishes never count as own results', async () => {
     const m = await member();
@@ -389,7 +390,9 @@ try {
     await refused(decide(other, theirs.id, { kind: 'slot', id: await slot(u) }), 'GROWTH_NOT_FOUND');
     await refused(decide(other, theirs.id, { kind: 'work', id: await work(u) }), 'GROWTH_NOT_FOUND');
     await refused(decide(u, src.id, null, { change: 'like the very private title, but shorter' }), 'GROWTH_TEXT_NAMES_WORK');
-    const unsent = (await record(u, await job(u, await work(u), ['instagram']))).publications[0];
+    const pendingWork = await work(u);
+    const unsent = (await record(u, await job(u, pendingWork, ['instagram']))).publications[0];
+    await refused(decide(u, src.id, { kind: 'work', id: pendingWork }, { variable: 'title' }), 'GROWTH_TARGET_PUBLISHED');
     await refused(decide(u, unsent.id, null), 'GROWTH_NOT_PUBLISHED');
   });
   await it('32 not carried out, no numbers, another work or another platform is never a win', async () => {

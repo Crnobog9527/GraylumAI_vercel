@@ -80,6 +80,7 @@
 .total small { flex-basis: 100%; }
 .total strong { font-size: 28px; letter-spacing: -.02em; line-height: 1.15; color: #262626; }
 .total span:last-child { color: #745419; font-size: 13px; }
+.total span[data-behind=true] { color: #9a4320; }
 .chart { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .chart li { display: grid; justify-items: center; text-align: center; align-content: start; }
 .chart b { margin-top: 6px; max-width: 100%; }

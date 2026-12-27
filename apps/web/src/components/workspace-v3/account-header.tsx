@@ -36,7 +36,7 @@ export function AccountHeader({ view, origin, sample, writing, onOpenTab, onScop
           <span>{brand.name}</span><ChevronDown size={14} aria-hidden="true" /></button>
       </h1>
       <PlatformSwitch platforms={platforms} scope={platform} onScope={onScope} />
-      <i className={styles.divider} aria-hidden="true" />
+      {!writing && <i className={styles.divider} aria-hidden="true" />}
       <nav aria-label="账号页面" className={styles.tabs}>
         {WORKSPACE_TABS.map(({ id }) => (
           <WorkspaceLink key={id} current={id === tab} href={workspaceHref({ businessId: brand.id, tab: id, platform })}

@@ -9,7 +9,7 @@ export function PageBody({ view }: { view: WorkspaceView }) {
   return (
     <section className={styles.placeholder}>
       <h2>{name}</h2>
-      <p>这一页还在制作，暂时没有内容。现有的功能都在旧版里，照常可用。</p>
+      <p>这一页还在制作，暂时没有内容。</p>
     </section>
   );
 }

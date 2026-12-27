@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { displayDate, monthDay } from '../display-date';
 import { useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
@@ -66,14 +67,13 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
       <div className={s.slots}>{week.map(slot => {
         const done = slot.published || slot.simulated;
         const palette = directionColor(slot.direction, directions);
-        const day = '周' + '日一二三四五六'[new Date(slot.plannedOn).getUTCDay()];
         const color = completed[directions.indexOf(slot.direction ?? '')] ?? '#eeedea';
         return <button key={slot.id} data-today={slot.plannedOn === facts.today}
           style={slot.issue ? { color: '#9a4320' } : slot.published ? { background: color, color: palette.text } : undefined}
           aria-label={slot === next ? '去定选题' : undefined} title={slot.direction || '方向待定'}
           data-simulated={!slot.published && slot.simulated}
           onClick={() => open(slot.issue ? 'schedule' : done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
-          <small>{day} · {slot.plannedOn.slice(5).replace('-', '/')}</small>
+          <small>{displayDate(slot.plannedOn)}</small>
           <b>{slot.issue ? <>{slot.issue} · {slot.issue === '结果待核' ? '去核对' : '去处理'}</>
             : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
           <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
@@ -160,7 +160,7 @@ function Coach({ page }: { page: LoopPageProps }) {
       <div className={s.columns}>
         <section className={s.chapter}>
           <div>
-            <small>{chapter[0]}{selected === current && stage && ' · ' + stage.startsOn + ' 至 ' + stage.endsOn + ' · '
+            <small>{chapter[0]}{selected === current && stage && ' · ' + monthDay(stage.startsOn) + ' – ' + monthDay(stage.endsOn) + ' · '
               + (stage.timeZone === 'Asia/Shanghai' ? '上海时间' : stage.timeZone)}</small>
             <h3>{chapter[1]}</h3>
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>

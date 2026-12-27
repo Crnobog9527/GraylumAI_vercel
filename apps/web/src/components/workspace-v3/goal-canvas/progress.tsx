@@ -51,7 +51,8 @@ export function GoalProgress({ facts, scope }: { facts: GrowthSummary; scope: Pl
         <div className={s.total}>
           <small>{name} · 这一段的目标</small>
           <span><strong>{group.value !== null && rows.some(partial) && '≥ '}{format(group.value)}</strong> / {format(group.target)} 次{unit}</span>
-          <span>{group.value === null || rows.some(partial) ? status(group) :
+          <span data-behind={group.value !== null && !rows.some(partial) && group.value < due}>
+            {group.value === null || rows.some(partial) ? status(group) :
             '按计划今天该到 ' + format(due) + (group.value === due ? '，正好赶上计划' :
               (group.value < due ? '，差 ' : '，超出 ') + format(Math.abs(group.value - due)))}</span>
         </div>

@@ -1,6 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
-import Link from 'next/link';
 import { addDays, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import { PLATFORMS } from '../platforms';
@@ -9,26 +8,11 @@ import type { PlatformScope } from '../workspace-types';
 
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false } as const;
 
-function ReportLink({ businessId, started }: { businessId: string; started: boolean }) {
-  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
-  if (brands.isError) return <button type="button" onClick={() => void brands.refetch()}>重新读取定位</button>;
-  if (!brands.isFetchedAfterMount) return <p role="status">正在核对定位…</p>;
-  const brand = brands.data?.find(b => b.businessId === businessId && !b.isArchived);
-  const draft = brand?.drafts.length === 1 && brand.drafts[0];
-  const direct = brand?.currentSourceVersionId && draft;
-  return <>
-    <p>{started ? '计划还没确认。' : '还没有目标。'}在本账号的定位定稿页查看首月建议，确认后才会保存。</p>
-    <Link prefetch={false} className="inline-flex min-h-11 items-center underline! underline-offset-4"
-      href={direct ? `/app/positioning/${direct.draftId}#positioning-next-step` : '/app/positioning'}>
-      {direct ? '打开定位定稿页' : '去定位页'}</Link>
-  </>;
-}
-
 type Plan = Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'slots'>;
 
 export function SavedPlan({ facts, scope }: { facts: Plan; scope: PlatformScope }) {
-  const { stage, businessId } = facts;
-  if (!stage) return <ReportLink businessId={businessId} started={false} />;
+  const { stage } = facts;
+  if (!stage) return <p>还没有目标。</p>;
   const goals = facts.goals.filter(goal => scope === 'all' || goal.platform === scope);
   if (!goals.length) return <p>这个平台还没有目标。</p>;
   const slots = facts.slots.filter(slot => slot.state !== 'removed' && (scope === 'all' || slot.platforms.includes(scope)));
@@ -54,7 +38,7 @@ export function SavedPlan({ facts, scope }: { facts: Plan; scope: PlatformScope 
         <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
         {slot.state === 'skipped' && <span>已跳过</span>}
       </li>)}</ol>
-    </section> : stage.planRevision === 0 ? <ReportLink businessId={businessId} started /> : <p>当前没有安排。</p>}
+    </section> : stage.planRevision === 0 ? <p>计划还没确认。</p> : <p>当前没有安排。</p>}
   </div>;
 }
 

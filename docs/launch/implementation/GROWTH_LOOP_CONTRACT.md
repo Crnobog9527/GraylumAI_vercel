@@ -78,6 +78,12 @@
 - 一条平台帖只能属于一次投放。换绑要写原因，两边同时重算。
 - 测试站的模拟发布：旧任务的编号以 `sim_` 开头。第一圈在同一事务里创建模拟投放并完成回执，来源为手动，标记 simulated，不关联真实帖子、不创建平台任务、不扣积分。投放留存正文和文案两个版本编号，页面明确标明模拟，不计入实绩。
 
+### 第一圈的互动与模拟回执
+
+- `growth.summary` 请求四参数 `growth_summary` 并开启 `p_engagement`。三参数调用的返回保持原样。新增的 `engagement` 按阶段目标的平台返回 `platform`、`likes`、`comments`、`shares` 及可空的 `rates`。自有账号按平台和帖子去重，排除模拟关联、已清理作品。缺失数据保留 null，真实零值保留 0。
+- 互动只供参考。赞、评论、转发的起步比例为 4%、0.4%、0.47%，乘阶段播放目标后取整。X 无个人比例时仅显示实际，合计不计没有目标的平台。新阶段以此前最近五条触达为正且互动齐全的作品计算三项平均比例，阶段内改目标不重算比例。
+- `growth.simulationReceipt` 用 `businessId` 和 `publicationId` 只读同一账号已成功的模拟投放，返回确认时的正文版号 `contentVersion` 和标题简介版号 `copyVersion`。不对作品加写锁。改稿不改回执，跨品牌、已删和不可用记录不展示。
+
 ## 5. 上游变了，下游怎么变
 
 | 发生了什么 | 会变 | 不会变 |
@@ -95,6 +101,8 @@
 
 ## 6. 复盘到下一条
 
+选择计划条目时，`growth.decideReview` 的 `target` 携带预览时的 `id`、`kind=slot`、`expectedRevision`、`contentVersionId` 和 `copyVersionId`。尚未保存的版本显式传 null。锁定后复核计划和两份稿件，改期、改题或换版按 `GROWTH_VERSION_CONFLICT` 拒绝，重新预览后才能确认。已经成功的同一请求仍返回原回执。
+
 一次采纳只试一处改动，并且指明用在哪个槽位或哪条作品。四处必须是同一件事：用户选的建议、复盘依据、记下的经验、下一条作品。
 它们由同一条 `growth_tries` 串起来，页面不能各自另存一份。下一条发出后，用户确认有没有照做，再记结果。
 
@@ -108,7 +116,7 @@
 - **定位到目标**：`growth.summary`、`growth.acceptGoals`、`growth.saveSlots`，以及 `platformActual`、`goalProgress`、`goalGap`、`reviseWeeks`。目标建议怎么算出来归它。
 - **作品到下一条**：`growth.takeSlot` 及之后的全部写入接口。判断"更好还是更差"的标准归它，约定只保证没照做、没数据的不会算赢。
 - **平台数据修复**：保留 `views` 和 `impressions` 两个字段名，不互相代替；写入 `provider_publish_id`。
-- **新工作区**：只读 `growth.summary`。
+- **新工作区**：用 `growth.summary` 读现状，按需读 `growth.workCopy`、`growth.simulationReceipt`。写入按上面的操作分别确认。
 
 ## 9. 不在本约定里
 

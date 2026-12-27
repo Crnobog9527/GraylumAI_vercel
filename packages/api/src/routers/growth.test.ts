@@ -104,7 +104,7 @@ describe('growth router', () => {
     await expect(f.caller.saveSlots({ ...write, stageId: id(5), expectedPlanRevision: 0, changes: [{ op: 'skip', slotId: id(3) }] })).rejects.toMatchObject(refused);
     await expect(f.caller.decideReview({ ...write, publicationId: id(6), variable: 'opening', change: 'c', metric: 'impressions',
       basis: { watchedVideo: false, comparedPosts: 0, asOf: '2026-12-26T00:00:00Z', facts: [] }, decision: 'accepted',
-      target: { kind: 'slot', id: id(3) }, lessonId: null })).rejects.toMatchObject(refused);
+      target: { kind: 'slot', id: id(3), expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null })).rejects.toMatchObject(refused);
     expect(f.growthCalls()).toEqual([]);
     await f.caller.recordPublication({ ...write, source: 'job', jobId: id(7), contentVersionId: null });
     await f.caller.attachPost({ ...write, publicationId: id(6), postId: null, expectedRevision: 0, reason: 'r' });

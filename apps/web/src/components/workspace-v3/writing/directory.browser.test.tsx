@@ -56,6 +56,9 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await ui(main).toContainText('定位备选 · 未排期');
     await ui(main).toContainText('待定选题');
     await click(/^定了没做\s*1$/);
+    const selected = main.getByRole('button', { name: /^定了没做/ });
+    await selected.hover();
+    await ui(selected).toHaveCSS('background-color', 'rgb(245, 243, 236)');
     await ui(main).toContainText('薄荷新手');
     await ui(main).toContainText('浇水频率');
     expect(await fits()).toBe(true);
@@ -66,6 +69,10 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await ui(main).toContainText('上周');
     await ui(main).toContainText('本周');
     await ui(main).toContainText('模拟发布');
+    await ui(main).toContainText('计划 12月26日 周六');
+    const all = main.getByRole('button', { name: /^全部\s*2$/ });
+    await all.hover();
+    await ui(all).toHaveCSS('background-color', 'rgb(245, 243, 236)');
     await ui(main.getByRole('button',{name:/^已排期\s*0$/})).toBeVisible();
     expect(await fits()).toBe(true);
     await shot('works-directory');

@@ -59,16 +59,19 @@ export function nextSlots(facts: GrowthSummary, pub: GrowthPublication) {
 }
 
 export const change = '开头先说观众能得到什么，再解释怎么做到';
-export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string) {
+export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string,
+  versions?: { contentVersionId: string | null; copyVersionId: string | null }) {
   if (!reviewSources(facts, pub.platform).some(row => row.pub.id === pub.id && row.pub.workItemId === pub.workItemId)
-    || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision))) {
+    || (target?.workItemId && !versions)
+    || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision && slot.workItemId === target.workItemId))) {
     throw new Error('PLAN_CHANGED');
   }
   return reviewDecideInput.parse({
     requestId, businessId: facts.businessId, publicationId: pub.id, variable: 'opening',
     change, metric: PLATFORM_METRIC[pub.platform], lessonId: null, decision: target ? 'accepted' : 'rejected',
     basis: { watchedVideo: false, comparedPosts: 0, asOf: facts.asOf, facts: [] },
-    target: target ? { kind: 'slot', id: target.id } : null,
+    target: target ? { kind: 'slot', id: target.id, expectedRevision: target.revision,
+      contentVersionId: versions?.contentVersionId ?? null, copyVersionId: versions?.copyVersionId ?? null } : null,
   });
 }
 

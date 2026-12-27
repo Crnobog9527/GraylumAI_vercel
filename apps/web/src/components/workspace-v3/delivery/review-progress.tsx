@@ -41,7 +41,8 @@ export function reviewProgress({ facts, view }: LoopPageProps, scope: PlatformSc
     const label = PLATFORMS[platform].name;
     const target = weeks.reduce((n,w) => n + w, 0);
     const mean = actual.complete && matched && posts.length && actual.value !== null ? Math.round(actual.value / posts.length) : null;
-    return { gap, platform, ranked, label, unit, target, actual, mean };
+    const read = days.reduce((n, d) => n + (d.value === null ? 0 : d.posts - d.unread), 0);
+    return { gap, platform, ranked, label, unit, target, actual, mean, read };
   });
 }
 
@@ -133,7 +134,8 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
   const practiced = !truncated && simulated > 0 && !published && !rows.some(r => r.gap.published);
   const target = rows.length === 1 ? fmt(rows[0]!.target) + ' ' + rows[0]!.unit : rows.length ? rows.length + ' 个平台' : '未设置';
   const single = rows.length === 1 ? rows[0] : undefined;
-  const data = single?.mean != null ? '每条 ' + fmt(single.mean) : complete ? '已读 ' + published + ' 条' : '等数据';
+  const read = rows.reduce((n, row) => n + row.read, 0);
+  const data = single?.mean != null ? '每条 ' + fmt(single.mean) : !complete ? '等数据' : read > 0 ? '已读 ' + fmt(read) + ' 条' : '已读取';
   const gap = single ? reason(single) : known ? '分平台看' : '待核对';
   const steps: [string,string,boolean][] = [
     ['定目标', target, !!rows.length],

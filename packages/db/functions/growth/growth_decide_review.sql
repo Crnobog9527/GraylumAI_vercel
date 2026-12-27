@@ -8,9 +8,17 @@ CREATE OR REPLACE FUNCTION public.growth_decide_review(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'decide_review'); b uuid:=(p->>'businessId')::uuid; g growth_publications; sl growth_plan_slots; w uuid; l uuid;
+DECLARE done jsonb; b uuid:=(p->>'businessId')::uuid; g growth_publications; sl growth_plan_slots; w uuid; l uuid;
  accepted boolean:=p->>'decision'='accepted'; said text; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
+ locked_work uuid; body_id uuid; copy_id uuid;
 BEGIN
+ -- Match manual saves, copy saves and publication: lock the target work before the actor.
+ -- If an open slot gains a work in between, reject rather than use an unlocked snapshot.
+ IF accepted AND p#>>'{target,kind}'='slot' THEN
+  SELECT i.work_item_id INTO locked_work FROM growth_plan_slots s JOIN opc_items i ON i.work_item_id=s.work_item_id
+   WHERE s.id=target AND s.actor_id=a AND s.business_id=b FOR NO KEY UPDATE OF i;
+ END IF;
+ done:=growth_begin(a,p,'decide_review');
  IF done IS NOT NULL THEN RETURN done; END IF;
  IF accepted IS NULL OR accepted<>(target IS NOT NULL) OR (NOT accepted AND p->>'lessonId' IS NOT NULL)
   THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
@@ -26,16 +34,27 @@ BEGIN
   IF p#>>'{target,kind}'='slot' THEN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
    IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-   IF sl.state NOT IN ('open','taken') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   IF sl.state NOT IN ('open','taken') OR sl.work_item_id IS DISTINCT FROM locked_work
+    OR sl.revision IS DISTINCT FROM (p#>>'{target,expectedRevision}')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    IF g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
    w:=sl.work_item_id;
+   IF w IS NOT NULL THEN
+    PERFORM growth_copy_access(a,b,w);
+    SELECT id INTO body_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w
+     AND kind=CASE WHEN opc_item_content_type(w)='video' THEN 'script' ELSE 'brief' END ORDER BY version DESC LIMIT 1;
+    SELECT id INTO copy_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
+   END IF;
+   -- Null is a snapshot of a missing version; omitting either field is not a snapshot.
+   IF NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
+    OR body_id IS DISTINCT FROM (p#>>'{target,contentVersionId}')::uuid
+    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   ELSE
    w:=growth_work(a,b,target);
    SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
   END IF;
   IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   -- Advice can only be carried out by something that is not out yet.
-  IF EXISTS(SELECT 1 FROM growth_publications WHERE work_item_id=w AND platform=g.platform AND state IN ('published','unknown'))
+  IF EXISTS(SELECT 1 FROM growth_publications WHERE work_item_id=w AND platform=g.platform AND state IN ('published','unknown','pending'))
    THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE state='accepted' AND (target_slot_id=sl.id OR target_work_item_id=w
     OR (publication_id=g.id AND variable=p->>'variable'))) THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;

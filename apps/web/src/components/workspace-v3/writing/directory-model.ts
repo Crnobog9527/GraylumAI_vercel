@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { monthDay } from '../display-date';
 import { addDays, type GrowthPublication } from '@repo/api/src/shared/growth';
 import type { Slot } from '../delivery/plan';
 import type { PlatformPublication, PlatformScope } from '../workspace-types';
@@ -15,7 +16,7 @@ export function weekLabel(day: string, today: string) {
   if (day === monday) return '本周';
   if (day === addDays(monday, -7)) return '上周';
   if (day === addDays(monday, 7)) return '下周';
-  return day + ' – ' + addDays(day, 6);
+  return monthDay(day) + ' – ' + monthDay(addDays(day, 6));
 }
 
 export function workState(slot: Slot, scope: PlatformScope, item: Work | undefined, publications: GrowthPublication[], history: PlatformPublication[]) {

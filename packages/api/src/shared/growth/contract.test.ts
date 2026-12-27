@@ -34,7 +34,10 @@ describe('growth contract', () => {
   it('ties accepted advice to one exact next step', () => {
     const advice = { ...write, publicationId: id(3), variable: 'ending', change: '结尾留一个问题', metric: '评论', lessonId: null,
       basis: { watchedVideo: false, comparedPosts: 3, asOf: '2026-12-10T00:00:00Z', facts: [{ name: '播放', value: null, source: 'platform' }] } };
-    expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: { kind: 'slot', id: id(5) } })).toBe(true);
+    expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: { kind: 'slot', id: id(5) } })).toBe(false);
+    const target = { kind: 'slot', id: id(5), expectedRevision: 2, contentVersionId: null, copyVersionId: null };
+    expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target })).toBe(true);
+    expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: { ...target, copyVersionId: undefined } })).toBe(false);
     expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: null })).toBe(false);
     expect(ok(reviewDecideInput, { ...advice, decision: 'rejected', target: null })).toBe(true);
     expect(ok(reviewDecideInput, { ...advice, decision: 'rejected', target: { kind: 'slot', id: id(5) } })).toBe(false);

@@ -83,3 +83,20 @@ it('shows two opposite contributions and the real per-work values in the review 
   expect(list).toContain('220 次播放');
   expect(list).toContain('36 次播放');
 });
+
+it('counts reads across platforms independently of plan slots and calendar coverage', () => {
+  const page = fixture();
+  const { facts } = page;
+  facts.slots = [];
+  facts.publications = [];
+  page.view.brand.works = [];
+  facts.goals.push({ ...facts.goals[0]!, id: 'tiktok', platform: 'tiktok' });
+  facts.connections.push({ ...facts.connections[0]!, id: 'b', platform: 'tiktok' });
+  facts.days.push({ ...facts.days[0]!, platform: 'tiktok', posts: 1, value: 0 });
+  const render = () => renderToStaticMarkup(<ReviewProgress page={page} scope="all" next={false} />);
+  expect(render()).toContain('已读 3 条');
+  facts.days = [];
+  expect(render()).toContain('已读取');
+  facts.waiting.push({ platform: 'tiktok', on: null, publications: 1 });
+  expect(render()).toContain('等数据');
+});

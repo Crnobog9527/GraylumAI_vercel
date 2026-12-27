@@ -101,7 +101,10 @@ export const reviewDecideInput = z.object({
   }).strict(),
   decision: z.enum(['accepted', 'rejected']),
   /** Accepted advice names the exact next step: a plan slot or a work. */
-  target: z.object({ kind: z.enum(['slot', 'work']), id }).strict().nullable(),
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('slot'), id, expectedRevision: revision, contentVersionId: id.nullable(), copyVersionId: id.nullable() }).strict(),
+    z.object({ kind: z.literal('work'), id }).strict(),
+  ]).nullable(),
   /** The lesson this try tests again; null starts a new one. */
   lessonId: id.nullable(),
 }).strict().refine(value => value.decision === 'accepted' ? value.target !== null : value.target === null && value.lessonId === null,

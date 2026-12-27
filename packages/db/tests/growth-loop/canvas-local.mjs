@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { localDb, root } from '../runtime-view-perf/local-db.mjs';
 import { tools } from './fixtures.mjs';
+import { verifyLoopGuards } from './loop-guards.mjs';
 
 const db = await localDb();
 try {
@@ -62,17 +63,51 @@ try {
     await refused(reopen(other, m.business), 'GROWTH_NOT_FOUND');
     await refused(reopen(m, other.business), 'GROWTH_NOT_FOUND');
     const versions = { contentVersion: body.version, copyVersion: copy.version };
+    await verifyLoopGuards({ c, svc, v, m, pub, versions, reopen, secondTab, workItemId, post, summary, platform, plannedOn });
     assert.deepEqual(await reopen(m, m.business), versions);
     await save(body);
     assert.deepEqual(await reopen(m, m.business), versions);
     const change = 'Ask a question first';
-    await run('decide_review', m, { publicationId: pub.id, variable: 'opening', change, metric: 'views',
-      basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted',
-      target: { kind: 'slot', id: next }, lessonId: null });
-    const second = await run('start_work', m, { ...start, requestId: randomUUID(), slotId: next, title: 'Follow up' });
+    const decision = { publicationId: pub.id, variable: 'opening', change, metric: 'views',
+      basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted', lessonId: null };
+    const target = { kind: 'slot', id: next, expectedRevision: 1, contentVersionId: null, copyVersionId: null };
+    const decide = (snapshot, extra = {}) => run('decide_review', m, { ...decision, target: snapshot, ...extra });
+    // R06. Another tab reschedules B, then changes the topic while the old preview remains open.
+    const tomorrow = await v("SELECT to_char($1::date+1,'YYYY-MM-DD') v", [plannedOn]);
+    const edit = (expectedPlanRevision, title) => run('save_slots', m, { stageId, expectedPlanRevision,
+      changes: [{ op: 'edit', slotId: next, slot: { platforms: [platform], plannedOn: tomorrow, title, direction: 'Story' } }] }, secondTab);
+    await edit(1, 'Plan');
+    await refused(decide(target), 'GROWTH_VERSION_CONFLICT');
+    await edit(2, 'Follow up');
+    await refused(decide({ ...target, expectedRevision: 2 }), 'GROWTH_VERSION_CONFLICT');
+    await refused(decide({ kind: 'slot', id: next }), 'GROWTH_VERSION_CONFLICT');
+    const current = { ...target, expectedRevision: 3 };
+    const accepted = { requestId: randomUUID() };
+    const result = await decide(current, accepted);
+    const second = await run('start_work', m, { ...start, requestId: randomUUID(), slotId: next, expectedRevision: 3, title: 'Follow up' });
+    assert.deepEqual(await decide(current, accepted), result, 'the original confirmation still replays after the slot is taken');
     const [lesson] = (await summary(m)).tries;
     assert.equal(lesson.targetWorkItemId, second.workItemId);
     assert.equal(lesson.change, change);
+    await run('settle_try', m, { tryId: lesson.id, expectedRevision: lesson.revision, result: { kind: 'withdrawn' } });
+    // Neither content nor packaging changes bump the plan revision. Both snapshots must still match.
+    const b = second.workItemId;
+    const draft = { ...target, expectedRevision: 4 };
+    const saveB = (parent = null) => svc("SELECT opc_content_manual_save($1,$2,$3,$4,$5,'brief','final','title','text') v",
+      [m.a,b,randomUUID(),parent?.version ?? 0,parent?.id ?? null], secondTab);
+    const firstBody = await saveB();
+    await refused(decide(draft), 'GROWTH_VERSION_CONFLICT');
+    const bCopy = await run('save_copy', m, { workItemId: b, expectedVersion: 0, title: 'Title' }, secondTab);
+    const beforeEdit = { ...draft, contentVersionId: firstBody.id, copyVersionId: bCopy.id };
+    const newBody = await saveB(firstBody);
+    await refused(decide(beforeEdit), 'GROWTH_VERSION_CONFLICT');
+    const newCopy = await run('save_copy', m, { workItemId: b, expectedVersion: 1, description: 'New description' }, secondTab);
+    const afterBody = { ...beforeEdit, contentVersionId: newBody.id };
+    await refused(decide(afterBody), 'GROWTH_VERSION_CONFLICT');
+    assert.equal((await summary(m)).tries.filter(t => t.state === 'accepted').length, 0);
+    const refreshed = { ...afterBody, copyVersionId: newCopy.id };
+    assert.equal((await decide(refreshed)).targetWorkItemId, b);
+    await refused(decide(refreshed), 'GROWTH_TARGET_TAKEN');
     await erase(m, workItemId);
     await refused(reopen(m, m.business), 'GROWTH_NOT_FOUND');
   } finally { await secondTab.end(); }

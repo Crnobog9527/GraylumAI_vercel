@@ -31,6 +31,7 @@ const fixture = `
   trpc.growth.summary.useQuery = input => {
     const [, setVersion] = useSummaryState(0);
     refresh = () => setVersion(v => v + 1);
+    const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
     return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
       publications: reviewing || failed ? platforms.map(platform => ({
@@ -39,7 +40,7 @@ const fixture = `
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
       })) : [],
       slots: [
-        { id: '${id(7)}', workItemId: null, revision: 1, title: '周日手作', state: 'open', plannedOn: '2026-12-27', platforms: ['instagram'] },
+        { id: '${id(7)}', workItemId: null, revision: moved ? 2 : 1, title: '周日手作', state: 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: ['instagram'] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
       ]
     });
@@ -50,6 +51,9 @@ const fixture = `
   } }) };
   trpc.growth.simulatePublication = { useMutation: () => ({ mutateAsync: async cmd => {
     log.push(cmd);
+    if (args.has('move') && localStorage.getItem('moved') && cmd.target?.expectedRevision !== 2) {
+      throw new Error('GROWTH_VERSION_CONFLICT');
+    }
     if (args.has('refuse')) {
       item.content[0] = { ...item.content[0], version: 4, id: '${id(10)}', body: '另一个窗口刚保存的新稿' };
       throw new Error('GROWTH_VERSION_CONFLICT');
@@ -88,7 +92,7 @@ it('reviews the selected date and rechecks then reuses the identical simulation 
     await browserExpect(page.getByRole('heading', { name: '2027年1月' })).toBeVisible();
     await click('今天');
     await click('周');
-    await click('2026-12-26 · Instagram · 周末手作 · 计划');
+    await click('12月26日 周六 · Instagram · 周末手作 · 计划');
     await browserExpect(page.getByText('已存的正文')).toHaveCount(0);
     await browserExpect(page.getByText('已保存正文 · 第 3 版')).toBeVisible();
     await click('预览模拟发布');
@@ -114,7 +118,7 @@ it('reviews the selected date and rechecks then reuses the identical simulation 
     await click('重试同一决定');
     await browserExpect(page.getByRole('button', { name: '重试同一决定' })).toBeVisible();
     const decisions = await read();
-    expect(decisions[0]).toMatchObject({ publicationId: id(6), target: { kind: 'slot', id: id(7) },
+    expect(decisions[0]).toMatchObject({ publicationId: id(6), target: { kind: 'slot', id: id(7), expectedRevision: 1, contentVersionId: null, copyVersionId: null },
       decision: 'accepted', basis: { watchedVideo: false, comparedPosts: 0, facts: [] } });
     expect(decisions).toEqual([decisions[0], 'check', decisions[0], 'check']);
     expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -221,7 +225,7 @@ it('shows previous receipts and accepted advice without offering any new writes 
     await browserExpect(main).toContainText('尚未发布');
     await browserExpect(writes).toHaveCount(0);
     await main.getByRole('button', { name: '收起作品卡' }).click({ timeout: 4000 });
-    await main.getByRole('button', { name: '2026-12-27 · Instagram · 周日手作 · 计划' }).click({ timeout: 4000 });
+    await main.getByRole('button', { name: '12月27日 周日 · Instagram · 周日手作 · 计划' }).click({ timeout: 4000 });
     await browserExpect(main).toContainText('尚未开始');
     await browserExpect(writes).toHaveCount(0);
     await page.goto(base + 'schedule&receipt&accepted');
@@ -246,7 +250,7 @@ it('distinguishes simulated, real and unresolved results across platforms withou
   try {
     page.setDefaultTimeout(4000);
     const base = ORIGIN + '/app/workspace?business=' + businessId + '&tab=schedule&platform=all&receipt&multi';
-    const chip = (status: string) => page.getByRole('button', { name: '2026-12-26 · Instagram、TikTok · 周末手作 · ' + status });
+    const chip = (status: string) => page.getByRole('button', { name: '12月26日 周六 · Instagram、TikTok · 周末手作 · ' + status });
     const dialog = page.getByRole('dialog', { name: '作品卡' });
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
     await page.goto(base);
@@ -344,7 +348,7 @@ it('re-reads a stale preview and never offers a replay after an explicit refusal
     await page.goto(base + 'review');
     await click('预览下一条');
     await click('确认采纳');
-    await browserExpect(page.getByText('未保存。记录已更新，请重新核对。')).toBeVisible();
+    await browserExpect(page.getByText('未保存。下一条的安排有变化，请重新预览。')).toBeVisible();
     await browserExpect(page.getByText('重试同一决定')).toHaveCount(0);
     await page.goto(base + 'review&accepted');
     await click('撤回采纳');
@@ -372,6 +376,33 @@ it('renders each hour and an untimed plan together with the actual off-grid publ
     await page.goto(base + 'review');
     await page.getByRole('button', { name: '查看练习建议' }).click();
     await browserExpect(page.getByRole('main')).toContainText('Instagram · 单条复盘');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30000);
+
+it('refuses a rescheduled target from a second tab and requires a fresh preview', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const base = ORIGIN + '/app/workspace?business=' + businessId + '&slot=' + id(5) + '&move&commit&platform=all&tab=review';
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto(base);
+    await button('预览下一条').click();
+    await browserExpect(page.getByRole('main')).toContainText('将带到 12月27日 周日');
+    const other = await page.context().newPage();
+    await other.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
+    await other.goto(ORIGIN);
+    await other.evaluate(() => localStorage.setItem('moved', 'yes'));
+    await button('确认采纳').click();
+    await browserExpect(page.getByRole('alert')).toContainText('下一条的安排有变化，请重新预览');
+    await browserExpect(button('确认采纳')).toHaveCount(0);
+    await browserExpect(page.getByRole('combobox')).toContainText('12月28日 周一');
+    await button('预览下一条').click();
+    await browserExpect(page.getByRole('main')).toContainText('将带到 12月28日 周一');
+    await button('确认采纳').click();
+    await browserExpect(page.getByRole('main')).toContainText('已带到 12月28日 周一');
     expect(errors).toEqual([]);
   } finally {
     await close();

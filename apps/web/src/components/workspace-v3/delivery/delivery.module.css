@@ -143,7 +143,7 @@
 .days[data-week=true] .day:nth-child(8n) {border-right:none;}
 .days[data-week=true] time {margin-left:5px;}
 .days[data-week=true] time[aria-current=date] {font-weight:600; color:#262626;}
-.days .hour {border-top:1px solid #ededed; text-align:right; font-variant-numeric:tabular-nums;}
+.days .hour {white-space:nowrap; padding-inline:4px; border-top:1px solid #ededed; text-align:right; font-variant-numeric:tabular-nums;}
 .day time {width:max-content;min-width:26px;padding-inline:4px;border-radius:13px;}
 .results .platform {display:inline-flex;align-items:center;gap:6px;margin-right:0;}
 .results .row > .warning + button {margin-left:auto;}
@@ -153,6 +153,6 @@
   .days[data-week=true] {grid-template-columns:38px repeat(7,minmax(0,1fr));}
   .days[data-week=true] time {display:block;margin:0;font-size:10px;}
   .days[data-week=true] .day {padding:1px;}
-  .days .hour {font-size:10px;}
+  .days .hour {font-size:10px; padding-inline:2px;}
   .day time {font-size:10px;width:auto;min-width:0;padding:0;}
 }

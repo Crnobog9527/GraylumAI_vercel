@@ -19,6 +19,11 @@ type Props = { page: LoopPageProps; slots: Slot[] };
 const directionOf = (slot: Slot) => slot.direction?.trim() || '方向待定';
 const directions = (slots: Slot[]) => [...new Set(slots.map(directionOf))];
 
+function DirectionDot({ slot, palette }: { slot: Slot; palette: string[] }) {
+  const color = directionColor(slot.direction?.trim() || null, palette);
+  return <span className={s.dot} style={{ background: color.border }} />;
+}
+
 function Platforms({ ids }: { ids: PlatformId[] }) {
   return <span className={s.platforms}>{ids.map(p => <span key={p} aria-label={PLATFORMS[p].name} title={PLATFORMS[p].name}>
     <PlatformIcon platform={p} size={16} /></span>)}</span>;
@@ -75,11 +80,12 @@ export function TopicDirectory({ page, slots, brief }: Props & { brief: Brief })
       <Tabs labels={labels} states={states} value={tab} change={setTab} />
       {!slots.length && <p className={s.empty}>还没有可用的安排。<button onClick={() => page.open('goals')}>查看目标和计划</button></p>}
       <div className={s.columns}>
-        {directions(slots).map(direction => {
+        {directions(slots).map((direction, _, palette) => {
           const items = slots.filter(slot => directionOf(slot) === direction);
           const shown = items.filter(slot => topicState(slot) === tab);
           return <section className={s.column} key={direction}>
-            <header><i><Lightbulb size={17} /></i><b>{direction}</b>
+            <header><i><Lightbulb size={17} /></i><b>
+              <DirectionDot slot={items[0]!} palette={palette} />{direction}</b>
               <small>已做 {items.filter(slot => slot.workItemId).length} 条</small></header>
             {shown.map(slot => <TopicCard key={slot.id} page={page} brief={brief} slot={slot} />)}
             {!shown.length && <p className={s.none}>{tab === labels[2] ? '还没做过' : tab === labels[1] ? '还没有定下的' : '暂无待定选题'}</p>}
@@ -116,7 +122,9 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
   const [direction, filter] = useState('');
   const choices = directions(slots);
   const selected = choices.includes(direction) ? direction : '';
-  const pending = planSlots(facts, view.platform).filter(slot => !slot.workItemId);
+  const plan = planSlots(facts, view.platform);
+  const palette = directions(plan);
+  const pending = plan.filter(slot => !slot.workItemId);
   const works = slots.filter(slot => !selected || directionOf(slot) === selected).map(slot => {
     const item = findWork(data, facts.businessId, slot.workItemId!);
     const history = view.brand.works.find(work => work.id === slot.workItemId)?.publications ?? [];
@@ -150,10 +158,11 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
           <button className={s.workRow} onClick={() => open('works', slot.id)}>
             <span className={s.thumb}>{platforms.includes('youtube') ? <Video size={15} /> : <FileText size={15} />}</span>
             <b>{title}</b>
-            <span className={s.direction}><i style={{ background: directionColor(slot.direction, choices).border }} />{directionOf(slot)}</span>
+            <span className={s.direction}>
+              <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
             <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />
-            <time dateTime={slot.plannedOn}>计划 {slot.plannedOn.slice(5)}</time>
+            <time dateTime={slot.plannedOn}>计划 {displayDate(slot.plannedOn)}</time>
             <span className={s.tag}>{badge}</span>
           </button>
           {confirmation && <button className={s.review} onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}

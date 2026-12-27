@@ -9,7 +9,7 @@ import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
 import { calendar, calendarEntries, planSlots, priorityRow, shift, slotName, type Slot } from './plan';
-import { displayDate } from '../display-date';
+import { displayDate, monthDay } from '../display-date';
 import { PublishPanel } from './publish';
 import { Review } from './review';
 import s from './delivery.module.css';
@@ -47,10 +47,6 @@ function WorkDialog({ slot, close, initialPlatform, ...props }: LoopPageProps & 
         </div>}
     </div>
   </dialog>;
-}
-
-function monthDay(day: string) {
-  return Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日';
 }
 
 function Schedule(props: LoopPageProps) {
@@ -123,10 +119,10 @@ function Schedule(props: LoopPageProps) {
                 const done = status === '模拟成功' || status === '已发布';
                 const warning = !done && status !== '计划';
                 const color = directionColor(row.direction, directions);
-                const title = [date + (clock ? ' ' + clock : ''),
+                const title = [displayDate(date) + (clock ? ' ' + clock : ''),
                   targets.map(t => PLATFORMS[t.platform].name).join('、'), slotName(row), status].join(' · ');
                 return <button type="button" className={s.chip} key={row.id + targets[0]!.platform}
-                  aria-label={title} title={title.replace(date, displayDate(date))}
+                  aria-label={title} title={title}
                   style={{ background: status === '已发布' ? color.done : color.plan, color: warning ? '#9a4320' : color.text,
                     borderColor: warning ? '#b4532a' : color.border }}
                   data-planned={status === '计划' || status === '模拟成功'} aria-pressed={picked === row.id}

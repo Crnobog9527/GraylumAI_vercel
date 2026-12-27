@@ -49,7 +49,7 @@ it('only lets a simulated success suggest a later compatible slot with no pendin
   expect(() => decision(facts, pub, slot(7, { revision: 2 }), id(8))).toThrow();
   expect(() => decision(facts, pub, slot(2), id(8))).toThrow();
   expect(decision(facts, pub, slot(7), id(8))).toMatchObject({
-    target: { kind: 'slot', id: id(7) }, requestId: id(8), decision: 'accepted', metric: 'impressions',
+    target: { kind: 'slot', id: id(7), expectedRevision: 1, contentVersionId: null, copyVersionId: null }, requestId: id(8), decision: 'accepted', metric: 'impressions',
     basis: { watchedVideo: false, comparedPosts: 0, facts: [] }, variable: 'opening',
   });
   expect(decision(facts, pub, null, id(9))).toMatchObject({ decision: 'rejected', target: null });

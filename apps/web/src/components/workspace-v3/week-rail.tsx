@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { monthDay, displayDate } from './display-date';
 import { Check, ChevronRight } from 'lucide-react';
 import { addDays, assertWeeks, goalGap, goalProgress, platformActual, PLATFORM_METRIC, stageDay, STAGE_DAYS } from '@repo/api/src/shared/growth';
 import { deliveryRows, planSlots, priorityRow, slotName } from './delivery/plan';
@@ -66,9 +67,8 @@ function stageResults({ facts, view }: Input) {
 }
 
 const gapLabel = (gap: number) => gap ? '比计划' + (gap > 0 ? '多 ' : '少 ') + formatNumber(Math.abs(gap)) : '与计划持平';
-const dayLabel = (date: string) => Number(date.slice(5, 7)) + '月' + Number(date.slice(8)) + '日';
-const timing = (date: string, today: string) => date < today ? dayLabel(date) + '应发'
-  : date === today ? '今天发' : date === addDays(today, 1) ? '明天发' : dayLabel(date) + '发';
+const timing = (date: string, today: string) => date < today ? monthDay(date) + '应发'
+  : date === today ? '今天发' : date === addDays(today, 1) ? '明天发' : monthDay(date) + '发';
 
 export function WeekRail(props: LoopPageProps) {
   const { facts: { stage, today }, open } = props;
@@ -117,7 +117,7 @@ export function WeekRail(props: LoopPageProps) {
         const done = items.length > 0 && items.every(slot => slot.done);
         const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';
         const status = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
-        return <button key={date} type="button" aria-label={date + ' · ' + status} title={dayLabel(date) + status}
+        return <button key={date} type="button" aria-label={displayDate(date) + ' · ' + status} title={monthDay(date) + status}
           aria-current={date === today ? 'date' : undefined}
           onClick={() => open('schedule', items.length === 1 ? items[0].id : null, undefined, date)}>
           <small>{'日一二三四五六'[new Date(date).getUTCDay()]}</small>

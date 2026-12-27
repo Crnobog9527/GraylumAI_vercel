@@ -26,5 +26,5 @@
 .delta[data-negative=true] strong {color:#9a4320;}
 .delta > div {grid-column:1 / -1;position:relative;background:#f3f1ed;border-radius:4px;height:6px;}
 .delta > div::before {content:'';position:absolute;left:50%;top:-2px;height:10px;border-left:1px solid #96928a;}
-.delta i {position:absolute;left:50%;height:100%;border-radius:3px;background:#588371;}
+.delta i {position:absolute;left:50%;height:100%;border-radius:3px;background:#d1b06a;}
 .delta[data-negative=true] i {left:auto;right:50%;background:#9a4320;}

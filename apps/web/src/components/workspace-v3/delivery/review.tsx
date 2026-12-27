@@ -8,6 +8,7 @@ import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { change, decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
+import { findWork } from '../writing/model';
 import { displayDate } from '../display-date';
 import { checkedWrite, type Outcome } from './write';
 import s from './delivery.module.css';
@@ -85,8 +86,9 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
 }) {
   const candidates = nextSlots(facts, pub);
   const [slotId, select] = useState(candidates[0]?.id);
-  const target = candidates.find(slot => slot.id === slotId) ?? candidates[0];
-  const [preview, setPreview] = useState<string | null>(null);
+  const target = candidates.find(slot => slot.id === slotId);
+  const [preview, setPreview] = useState<{ slot: Slot; contentVersionId: string | null; copyVersionId: string | null } | null>(null);
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<'ready' | 'saving' | Outcome['state']>('ready');
   const [error, setError] = useState<string>();
   const pending = useRef(false);
@@ -117,15 +119,41 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
   if (prior?.state === 'rejected') return <p>没有采纳，原计划保持不变。</p>;
   if (prior?.state === 'settled') return <p>这次尝试已结束。</p>;
   if (readOnly) return <p>{prior?.state === 'withdrawn' && '已撤回。'}订阅后可以为下一条采纳建议。</p>;
+  const showPreview = async (slot: Slot) => {
+    setError(undefined);
+    if (!slot.workItemId) {
+      setPreview({ slot, contentVersionId: null, copyVersionId: null });
+      return;
+    }
+    setLoading(true);
+    try {
+      const [library, saved] = await Promise.all([
+        utils.opc.library.fetch({ search: '', from: null, to: null }, { staleTime: 0 }),
+        utils.growth.workCopy.fetch({ businessId: facts.businessId, workItemId: slot.workItemId }, { staleTime: 0 }),
+      ]);
+      const work = findWork(library, facts.businessId, slot.workItemId);
+      if (!work?.sourceAvailable) {
+        setError('下一条作品已不可用，请重新选择。');
+        return;
+      }
+      const kind = work.contentType === 'video' ? 'script' : 'brief';
+      const body = work.content.filter(row => row.kind === kind).sort((a, b) => b.version - a.version)[0];
+      setPreview({ slot, contentVersionId: body?.id ?? null, copyVersionId: saved.copy?.id ?? null });
+    } catch {
+      setError('暂时无法核对下一条的稿件版本，请重新预览。');
+    } finally {
+      setLoading(false);
+    }
+  };
   const respond = async (slot: Slot | null) => {
     if (pending.current) return;
     pending.current = true;
     setStatus('saving');
     setError(undefined);
     const result = await checkedWrite(() => {
-      command.current ??= decision(facts, pub, slot, crypto.randomUUID());
+      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined);
       return save.mutateAsync(command.current);
-    }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }));
+    }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }), slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
     if (result.state === 'refused') {
       command.current = null;
@@ -134,30 +162,33 @@ function Suggestion({ pub, facts, open, prior, readOnly }: LoopPageProps & {
       setStatus('ready');
     } else setStatus(result.state);
   };
-  const key = target && target.id + ':' + target.revision;
+  const changed = preview && (target?.id !== preview.slot.id || target.revision !== preview.slot.revision
+    || target.workItemId !== preview.slot.workItemId || target.plannedOn !== preview.slot.plannedOn);
   return <div className={s.suggestion}>
     <h3>下一条只试一处</h3>
     {basis}
     {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {error && <p role="alert" className={s.warning}>未保存。{error}</p>}
+    {changed && status === 'ready' && <p role="alert" className={s.warning}>下一条的安排有变化，请重新预览。</p>}
     {status === 'confirmed' ? <p role="status">决定已保存，刷新后查看。</p> : status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
       <p role="alert">未收到明确回复，还没确认是否保存。</p>
       <button type="button" onClick={() => respond(null)}>重试同一决定</button>
-    </> : target && key === preview ? <>
+    </> : loading ? <p role="status">核对下一条的稿件版本…</p> : target && preview && !changed ? <>
       <p>将带到 {displayDate(target.plannedOn)} 的「{slotName(target)}」，同时记为待验证的经验。选题和日期不变。</p>
       <div className={s.row}>
         <button type="button" onClick={() => setPreview(null)}>返回</button>
-        <button className={s.main} type="button" onClick={() => respond(target)}>确认采纳</button>
+        <button className={s.main} type="button" onClick={() => respond(preview.slot)}>确认采纳</button>
       </div>
     </> : <>
-      {target ? <label>用在哪一条
-        <select value={target.id} onChange={e => select(e.target.value)}>
+      {candidates.length ? <label>用在哪一条
+        <select value={target?.id ?? ''} onChange={e => { setPreview(null); setError(undefined); select(e.target.value); }}>
+          {!target && <option disabled value="">请重新选择下一条</option>}
           {candidates.map(row => <option key={row.id} value={row.id}>{displayDate(row.plannedOn)} · {slotName(row)}</option>)}
         </select>
       </label> : <p>当前平台没有可用的下一条安排。</p>}
       <div className={s.row}>
         <button type="button" onClick={() => respond(null)}>不采纳</button>
-        {target && <button className={s.main} type="button" onClick={() => setPreview(key)}>预览下一条</button>}
+        {target && <button className={s.main} type="button" onClick={() => void showPreview(target)}>预览下一条</button>}
       </div>
     </>}
   </div>;
