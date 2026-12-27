@@ -114,7 +114,8 @@ function ReviewDialog({ page, saving, title, children }: {
     onClick={event => { if (backdrop.current && event.target === event.currentTarget) close(); }}>
     <header>
       <h2 ref={heading} tabIndex={-1} id={label} title={title}>复盘 · {title}</h2>
-      {page.reviewLibraryHref && !saving && <Link className={s.library} prefetch={false} href={page.reviewLibraryHref}>
+      {page.reviewLibraryHref && !saving && <Link className={s.library} prefetch={false} href={page.reviewLibraryHref}
+        replace={!window.navigation}>
         <BookOpen aria-hidden="true" size={15} />资料库
       </Link>}
       <button type="button" aria-label="关闭单条复盘" onClick={close} disabled={saving}><X size={16} /></button>

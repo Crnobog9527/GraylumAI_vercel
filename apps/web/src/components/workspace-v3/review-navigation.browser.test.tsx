@@ -4,7 +4,6 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab, ORIGIN } from './__tests__/workspace-test-harness';
 import { workspaceReturn } from './library-route';
 
-
 const business = '60000000-0000-4000-8000-000000000001';
 const source = '60000000-0000-4000-8000-000000000002';
 const target = '60000000-0000-4000-8000-000000000003';
@@ -13,7 +12,7 @@ const brand = { id: business, name: '陶艺', asOf: '2026-12-26', works: [],
   platforms: platforms.map(platform => ({ platform, name: '陶艺', handle: null, fans: 30, weekNewFans: null, readOn: null })) };
 const summary = { source: 'live', brands: [brand] };
 const path = '/app/workspace?business=' + business + '&tab=';
-const url = (tab:string, slot?:string) => ORIGIN + path + tab + '&platform=instagram' + (slot ? '&slot=' + slot : '');
+const url = (tab: string, slot?: string) => ORIGIN + path + tab + '&platform=instagram' + (slot ? '&slot=' + slot : '');
 const fixture = `
   const summary = trpc.growth.summary.useQuery;
   const platform = 'instagram';
@@ -105,3 +104,24 @@ it('keeps the slot on reload and library return, and dismisses without reopening
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('uses one entry for the review and library when adjacent history is unavailable', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
+    await page.goto(url('works'));
+    await page.getByRole('button', { name: '看复盘' }).click({ timeout: 4000 });
+    const dialog = page.getByRole('dialog', { name: /复盘 · 手作杯/ });
+    await dialog.getByRole('link', { name: '资料库' }).click({ timeout: 4000 });
+    await ui(page).toHaveURL(/\/app\/library\?/);
+    const target = new URL(page.url()).searchParams.get('returnTo');
+    expect(target).toBe(url('review', source).slice(ORIGIN.length));
+    await page.evaluate(destination => location.replace(destination!), target);
+    await ui(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await ui(page).toHaveURL(url('review'));
+    await page.goBack();
+    await ui(page).toHaveURL(url('works'));
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 16000);
