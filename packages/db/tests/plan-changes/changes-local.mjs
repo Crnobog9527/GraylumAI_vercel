@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {Client} from 'pg';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
+import {erase} from '../content-erasure/cases.mjs';
 import {brand} from '../platform-position/delivery.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
@@ -150,6 +151,111 @@ try {
       expectedRevision:1,bindingId:goals.find(g=>g.platform==='youtube').bindingId});
     return {slot,workItemId};
   };
+  const detach=slot=>query("update growth_plan_slots set state='removed',work_item_id=null,revision=revision+1 where id=$1",[slot]);
+  // Isolate each scenario while exercising the same preview and commit paths.
+  const scenario=async fn=>{
+    await query('begin');
+    try { await fn(); } finally { await query('rollback'); }
+  };
+  await scenario(async()=>{
+    const late=await day(-1);
+    const [postpone,rename,skipped]=[id(),id(),id()];
+    await save(await advance([add(postpone),add(rename),add(skipped)]));
+    await query("update growth_stages set starts_on=starts_on-10 where id=$1",[stageId]);
+    await query("update growth_plan_slots set planned_on=$2 where id=any($1)",[[postpone,rename,skipped],late]);
+    const batch=await save(await advance([
+      edit(postpone,{...fields,plannedOn:await day(3)},1),
+      edit(rename,{...fields,plannedOn:late,title:'改题'},1),
+      await skip(skipped),edit(other,fields,await slotRev(other)),
+    ]));
+    await save(undo(batch));
+    for(const k of [postpone,rename,skipped]){
+      const restored=await row(k);
+      assert.equal(restored.planned_on,late);
+      assert.equal(restored.title,title);
+      assert.equal(restored.state,'open');
+    }
+    assert.equal((await row(other)).planned_on,next);
+    const direct=await makeWork();
+    await detach(direct.slot);
+    await save({businessId,workId:direct.workItemId,revision:1,reminderOn:next});
+    await query("update opc_work_ui set reminder_on=$2 where work_item_id=$1",[direct.workItemId,late]);
+    const clear=await save({businessId,workId:direct.workItemId,revision:2,reminderOn:null});
+    await save(undo(clear));
+    assert.equal(await scalar('select reminder_on::text from opc_work_ui where work_item_id=$1',[direct.workItemId]),late);
+    await assert.rejects(preview(await advance([add(id(),{...fields,plannedOn:late})])),/GROWTH_INPUT_INVALID/);
+  });
+  console.log('PASS F41 overdue mixed batch and expired direct reminder can be restored');
+
+  await scenario(async()=>{
+    const subject=id(),mate=id(),secret='被删作品的原题';
+    const cmd=await prepare(await advance([add(subject,{...fields,title:secret}),add(mate)]));
+    await submit(cmd);
+    const changed=await save(await advance([edit(subject,{...fields,title:'开作前新题'},1)]));
+    await save(undo(changed));
+    const {workItemId}=await call('start_work',{businessId,requestId:id(),platform:'youtube',title:secret,
+      slotId:subject,expectedRevision:await slotRev(subject),bindingId:goals.find(g=>g.platform==='youtube').bindingId});
+    await erase(c,{actor:a},'artifact',workItemId);
+    assert.equal((await row(subject)).title,null);
+    assert.equal((await row(mate)).title,title);
+    assert.equal(await scalar(`select count(*)::int from growth_plan_changes where actor_id=$1 and
+      ($2=any(slots) or position($3 in before_state::text||after_state::text)>0)`,[a,subject,secret]),0);
+    assert.equal(await scalar('select deleted from growth_requests where actor_id=$1 and request_id=$2',[a,cmd.requestId]),true);
+    assert.deepEqual(await lookup(),saved);
+    await assert.rejects(rpc(c,'growth_plan_receipt',a,businessId,cmd.requestId),/GROWTH_NOT_FOUND/);
+  });
+  console.log('PASS X2 real work deletion scrubs pre-handoff changes, inverse and receipt while retaining sibling');
+
+  await scenario(async()=>{
+    const planned=await makeWork(),direct=await makeWork();
+    await detach(direct.slot);
+    const remind=(revision,reminderOn)=>({businessId,workId:direct.workItemId,revision,reminderOn});
+    const original=await save(remind(1,next));
+    const {step,field,schema}=(await readPos({action:'read'})).fields[0];
+    const change={action:'brand',sourceId:first.versionId,include:[],reviewed:true,
+      overrides:{fields:[{step,field,schema,value:'定位更新'}]}};
+    await call('position_confirm',{businessId,change,requestId:id(),previewHash:(await readPos(change)).previewHash});
+    const updated=await readPos({action:'read'});
+    assert.notEqual(updated.brandId,first.versionId);
+    const taken=async (plannedOn,reminderEnabled)=>advance([edit(planned.slot,
+      {plannedOn,reminderEnabled,title:'来源作品',direction:null,platforms:['youtube']},await slotRev(planned.slot))]);
+    // A reminder is not a new goal. No reconfirmation needed, even before goal migration.
+    await save(await taken(next,false));
+    assert.equal((await row(planned.slot)).reminder_enabled,false);
+    const goalVersions=await scalar("select jsonb_object_agg(platform,version) from (select platform,max(version) version from growth_goals where stage_id=$1 group by platform) g",[stageId]);
+    const latestGoals=updated.accounts.map(({platform,bindingId})=>({platform,bindingId,weeks:[100,200,300,400],
+      positioningVersionId:updated.brandId,expectedVersion:goalVersions[platform],source:'user',reconfirm:true}));
+    await call('accept_goals',{requestId:id(),businessId,stage:{...stage,expectedRevision:(await readStage()).revision},goals:latestGoals});
+    await query('savepoint old_undo');
+    await assert.rejects(preview(undo(original)),/GROWTH_VERSION_CONFLICT/);
+    await query('rollback to old_undo');
+    await save(remind(2,null));
+    await save(await taken(fields.plannedOn,false));
+    assert.equal((await row(planned.slot)).planned_on,fields.plannedOn);
+    assert.equal(await scalar('select reminder_on from opc_work_ui where work_item_id=$1',[direct.workItemId]),null);
+    await rpc(c,'opc_work_ui_change',a,id(),planned.workItemId,1,'archive',null);
+    assert.equal((await calendar()).slots.find(s=>s.slotId===planned.slot).reason,'protected');
+    await assert.rejects(preview(await taken(next,true)),/GROWTH_NOT_FOUND/);
+  });
+  console.log('PASS F41 updated positioning permits old work reminders without reviving stale undo or archived work');
+
+  await assert.rejects(preview(await advance([add(id(),{...fields,plannedOn:'2026-02-31'})])),/GROWTH_INPUT_INVALID/);
+  await assert.rejects(preview(await advance([add(id())],[{platform:'youtube',version:3,total:9999999999}])),/GROWTH_GOAL_INVALID/);
+  await assert.rejects(submit({businessId,stageId,requestId:id(),changes:{}}),/GROWTH_INPUT_INVALID/);
+  await assert.rejects(call('save_slots',{businessId:id(),stageId,requestId:id(),changes:[]}),/GROWTH_NOT_FOUND/);
+  await scenario(async()=>{
+    const later=await scalar(`insert into growth_stages(actor_id,business_id,number,starts_on,time_zone)
+      values($1,$2,2,$3,'UTC') returning id`,[a,businessId,await day(40)]);
+    const cmd={businessId,stageId:later,expectedPlanRevision:0,requestId:id(),
+      changes:[{op:'add',slotId:id(),slot:{...fields,plannedOn:await day(41)}}]};
+    const firstResult=await call('save_slots',cmd);
+    await query('update opc_businesses set archived_at=now() where id=$1',[businessId]);
+    assert.deepEqual(await call('save_slots',cmd),firstResult);
+    await query('update opc_businesses set archived_at=null where id=$1',[businessId]);
+    await assert.rejects(oldSave([{op:'add',slotId:cmd.changes[0].slotId,slot:fields}]),/GROWTH_INPUT_INVALID/);
+  });
+  console.log('PASS X1 invalid inputs, archived v1 replay and duplicate ID across stages');
+
   const {workItemId,slot:taken}=await makeWork();
   const pub=await scalar(`insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
      values($1,$2,$3,'youtube','manual','published',now()) returning id`,[a,businessId,workItemId]);
@@ -210,7 +316,7 @@ try {
   await save(undo(moved));
   assert.equal((await row(movable)).planned_on,next);
   // A synthetic direct work is otherwise identical to a handed-off work.
-  await query("update growth_plan_slots set state='removed',work_item_id=null,revision=revision+1 where id=$1",[movable]);
+  await detach(movable);
   const item=()=>scalar('select to_jsonb(i) from opc_items i where work_item_id=$1',[w]);
   const immutable=await item();
   const ui=()=>scalar('select to_jsonb(u) from opc_work_ui u where work_item_id=$1',[w]);
@@ -312,7 +418,7 @@ try {
   await assert.rejects(preview({...undo(saved),businessId:id()}),/NOT_FOUND/);
   await query("update profiles set membership_level='free' where id=$1",[a]);
   await assert.rejects(submit(request),/MEMBERSHIP_REQUIRED/);
-  await assert.rejects(lookup(),/MEMBERSHIP_REQUIRED/);
+  assert.deepEqual(await lookup(),saved);
   await query("update profiles set membership_level='gold' where id=$1",[a]);
   await query("update growth_requests set created_at=now()-interval '31 days' where actor_id=$1",[a]);
   await oldSave([{op:'skip',slotId}]);

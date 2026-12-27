@@ -71,7 +71,8 @@ CREATE OR REPLACE TRIGGER growth_plan_guard BEFORE INSERT ON public.growth_plan_
 -- A work with no positively known safe release is never movable.
 CREATE OR REPLACE FUNCTION public.growth_plan_locked(a uuid,w uuid)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
- SELECT EXISTS(SELECT FROM growth_publications WHERE actor_id=a AND work_item_id=w AND state NOT IN ('failed','cancelled'))
+ SELECT EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND (archived OR deleted))
+ OR EXISTS(SELECT FROM growth_publications WHERE actor_id=a AND work_item_id=w AND state NOT IN ('failed','cancelled'))
  OR EXISTS(SELECT FROM social_publish_jobs WHERE actor_id=a AND work_item_id=w AND
     (state NOT IN ('failed','released') OR EXISTS(SELECT FROM jsonb_each(results) r
       WHERE coalesce(r.value->>'status','unknown') NOT IN ('failed','cancelled'))))
@@ -149,8 +150,10 @@ BEGIN
  SELECT coalesce(jsonb_object_agg(l.platform,jsonb_build_object('id',l.id,'account',l.account_project_id,
   'source',l.effective_version_id)),'{}') INTO bindings FROM growth_strategy_bindings l
  WHERE l.actor_id=a AND l.business_id=b AND l.current AND growth_position_valid(a,b,l.account_project_id,l.id);
- IF EXISTS(SELECT FROM jsonb_array_elements(works) x WHERE bindings->(x->>'platform')->'source' IS DISTINCT FROM x->'source'
-    OR bindings->(x->>'platform')->'account' IS DISTINCT FROM x->'account')
+ -- Existing works keep the original draft version. Check ownership and a live
+ -- account binding without requiring the work to adopt a later positioning.
+ IF EXISTS(SELECT FROM jsonb_array_elements(works) x
+    WHERE bindings->(x->>'platform')->'account' IS DISTINCT FROM x->'account')
  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  RETURN jsonb_build_object('stage',sid,'revision',s.revision,'planRevision',s.plan_revision,'starts',s.starts_on,'zone',s.time_zone,
    'position',src,'bindings',bindings,'slots',slot_map,'goals',goals,'works',works,'trials',tries,
@@ -223,6 +226,7 @@ BEGIN
     IF 0=ALL(w) THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
    ELSE
     IF item-ARRAY['platform','version','total']<>'{}' OR (item->'total')::text !~ '^[0-9]{1,10}$'
+     OR item->'total'>'1000000000'::jsonb
      THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
     w:=growth_plan_weeks(cur.weeks,(item->>'total')::int,first_week);
    END IF;
@@ -264,6 +268,7 @@ BEGIN
    OR (SELECT count(DISTINCT v) FROM jsonb_array_elements_text(f->'platforms') v
        WHERE v IN ('youtube','instagram','tiktok','x'))<>jsonb_array_length(f->'platforms')
    OR jsonb_typeof(f->'reminderEnabled')<>'boolean' OR coalesce(f->>'plannedOn','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+   OR NOT pg_input_is_valid(f->>'plannedOn','date')
    OR jsonb_typeof(f->'title') NOT IN ('null','string') OR jsonb_typeof(f->'direction') NOT IN ('null','string')
    OR length(f->>'title')>200 OR btrim(f->>'title')='' OR length(f->>'direction')>80 OR btrim(f->>'direction')=''
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
@@ -327,7 +332,8 @@ BEGIN
   SELECT jsonb_agg(jsonb_build_object('slotId',id) ORDER BY id) INTO changes FROM unnest(ids) id;
  ELSIF direct IS NOT NULL THEN
   IF p-ARRAY['businessId','workId','revision','reminderOn']<>'{}' OR NOT p?'reminderOn'
-   OR (p->>'reminderOn' IS NOT NULL AND p->>'reminderOn' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+   OR (p->>'reminderOn' IS NOT NULL AND (p->>'reminderOn' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      OR NOT pg_input_is_valid(p->>'reminderOn','date')))
   THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  ELSE
   IF p-ARRAY['businessId','stageId','planRevision','revision','changes','goals']<>'{}'
@@ -354,7 +360,7 @@ BEGIN
    IF p->'revision' IS DISTINCT FROM ctx#>'{works,0,revision}' THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    reminder:=(p->>'reminderOn')::date;
   END IF;
-  IF reminder<today OR reminder IS NOT DISTINCT FROM (ctx#>>'{works,0,reminder}')::date
+  IF (prior IS NULL AND reminder<today) OR reminder IS NOT DISTINCT FROM (ctx#>>'{works,0,reminder}')::date
    THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  ELSE
   SELECT * INTO s FROM growth_stages WHERE id=sid AND actor_id=a AND business_id=b;
@@ -373,7 +379,7 @@ BEGIN
    r:=growth_plan_item(x,ctx->'slots'->k,prior->'slots'->k);
    IF r->>'state'='taken' AND r->>'work_item_id' IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF (r->>'planned_on')::date NOT BETWEEN s.starts_on AND s.starts_on+27 OR
-     ((r->>'planned_on')::date<today AND (prior IS NOT NULL OR r->>'planned_on' IS DISTINCT FROM ctx->'slots'->k->>'planned_on'))
+     (prior IS NULL AND (r->>'planned_on')::date<today AND r->>'planned_on' IS DISTINCT FROM ctx->'slots'->k->>'planned_on')
    THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
    IF r->'undone_add'='true' AND EXISTS(SELECT FROM growth_tries WHERE target_slot_id=k::uuid)
     THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
@@ -381,8 +387,11 @@ BEGIN
   END LOOP;
   SELECT count(*) INTO slots_used FROM growth_plan_slots WHERE stage_id=sid AND NOT undone_add;
   IF slots_used+additions>200 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-  FOR plat IN SELECT DISTINCT v FROM jsonb_each(targets) y CROSS JOIN LATERAL jsonb_array_elements_text(y.value->'platforms') v
-    UNION SELECT DISTINCT v FROM jsonb_each(ctx->'slots') y CROSS JOIN LATERAL jsonb_array_elements_text(y.value->'platforms') v
+  -- The taken item's immutable platforms do not create a new commitment.
+  FOR plat IN SELECT DISTINCT v FROM (
+    SELECT value FROM jsonb_each(targets) UNION ALL SELECT value FROM jsonb_each(ctx->'slots')
+   ) y CROSS JOIN LATERAL jsonb_array_elements_text(y.value->'platforms') v
+   WHERE y.value->>'state'<>'taken'
   LOOP
    IF NOT (ctx->'bindings'?plat) OR (NOT EXISTS(SELECT FROM jsonb_array_elements(goals) g WHERE g->>'platform'=plat)
      AND (ctx->'goals'->plat->'binding' IS DISTINCT FROM ctx->'bindings'->plat->'id'
@@ -510,7 +519,9 @@ CREATE OR REPLACE FUNCTION public.growth_work_deleted()
 AS $function$
 DECLARE b uuid; r record; pubs uuid[];
 BEGIN
- PERFORM growth_plan_erase(NEW.actor_id,ARRAY[NEW.id]);
+ -- Before handoff the slot history has no work ID. Scrub it before unlinking the work.
+ PERFORM growth_plan_erase(NEW.actor_id,ARRAY[NEW.id]||ARRAY(
+   SELECT id FROM growth_plan_slots WHERE actor_id=NEW.actor_id AND work_item_id=NEW.id));
  PERFORM growth_position_erasure(NEW.actor_id,ARRAY[NEW.id],ARRAY[]::uuid[]);
  SELECT ac.business_id INTO b FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE i.work_item_id=NEW.id;
  IF b IS NULL THEN RETURN NULL; END IF;
@@ -624,7 +635,9 @@ RETURNS void LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 BEGIN
  IF sl.revision=1 THEN
   INSERT INTO growth_plan_slots(id,actor_id,business_id,stage_id,platforms,planned_on,direction,title,reminder_enabled)
-    VALUES(sl.id,a,b,sid,sl.platforms,sl.planned_on,sl.direction,sl.title,sl.reminder_enabled);
+    VALUES(sl.id,a,b,sid,sl.platforms,sl.planned_on,sl.direction,sl.title,sl.reminder_enabled)
+    ON CONFLICT(id) DO NOTHING;
+  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  ELSE
   UPDATE growth_plan_slots SET platforms=sl.platforms,planned_on=sl.planned_on,direction=sl.direction,title=sl.title,
     reminder_enabled=sl.reminder_enabled,state=sl.state,undone_add=sl.undone_add,revision=revision+1,updated_at=clock_timestamp()
@@ -640,6 +653,14 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp A
 DECLARE b uuid:=(p->>'businessId')::uuid; ids uuid[]; done jsonb; s growth_stages; sl growth_plan_slots;
  x jsonb; f jsonb; op text; platforms_new text[];
 BEGIN
+ IF NOT EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND erased_at IS NULL)
+  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ -- An archived brand still permits v1 receipt recovery. This path never writes.
+ IF EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND archived_at IS NOT NULL) THEN
+  done:=growth_begin(a,p,'save_slots');
+  IF done IS NOT NULL THEN RETURN done; END IF;
+  PERFORM growth_refuse('GROWTH_NOT_FOUND');
+ END IF;
  IF octet_length(p::text)>200000 OR jsonb_typeof(p->'changes') IS DISTINCT FROM 'array'
    OR jsonb_array_length(p->'changes') NOT BETWEEN 1 AND 100 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  ids:=ARRAY(SELECT DISTINCT (v->>'slotId')::uuid FROM jsonb_array_elements(p->'changes') v);
@@ -705,10 +726,10 @@ END $$;
 
 -- Explicit recovery after an unknown response. Never issue a second command.
 CREATE OR REPLACE FUNCTION public.growth_plan_receipt(a uuid,b uuid,req uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE r growth_requests; c growth_plan_changes;
 BEGIN
- PERFORM report_membership_check(a);
+ -- Recovery of one's own minimal result is read-only, including after plan expiry.
  IF NOT publish_monitor_actor_open(a) OR NOT EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b
     AND strategy_version=1 AND archived_at IS NULL AND erased_at IS NULL)
  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
@@ -738,6 +759,7 @@ BEGIN
     WHERE c.change_id=undo_id AND c.actor_id=a AND c.business_id=b AND c.undo_of IS NULL;
   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  ELSIF direct IS NULL THEN
+  IF jsonb_typeof(p->'changes') IS DISTINCT FROM 'array' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   ids:=ARRAY(SELECT (x->>'slotId')::uuid FROM jsonb_array_elements(p->'changes') x ORDER BY 1);
  END IF;
  PERFORM growth_plan_lock(a,b,ids,direct);
@@ -795,7 +817,8 @@ BEGIN
   UNION SELECT (v->>'work')::uuid FROM jsonb_array_elements(prev->'trials') v WHERE v->>'work' IS NOT NULL);
  accounts:=ARRAY(SELECT (value->>'account')::uuid FROM jsonb_each(prev->'bindings')
   UNION SELECT account_project_id FROM opc_items WHERE work_item_id=ANY(works));
- versions:=ARRAY(SELECT (prev->>'position')::uuid UNION SELECT (value->>'source')::uuid FROM jsonb_each(prev->'bindings'));
+ versions:=ARRAY(SELECT (prev->>'position')::uuid UNION SELECT (value->>'source')::uuid FROM jsonb_each(prev->'bindings')
+  UNION SELECT (value->>'source')::uuid FROM jsonb_array_elements(prev->'works'));
  INSERT INTO growth_plan_changes(actor_id,business_id,stage_id,direct_work,request_id,undo_of,kind,applied_on,zone,slots,works,
    trials,publications,accounts,versions,withdrawn,before_state,after_state)
  VALUES(a,b,sid,direct,(p->>'requestId')::uuid,undo_id,CASE WHEN undo_id IS NOT NULL THEN 'undo' WHEN direct IS NOT NULL THEN 'reminder'
