@@ -62,7 +62,11 @@ const client = `
   trpc.user.getEntitlements.useQuery = () => answer({level:current().level});
   trpc.growth.summary.useQuery = () => answer(current().snapshot);
   trpc.useUtils = () => ({
-    client:{ growth:{summary:{query:async () => {
+    client:{ growth:{stageReceipts:{query:async () => {
+      if(window.scenario.unreadable) throw Error('read offline');
+      return {...snapshot,goals:snapshot.goals.map(g=>({...g,current:true})),receipts:[],
+        stage:{...snapshot.stage,today:snapshot.today,ended:snapshot.today>='2027-01-15'}};
+    }},summary:{query:async () => {
       if(window.scenario.unreadable) throw Error('read offline');
       return snapshot;
     }}}, opc:{businesses:{query:async () => businesses}},

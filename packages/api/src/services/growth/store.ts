@@ -64,6 +64,23 @@ export async function writeGrowth<K extends GrowthWrite>(db: Db, actorId: string
   return data as WriteResults[K];
 }
 
+// Detail includes every post in the same snapshot. A separate row-set RPC could be truncated by PostgREST.
+export async function readStageHistory<T extends { businessId: string; stage?: { id: string } }>(
+  db: Db, actorId: string, call: 'stage_history_list' | 'stage_history_detail' | 'stage_history_receipts',
+  input: { businessId: string; stageId?: string; cursor?: string | null; requestId?: string }, schema: z.ZodType<T>,
+) {
+  const scope = { a: actorId, b: input.businessId };
+  const args = call === 'stage_history_list' ? { ...scope, p_cursor: input.cursor ?? null }
+    : call === 'stage_history_detail' ? { ...scope, sid: input.stageId }
+    : { ...scope, sid: input.stageId, p_request: input.requestId ?? null };
+  const { data, error } = await db.rpc(call, args);
+  if (error) throw refused(call, error);
+  const result = schema.safeParse(data);
+  if (!result.success || result.data.businessId !== input.businessId || result.data.stage?.id !== input.stageId)
+    throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  return result.data;
+}
+
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
   const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
@@ -105,21 +122,4 @@ export async function readSimulationReceipt(db: Db, actorId: string, input: z.ou
   const parsed = error ? null : simulationReceiptResult.safeParse(data);
   if (!parsed?.success) throw refused('growth_simulation_receipt', error);
   return parsed.data;
-}
-
-// Detail includes every post in the same snapshot. A separate row-set RPC could be truncated by PostgREST.
-export async function readStageHistory<T extends { businessId: string; stage?: { id: string } }>(
-  db: Db, actorId: string, call: 'stage_history_list' | 'stage_history_detail' | 'stage_history_receipts',
-  input: { businessId: string; stageId?: string; cursor?: string | null; requestId?: string }, schema: z.ZodType<T>,
-) {
-  const scope = { a: actorId, b: input.businessId };
-  const args = call === 'stage_history_list' ? { ...scope, p_cursor: input.cursor ?? null }
-    : call === 'stage_history_detail' ? { ...scope, sid: input.stageId }
-    : { ...scope, sid: input.stageId, p_request: input.requestId ?? null };
-  const { data, error } = await db.rpc(call, args);
-  if (error) throw refused(call, error);
-  const result = schema.safeParse(data);
-  if (!result.success || result.data.businessId !== input.businessId || result.data.stage?.id !== input.stageId)
-    throw new GrowthRefused('GROWTH_UNAVAILABLE');
-  return result.data;
 }

@@ -6,6 +6,6 @@ export * from './gap';
 export * from './publications';
 export * from './lessons';
 export * from './contract';
+export * from './history';
 export * from './actuals';
 export * from './coachFacts';
-export * from './history';

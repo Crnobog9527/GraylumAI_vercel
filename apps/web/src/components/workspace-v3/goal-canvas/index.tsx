@@ -16,6 +16,7 @@ import { WeekRail, weekAgenda } from '../week-rail';
 import workspace from '../workspace-v3.module.css';
 import { fresh, Positioning } from './positioning';
 import { TaskProgress, updateStreak } from './tasks';
+import { History } from './history';
 import { AdjustGoal } from './adjust-goal';
 import { GoalProgress } from './progress';
 import s from './goals.module.css';
@@ -99,13 +100,14 @@ function progressPercent(goals: Goals) {
   return Math.floor(100 * Math.min(...ratios));
 }
 
-function Coach({ page }: { page: LoopPageProps }) {
+function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
   const { facts, view: { platform } } = page;
   const coach = coachFacts(facts, platform);
   const stage = coach.stage;
   const current = Math.min(stage?.number ?? 0, phases.length - 1);
   const startedWithoutPlan = useRef(!facts.stage?.planRevision);
   const [focus, setFocus] = useState<number | null>(null);
+  const [history, setHistory] = useState(false);
   const selected = focus ?? current;
   const goals = coach.goal?.platforms.filter(row => platform === 'all' || row.platform === platform) ?? [];
   const day = stage && stageDay(stage.startsOn, facts.today);
@@ -126,6 +128,7 @@ function Coach({ page }: { page: LoopPageProps }) {
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start' });
   };
+  if (history) return <History actor={actor} businessId={facts.businessId} back={() => { setHistory(false); setFocus(null); }} />;
   return <section className={s.coach} aria-label="AI 教练" ref={revealPlan} tabIndex={-1}>
     <header className={s.hero}>
       <span className={s.avatar}><img src="/graylum-logo.png" width="26" height="26" alt="" /></span>
@@ -135,6 +138,7 @@ function Coach({ page }: { page: LoopPageProps }) {
         <div><dt>验证过的做法</dt><dd>{verified} 条</dd></div>
         <div><dt>连着更新</dt><dd>{streak === null ? '暂无数据' : streak + ' 周'}</dd></div>
       </dl>}
+      {actor && <button className={s.link} onClick={() => setHistory(true)}>阶段回看</button>}
     </header>
     <ol className={s.map} aria-label="阶段路线">
       {phases.map(([when, title], index) => {
@@ -162,7 +166,8 @@ function Coach({ page }: { page: LoopPageProps }) {
             <h3>{chapter[1]}</h3>
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>
-          {selected === current && <AdjustGoal facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
+          {selected === current && actor &&
+            <AdjustGoal actor={actor} facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
           {selected === current && <GoalProgress facts={facts} scope={platform} />}
           {selected === current && !goals.length && <p>这个平台还没有目标。</p>}
         </section>
@@ -176,6 +181,8 @@ function Coach({ page }: { page: LoopPageProps }) {
 
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
+  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const actor = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
   if (facts.businessId !== brand.id) return null;
   const paid = !membership.isError && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
@@ -187,7 +194,8 @@ export function GoalCanvas(props: LoopPageProps) {
     {membership.isError ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
-        paid || facts.stage ? <Coach key={brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
+        paid || facts.stage ?
+          <Coach actor={actor} key={actor + brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
     <div className={workspace.compactOnly}><MonthTotals brand={brand} asOf={brand.asOf} scope={platform} /></div>
   </>;
 }
