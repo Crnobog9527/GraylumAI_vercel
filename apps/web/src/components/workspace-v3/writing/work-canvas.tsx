@@ -7,17 +7,20 @@ import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
+import { CanvasView } from './canvas-view';
+import { VersionHistory } from './version-history';
 import { CanvasHeader, Node, WorkDock } from './canvas-parts';
 import { PLATFORMS } from '../platforms';
 import c from './canvas.module.css';
 import { Advice } from './topic-context';
-import { copyPatch, findWork, type Body, type Copy } from './model';
+import { copyPatch, findWork, type Body, type Copy, type Work } from './model';
 import s from './writing.module.css';
 
 type Props = LoopPageProps & { slot: Slot; workItemId: string };
 type Ready = Props & {
   topic: string;
   copy: Copy;
+  versions: Work['content'];
   manuscript: Body | null;
   script: boolean;
   simulatedScript: boolean;
@@ -53,7 +56,7 @@ export function WorkCanvas(props: Props) {
   const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。'
     : sent ? '这条作品已登记发布，只能查看。'
       : !item.sourceAvailable || manuscript?.contentAvailable === false ? '来源已不可用，不能继续改稿。' : '';
-  return <Editor key={locked} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}
+  return <Editor key={locked} versions={versions} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}
     script={script} simulatedScript={simulatedScript} copy={copy.data.copy ?? { version: 0, title: '', description: '' }} />;
 }
 
@@ -99,20 +102,6 @@ function FirstScript({ businessId, workItemId, slotId, disabled, reload }: {
   </div>;
 }
 
-function History({ businessId, workItemId, version }: { businessId: string; workItemId: string; version: number }) {
-  const [number, setNumber] = useState(version);
-  const history = trpc.growth.workCopy.useQuery({ businessId, workItemId, version: number }, fresh);
-  return <div className={s.note}>
-    <button onClick={() => setNumber(number - 1)} disabled={number === 1}>上一版</button>
-    <span> 第 {number} 版 </span>
-    <button onClick={() => setNumber(number + 1)} disabled={number === version}>下一版</button>
-    {history.isError ? <p role="alert">这一版暂不可用</p>
-      : history.isFetchedAfterMount && history.data?.copy?.version === number
-        ? <><h4>{history.data.copy.title || '未填标题'}</h4><p>{history.data.copy.description || '未填简介'}</p></>
-        : <p>正在读取…</p>}
-  </div>;
-}
-
 // A local edit never includes untouched server content. A newer version of another
 // field can then appear immediately without becoming part of the next save.
 type Draft = { title?: string; description?: string; text?: string; copyVersion: number; bodyVersion: number };
@@ -126,10 +115,11 @@ function restored(key: string, fallback: Draft): Draft {
   return fallback;
 }
 
-function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, script, simulatedScript, workItemId, reload }: Ready) {
+function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, locked, script, simulatedScript, workItemId, reload }: Ready) {
   const key = `writing:${facts.businessId}:${workItemId}`;
   const [lastCopy, setLastCopy] = useState<Copy | null>(null);
-  const [lastBody, setLastBody] = useState<Body | null>(null);
+  const [savedHere, setSavedHere] = useState<Work['content']>([]);
+  const lastBody = savedHere.at(-1) ?? null;
   const savedCopy = !lastCopy || copy.version >= lastCopy.version ? copy : lastCopy;
   const savedBody = (manuscript?.version ?? 0) > (lastBody?.version ?? 0) ? manuscript : lastBody;
   const latest = { title: savedCopy.title, description: savedCopy.description, text: savedBody?.body ?? '',
@@ -142,9 +132,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
   const [all, showAll] = useState(false);
-  const [collapsed, collapse] = useState<number | null>(null);
+  const [collapsed, collapse] = useState<number[]>([]);
   const [picked, pick] = useState<number | null>(null);
-  const [history, setHistory] = useState(false);
   const [storageIssue, setStorageIssue] = useState(false);
   const busy = useRef(false);
   const titleField = useRef<HTMLInputElement>(null);
@@ -171,8 +160,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   const current = publication ? 7 : !latest.title || changed ? 2 : !written ? 3 : packaged ? 6 : 2;
   const active = picked ?? current;
   const mode = { active, all, collapsed, select: (n: number) => {
-    collapse(n === active && collapsed !== n && !all ? n : null);
-    showAll(false);
+    if (all) collapse(collapsed.includes(n) ? collapsed.filter(id => id !== n) : [...collapsed, n]);
+    else collapse(n === active && !collapsed.includes(n) ? [n] : []);
     pick(n);
   } };
 
@@ -211,7 +200,7 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         const result = await saveCopy.mutateAsync({ ...input, requestId: requestId(JSON.stringify(input)) });
         const next = { ...savedCopy, ...patch, version: result.version };
         setLastCopy(next);
-        collapse(null);
+        collapse([]);
         pick(next.title ? 3 : 2);
         setLocal({ ...base, text: local.text, copyVersion: next.version });
         setStatus(`标题和简介已存为第 ${result.version} 版。`);
@@ -221,8 +210,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
           sourceContentId: savedBody?.id ?? null, status: 'final' as const, title: latest.title, body: draft.text.trim(),
         };
         const result = await writeBody.mutateAsync({ ...input, requestId: requestId(JSON.stringify(input)) }) as Body;
-        setLastBody(result);
-        collapse(null);
+        setSavedHere(rows => [...rows, { ...result, kind: input.kind, contentAvailable: true }]);
+        collapse([]);
         pick(null);
         setLocal({ ...base, bodyVersion: result.version });
         setStatus(`正文已存为第 ${result.version} 版。`);
@@ -238,14 +227,14 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
   }
 
   return <section className={`${s.frame} ${c.editor}`}>
-    <CanvasHeader topic={topic} slot={slot} all={all} showAll={value => { showAll(value); collapse(null); }}
+    <CanvasHeader topic={topic} slot={slot} all={all} showAll={value => { showAll(value); collapse([]); }}
       back={() => open('works')} progress={progress}
       details={<>
         <p>{script ? '自录视频 · 未附成片' : '图文'}{simulatedScript && ' · 模拟脚本'}{modified && ' · 含未保存修改'}</p>
         <strong>{draft.title || '还没有标题'}</strong><p>{draft.description || '还没有简介'}</p><p>{draft.text || '还没有稿子'}</p>
       </>} />
     <div className={c.canvas}>
-      <div className={c.scroll}><div className={c.flow}>
+      <CanvasView>
         {locked && <p className={s.note}>{locked}</p>}
         {!locked && stale && <div role="alert" className={s.note}>
           <b>已有新版本，你的编辑还在。请先核对。</b>
@@ -269,15 +258,17 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
             placeholder="读者能从这条作品里带走什么？" onChange={e => edit({ description: e.target.value })} /></label>
           <div className={s.actions}>
             {!locked && <button disabled={readOnly || !patch} onClick={() => save('copy')}>保存标题和简介</button>}
-            {latest.copyVersion > 0 && <button onClick={() => setHistory(!history)}>{history ? '收起历史' : '历史版本'}</button>}
+            {latest.copyVersion > 0 && <VersionHistory source={{ businessId: facts.businessId, workItemId, latest: savedCopy }} />}
           </div>
-          {history && <History businessId={facts.businessId} workItemId={workItemId} version={latest.copyVersion} />}
         </Node>
         <Node mode={mode} number={3} done={written}
           summary={(simulatedScript ? '模拟脚本 · ' : '') + (draft.text || (script ? '自录视频 · 未附成片' : '还没有稿子'))}
           status={bodyUnavailable ? '缺少首稿' : draft.text !== latest.text ? '未保存' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
           {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
           {simulatedScript && <p className={s.note}>首稿来源 · 模拟脚本（模板练习，未附成片）</p>}
+          {savedBody && <div className={s.actions}>
+            <VersionHistory source={{ versions: [...versions, ...savedHere], latest: savedBody, script }} />
+          </div>}
           {bodyUnavailable && (locked || !slot.platforms.includes('youtube'))
             ? <p className={s.note}>还没有可追溯的口播首稿，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}</p>
             : bodyUnavailable ? <FirstScript businessId={facts.businessId} workItemId={workItemId} slotId={slot.id}
@@ -302,10 +293,10 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         <Node mode={mode} number={7} done={!!reviewed} status={reviewed ? '已复盘' : ''} summary={publication ? '查看这条作品的复盘' : '发布后查看'}>
           <p>{publication?.simulated ? '模拟复盘只用于练习，没有真实效果数据。' : '完成模拟发布后，在这里查看练习建议。'}</p>
         </Node>
-      </div></div>
+      </CanvasView>
       <WorkDock active={active} topic={topic} platform={PLATFORMS[platform].name} account={view.brand.name} script={script}
         draft={draft} modified={modified} simulated={simulatedScript} locked={!!locked} disabled={readOnly}
-        choose={title => { collapse(null); edit({ title }); titleField.current?.focus(); }} />
+        choose={title => { collapse([]); edit({ title }); titleField.current?.focus(); }} />
     </div>
     <footer className={c.footer}>
       <small>{progress}</small>

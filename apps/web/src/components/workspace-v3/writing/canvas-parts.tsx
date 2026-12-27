@@ -12,14 +12,14 @@ const steps = [
   ['数字人口播', '数字人导演'], ['发布', '发布助理'], ['复盘', '数据分析师'],
 ] as const;
 
-type Mode = { active: number; all: boolean; collapsed: number | null; select: (n: number) => void };
+type Mode = { active: number; all: boolean; collapsed: number[]; select: (n: number) => void };
 
 export function Node({ mode, number, status, summary, children, done }: {
   mode: Mode; number: number; status: string; summary: string; children?: ReactNode; done?: boolean;
 }) {
   const [label, staff] = steps[number - 1];
   const current = mode.active === number;
-  const expanded = !!children && mode.collapsed !== number && (mode.all || current);
+  const expanded = !!children && !mode.collapsed.includes(number) && (mode.all || current);
   return <section className={c.row} data-active={current} data-off={!children} data-done={done}>
     <i aria-hidden>{number}</i>
     <div className={c.node}>
