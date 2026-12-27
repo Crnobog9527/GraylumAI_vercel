@@ -48,13 +48,24 @@
 .answer textarea { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 12px; background: white; resize: none; }
 .primary { display: inline-flex; align-items: center; gap: 8px; justify-self: start; min-height: 36px; padding: 0 14px;
   background: #262626; color: white; border-radius: 8px; font-weight: 500; font-size: 13px; }
+.secondary { padding: 0 14px; border: 1px solid #ddd; border-radius: 8px; font-size: 13px; }
 .modify { justify-self: start; min-height: 36px; font-size: 13px; color: #655632; text-decoration: underline; text-underline-offset: 4px; }
 .note, .steps small, .canvas small { font-size: 12px; color: #705622; }
 .canvas button:disabled:not(.nodeTitle) { opacity: .55; cursor: default; }
 .steps { display: grid; gap: 12px; }
 .steps > section { border-top: 1px solid #ededed; padding-top: 10px; }
-.steps label { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; color: #666; font-size: 12px; }
-.steps label[data-active=true] { background: #faf4e5; box-shadow: inset 3px 0 #ffbb17; }
+.steps label, .platformField { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; color: #666; font-size: 12px; }
+.steps [data-active=true] { background: #faf4e5; box-shadow: inset 3px 0 #ffbb17; }
+.checking { padding: 16px; }
+.platformField { width: 100%; text-align: left; }
+.platformField span { color: #262626; font-size: 14px; white-space: pre-wrap; }
+.platforms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.platforms button { min-height: 32px; padding: 6px 10px; border: 1px solid #dedede; border-radius: 8px;
+  color: #444; background: white; font-size: 12px; line-height: 1.5; }
+.platforms button[aria-pressed=false]:hover { border-color: #8d8880; }
+.platforms button[aria-pressed=true] { border-color: #c7a357; background: #fff2cd; }
+.canvas .platforms button:disabled:not(.nodeTitle) { color: #737373; background: #ededed; border-color: #ddd; opacity: 1; }
+.platformHint { color: #666; font-size: 12px; margin: 8px 0; }
 .steps textarea { width: 100%; background: transparent; font-size: 14px; line-height: 1.6; color: #262626; resize: none; min-height: 24px; }
 .steps textarea:focus-visible { outline-offset: 3px; }
 .steps textarea::placeholder { color: #818181; }

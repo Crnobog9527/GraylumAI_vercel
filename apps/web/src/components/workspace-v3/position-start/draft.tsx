@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { reportBodyText } from '@repo/api/src/shared/reportData';
 import type { ReportDocument } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document';
 import { trpc } from '@/trpc/client';
@@ -27,9 +27,11 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 export function Draft(props: Props) {
   const { draftId, sessionId, roundId } = props;
   const read = trpc.opc.read.useQuery({ draftId }, fresh);
-  if (read.isError) return <p role="alert">暂时无法读取定位草稿。<button onClick={() => void read.refetch()}>重试</button></p>;
-  if (!read.isFetchedAfterMount) return <p>正在读取定位…</p>;
   const draft = read.data as DraftData | undefined;
+  const readProblem = read.isError && <p role="alert">暂时无法读取定位草稿。<button onClick={() => void read.refetch()}>重试</button></p>;
+  // A dropped connection during simulated publish must not discard the dialog's request ID.
+  if (readProblem && (read.error?.data || draft?.snapshot.state !== 'draft' || !isSimPositioning(draft))) return readProblem;
+  if (!read.isFetchedAfterMount) return <p>正在读取定位…</p>;
   if (!draft || draft.draftId !== draftId || draft.sessionId !== sessionId || draft.roundId !== roundId ||
     draft.conversationDeleted || draft.accountRevision) return <p>这份记录目前不能继续填写。</p>;
   const refresh = async () => {
@@ -39,7 +41,7 @@ export function Draft(props: Props) {
   const form = { ...props, draft, refresh };
   if (isSimPositioning(draft)) {
     if (draft.snapshot.state === 'published') return <SimulationPanel {...form} />;
-    if (draft.snapshot.state === 'draft') return <Fields {...form} simulation />;
+    if (draft.snapshot.state === 'draft') return <Fields {...form} simulation readProblem={readProblem} />;
   }
   return <Current {...form} />;
 }
@@ -92,14 +94,17 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
 }
 
 function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessionId, roundId,
-  refresh, memoryKey, simulation }: FormProps & { simulation?: boolean }) {
+  refresh, memoryKey, simulation, readProblem }: FormProps & { simulation?: boolean; readProblem?: ReactNode }) {
   const write = trpc.opc.information.useMutation({ retry: false });
   const { edits, change, saved } = usePositionEdits();
   const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
-  const platformField = useRef<HTMLTextAreaElement>(null);
+  const youtube = useRef<HTMLButtonElement>(null);
+  const platformValue = useId();
+  const answer = useRef<HTMLTextAreaElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [checked, setChecked] = useState('');
   const [focus, setFocus] = useState('');
   const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify);
@@ -152,11 +157,25 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const available = fields.filter(row => !row.readOnly && !row.disabled);
   const active = available.find(row => row.key === focus) ?? available.find(row => !row.value.trim()) ?? available[0];
   const next = available.find(row => row.key !== active?.key && !row.value.trim());
-  const coach = active ? <>
+  const platform = simulation && fields.find(row => row.field.id === 'platform');
+  const editPlatform = () => {
+    if (!platform || platform.disabled) return;
+    if (platform.readOnly) setEditing(platform.step.id);
+    setFocus(platform.key);
+    notify('');
+    requestAnimationFrame(() => youtube.current?.focus());
+  };
+  const coach = active && active === platform ? <PlatformPicker key={active.value} youtube={youtube}
+    value={active.value} accept={() => {
+      active.update('YouTube');
+      const followUp = available.find(row => row.step === active.step && row !== active && !row.value.trim());
+      setFocus(followUp?.key ?? active.key);
+      requestAnimationFrame(() => (followUp ? answer : saveButton).current?.focus());
+    }} /> : active ? <>
     <p className={s.bubble}>{questions[active.field.title] ?? '关于「' + active.field.title + '」，你会怎么描述？'}</p>
     <div className={s.answer}>
       <small>正在填写 · {active.field.title}</small>
-      <textarea aria-label="回答教练" maxLength={400} rows={3} placeholder="用自己的话说说…"
+      <textarea ref={answer} aria-label="回答教练" maxLength={400} rows={3} placeholder="用自己的话说说…"
         onFocus={() => setFocus(active.key)} value={active.value} onChange={e => active.update(e.target.value)} />
       {active.value.trim() && next && <button type="button" className={s.modify} onClick={() => setFocus(next.key)}>下一项 · {next.field.title}</button>}
     </div>
@@ -192,10 +211,13 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
       return <section key={id}>
         <small>第 {i + 1} 步{state.valid && ' · 已确认'}</small>
         <h3>{title}</h3>
-        {fields.filter(row => row.step.id === id).map(row => (
+        {fields.filter(row => row.step.id === id).map(row => row === platform ?
+          <button key={row.key} className={s.platformField} type="button" aria-label="平台" aria-describedby={platformValue}
+            data-active={active === row} disabled={row.disabled} onClick={editPlatform}>
+            平台<span id={platformValue}>{row.value || '选择平台'}</span>
+          </button> : (
           <label key={row.key} data-active={active?.key === row.key}>{row.field.title}
-            <textarea ref={simulation && row.field.id === 'platform' ? platformField : undefined}
-              aria-label={row.field.title} value={row.value} rows={1} maxLength={400} readOnly={row.readOnly} disabled={row.disabled}
+            <textarea aria-label={row.field.title} value={row.value} rows={1} maxLength={400} readOnly={row.readOnly} disabled={row.disabled}
               placeholder={active?.key === row.key ? '正在聊这一项' : '还没聊到'}
               onFocus={() => setFocus(row.key)} onChange={e => row.update(e.target.value)} />
           </label>
@@ -221,22 +243,39 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
         </button>}
         {current && !busy && state.version !== current.expectedVersion &&
           <p role="alert">资料版本已变化。这里保留了你的输入，请先复制内容，再刷新核对。</p>}
-        {current && <button type="button" className={s.primary} disabled={blocked} onClick={save}>
+        {current && <button ref={saveButton} type="button" className={s.primary} disabled={blocked} onClick={save}>
           {busy ? '保存中…' : '保存这一步'}</button>}
       </section>;
     })}</div>
     {message && <p role="status">{message}</p>}
   </>;
   return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
-    editPlatform={() => {
-      const row = fields.find(item => item.field.id === 'platform');
-      if (!row || row.disabled) return;
-      setEditing(row.step.id);
-      notify('');
-      platformField.current?.focus();
-      platformField.current?.select();
+    editPlatform={editPlatform} readProblem={readProblem}
+    editFirst={() => {
+      const first = fields[0];
+      if (!first) return;
+      setEditing(first.step.id);
+      setFocus(first.key);
+      requestAnimationFrame(() => answer.current?.focus());
     }}
     form={form} coach={coach} editing={!!edit || !!pending || !!editing} /> : <PositionCanvas current={1} nodes={[form]} coach={coach} />;
+}
+
+function PlatformPicker({ youtube, value, accept }: { youtube: Ref<HTMLButtonElement>; value: string; accept: () => void }) {
+  const [picked, pick] = useState(value === 'YouTube');
+  const question = useId();
+  const hint = useId();
+  return <div className={s.bubble}>
+    <p id={question}>打算先在哪个平台做？</p>
+    <div className={s.platforms} role="group" aria-labelledby={question}>
+      {['Instagram', 'TikTok', 'YouTube', 'X'].map(name => name === 'YouTube'
+        ? <button key={name} type="button" ref={youtube} aria-pressed={picked} aria-describedby={hint}
+            onClick={() => pick(!picked)}>{name}</button>
+        : <button key={name} type="button" disabled aria-describedby={hint}>{name}</button>)}
+    </div>
+    <p id={hint} className={s.platformHint}>现在先开放 YouTube，其他平台以后开放</p>
+    <button type="button" className={s.primary} disabled={!picked} onClick={accept}>就这些</button>
+  </div>;
 }
 
 const questions: Record<string, string> = {
