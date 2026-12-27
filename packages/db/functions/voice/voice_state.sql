@@ -18,7 +18,7 @@ CREATE OR REPLACE FUNCTION public.voice_state(a uuid, sid uuid)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE p voice_profiles; c voice_profile_versions; l voice_profile_versions; ctx record; docs jsonb:='[]';
+DECLARE p voice_profiles; c voice_profile_versions; l voice_profile_versions; ctx record; personal boolean:=false; docs jsonb:='[]';
 BEGIN
  PERFORM library_actor(a);
  SELECT * INTO p FROM voice_profiles WHERE actor_id=a;
@@ -35,6 +35,7 @@ BEGIN
  ELSE
   SELECT * INTO ctx FROM library_turn_scope(a,sid);
   IF FOUND AND ctx.mode='free' THEN
+   personal:=ctx.business_id IS NULL;
    SELECT jsonb_agg(jsonb_build_object('id',d.id,'filename',d.filename,'textBytes',d.text_bytes,
     'contentVersion',d.content_version,'createdAt',d.created_at,'businessId',b.id,'accessRevision',d.access_revision,
     'shared',d.shared,'targets',d.targets) ORDER BY d.created_at DESC,d.id) INTO docs
@@ -45,6 +46,9 @@ BEGIN
  RETURN jsonb_build_object('enabled',coalesce(p.enabled,true),'revision',coalesce(p.revision,1),
   'confirmed',voice_version_view(c),'latest',voice_version_view(l),'needsUpdate',c.id IS NOT NULL AND NOT voice_corpus_matches(c),
   'documents',coalesce(docs,'[]')) || CASE WHEN sid IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+    'revoked',CASE WHEN personal THEN
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version) ORDER BY v.version DESC),'[]')
+      FROM voice_profile_versions v WHERE v.actor_id=a AND v.revoked_at IS NOT NULL) ELSE '[]'::jsonb END,
     'history',(SELECT coalesce(jsonb_agg(voice_version_view(h) ORDER BY h.version DESC),'[]') FROM
      (SELECT v.* FROM voice_profile_versions v WHERE v.actor_id=a AND v.status='superseded'
       AND voice_visible(v,sid) ORDER BY v.version DESC LIMIT 20) h)) END;

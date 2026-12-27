@@ -8,25 +8,28 @@ CREATE OR REPLACE FUNCTION public.voice_generation_begin(a uuid, r uuid, sid uui
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE plan jsonb; v voice_profile_versions;
+DECLARE plan jsonb; v voice_profile_versions; selection_key bytea;
 BEGIN
- IF r IS NULL THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
  PERFORM library_actor(a);
- PERFORM report_membership_check(a);
- plan:=voice_selection_preview(a,sid,b,chosen);
+ IF r IS NULL OR jsonb_typeof(chosen) IS DISTINCT FROM 'array' OR octet_length(chosen::text)>8192 THEN
+  RAISE EXCEPTION 'VOICE_INVALID'; END IF;
+ SELECT sha256(convert_to(jsonb_agg(e ORDER BY e)::text,'UTF8')) INTO selection_key FROM jsonb_array_elements(chosen) e;
  SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND request_id=r;
  IF FOUND THEN
-  IF v.selection_mode<>'selected' OR v.origin_business_id IS DISTINCT FROM b OR v.sample_access<>plan->'access'
-    OR v.corpus<>plan->'sources' OR NOT voice_visible(v,sid) THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
-  RETURN jsonb_build_object('replayed',true,'version',voice_version_view(v));
+  IF v.selection_mode<>'selected' OR v.origin_business_id IS DISTINCT FROM b OR v.selection_hash IS DISTINCT FROM selection_key
+    OR NOT voice_visible(v,sid) OR NOT EXISTS(SELECT FROM library_turn_scope(a,sid) WHERE mode='free')
+    THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
+  RETURN jsonb_build_object('replayed',true,'version',jsonb_build_object('id',v.id,'version',v.version,'status',v.status));
  END IF;
+ PERFORM report_membership_check(a);
+ plan:=voice_selection_material(a,sid,b,chosen);
  IF EXISTS(SELECT FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  INSERT INTO voice_profiles(actor_id) VALUES(a) ON CONFLICT DO NOTHING;
  INSERT INTO voice_profile_versions(actor_id,request_id,version,status,selection_mode,origin_business_id,
-  sample_access,allow_shared,allowed_targets,sources,corpus)
+  selection_hash,sample_access,allow_shared,allowed_targets,sources,corpus)
  VALUES(a,r,coalesce((SELECT max(version) FROM voice_profile_versions WHERE actor_id=a),0)+1,'generating','selected',
-  b,plan->'access',(plan->>'shared')::boolean,plan->'targets',plan->'sources',plan->'sources') RETURNING * INTO v;
+  b,selection_key,plan->'access',(plan->>'shared')::boolean,plan->'targets',plan->'sources',plan->'sources') RETURNING * INTO v;
  RETURN jsonb_build_object('replayed',false,'version',voice_version_view(v),'material',plan->'material');
 END $function$;
 
@@ -45,6 +48,8 @@ BEGIN
  SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND request_id=r;
  IF v.selection_mode='selected' THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
  IF v.id IS NOT NULL THEN RETURN jsonb_build_object('replayed',true,'version',voice_version_view(v)); END IF;
+ IF EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions x ON x.actor_id=a AND x.id=p.confirmed_version_id
+    WHERE p.actor_id=a AND x.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  IF EXISTS(SELECT 1 FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  INSERT INTO voice_profiles(actor_id,preferred_document_ids) VALUES(a,ARRAY(SELECT DISTINCT unnest(preferred)))

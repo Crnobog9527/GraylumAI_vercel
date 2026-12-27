@@ -9,6 +9,8 @@ CREATE OR REPLACE FUNCTION public.voice_business_erased()
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(SELECT id FROM voice_profile_versions
   WHERE actor_id=OLD.actor_id AND origin_business_id=OLD.id AND revoked_at IS NULL));
  UPDATE voice_profile_versions SET origin_business_id=NULL,allowed_targets='{}',allow_shared=false

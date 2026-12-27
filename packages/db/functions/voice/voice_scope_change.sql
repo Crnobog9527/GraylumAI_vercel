@@ -17,13 +17,25 @@ BEGIN
   NEW.business_id,NEW.access_revision,NEW.source_version,NEW.source_purpose,NEW.archived_at)
   IS NOT DISTINCT FROM (OLD.access_mode,OLD.targets,OLD.direction_id,OLD.direction_version_id,OLD.document_id,
   OLD.business_id,OLD.access_revision,OLD.source_version,OLD.source_purpose,OLD.archived_at) THEN RETURN NULL; END IF;
- -- A narrower grant revokes only profiles that used the removed permission.
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
+ -- An existing grant may shrink, never grow. Shared -> explicit also loses shared use.
+ IF TG_OP='UPDATE' AND NEW.access_mode='targets' AND NEW.business_id=OLD.business_id THEN
+  UPDATE voice_profile_versions v SET allow_shared=false,
+   allowed_targets=coalesce((SELECT jsonb_object_agg(ac.project_id::text,ac.platform)
+    FROM opc_accounts ac JOIN artifact_projects ap ON ap.id=ac.project_id AND ap.actor_id=OLD.actor_id AND ap.erased_at IS NULL
+    WHERE ac.actor_id=OLD.actor_id AND ac.business_id=NEW.business_id AND ac.erased_at IS NULL
+     AND NEW.targets->>ac.project_id::text=ac.platform
+     AND (v.allow_shared OR v.allowed_targets->>ac.project_id::text=ac.platform)), '{}')
+  WHERE v.actor_id=OLD.actor_id AND v.origin_business_id=OLD.business_id AND v.revoked_at IS NULL
+    AND v.selection_mode='selected' AND v.sample_access ? OLD.document_id::text;
+ END IF;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(
   SELECT v.id FROM voice_profile_versions v WHERE v.actor_id=OLD.actor_id AND v.revoked_at IS NULL
    AND v.selection_mode='selected' AND v.sample_access ? OLD.document_id::text AND (
     TG_OP='DELETE' OR NEW.business_id IS DISTINCT FROM v.origin_business_id OR NEW.detached
     OR NEW.document_id IS DISTINCT FROM OLD.document_id OR NEW.direction_id IS NOT NULL
-    OR NEW.access_mode='private' OR (NEW.access_mode='targets' AND (v.allow_shared OR NOT NEW.targets @> v.allowed_targets))
+    OR NEW.access_mode='private' OR (NEW.access_mode='targets' AND v.allowed_targets='{}')
    )));
  IF TG_OP='UPDATE' AND (NEW.source_version,NEW.source_purpose,NEW.archived_at,NEW.access_revision)
    IS DISTINCT FROM (OLD.source_version,OLD.source_purpose,OLD.archived_at,OLD.access_revision) THEN

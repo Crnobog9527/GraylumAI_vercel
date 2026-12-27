@@ -14,6 +14,7 @@ UPDATE public.library_documents d SET voice_restricted=true WHERE NOT d.voice_re
 ALTER TABLE public.voice_profile_versions
  ADD COLUMN IF NOT EXISTS selection_mode text NOT NULL DEFAULT 'legacy' CHECK(selection_mode IN ('legacy','selected')),
  ADD COLUMN IF NOT EXISTS origin_business_id uuid,
+ ADD COLUMN IF NOT EXISTS selection_hash bytea,
  ADD COLUMN IF NOT EXISTS sample_access jsonb NOT NULL DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS allowed_targets jsonb NOT NULL DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS allow_shared boolean NOT NULL DEFAULT false,
@@ -25,7 +26,6 @@ CREATE OR REPLACE FUNCTION public.voice_revoke_samples(a uuid, ids uuid[])
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
  IF coalesce(cardinality(ids),0)=0 THEN RETURN; END IF;
- PERFORM 1 FROM voice_profiles WHERE actor_id=a FOR UPDATE;
  WITH revoked AS (
    UPDATE voice_profile_versions SET status='stale',revoked_at=clock_timestamp(),updated_at=clock_timestamp()
    WHERE actor_id=a AND selection_mode='selected' AND revoked_at IS NULL AND id=ANY(ids)
@@ -46,13 +46,25 @@ BEGIN
   NEW.business_id,NEW.access_revision,NEW.source_version,NEW.source_purpose,NEW.archived_at)
   IS NOT DISTINCT FROM (OLD.access_mode,OLD.targets,OLD.direction_id,OLD.direction_version_id,OLD.document_id,
   OLD.business_id,OLD.access_revision,OLD.source_version,OLD.source_purpose,OLD.archived_at) THEN RETURN NULL; END IF;
- -- A narrower grant revokes only profiles that used the removed permission.
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
+ -- An existing grant may shrink, never grow. Shared -> explicit also loses shared use.
+ IF TG_OP='UPDATE' AND NEW.access_mode='targets' AND NEW.business_id=OLD.business_id THEN
+  UPDATE voice_profile_versions v SET allow_shared=false,
+   allowed_targets=coalesce((SELECT jsonb_object_agg(ac.project_id::text,ac.platform)
+    FROM opc_accounts ac JOIN artifact_projects ap ON ap.id=ac.project_id AND ap.actor_id=OLD.actor_id AND ap.erased_at IS NULL
+    WHERE ac.actor_id=OLD.actor_id AND ac.business_id=NEW.business_id AND ac.erased_at IS NULL
+     AND NEW.targets->>ac.project_id::text=ac.platform
+     AND (v.allow_shared OR v.allowed_targets->>ac.project_id::text=ac.platform)), '{}')
+  WHERE v.actor_id=OLD.actor_id AND v.origin_business_id=OLD.business_id AND v.revoked_at IS NULL
+    AND v.selection_mode='selected' AND v.sample_access ? OLD.document_id::text;
+ END IF;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(
   SELECT v.id FROM voice_profile_versions v WHERE v.actor_id=OLD.actor_id AND v.revoked_at IS NULL
    AND v.selection_mode='selected' AND v.sample_access ? OLD.document_id::text AND (
     TG_OP='DELETE' OR NEW.business_id IS DISTINCT FROM v.origin_business_id OR NEW.detached
     OR NEW.document_id IS DISTINCT FROM OLD.document_id OR NEW.direction_id IS NOT NULL
-    OR NEW.access_mode='private' OR (NEW.access_mode='targets' AND (v.allow_shared OR NOT NEW.targets @> v.allowed_targets))
+    OR NEW.access_mode='private' OR (NEW.access_mode='targets' AND v.allowed_targets='{}')
    )));
  IF TG_OP='UPDATE' AND (NEW.source_version,NEW.source_purpose,NEW.archived_at,NEW.access_revision)
    IS DISTINCT FROM (OLD.source_version,OLD.source_purpose,OLD.archived_at,OLD.access_revision) THEN
@@ -82,6 +94,8 @@ CREATE OR REPLACE TRIGGER voice_sample_change AFTER UPDATE OF content_version,pu
 CREATE OR REPLACE FUNCTION public.voice_connection_change()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(
   SELECT v.id FROM voice_profile_versions v WHERE v.actor_id=OLD.actor_id AND v.selection_mode='selected'
    AND v.revoked_at IS NULL AND EXISTS(SELECT FROM library_document_imports i
@@ -121,6 +135,8 @@ BEGIN
  SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND request_id=r;
  IF v.selection_mode='selected' THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
  IF v.id IS NOT NULL THEN RETURN jsonb_build_object('replayed',true,'version',voice_version_view(v)); END IF;
+ IF EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions x ON x.actor_id=a AND x.id=p.confirmed_version_id
+    WHERE p.actor_id=a AND x.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  IF EXISTS(SELECT 1 FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  INSERT INTO voice_profiles(actor_id,preferred_document_ids) VALUES(a,ARRAY(SELECT DISTINCT unnest(preferred)))
@@ -167,7 +183,12 @@ END $function$;
 
 CREATE OR REPLACE FUNCTION public.voice_corpus_matches(v voice_profile_versions)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
- SELECT CASE WHEN v.selection_mode='legacy' THEN v.corpus=voice_current_corpus(v.actor_id)
+ SELECT CASE WHEN v.selection_mode='legacy' THEN v.corpus=(
+  -- Claims change eligibility for new runs, not the contents of an existing legacy reading.
+  SELECT coalesce(jsonb_agg(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version) ORDER BY d.id),'[]')
+  FROM library_documents d WHERE d.actor_id=v.actor_id AND d.kind='document' AND d.purpose='authored'
+   AND d.status='ready' AND d.deleted_at IS NULL
+   AND (NOT d.voice_restricted OR v.corpus @> jsonb_build_array(jsonb_build_object('documentId',d.id))))
  ELSE v.revoked_at IS NULL AND NOT v.sample_changed AND v.corpus<> '[]' AND v.sources=v.corpus
   AND v.corpus=(SELECT jsonb_agg(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version) ORDER BY d.id)
    FROM library_documents d WHERE d.actor_id=v.actor_id AND d.kind='document' AND d.purpose='authored'
@@ -296,6 +317,7 @@ CREATE OR REPLACE FUNCTION public.voice_profile_current(a uuid, sid uuid)
 AS $function$
  SELECT jsonb_build_object('enabled',coalesce(p.enabled,true),'versionId',CASE WHEN p.enabled THEN v.id END,
   'version',CASE WHEN p.enabled THEN v.version END)
+  || CASE WHEN p.confirmed_version_id IS NOT NULL AND v.id IS NULL THEN '{"applicable":false}'::jsonb ELSE '{}' END
  FROM (SELECT a AS actor_id) x LEFT JOIN voice_profiles p ON p.actor_id=x.actor_id
   LEFT JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.actor_id=a AND v.status='confirmed' AND voice_visible(v,sid);
 $function$;
@@ -391,10 +413,10 @@ LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
 $$;
 
 -- This overload is private. Preview and begin both rebuild the same canonical selection under lock.
-CREATE OR REPLACE FUNCTION public.voice_selection_preview(a uuid,sid uuid,b uuid,chosen jsonb)
+CREATE OR REPLACE FUNCTION public.voice_selection_material(a uuid,sid uuid,b uuid,chosen jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE ctx record; doc record; part record; used integer:=0; n integer; body text; cut boolean;
- material jsonb:='[]'; src jsonb:='[]'; access_list jsonb:='{}'; common boolean:=true; allowed jsonb;
+ skipped jsonb:='[]'; material jsonb:='[]'; src jsonb:='[]'; access_list jsonb:='{}'; common boolean:=true; allowed jsonb;
 BEGIN
  PERFORM library_actor(a);
  SELECT * INTO ctx FROM library_turn_scope(a,sid);
@@ -410,6 +432,16 @@ BEGIN
   ORDER BY d.id FOR SHARE OF d,s;
  FOR doc IN SELECT * FROM voice_samples(a,b) x WHERE chosen @> jsonb_build_array(jsonb_build_object(
     'documentId',x.id,'contentVersion',x.content_version,'accessRevision',x.access_revision)) ORDER BY x.id LOOP
+  body:=NULL; cut:=false;
+  FOR part IN SELECT seg.body AS txt FROM library_document_segments seg WHERE seg.actor_id=a AND seg.document_id=doc.id ORDER BY ordinal LOOP
+   n:=octet_length(part.txt)+CASE WHEN body IS NULL THEN 0 ELSE 1 END;
+   IF used+n>voice_corpus_limit() THEN cut:=true; EXIT; END IF;
+   used:=used+n; body:=concat_ws(E'\n',body,part.txt);
+  END LOOP;
+  IF body IS NULL THEN
+   skipped:=skipped||jsonb_build_object('documentId',doc.id,'filename',doc.filename,'reason',CASE WHEN cut THEN 'limit' ELSE 'empty' END);
+   CONTINUE;
+  END IF;
   common:=common AND doc.shared;
   IF NOT doc.shared THEN
    IF allowed IS NULL THEN allowed:=doc.targets;
@@ -417,50 +449,56 @@ BEGIN
      WHERE doc.targets->>k=val;
    END IF;
   END IF;
-  body:=NULL; cut:=false;
-  FOR part IN SELECT seg.body AS txt FROM library_document_segments seg WHERE seg.actor_id=a AND seg.document_id=doc.id ORDER BY ordinal LOOP
-   n:=octet_length(part.txt)+CASE WHEN body IS NULL THEN 0 ELSE 1 END;
-   IF used+n>voice_corpus_limit() THEN cut:=true; EXIT; END IF;
-   used:=used+n; body:=concat_ws(E'\n',body,part.txt);
-  END LOOP;
-  -- No empty "selected" sources. Require a smaller list when even one cannot fit.
-  IF body IS NULL THEN RAISE EXCEPTION 'VOICE_NO_CORPUS'; END IF;
   src:=src||jsonb_build_object('documentId',doc.id,'contentVersion',doc.content_version);
   access_list:=access_list||jsonb_build_object(doc.id::text,doc.access_revision);
   material:=material||jsonb_build_object('documentId',doc.id,'filename',doc.filename,'text',body,'truncated',cut);
  END LOOP;
- IF jsonb_array_length(src)<>jsonb_array_length(chosen) OR (NOT common AND allowed='{}')
+ IF jsonb_array_length(src)+jsonb_array_length(skipped)<>jsonb_array_length(chosen) OR (NOT common AND allowed='{}')
   THEN RAISE EXCEPTION 'VOICE_STALE'; END IF;
- RETURN jsonb_build_object('sources',src,'access',access_list,'shared',common,'targets',coalesce(allowed,'{}'),
+ IF src='[]' THEN RAISE EXCEPTION 'VOICE_NO_CORPUS'; END IF;
+ RETURN jsonb_build_object('skipped',skipped,'sources',src,'access',access_list,'shared',common,'targets',coalesce(allowed,'{}'),
   'material',material,'bytes',used,'replaces',(SELECT confirmed_version_id IS NOT NULL FROM voice_profiles WHERE actor_id=a));
 END $$;
 
+-- The list shown before learning contains no article bodies.
+CREATE OR REPLACE FUNCTION public.voice_selection_preview(a uuid,sid uuid,b uuid,chosen jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE plan jsonb:=voice_selection_material(a,sid,b,chosen);
+BEGIN
+ RETURN jsonb_set(plan,'{material}',(SELECT jsonb_agg(item-'text' ORDER BY n)
+  FROM jsonb_array_elements(plan->'material') WITH ORDINALITY t(item,n)));
+END $$;
+REVOKE ALL ON FUNCTION public.voice_selection_material(uuid,uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION public.voice_generation_begin(a uuid,r uuid,sid uuid,b uuid,chosen jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE plan jsonb; v voice_profile_versions;
+DECLARE plan jsonb; v voice_profile_versions; selection_key bytea;
 BEGIN
- IF r IS NULL THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
  PERFORM library_actor(a);
- PERFORM report_membership_check(a);
- plan:=voice_selection_preview(a,sid,b,chosen);
+ IF r IS NULL OR jsonb_typeof(chosen) IS DISTINCT FROM 'array' OR octet_length(chosen::text)>8192 THEN
+  RAISE EXCEPTION 'VOICE_INVALID'; END IF;
+ SELECT sha256(convert_to(jsonb_agg(e ORDER BY e)::text,'UTF8')) INTO selection_key FROM jsonb_array_elements(chosen) e;
  SELECT * INTO v FROM voice_profile_versions WHERE actor_id=a AND request_id=r;
  IF FOUND THEN
-  IF v.selection_mode<>'selected' OR v.origin_business_id IS DISTINCT FROM b OR v.sample_access<>plan->'access'
-    OR v.corpus<>plan->'sources' OR NOT voice_visible(v,sid) THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
-  RETURN jsonb_build_object('replayed',true,'version',voice_version_view(v));
+  IF v.selection_mode<>'selected' OR v.origin_business_id IS DISTINCT FROM b OR v.selection_hash IS DISTINCT FROM selection_key
+    OR NOT voice_visible(v,sid) OR NOT EXISTS(SELECT FROM library_turn_scope(a,sid) WHERE mode='free')
+    THEN RAISE EXCEPTION 'VOICE_REQUEST_CONFLICT'; END IF;
+  RETURN jsonb_build_object('replayed',true,'version',jsonb_build_object('id',v.id,'version',v.version,'status',v.status));
  END IF;
+ PERFORM report_membership_check(a);
+ plan:=voice_selection_material(a,sid,b,chosen);
  IF EXISTS(SELECT FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
  INSERT INTO voice_profiles(actor_id) VALUES(a) ON CONFLICT DO NOTHING;
  INSERT INTO voice_profile_versions(actor_id,request_id,version,status,selection_mode,origin_business_id,
-  sample_access,allow_shared,allowed_targets,sources,corpus)
+  selection_hash,sample_access,allow_shared,allowed_targets,sources,corpus)
  VALUES(a,r,coalesce((SELECT max(version) FROM voice_profile_versions WHERE actor_id=a),0)+1,'generating','selected',
-  b,plan->'access',(plan->>'shared')::boolean,plan->'targets',plan->'sources',plan->'sources') RETURNING * INTO v;
+  b,selection_key,plan->'access',(plan->>'shared')::boolean,plan->'targets',plan->'sources',plan->'sources') RETURNING * INTO v;
  RETURN jsonb_build_object('replayed',false,'version',voice_version_view(v),'material',plan->'material');
 END $$;
 CREATE OR REPLACE FUNCTION public.voice_state(a uuid,sid uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE p voice_profiles; c voice_profile_versions; l voice_profile_versions; ctx record; docs jsonb:='[]';
+DECLARE p voice_profiles; c voice_profile_versions; l voice_profile_versions; ctx record; personal boolean:=false; docs jsonb:='[]';
 BEGIN
  PERFORM library_actor(a);
  SELECT * INTO p FROM voice_profiles WHERE actor_id=a;
@@ -477,6 +515,7 @@ BEGIN
  ELSE
   SELECT * INTO ctx FROM library_turn_scope(a,sid);
   IF FOUND AND ctx.mode='free' THEN
+   personal:=ctx.business_id IS NULL;
    SELECT jsonb_agg(jsonb_build_object('id',d.id,'filename',d.filename,'textBytes',d.text_bytes,
     'contentVersion',d.content_version,'createdAt',d.created_at,'businessId',b.id,'accessRevision',d.access_revision,
     'shared',d.shared,'targets',d.targets) ORDER BY d.created_at DESC,d.id) INTO docs
@@ -487,6 +526,9 @@ BEGIN
  RETURN jsonb_build_object('enabled',coalesce(p.enabled,true),'revision',coalesce(p.revision,1),
   'confirmed',voice_version_view(c),'latest',voice_version_view(l),'needsUpdate',c.id IS NOT NULL AND NOT voice_corpus_matches(c),
   'documents',coalesce(docs,'[]')) || CASE WHEN sid IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+    'revoked',CASE WHEN personal THEN
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('id',v.id,'version',v.version) ORDER BY v.version DESC),'[]')
+      FROM voice_profile_versions v WHERE v.actor_id=a AND v.revoked_at IS NOT NULL) ELSE '[]'::jsonb END,
     'history',(SELECT coalesce(jsonb_agg(voice_version_view(h) ORDER BY h.version DESC),'[]') FROM
      (SELECT v.* FROM voice_profile_versions v WHERE v.actor_id=a AND v.status='superseded'
       AND voice_visible(v,sid) ORDER BY v.version DESC LIMIT 20) h)) END;
@@ -534,14 +576,13 @@ BEGIN
   AND current_v.id=p.confirmed_version_id AND current_v.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  IF restore AND (v.status<>'superseded' OR v.profile IS DISTINCT FROM result) THEN RAISE EXCEPTION 'VOICE_NOT_CONFIRMABLE'; END IF;
  IF v.selection_mode='selected' THEN
-  PERFORM report_membership_check(a);
   IF NOT voice_result_valid(result) OR NOT voice_result_valid(v.profile) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
   IF EXISTS(SELECT FROM voice_profile_versions x WHERE x.actor_id=a AND (x.status='generating'
     OR (x.status='draft' AND x.version>v.version AND voice_corpus_matches(x))))
     THEN RAISE EXCEPTION 'VOICE_PENDING_RESULT'; END IF;
   IF NOT voice_corpus_matches(v) OR EXISTS(
    SELECT FROM jsonb_each_text(v.sample_access) m(k,rev) LEFT JOIN voice_samples(a,v.origin_business_id) s ON s.id::text=m.k
-   WHERE s.access_revision IS DISTINCT FROM m.rev OR (v.allow_shared AND NOT s.shared)
+   WHERE s.id IS NULL OR (v.status='draft' AND s.access_revision IS DISTINCT FROM m.rev) OR (v.allow_shared AND NOT s.shared)
      OR (NOT s.shared AND NOT s.targets @> v.allowed_targets))
    THEN RAISE EXCEPTION 'VOICE_STALE'; END IF;
  END IF;
@@ -605,9 +646,14 @@ GRANT EXECUTE ON FUNCTION public.voice_profile_current(uuid,uuid),public.voice_p
 CREATE OR REPLACE FUNCTION public.voice_target_change()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
+ UPDATE voice_profile_versions v SET allowed_targets=v.allowed_targets-OLD.project_id::text
+ WHERE v.actor_id=OLD.actor_id AND v.selection_mode='selected' AND NOT v.allow_shared
+   AND v.revoked_at IS NULL AND v.allowed_targets ? OLD.project_id::text;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(
   SELECT v.id FROM voice_profile_versions v WHERE v.actor_id=OLD.actor_id AND v.selection_mode='selected'
-   AND v.revoked_at IS NULL AND v.allowed_targets ? OLD.project_id::text));
+   AND v.revoked_at IS NULL AND NOT v.allow_shared AND v.allowed_targets='{}'));
  RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER voice_target_change AFTER UPDATE ON public.opc_accounts FOR EACH ROW
@@ -659,6 +705,8 @@ REVOKE ALL ON FUNCTION public.voice_import_selected(uuid,uuid,uuid,jsonb,uuid,te
 CREATE OR REPLACE FUNCTION public.voice_business_erased()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(SELECT id FROM voice_profile_versions
   WHERE actor_id=OLD.actor_id AND origin_business_id=OLD.id AND revoked_at IS NULL));
  UPDATE voice_profile_versions SET origin_business_id=NULL,allowed_targets='{}',allow_shared=false

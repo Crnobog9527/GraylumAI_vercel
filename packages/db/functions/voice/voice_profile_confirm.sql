@@ -31,14 +31,13 @@ BEGIN
   AND current_v.id=p.confirmed_version_id AND current_v.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
  IF restore AND (v.status<>'superseded' OR v.profile IS DISTINCT FROM result) THEN RAISE EXCEPTION 'VOICE_NOT_CONFIRMABLE'; END IF;
  IF v.selection_mode='selected' THEN
-  PERFORM report_membership_check(a);
   IF NOT voice_result_valid(result) OR NOT voice_result_valid(v.profile) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
   IF EXISTS(SELECT FROM voice_profile_versions x WHERE x.actor_id=a AND (x.status='generating'
     OR (x.status='draft' AND x.version>v.version AND voice_corpus_matches(x))))
     THEN RAISE EXCEPTION 'VOICE_PENDING_RESULT'; END IF;
   IF NOT voice_corpus_matches(v) OR EXISTS(
    SELECT FROM jsonb_each_text(v.sample_access) m(k,rev) LEFT JOIN voice_samples(a,v.origin_business_id) s ON s.id::text=m.k
-   WHERE s.access_revision IS DISTINCT FROM m.rev OR (v.allow_shared AND NOT s.shared)
+   WHERE s.id IS NULL OR (v.status='draft' AND s.access_revision IS DISTINCT FROM m.rev) OR (v.allow_shared AND NOT s.shared)
      OR (NOT s.shared AND NOT s.targets @> v.allowed_targets))
    THEN RAISE EXCEPTION 'VOICE_STALE'; END IF;
  END IF;

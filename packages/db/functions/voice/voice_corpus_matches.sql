@@ -8,7 +8,12 @@ CREATE OR REPLACE FUNCTION public.voice_corpus_matches(v voice_profile_versions)
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT CASE WHEN v.selection_mode='legacy' THEN v.corpus=voice_current_corpus(v.actor_id)
+ SELECT CASE WHEN v.selection_mode='legacy' THEN v.corpus=(
+  -- Claims change eligibility for new runs, not the contents of an existing legacy reading.
+  SELECT coalesce(jsonb_agg(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version) ORDER BY d.id),'[]')
+  FROM library_documents d WHERE d.actor_id=v.actor_id AND d.kind='document' AND d.purpose='authored'
+   AND d.status='ready' AND d.deleted_at IS NULL
+   AND (NOT d.voice_restricted OR v.corpus @> jsonb_build_array(jsonb_build_object('documentId',d.id))))
  ELSE v.revoked_at IS NULL AND NOT v.sample_changed AND v.corpus<> '[]' AND v.sources=v.corpus
   AND v.corpus=(SELECT jsonb_agg(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version) ORDER BY d.id)
    FROM library_documents d WHERE d.actor_id=v.actor_id AND d.kind='document' AND d.purpose='authored'

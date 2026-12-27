@@ -40,6 +40,11 @@ describe('admitVoice', () => {
 });
 
 describe('voice hint (Owner A)', () => {
+  it('does not suggest learning again when the profile is outside the session grant', async () => {
+    const admin = db({ flagged: [id(1)], current: { ...none, applicable: false } });
+    expect(await admitVoice(admin as never, id(5), [id(1)], false, VOICE_GUIDE, id(4))).toBeUndefined();
+    expect(admin.calls).toEqual(['voice_profile_current']);
+  });
   it('on but nothing confirmed: frozen without a version; the run gets the one-time hint with the library link', async () => {
     const admitted = await admitVoice(db({ flagged: [id(1)] }) as never, id(5), [id(1)]);
     expect(admitted).toEqual({ frozen: { guide: VOICE_GUIDE, modules: [id(1)] } });

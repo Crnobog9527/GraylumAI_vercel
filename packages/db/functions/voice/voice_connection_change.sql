@@ -9,6 +9,8 @@ CREATE OR REPLACE FUNCTION public.voice_connection_change()
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ -- Resolve dependencies only after a concurrent edit (including its new version) has committed.
+ PERFORM 1 FROM voice_profiles WHERE actor_id=OLD.actor_id FOR UPDATE;
  PERFORM voice_revoke_samples(OLD.actor_id,ARRAY(
   SELECT v.id FROM voice_profile_versions v WHERE v.actor_id=OLD.actor_id AND v.selection_mode='selected'
    AND v.revoked_at IS NULL AND EXISTS(SELECT FROM library_document_imports i

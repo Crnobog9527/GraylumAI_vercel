@@ -31,9 +31,9 @@ export async function admitVoice(admin: SupabaseClient, actorId: string, moduleI
     if (!modules.length) return undefined;
     const current = await admin.rpc('voice_profile_current', { a: actorId, ...(sessionId ? { sid: sessionId } : {}) });
     if (current.error) throw new Error('VOICE_PROFILE_UNAVAILABLE');
-    const view = z.object({ enabled: z.boolean(), versionId: z.string().uuid().nullable(),
+    const view = z.object({ enabled: z.boolean(), applicable: z.boolean().optional(), versionId: z.string().uuid().nullable(),
       version: z.number().int().positive().nullable() }).parse(current.data);
-    if (!view.enabled) return undefined;
+    if (!view.enabled || view.applicable === false) return undefined;
     // On, but nothing confirmed yet: the Skill hints once where to set it up (Owner 2026-10-23, A).
     if (!view.versionId || !view.version) return { frozen: { guide, modules } };
     const pointer = { versionId: view.versionId, version: view.version };

@@ -10,7 +10,6 @@ CREATE OR REPLACE FUNCTION public.voice_revoke_samples(a uuid, ids uuid[])
 AS $function$
 BEGIN
  IF coalesce(cardinality(ids),0)=0 THEN RETURN; END IF;
- PERFORM 1 FROM voice_profiles WHERE actor_id=a FOR UPDATE;
  WITH revoked AS (
    UPDATE voice_profile_versions SET status='stale',revoked_at=clock_timestamp(),updated_at=clock_timestamp()
    WHERE actor_id=a AND selection_mode='selected' AND revoked_at IS NULL AND id=ANY(ids)

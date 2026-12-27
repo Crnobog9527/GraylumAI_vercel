@@ -62,11 +62,27 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     const erase = id => svc('library_delete($1,$2)', [a, id]);
     const enabled = (rev, on) => svc('voice_profile_set_enabled($1,$2,$3)', [a, rev, on]);
     await sql("update profiles set membership_level='gold' where id=$1", [a]);
+    // Claiming a legacy source while generating or waiting for confirmation never costs a second reading.
+    for (const during of [true, false]) {
+      await sql('begin');
+      try {
+        const d = await doc('old'), v = (await svc('voice_generation_begin($1,$2)', [a, randomUUID()])).version.id;
+        if (during) await bind(d);
+        assert.equal((await finish(v)).status, 'draft');
+        if (!during) await bind(d);
+        assert.equal((await svc('voice_state($1)', [a])).latest.status, 'draft');
+        assert.equal((await svc('voice_profile_confirm($1,$2,1,$3)', [a, v, profile])).needsUpdate, false);
+        await change(d, 'business_id=$2', [b2]);
+        assert.equal((await svc('voice_state($1)', [a])).needsUpdate, false);
+        assert.equal(await current(free), v);
+      } finally { await sql('rollback'); }
+    }
     const seed = await doc('selected');
     const legacy = (await svc('voice_generation_begin($1,$2)', [a, randomUUID()])).version.id;
     await finish(legacy);
     await svc('voice_profile_confirm($1,$2,1,$3)', [a, legacy, profile]);
     await bind(seed);
+    assert.equal((await svc('voice_state($1)', [a])).needsUpdate, false);
     const ignored = await doc('ignored'), ref = await doc('ref', 'reference'), wrong = await doc('across');
     const second = await doc('second'), big = await doc('big', 'authored', 20, 4000);
     await bind(ignored, b, { [ac]: 'fixture' });
@@ -81,7 +97,32 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     await assert.rejects(begin([chosen(seed)], randomUUID(), across), /VOICE_INVALID/);
     const preview = await svc('voice_selection_preview($1,$2,$3,$4)', [a, same, b, JSON.stringify([chosen(big)])]);
     assert.equal(preview.material[0].truncated, true);
-    assert.equal(preview.bytes, Buffer.byteLength(preview.material[0].text));
+    assert.equal(preview.material[0].text, undefined);
+    await sql('begin');
+    try {
+      const picks = [];
+      for (let i = 0; i < 10; i++) {
+        const id = await doc('eight-' + i, 'authored', 1, 8000);
+        await bind(id);
+        picks.push(chosen(id));
+      }
+      const plan = await svc('voice_selection_preview($1,$2,$3,$4)', [a, same, b, JSON.stringify(picks)]);
+      assert.equal(plan.bytes, 56000);
+      assert.equal(plan.material.length, 7);
+      assert.equal(plan.skipped.length, 3);
+      assert.ok(plan.skipped.every(d => d.reason === 'limit'));
+      assert.ok(plan.material.every(d => !('text' in d)));
+      const skipped = plan.skipped[0].documentId;
+      await change(skipped, "access_mode='targets',targets=$2", [{ [ac]: 'fixture' }]);
+      const exact = picks.map(d => d.documentId === skipped ? chosen(skipped, '2') : d);
+      const r = randomUUID(), learned = await begin(exact, r);
+      assert.equal(learned.version.shared, true);
+      assert.deepEqual(learned.version.sources.map(d => d.documentId), plan.material.map(d => d.documentId));
+      assert.equal(learned.material.reduce((n, d) => n + Buffer.byteLength(d.text), 0), plan.bytes);
+      await erase(skipped);
+      assert.equal((await finish(learned.version.id)).status, 'draft');
+      assert.equal((await begin(exact, r)).replayed, true);
+    } finally { await sql('rollback'); }
     assert.ok(preview.bytes <= 60000 && preview.replaces);
     await sql("update profiles set membership_level='free' where id=$1", [a]);
     await assert.rejects(begin([chosen(seed)]), /MEMBERSHIP_REQUIRED/);
@@ -105,6 +146,8 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     assert.equal((await svc('voice_state($1)', [a])).latest, null);
     await assert.rejects(svc('voice_profile_confirm($1,$2,$3,$4)', [a, id, draft.revision, profile]), /VOICE_VERSION_GONE/);
     await assert.rejects(confirm(id, draft.revision, {}), /VOICE_INVALID/);
+    await sql("update profiles set membership_level='free' where id=$1", [a]);
+    assert.equal((await begin([chosen(seed)], request)).replayed, true);
     const p = await peer();
     try {
       const results = await Promise.allSettled([confirm(id, draft.revision), confirm(id, draft.revision, profile, false, p)]);
@@ -130,6 +173,9 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     assert.notEqual(edited.confirmed.id, id);
     assert.equal(edited.history[0].id, id);
     assert.ok(!(await state(across)).history.some(v => v.id === id));
+    assert.equal((await svc('voice_profile_current($1,$2)', [a, across])).applicable, false);
+    await assert.rejects(svc('voice_generation_begin($1,$2)', [a, randomUUID()]), /VOICE_REVISION_CONFLICT/);
+    await sql("update profiles set membership_level='gold' where id=$1", [a]);
     const restored = await confirm(id, edited.revision, profile, true);
     assert.notEqual(restored.confirmed.id, id);
     assert.equal(restored.confirmed.businessId, b);
@@ -137,6 +183,26 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     assert.equal(await current(free), null);
     assert.equal(await get(restored.confirmed.id, free), null);
     await enabled(off.revision, true);
+    await sql('begin');
+    try {
+      const two = await doc('two');
+      await bind(two, b, { [ac]: 'fixture', [sibling]: 'fixture' });
+      const v = (await begin([chosen(two)])).version.id;
+      await finish(v);
+      await confirm(v, (await state()).revision);
+      await sql('savepoint before_narrow');
+      for (const revoke of [
+        () => sql("update opc_accounts set account_key='erased:'||project_id,erased_at=now() where project_id=$1", [sibling]),
+        () => change(two, 'targets=$2', [{ [ac]: 'fixture' }]),
+      ]) {
+        await revoke();
+        assert.equal(await current(f.session), v);
+        assert.deepEqual((await state()).confirmed.targets, { [ac]: 'fixture' });
+        const copy = await confirm(v, (await state()).revision, { ...profile, tone: 'retained' });
+        assert.deepEqual(copy.confirmed.targets, { [ac]: 'fixture' });
+        await sql('rollback to before_narrow');
+      }
+    } finally { await sql('rollback'); }
     const restricted = (await begin([chosen(ignored), chosen(seed)])).version;
     assert.deepEqual(restricted.targets, { [ac]: 'fixture' });
     assert.equal(restricted.shared, false);
@@ -245,6 +311,33 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
       for (const table of ['voice_profile_versions', 'library_document_imports', 'library_item_scopes', 'library_document_segments'])
         assert.equal(await one(`select count(*)::int v from ${table} where actor_id=$1`, [a]), 0);
     } finally { await sql('rollback'); }
+    // The change transaction deliberately takes no profile lock. Wait for the actual lock conflict before committing the edit.
+    const raceDoc = await doc('race');
+    await bind(raceDoc);
+    const race = (await begin([chosen(raceDoc)])).version.id;
+    await finish(race);
+    const before = await confirm(race, (await state()).revision);
+    const writer = await peer(), observer = await peer();
+    try {
+      await writer.query('begin');
+      const changed = await confirm(race, before.revision, { ...profile, tone: 'race' }, false, writer);
+      const pending = change(raceDoc, "access_mode='private',targets='{}'");
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        waiting = await one('select $1=any(pg_blocking_pids($2)) v', [writer.processID, c.processID], observer);
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await writer.query('commit');
+      await pending;
+      assert.ok(waiting);
+      assert.equal(await current(same), null);
+      assert.equal(await get(changed.confirmed.id, free), null);
+      const revoked = (await state(free)).revoked.find(v => v.id === changed.confirmed.id);
+      assert.deepEqual(revoked, { id: changed.confirmed.id, version: changed.confirmed.version });
+      assert.deepEqual((await state(same)).revoked, []);
+      await svc('voice_profile_delete($1,$2,$3,$4)', [a, revoked.id, free, (await state(free)).revision]);
+    } finally { await writer.end(); await observer.end(); }
+    report.checks.push('selected: over limit, legacy claims, partial withdrawal, lapse after learning, withdrawal racing edit');
     report.checks.push('selected: target and brand erasure, rollback, account source cleanup');
     report.checks.push('selected: membership, 31-day retry, import consent, target intersection and narrowing');
     report.checks.push('selected: edit, restore, disable, discard, stale recovery, revoke while running, late close, delete both modes');
