@@ -23,7 +23,7 @@ type Selection = { base: GrowthSummary; slot?: Slot; platforms: GrowthPlatform[]
 const unresolved = new Map<string, { selection: Selection; request: Request }>();
 const saved = '计划已更新。';
 const names = (platforms: GrowthPlatform[]) => platforms.map(p => PLATFORMS[p].name).join('、');
-const uncertain = '还没查到保存结果。请再次核对，先别重复调整。';
+const uncertain = '保存结果待核对。还没查到这次调整，请再次核对。';
 
 export function PlanMonth({ page }: { page: LoopPageProps }) {
   const { facts, readOnly, view } = page;
@@ -36,7 +36,7 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   const initial = waiting?.request.stageId === stage?.id ? waiting : undefined;
   const [selection, select] = useState<Selection | undefined>(initial?.selection);
   const drafts = useRef(new Map<string, Draft>());
-  const trigger = useRef('');
+  const trigger = useRef(initial?.selection.slot?.id ?? 'add');
   const [notice, notify] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +48,15 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
       (notice ? heading.current : button ?? heading.current)?.focus();
     }
   }, [selection, notice]);
+  // Disabling the focused submit button can move focus to body, outside the dialog.
+  useLayoutEffect(() => {
+    if (!busy) return;
+    const hold = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && dialog.current?.open) event.preventDefault();
+    };
+    window.addEventListener('keydown', hold, true);
+    return () => window.removeEventListener('keydown', hold, true);
+  }, [busy]);
   if (!stage) return null;
   const slots = planSlots(facts, view.platform);
   const platforms = facts.goals.filter(g => g.positioningVersionId === version && g.weeks.some(n => n > 0))
@@ -72,9 +81,8 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   return <>
     <button className={goals.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
     <dialog className={month.dialog + ' ' + s.dialog} ref={dialog} aria-label="四周计划"
-      onKeyDown={e => { if (busy && e.key === 'Escape') e.preventDefault(); }}
       onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => {
-        if (!pending && !busy) {
+        if (!pending) {
           drafts.current.clear();
           back();
         }
@@ -135,9 +143,11 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   const changes = edits(id, fields, other, slot);
   const invalid = !other && (!plannedOn || (!fields.title && (!slot || slot.title)) ||
     (slot && plannedOn === slot.plannedOn && fields.title === slot.title));
-  const stale = !allowed ? '会员资格或定位已变化，请重新核对。' :
+  const accessChanged = (pending ? '保存结果待核对。' : '没有保存。') + '会员资格或定位已变化，请重新核对。';
+  const stale = !allowed ? accessChanged :
     !plannedOn ? '本阶段没有可用的提醒日。' : conflict(base, facts, changes);
   const group = changes.length === 2;
+  const keep = !other && title !== (slot?.title ?? '') ? { title, direction, target } : undefined;
   useLayoutEffect(() => {
     active.current = !stale;
     return () => { active.current = false; };
@@ -156,7 +166,6 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   };
   const check = async () => {
     if (running.current || (!pending && (invalid || stale))) return;
-    const keep = !other && title !== (slot?.title ?? '') ? { title, direction, target } : undefined;
     running.current = true;
     setBusy(true);
     warn('');
@@ -164,12 +173,14 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
       const [brands, member] = await Promise.all([utils.client.opc.businesses.query(), utils.client.user.getEntitlements.query()]);
       // This must be the last await before saveSlots. A trial can be accepted during the other reads.
       const latest = await read();
+      // close() clears the open flag synchronously, before the queued close event unmounts us.
+      if (!heading.current?.closest('dialog')?.open) return;
       if (latest.businessId !== businessId) return warn('未能核对当前品牌，请刷新后重试。');
       if (pending && reconcile(latest, pending)) return;
       const problem = conflict(base, latest, changes);
       if (problem) {
         show(latest);
-        if (pending) return back('无法确认上次的保存结果。' + problem);
+        if (pending) return back('无法确认上次的保存结果。' + problem, keep);
         return back('没有保存。' + problem, keep);
       }
       if (!active.current) return;
@@ -177,7 +188,7 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
           !brands.some(b => !b.isArchived && b.businessId === businessId && b.drafts.length && b.currentSourceVersionId === version)) {
         void utils.user.getEntitlements.invalidate();
         void utils.opc.businesses.invalidate();
-        return warn('会员资格或定位已变化，请重新核对。');
+        return warn(accessChanged);
       }
       if (!request) {
         const parsed = slotsSaveInput.safeParse({ businessId, stageId: stage?.id,
@@ -208,7 +219,7 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   };
   return <section className={s.editor}>
     <h2 tabIndex={-1} ref={heading}>{request ? group ? '互换这两条的提醒日' : '确认新的安排' : slot ? '调整安排' : '加题'}</h2>
-    {pending && !busy && <p role="status">保存结果待核对。再次核对会先查询这次调整。</p>}
+    {pending && !busy && <p role="alert">{error || stale || uncertain}</p>}
     <p>按{stage?.timeZone === 'Asia/Shanghai' ? '上海时间' : stage?.timeZone}提醒，不会自动发布。</p>
     {request ? <>
       {changes.map(change => {
@@ -248,9 +259,9 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
       {!!choices.length && !other && title === (slot?.title ?? '') && <p>想互换两条？在提醒日里选「互换提醒日」。</p>}
       {!!choices.length && title !== (slot?.title ?? '') && <p>互换仅调整提醒日。请先保存题目或改回原题。</p>}
     </fieldset>}
-    {(error || stale) && <p role="alert">{error || stale}</p>}
+    {!pending && (error || stale) && <p role="alert">{error || stale}</p>}
     <footer>
-      {!pending && <button disabled={busy} onClick={() => back()}>先不改</button>}
+      {!pending && <button disabled={busy} onClick={() => back('', stale ? keep : undefined)}>先不改</button>}
       {request && !pending && <button disabled={busy} onClick={() => { preview(undefined); warn(''); }}>返回修改</button>}
       <button className={s.primary} disabled={busy || (!pending && (!!invalid || !!stale))} onClick={check}>
         {busy ? '核对中…' : pending ? '再次核对并重试' : request ? '确认调整' : '预览调整'}

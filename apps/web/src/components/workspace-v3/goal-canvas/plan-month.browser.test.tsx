@@ -53,7 +53,11 @@ const client = `
   trpc.growth.summary.useQuery = () => answer(current().data);
   trpc.useUtils = () => ({
     client:{growth:{summary:{query:async()=>{if(test.unreadable) throw Error('offline');return data}}},
-      opc:{businesses:{query:async()=>businesses}},user:{getEntitlements:{query:async()=>{if(test.beforeSave)test.tryNext();return {level}}}}},
+      opc:{businesses:{query:async()=>businesses}},user:{getEntitlements:{query:async()=>{
+        if(test.beforeSave) test.tryNext();
+        if(test.hold) await new Promise(resolve=>test.resume=resolve);
+        return {level};
+      }}}},
     growth:{summary:{setData:refresh}},opc:{businesses:{invalidate:refresh}},user:{getEntitlements:{invalidate:refresh}},
   });
   trpc.growth.saveSlots = {useMutation:()=>({mutateAsync:async input=>{
@@ -291,5 +295,66 @@ it.each(['lost','offline'])('retains the unconfirmed %s request across platform 
     const sent=await requests(page);
     expect(sent).toHaveLength(mode==='lost'?1:2);
     if(mode==='offline') expect(sent[1]).toEqual(sent[0]);
+  } finally { await close(); }
+});
+
+it.each(['preflight','saving'])('keeps the dialog open on delayed Escape during %s, even after Tab', async phase => {
+  const { page, close } = await workspace(phase === 'saving' ? 'mode=slow' : '');
+  try {
+    await exchange(page);
+    if (phase === 'preflight') await page.evaluate('window.scenario.hold=true');
+    await click(page,'确认调整');
+    await page.waitForFunction('!!window.scenario.resume');
+    // Chromium resets focus outside the modal after disabling the submit button.
+    await page.waitForTimeout(500);
+    for (const tab of [false, true]) {
+      if (tab) await page.keyboard.press('Tab');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await ui(month(page)).toBeVisible({ timeout: 800 });
+      expect(await requests(page)).toHaveLength(phase === 'saving' ? 1 : 0);
+    }
+    await page.evaluate('window.scenario.resume()');
+    await ui(row(page,'上釉试色')).toContainText('12月31日');
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+});
+
+it('discards the unsent confirmation if the dialog closes during preflight', async () => {
+  const { page, close } = await workspace();
+  try {
+    await exchange(page);
+    await page.evaluate('window.scenario.hold=true');
+    await click(page,'确认调整');
+    await page.waitForFunction('!!window.scenario.resume');
+    // The native close event is queued, so resume before React can unmount the editor.
+    await page.evaluate("document.querySelector('dialog[open]').close();window.scenario.resume()");
+    await ui(month(page)).not.toBeVisible();
+    await click(page,'看整个月');
+    await ui(row(page,'上釉试色')).toContainText('12月29日', { timeout: 1000 });
+    expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+});
+
+it.each(['focus','midnight'])('keeps typed text after a %s conflict without replaying', async mode => {
+  const {page,close} = await workspace('mode=offline');
+  try {
+    const title = '茶'.repeat(187);
+    await click(page,'加题');
+    await page.getByLabel('题目',{exact:true}).fill(title);
+    if (mode === 'focus') {
+      await page.evaluate('window.scenario.conflict();window.scenario.refresh()');
+      await ui(button(page,'预览调整')).toBeDisabled();
+      await click(page,'先不改');
+    } else {
+      await click(page,'预览调整');
+      await click(page,'确认调整');
+      await ui(month(page)).toContainText('还没查到');
+      await page.evaluate('window.scenario.date()');
+      await click(page,'再次核对并重试');
+    }
+    await click(page,'加题');
+    await ui(page.getByLabel('题目',{exact:true})).toHaveValue(title,{timeout:1000});
+    expect(await requests(page)).toHaveLength(mode === 'focus' ? 0 : 1);
   } finally { await close(); }
 });
