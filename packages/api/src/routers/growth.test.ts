@@ -50,7 +50,16 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.simulatePublication', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+  });
+  it('reads only saved version numbers for a listed owner even after expiry', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const data = { contentVersion: 3, copyVersion: 4 };
+    const f = fixture({ reply: { data, error: null } });
+    const key = { businessId: id(2), publicationId: id(3) };
+    expect(await f.caller.simulationReceipt(key)).toEqual(data);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_simulation_receipt', args: { a: id(1), b: id(2), p_id: id(3) } }]);
+    await expect(fixture({ listed: false }).caller.simulationReceipt(key)).rejects.toMatchObject({ message: 'GROWTH_OFF' });
   });
   it('is off for users who are not listed, without a service-role client and when signed out; nothing is read or written', async () => {
     for (const options of [{ listed: false }, { admin: false }]) {

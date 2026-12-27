@@ -18,6 +18,7 @@ BEGIN
  done:=growth_begin(a,p,'simulate_publication');
  PERFORM growth_copy_access(a,b,w);
  IF done IS NOT NULL THEN RETURN done; END IF;
+ IF plat='youtube' AND opc_item_content_type(w) IS DISTINCT FROM 'video' THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  IF NOT EXISTS(SELECT 1 FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid AND business_id=b AND actor_id=a
    AND state='taken' AND work_item_id=w AND plat=ANY(platforms))
   THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;

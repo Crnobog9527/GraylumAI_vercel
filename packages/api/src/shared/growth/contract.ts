@@ -63,6 +63,11 @@ export const startWorkInput = z.object({
   ...write, slotId: id, expectedRevision: revision, title: text(160), platform,
 }).strict();
 
+export const simulationReceiptInput = z.object({ businessId: id, publicationId: id }).strict();
+export const simulationReceiptResult = z.object({
+  contentVersion: z.number().int().positive(), copyVersion: z.number().int().positive(),
+}).strict();
+
 export const simulatePublicationInput = z.object({
   ...write, slotId: id, workItemId: id, platform, contentVersionId: id, copyVersionId: id,
 }).strict();

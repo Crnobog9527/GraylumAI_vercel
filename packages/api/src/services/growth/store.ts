@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { z } from 'zod';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { logger } from '../../lib/logger';
-import type { startWorkInput, simulatePublicationInput } from '../../shared/growth/contract';
+import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput } from '../../shared/growth/contract';
 import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
   type lessonSaveInput, type publicationAttachInput, type publicationRecordInput, type publicationsPageInput, type reviewDecideInput,
   type slotsSaveInput, type slotTakeInput, type trySettleInput } from '../../shared/growth/contract';
@@ -93,5 +93,13 @@ export async function readWorkCopy(db: Db, actorId: string, input: z.output<type
     { a: actorId, b: input.businessId, w: input.workItemId, n: input.version ?? null });
   const parsed = error ? null : workCopyResult.safeParse(data);
   if (!parsed?.success) throw refused('growth_work_copy', error);
+  return parsed.data;
+}
+
+export async function readSimulationReceipt(db: Db, actorId: string, input: z.output<typeof simulationReceiptInput>) {
+  const { data, error } = await db.rpc('growth_simulation_receipt',
+    { a: actorId, b: input.businessId, p_id: input.publicationId });
+  const parsed = error ? null : simulationReceiptResult.safeParse(data);
+  if (!parsed?.success) throw refused('growth_simulation_receipt', error);
   return parsed.data;
 }

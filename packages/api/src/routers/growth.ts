@@ -1,9 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
 import { allowsFirstLoopHost } from './firstLoop';
-import { startWorkInput, simulatePublicationInput } from '../shared/growth/contract';
+import { startWorkInput, simulatePublicationInput, simulationReceiptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
-import { GrowthRefused, readGrowthPublications, readGrowthSummary, readWorkCopy, saveWorkCopy, writeGrowth } from '../services/growth/store';
+import { GrowthRefused, readGrowthPublications, readGrowthSummary, readSimulationReceipt, readWorkCopy,
+  saveWorkCopy, writeGrowth } from '../services/growth/store';
 import { requireCurrentPositioning, requireGrowthMember } from '../services/growth/admission';
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 import { saveCopyInput, workCopyInput } from '../shared/growth/workCopy';
@@ -48,6 +49,8 @@ export const growthRouter = router({
       if (!allowsFirstLoopHost(process.env)) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
       return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_simulate_publication', input));
     }),
+  simulationReceipt: growthProcedure.input(simulationReceiptInput)
+    .query(({ ctx, input }) => guarded(readSimulationReceipt(ctx.supabaseAdmin, ctx.profileId, input))),
   workCopy: growthProcedure.input(workCopyInput)
     .query(({ ctx, input }) => guarded(readWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   saveCopy: memberProcedure.input(saveCopyInput)

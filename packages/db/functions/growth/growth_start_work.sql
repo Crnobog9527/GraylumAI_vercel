@@ -30,16 +30,32 @@ BEGIN
  IF (SELECT count(*) FROM opc_accounts WHERE business_id=b AND actor_id=a AND platform=plat AND erased_at IS NULL)<>1
   THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  SELECT * INTO ac FROM opc_accounts WHERE business_id=b AND actor_id=a AND platform=plat AND erased_at IS NULL
-  AND source_version_id=src FOR UPDATE;
+  FOR UPDATE;
  IF ac.project_id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ -- The brand goal is still tied to the brand's approved version. A platform can
+ -- have its own newer final revision, but only on the same bound strategy.
+ IF ac.source_version_id IS DISTINCT FROM src THEN
+  SELECT d.draft_id INTO draft FROM opc_account_strategy_drafts link
+   JOIN opc_drafts d ON d.draft_id=link.draft_id AND d.actor_id=a
+   JOIN artifact_versions v ON v.project_id=d.project_id AND v.id=ac.source_version_id
+   JOIN opc_draft_businesses db ON db.draft_id=d.draft_id AND db.business_id=b
+   WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND link.root_source_version_id=src;
+  IF draft IS NULL OR opc_source_allowed(a,ac.source_version_id) IS NOT TRUE THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  src:=ac.source_version_id;
+ END IF;
  SELECT coalesce(max(version),0) INTO n FROM opc_plans WHERE draft_id=draft;
  plan:=opc_save_plan(a,draft,gen_random_uuid(),n,src,jsonb_build_array(jsonb_build_object(
    'id',sl.id,'title',title,'brief',coalesce(sl.direction,title),'day',sl.planned_on,
-   'platform',plat,'account',ac.account_key,'contentType','image_text')));
+   'platform',plat,'account',ac.account_key,'contentType',
+   CASE WHEN 'youtube'=ANY(sl.platforms) THEN 'video' ELSE 'image_text' END)));
  made:=opc_handoff_b1(a,draft,gen_random_uuid(),(plan->>'planId')::uuid,jsonb_build_array(jsonb_build_object(
    'platform',plat,'account',ac.account_key,'expectedRevision',ac.revision)));
  w:=(made#>>'{0,workItemId}')::uuid;
  IF w IS NULL OR (made#>>'{0,projectId}')::uuid IS DISTINCT FROM ac.project_id THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ -- Handoff re-saves the same positioning. Preserve the revision held by an
+ -- in-progress account strategy under the account row lock.
+ UPDATE opc_accounts SET revision=ac.revision WHERE project_id=ac.project_id AND source_version_id=src;
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  -- Use the topic the user actually confirmed on all pages, independent of later copy edits.
  UPDATE growth_plan_slots SET title=btrim(p->>'title') WHERE id=sl.id;
  PERFORM growth_take_slot(a,p||jsonb_build_object('requestId',gen_random_uuid(),'workItemId',w));
