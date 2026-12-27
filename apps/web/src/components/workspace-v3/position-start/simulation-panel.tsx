@@ -80,7 +80,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       if (goToGoals) openGoals();
       close();
     } catch {
-      notify('暂时没确认到定稿结果。请再点一次「确定定稿」，不会重复定稿。');
+      notify('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
       requestAnimationFrame(() => submit.current?.focus());
     } finally {
       setBusy(false);
@@ -101,7 +101,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   return <PositionCanvas key="review" current={2} results={localResults(review.facts, false)} nodes={nodes} simulation actions={active => <>
     <p className={s.note}>本次模拟只安排 YouTube，其他平台不会建计划。仅汇编已确认资料，不调用模型，不扣积分。</p>
     <div className={s.actions}>
-      <button type="button" className={s.modify} disabled={busy} onClick={close}>取消</button>
+      <button type="button" className={s.modify} disabled={busy} onClick={close}>退出预览</button>
       {editFirst && <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); editFirst(); }}>回到第一步修改</button>}
       {active === 4 && <Dialog open={confirming} onOpenChange={open => {
         if (lock.current) return;

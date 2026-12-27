@@ -140,6 +140,14 @@ async function nextToReport(page: Page) {
   await ui(button('确认定稿')).toBeVisible();
 }
 
+const railTitles = ['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '第一个月'];
+async function expectPrimary(page: Page, name: string) {
+  const coach = page.getByLabel('定位教练');
+  await ui(coach.getByRole('button', { name, exact:true })).toHaveCSS('background-color', 'rgb(38, 38, 38)');
+  expect(await coach.getByRole('button').evaluateAll(buttons =>
+    buttons.filter(button => getComputedStyle(button).backgroundColor === 'rgb(38, 38, 38)').length)).toBe(1);
+}
+
 it('gates confirmation by the active card even with every card expanded', async () => {
   const { page, close, errors } = await load('review');
   try {
@@ -152,12 +160,15 @@ it('gates confirmation by the active card even with every card expanded', async 
     await ui(button('确认定稿')).toHaveCount(0);
     for (const [step, name] of [[4,'完整报告'],[1,'了解你'],[4,'完整报告'],[3,'定位与执行方案'],[4,'完整报告'],[2,'诊断与平台对标']] as const) {
       await card(name).click();
-      await ui(rail.locator('[aria-current=step]')).toContainText(name);
+      await ui(rail.getByRole('listitem')).toHaveText(railTitles);
+      await ui(rail.locator('[aria-current=step]')).toContainText(railTitles[step - 1]!);
+      await expectPrimary(page, step === 4 ? '确认定稿' : '返回当前步骤');
       await ui(page.getByLabel('定位教练')).toContainText(step + ' / 5');
       await ui(rail).toContainText('3 / 5');
       await ui(rail.locator('[data-done=true]')).toHaveCount(3);
       await ui(button('确认定稿')).toHaveCount(step === 4 ? 1 : 0);
-      await ui(button('取消')).toBeEnabled();
+      await ui(button('返回当前步骤')).toHaveCount(step === 4 ? 0 : 1);
+      await ui(button('退出预览')).toBeEnabled();
     }
     await button('查看定位与执行方案').click();
     await button('回到第一步修改').click();
@@ -199,7 +210,7 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await ui(page.getByText('模拟诊断')).toBeVisible();
     await ui(page.getByText(/模拟报告，内容不是真实分析/)).toBeVisible();
     await ui(page.getByText(/先在 YouTube/)).toContainText('陶艺初学者');
-    await button('取消').click();
+    await button('退出预览').click();
     expect(await writes(page)).toEqual([]);
     await button('预览定位').click();
     await nextToReport(page);
@@ -208,7 +219,7 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await ui(dialog).toContainText('存进资料库，之后的选题都按它来');
     await ui(dialog).toContainText('这是模拟报告，定稿后不能再改；要换方向得另做一份定位');
     await button('确定定稿').click();
-    await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到定稿结果。请再点一次「确定定稿」，不会重复定稿。');
+    await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
     await ui(button('确定定稿')).toBeFocused();
     await button('确定定稿').click();
     await ui(button('归到账号')).toBeVisible();
@@ -259,11 +270,19 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await ui(rail.locator('[data-done=true]')).toHaveCount(1);
     await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
     expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(700);
+    const back = page.getByRole('button', {name:'返回当前步骤'});
+    await ui(back).toHaveCount(0);
+    await expectPrimary(page, '查看定位与执行方案');
     await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '3');
     await ui(rail).toContainText('2 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(2);
     await ui(page.getByLabel('定位教练')).toContainText('3 / 5');
+    await ui(back).toHaveCount(0);
+    await page.getByRole('button', {name:/^诊断与平台对标/}).click();
+    await back.press('Enter');
+    await ui(page.locator('body')).toHaveAttribute('data-position', '3');
+    await expectPrimary(page, '查看完整报告');
     await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
     await ui(page.getByRole('heading', {name:'30 秒看懂'})).toBeVisible();
     await ui(page.locator('body')).toHaveAttribute('data-position', '4');
@@ -273,12 +292,17 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
     await page.getByText('目录与完整报告', {exact:true}).click();
     await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
-    await page.getByRole('button', {name:'返回当前步骤'}).click();
+    await ui(back).toHaveCount(0);
+    await page.getByRole('button', {name:/^诊断与平台对标/}).click();
     await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
     await ui(rail).toContainText('3 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(3);
     await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
-    await page.getByRole('button', {name:'取消'}).click();
+    await back.click();
+    await ui(back).toHaveCount(0);
+    await ui(page.locator('body')).toHaveAttribute('data-position', '4');
+    await ui(page.getByRole('button', {name:'确认定稿'})).toBeVisible();
+    await page.getByRole('button', {name:'退出预览'}).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '1');
     expect(await writes(page)).toEqual([]);
     expect(errors).toEqual([]);

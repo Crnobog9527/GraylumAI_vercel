@@ -27,14 +27,16 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
   // The simulated preview remounts on each visit. Looking back never clears completed steps.
   const [furthest, setFurthest] = useState(current);
   const preview = simulation && current === 2;
-  const done = complete ? titles.length : (preview ? furthest : current) - 1;
+  const reached = preview ? furthest : current;
+  const lookingBack = preview && active < reached;
+  const done = complete ? titles.length : reached - 1;
   function select(step: number | null) {
     setFocus(step);
     if (preview && step !== null) setFurthest(previous => Math.max(previous, step));
   }
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done } }));
-  }, [active, done]);
+    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done, simulation } }));
+  }, [active, done, simulation]);
   useEffect(() => () => {
     // A replacement canvas may already be showing when the previous canvas's effects clean up.
     if (!document.querySelector('[data-position-step]')) {
@@ -73,8 +75,10 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, res
       <div className={s.dockBody}>
         <small>{simulation ? '模拟报告，内容不是真实分析' : '填写指引'}</small>
         {active === 1 && coach ? coach : <p className={s.bubble}>{prompts[active - 1]}</p>}
-        {active !== current && <button type="button" className={s.modify} onClick={() => select(null)}>返回当前步骤</button>}
-        {nodes[active] && active < 5 && <button type="button" className={s.modify}
+        {(preview ? lookingBack : active !== current) && <button type="button"
+          className={lookingBack ? s.primary : s.modify}
+          onClick={() => select(preview ? reached : null)}>返回当前步骤</button>}
+        {nodes[active] && active < 5 && <button type="button" className={preview && !lookingBack ? s.primary : s.modify}
           onClick={() => select(active + 1)}>查看{titles[active]}</button>}
       </div>
       {actions && <div className={s.dockActions}>{typeof actions === 'function' ? actions(active) : actions}</div>}
