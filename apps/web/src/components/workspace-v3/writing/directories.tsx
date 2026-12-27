@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { directionColor } from '../positioning/month-grid';
+import { displayDate } from '../display-date';
 import { useState } from 'react';
 import { CalendarDays, ChevronRight, FileText, Lightbulb, Search, Video } from 'lucide-react';
 import { trpc } from '@/trpc/client';
@@ -47,11 +49,11 @@ function TopicCard({ page, brief, slot }: { page: LoopPageProps; brief: Brief; s
     </div>
     <button className={s.topicTitle} onClick={go}>{slot.title || '待定选题'}</button>
     {!page.readOnly && <dl className={s.why}>
-      <dt>好处</dt><dd>{tests ? '验证「' + tests + '」' : linked && brief.local ? '围绕目标 · ' + brief.local.goal : '待核对试验依据'}</dd>
+      {tests && <><dt>好处</dt><dd>验证「{tests}」</dd></>}
       <dt>给谁看</dt><dd>{who || (linked && brief.audience) || '待补充'}</dd>
     </dl>}
     <div className={s.line}><button className={s.action} onClick={go}>{action}</button>
-      <small>计划 <time>{slot.plannedOn}</time></small></div>
+      <small>计划 <time>{displayDate(slot.plannedOn)}</time></small></div>
   </article>;
 }
 
@@ -65,7 +67,7 @@ export function TopicDirectory({ page, slots, brief }: Props & { brief: Brief })
   const available = linked ? brief.topics.filter(t => !page.facts.slots.some(slot => slot.title?.trim() === t.title.trim())) : [];
   return <>
     {!!next.length && <button className={s.strip} onClick={() => page.open('schedule', next[0]!.id)}>
-      <CalendarDays size={16} /><span>计划还有 {next.length} 条，下一条 {next[0]!.plannedOn}。
+      <CalendarDays size={16} /><span>计划还有 {next.length} 条，下一条 {displayDate(next[0]!.plannedOn)}。
         {tab === labels[0] && available.length > 0 && '下方备选不占用计划。'}</span>
       <ChevronRight size={16} />
     </button>}
@@ -144,15 +146,12 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
       const group = shown.filter(w => weekOf(w.slot.plannedOn) === week);
       return <section className={s.group} key={week}>
         <h3>{weekLabel(week, facts.today)} <small>{group.length}</small></h3>
-        {group.map(({ slot, title, progress, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
+        {group.map(({ slot, title, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
           <button className={s.workRow} onClick={() => open('works', slot.id)}>
             <span className={s.thumb}>{platforms.includes('youtube') ? <Video size={15} /> : <FileText size={15} />}</span>
             <b>{title}</b>
-            <span className={s.direction}>{directionOf(slot)}</span>
-            <span className={s.progress} title="按选题、正文定稿、发布三步计算">
-              {progress !== null && <progress value={progress} max={3} aria-label="选题、正文定稿、发布" />}
-              <small>{progress !== null && <b>{Math.round(progress / 3 * 100)}% </b>}{step}</small>
-            </span>
+            <span className={s.direction}><i style={{ background: directionColor(slot.direction, choices).border }} />{directionOf(slot)}</span>
+            <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />
             <time dateTime={slot.plannedOn}>计划 {slot.plannedOn.slice(5)}</time>
             <span className={s.tag}>{badge}</span>

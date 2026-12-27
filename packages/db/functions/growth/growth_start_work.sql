@@ -39,7 +39,9 @@ BEGIN
    JOIN opc_drafts d ON d.draft_id=link.draft_id AND d.actor_id=a
    JOIN artifact_versions v ON v.project_id=d.project_id AND v.id=ac.source_version_id
    JOIN opc_draft_businesses db ON db.draft_id=d.draft_id AND db.business_id=b
-   WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND link.root_source_version_id=src;
+   WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND (link.root_source_version_id=src
+    OR EXISTS(SELECT 1 FROM opc_account_strategy_drafts h JOIN opc_drafts hd ON hd.draft_id=h.draft_id AND hd.actor_id=a
+     JOIN artifact_versions bv ON bv.project_id=hd.project_id AND bv.id=src WHERE h.account_project_id=ac.project_id AND h.actor_id=a));
   IF draft IS NULL OR opc_source_allowed(a,ac.source_version_id) IS NOT TRUE THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   src:=ac.source_version_id;
  END IF;

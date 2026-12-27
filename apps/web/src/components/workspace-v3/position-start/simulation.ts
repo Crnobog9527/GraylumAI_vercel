@@ -8,16 +8,13 @@ const fields = [
   [['limits', '投入与限制'], ['resources', '已有条件']],
 ] as const;
 
-export const isLocalSimulationHost = () =>
-  typeof window !== 'undefined' && /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(window.location.origin);
-
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
 
-/** Only the three-step e2e-sim document, with a server-confirmed absence of the report-generation workflow. */
+/** Only the three-step simulation document, with a server-confirmed absence of the report-generation workflow. */
 export function isSimPositioning(value: unknown): boolean {
   if (!record(value) || value.conversationDeleted || value.accountRevision || !record(value.snapshot) || !record(value.information)) return false;
   const workflow = value.snapshot.workflow, information = value.information;
-  if (!record(workflow) || workflow.id !== 'generic-test' || workflow.kind !== 'document' || workflow.reportGeneration !== false) return false;
+  if (!record(workflow) || workflow.id !== 'sim-blank-seven' || workflow.kind !== 'document' || workflow.reportGeneration !== false) return false;
   const steps = workflow.steps;
   return Array.isArray(steps) && steps.length === fields.length && fields.every((group, index) => {
     const key = 'step-' + index;
@@ -27,6 +24,24 @@ export function isSimPositioning(value: unknown): boolean {
     return Array.isArray(schema) && schema.length === group.length && group.every(([id, title], n) =>
       schema[n]?.id === id && schema[n]?.title === title && schema[n]?.required === true);
   });
+}
+
+// The simulation workflow publishes the user's confirmed sections. It has
+// no generatedReport. Keep this separate from the paid report parser and data.
+export function localPosition(value: unknown) {
+  if (!isSimPositioning(value)) return null;
+  const draft = value as DraftData;
+  if (draft.snapshot.state !== 'published') return null;
+  const values = draft.snapshot.workflow.steps.flatMap(step => {
+    const info = draft.information[step.id];
+    return info.schema.map(field => {
+      const answer = info.values?.[field.id];
+      return answer?.status === 'confirmed' ? answer.value.trim() : '';
+    });
+  });
+  if (values.length !== 7 || values.some(field => !field)) return null;
+  const [goal, topic, audience, platform, reference, limits, resources] = values;
+  return { goal, topic, audience, platform, reference, limits, resources };
 }
 
 type Key = (typeof fields)[number][number][0];

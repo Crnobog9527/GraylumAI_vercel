@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {
-  addDays, PLATFORM_METRIC, reviewDecideInput, type GrowthPublication, type GrowthSummary,
+  addDays, localDate, PLATFORM_METRIC, reviewDecideInput, type GrowthPublication, type GrowthSummary,
 } from '@repo/api/src/shared/growth';
 import type { PlatformScope } from '../workspace-types';
 
@@ -90,4 +90,28 @@ export function deliveryRows(facts: GrowthSummary, slot: Slot, scope: PlatformSc
 export function priorityRow(rows: ReturnType<typeof deliveryRows>) {
   const priority = ['结果待核', '上次没成功', '计划', '模拟成功', '已发布'];
   return [...rows].sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status))[0];
+}
+
+type CalendarEntry = {
+  date: string; hour: number | null; clock: string; slot: Slot; targets: ReturnType<typeof deliveryRows>;
+};
+
+/** A simulated receipt's timestamp is practice time. Keep it with its plan, away from actual posts. */
+export function calendarEntries(facts: GrowthSummary, scope: PlatformScope, weekly: boolean) {
+  const timeZone = facts.stage?.timeZone ?? 'UTC';
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+  const entries: CalendarEntry[] = [];
+  for (const slot of planSlots(facts, scope)) {
+    const targets = deliveryRows(facts, slot, scope);
+    const untimed = targets.filter(target => {
+      if (!weekly || target.status !== '已发布' || !target.receipt?.publishedAt) return true;
+      const stamp = new Date(target.receipt.publishedAt);
+      const time = clock.format(stamp);
+      const hour = Math.max(8, Math.min(22, Number(time.slice(0, 2))));
+      entries.push({ slot, targets: [target], date: localDate(stamp, timeZone), hour, clock: time });
+      return false;
+    });
+    if (untimed.length) entries.push({ slot, targets: untimed, date: slot.plannedOn, hour: null, clock: '' });
+  }
+  return entries.sort((a,b) => a.date.localeCompare(b.date) || a.clock.localeCompare(b.clock));
 }

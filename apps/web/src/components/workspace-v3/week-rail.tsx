@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { Check, ChevronRight } from 'lucide-react';
 import { addDays, assertWeeks, goalGap, goalProgress, platformActual, PLATFORM_METRIC, stageDay, STAGE_DAYS } from '@repo/api/src/shared/growth';
-import { deliveryRows, planSlots, slotName } from './delivery/plan';
+import { deliveryRows, planSlots, priorityRow, slotName } from './delivery/plan';
 import { phases, type LoopPageProps } from './loop-page';
 import { PLATFORMS } from './platforms';
 import { formatNumber } from './summary-totals';
@@ -14,7 +14,9 @@ export function weekRows(facts: Input['facts'], scope: Input['view']['platform']
     const deliveries = deliveryRows(facts, slot, scope);
     const done = deliveries.length > 0 && deliveries.every(row => row.receipt?.state === 'published');
     const simulated = done && deliveries.some(row => row.receipt?.simulated);
-    return { ...slot, published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
+    const status = priorityRow(deliveries)?.status;
+    const issue = status === '结果待核' || status === '上次没成功' ? status : null;
+    return { ...slot, issue, published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
   });
 }
 
@@ -27,11 +29,15 @@ export function weekAgenda({ facts, view }: Input) {
     const date = addDays(start, i);
     return { date, items: rows.filter(slot => slot.plannedOn === date) };
   });
-  const overdue = rows.filter(slot => slot.plannedOn < today && !slot.done);
-  const due = [...overdue, ...rows.filter(slot => slot.plannedOn === today)];
+  const unfinished = rows.filter(slot => slot.plannedOn < today && !slot.done);
+  const overdue = unfinished.filter(slot => !slot.issue);
+  const scheduled = rows.filter(slot => slot.plannedOn === today);
+  const due = [...unfinished, ...scheduled];
   const upcoming = rows.find(slot => slot.plannedOn > today && !slot.done);
   if (upcoming && due.every(slot => slot.done)) due.push(upcoming);
-  return { days, elapsed, overdue, current: due.slice(0, 3), currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
+  const current = due.slice(0, 3);
+  if (scheduled.length && unfinished.length >= 3) current[2] = scheduled[0];
+  return { days, elapsed, overdue, current, currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
 }
 
 function stageResults({ facts, view }: Input) {
@@ -83,7 +89,7 @@ export function WeekRail(props: LoopPageProps) {
       {progress?.metrics.map(({ unit, value, target, gap }) => <span className={s.metric} key={unit}>
         {value === null ? <small>暂无数据</small> : <strong>{formatNumber(value)}</strong>}
         <small>/ {formatNumber(target)} {unit}</small>
-        {gap !== null && <small>{gapLabel(gap)}</small>}
+        {gap !== null && <small data-behind={gap < 0}>{gapLabel(gap)}</small>}
       </span>)}
       {progress && progress.total > 1 && <small>{progress.met} / {progress.total} 个平台达标</small>}
     </button>
@@ -94,12 +100,13 @@ export function WeekRail(props: LoopPageProps) {
       {!stage ? <button type="button" onClick={() => open('goals')}>从账号定位开始</button> :
         !current.length ? <p>今天没有必须做的。<button type="button" onClick={() => open('topics')}>去挑选题</button></p> :
           current.map(slot => <button type="button" key={slot.id} data-next={slot === next} className={s.task}
-            onClick={() => open(slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+            onClick={() => open(slot.issue ? 'schedule' : slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
             <i data-state={slot.published ? 'published' : slot.simulated ? 'simulated' : 'planned'}>{slot.done && <Check size={12} />}</i>
             <span><b>{slotName(slot)}</b>
-              <small>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
-                slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today)}</small>
-              {slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
+              <small data-issue={!!slot.issue}>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
+                slot.issue ?? (slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
+              {slot.issue ? <strong data-issue="true">{slot.issue === '结果待核' ? '去核对' : '去处理'}</strong>
+                : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>
           </button>)}
     </section>

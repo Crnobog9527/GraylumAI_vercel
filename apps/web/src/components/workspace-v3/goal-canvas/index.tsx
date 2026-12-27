@@ -2,7 +2,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import { directionColor, MonthGrid } from '../positioning/month-grid';
@@ -47,7 +47,7 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
   const week = days.flatMap(day => day.items);
   const sent = week.filter(slot => slot.published).length;
   const partial = coach.published.atLeast && week.some(slot => slot.workItemId && !slot.published);
-  const next = week.find(slot => !slot.workItemId && !slot.published && !slot.simulated);
+  const next = week.find(slot => !slot.issue && !slot.workItemId && !slot.published && !slot.simulated);
   const directions = [...new Set(planSlots(facts, 'all').flatMap(slot => slot.direction ? [slot.direction] : []))];
   const goals = coach.goal?.platforms.filter(row => page.view.platform === 'all' || row.platform === page.view.platform) ?? [];
   const target = coach.stage?.week && targetLabel(goals, coach.stage.week);
@@ -59,7 +59,7 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
         <h3>{week.length ? (target ? '这周要拿到 ' + target + '，就做这 ' : '这周做这 ') + week.length + ' 条' : '这周还没排作品'}</h3>
         <button className={s.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
         {facts.stage && <dialog className={month.dialog} ref={dialog} aria-label="四周计划">
-          <header>四周计划<button type="button" onClick={() => dialog.current?.close()}>关闭</button></header>
+          <header>四周计划<button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={17} /></button></header>
           <MonthGrid startsOn={facts.stage.startsOn} slots={planSlots(facts, page.view.platform)} />
         </dialog>}
       </header>
@@ -69,12 +69,13 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
         const day = '周' + '日一二三四五六'[new Date(slot.plannedOn).getUTCDay()];
         const color = completed[directions.indexOf(slot.direction ?? '')] ?? '#eeedea';
         return <button key={slot.id} data-today={slot.plannedOn === facts.today}
-          style={slot.published ? { background: color, color: palette.text } : undefined}
+          style={slot.issue ? { color: '#9a4320' } : slot.published ? { background: color, color: palette.text } : undefined}
           aria-label={slot === next ? '去定选题' : undefined} title={slot.direction || '方向待定'}
           data-simulated={!slot.published && slot.simulated}
-          onClick={() => open(done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+          onClick={() => open(slot.issue ? 'schedule' : done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
           <small>{day} · {slot.plannedOn.slice(5).replace('-', '/')}</small>
-          <b>{done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
+          <b>{slot.issue ? <>{slot.issue} · {slot.issue === '结果待核' ? '去核对' : '去处理'}</>
+            : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
           <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
           {slot.title && slot.direction && <small>{slot.direction}</small>}
         </button>;
@@ -159,7 +160,8 @@ function Coach({ page }: { page: LoopPageProps }) {
       <div className={s.columns}>
         <section className={s.chapter}>
           <div>
-            <small>{chapter[0]}{selected === current && stage && ' · ' + stage.startsOn + ' 至 ' + stage.endsOn + ' · ' + stage.timeZone}</small>
+            <small>{chapter[0]}{selected === current && stage && ' · ' + stage.startsOn + ' 至 ' + stage.endsOn + ' · '
+              + (stage.timeZone === 'Asia/Shanghai' ? '上海时间' : stage.timeZone)}</small>
             <h3>{chapter[1]}</h3>
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>

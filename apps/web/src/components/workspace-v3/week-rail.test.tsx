@@ -44,12 +44,12 @@ it('keeps old dates, puts unfinished ones first, and counts beyond the visible t
   const slots = [slot('E', today), slot('D', start), slot('A', '2026-12-21'), slot('B', '2026-12-22'), slot('C', '2026-12-23')];
   const patch = { slots, publications: [published('E', true), { ...published('B', false), state: 'failed' }] };
   const { overdue, current, currentDone, currentTotal } = weekAgenda(props(patch));
-  expect(overdue).toHaveLength(4);
-  expect(current.map(row => row.id)).toEqual(['A', 'B', 'C']);
+  expect(overdue.map(row => row.id)).toEqual(['A', 'C', 'D']);
+  expect(current.map(row => row.id)).toEqual(['A', 'B', 'E']);
   expect(currentDone).toBe(1);
   expect(currentTotal).toBe(5);
   expect(slots[0].plannedOn).toBe(today);
-  expect(render(patch)).toContain('有 4 条过了计划日');
+  expect(render(patch)).toContain('有 3 条过了计划日');
   expect(render({ slots: [slot('A','2026-12-28')] })).toContain('Instagram · 明天发');
 });
 
@@ -65,4 +65,31 @@ it('separates simulations, real posts and empty days, and checks every platform 
   expect(weekRows(facts, 'instagram')[0].published).toBe(true);
   const mixed = props({ publications: [published('A', false), published('A', true, 'x')] });
   expect(weekRows(mixed.facts, 'all')[0]).toMatchObject({ done: true, simulated: true, published: false });
+});
+
+it('reserves the last row for today with four overdue items', () => {
+  const slots = [...['A', 'B', 'C', 'D'].map(id => slot(id, start)), slot('E', today)];
+  const { current, overdue } = weekAgenda(props({ slots }));
+  expect(overdue).toHaveLength(4);
+  expect(current.map(row => row.id)).toEqual(['A', 'B', 'E']);
+});
+
+it('distinguishes publishing issues from overdue work using the same platform priority as the schedule', () => {
+  const patch = {
+    slots: [slot('A', start, ['instagram', 'x']), slot('B', start), slot('C', today)],
+    publications: [
+      { ...published('A', false), state: 'failed' },
+      { ...published('A', false, 'x'), state: 'unknown' },
+      { ...published('B', false), state: 'failed' },
+      { ...published('C', false), state: 'pending' },
+    ],
+  };
+  const { current, overdue } = weekAgenda(props(patch));
+  expect(overdue).toHaveLength(0);
+  expect(current.map(row => row.issue)).toEqual(['结果待核', '上次没成功', '结果待核']);
+  expect(weekRows(props(patch).facts, 'instagram')[0].issue).toBe('上次没成功');
+  const html = render(patch);
+  expect(html).toContain('去核对');
+  expect(html).toContain('去处理');
+  expect(html).not.toMatch(/过了计划日|接着做/);
 });

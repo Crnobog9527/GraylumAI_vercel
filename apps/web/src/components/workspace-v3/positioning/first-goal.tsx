@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import {
   addDays, assertWeeks, goalsAcceptInput, goalTotal, localDate, reviseWeeks, type GrowthPlatform, type GrowthSummary,
 } from '@repo/api/src/shared/growth';
+import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
 
 type Context = {
@@ -93,10 +94,10 @@ function GoalForm(props: Props & { initial: number; total: string; setTotal: (s:
       </label>
       {valid ? <ol className="divide-y">{weeks.map((value, index) =>
         <li key={index} className="flex flex-wrap items-center justify-between gap-2 py-3">
-          <span>第 {index + 1} 周 · {addDays(start, index * 7)} 至 {addDays(start, index * 7 + 6)}</span>
+          <span>第 {index + 1} 周 · {displayDate(addDays(start, index * 7))} 至 {displayDate(addDays(start, index * 7 + 6))}</span>
           <strong className="tabular-nums">{value.toLocaleString('zh-CN')} 次{unit}</strong>
         </li>)}</ol> : <p role="alert">请输入 10 至 10 亿之间的整数，按 10 取整。</p>}
-      <p className="text-sm text-neutral-600">按 {timeZone} 计算。确认后启用这个目标，计划另行确认。不会自动发布或扣积分。</p>
+      <p className="text-sm text-neutral-600">按 {timeZone === 'Asia/Shanghai' ? '上海时间' : timeZone} 计算。确认后启用这个目标，计划另行确认。不会自动发布或扣积分。</p>
       {status === 'retry' && <p role="alert">结果暂未确认，请重试原请求。若定位或目标已有变化，请刷新核对。</p>}
       <button type="button" data-goal-confirm="" className="min-h-11 rounded-full bg-neutral-900 px-6 text-white disabled:opacity-50"
         disabled={!valid || status === 'saving'} onClick={() => void confirm()}>

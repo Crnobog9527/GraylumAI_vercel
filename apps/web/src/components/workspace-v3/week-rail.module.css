@@ -25,9 +25,11 @@
   display:inline-flex; align-items:center; height:28px; padding:0 12px; border-radius:7px; background:#242424;
   color:white; margin-top:8px; font-size:12px; font-weight:500;
 }
-.panel .task[data-next=true] { padding:8px; background:#fbf6e9; }
+.panel .task[data-next=true] { width:calc(100% + 16px); margin-inline:-8px; padding:8px; background:#fbf6e9; }
 .task[data-next=true] i { border:2px solid #c5973f; }
 .task small { display:block; }
+.metric small[data-behind=true], .task [data-issue=true] { color:#9a4320; }
+.task strong[data-issue=true] { background:#fff3e9; border:1px solid #f0cdae; }
 .days button { display:grid; flex:1; place-items:center; gap:5px; padding:5px 0; }
 .days button[aria-current] { background:#fbf1da; }
 .days button[aria-current] small { font-weight:700; color:#262626; }

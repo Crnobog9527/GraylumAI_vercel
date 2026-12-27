@@ -5,7 +5,7 @@
 CREATE OR REPLACE FUNCTION public.growth_simulation_receipt(a uuid, b uuid, p_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
- SECURITY DEFINER
+ STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE pub growth_publications; receipt jsonb;
@@ -14,7 +14,13 @@ BEGIN
  SELECT * INTO pub FROM growth_publications
   WHERE id=p_id AND actor_id=a AND business_id=b AND simulated AND state='published';
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
- PERFORM growth_copy_access(a,b,pub.work_item_id);
+ PERFORM 1 FROM opc_items i JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+  JOIN opc_accounts ac ON ac.project_id=i.account_project_id AND ac.actor_id=a AND ac.business_id=b
+  JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a
+  WHERE i.work_item_id=pub.work_item_id AND biz.archived_at IS NULL AND ac.erased_at IS NULL
+   AND ap.content_deleted_at IS NULL AND ap.erased_at IS NULL AND i.erased_at IS NULL AND opc_source_allowed(a,i.source_version_id)
+   AND NOT EXISTS(SELECT 1 FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=i.work_item_id AND ui.deleted);
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT jsonb_build_object('contentVersion',body.version,'copyVersion',cp.version) INTO receipt
   FROM opc_content_versions body JOIN opc_content_versions cp ON cp.work_item_id=body.work_item_id
   WHERE body.id=pub.content_version_id AND cp.id=pub.copy_version_id AND body.work_item_id=pub.work_item_id

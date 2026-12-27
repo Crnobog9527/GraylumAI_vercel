@@ -147,6 +147,10 @@ describe('a phone', () => {
       const sheet = page.getByRole('dialog', { name });
       await open(page);
       await browserExpect(sheet).toBeVisible();
+      if (name === '添加平台') {
+        await browserExpect(sheet).toContainText('还在制作');
+        await browserExpect(sheet.getByRole('link')).toHaveCount(0);
+      }
       await page.goBack();
       await browserExpect(sheet).toBeHidden();
       await browserExpect(page).toHaveURL(/\/app\/workspace/);
@@ -207,7 +211,7 @@ it('keeps the active platform and date in the phone menu, separate from the old 
     await page.getByRole('button', { name: '打开导航' }).click();
     const menu = page.getByRole('dialog');
     await browserExpect(menu.getByRole('link', { name: '对话' })).toHaveAttribute('href', address);
-    await browserExpect(menu.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    await browserExpect(menu.locator('a[href^="/app/positioning"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 12000);

@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { displayDate } from '../display-date';
 import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Contact, Eye, Image, MessageCircle, Pin, Play, Sparkles, X } from 'lucide-react';
 import { PLATFORMS } from '../platforms';
@@ -59,7 +60,7 @@ export function CanvasHeader({ topic, slot, all, showAll, back, details, progres
       <button aria-label="关闭" onClick={() => dialog.current?.close()}><X size={16} /></button>
       <h3>{card ? '作品卡' : '依据和要求'}</h3>
       <h4>{topic}</h4>
-      <p>已采用的计划 · {slot.plannedOn} · {slot.platforms.map(p => PLATFORMS[p].name).join(' / ')}</p>
+      <p>已采用的计划 · {displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join(' / ')}</p>
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
       {card ? <><p>{progress}</p>{details}</> : <p>保存标题、简介和稿子后再预览。只做模拟发布，不会向平台发送内容。</p>}
     </dialog>

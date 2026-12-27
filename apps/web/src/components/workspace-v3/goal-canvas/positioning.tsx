@@ -6,7 +6,9 @@ import { PublishedGoals, planSource } from '@/app/(zh-hans)/app/positioning/[dra
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
-import { LocalPlan, localPosition } from './local-plan';
+import { LocalPlan } from './local-plan';
+import { Reconfirm } from '../positioning/reconfirm';
+import { isSimPositioning, localPosition } from '../position-start/simulation';
 import { PositionStart } from '../position-start';
 import { PositionCanvas } from '../position-start/canvas';
 import panel from '../position-start/position.module.css';
@@ -24,6 +26,15 @@ type ReportProps = {
   missing?: ReactNode;
 };
 
+function SimulationReport({ show, missing }: { show: () => ReactNode; missing?: ReactNode }) {
+  const grant = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0 });
+  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  if (!grant.isFetchedAfterMount || !profile.isFetchedAfterMount) return <p>正在核对模拟权限…</p>;
+  if (grant.isError || profile.isError || !grant.data?.localSimulation || grant.data.actor !== profile.data?.id)
+    return missing ?? <p>当前账号没有模拟报告权限。</p>;
+  return show();
+}
+
 // The business list names its current version, but not the draft that produced it.
 // Read only this brand's records, stopping at the first verified published match.
 export function CurrentReport({ drafts, version, children, missing }: ReportProps): ReactNode {
@@ -34,7 +45,8 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
   const report = draft?.report;
   if (!read.isError && draft?.draftId === draftId && draft.snapshot.state === 'published' &&
     report?.available && report.id === version) {
-    return children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
+    const show = () => children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
+    return isSimPositioning(draft) ? <SimulationReport show={show} missing={missing} /> : show();
   }
   const fallback = read.isError ? <p role="alert">暂时读不到定位。
     <button className={s.link} onClick={() => void read.refetch()}>重试</button></p> : missing;
@@ -43,9 +55,13 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
   </CurrentReport> : fallback ?? <p>暂时没有可用的当前定稿，请核对定位是否已完成。</p>;
 }
 
-function Report({ draftId, report, local, busy, canPlan }: Match & { canPlan: boolean }) {
+function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPageProps, 'facts'>) {
+  const canPlan = !facts.stage?.planRevision;
+  const version = report.id;
+  const reconfirm = version && facts.stage && facts.goals.some(g => g.positioningVersionId !== version)
+    ? <Reconfirm key={facts.stage.id + ':' + facts.stage.revision} facts={facts} version={version} busy={busy} /> : null;
   if (local && report.id && !report.report?.generatedReport) {
-    return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} busy={busy} />;
+    return <LocalPlan draftId={draftId} version={report.id} position={local} canPlan={canPlan} reconfirm={reconfirm} busy={busy} />;
   }
   const source = planSource(report);
   const saved = savedFormalStrategy(report);
@@ -56,7 +72,9 @@ function Report({ draftId, report, local, busy, canPlan }: Match & { canPlan: bo
     saved && !saved.textEdited.includes(field) && typeof value === 'string' && value.trim() ? value : null;
 
   const titles = body?.split('\n').filter(line => /^##\s+/.test(line)).map(line => line.replace(/^##\s+/, ''));
-  return <PositionCanvas current={canPlan && source ? 5 : 4} nodes={[
+  const platformName = source && PLATFORMS[source.platform].name;
+  return <PositionCanvas current={reconfirm || (canPlan && source) ? 5 : 4} complete={!canPlan && !reconfirm}
+    results={[current('audience', audience), platformName, source?.directions.join(' / '), '已定稿']} nodes={[
     current('audience', audience) && <p key="who">核心受众 · {audience}</p>,
     source && <p key="platform">主平台 · {PLATFORMS[source.platform].name}</p>,
     source && <section key="direction">
@@ -65,19 +83,21 @@ function Report({ draftId, report, local, busy, canPlan }: Match & { canPlan: bo
     </section>,
     <section key="report">
       <small>定位已确认</small>
-      <h3>30 秒看懂</h3>
-      {current('summary', summary) && <p>{summary}</p>}
-      {current('audience', audience) && <p>核心受众 · {audience}</p>}
-      {source && <><p>主平台 · {PLATFORMS[source.platform].name}</p><p>内容方向 · {source.directions.join(' / ')}</p>
-        <p>第一条选题 · {source.firstTitle}</p></>}
+      <div className={panel.brief}>
+        <h3>30 秒看懂</h3>
+        {current('summary', summary) && <p className={panel.statement}>{summary}</p>}
+        {current('audience', audience) && <p>核心受众 · {audience}</p>}
+        {source && <><p>主平台 · {platformName}</p><p>内容方向 · {source.directions.join(' / ')}</p>
+          <p>第一条选题 · {source.firstTitle}</p></>}
+      </div>
       {body && <details><summary>查看定位定稿 · 目录与完整报告</summary>
         <ol>{titles?.map((title, i) => <li key={i}>{title}</li>)}</ol>
         <ReportView body={body} hideOverview data={saved?.data} editedFields={saved?.textEdited} /></details>}
     </section>,
-    canPlan && <section key="plan">
+    reconfirm ?? (canPlan && <section key="plan">
       <h3>目标和计划</h3>
       <PublishedGoals draftId={draftId} report={report} busy={busy} />
-    </section>,
+    </section>),
   ]} />;
 }
 
@@ -91,7 +111,7 @@ export function Positioning({ facts }: Pick<LoopPageProps, 'facts'>) {
   return <section className={panel.canvas} aria-label="定位画布">
     <header><h2>梳理账号定位</h2><small>定稿后，安排第一个月的目标和计划</small></header>
     <CurrentReport key={brand.currentSourceVersionId} drafts={brand.drafts} version={brand.currentSourceVersionId}>
-      {match => <Report {...match} canPlan={!facts.stage?.planRevision} />}
+      {match => <Report {...match} facts={facts} />}
     </CurrentReport>
   </section>;
 }

@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
 import type { GrowthPublication, GrowthSummary } from '@repo/api/src/shared/growth';
-import { calendar, decision, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
+import { calendarEntries, calendar, decision, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
+import { checkedWrite } from './write';
 import { manuscript } from './publish';
 
 const id = (i: number) => '50000000-0000-4000-8000-' + String(i).padStart(12, '0');
@@ -80,4 +81,31 @@ it('keeps a live acceptance tied to its exact platform and publication, never to
   expect(reviewSources(stale, 'all')).toEqual([]);
   expect(nextSlots(stale, pub)).toEqual([]);
   expect(() => decision(stale, pub, slot(7), id(9))).toThrow('PLAN_CHANGED');
+});
+
+it('places real posts by local clock, clamps off-grid hours and leaves practice and untimed platforms with their plan', () => {
+  const stage = { id: id(12), startsOn: '2026-12-21', timeZone: 'Asia/Shanghai', number: 1, revision: 1, planRevision: 1 };
+  const slots = [slot(1, { workItemId: pub.workItemId, state: 'taken', platforms: ['x','youtube'] })];
+  const rows = (publishedAt: string, simulated = false) => calendarEntries({
+    ...facts, stage, slots, publications: [{ ...pub, publishedAt, simulated }],
+  }, 'all', true);
+  const early = rows('2026-12-28T17:04:00Z');
+  expect(early).toMatchObject([
+    { date: '2026-12-28', hour: null, targets: [{ platform: 'youtube', status: '计划' }] },
+    { date: '2026-12-29', hour: 8, clock: '01:04', targets: [{ platform: 'x', status: '已发布' }] },
+  ]);
+  expect(rows('2026-12-28T15:58:00Z')[1]).toMatchObject({ hour: 22, clock: '23:58' });
+  expect(rows('2026-12-28T04:30:00Z')[1]).toMatchObject({ hour: 12, clock: '12:30' });
+  expect(rows('2026-12-28T17:04:00Z', true)).toMatchObject([{ date: '2026-12-28', hour: null, clock: '' }]);
+});
+
+it('separates refusals from transport failures even when refreshing fails', async () => {
+  const failure = async () => { throw Error('connection lost'); };
+  expect(await checkedWrite(async () => {}, failure)).toEqual({ state: 'confirmed' });
+  expect(await checkedWrite(failure, failure)).toEqual({ state: 'uncertain' });
+  expect(await checkedWrite(async () => { throw Error('GROWTH_UNAVAILABLE'); }, failure)).toEqual({ state: 'uncertain' });
+  const conflict = async () => { throw Error('GROWTH_VERSION_CONFLICT'); };
+  expect(await checkedWrite(conflict, failure, true)).toEqual({ state: 'refused', message: '稿件有新版本，请重新预览。' });
+  expect(await checkedWrite(conflict, failure)).toMatchObject({ state: 'refused' });
+  expect(await checkedWrite(async () => { throw Error('GROWTH_MEMBERSHIP_REQUIRED'); }, failure)).toMatchObject({ state: 'refused' });
 });

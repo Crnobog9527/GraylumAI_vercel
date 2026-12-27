@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { Plus } from 'lucide-react';
 import { PlatformIcon } from './platform-icon';
-import { PLATFORM_IDS, PLATFORMS } from './platforms';
+import { accountDisplayName, PLATFORM_IDS, PLATFORMS } from './platforms';
 import styles from './platform-cards.module.css';
 import { formatChange, formatNumber, leftOut, monthRange, noPosts, platformMonth, unreadPlatforms } from './summary-totals';
 import { workspaceHistory } from './workspace-history';
@@ -18,7 +18,9 @@ export type PlatformCardsProps = {
 function PlatformCard({ account, brand, asOf, on, small, onPick }: {
   account: PlatformAccount; brand: BrandSummary; asOf: string; on: boolean; small: boolean; onPick: () => void;
 }) {
-  const { platform, name, handle, fans, weekNewFans } = account;
+  const { platform, fans, weekNewFans } = account;
+  const name = accountDisplayName(account.name, brand.name);
+  const handle = account.handle && accountDisplayName(account.handle, '');
   const words = PLATFORMS[platform];
   const { posts, reach, likes } = platformMonth(brand, platform, asOf);
   const numbers = [

@@ -6,7 +6,7 @@ import type { LocalPosition } from '../goal-canvas/local-plan';
 import { CurrentReport, fresh } from '../goal-canvas/positioning';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
-import { PLATFORMS } from '../platforms';
+import { accountDisplayName, PLATFORMS } from '../platforms';
 import s from './directory.module.css';
 
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
@@ -62,7 +62,7 @@ function PaidBrief({ page: { facts }, children }: Props) {
 export function AccountBrief({ page, brief }: { page: LoopPageProps; brief: Brief }) {
   const { brand, platform } = page.view;
   const { audience, line, difference, pillars, income, body, local, bio } = brief;
-  const name = platform === 'all' ? brand.name : brand.platforms.find(p => p.platform === platform)?.name || brand.name;
+  const name = platform === 'all' ? brand.name : accountDisplayName(brand.platforms.find(p => p.platform === platform)?.name || '', brand.name);
   return <section className={s.brief} aria-label="账号资料和定位">
     <div className={s.face}>
       <div className={s.profile}>
@@ -76,7 +76,7 @@ export function AccountBrief({ page, brief }: { page: LoopPageProps; brief: Brie
       {body || local ? <details>
         <summary>查看完整定位</summary>
         <div>{local ? <>
-          <b>本机模拟定位</b>
+          <b>模拟报告，内容不是真实分析</b>
           <p>目标 · {local.goal}</p><p>赛道与内容 · {local.topic}</p><p>人群 · {local.audience}</p>
           <p>平台 · {local.platform}</p><p>对标 · {local.reference}</p><p>投入与限制 · {local.limits}</p><p>已有条件 · {local.resources}</p>
         </> : body}</div>
@@ -87,7 +87,7 @@ export function AccountBrief({ page, brief }: { page: LoopPageProps; brief: Brie
           <div><Sparkles /><dt>和别人哪里不一样</dt><dd>{difference || '待补充'}</dd></div>
           <div><Eye /><dt>主打内容</dt><dd>{pillars.join('、') || '待补充'}</dd></div>
         </dl>
-        <footer>怎么赚钱 <span>{income || '定位里暂未说明'}</span>{local && <small>本机模拟</small>}</footer>
+        <footer>怎么赚钱 <span>{income || '定位里暂未说明'}</span>{local && <small>模拟</small>}</footer>
       </>}
     </div>
   </section>;

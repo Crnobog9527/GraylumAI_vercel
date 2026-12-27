@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { addDays, type GrowthPlatform } from '@repo/api/src/shared/growth';
+import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
 import s from './month-grid.module.css';
 
@@ -27,12 +28,12 @@ export function MonthGrid({ startsOn, slots }: { startsOn: string; slots: PlanRo
       const end = addDays(start, 6);
       const rows = ordered.filter(slot => slot.plannedOn >= start && slot.plannedOn <= end);
       return <section className={s.week} key={start}>
-        <header><b>第 {i + 1} 周</b><time>{start.slice(5)} – {end.slice(5)}</time></header>
+        <header><b>第 {i + 1} 周</b><time>{displayDate(start).split(' ')[0]} – {displayDate(end).split(' ')[0]}</time></header>
         <h4>{purpose}</h4>
         <ol>{rows.map((slot, n) => {
           const colors = directionColor(slot.direction, directions);
           return <li key={n} style={{ color: colors.text, background: colors.plan, borderColor: colors.border }}>
-            <small>{slot.plannedOn.slice(5)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
+            <small>{displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
             <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : '等前两周的数据定方向')}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
             <span>{slot.direction ? i === 0 ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { displayDate } from '../display-date';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
@@ -257,7 +258,7 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         <Advice facts={facts} slot={slot} view={view} open={open} />
         <Node mode={mode} number={1} done status="已定" summary={topic}>
           <p>{topic}</p>
-          <small>{slot.plannedOn} · {slot.direction || '来自已采用的计划'} · {PLATFORMS[platform].name}</small>
+          <small>{displayDate(slot.plannedOn)} · {slot.direction || '来自已采用的计划'} · {PLATFORMS[platform].name}</small>
         </Node>
         <Node mode={mode} number={2} done={packaged} summary={draft.title || '还没定标题'}
           status={changed ? '未保存' : latest.copyVersion ? `第 ${latest.copyVersion} 版` : '待保存'}>
@@ -293,8 +294,8 @@ function Editor({ open, facts, slot, view, copy, topic, manuscript, locked, scri
         <Node mode={mode} number={4} status="未开放" summary={script ? '自录可跳过' : '图文不需要分镜'} />
         <Node mode={mode} number={5} status="未开放" summary={script ? '本次自己录制' : '图文不需要录制'} />
         <Node mode={mode} number={6} done={!!publication} status={publication?.simulated ? '模拟成功' : publication ? '已发布' : '待发布'}
-          summary={`${PLATFORMS[platform].name} · 计划 ${slot.plannedOn}`}>
-          <p>{PLATFORMS[platform].name} · 计划 {slot.plannedOn} · {script ? '自录视频 · 未附成片' : '图文'}</p>
+          summary={`${PLATFORMS[platform].name} · 计划 ${displayDate(slot.plannedOn)}`}>
+          <p>{PLATFORMS[platform].name} · 计划 {displayDate(slot.plannedOn)} · {script ? '自录视频 · 未附成片' : '图文'}</p>
           {publication ? <p>{publication.simulated ? '已模拟发布，不计入实绩。' : '作品已发布。'}</p> :
             <p>{canContinue ? '稿件已保存，去排期核对版本。只做模拟发布，不扣积分。' : '先保存标题、简介和正文，再去排期预览。'}</p>}
         </Node>

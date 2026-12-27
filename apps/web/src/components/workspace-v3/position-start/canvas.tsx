@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Sparkles } from 'lucide-react';
 import s from './position.module.css';
 
-const titles = ['了解你', '诊断与平台对标', '定位与执行方案', '完整报告', '第一个月'];
+export const titles = ['了解你', '诊断与平台对标', '定位与执行方案', '完整报告', '第一个月'];
 const prompts = [
   '先填账号目标和想做的内容。每项都可以回头改。',
   '看看人群和平台是否匹配，再核对对标资料的来源。',
@@ -17,16 +17,17 @@ const summaries = ['从目标、内容和人群开始', '主攻哪个平台，�
 
 type Props = {
   current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode;
-  simulation?: boolean;
+  simulation?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
 };
 
-export function PositionCanvas({ current, nodes, coach, actions, simulation }: Props) {
+export function PositionCanvas({ current, nodes, coach, actions, simulation, results, complete }: Props) {
   const [all, expand] = useState(false);
   const [focus, select] = useState<number | null>(null);
   const active = focus && nodes[focus - 1] ? focus : current;
+  const done = complete ? titles.length : current - 1;
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: active }));
-  }, [active]);
+    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: { current: active, done } }));
+  }, [active, done]);
   useEffect(() => () => {
     // A replacement canvas may already be showing when the previous canvas's effects clean up.
     if (!document.querySelector('[data-position-step]')) {
@@ -43,18 +44,19 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation }: P
         const step = index + 1;
         const open = all || step === active;
         const body = nodes[index];
-        return <div className={s.row} key={title} data-phase={step === active ? 'active' : step < current ? 'done' : 'later'}>
+        const hint = !open || !body ? results?.[index] || (step <= done ? '已确认' : summaries[index]) : null;
+        const label = <><b>{title}</b>{hint && <small className={s.hint}>{hint}</small>}</>;
+        return <div className={s.row} key={title} data-phase={step === active ? 'active' : step <= done ? 'done' : 'later'}>
           <div className={s.rail} aria-hidden="true">
-            <span>{step < current ? <Check size={16} /> : step}</span>
+            <span>{step <= done ? <Check size={16} /> : step}</span>
           </div>
           <div className={s.node}>
             {body ? <button className={s.nodeTitle} type="button" aria-expanded={open} aria-current={step === active ? 'step' : undefined}
               onClick={() => { select(step); if (step === active && all) expand(false); }}>
-              <b>{title}</b>{step === active && <span>{step < current ? '回看' : '进行中'}</span>}
+              {label}{step === active && <span>{step <= done ? '回看' : '进行中'}</span>}
               <ChevronDown size={15} aria-hidden="true" />
-            </button> : <div className={s.nodeTitle}><b>{title}</b></div>}
+            </button> : <div className={s.nodeTitle}>{label}</div>}
             {body && <div hidden={!open} className={s.nodeBody}>{body}</div>}
-            {(!open || !body) && <p className={s.hint}>{summaries[index]}</p>}
           </div>
         </div>;
       })}
@@ -62,7 +64,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation }: P
     <aside className={s.dock} aria-label="定位教练">
       <header><i><Sparkles size={14} /></i><b>AI 教练</b><small>{active} / 5</small></header>
       <div className={s.dockBody}>
-        <small>{simulation ? '本机模拟 · 不调用模型' : '填写指引'}</small>
+        <small>{simulation ? '模拟报告，内容不是真实分析' : '填写指引'}</small>
         {active === 1 && coach ? coach : <p className={s.bubble}>{prompts[active - 1]}</p>}
         {active !== current && <button type="button" className={s.modify} onClick={() => select(null)}>返回当前步骤</button>}
         {nodes[active] && active < 5 && <button type="button" className={s.modify}
@@ -74,6 +76,11 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation }: P
 }
 
 export type LocalFacts = { goal: string; topic: string; audience: string; platform: string; reference: string; limits: string; resources: string };
+export function localResults(f: LocalFacts, published: boolean) {
+  return [f.topic + ' · ' + f.platform, '主平台 · ' + f.platform, '给' + f.audience + '做「' + f.topic + '」',
+    published ? '模拟 · 已定稿' : '模拟 · 预览'];
+}
+
 export function localNodes(f: LocalFacts, published: boolean) {
   const sections = [
     ['目标', f.goal], ['赛道与内容', f.topic], ['人群', f.audience], ['平台', f.platform],
@@ -90,9 +97,12 @@ export function localNodes(f: LocalFacts, published: boolean) {
       <p>第一条先回答这群人最常问的一个问题，发布后看反馈，再决定下一条改什么。</p>
     </div>,
     <div key="brief">
-      <small>本机模拟 · {published ? '已定稿' : '预览'}</small><h3>30 秒看懂</h3>
-      <p>在 {f.platform} 上，为{f.audience}做「{f.topic}」。</p>
-      <p>第一条选题 · {f.topic.slice(0, 120)}</p>
+      <small>模拟 · {published ? '已定稿' : '预览'}</small>
+      <div className={s.brief}>
+        <h3>30 秒看懂</h3>
+        <p className={s.statement}>在 {f.platform} 上，为{f.audience}做「{f.topic}」。</p>
+        <p>第一条选题 · {f.topic.slice(0, 120)}</p>
+      </div>
       <details><summary>目录与完整报告</summary>
         <ol>{sections.map(([title]) => <li key={title}>{title}</li>)}</ol>
         {sections.map(([title, value]) => <div key={title}><h4>{title}</h4><p>{value}</p></div>)}

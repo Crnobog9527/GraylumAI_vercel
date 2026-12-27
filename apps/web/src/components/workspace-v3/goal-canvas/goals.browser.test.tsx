@@ -98,6 +98,17 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     await click('查看首月目标和计划');
     await click('确认目标，预览计划');
     expect(await overflow()).toBe(0);
+    if (width === 1440) {
+      const stage = page.locator('[data-first-month]');
+      await ui(page.getByLabel('定位教练')).toHaveCSS('width', '372px');
+      await ui(page.getByRole('main')).toHaveCSS('padding', '0px');
+      await ui(stage.locator('li').first()).toHaveCSS('padding', '11px 12px');
+      await ui(stage.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
+      await ui(stage.getByRole('button', { name: '采用这个安排' })).toHaveCSS('height', '36px');
+      const columns = await stage.locator('li').evaluateAll(nodes =>
+        new Set(nodes.map(row => row.getBoundingClientRect().left)).size);
+      expect(columns).toBe(4);
+    }
     await click('采用这个安排');
     await click('确认计划和第一条');
     await ui(page.getByRole('region', { name: 'AI 教练' })).toContainText(/这周要拿到 .+ 次播放，就做这 3 条/);
@@ -115,6 +126,13 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
       expect(await overflow()).toBe(0);
       if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/' + name + '-' + width + '.png' });
     };
+    if (width === 1440) {
+      await click('看整个月');
+      const month = page.getByRole('dialog', { name: '四周计划' });
+      await ui(month.locator('li').first()).toHaveCSS('padding', '11px 12px');
+      await ui(month.getByText('怎样算有结论').locator('..')).toHaveCSS('margin-top', '16px');
+      await month.getByRole('button', { name: '关闭', exact: true }).click();
+    }
     await click('去定选题');
     await shot('topics');
     await page.getByLabel('定下选题').fill('杯子的三种做法');

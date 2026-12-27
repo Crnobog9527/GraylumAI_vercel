@@ -11,6 +11,8 @@ export function editKey(actor: string, { businessId, draftId, sessionId, roundId
 type Edit = { stepId: string; expectedVersion: number; requestId: string; values: Record<string, FieldValue> };
 type Confirmation = { stepId: string; running: boolean; raw: string | null };
 type Memory = {
+  originals: ReadonlyMap<string, string>;
+  remember: (key: string, text: string) => void;
   confirmations: ReadonlyMap<string, Confirmation>;
   retain: (key: string, request?: Confirmation) => void;
   edits: ReadonlyMap<string, Edit>;
@@ -21,6 +23,13 @@ const Context = createContext<Memory | null>(null);
 
 /** One workspace visit, above the tab keys and query error boundaries. No field text is persisted in the browser. */
 export function PositionEdits({ children }: { children: ReactNode }) {
+  const [originals, setOriginals] = useState(() => new Map<string, string>());
+  const remember = (key: string, text: string) => setOriginals(current => {
+    const next = new Map(current);
+    if (text) next.set(key, text);
+    else next.delete(key);
+    return next;
+  });
   const [edits, update] = useState(() => new Map<string, Edit>());
   const [confirmations, setConfirmations] = useState(() => new Map<string, Confirmation>());
   const retain = (key: string, request?: Confirmation) => setConfirmations(current => {
@@ -38,12 +47,12 @@ export function PositionEdits({ children }: { children: ReactNode }) {
     return next;
   });
   useEffect(() => {
-    if (!edits.size && !confirmations.size) return;
+    if (!edits.size && !confirmations.size && !originals.size) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [edits.size, confirmations.size]);
-  return <Context.Provider value={{ edits, change, saved, confirmations, retain }}>{children}</Context.Provider>;
+  }, [edits.size, confirmations.size, originals.size]);
+  return <Context.Provider value={{ edits, change, saved, confirmations, retain, originals, remember }}>{children}</Context.Provider>;
 }
 
 export function usePositionEdits() {

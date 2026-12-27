@@ -7,7 +7,7 @@ import { tools } from './fixtures.mjs';
 
 const db = await localDb();
 try {
-  const { c, svc, v, member, goals, today, run, summary, refused, row, erase } = await tools(db);
+  const { c, svc, v, member, goals, post, today, run, summary, refused, row, erase } = await tools(db);
   const m = await member(), other = await member();
   const { stageId } = await goals(m, [['instagram', [100,200,300,400]]]);
   const slotId = randomUUID(), next = randomUUID(), platform = 'instagram', plannedOn = await today();
@@ -132,6 +132,77 @@ try {
     const next = await startVideo(ids[1]);
     assert.equal(await v('SELECT source_version_id v FROM opc_items WHERE work_item_id=$1', [next.workItemId]), made.versionId);
     assert.equal(await v('SELECT source_version_id v FROM opc_accounts WHERE project_id=$1', [acct]), made.versionId);
+  }
+  // A new brand report followed by a platform-only revision, on either draft.
+  for (const mode of ['root older, same draft', 'root older, new draft']) {
+    const m=await member(), acct=m.accounts.youtube;
+    const g=(await c.query(`SELECT d.draft_id,d.project_id,d.registration,p.module_id,p.skill_id,r.revision_id,ver.round_id FROM artifact_versions ver JOIN opc_drafts d ON d.project_id=ver.project_id JOIN artifact_projects p ON p.id=d.project_id JOIN artifact_rounds r ON r.id=ver.round_id WHERE ver.id=$1`,[m.version])).rows[0];
+    const mkDraft=async()=>{const project=randomUUID(),round=randomUUID(),request=randomUUID(); const draft=await v('SELECT bill2_create_draft($1) v',[m.a]);
+      await c.query("INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind) VALUES($1,$2,$3,$4,'positioning')",[project,m.a,g.module_id,g.skill_id]);
+      const ses=await v("INSERT INTO runtime_sessions(actor_id,scope,start_request_id,start_payload) VALUES($1,$2,$3,'{}') RETURNING id v",[m.a,{kind:'positioning_draft',draftId:draft},request]);
+      await c.query(`INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps) VALUES($1,$2,$3,$4,'{"steps":[]}',$5,$5,'{}')`,[round,project,g.revision_id,'b'.repeat(64),'c'.repeat(64)]);
+      await c.query("INSERT INTO opc_drafts VALUES($1,$2,$3,$4,$5,$6,$7,'mentor')",[draft,m.a,project,round,ses,request,g.registration]);
+      await c.query('INSERT INTO opc_draft_businesses VALUES($1,$2)',[draft,m.business]); return {draft,project,round};};
+    const publish=d=>v('SELECT artifact_transition($1,$2,$3,$4,$5,$6,$7,$8) v',[m.a,g.module_id,g.skill_id,'publish',d.project,d.round,randomUUID(),{}]);
+    const d1=await mkDraft(); let brandVersion=m.version;
+    { // first publication of this draft without a binding: brand and account both move, the binding keeps the older root
+      const first=await publish(d1); brandVersion=first.versionId;
+      await c.query('UPDATE opc_accounts SET source_version_id=$2,revision=revision+1 WHERE project_id=$1',[acct,brandVersion]);
+      await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision) SELECT project_id,$2,$3,$4,source_version_id,revision FROM opc_accounts WHERE project_id=$1',[acct,d1.draft,m.a,m.version]);
+      const round2=randomUUID(); await c.query(`INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps) VALUES($1,$2,$3,$4,'{"steps":[]}',$5,$5,'{}')`,[round2,d1.project,g.revision_id,'b'.repeat(64),'c'.repeat(64)]);
+      await c.query('UPDATE opc_drafts SET round_id=$2 WHERE draft_id=$1',[d1.draft,round2]); d1.round=round2;
+      if(mode==='root older, new draft'){ const d2=await mkDraft(); await c.query('UPDATE opc_account_strategy_drafts SET current=false WHERE draft_id=$1',[d1.draft]); await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision) SELECT project_id,$2,$3,$4,source_version_id,revision FROM opc_accounts WHERE project_id=$1',[acct,d2.draft,m.a,m.version]); Object.assign(d1,d2); }
+
+    }
+    m.version=brandVersion;
+    const {stageId}=await goals(m,[['youtube',[100,200,300,400]]]);
+    const ids=[randomUUID(),randomUUID()];
+    await run('save_slots',m,{stageId,expectedPlanRevision:0,changes:ids.map(slotId=>({
+      op:'add',slotId,slot:{platforms:['youtube'],plannedOn,title:'Video',direction:'Story'},
+    }))});
+    const create=slotId=>run('start_work',m,{slotId,platform:'youtube',expectedRevision:1,title:'Video'});
+    await create(ids[0]);
+    const revised=await publish(d1);
+    assert.equal(await v('SELECT current_source_version_id v FROM opc_businesses WHERE id=$1',[m.business]),brandVersion);
+    const work=await create(ids[1]);
+    assert.equal(await v('SELECT source_version_id v FROM opc_items WHERE work_item_id=$1',[work.workItemId]),revised.versionId,mode);
+  }
+  {
+    const u=await member();
+    const weeks=[400,600,800,1200];
+    await goals(u,[['youtube',weeks],['x',weeks]]);
+    const read=actor=>svc('SELECT growth_summary($1,$2,null,true) v',[actor,u.business]);
+    await refused(read(other.a),'GROWTH_NOT_FOUND');
+    assert.equal((await summary(u)).engagement,undefined);
+    for(let n=0;n<5;n++) await post(u,'youtube',{metrics:{views:100,likes:5,comments:1,shares:2}});
+    await post(u,'x',{metrics:{impressions:50,likes:0}});
+    const {engagement}=await read(u.a);
+    assert.deepEqual(engagement,[
+      {platform:'x',likes:0,comments:null,shares:null,rates:null},
+      {platform:'youtube',likes:25,comments:5,shares:10,rates:null},
+    ]);
+    const startsOn=await v("SELECT to_char($1::date+28,'YYYY-MM-DD') v",[plannedOn]);
+    const stage={number:2,startsOn};
+    const made=await goals(u,[['youtube',weeks],['x',weeks]],stage);
+    await post(u,'youtube',{metrics:{views:100,likes:99,comments:40,shares:20}});
+    await goals(u,[['youtube',[500,600,800,1200],1]],{...stage,expectedRevision:1});
+    const rates=await c.query("SELECT to_jsonb(engagement_rates) rates FROM growth_goals WHERE stage_id=$1 ORDER BY platform,version",[made.stageId]);
+    assert.deepEqual(rates.rows.map(r=>r.rates),[null,[0.05,0.01,0.02],[0.05,0.01,0.02]]);
+  }
+  // A simulated source must never replace an already bound brand or platform account.
+  {
+    const u=await member(), project=randomUUID(), round=randomUUID(), version=randomUUID();
+    await c.query(`INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind)
+      SELECT $1,$2,p.module_id,p.skill_id,'positioning' FROM artifact_projects p
+       JOIN artifact_versions v ON v.project_id=p.id WHERE v.id=$3`,[project,u.a,u.version]);
+    await c.query(`INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps)
+      SELECT $1,$2,r.revision_id,r.package_hash,'{"id":"sim-blank-seven","steps":[]}',r.workflow_hash,r.template_hash,'{}'
+      FROM artifact_rounds r JOIN artifact_versions v ON v.round_id=r.id WHERE v.id=$3`,[round,project,u.version]);
+    await c.query(`INSERT INTO artifact_versions(id,project_id,round_id,version,report,report_hash,evidence_ids)
+      VALUES($1,$2,$3,1,'{}',$4,'[]')`,[version,project,round,'e'.repeat(64)]);
+    await refused(c.query('UPDATE opc_businesses SET current_source_version_id=$1 WHERE id=$2',[version,u.business]),'OPC_VERSION_CONFLICT');
+    await refused(c.query('UPDATE opc_accounts SET source_version_id=$1 WHERE project_id=$2',[version,u.accounts.youtube]),'OPC_VERSION_CONFLICT');
+    assert.equal((await row('opc_businesses',u.business)).current_source_version_id,u.version);
   }
   console.log('First loop: saved versions, simulated publication, retries and review handoff passed');
 } finally { await db.close(); }

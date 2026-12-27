@@ -17,6 +17,7 @@ it('shows a read-only preview and creates twelve single-platform slots only for 
   const preview = renderToStaticMarkup(<FirstPlan {...context} save={save}/>);
   expect(preview).toContain('采用这个安排');
   expect(preview).toContain('怎样算有结论');
+  expect(preview).toContain('12月27日 周日');
   expect(preview.match(/等前两周的数据定方向/g)).toHaveLength(6);
   expect(preview.match(/第 [1-4] 周/g)).toHaveLength(4);
   expect(save).not.toHaveBeenCalled();

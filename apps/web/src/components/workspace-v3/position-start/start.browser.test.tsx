@@ -19,6 +19,8 @@ const client = `
   const writes = window.positionWrites = [];
   const answers = data => ({ ...answer(data), refetch: async () => answer(data) });
   const registration = 'manual-workflow';
+  trpc.firstLoop.access.useQuery = () => answer(location.search === '?simulation'
+    ? { actor: 'u1', localSimulation: true, simulationRegistration: 'sim-blank-seven' } : null);
   trpc.opc.catalog.useQuery = () => answer([{id:registration}]);
   trpc.opc.start.useMutation = () => ({ mutateAsync: async input => {
     writes.push(input);
@@ -72,7 +74,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-async function setup(report: unknown) {
+async function setup(report: unknown, existing = false) {
   const tab = await openTab(browser, html, { width: 360, summary: { source: 'live', brands: [] } });
   const { page } = tab;
   const reads: string[] = [];
@@ -80,8 +82,8 @@ async function setup(report: unknown) {
     reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
     await route.fulfill({ json: { report } });
   });
-  await page.goto(url);
-  await page.getByRole('button', { name: '建立定位草稿' }).click({ timeout: 4000 });
+  await page.goto(url + (existing ? '?simulation' : ''));
+  await page.getByRole('button', { name: existing ? '我已有定位' : '建立定位草稿' }).click({ timeout: 4000 });
   return { ...tab, reads };
 }
 
@@ -185,8 +187,10 @@ it('requires missing details, separates saving from confirming, retries the same
     const field = page.getByLabel('目标受众');
     const confirm = page.getByRole('button', { name: '确认这一步' });
     const save = page.getByRole('button', { name: '保存这一步' });
+    await ui(confirm).toBeVisible();
+    await ui(page.getByText('请补充「目标受众」')).toHaveCount(0);
+    await confirm.click();
     await ui(page.getByText('请补充「目标受众」')).toBeVisible();
-    await ui(confirm).toBeDisabled();
     await field.fill('手工爱好者');
     await ui(confirm).toHaveCount(0);
     await save.click();
@@ -245,6 +249,19 @@ it('keeps the coach answer and the selected field in sync while changing the can
     await page.getByRole('button', {name:'只展开当前'}).click();
     await ui(target).toHaveValue('第一次拉坯的人');
     expect(await page.locator('main').evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('starts the allowed seven-field draft and pastes only unfilled fields into the current step', async () => {
+  const { page, errors, close } = await setup(null, true);
+  try {
+    await page.getByLabel('已有定位内容').fill('已确认：不可覆盖\n目标受众：第一次学陶艺的人');
+    await page.getByRole('button', { name: '填入这一步' }).click();
+    await ui(page.getByLabel('目标受众')).toHaveValue('第一次学陶艺的人');
+    await ui(page.getByLabel('已确认')).toHaveValue('保留');
+    const writes = await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites);
+    expect(writes).toEqual([expect.objectContaining({ mode: 'manual', registration: 'sim-blank-seven', businessId: null })]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
