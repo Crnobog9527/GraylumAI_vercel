@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SAMPLE_WORKSPACE } from '@/components/workspace-v3/sample-data';
-import { libraryHrefForView, workspaceReturn } from '@/components/workspace-v3/library-route';
+import { libraryHrefForView, workspacePathFromHistory, workspaceReturn } from '@/components/workspace-v3/library-route';
 import { WorkspaceReturn } from './workspace-return';
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
@@ -50,4 +50,15 @@ it('preserves the previous permitted workspace on a generic entry, even when ano
   expect(workspaceReturn('/app/workspace',[other],previous)).toBeNull();
   const explicit = '/app/workspace?business='+other.id+'&tab=goals&platform=all';
   expect(workspaceReturn(explicit,brands,previous)).toEqual({href:explicit,label:'返回目标'});
+});
+
+it('rebuilds the adjacent same-origin workspace only, dropping unrelated parameters and fragments', () => {
+  const origin = 'https://test.invalid';
+  const address = '/app/workspace?business='+id+'&tab=review&platform=instagram';
+  expect(workspacePathFromHistory(origin+address+'&slot='+slot+'&private=ignored#fragment',origin)).toBe(address+'&slot='+slot);
+  for (const unsafe of [null, '', 'not a url', 'https://outside.invalid'+address, origin+'/app',
+    origin+address+'&business='+other.id, origin+address+'&tab=works', origin+address+'&slot=oops']) {
+    expect(workspacePathFromHistory(unsafe, origin)).toBeNull();
+  }
+  expect(workspaceReturn('/app/workspace',brands,null)?.href).toBe('/app/workspace');
 });

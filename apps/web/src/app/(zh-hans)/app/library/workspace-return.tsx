@@ -7,11 +7,11 @@ import { trpc } from '@/trpc/client';
 import styles from './library.module.css';
 
 /** Only explicit workspace entries reach here. summary verifies access and ownership before we offer the way back. */
-export function WorkspaceReturn({ target }: { target: string }) {
+export function WorkspaceReturn({ target, previous }: { target: string; previous?: string | null }) {
   const query = trpc.workspaceV3.summary.useQuery(undefined, {
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
-  const from = query.isFetchedAfterMount && !query.isError && query.data ? workspaceReturn(target, query.data.brands) : null;
+  const from = query.isFetchedAfterMount && !query.isError && query.data ? workspaceReturn(target, query.data.brands, previous) : null;
   const pending = !query.isFetchedAfterMount && !query.isError;
   return <header className={`${styles.header} ${styles.fromWorkspace}`}>
     {pending ? <span role="status">正在确认来处…</span> :
