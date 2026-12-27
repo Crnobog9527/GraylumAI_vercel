@@ -125,12 +125,13 @@
 .history header { justify-content: space-between; font-size: 16px; }
 .history > p, .pair small { color: #706e68; font-size: 13px; }
 .pager { margin: 16px 0; justify-content: center; flex-wrap: wrap; }
-.pair { align-items: stretch; margin-top: 12px; }
+.history[open] { display: flex; flex-direction: column; }
+.pair { align-items: stretch; margin-top: 12px; overflow: auto; }
 .pair article { flex: 1; min-width: 0; background: #f8f7f4; padding: 14px; border-radius: 12px; }
 .pair article:last-child { background: #fcf8ee; }
 .pair h4, .pair p { margin-bottom: 12px; }
 .pair p { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .pair { flex-direction: column; } }
+@media (max-width: 640px) { .pair { flex-direction: column; } .pair article { flex: none; } }
 .history { zoom: var(--history-scale, 1); }
 .pair mark { color: inherit; background: #e8e5df; border-radius: 3px; }
 .pair article:last-child mark { background: #f6e1ab; }

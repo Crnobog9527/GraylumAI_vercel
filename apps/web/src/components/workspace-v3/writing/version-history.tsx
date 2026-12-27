@@ -47,7 +47,7 @@ function BodyPair({ versions, latest, selected, script }: Extract<Source, { vers
   return <Pair selected={selected} label={script ? '口播稿' : '正文'} before={read(selected - 1)} after={read(selected)} />;
 }
 
-const fresh = { refetchOnMount: 'always', retry: false, gcTime: 0 } as const;
+const fresh = { staleTime: 0, refetchOnMount: 'always', retry: false, gcTime: 0 } as const;
 
 function CopyPair({ businessId, workItemId, selected, latest }: Extract<Source, { businessId: string }> & { selected: number }) {
   const input = { businessId, workItemId };
@@ -63,17 +63,22 @@ function CopyPair({ businessId, workItemId, selected, latest }: Extract<Source, 
     after={read(selected === latest.version ? latest : newer.data?.copy, selected)} />;
 }
 
-// Highlight the changed range without building a quadratic diff for long scripts.
-function changedRange(text: string, other: string) {
-  const here = Array.from(text);
-  const there = Array.from(other);
-  const limit = Math.min(here.length, there.length);
-  let start = 0;
-  let end = 0;
-  while (start < limit && here[start] === there[start]) start++;
-  while (end < limit - start && here.at(-1 - end) === there.at(-1 - end)) end++;
-  const stop = here.length - end;
-  return <>{here.slice(0, start).join('')}<mark>{here.slice(start, stop).join('')}</mark>{here.slice(stop).join('')}</>;
+// Match each occurrence once, including repeated lines, without a quadratic comparison.
+function changedSentences(text: string, other: string) {
+  const split = (value: string) => value.split(/(?<=[。！？!?；;\n])|(?<=\.)(?=\s)/u);
+  const remaining = new Map<string, number>();
+  for (const sentence of split(other)) {
+    const key = sentence.trim();
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  return split(text).map((sentence, index) => {
+    const key = sentence.trim();
+    const count = remaining.get(key) ?? 0;
+    if (!key) return sentence;
+    if (!count) return <mark key={index}>{sentence}</mark>;
+    remaining.set(key, count - 1);
+    return sentence;
+  });
 }
 
 type Entry = { title: string; text: string };
@@ -88,15 +93,15 @@ function Pair({ selected, label, before, after }: {
       <h4>第 {version} 版</h4>
       {entry ? <>
         <small>标题{titleChanged && ' · 有变化'}</small>
-        <p>{titleChanged && other && entry.title ? changedRange(entry.title, other.title) : entry.title || '未填标题'}</p>
+        <p>{titleChanged && other && entry.title ? changedSentences(entry.title, other.title) : entry.title || '未填标题'}</p>
         <small>{label}{changed && ' · 有变化'}</small>
-        <p>{changed && other && entry.text ? changedRange(entry.text, other.text) : entry.text || '未填' + label}</p>
+        <p>{changed && other && entry.text ? changedSentences(entry.text, other.text) : entry.text || '未填' + label}</p>
       </> : <p role="alert">这一版暂不可用</p>}
     </article>;
   }
   return <>
     {before && after && !titleChanged && !changed && <p>两版内容相同。</p>}
-    <div className={c.pair}>
+    <div key={selected} className={c.pair}>
       {selected > 1 && column(selected - 1, before)}
       {column(selected, after)}
     </div>

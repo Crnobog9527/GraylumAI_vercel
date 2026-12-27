@@ -266,20 +266,18 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
           status={bodyUnavailable ? '缺少首稿' : draft.text !== latest.text ? '未保存' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
           {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
           {simulatedScript && <p className={s.note}>首稿来源 · 模拟脚本（模板练习，未附成片）</p>}
-          {savedBody && <div className={s.actions}>
-            <VersionHistory source={{ versions: [...versions, ...savedHere], latest: savedBody, script }} />
-          </div>}
           {bodyUnavailable && (locked || !slot.platforms.includes('youtube'))
             ? <p className={s.note}>还没有可追溯的口播首稿，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}</p>
             : bodyUnavailable ? <FirstScript businessId={facts.businessId} workItemId={workItemId} slotId={slot.id}
               disabled={readOnly} reload={reload} /> : <>
             <label>正文<textarea aria-label="正文" rows={8} readOnly={readOnly} maxLength={20000} value={draft.text}
               placeholder="先写一句开场…" onChange={e => edit({ text: e.target.value })} /></label>
-            {!locked && <div className={s.actions}>
-              <button disabled={readOnly || !draft.text.trim() || !latest.title || changed || !bodyChanged}
-                onClick={() => save('body')}>保存正文</button>
-              {(!latest.title || changed) && <small>请先保存上面的标题和简介。</small>}
-            </div>}
+            <div className={s.actions}>
+              {!locked && <button disabled={readOnly || !draft.text.trim() || !latest.title || changed || !bodyChanged}
+                onClick={() => save('body')}>保存正文</button>}
+              {savedBody && <VersionHistory source={{ versions: [...versions, ...savedHere], latest: savedBody, script }} />}
+              {!locked && (!latest.title || changed) && <small>请先保存上面的标题和简介。</small>}
+            </div>
           </>}
         </Node>
         <Node mode={mode} number={4} status="未开放" summary={script ? '自录可跳过' : '图文不需要分镜'} />

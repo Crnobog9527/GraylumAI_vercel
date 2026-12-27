@@ -10,6 +10,8 @@ let browser: Browser;
 let html: string;
 beforeAll(async () => {
   html = await buildWorkspacePage(`
+    import { QueryClient, useQuery } from '@tanstack/react-query';
+    const client = new QueryClient({defaultOptions:{queries:{staleTime:30000}}});
     const saved = trpc.growth.summary.useQuery;
     const hidden = location.search.includes('hidden');
     trpc.growth.summary.useQuery = input => answer({...saved(input).data,
@@ -19,13 +21,19 @@ beforeAll(async () => {
     const forbid = {useMutation:()=>({mutateAsync:()=>{window.writes = true; throw Error();}})};
     trpc.growth.saveCopy = trpc.opc.saveContentManual = forbid;
     const title = '薄荷分盆，先选对花盆';
-    trpc.growth.workCopy = {useQuery:({version=2})=>answer({copy:version===1
-      ? {version: hidden ? 3 : 1,title:'第一次分盆',description:'给新手的建议'}
-      : {version,title,description:'让薄荷长出更多新叶'}})};
+    const middle = '薄荷喜欢明亮的散射光，浇水前可以先摸一摸盆土。'.repeat(40);
+    trpc.growth.workCopy = {useQuery:(input,options)=>useQuery({
+      queryKey:['workCopy',input], ...options, queryFn: async () => {
+        const version = input.version ?? 3;
+        if (version === 1) return {copy:{version,title:'薄荷入门',description:'第一篇'}};
+        if (version === 2) return {copy:{version:hidden ? 4 : 2,title:'第一次分盆',description:'给新手的建议'}};
+        return {copy:{version,title,description:'让薄荷长出更多新叶'}};
+      }
+    },client)};
     trpc.opc.library = {useQuery:()=>answer({businesses:[{businessId:'garden',accounts:[{items:[
       {workItemId:'mint',title:'薄荷分盆',sourceAvailable:true,contentType:'image_text',content:[
-        {kind:'brief',version:1,title,body:'先浇水',contentAvailable:!hidden},
-        {kind:'brief',version:2,title,body:'先检查盆底的排水孔。',contentAvailable:true,status:'final'},
+        {kind:'brief',version:1,title,body:'先浇水。'+middle+'明天再来看。',contentAvailable:!hidden},
+        {kind:'brief',version:2,title,body:'先检查盆底的排水孔。'+middle+'后天再来看。',contentAvailable:true,status:'final'},
         {kind:'script',version:3,title,body:'其他类型',contentAvailable:true}
       ]}
     ]}]}]})};
@@ -63,7 +71,14 @@ it.each([1280,1440])('fits the work and compares saved revisions without touchin
     await ui(dialog).toContainText('第一次分盆');
     await ui(dialog).toContainText('让薄荷长出更多新叶');
     await button('上一版').click();
+    await ui(dialog).toContainText('薄荷入门');
+    await button('上一版').click();
     await ui(button('上一版')).toBeDisabled();
+    await ui(dialog).toContainText('第一篇');
+    await button('下一版').click();
+    await ui(dialog).toContainText('给新手的建议');
+    await button('下一版').click();
+    await ui(dialog).toContainText('让薄荷长出更多新叶');
     await page.keyboard.press('Escape');
     await ui(button('历史版本')).toBeFocused();
     await button('正文历史版本').click();
@@ -71,6 +86,7 @@ it.each([1280,1440])('fits the work and compares saved revisions without touchin
     await ui(dialog).toContainText('先检查盆底');
     await ui(dialog).not.toContainText('未保存的新开头');
     await ui(dialog).not.toContainText('其他类型');
+    await ui(dialog.locator('mark')).toHaveText(['先浇水。','明天再来看。','先检查盆底的排水孔。','后天再来看。']);
     await button('退出对比').click();
     await ui(body).toHaveValue('未保存的新开头');
     await page.goto(ORIGIN + path + '&hidden');
