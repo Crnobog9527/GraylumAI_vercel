@@ -265,6 +265,23 @@ it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391
     await ui(first.locator('span')).toHaveAttribute('title', '陶艺'.repeat(40));
     await ui(first.locator('strong')).toHaveCSS('-webkit-line-clamp', '3');
     await ui(first.locator('span')).toHaveCSS('white-space', 'nowrap');
+    await ui(first).toHaveCSS('border-top-color', 'rgb(246, 238, 219)');
+    await ui(plan.locator('li').last()).toHaveCSS('border-top-color', 'rgb(238, 237, 234)');
+    const footer = plan.locator('footer');
+    await ui(footer).toHaveCSS('text-align', 'left');
+    const rightGap = await footer.getByRole('button', { name: '再看看' }).evaluate(b =>
+      b.parentElement!.getBoundingClientRect().right - b.getBoundingClientRect().right);
+    expect(Math.abs(rightGap)).toBeLessThan(1);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const note = footer.locator('p').first();
+    await ui(note).toContainText('不会改目标、扣积分、排期或发布。');
+    expect(await note.evaluate(p => p.scrollHeight <= p.clientHeight)).toBe(true);
+    await ui(note).toBeInViewport({ ratio: 1 });
+    const name = note.locator('[title]');
+    await ui(name).toHaveAttribute('title', '陶艺'.repeat(60));
+    await ui(name).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await name.evaluate(n => n.scrollWidth > n.clientWidth)).toBe(true);
+    await ui(footer.locator('button').first().locator('..')).toHaveCSS('justify-content', 'center');
     await ui(plan.getByRole('button', { name: '就按这个来' })).toBeInViewport({ ratio: 1 });
     expect(await plan.evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
     await click('就按这个来');

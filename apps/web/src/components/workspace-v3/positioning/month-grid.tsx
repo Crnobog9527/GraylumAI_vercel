@@ -31,8 +31,10 @@ export function MonthGrid({ startsOn, slots, compact }: { startsOn: string; slot
         <header><b>第 {i + 1} 周</b><time>{displayDate(start).split(' ')[0]} – {displayDate(end).split(' ')[0]}</time></header>
         <h4>{purpose}</h4>
         <ol>{rows.map((slot, n) => {
-          const colors = directionColor(slot.direction, directions);
-          return <li key={n} style={{ color: colors.text, background: colors.plan, borderColor: colors.border }}>
+          const color = directionColor(slot.direction, directions);
+          const borderColor = compact && color === undecided ? '#eeedea'
+            : compact && color === colors[0] ? '#f6eedb' : color.border;
+          return <li key={n} style={{ color: color.text, background: color.plan, borderColor }}>
             <small>{displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
             {compact ? <>
               {slot.direction && <span title={slot.direction}>方向 · {slot.direction}</span>}

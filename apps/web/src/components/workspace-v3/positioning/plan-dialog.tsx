@@ -41,7 +41,10 @@ export function PlanDialog({ modal, slots, startsOn, saving, retry, confirm }: P
         <MonthGrid startsOn={startsOn} slots={slots} compact />
       </div>
       <footer>
-        <p>确认后新增 {slots.length} 个计划位，第一条是「{slots[0]!.title}」。不会改目标、扣积分、排期或发布。</p>
+        <p className={s.notice}>
+          <span className={s.first}>确认后新增 {slots.length} 个计划位，第一条是「<span title={slots[0]!.title ?? undefined}>{slots[0]!.title}</span>」。</span>
+          <span>不会改目标、扣积分、排期或发布。</span>
+        </p>
         {modal.dateChanged && <p role="status">日期已变化，请查看更新后的安排并再次确认。</p>}
         {retry && <p role="alert">目标已保留。计划结果未确认，重试只核对这次计划。版本变化时请刷新。</p>}
         <div className={s.actions}>

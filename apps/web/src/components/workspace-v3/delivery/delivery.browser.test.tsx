@@ -500,6 +500,60 @@ it('keeps the review modal locked during adoption and withdrawal, including Esc 
   } finally { await close(); }
 }, 30000);
 
+it('puts the primary review action first and keeps the comparison names on one line', async () => {
+  const { page, errors, close } = await openTab(browser, html, { width: 375, height: 812, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&slot=' + id(5));
+    const dialog = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    await browserExpect(dialog.locator('h2')).toHaveCSS('outline-style', 'none');
+    for (const name of ['周末手作', '周日手作']) {
+      const title = dialog.locator('b').filter({ hasText: name });
+      await browserExpect(title).toHaveAttribute('title', name);
+      await browserExpect(title).toHaveCSS('white-space', 'nowrap');
+      await browserExpect(title).toHaveCSS('text-overflow', 'ellipsis');
+    }
+    for (const [primary, secondary] of [['预览下一条', '不采纳'], ['确认采纳', '返回']] as const) {
+      const action = dialog.getByRole('button', { name: primary, exact: true });
+      await browserExpect(action.locator('..').getByRole('button')).toHaveText([primary, secondary]);
+      await browserExpect(dialog.getByRole('button', { name: secondary, exact: true })).toHaveCSS('border-top-width', '0px');
+      if (primary === '预览下一条') await action.click();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('survives repeated Escape while saving, then closes and reopens the same review', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    const platform = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram';
+    await page.goto(platform + '&slow&commit');
+    const open = page.getByRole('button', { name: '查看单条复盘', exact: true });
+    const modal = page.getByRole('dialog', { name: '复盘 · 周末手作' });
+    const button = (name: string) => modal.getByRole('button', { name, exact: true });
+    await open.click();
+    await button('预览下一条').click();
+    await button('确认采纳').click();
+    await browserExpect(button('关闭单条复盘')).toBeDisabled();
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Escape');
+    await browserExpect(modal).toBeVisible({ timeout: 1500 });
+    await browserExpect(button('关闭单条复盘')).toBeDisabled();
+    await browserExpect(page).toHaveURL(platform + '&slot=' + id(5));
+    await page.evaluate('window.finishWrite()');
+    await browserExpect(modal).toContainText('已采纳 · 待验证');
+    expect(await page.evaluate('window.deliveryLog.filter(entry => typeof entry === "object").length')).toBe(1);
+    await button('关闭单条复盘').click();
+    await browserExpect(page).toHaveURL(platform);
+    await open.click();
+    await browserExpect(modal).toContainText('已采纳 · 待验证');
+    await modal.evaluate(dialog => (dialog as HTMLDialogElement).close());
+    await browserExpect(page).toHaveURL(platform);
+    await browserExpect(open).toBeFocused();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
 it('does not quote placeholders in the preview or the accepted destination and recovers inside the dialog', async () => {
   const { page, errors, close } = await openTab(browser, html, { width: 360, height: 660, summary: { source: 'live', brands: [brand] } });
   try {

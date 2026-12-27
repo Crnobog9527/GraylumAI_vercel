@@ -139,6 +139,7 @@
 .review[open] { display: flex; flex-direction: column; }
 .review > header { flex: none; gap: 12px; border-color: #ededed; }
 .review > header h2 {
+  outline: none;
   margin: 0 auto 0 0; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .review > header button { color: #6b6b6b; }
@@ -165,6 +166,8 @@
 .suggestion > label { max-width: 540px; font-size: 13px; }
 .suggestion select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .suggestion > .row { font-size: 13px; }
+.suggestion button.secondary { background: transparent; border: 0; color: #555; }
+.suggestion button.secondary:hover { text-decoration: underline; }
 .comparison { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 14px; }
 .comparison > svg { color: #a77c2e; }
 .comparison > div { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #ffffffd9; }
@@ -172,7 +175,11 @@
   flex: none; width: 32px; height: 42px; border-radius: 7px; padding: 7px; color: #696357; background: #efebe2;
 }
 .comparison > div:last-child > svg { color: #805d1d; background: #f6e2b1; }
-.comparison b { display: block; font-size: 13px; font-weight: 500; }
+.comparison > div > div { min-width: 0; }
+.comparison b {
+  display: block; font-size: 13px; font-weight: 500;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .evidence { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; font-size: 13px; }
 .evidence dt { color: #805d1d; font-size: 12px; margin-bottom: 4px; }
 .evidence dd { margin: 0; }

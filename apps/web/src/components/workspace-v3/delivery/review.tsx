@@ -110,6 +110,14 @@ function ReviewDialog({ page, saving, title, children }: {
   };
   return <dialog className={s.dialog + ' ' + s.review} ref={ref} aria-labelledby={label}
     onCancel={event => { event.preventDefault(); close(); }}
+    onClose={event => {
+      // Repeated Escape can force a native close even after cancel was prevented.
+      const dialog = event.currentTarget;
+      if (!dialog.isConnected || dialog.open) return;
+      if (!saving) return close();
+      dialog.showModal();
+      heading.current?.focus();
+    }}
     onPointerDown={event => { backdrop.current = event.target === event.currentTarget; }}
     onClick={event => { if (backdrop.current && event.target === event.currentTarget) close(); }}>
     <header>
@@ -147,18 +155,20 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
     && (!prior.targetWorkItemId || row.workItemId === prior.targetWorkItemId)
     && (row.state === 'open' || row.state === 'taken')) : target;
   const advice = prior?.state === 'accepted' ? prior.change : change;
+  const sourceName = slotName(source);
+  const destinationName = destination ? slotName(destination) : '暂无可用安排';
   const basis = <>
     <h3><Sparkles aria-hidden="true" size={16} />下一条，我建议只试一处</h3>
     <strong>先改开头，其他部分照旧</strong>
     <div className={s.comparison}>
       <div>
         <FileText size={16} aria-hidden="true" />
-        <div><small>从这条看出来的</small><b>{slotName(source)}</b></div>
+        <div><small>从这条看出来的</small><b title={sourceName}>{sourceName}</b></div>
       </div>
       <ChevronRight size={16} aria-hidden="true" />
       <div>
         <Lightbulb size={16} aria-hidden="true" />
-        <div><small>用到下一条</small><b>{destination ? slotName(destination) : '暂无可用安排'}</b></div>
+        <div><small>用到下一条</small><b title={destinationName}>{destinationName}</b></div>
       </div>
     </div>
     <dl className={s.evidence}>
@@ -243,8 +253,8 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
     </> : loading ? <p role="status">核对下一条的稿件版本…</p> : target && preview && !changed ? <>
       <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}，同时记为待验证的经验。选题和日期不变。</p>
       <div className={s.row}>
-        <button type="button" onClick={() => setPreview(null)}>返回</button>
         <button className={s.main} type="button" onClick={() => respond(preview.slot)}>确认采纳</button>
+        <button className={s.secondary} type="button" onClick={() => setPreview(null)}>返回</button>
       </div>
     </> : <>
       {candidates.length ? <label>用在哪一条
@@ -254,8 +264,8 @@ function Suggestion({ pub, source, facts, open, prior, readOnly, saving, setSavi
         </select>
       </label> : <p>当前平台没有可用的下一条安排。</p>}
       <div className={s.row}>
-        <button type="button" onClick={() => respond(null)}>不采纳</button>
         {target && <button className={s.main} type="button" onClick={() => void showPreview(target)}>预览下一条</button>}
+        <button className={s.secondary} type="button" onClick={() => respond(null)}>不采纳</button>
       </div>
     </>}
   </div>;

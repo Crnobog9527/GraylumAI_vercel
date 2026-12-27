@@ -18,20 +18,26 @@
 .body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px 20px; }
 .sheet .intro { font-size: 13px; margin-bottom: 26px; color: #666; }
 .sheet footer {
-  text-align: center;
+  text-align: left;
   color: #555;
   font-size: 13px;
   border-top: 1px solid #ededed;
   padding: 12px 20px;
 }
-.sheet footer p { max-height: 12dvh; overflow: auto; }
+.notice { display: flex; }
+.first { display: flex; min-width: 0; white-space: nowrap; }
+.first span { overflow: hidden; text-overflow: ellipsis; }
+.notice > :last-child { flex: none; }
 .sheet footer [role] { font-weight: 500; color: #9a4320; }
-.actions { margin-top: 10px; display: flex; justify-content: center; gap: 8px; }
+.actions { margin-top: 10px; display: flex; justify-content: flex-end; gap: 8px; }
 .primary, .secondary { padding: 0 14px; min-height: 36px; font-size: 13px; border-radius: 8px; }
 .primary { color: white; background: #262626; }
 .secondary { color: #262626; border: 1px solid #dedede; }
 .actions button:disabled { opacity: .55; }
 @media (max-width: 640px) {
+  .sheet footer { text-align: center; }
+  .notice { display: block; }
+  .first, .actions { justify-content: center; }
   .body, .sheet footer { padding: 12px; }
   .sheet .intro { margin-bottom: 16px; }
   .primary, .secondary { min-height: 44px; }
