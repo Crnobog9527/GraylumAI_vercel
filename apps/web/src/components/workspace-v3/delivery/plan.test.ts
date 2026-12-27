@@ -1,0 +1,67 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { expect, it } from 'vitest';
+import type { GrowthPublication, GrowthSummary } from '@repo/api/src/shared/growth';
+import { calendar, decision, nextSlots, reviewSources, shift, type Slot } from './plan';
+import { manuscript } from './publish';
+
+const id = (i: number) => '50000000-0000-4000-8000-' + String(i).padStart(12, '0');
+const slot = (n: number, more: Partial<Slot> = {}): Slot => ({
+  id: id(n), plannedOn: '2026-12-28', title: '计划', direction: null, state: 'open',
+  platforms: ['x'], revision: 1, workItemId: null, ...more,
+});
+const pub: GrowthPublication = {
+  id: id(41), revision: 1, platform: 'x', workItemId: id(15), connectionId: null,
+  jobId: id(16), source: 'job', state: 'published', publishedAt: '2026-12-27T18:00:00Z',
+  contentVersionId: id(17), url: null, postId: null, simulated: true,
+};
+const facts: GrowthSummary = {
+  contractVersion: 1, today: '2026-12-28', daysFrom: '2026-12-01', stage: null,
+  goals: [], days: [], connections: [], waiting: [], lessons: [], undated: [],
+  businessId: id(45), asOf: '2026-12-28T02:00:00Z', slots: [
+    slot(1, { workItemId: pub.workItemId, state: 'taken' }), slot(2, { platforms: ['tiktok'] }),
+    slot(3, { state: 'skipped' }), slot(4, { plannedOn: '2026-12-27' }), slot(5, { state: 'taken', workItemId: id(31) }),
+    slot(6), slot(7),
+  ],
+  tries: [{ id: id(77), revision: 1, platform: 'x', variable: 'title', change: '试试短标题', metric: 'impressions',
+    state: 'accepted', sourceDeleted: false, publicationId: id(74), targetSlotId: id(6), targetWorkItemId: null,
+    lessonId: null, outcome: null, decidedAt: '2026-12-27T18:00:00Z' }],
+  publications: [pub, { ...pub, id: id(42), workItemId: id(31), state: 'unknown' }],
+};
+
+it('uses Monday weeks and full calendar months without timezone drift', () => {
+  expect(shift('2026-12-31', false, 1)).toBe('2027-01-01');
+  expect(shift('2027-01-01', false, -1)).toBe('2026-12-01');
+  const days = calendar('2024-02-29', false);
+  expect(days[0]).toBe('2024-01-29');
+  expect(days).toContain('2024-02-29');
+  expect(days.at(-1)).toBe('2024-03-03');
+  expect(calendar('2026-03-01', false)).toHaveLength(42);
+  expect(calendar('2027-01-01', true)[0]).toBe('2026-12-28');
+  expect(calendar('2027-01-01', true)).toHaveLength(7);
+});
+
+it('only lets a simulated success suggest a later compatible slot with no pending publication or advice', () => {
+  expect(reviewSources(facts, 'all').map(row => row.pub)).toEqual([pub]);
+  expect(reviewSources(facts, 'tiktok')).toEqual([]);
+  expect(nextSlots(facts, pub)).toEqual([slot(7)]);
+  expect(nextSlots(facts, { ...pub, simulated: false })).toEqual([]);
+  expect(() => decision(facts, pub, slot(7, { revision: 2 }), id(8))).toThrow();
+  expect(() => decision(facts, pub, slot(2), id(8))).toThrow();
+  expect(decision(facts, pub, slot(7), id(8))).toMatchObject({
+    target: { kind: 'slot', id: id(7) }, requestId: id(8), decision: 'accepted', metric: 'impressions',
+    basis: { watchedVideo: false, comparedPosts: 0, facts: [] }, variable: 'opening',
+  });
+  expect(decision(facts, pub, null, id(9))).toMatchObject({ decision: 'rejected', target: null });
+});
+
+it('never falls back to an older manuscript, another account or withdrawn text', () => {
+  const script = { id: id(11), kind: 'script', version: 1, status: 'final', body: '正文', contentAvailable: true, sourceAvailable: true };
+  const item = { workItemId: id(3), contentType: 'video', sourceAvailable: true, archived: false, deleted: false, content: [script] };
+  const data = [{ businessId: id(1), accounts: [{ items: [item] }] }];
+  expect(manuscript(data, id(1), id(3))).toEqual(script);
+  expect(manuscript(data, id(2), id(3))).toBeNull();
+  item.content.push({ ...script, version: 2, status: 'draft' });
+  expect(manuscript(data, id(1), id(3))).toBeNull();
+  item.content.push({ ...script, version: 3, sourceAvailable: false });
+  expect(manuscript(data, id(1), id(3))).toBeNull();
+});

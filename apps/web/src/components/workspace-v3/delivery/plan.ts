@@ -1,0 +1,67 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import {
+  addDays, PLATFORM_METRIC, reviewDecideInput, type GrowthPublication, type GrowthSummary,
+} from '@repo/api/src/shared/growth';
+import type { PlatformScope } from '../workspace-types';
+
+export type Slot = GrowthSummary['slots'][number];
+
+const monday = (day: string) => addDays(day, -((new Date(day).getUTCDay() + 6) % 7));
+const monthStart = (day: string) => day.slice(0, 8) + '01';
+
+export function shift(day: string, weekly: boolean, dir: 1 | -1) {
+  if (weekly) return addDays(day, dir * 7);
+  return monthStart(addDays(monthStart(day), dir === 1 ? 31 : -1));
+}
+
+export function calendar(day: string, weekly: boolean) {
+  const start = monday(weekly ? day : monthStart(day));
+  const end = weekly ? start : monday(addDays(shift(day, false, 1), -1));
+  const days: string[] = [];
+  for (let at = start; at <= end; at = addDays(at, 7)) {
+    for (let i = 0; i < 7; i++) days.push(addDays(at, i));
+  }
+  return days;
+}
+
+export function planSlots(facts: Pick<GrowthSummary, 'slots'>, scope: PlatformScope) {
+  return facts.slots.filter(slot => (slot.state === 'open' || slot.state === 'taken')
+    && (scope === 'all' || slot.platforms.includes(scope)))
+    .sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
+}
+
+export const slotName = (slot: Slot) => slot.title || slot.direction || '待定选题';
+
+export function reviewSources(facts: GrowthSummary, scope: PlatformScope) {
+  const slots = planSlots(facts, scope);
+  return facts.publications.flatMap(pub => {
+    if (!pub.simulated || pub.state !== 'published' || (scope !== 'all' && scope !== pub.platform)) return [];
+    const source = slots.find(slot => slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
+    return source ? [{ source, pub }] : [];
+  });
+}
+
+export function nextSlots(facts: GrowthSummary, pub: GrowthPublication) {
+  const source = facts.slots.find(slot => slot.workItemId === pub.workItemId);
+  if (!source || !source.platforms.includes(pub.platform) || !pub.simulated || pub.state !== 'published') return [];
+  return planSlots(facts, pub.platform).filter(slot => slot.plannedOn >= source.plannedOn
+    && slot.id !== source.id && slot.workItemId !== pub.workItemId
+    && !facts.tries.some(t => t.state === 'accepted' &&
+      (t.targetSlotId === slot.id || (slot.workItemId && t.targetWorkItemId === slot.workItemId)))
+    && !facts.publications.some(p => p.workItemId === slot.workItemId && p.platform === pub.platform
+      && (p.state === 'published' || p.state === 'unknown' || p.state === 'pending')));
+}
+
+export const change = '开头先说观众能得到什么，再解释怎么做到';
+export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string) {
+  if (!reviewSources(facts, pub.platform).some(row => row.pub.id === pub.id && row.pub.workItemId === pub.workItemId)
+    || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision))) {
+    throw new Error('PLAN_CHANGED');
+  }
+  return reviewDecideInput.parse({
+    requestId, businessId: facts.businessId, publicationId: pub.id, variable: 'opening',
+    change, metric: PLATFORM_METRIC[pub.platform], lessonId: null, decision: target ? 'accepted' : 'rejected',
+    basis: { watchedVideo: false, comparedPosts: 0, asOf: facts.asOf, facts: [] },
+    target: target ? { kind: 'slot', id: target.id } : null,
+  });
+}

@@ -1,0 +1,97 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.frame { min-height: 100%; display: flex; flex-direction: column; color: #262626; overflow-wrap: anywhere; font-size: 14px; }
+.frame :is(h2, h3, h4, p, ol) { margin: 0; }
+.frame :is(button, input, textarea) {
+  color: inherit; border-radius: 8px; font: inherit; background: #fff; border: 1px solid #e0ded9;
+}
+.frame button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 11px; min-height: 34px;
+  font-size: 13px; white-space: nowrap;
+}
+.frame button:enabled:hover { border-color: #b7934a; background: #faf9f5; }
+.frame button:disabled { opacity: .55; cursor: default; }
+.frame button.next { background: #262626; color: white; border-color: #262626; min-height: 38px; padding-inline: 20px; }
+.frame button.next:enabled:hover { background: #444; border-color: #444; }
+.frame :is(input, textarea) { display: block; width: 100%; padding: 9px 11px; margin-top: 5px; resize: vertical; line-height: 1.65; }
+.frame :is(input, textarea):focus { outline: 2px solid #d9ba7b; outline-offset: 1px; }
+.frame label { display: block; font-size: 13px; }
+.frame small { font-size: 12px; color: #6b6862; font-weight: 400; }
+.frame svg { display: inline-block; vertical-align: middle; }
+.frame [role=alert] { color: #883a1b; font-size: 13px; }
+.header, .footer, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.header { padding: 0 0 14px; }
+.header h2 { font-weight: 600; font-size: 17px; line-height: 1.45; flex: 1; min-width: 100px; }
+.frame h3 { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.frame h3 small { margin-left: auto; }
+.canvas {
+  flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; padding: 20px;
+  background: radial-gradient(circle, rgba(90,85,75,.2) 1px, transparent 1.3px) 0 0 / 20px 20px,
+    radial-gradient(60% 65% at 26% 70%, rgba(200,192,232,.17), transparent),
+    radial-gradient(60% 50% at 32% 26%, rgba(233,205,150,.17), transparent), #fcfcfb;
+  border-radius: 12px;
+}
+.canvas:has(.dock) { grid-template-columns: minmax(0, 1fr) minmax(270px, 32%); }
+.flow { width: 100%; min-width: 0; max-width: 850px; margin: 0 auto; }
+.row { display: grid; grid-template-columns: 44px minmax(0, 1fr); position: relative; }
+.row:not(:last-child)::before {
+  content: ''; position: absolute; top: 36px; bottom: -10px; width: 4px; left: 13px;
+  background: repeating-linear-gradient(#cfc9bd 0 5px, transparent 5px 10px);
+}
+.row > i, .frame .card i {
+  position: relative; font: 600 13px/1 var(--font-primary); width: 30px; height: 30px; display: grid; place-items: center;
+  border-radius: 50%; color: #5f4716; background: #f2e4c3; margin-top: 8px;
+}
+.row[data-current=true] i, .frame .card[aria-pressed=true] i {
+  color: white; background: #262626; box-shadow: 0 0 0 5px rgba(214,176,100,.28);
+}
+.node, .basis, .frame .card, .dock {
+  min-width: 0; padding: 15px; display: grid; gap: 12px; border-radius: 12px; border: 1px solid #e7e6e2;
+  background: #fff; box-shadow: 0 1px 2px rgba(60,50,35,.04);
+}
+.node { margin-bottom: 14px; grid-template-columns: minmax(0, 1fr); }
+.row[data-current=true] .node, .frame .card[aria-pressed=true] {
+  border-color: #c7a357; box-shadow: 0 0 0 4px rgba(214,176,100,.13), 0 22px 36px -26px rgba(60,50,35,.5);
+}
+.basis { margin: 0 auto; max-width: 400px; gap: 3px; text-align: center; }
+.basis span { font-size: 13px; color: #6b6862; }
+.branches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(195px,100%), 1fr)); gap: 0 14px; }
+.frame .card {
+  position: relative; white-space: normal; width: 100%; text-align: left; grid-template-columns: minmax(0, 1fr); padding-top: 20px; margin-top: 30px;
+}
+.frame .card::before {
+  content: ''; position: absolute; left: 50%; height: 30px; top: -31px; width: 2px; background: #d6d0c4;
+}
+.frame .card i { position: absolute; left: 14px; top: -12px; margin: 0; min-width: 36px; height: 22px; border-radius: 20px; font-size: 12px; }
+.frame .card b { font-size: 15px; font-weight: 600; }
+.frame .card span { font-size: 12px; color: #6b6862; }
+.frame .dock {
+  position: sticky; top: 12px; border-radius: 18px; padding: 0; gap: 0; box-shadow: 0 24px 44px -26px rgba(60,50,35,.35);
+}
+.dock h3 { padding: 13px 15px; border-bottom: 1px solid #ededed; }
+.dock h3 svg { color: #846119; }
+.details { display: grid; padding: 16px; gap: 12px; }
+.details h4 { font-size: 15px; font-weight: 600; }
+.frame .note { padding: 12px; background: #fff8e8; border-radius: 8px; white-space: pre-wrap; }
+.flow > .note { margin-bottom: 14px; }
+.note button { margin: 5px 4px 0 0; }
+.ideas { list-style: none; padding: 0 14px; max-height: max(260px, 60dvh); overflow: auto; }
+.ideas li {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; font-size: 13px;
+  padding: 10px 0; gap: 6px; border-bottom: 1px solid #ededed;
+}
+.ideas button { padding-inline: 8px; }
+.footer { position: sticky; bottom: 0; padding-block: 12px; justify-content: center; background: #fff; border-top: 1px solid #ededed; }
+@container (max-width: 760px) {
+  .canvas:has(.dock) { grid-template-columns: minmax(0, 1fr); }
+  .canvas { padding: 12px 8px; gap: 10px; }
+  .row { grid-template-columns: 32px minmax(0, 1fr); }
+  .row > i { width: 24px; height: 24px; }
+  .row:not(:last-child)::before { left: 10px; top: 32px; }
+  .row .node { padding: 12px; }
+  .frame .dock { position: static; }
+  .frame .dock:has(.details) { order: -1; }
+  .frame :is(input, textarea) { font-size: 16px; }
+  .frame button { min-height: 42px; }
+  .footer { padding-block: 8px; }
+  .footer button { width: 100%; }
+}
