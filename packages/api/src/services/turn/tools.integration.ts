@@ -58,8 +58,8 @@ async function setup(account: { credits?: number; typicalUsd?: string } = {}) {
   await db.query('insert into profiles(id,credits) values($1,$2)', [actor, credits]);
   await db.query(`insert into credit_transactions(user_id,amount,type,ledger_type,reason_code,source_type,idempotency_key,balance_before,balance_after)
     values($1,$3::int,'addition','grant','opening_grant','system',$2,0,$3::int)`, [actor, 'opening_grant:' + actor, credits]);
-  await db.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2,$3,$4,'{}')",
-    [session, actor, JSON.stringify({ kind: 'positioning_draft', probe: randomUUID() }), randomUUID()]);
+  await db.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2," +
+    "jsonb_build_object('kind','positioning_draft','draftId',bill2_create_draft($2)),$3,'{}')", [session,actor,randomUUID()]);
   const { pricing } = pricingConfig(MODEL, ROUTE, '0.000003', '0.000015');
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const config = { pricing, reasoning: { route: ROUTE, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
@@ -297,7 +297,7 @@ it('RUNTIME: CORE-PATH-V2 V2-6: read_source reads the user\'s own library once, 
   // No tool row: the decision check and the two model calls only.
   expect((await rows(f.actor)).map(r => r.call_kind)).toEqual(['decision', 'model', 'model']);
   const own = out.calls.filter(c => c.startsWith('rpc/turn_') || c === 'rpc/library_turn_read');
-  expect(own).toEqual(['rpc/turn_open', 'rpc/turn_call_begin', 'rpc/turn_call_record',
+  expect(own).toEqual(['rpc/library_turn_read', 'rpc/turn_open', 'rpc/turn_call_begin', 'rpc/turn_call_record',
     'rpc/turn_call_begin', 'rpc/turn_call_identity', 'rpc/turn_call_record', 'rpc/library_turn_read',
     'rpc/turn_call_begin', 'rpc/turn_call_identity', 'rpc/turn_call_record', 'rpc/turn_close']);
   // Another account never reads this library: not by search, not by listing, not with this document's reference.

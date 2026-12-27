@@ -8,25 +8,34 @@ CREATE OR REPLACE FUNCTION public.library_turn_read(p_actor_id uuid, p_session_i
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE q text := btrim(coalesce(p_query, '')); m text[]; ref jsonb; d library_documents; seg library_document_segments;
+DECLARE ctx record; grant_rev text;
+  q text := btrim(coalesce(p_query, '')); m text[]; ref jsonb; d library_documents; seg library_document_segments;
   terms text[]; pats text[]; body_pats text[]; result jsonb; page integer; total integer; cap integer;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL OR octet_length(q) > 400 OR jsonb_typeof(coalesce(p_refs, '[]'::jsonb)) <> 'array'
    OR jsonb_array_length(coalesce(p_refs, '[]'::jsonb)) > 30 THEN
   RAISE EXCEPTION 'LIBRARY_TURN_READ_INVALID' USING ERRCODE='22023';
  END IF;
- -- Only the caller's own live conversation, and never while the account is being erased (the same checks as turn_tombstones).
- IF NOT EXISTS (SELECT 1 FROM runtime_sessions s WHERE s.id = p_session_id AND s.actor_id = p_actor_id
-     AND s.content_deleted_at IS NULL AND s.erased_at IS NULL)
-   OR EXISTS (SELECT 1 FROM account_erasure_requests r WHERE r.profile_id = p_actor_id) THEN
-  RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
+ SELECT * INTO ctx FROM library_turn_scope(p_actor_id,p_session_id);
+ IF NOT FOUND THEN
+  RETURN jsonb_build_object('kind','unavailable','reason','source_deleted');
+ END IF;
+ -- Server preflight, before a turn opens. Resolve all attachments or refuse the entire set.
+ IF q='admission' THEN
+  IF p_refs IS NULL OR jsonb_array_length(p_refs)>8 THEN RETURN jsonb_build_object('kind','unavailable'); END IF;
+  SELECT jsonb_agg(coalesce(to_jsonb(a.access_revision),'null'::jsonb) ORDER BY f.pos) INTO result
+   FROM jsonb_array_elements(p_refs) WITH ORDINALITY f(item,pos)
+   JOIN library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform) a ON a.id::text=f.item->>'documentId' AND a.content_version::text=f.item->>'version';
+  IF coalesce(jsonb_array_length(result),0)<>jsonb_array_length(p_refs) THEN
+   RETURN jsonb_build_object('kind','unavailable');
+  END IF;
+  RETURN jsonb_build_object('kind','library_admission','revisions',coalesce(result,'[]'::jsonb));
  END IF;
 
  IF q = '' OR q = 'library' THEN
   RETURN jsonb_build_object('kind', 'library_index', 'documents', coalesce((SELECT jsonb_agg(jsonb_build_object('documentId', x.id,
-      'version', x.content_version, 'title', left(coalesce(x.filename, ''), 160)) ORDER BY x.filename, x.id)
-    FROM (SELECT id, content_version, filename FROM library_documents WHERE actor_id = p_actor_id AND kind = 'document'
-      AND status = 'ready' AND deleted_at IS NULL ORDER BY filename, id LIMIT 10) x), '[]'::jsonb),
+      'version', x.content_version, 'accessRevision',x.access_revision, 'title', left(coalesce(x.filename, ''), 160)) ORDER BY x.filename, x.id)
+    FROM (SELECT * FROM library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform) ORDER BY filename, id LIMIT 10) x), '[]'::jsonb),
    'hint', 'Up to 10 documents are listed. Use search:<words> to find any other document.');
  END IF;
 
@@ -42,14 +51,14 @@ BEGIN
       FILTER (WHERE char_length(w) >= 2), '{}')
     INTO pats, body_pats FROM unnest(terms) w;
   SELECT jsonb_build_object('kind', 'library_search', 'terms', to_jsonb(terms), 'hits', coalesce(jsonb_agg(jsonb_build_object(
-      'documentId', r.document_id, 'version', r.content_version, 'title', left(coalesce(r.filename, ''), 160),
+      'documentId', r.document_id, 'version', r.content_version, 'accessRevision',r.access_revision, 'title', left(coalesce(r.filename, ''), 160),
       'segment', r.ordinal + 1, 'segmentTitle', left(r.title, 160), 'pageNumber', r.page_number,
       'excerpt', substr(r.body, greatest(1, coalesce(r.pos, 1) - 80), 240))
      ORDER BY r.score DESC, r.similarity DESC, r.document_id, r.ordinal), '[]'::jsonb))
    INTO result
   FROM (
    SELECT * FROM (
-    SELECT sg.document_id, sg.ordinal, sg.title, sg.page_number, sg.body, ld.filename, ld.content_version, mt.score, mt.similarity, mt.pos,
+    SELECT sg.document_id, sg.ordinal, sg.title, sg.page_number, sg.body, ld.filename, ld.content_version, ld.access_revision, mt.score, mt.similarity, mt.pos,
       row_number() OVER (PARTITION BY sg.document_id ORDER BY mt.score DESC, mt.similarity DESC, sg.ordinal) per_doc
     FROM (SELECT cs.document_id, cs.ordinal FROM library_document_segments cs
            WHERE cs.actor_id = p_actor_id AND (cs.body ILIKE ANY(body_pats) OR cs.title ILIKE ANY(pats))
@@ -59,7 +68,7 @@ BEGIN
            WHERE cd.actor_id = p_actor_id AND cd.kind = 'document' AND cd.status = 'ready' AND cd.deleted_at IS NULL
              AND cd.filename ILIKE ANY(pats)) c
     JOIN library_document_segments sg ON sg.document_id = c.document_id AND sg.ordinal = c.ordinal
-    JOIN library_documents ld ON ld.id = sg.document_id AND ld.actor_id = sg.actor_id
+    JOIN library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform) ld ON ld.id = sg.document_id
     CROSS JOIN LATERAL (SELECT count(*)::int score, min(nullif(position(lower(w) IN lower(sg.body)), 0)) pos,
         max(greatest(extensions.similarity(w, sg.body), extensions.similarity(w, sg.title),
           extensions.similarity(w, coalesce(ld.filename, '')))) similarity
@@ -67,7 +76,7 @@ BEGIN
       WHERE (char_length(w) >= 2 AND sg.body ILIKE '%' || replace(replace(replace(w, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%')
         OR sg.title ILIKE '%' || replace(replace(replace(w, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%'
         OR coalesce(ld.filename, '') ILIKE '%' || replace(replace(replace(w, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%') mt
-    WHERE sg.actor_id = p_actor_id AND ld.kind = 'document' AND ld.status = 'ready' AND ld.deleted_at IS NULL AND mt.score > 0
+    WHERE sg.actor_id = p_actor_id AND mt.score > 0
    ) ranked WHERE per_doc <= 3 ORDER BY score DESC, similarity DESC, document_id, ordinal LIMIT 8) r;
   -- Keep the result small: drop the weakest hits until it fits 6,000 bytes.
   WHILE octet_length(result::text) > 6000 AND jsonb_array_length(result->'hits') > 1 LOOP
@@ -79,14 +88,16 @@ BEGIN
  m := regexp_match(q, '^(doc-(?:[1-9]|[12][0-9]|30))(?:/(page|segment)-([1-9][0-9]{0,4}))?$');
  IF m IS NULL THEN RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'unknown_query'); END IF;
  SELECT value INTO ref FROM jsonb_array_elements(coalesce(p_refs, '[]'::jsonb)) WHERE value->>'ref' = m[1] LIMIT 1;
- IF ref IS NULL OR (ref->>'documentId') !~ '^[0-9a-f-]{36}$' OR (ref->>'version') !~ '^[1-9][0-9]{0,9}$' THEN
+ IF NOT coalesce((ref->>'documentId') ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+   AND (ref->>'version') ~ '^[1-9][0-9]{0,9}$',false) THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'unknown_query');
  END IF;
- SELECT * INTO d FROM library_documents WHERE id = (ref->>'documentId')::uuid AND actor_id = p_actor_id;
- IF d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status <> 'ready' THEN
+ SELECT a.id,a.content_version,a.access_revision INTO d.id,d.content_version,grant_rev
+ FROM library_readable_documents(p_actor_id,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform,(ref->>'documentId')::uuid) a;
+ IF NOT FOUND OR grant_rev IS DISTINCT FROM ref->>'accessRevision' THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted', 'ref', m[1]);
  END IF;
- IF d.content_version <> (ref->>'version')::integer THEN
+ IF d.content_version::text <> ref->>'version' THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_changed', 'ref', m[1]);
  END IF;
  IF m[2] IS NULL OR m[2] = 'page' THEN
