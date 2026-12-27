@@ -304,14 +304,14 @@ it.each(['normal', 'interrupted', 'midnight', 'offline'])('only the current fina
     if (midnight) {
       snapshot.asOf = '2026-12-27T05:00:00Z';
       await click('确认目标，预览计划');
-      await ui(page.getByText(/第 1 周 · 2026-12-27/)).toBeVisible();
+      await ui(page.getByText(/第 1 周 · 12月27日 周日 至 1月2日 周六/)).toBeVisible();
       await ui(page.getByText(/日期已变化/)).toBeInViewport();
       await ui(amount).toHaveValue('9000');
       expect(attempts).toEqual([]);
     }
     await click('确认目标，预览计划');
     if (interrupted) {
-      await ui(page.getByText(/第 1 周 · 2026-12-28/)).toBeVisible();
+      await ui(page.getByText(/第 1 周 · 12月28日 周一 至 1月3日 周日/)).toBeVisible();
       await ui(amount).toHaveValue('9000');
       expect(writes).toEqual([]);
       await click('确认目标，预览计划');
