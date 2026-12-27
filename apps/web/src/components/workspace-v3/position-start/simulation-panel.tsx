@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 import { useRef, useState, type ReactNode } from 'react';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
 import { localPosition, simulationPreview, supportsSimulatedPlan } from './simulation';
@@ -10,23 +11,30 @@ import { localNodes, localResults, PositionCanvas } from './canvas';
 
 type Props = {
   actor: string; businessId: string; draft: DraftData; refresh: () => Promise<DraftData | null>;
-  coach?: ReactNode; form?: ReactNode; editing?: boolean;
+  readProblem?: ReactNode; coach?: ReactNode; form?: ReactNode; editing?: boolean;
   goToGoals?: boolean;
   editPlatform?: () => void;
   onBusy?: (busy: boolean) => void;
 };
 
-export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, form, coach, editing, editPlatform }: Props) {
+export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, readProblem,
+  form, coach, editing, editPlatform }: Props) {
   const access = trpc.firstLoop.access.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
   const write = trpc.workbench.execute.useMutation({ retry: false });
   const [review, show] = useState<ReturnType<typeof simulationPreview>>(null);
   const [message, notify] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const lock = useRef(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<{ signature: string; requestId: string } | null>(null);
   const allowed = (data: typeof access.data) => data?.actor === actor
     && 'localSimulation' in data && data.localSimulation === true;
-  if (access.isError) return <button onClick={() => void access.refetch()}>重新核对模拟权限</button>;
+  if (!confirming && readProblem) return readProblem;
+  if (access.isError && (!confirming || access.error?.data || !allowed(access.data))) {
+    return <button onClick={() => void access.refetch()}>重新核对模拟权限</button>;
+  }
   if (!access.isFetchedAfterMount) return <p>正在核对模拟权限…</p>;
   if (!allowed(access.data)) return <p>当前账号没有模拟报告权限。</p>;
   const openGoals = () => window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
@@ -43,17 +51,22 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   }
   const preview = simulationPreview(draft);
   const unsupported = preview && !supportsSimulatedPlan(preview.facts.platform);
-  const close = () => show(null);
+  const close = () => {
+    setConfirming(false);
+    show(null);
+  };
   const finalize = async () => {
-    if (!review || lock.current || !supportsSimulatedPlan(review.facts.platform)) return;
+    if (!review || !confirming || lock.current || !supportsSimulatedPlan(review.facts.platform)) return;
     lock.current = true;
+    title.current?.focus();
     setBusy(true);
     onBusy?.(true);
     notify('');
     try {
       const [permission, current] = await Promise.all([access.refetch(), refresh()]);
       if (permission.isError || !allowed(permission.data)) throw new Error('ACCESS_UNAVAILABLE');
-      if (!current || simulationPreview(current)?.signature !== review.signature) {
+      if (!current) throw new Error('READ_UNAVAILABLE');
+      if (simulationPreview(current)?.signature !== review.signature) {
         close();
         notify('定位资料已变化。请重新核对后再预览。');
         return;
@@ -67,19 +80,20 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       close();
     } catch {
       notify('没有核对到定稿结果。请重试，同一份内容会沿用原请求。');
+      requestAnimationFrame(() => submit.current?.focus());
     } finally {
       setBusy(false);
       onBusy?.(false);
       lock.current = false;
     }
   };
-  if (!review || editing) return <PositionCanvas current={1} nodes={[form]} coach={coach} simulation actions={<>
-    {!editing && unsupported && <>
-      <p role="alert">模拟只安排 YouTube，请先修改「平台」这一项。请把 YouTube 写在开头。</p>
+  if (!review || editing) return <PositionCanvas current={1} nodes={[form]} coach={coach} simulation actions={!editing && <>
+    {unsupported && <>
+      <p role="alert">模拟只安排 YouTube，请先修改「平台」这一项。</p>
       <button type="button" className={s.modify} onClick={editPlatform}>修改平台</button>
     </>}
-    {!editing && <button type="button" className={s.primary} disabled={!preview || !!unsupported}
-      onClick={() => { notify(''); show(preview); }}>预览定位</button>}
+    <button type="button" className={s.primary} disabled={!preview || !!unsupported}
+      onClick={() => { notify(''); show(preview); }}>预览定位</button>
     {message && <p role="alert">{message}</p>}
   </>} />;
   const nodes = localNodes(review.facts, false);
@@ -87,8 +101,29 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     <p className={s.note}>本次模拟只安排 YouTube，其他平台不会建计划。仅汇编已确认资料，不调用模型，不扣积分。</p>
     <div className={s.actions}>
       <button type="button" className={s.modify} disabled={busy} onClick={() => { close(); notify(''); }}>取消</button>
-      <button type="button" className={s.primary} disabled={busy} onClick={finalize}>{busy ? '正在核对…' : '确认定稿'}</button>
+      <Dialog open={confirming} onOpenChange={open => {
+        if (lock.current) return;
+        notify('');
+        setConfirming(open);
+      }}>
+        <DialogTrigger className={s.primary}>确认定稿</DialogTrigger>
+        <DialogContent tone="light" className="max-h-[90dvh] w-[calc(100%-32px)] max-w-md overflow-auto [&>button]:hidden">
+          <DialogTitle ref={title} tabIndex={-1}>定稿这份报告？</DialogTitle>
+          <DialogDescription asChild>
+            <ul className="list-disc pl-[18px] leading-relaxed">
+              <li>存进资料库，之后的选题都按它来</li>
+              <li>这是模拟报告，定稿后不能再改；要换方向得另做一份定位</li>
+            </ul>
+          </DialogDescription>
+          {message && <p role="alert" className="text-sm">{message}</p>}
+          <div className="flex justify-end gap-3">
+            <DialogClose className={s.secondary} disabled={busy}>再看看</DialogClose>
+            <button ref={submit} type="button" className={s.primary} disabled={busy} onClick={finalize}>
+              {busy ? '正在核对…' : '确定定稿'}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
-    {message && <p role="alert">{message}</p>}
   </>} />;
 }

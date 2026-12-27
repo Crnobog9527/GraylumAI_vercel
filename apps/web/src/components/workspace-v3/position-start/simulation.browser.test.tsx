@@ -26,20 +26,47 @@ const client = `
     states[id] = {version:3+i,reviewVersion:i,valid:true,body:row.map(([_,title,value])=>title+'\\n'+value).join('\\n\\n')};
     return { id, title: '资料'+i };
   });
+  if (opts.has('blank')) {
+    delete info['step-1'].values.platform;
+    if (opts.has('noReference')) delete info['step-1'].values.reference;
+    states['step-1'].valid = false;
+  }
   const workflow = { id:'sim-blank-seven', kind:'document', reportGeneration:opts.has('paid'), steps };
   let draft = {...ids,information:info,snapshot:{ state:'draft',workflow,steps:states }};
   const writes = window.writes = [];
+  let lostRead = false;
   trpc.opc.read = {useQuery: () => ({
+    isError: useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => lostRead),
     ...answer(useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => draft)),
     refetch: async () => {
+      lostRead = opts.has('offline') && writes.length === 1 && !window.retried;
+      if (lostRead) window.retried = true;
       if (opts.has('changed')) states['step-0'].version++;
       readers.forEach(fn => fn());
-      return answer(draft);
+      return { ...answer(draft), isError: lostRead };
     },
   })};
-  trpc.opc.information={useMutation:()=>({})};
+  trpc.opc.information={useMutation:()=>({mutateAsync: async input => {
+    writes.push(input);
+    const step = states[input.stepId];
+    if (input.expectedVersion !== step.version) throw new Error('stale');
+    step.version++;
+    step.valid = false;
+    info[input.stepId].values = input.values;
+    draft = {...draft};
+  }})};
   trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
+    if (input.action === 'save' || input.action === 'confirm') {
+      const step = states[input.stepId];
+      if (input.expectedVersion !== step.version) throw new Error('stale');
+      if (input.action === 'save') { step.body = input.body; step.version++; }
+      else step.valid = true;
+      draft = {...draft};
+      return;
+    }
+    if (opts.has('offline') && writes.length === 1) return {accepted:true};
+    if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     draft = {...draft,snapshot:{...draft.snapshot,state:'published'}};
     return {accepted:true};
@@ -104,8 +131,8 @@ async function load(flag: string) {
 }
 const writes = (page: Page) => page.evaluate(() => (window as unknown as {writes: unknown[]}).writes);
 
-it('previews only saved facts, cancels without a write, retries one versioned publish and asks for account selection', async () => {
-  const { page, close, errors } = await load('retry');
+it.each(['retry', 'offline'])('previews, cancels and retries one versioned publish after a failed write or read (%s)', async flag => {
+  const { page, close, errors } = await load(flag);
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('预览定位').click();
@@ -116,8 +143,13 @@ it('previews only saved facts, cancels without a write, retries one versioned pu
     expect(await writes(page)).toEqual([]);
     await button('预览定位').click();
     await button('确认定稿').click();
-    await ui(page.getByRole('alert')).toContainText('请重试');
-    await button('确认定稿').click();
+    const dialog = page.getByRole('dialog', { name: '定稿这份报告？' });
+    await ui(dialog).toContainText('存进资料库，之后的选题都按它来');
+    await ui(dialog).toContainText('这是模拟报告，定稿后不能再改；要换方向得另做一份定位');
+    await button('确定定稿').click();
+    await ui(dialog.getByRole('alert')).toContainText('请重试');
+    await ui(button('确定定稿')).toBeFocused();
+    await button('确定定稿').click();
     await ui(button('归到账号')).toBeVisible();
     await ui(page.getByText('模拟报告，内容不是真实分析')).toBeVisible();
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
@@ -145,6 +177,7 @@ it.each(['changed','revoked'])('refuses to publish when the pre-write check sees
   try {
     await page.getByRole('button', {name:'预览定位'}).click();
     await page.getByRole('button', {name:'确认定稿'}).click();
+    await page.getByRole('button', { name: '确定定稿' }).click();
     await ui(page.getByRole('alert')).toBeVisible();
     expect(await writes(page)).toEqual([]);
     expect(errors).toEqual([]);
@@ -212,6 +245,7 @@ it('opens the account switcher and starts a separate draft without adopting a di
     expect(start).not.toHaveProperty('businessId');
     await main.getByRole('button', { name: '预览定位' }).click();
     await main.getByRole('button', { name: '确认定稿' }).click();
+    await page.getByRole('button', { name: '确定定稿' }).click();
     await ui(page).toHaveURL('https://staging.example.test/app/workspace?business=created&tab=goals&platform=all');
     await ui(main.getByRole('button', {name:'新建 YouTube 账号'})).toBeVisible();
     expect(errors).toEqual([]);
@@ -269,6 +303,7 @@ it('never offers the regular template during a simulation permission retry', asy
     const main = page.getByRole('main');
     await main.getByRole('button', { name: '重新核对定位权限' }).click();
     await ui(main).toContainText('正在核对定位权限');
+    await ui(main.getByText('正在核对定位权限…')).toHaveCSS('padding', '16px');
     const start = main.getByRole('button', { name: '重新做一份定位' });
     await ui(start).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
@@ -289,18 +324,141 @@ it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
     await ui(button('预览定位')).toBeDisabled();
     await ui(button('确认定稿')).toHaveCount(0);
     await button('修改平台').click();
-    const field = page.getByLabel('平台', { exact: true });
-    await ui(field).toBeEditable();
-    await ui(field).toBeFocused();
-    await field.fill('YouTube，主要发教程');
+    const field = button('平台');
+    await ui(field).toContainText(platform);
+    await ui(button('YouTube')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await ui(field).toContainText(platform);
+    await button('就这些').click();
+    await ui(field).toContainText('YouTube');
     expect(await writes(page)).toEqual([]);
     // Reopen the corrected, confirmed draft.
     await page.goto('https://staging.example.test/app/workspace?platformText=' + encodeURIComponent('YouTube，主要发教程'));
+    await ui(field).toContainText('YouTube，主要发教程');
     await button('预览定位').click();
     await ui(page.getByText(/本次模拟只安排 YouTube/)).toBeVisible();
     await button('确认定稿').click();
+    await button('确定定稿').click();
     await ui(button('归到账号')).toBeVisible();
     expect(await writes(page)).toMatchObject([{ action: 'publish' }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('closes only the confirmation and restores focus on cancel, Escape or backdrop, then locks while publishing', async () => {
+  const { page, close, errors } = await load('hold');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const dialog = page.getByRole('dialog', { name: '定稿这份报告？' });
+    await button('预览定位').click();
+    const backdrop = () => page.locator('body > div[data-state=open]:not([role])').click({ position: { x: 10, y: 10 } });
+    const cancel = () => button('再看看').click();
+    const escape = () => page.keyboard.press('Escape');
+    for (const dismiss of [cancel, escape, backdrop]) {
+      await button('确认定稿').click();
+      await ui(button('再看看')).toBeFocused();
+      await dismiss();
+      await ui(dialog, dismiss.name).toHaveCount(0);
+      await ui(button('确认定稿')).toBeFocused();
+      expect(await writes(page)).toEqual([]);
+    }
+    await button('确认定稿').click();
+    await button('确定定稿').dblclick();
+    await ui(button('正在核对…')).toBeDisabled();
+    await ui(button('再看看')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await backdrop();
+    await ui(dialog).toBeVisible();
+    expect(await writes(page)).toHaveLength(1);
+    await page.evaluate('window.finishPublish()');
+    await ui(button('归到账号')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('selects a single platform with the keyboard and saves through the existing versioned step', async () => {
+  const { page, close, errors } = await load('blank');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const coach = page.getByLabel('定位教练');
+    await ui(page.getByRole('textbox', { name: '平台', exact: true })).toHaveCount(0);
+    await button('平台').press('Enter');
+    await ui(button('YouTube')).toBeFocused();
+    await ui(coach).toContainText('打算先在哪个平台做？');
+    await ui(coach).not.toContainText('可以多选');
+    await ui(coach.getByLabel('回答教练')).toHaveCount(0);
+    const choices = coach.getByRole('group');
+    await ui(choices.getByRole('button')).toHaveText(['Instagram', 'TikTok', 'YouTube', 'X']);
+    for (const name of ['Instagram', 'TikTok', 'X']) {
+      await ui(button(name)).toBeDisabled();
+      await ui(button(name)).toHaveAccessibleDescription('现在先开放 YouTube，其他平台以后开放');
+    }
+    await ui(button('就这些')).toBeDisabled();
+    await page.keyboard.press('Space');
+    await ui(button('YouTube')).toHaveAttribute('aria-pressed', 'true');
+    await ui(button('平台')).not.toContainText('YouTube');
+    await ui(button('保存这一步')).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    await ui(button('就这些')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await ui(button('平台')).toContainText('YouTube');
+    await ui(coach.locator(':scope > div:empty')).toHaveCount(0);
+    await ui(button('保存这一步')).toBeFocused();
+    expect(await writes(page)).toEqual([]);
+    await button('保存这一步').click();
+    await button('确认这一步').click();
+    await ui(button('预览定位')).toBeEnabled();
+    expect(await writes(page)).toMatchObject([
+      { stepId:'step-1', expectedVersion:4, values:{platform:{value:'YouTube',status:'provisional'},reference:{value:'用户填写的对标'}} },
+      { stepId:'step-1', expectedVersion:5, values:{platform:{value:'YouTube',status:'confirmed'}} },
+      { action:'save', expectedVersion:6 }, { action:'confirm', expectedVersion:7 },
+    ]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps the selected style on hover and moves to the next blank after accepting', async () => {
+  const { page, close, errors } = await load('blank&noReference');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('TikTok').hover();
+    await ui(button('TikTok')).toHaveCSS('background-color', 'rgb(237, 237, 237)');
+    await ui(page.getByText('现在先开放 YouTube，其他平台以后开放')).toHaveCSS('font-size', '12px');
+    await button('YouTube').click();
+    await ui(button('YouTube')).toHaveCSS('border-top-color', 'rgb(199, 163, 87)');
+    await ui(button('YouTube')).toHaveCSS('background-color', 'rgb(255, 242, 205)');
+    await button('就这些').click();
+    await ui(page.getByLabel('回答教练')).toBeFocused();
+    await page.getByLabel('回答教练').fill('教学频道');
+    await ui(page.getByLabel('对标', { exact: true })).toHaveValue('教学频道');
+    await ui(button('平台')).toContainText('YouTube');
+    expect(await writes(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['TikTok', 'YouTube，主要发教程'])('preserves imported %s until an explicit correction and checks eligibility', async platform => {
+  const { page, close, errors } = await load('blank');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('我已有定位').click();
+    await page.getByLabel('已有定位内容').fill('平台：' + platform);
+    await button('填入这一步').click();
+    await ui(button('平台')).toContainText(platform);
+    await button('保存这一步').click();
+    await button('确认这一步').click();
+    await ui(page.getByText('这一步已确认。')).toBeVisible();
+    await ui(button('平台')).toContainText(platform);
+    if (platform === 'TikTok') {
+      await ui(button('预览定位')).toBeDisabled();
+      await button('修改平台').click();
+      await ui(button('YouTube')).toBeFocused();
+    } else {
+      await ui(button('预览定位')).toBeEnabled();
+      await button('平台').click();
+      await ui(button('YouTube')).toBeFocused();
+    }
+    expect(await writes(page)).toHaveLength(4);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
