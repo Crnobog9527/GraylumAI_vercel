@@ -20,7 +20,7 @@ export async function runStrategy(db,report){
   await db.query("INSERT INTO opc_drafts VALUES($1,$2,$3,$4,$5,$6,$7,'mentor')",
    [draft,f.actor,project,round,session,request,registration]);
   await db.query(`INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,
-   root_source_version_id,base_source_version_id,base_account_revision,current) VALUES($1,$2,$3,$4,$4,0,$5)`,
+   root_source_version_id,base_source_version_id,base_account_revision,current,ownership) VALUES($1,$2,$3,$4,$4,0,$5,'revision')`,
    [account,draft,f.actor,g.version,current]);
   drafts.push({project,round,draft,request});
  }

@@ -10,6 +10,15 @@ CREATE OR REPLACE FUNCTION public.artifact_transition(p_actor_id uuid, p_module_
 AS $function$
 DECLARE binding opc_account_strategy_drafts;a opc_accounts;b opc_businesses;result jsonb;replay boolean;
 BEGIN
+ IF p_action='publish' AND NOT EXISTS(SELECT FROM artifact_requests WHERE project_id=p_project_id AND request_id=p_request_id) THEN
+  PERFORM growth_position_fence(p_actor_id,p_project_id,NULL,NULL);
+  IF EXISTS(SELECT FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id) JOIN opc_businesses o ON o.id=m.business_id
+   WHERE d.project_id=p_project_id AND d.actor_id=p_actor_id AND o.strategy_version=1)
+   AND current_setting('graylum.position_round',true) IS DISTINCT FROM p_round_id::text THEN
+    RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
+ END IF;
+ IF p_action NOT IN ('read','report') AND EXISTS(SELECT FROM opc_account_strategy_drafts x JOIN opc_drafts d USING(draft_id)
+  WHERE x.actor_id=p_actor_id AND d.project_id=p_project_id AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  -- 0324 archived business guard
  IF p_action NOT IN ('read','report') THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('projectId',p_project_id)); END IF;
  -- V2-5: a positioning draft's session row before anything else (accounts, project): the serialization point every writer of its
@@ -29,8 +38,8 @@ BEGIN
    'version',v.version,'id',v.id,'report',v.report,'hash',v.report_hash) FROM artifact_versions v WHERE v.round_id=p_round_id AND v.project_id=p_project_id);
  END IF;
 
- IF p_action='confirm' AND EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts draft_binding ON draft_binding.draft_id=d.draft_id WHERE d.project_id=p_project_id AND d.round_id=p_round_id AND d.actor_id=p_actor_id) THEN
-  PERFORM 1 FROM opc_accounts acct JOIN opc_account_strategy_drafts draft_binding ON draft_binding.account_project_id=acct.project_id JOIN opc_drafts d ON d.draft_id=draft_binding.draft_id
+ IF p_action='confirm' AND EXISTS(SELECT 1 FROM opc_drafts d JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') draft_binding ON draft_binding.draft_id=d.draft_id WHERE d.project_id=p_project_id AND d.round_id=p_round_id AND d.actor_id=p_actor_id) THEN
+  PERFORM 1 FROM opc_accounts acct JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') draft_binding ON draft_binding.account_project_id=acct.project_id JOIN opc_drafts d ON d.draft_id=draft_binding.draft_id
    WHERE d.project_id=p_project_id AND d.round_id=p_round_id AND acct.actor_id=p_actor_id FOR UPDATE OF acct;
   PERFORM 1 FROM artifact_projects WHERE id=p_project_id AND actor_id=p_actor_id FOR UPDATE;
   IF NOT EXISTS(SELECT 1 FROM artifact_requests WHERE project_id=p_project_id AND request_id=p_request_id) THEN
@@ -40,7 +49,7 @@ BEGIN
  IF p_action<>'publish' THEN
   RETURN artifact_transition_before_account_strategy(p_actor_id,p_module_id,p_skill_id,p_action,p_project_id,p_round_id,p_request_id,p_payload);
  END IF;
- SELECT asd.* INTO binding FROM opc_account_strategy_drafts asd
+ SELECT asd.* INTO binding FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') asd
   JOIN opc_drafts d ON d.draft_id=asd.draft_id
   WHERE d.project_id=p_project_id AND d.round_id=p_round_id AND asd.actor_id=p_actor_id;
  IF binding.draft_id IS NULL THEN
@@ -51,7 +60,7 @@ BEGIN
  IF NOT binding.current THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
  SELECT * INTO a FROM opc_accounts WHERE project_id=binding.account_project_id AND actor_id=p_actor_id FOR UPDATE;
  IF EXISTS(SELECT 1 FROM artifact_requests WHERE project_id=p_project_id AND request_id=p_request_id) THEN RETURN artifact_transition_before_account_strategy(p_actor_id,p_module_id,p_skill_id,p_action,p_project_id,p_round_id,p_request_id,p_payload);END IF;
- SELECT * INTO binding FROM opc_account_strategy_drafts WHERE draft_id=binding.draft_id AND actor_id=p_actor_id FOR UPDATE;
+ SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=binding.draft_id AND actor_id=p_actor_id FOR UPDATE;
  IF NOT binding.current THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
  IF a.project_id IS NULL OR a.source_version_id IS DISTINCT FROM binding.base_source_version_id OR
   a.revision IS DISTINCT FROM binding.base_account_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;

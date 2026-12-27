@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { fixtureSql } from './fixtures.mjs';
+import { fixtureSql, laterRedefinitions } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0347_publish_monitor_account_add.sql';
 const db = await localDb(), c = db.client;
@@ -32,8 +32,9 @@ try {
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const before = await v(catalogSql);
   await c.query(read(migrationPath));
+  await c.query(read(laterRedefinitions('0347').find(p => p.endsWith('_platform_position.sql'))));
   assert.deepEqual(await v(catalogSql), before);
-  report.checks.push('0347 reapplication preserves the complete catalog');
+  report.checks.push('0347 and its account binding successor reapplication preserves the complete catalog');
 
   for (const role of ['anon', 'authenticated']) {
     assert.equal(await v('SELECT has_function_privilege($1,\'publish_monitor_account_add(uuid,uuid,text,text)\',\'EXECUTE\') v', [role]), false, role);

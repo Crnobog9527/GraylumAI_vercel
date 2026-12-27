@@ -47,7 +47,7 @@ try {
       VALUES($1,$2,$3,1,'{}',$4,'[]')`, [version, project, round, 'e'.repeat(64)]);
     if (revoked) await client.query('UPDATE bill2_drafts SET revoked=true WHERE id=$1', [draft]);
     await client.query(`INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,
-      root_source_version_id,base_source_version_id,base_account_revision,current) VALUES($1,$2,$3,$4,$4,0,$5)`,
+      root_source_version_id,base_source_version_id,base_account_revision,current,ownership) VALUES($1,$2,$3,$4,$4,0,$5,'revision')`,
       [multi.account, draft, actor, multi.version, current]);
     return version;
   };

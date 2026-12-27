@@ -134,7 +134,7 @@ try {
     await c.query(`INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps) VALUES($1,$2,$3,$4,'{"steps":[]}',$5,$5,'{}')`,[round,project,g.revision_id,'b'.repeat(64),'c'.repeat(64)]);
     await c.query("INSERT INTO opc_drafts VALUES($1,$2,$3,$4,$5,$6,$7,'mentor')",[draft,m.a,project,round,ses,request,g.registration]);
     await c.query('INSERT INTO opc_draft_businesses VALUES($1,$2)',[draft,m.business]);
-    await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision) SELECT project_id,$2,$3,source_version_id,source_version_id,revision FROM opc_accounts WHERE project_id=$1',[acct,draft,m.a]);
+    await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision,ownership) SELECT project_id,$2,$3,source_version_id,source_version_id,revision,\'revision\' FROM opc_accounts WHERE project_id=$1',[acct,draft,m.a]);
     const startVideo = slotId => run('start_work', m, { slotId, platform: 'youtube', expectedRevision: 1, title: 'Video' });
     const first = await startVideo(ids[0]);
     assert.equal(await v('SELECT opc_item_content_type($1) v', [first.workItemId]), 'video');
@@ -189,10 +189,10 @@ try {
     { // first publication of this draft without a binding: brand and account both move, the binding keeps the older root
       const first=await publish(d1); brandVersion=first.versionId;
       await c.query('UPDATE opc_accounts SET source_version_id=$2,revision=revision+1 WHERE project_id=$1',[acct,brandVersion]);
-      await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision) SELECT project_id,$2,$3,$4,source_version_id,revision FROM opc_accounts WHERE project_id=$1',[acct,d1.draft,m.a,m.version]);
+      await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision,ownership) SELECT project_id,$2,$3,$4,source_version_id,revision,\'revision\' FROM opc_accounts WHERE project_id=$1',[acct,d1.draft,m.a,m.version]);
       const round2=randomUUID(); await c.query(`INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps) VALUES($1,$2,$3,$4,'{"steps":[]}',$5,$5,'{}')`,[round2,d1.project,g.revision_id,'b'.repeat(64),'c'.repeat(64)]);
       await c.query('UPDATE opc_drafts SET round_id=$2 WHERE draft_id=$1',[d1.draft,round2]); d1.round=round2;
-      if(mode==='root older, new draft'){ const d2=await mkDraft(); await c.query('UPDATE opc_account_strategy_drafts SET current=false WHERE draft_id=$1',[d1.draft]); await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision) SELECT project_id,$2,$3,$4,source_version_id,revision FROM opc_accounts WHERE project_id=$1',[acct,d2.draft,m.a,m.version]); Object.assign(d1,d2); }
+      if(mode==='root older, new draft'){ const d2=await mkDraft(); await c.query('UPDATE opc_account_strategy_drafts SET current=false WHERE draft_id=$1',[d1.draft]); await c.query('INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,base_account_revision,ownership) SELECT project_id,$2,$3,$4,source_version_id,revision,\'revision\' FROM opc_accounts WHERE project_id=$1',[acct,d2.draft,m.a,m.version]); Object.assign(d1,d2); }
 
     }
     m.version=brandVersion;

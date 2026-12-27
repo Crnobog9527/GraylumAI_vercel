@@ -10,6 +10,7 @@ CREATE OR REPLACE FUNCTION public.opc_handoff_b1(p_actor_id uuid, p_draft_id uui
 AS $function$
 DECLARE business uuid;result jsonb;target jsonb;ac opc_accounts;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,p_draft_id,NULL);
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
 

@@ -25,7 +25,12 @@ const kindOf = (outcome: unknown) => (outcome && typeof outcome === 'object' && 
  * outcome object becomes its kind. The record never carries model names, only seats.
  */
 export function toJuryDetail(raw: RawDetail): JuryDetail {
+  const saved = raw.adoption;
   return {
+    ...(saved?.state === 'reserved' && typeof saved.requestId === 'string' && Array.isArray(saved.choices)
+      && (saved.decision === 'apply' || saved.decision === 'decline') && {
+        reservation: { requestId: saved.requestId, choices: saved.choices, decision: saved.decision },
+      }),
     reviewId: raw.reviewId, state: raw.state, outcome: kindOf(raw.outcome), revisionId: null,
     seats: raw.seats.filter(item => isSeat(item.seat)) as JuryDetail['seats'],
     summary: raw.summary as JuryDetail['summary'],

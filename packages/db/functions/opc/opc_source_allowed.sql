@@ -9,10 +9,14 @@ CREATE OR REPLACE FUNCTION public.opc_source_allowed(a uuid, v_id uuid)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE k text:=md5('opc_source_allowed|'||coalesce(a::text,'')||'|'||coalesce(v_id::text,''));hit text;result boolean;
+ path text:=coalesce(current_setting('graylum.source_path',true),'');
 BEGIN
+ IF v_id IS NULL OR v_id::text=ANY(string_to_array(path,',')) OR length(path)>37*64 THEN RETURN false; END IF;
  hit:=runtime_check_memo_get(k);
  IF hit IS NOT NULL THEN RETURN CASE hit WHEN 'n' THEN NULL ELSE hit::boolean END; END IF;
+ PERFORM set_config('graylum.source_path',path||v_id::text||',',true);
  result:=opc_source_allowed_before_memo(a,v_id);
+ PERFORM set_config('graylum.source_path',path,true);
  PERFORM runtime_check_memo_put(k,coalesce(result::text,'n'));
  RETURN result;
 END $function$;

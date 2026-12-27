@@ -38,7 +38,7 @@ export const goalsAcceptInput = z.object({
     expectedVersion: revision,
     source: z.enum(GOAL_SOURCES),
     /** The finalized positioning the goal was made from. Nothing, or one that is no longer the current one: `GROWTH_POSITIONING_REQUIRED`. */
-    positioningVersionId: id.nullable(),
+    positioningVersionId: id.nullable(), bindingId: id.optional(), reconfirm: z.literal(true).optional(),
   }).strict()).min(1).max(GROWTH_PLATFORMS.length).refine(rows => unique(rows.map(row => row.platform))),
 }).strict();
 
@@ -60,7 +60,7 @@ export const slotsSaveInput = z.object({
 export const slotTakeInput = z.object({ ...write, slotId: id, workItemId: id, expectedRevision: revision }).strict();
 
 export const startWorkInput = z.object({
-  ...write, slotId: id, expectedRevision: revision, title: text(160), platform,
+  ...write, slotId: id, expectedRevision: revision, title: text(160), platform, bindingId: id.optional(),
 }).strict();
 
 export const simulateScriptInput = z.object({ ...write, slotId: id, workItemId: id }).strict();
@@ -162,6 +162,7 @@ export const publicationsPage = z.object({ rows: z.array(publication), nextCurso
 /** One read for the account pages and for the coach: both see the same facts at the same moment. */
 export const growthSummary = z.object({
   contractVersion: z.literal(GROWTH_CONTRACT_VERSION), businessId: id, asOf: at,
+  positionAvailable: z.boolean().optional(), primaryPlatform: z.string().nullish(), bindings: z.record(z.string(), id).optional(),
   /** Today in the stage time zone (UTC without a stage). */
   today: day,
   stage: z.object({ id, number: z.number().int(), startsOn: day, timeZone: z.string(), revision, planRevision: revision }).strict().nullable(),
@@ -170,7 +171,7 @@ export const growthSummary = z.object({
     likes: z.number().nonnegative().nullable(), comments: z.number().nonnegative().nullable(), shares: z.number().nonnegative().nullable(),
   }).strict()).optional(),
   goals: z.array(z.object({ id, platform, version: z.number().int().min(1), weeks: z.array(z.number().int()).length(4),
-    source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), confirmedAt: at }).strict()),
+    source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), bindingId: id.optional(), confirmedAt: at }).strict()),
   slots: z.array(z.object({ id, revision, platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),
     title: z.string().nullable(), state: z.enum(['open', 'taken', 'skipped', 'removed']), workItemId: id.nullable() }).strict()),
   /** Own posts by the day they went out (stage time zone), each with its latest cumulative number. `unread` posts have no number.

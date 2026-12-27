@@ -10,6 +10,7 @@ CREATE OR REPLACE FUNCTION public.growth_work_deleted()
 AS $function$
 DECLARE b uuid; r record; pubs uuid[];
 BEGIN
+ PERFORM growth_position_erasure(NEW.actor_id,ARRAY[NEW.id],ARRAY[]::uuid[]);
  SELECT ac.business_id INTO b FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE i.work_item_id=NEW.id;
  IF b IS NULL THEN RETURN NULL; END IF;
  FOR r IN SELECT s.platform_post_id,s.post_url,s.provider_publish_id,c.platform FROM social_posts s JOIN social_connections c ON c.id=s.connection_id

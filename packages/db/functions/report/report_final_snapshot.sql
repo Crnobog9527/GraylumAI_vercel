@@ -10,6 +10,7 @@ AS $function$
 DECLARE source jsonb;r artifact_rounds;ev uuid;eid uuid;tid bigint;l opc_result_links;
 BEGIN
  SELECT * INTO r FROM artifact_rounds WHERE id=rid AND project_id=pid;
+ IF payload?'positionTicket' AND r.workflow?'reportGeneration' THEN RETURN growth_position_snapshot(a,pid,rid,payload,snapshot); END IF;
  IF NOT(r.workflow ? 'reportGeneration') THEN RETURN snapshot; END IF;
  -- R14 review revision
  IF payload ? 'reviewRevisionId' THEN RETURN report_revision_snapshot(a,pid,rid,payload,snapshot); END IF;

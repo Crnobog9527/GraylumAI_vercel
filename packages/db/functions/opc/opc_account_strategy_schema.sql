@@ -19,7 +19,7 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  SELECT * INTO a FROM opc_accounts WHERE project_id=p_account_project_id AND actor_id=p_actor_id;
  IF a.project_id IS NULL OR NOT opc_source_allowed(p_actor_id,a.source_version_id) THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
- SELECT draft.* INTO d FROM opc_account_strategy_drafts b JOIN opc_drafts draft ON draft.draft_id=b.draft_id JOIN artifact_rounds round ON round.id=draft.round_id
+ SELECT draft.* INTO d FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b JOIN opc_drafts draft ON draft.draft_id=b.draft_id JOIN artifact_rounds round ON round.id=draft.round_id
   WHERE b.account_project_id=a.project_id AND b.current AND round.state='draft';
  IF d.draft_id IS NOT NULL THEN SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id;
  ELSE
