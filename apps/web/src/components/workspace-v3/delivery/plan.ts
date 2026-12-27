@@ -71,3 +71,23 @@ export function decision(facts: GrowthSummary, pub: GrowthPublication, target: S
     target: target ? { kind: 'slot', id: target.id } : null,
   });
 }
+
+/** A pending write or existing publication must never offer another simulation. */
+export function deliveryRows(facts: GrowthSummary, slot: Slot, scope: PlatformScope) {
+  return slot.platforms.filter(p => scope === 'all' || p === scope).map(platform => {
+    const records = slot.workItemId
+      ? facts.publications.filter(p => p.workItemId === slot.workItemId && p.platform === platform) : [];
+    const receipt = records.find(p => p.state === 'pending' || p.state === 'unknown')
+      ?? records.find(p => p.state === 'published' && !p.simulated)
+      ?? records.find(p => p.state === 'published')
+      ?? records.find(p => p.state === 'failed');
+    const status = receipt?.state === 'published' ? receipt.simulated ? '模拟成功' : '已发布'
+      : receipt?.state === 'failed' ? '上次没成功' : receipt ? '结果待核' : '计划';
+    return { platform, receipt, status } as const;
+  });
+}
+
+export function priorityRow(rows: ReturnType<typeof deliveryRows>) {
+  const priority = ['结果待核', '上次没成功', '计划', '模拟成功', '已发布'];
+  return [...rows].sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status))[0];
+}

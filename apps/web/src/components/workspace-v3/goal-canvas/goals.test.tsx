@@ -3,6 +3,8 @@ import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
 import { GoalCanvas } from './index';
+import { GoalProgress } from './progress';
+import { planProgress, updateStreak } from './tasks';
 
 const { entitlement, read } = vi.hoisted(() => ({ entitlement: vi.fn(), read: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: {
@@ -42,8 +44,11 @@ it('keeps the four-week calendar and metrics separate and routes only active slo
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'gold' } });
   const html = render(<GoalCanvas {...props} />);
   expect(html).toContain('2026-12-27 至 2027-01-23');
-  expect(html).toContain('这周做这 2 条');
+  expect(html).toContain('这周要拿到 100 次播放、100 次展示，就做这 2 条');
   expect(html).toContain('已模拟');
+  expect(html).toContain('周一 · 12/28');
+  expect(html).toContain('连着更新</dt><dd>0 周');
+  expect(html).toContain('还差 2 条');
   expect(html).toContain('已登记发布 0 / 2 条');
   expect(html).toContain('150</strong> / 1,000 次展示');
   expect(html).toContain('—</strong> / 1,000 次播放');
@@ -81,4 +86,46 @@ it('opens only the current draft in the canvas and never links out to the old co
   expect(page()).toContain('手作日记');
   expect(page()).toContain('查看首月目标和计划');
   expect(page()).not.toContain('/app/positioning');
+});
+
+it('groups view platforms without letting one platform absorb another’s gap or adding X impressions', () => {
+  const goals = [...props.facts.goals, { ...props.facts.goals[1], platform: 'youtube' as const }];
+  const facts = { ...props.facts, goals,
+    connections: goals.map(({ platform }) => ({ id: platform, platform, status: 'connected', readThrough: today, lastSuccessAt: props.facts.asOf })),
+    days: [...props.facts.days, { ...props.facts.days[0], platform: 'youtube' as const, metric: 'views' as const, value: 2500 }],
+  };
+  const html = render(<GoalProgress facts={facts} scope="all" />);
+  expect(html).toContain('3 个平台，1 个达标');
+  expect(html).toContain('2,500</strong> / 2,000 次播放');
+  expect(html).toContain('150</strong> / 1,000 次展示');
+  expect(html).toContain('还差 1,000 次');
+  expect(html.match(/<ol/g)).toHaveLength(2);
+  expect(html).toContain('width:50%');
+  for (const stop of [10, 30, 60]) expect(html).toContain('left:' + stop + '%');
+});
+
+it('does not award real publication, streak or direction credit for simulations', () => {
+  const { facts } = props;
+  const slots = facts.slots.map(slot => ({ ...slot, direction: '手作' }));
+  expect(planProgress({ ...facts, slots }, 'all')).toMatchObject({ published: 0, simulated: 1, tested: 0, directions: 1 });
+  const published = { ...facts.publications[0], simulated: false, publishedAt: facts.asOf };
+  const real = { ...facts, slots, today: '2027-01-10', publications: [
+    published, { ...published, id: 'again', publishedAt: '2027-01-03T01:00:00Z' },
+  ] };
+  expect(planProgress(real, 'all')).toMatchObject({ published: 1, tested: 1 });
+  expect(updateStreak(real, 'all')).toBe(2);
+  expect(updateStreak(real, 'instagram')).toBe(0);
+  expect(updateStreak({ ...real, publications: [{ ...published, publishedAt: null }] }, 'all')).toBeNull();
+  expect(updateStreak({ ...real, publications: Array(200).fill(published) }, 'all')).toBeNull();
+});
+
+it('does not count a partly delivered multi-platform work as done for all platforms', () => {
+  const { facts } = props;
+  const slots: typeof facts.slots = facts.slots.map(slot => ({ ...slot, platforms: ['instagram', 'x'], direction: '手作' }));
+  const real = { ...facts.publications[0], simulated: false, publishedAt: facts.asOf };
+  const partial = { ...facts, slots, publications: [real] };
+  expect(planProgress(partial, 'all')).toMatchObject({ published: 0, tested: 0 });
+  expect(planProgress(partial, 'x')).toMatchObject({ published: 1, tested: 1 });
+  const simulated = { ...facts.publications[0], platform: 'instagram' as const };
+  expect(planProgress({ ...partial, publications: [real, simulated] }, 'all')).toMatchObject({ published: 0, simulated: 1 });
 });

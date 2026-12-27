@@ -1,64 +1,120 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { Check, ChevronRight } from 'lucide-react';
-import { addDays, stageDay } from '@repo/api/src/shared/growth';
+import { addDays, assertWeeks, goalGap, goalProgress, platformActual, PLATFORM_METRIC, stageDay, STAGE_DAYS } from '@repo/api/src/shared/growth';
+import { deliveryRows, planSlots, slotName } from './delivery/plan';
 import { phases, type LoopPageProps } from './loop-page';
+import { PLATFORMS } from './platforms';
+import { formatNumber } from './summary-totals';
 import s from './week-rail.module.css';
 
-export function weekAgenda({ facts, view }: Pick<LoopPageProps, 'facts' | 'view'>) {
-  const { stage, today, slots, publications } = facts;
-  const scope = view.platform;
+type Input = Pick<LoopPageProps, 'facts' | 'view'>;
+
+export function weekRows(facts: Input['facts'], scope: Input['view']['platform']) {
+  return planSlots(facts, scope).map(slot => {
+    const deliveries = deliveryRows(facts, slot, scope);
+    const done = deliveries.length > 0 && deliveries.every(row => row.receipt?.state === 'published');
+    const simulated = done && deliveries.some(row => row.receipt?.simulated);
+    return { ...slot, published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
+  });
+}
+
+export function weekAgenda({ facts, view }: Input) {
+  const { stage, today } = facts;
   const elapsed = stage ? stageDay(stage.startsOn, today) - 1 : 0;
   const start = stage ? addDays(stage.startsOn, 7 * Math.floor(elapsed / 7)) : today;
-  const rows = slots.filter(slot => (slot.state === 'open' || slot.state === 'taken') &&
-    (scope === 'all' || slot.platforms.includes(scope))).map(slot => {
-    const sent = publications.filter(p => p.workItemId === slot.workItemId && p.state === 'published'
-      && slot.platforms.includes(p.platform) && (scope === 'all' || scope === p.platform));
-    return { ...slot, published: sent.some(p => !p.simulated), simulated: sent.some(p => p.simulated) };
-  });
+  const rows = weekRows(facts, view.platform);
   const days = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(start, i);
     return { date, items: rows.filter(slot => slot.plannedOn === date) };
   });
-  const current = rows.filter(slot => slot.plannedOn === today);
-  const upcoming = rows.find(slot => slot.plannedOn > today && !slot.published && !slot.simulated);
-  return { days, elapsed, current: current.length || !upcoming ? current : [upcoming] };
+  const overdue = rows.filter(slot => slot.plannedOn < today && !slot.done);
+  const due = [...overdue, ...rows.filter(slot => slot.plannedOn === today)];
+  const upcoming = rows.find(slot => slot.plannedOn > today && !slot.done);
+  if (upcoming && due.every(slot => slot.done)) due.push(upcoming);
+  return { days, elapsed, overdue, current: due.slice(0, 3), currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
 }
+
+function stageResults({ facts, view }: Input) {
+  const { stage, today } = facts;
+  if (!stage) return null;
+  const goals = facts.goals.filter(g => view.platform === 'all' || g.platform === view.platform).map(({ platform, weeks }) => {
+    assertWeeks(weeks);
+    return { platform, weeks };
+  }).filter(goal => goal.weeks.some(Boolean));
+  const actuals = goals.map(goal => platformActual(facts, goal.platform, stage.startsOn, addDays(stage.startsOn, STAGE_DAYS - 1)));
+  const progress = goalProgress(goals, actuals);
+  const metrics = progress.metrics.map(({ metric, value, target, ratio }) => {
+    const unit = metric === 'views' ? '播放' : '展示';
+    if (value === null || actuals.some(row => PLATFORM_METRIC[row.platform] === metric && !row.complete)) {
+      return { unit, value: null, target, ratio: null, gap: null };
+    }
+    const due = goals.filter(g => PLATFORM_METRIC[g.platform] === metric).reduce((sum, goal) => sum + goalGap({
+      startsOn: stage.startsOn, today, weeks: goal.weeks, complete: true, posts: [],
+      slots: facts.slots.filter(slot => slot.state !== 'removed' && slot.platforms.includes(goal.platform)).map(slot => slot.plannedOn),
+    }).dueValue, 0);
+    return { unit, value, target, ratio, gap: value - due };
+  });
+  // A stage needs both goals. Do not add views to impressions or use a surplus to fill a different goal.
+  const ratio = metrics.length ? Math.min(...metrics.map(row => row.ratio ?? 0)) : 0;
+  return { metrics, ratio, met: progress.met, total: progress.total };
+}
+
+const gapLabel = (gap: number) => gap ? '比计划' + (gap > 0 ? '多 ' : '少 ') + formatNumber(Math.abs(gap)) : '与计划持平';
+const dayLabel = (date: string) => Number(date.slice(5, 7)) + '月' + Number(date.slice(8)) + '日';
+const timing = (date: string, today: string) => date < today ? dayLabel(date) + '应发'
+  : date === today ? '今天发' : date === addDays(today, 1) ? '明天发' : dayLabel(date) + '发';
 
 export function WeekRail(props: LoopPageProps) {
   const { facts: { stage, today }, open } = props;
-  const { days, elapsed, current } = weekAgenda(props);
+  const { days, elapsed, current, overdue, currentDone, currentTotal } = weekAgenda(props);
   const week = days.flatMap(day => day.items);
+  const simulations = week.filter(slot => slot.simulated).length;
   const phase = Math.min(stage?.number ?? 0, phases.length - 1);
-  const next = current.find(slot => !slot.published && !slot.simulated);
+  const progress = stageResults(props);
+  const next = current.find(slot => !slot.done);
   return <div className={s.panel}>
     <button type="button" className={s.stage} onClick={() => open('goals')}>
       <small>{stage && elapsed >= 0 && `第 ${elapsed + 1} 天 · `}第 {phase + 1} / 6 段</small>
       <b>{phases[phase]?.[1]} <ChevronRight size={14} /></b>
-      <span>{phases.map(([, title], i) => <i key={title} title={title} data-active={i <= phase} />)}</span>
+      <span className={s.phases}>{phases.map(([, title], i) =>
+        <i key={title} title={title} aria-current={i === phase ? 'step' : undefined}>
+          <span style={{ width: (i === phase ? 100 * (progress?.ratio ?? 0) : i < phase ? 100 : 0) + '%' }} />
+        </i>)}</span>
+      {progress?.metrics.map(({ unit, value, target, gap }) => <span className={s.metric} key={unit}>
+        {value === null ? <small>暂无数据</small> : <strong>{formatNumber(value)}</strong>}
+        <small>/ {formatNumber(target)} {unit}</small>
+        {gap !== null && <small>{gapLabel(gap)}</small>}
+      </span>)}
+      {progress && progress.total > 1 && <small>{progress.met} / {progress.total} 个平台达标</small>}
     </button>
     <section aria-label="今天的安排">
-      <header><b>今天</b><small>{today.slice(5).replace('-', '/')}</small></header>
+      <header><b>今天</b><small>{currentDone} / {currentTotal}</small></header>
+      {overdue.length > 0 && <button type="button" className={s.overdue}
+        onClick={() => open('schedule', null, undefined, overdue[0].plannedOn)}>有 {overdue.length} 条过了计划日</button>}
       {!stage ? <button type="button" onClick={() => open('goals')}>从账号定位开始</button> :
         !current.length ? <p>今天没有必须做的。<button type="button" onClick={() => open('topics')}>去挑选题</button></p> :
-          current.map(slot => {
-            const done = slot.published || slot.simulated;
-            return <button type="button" key={slot.id} data-next={slot === next} className={s.task}
-              onClick={() => open(done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
-              <i>{done && <Check size={12} />}</i>
-              <span>{slot.plannedOn !== today && <small>准备 {slot.plannedOn.slice(5).replace('-', '/')} 的作品</small>}{slot.title || slot.direction || '待定选题'}
-                {done ? <small>{slot.published ? '已发布' : '已模拟发布'}</small> :
-                  slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}</span>
-            </button>;
-          })}
+          current.map(slot => <button type="button" key={slot.id} data-next={slot === next} className={s.task}
+            onClick={() => open(slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+            <i data-state={slot.published ? 'published' : slot.simulated ? 'simulated' : 'planned'}>{slot.done && <Check size={12} />}</i>
+            <span><b>{slotName(slot)}</b>
+              <small>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
+                slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today)}</small>
+              {slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
+            </span>
+          </button>)}
     </section>
     {stage && <section aria-label="这周的安排">
-      <header><b>这周</b><small>发了 {week.filter(slot => slot.published).length} / {week.length} 条</small></header>
+      <header><b>这周</b><small>发了 {week.filter(slot => slot.published).length} / {week.length} 条
+        {simulations > 0 && ` · 已模拟 ${simulations} 条`}</small></header>
       <div className={s.days}>{days.map(({ date, items }) => {
-        const sent = items.length > 0 && items.every(slot => slot.published);
-        return <button key={date} type="button" aria-label={`${date} · ${items.length} 条安排`}
-          aria-current={date === today ? 'date' : undefined} onClick={() => open('schedule', items.length === 1 ? items[0].id : null)}>
+        const done = items.length > 0 && items.every(slot => slot.done);
+        const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';
+        const status = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
+        return <button key={date} type="button" aria-label={date + ' · ' + status} title={dayLabel(date) + status}
+          aria-current={date === today ? 'date' : undefined}
+          onClick={() => open('schedule', items.length === 1 ? items[0].id : null, undefined, date)}>
           <small>{'日一二三四五六'[new Date(date).getUTCDay()]}</small>
-          <i data-planned={items.length > 0}>{sent ? <Check size={13} /> : items.length > 1 ? items.length : ''}</i>
+          <i data-state={state}>{done ? <Check size={13} /> : items.length > 1 ? items.length : ''}</i>
         </button>;
       })}</div>
     </section>}

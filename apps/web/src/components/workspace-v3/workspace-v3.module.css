@@ -27,6 +27,7 @@
 }
 
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px 8px; }
+.center:only-child { grid-column: 1 / -1; }
 .center {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(2, 4, 26, .04); container-type: inline-size;
@@ -117,7 +118,7 @@
 }
 
 /* A computer: the left column, and a header that gives up labels as its panel gets narrower. */
-@media (min-width: 1200px) { .body { grid-template-columns: 292px minmax(0, 1fr); } }
+@media (min-width: 1200px) { .body { grid-template-columns: 284px minmax(0, 1fr); } }
 @container (max-width: 980px) {
   .accountHeader { gap: 10px; padding: 0 14px; }
   .tabs a { padding: 0 9px; }

@@ -2,10 +2,10 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { ArrowRight, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
-import { MonthGrid } from '../positioning/month-grid';
+import { directionColor, MonthGrid } from '../positioning/month-grid';
 import month from '../positioning/month-grid.module.css';
 import { planSlots } from '../delivery/plan';
 import { MonthTotals } from '../goals-page';
@@ -14,8 +14,31 @@ import { PlatformCards } from '../platform-cards';
 import { WeekRail, weekAgenda } from '../week-rail';
 import workspace from '../workspace-v3.module.css';
 import { fresh, Positioning } from './positioning';
+import { TaskProgress, updateStreak } from './tasks';
 import { GoalProgress } from './progress';
 import s from './goals.module.css';
+
+type Goals = NonNullable<CoachFacts['goal']>['platforms'];
+const completed = ['#f6eedb', '#f8e8dd', '#f6e5e7', '#ebe7f3'];
+const ahead = [
+  ['明确人群和主平台', '确定内容方向', '定下首月目标'],
+  ['试几个内容方向', '每周按计划发布', '复盘后再试一条'],
+  ['对比各方向的表现', '挑出值得重复的做法', '换例子再试一次'],
+  ['选一个固定主题', '定下栏目形式和频率', '连续更新并比较效果'],
+  ['建立选题储备', '固定制作和发布时间', '复盘每周的更新节奏'],
+  ['选择适合拓展的平台', '按平台调整表达', '分开复盘各平台的表现'],
+];
+
+function targetLabel(goals: Goals, week?: number) {
+  return (['views', 'impressions'] as const).flatMap(metric => {
+    const rows = goals.filter(g => g.metric === metric);
+    if (!rows.length) return [];
+    const total = rows.reduce((n, g) => n + (week ? g.weeks[week - 1] : g.target), 0);
+    const value = rows.some(g => g.value === null) ? '—' : rows.reduce((n, g) => n + (g.value ?? 0), 0).toLocaleString('zh-CN');
+    const unit = metric === 'views' ? '播放' : '展示';
+    return [(week ? '' : value + ' / ') + total.toLocaleString('zh-CN') + (week || rows.length !== goals.length ? ' 次' + unit : '')];
+  }).join('、');
+}
 
 function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
   const { open, facts } = page;
@@ -23,13 +46,17 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
   const { days } = weekAgenda(page);
   const week = days.flatMap(day => day.items);
   const sent = week.filter(slot => slot.published).length;
-  const next = week.find(slot => !slot.published && !slot.simulated);
+  const partial = coach.published.atLeast && week.some(slot => slot.workItemId && !slot.published);
+  const next = week.find(slot => !slot.workItemId && !slot.published && !slot.simulated);
+  const directions = [...new Set(planSlots(facts, 'all').flatMap(slot => slot.direction ? [slot.direction] : []))];
+  const goals = coach.goal?.platforms.filter(row => page.view.platform === 'all' || row.platform === page.view.platform) ?? [];
+  const target = coach.stage?.week && targetLabel(goals, coach.stage.week);
   const focus = coach.tries.find(row => week.some(slot => row.targetSlotId === slot.id ||
     (slot.workItemId && row.targetWorkItemId === slot.workItemId)));
   return <aside className={s.tasks}>
     <section className={s.week}>
       <header>
-        <h3>{week.length ? '这周做这 ' + week.length + ' 条' : '这周还没排作品'}</h3>
+        <h3>{week.length ? (target ? '这周要拿到 ' + target + '，就做这 ' : '这周做这 ') + week.length + ' 条' : '这周还没排作品'}</h3>
         <button className={s.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
         {facts.stage && <dialog className={month.dialog} ref={dialog} aria-label="四周计划">
           <header>四周计划<button type="button" onClick={() => dialog.current?.close()}>关闭</button></header>
@@ -38,36 +65,41 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
       </header>
       <div className={s.slots}>{week.map(slot => {
         const done = slot.published || slot.simulated;
+        const palette = directionColor(slot.direction, directions);
+        const day = '周' + '日一二三四五六'[new Date(slot.plannedOn).getUTCDay()];
+        const color = completed[directions.indexOf(slot.direction ?? '')] ?? '#eeedea';
         return <button key={slot.id} data-today={slot.plannedOn === facts.today}
+          style={slot.published ? { background: color, color: palette.text } : undefined}
+          aria-label={slot === next ? '去定选题' : undefined} title={slot.direction || '方向待定'}
+          data-simulated={!slot.published && slot.simulated}
           onClick={() => open(done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
-          <small>{slot.plannedOn === facts.today ? '今天' : slot.plannedOn.slice(5).replace('-', '/')}</small>
+          <small>{day} · {slot.plannedOn.slice(5).replace('-', '/')}</small>
           <b>{done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
           <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
+          {slot.title && slot.direction && <small>{slot.direction}</small>}
         </button>;
       })}</div>
-      {week.length > 0 && <p>已登记发布 {sent} / {week.length} 条{week.some(slot => slot.simulated) ? '，模拟发布不计入实绩。' : ''}</p>}
+      {week.length > 0 && <p>已登记发布 {partial && '≥ '}{sent} / {week.length} 条，
+        {partial ? '部分记录未读全' : sent === week.length ? '本周已完成' : '还差 ' + (week.length - sent) + ' 条'}
+        {week.some(slot => slot.simulated) ? '，模拟发布不计入实绩。' : ''}</p>}
     </section>
     <section>
       <h3>要拿到这个数，这一段做这几件</h3>
       {focus && <p className={s.focus}>复盘定的重点 · {focus.change}</p>}
-      <ul>
-        <li>按计划试不同方向，先把每一条的开头写清楚。</li>
-        <li>发布后看平台数据，下一条只改一处。</li>
-      </ul>
-      {next ? <button className={s.primary} onClick={() => open(next.workItemId ? 'works' : 'topics', next.id)}>
-        {next.workItemId ? '接着做这条' : '去定选题'}<ArrowRight size={14} /></button> :
-        <button className={s.primary} onClick={() => open(week.length ? 'review' : 'topics', week[0]?.id)}>
-          {week.length ? '看复盘' : '去挑选题'}<ArrowRight size={14} /></button>}
+      <TaskProgress facts={facts} scope={page.view.platform} />
     </section>
   </aside>;
 }
 
 // A partial read gives a lower bound only. Never round a nearly-met goal up to 100%.
-function progressPercent(goals: NonNullable<CoachFacts['goal']>['platforms']) {
-  const first = goals[0];
-  if (!first || goals.some(goal => goal.state === 'unknown')) return null;
-  if (goals.length === 1) return first.value === null ? null : Math.floor(100 * first.value / first.target);
-  return Math.floor(100 * goals.filter(goal => goal.state === 'met').length / goals.length);
+function progressPercent(goals: Goals) {
+  if (!goals.length || goals.some(goal => goal.state === 'unknown')) return null;
+  const ratios = [...new Set(goals.map(g => g.metric))].map(metric => {
+    const rows = goals.filter(g => g.metric === metric);
+    const credited = rows.reduce((sum, g) => sum + Math.min(g.value ?? 0, g.target), 0);
+    return credited / rows.reduce((sum, g) => sum + g.target, 0);
+  });
+  return Math.floor(100 * Math.min(...ratios));
 }
 
 function Coach({ page }: { page: LoopPageProps }) {
@@ -84,6 +116,7 @@ function Coach({ page }: { page: LoopPageProps }) {
   const verified = facts.lessons.filter(row => lessonGrade(row) === 'usable' &&
     (platform === 'all' || !row.platform || row.platform === platform)).length;
   const progress = progressPercent(goals);
+  const streak = updateStreak(facts, platform);
   const chapter = phases[selected]!;
   const message = !stage ? '从当前账号的定位出发，定下前四周的目标。' :
     !planned ? '目标已经确认。再看看第一条选题和每周的安排。' :
@@ -101,23 +134,22 @@ function Coach({ page }: { page: LoopPageProps }) {
       <span className={s.avatar}><img src="/graylum-logo.png" width="26" height="26" alt="" /></span>
       <div><h2>AI 教练 {day !== null && stage?.week && <small>第 {day} 天</small>}</h2><p>{message}</p></div>
       {stage && <dl>
-        <div><dt>已登记发布</dt>
-          <dd>{coach.published.works ? (coach.published.atLeast ? '≥ ' : '') + coach.published.works + ' 条' : '暂无记录'}</dd>
-        </div>
-        <div><dt>验证过的做法</dt><dd>{verified ? verified + ' 条' : '暂无记录'}</dd></div>
+        <div><dt>已发</dt><dd>{coach.published.atLeast && '≥ '}{coach.published.works} 条</dd></div>
+        <div><dt>验证过的做法</dt><dd>{verified} 条</dd></div>
+        <div><dt>连着更新</dt><dd>{streak === null ? '暂无数据' : streak + ' 周'}</dd></div>
       </dl>}
     </header>
     <ol className={s.map} aria-label="阶段路线">
       {phases.map(([when, title], index) => {
         const percent = index < current ? 100 : index === current ? progress : null;
-        return <li key={title}>
+        return <li key={title} data-future={index > current}>
           <button aria-current={index === current ? 'step' : undefined} aria-pressed={selected === index}
             onClick={() => setFocus(index === current ? null : index)}>
             <small>{when}{index === current && ' · 现在'}</small>
             <b>{title}</b>
             <span className={s.track}><i style={{ width: Math.min(100, percent ?? 0) + '%' }} /></span>
-            <span>{index === 0 && current > 0 ? '已定稿' : index === current && percent !== null ?
-              goals.length === 1 ? percent + '%' : '达标 ' + percent + '%' : index > current ? '未开始' : index === current ? '进行中' : '已结束'}</span>
+            <span>{index === 0 && current > 0 ? '已定稿' : index === current ? targetLabel(goals) || '进行中'
+              : index > current ? '未开始' : '已结束'}</span>
           </button>
         </li>;
       })}
@@ -129,11 +161,14 @@ function Coach({ page }: { page: LoopPageProps }) {
           <div>
             <small>{chapter[0]}{selected === current && stage && ' · ' + stage.startsOn + ' 至 ' + stage.endsOn + ' · ' + stage.timeZone}</small>
             <h3>{chapter[1]}</h3>
-            <p>{chapter[2]}</p>
+            <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>
-          {selected === current && goals.map(goal => <GoalProgress key={goal.platform} goal={goal} facts={facts} />)}
+          {selected === current && <GoalProgress facts={facts} scope={platform} />}
           {selected === current && !goals.length && <p>这个平台还没有目标。</p>}
         </section>
+        {selected > current && <aside className={s.tasks}>
+          <section><h3>大概要做的事</h3><ul>{ahead[selected].map(task => <li key={task}>{task}</li>)}</ul></section>
+        </aside>}
         {selected === current && !!goals.length && <ThisWeek page={page} coach={coach} />}
       </div>}
   </section>;
@@ -153,6 +188,6 @@ export function GoalCanvas(props: LoopPageProps) {
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
         paid || facts.stage ? <Coach key={brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
-    <MonthTotals brand={brand} asOf={brand.asOf} scope={platform} />
+    <div className={workspace.compactOnly}><MonthTotals brand={brand} asOf={brand.asOf} scope={platform} /></div>
   </>;
 }

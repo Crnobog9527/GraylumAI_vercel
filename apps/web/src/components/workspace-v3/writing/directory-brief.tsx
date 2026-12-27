@@ -45,7 +45,9 @@ export function WithBrief(props: Props) {
 function PaidBrief({ page: { facts }, children }: Props) {
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
   const brands = trpc.opc.businesses.useQuery(undefined, fresh);
-  if (membership.isError || !membership.isFetchedAfterMount || !['pro', 'gold'].includes(membership.data?.level ?? '')) {
+  // Do not mount editable controls and replace them as soon as the membership check returns.
+  if (!membership.isFetchedAfterMount && !membership.isError) return <p role="status">正在核对会员资格…</p>;
+  if (membership.isError || !['pro', 'gold'].includes(membership.data?.level ?? '')) {
     return children(readBrief());
   }
   if (!brands.isFetchedAfterMount) return <p role="status">正在核对定位…</p>;

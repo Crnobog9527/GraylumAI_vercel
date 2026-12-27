@@ -5,7 +5,7 @@ import type { LoopPageProps } from '../loop-page';
 import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
-import type { Slot } from './plan';
+import { deliveryRows, priorityRow, type Slot } from './plan';
 import s from './delivery.module.css';
 
 type Version = {
@@ -32,33 +32,41 @@ type Props = LoopPageProps & { slot: Slot; workItemId: string };
 
 export function PublishPanel(props: Props) {
   const { view, facts, slot, workItemId, open } = props;
-  const scope = view.platform;
-  const targets = slot.platforms.filter(p => scope === 'all' || p === scope);
-  const [selected, select] = useState(targets[0]);
-  const platform = selected && targets.includes(selected) ? selected : targets[0];
+  const targets = deliveryRows(facts, slot, view.platform);
+  const [selected, select] = useState<PlatformId>();
+  const [preview, setPreview] = useState<(Snapshot & { priorId: string | undefined }) | null>(null);
+  const current = targets.find(t => t.platform === selected) ?? priorityRow(targets);
   const utils = trpc.useUtils();
-  if (!platform || slot.state !== 'taken') return <p>当前安排有变化，请重新选择。</p>;
-  const receipts = facts.publications.filter(p => p.workItemId === workItemId && p.platform === platform);
-  const done = receipts.find(p => p.state === 'published' && p.simulated);
-  const occupied = receipts.some(p => p.state === 'pending' || p.state === 'unknown' || p.state === 'published');
+  if (!current || slot.state !== 'taken') return <p>当前安排有变化，请重新选择。</p>;
+  const { platform, status } = current;
+  const canPreview = status === '计划' || status === '上次没成功';
+  if (preview && canPreview && !props.readOnly && preview.input.platform === platform
+    && preview.input.workItemId === workItemId && preview.priorId === current.receipt?.id) {
+    return <Confirm preview={preview} cancel={() => setPreview(null)} />;
+  }
   return <>
-    <div className={s.row}>
-      {targets.map(p => <button type="button" key={p} aria-pressed={platform === p} onClick={() => select(p)}>
-        <PlatformIcon platform={p} />{PLATFORMS[p].name}</button>)}
+    <div className={s.results} aria-label="各平台的发布结果">
+      {targets.map(row => <div className={s.row} key={row.platform}>
+        <button type="button" aria-pressed={platform === row.platform} onClick={() => { setPreview(null); select(row.platform); }}>
+          <PlatformIcon platform={row.platform} />{PLATFORMS[row.platform].name}</button>
+        {row.status === '模拟成功' && row.receipt ? <>
+          <span role="status">模拟成功 · 没有发到平台，不计入实绩。</span>
+          <Receipt businessId={facts.businessId} publicationId={row.receipt.id} />
+        </> : row.status === '结果待核' ? <>
+          <span className={s.warning}>结果待核</span>
+          <button type="button" onClick={() => void utils.growth.summary.invalidate({ businessId: facts.businessId })}>
+            刷新结果</button>
+        </> : <span className={row.status === '上次没成功' ? s.warning : undefined}>{row.status}</span>}
+      </div>)}
     </div>
-    {done ? <div className={s.row}>
-      <div>
-        <p role="status">模拟成功 · 没有发到平台，不计入实绩。</p>
-        <Receipt businessId={facts.businessId} publicationId={done.id} />
-      </div>
+    {status === '模拟成功' && <div className={s.row}>
       <button type="button" className={s.main} onClick={() => open('review', slot.id, platform)}>看复盘</button>
-    </div> : occupied ? <div className={s.row}>
-      <p>已有发布记录或正在等待回执，暂不重复提交。</p>
-      <button type="button" onClick={() => void utils.growth.summary.invalidate({ businessId: facts.businessId })}>刷新结果</button>
-    </div> : props.readOnly ? <div className={s.row}>
+    </div>}
+    {canPreview && (props.readOnly ? <div className={s.row}>
       <p>尚未发布，订阅后可以模拟发布。</p>
       <button type="button" onClick={() => open('works', slot.id, platform)}>查看已存稿件</button>
-    </div> : <Preview key={workItemId + platform} {...props} platform={platform} />}
+    </div> : <Preview key={workItemId + platform} {...props} platform={platform}
+      failed={status === '上次没成功'} show={value => { select(platform); setPreview({ ...value, priorId: current.receipt?.id }); }} />)}
   </>;
 }
 
@@ -75,7 +83,9 @@ export function Receipt({ businessId, publicationId }: { businessId: string; pub
   return <small>模拟回执 · 正文第 {receipt.data.contentVersion} 版 · 标题和简介第 {receipt.data.copyVersion} 版</small>;
 }
 
-function Preview({ facts, workItemId, slot, platform, open }: Props & { platform: PlatformId }) {
+function Preview({ facts, workItemId, slot, platform, open, failed, show }: Props & {
+  platform: PlatformId; failed: boolean; show: (value: Snapshot) => void;
+}) {
   const { businessId } = facts;
   const source = trpc.opc.library.useQuery({ search: '', from: null, to: null }, fresh);
   const saved = trpc.growth.workCopy.useQuery({ businessId, workItemId }, fresh);
@@ -94,35 +104,42 @@ function Preview({ facts, workItemId, slot, platform, open }: Props & { platform
   if (platform === 'youtube' && kind && kind !== 'video') return <div className={s.row}>
     <p role="alert">YouTube 需要视频作品，当前稿件不能模拟发布。</p>{edit}
   </div>;
-  if (!body || !copy?.title) return <div className={s.row}>
-    <p>{platform === 'youtube' && !body
-      ? '缺少已保存的视频脚本。请先在画布核对脚本来源和标题。'
-      : '请先在画布保存正文和标题，再来预览。'}</p>{edit}
-  </div>;
+  const form = kind === 'video' || platform === 'youtube' ? '视频脚本 · 未附成片' : kind === 'article' ? '文章' : kind === 'image_text' ? '图文' : null;
+  const label = <strong>{PLATFORMS[platform].name}{form && ' · ' + form}</strong>;
   return <>
-    <strong>{PLATFORMS[platform].name} · {kind === 'video' ? '视频脚本 · 未附成片' : kind === 'article' ? '文章' : '图文'}</strong>
-    <div className={s.preview}>
-      <div><small>正文 · 第 {body.version} 版</small><p>{body.body}</p></div>
-      <div><small>标题和简介 · 第 {copy.version} 版</small><h3>{copy.title}</h3><p>{copy.description || '未填写简介'}</p></div>
-    </div>
+    {label}
+    <ul className={s.checklist}>
+      <li>{body ? '已保存正文 · 第 ' + body.version + ' 版' : platform === 'youtube' ? '缺少已保存的视频脚本' : '缺少已保存的正文'}</li>
+      <li>{copy?.title?.trim() ? '已保存标题 · 第 ' + copy.version + ' 版' : '缺少已保存的标题'}</li>
+      <li>{copy?.description?.trim() ? '已保存简介' : '未填写简介'}</li>
+    </ul>
     <div className={s.row}>
       {edit}
-      <Confirm key={body.id + copy.id} input={{
-        businessId, workItemId, slotId: slot.id, platform, contentVersionId: body.id, copyVersionId: copy.id,
-      }} />
+      {body && copy?.title?.trim() && <button className={s.main} type="button" onClick={() => show({
+        input: { businessId, workItemId, slotId: slot.id, platform, contentVersionId: body.id, copyVersionId: copy.id },
+        form, body: body.body, bodyVersion: body.version, title: copy.title, description: copy.description, copyVersion: copy.version,
+      })}>
+        {failed ? '重新预览' : '预览模拟发布'}
+      </button>}
     </div>
   </>;
 }
+
+type Snapshot = {
+  input: PreviewInput; form: string | null; body: string | null; bodyVersion: number;
+  title: string; description: string | null; copyVersion: number;
+};
 
 type PreviewInput = {
   businessId: string; workItemId: string; platform: PlatformId; slotId: string;
   copyVersionId: string; contentVersionId: string;
 };
 
-function Confirm({ input }: { input: PreviewInput }) {
+function Confirm({ preview, cancel }: { preview: Snapshot; cancel: () => void }) {
+  const { input, form, body, bodyVersion, title, description, copyVersion } = preview;
   const utils = trpc.useUtils();
   const simulate = trpc.growth.simulatePublication.useMutation({ retry: false });
-  const [step, setStep] = useState<'ready' | 'confirm' | 'checking' | 'uncertain'>('ready');
+  const [step, setStep] = useState<'confirm' | 'checking' | 'uncertain'>('confirm');
   const pending = useRef(false);
   const key = useRef<string | null>(null);
   const submit = async () => {
@@ -140,15 +157,24 @@ function Confirm({ input }: { input: PreviewInput }) {
       pending.current = false;
     }
   };
-  if (step === 'ready') return <button className={s.main} type="button" onClick={() => setStep('confirm')}>预览模拟发布</button>;
   if (step === 'checking') return <p role="status">正在核对模拟发布记录…</p>;
-  if (step === 'uncertain') return <>
-    <p role="alert">模拟结果尚未确认。请核对会员、平台和稿件版本。</p>
-    <button type="button" onClick={submit}>重试同一次模拟</button>
-  </>;
+  if (step === 'uncertain') return <div className={s.results}>
+    <p role="alert" className={s.warning}>结果待核 · 请核对会员、平台和稿件版本。</p>
+    <div className={s.row}>
+      <button type="button" onClick={() => void utils.growth.summary.invalidate({ businessId: input.businessId })}>刷新结果</button>
+      <button type="button" onClick={submit}>重试同一次模拟</button>
+    </div>
+  </div>;
   return <>
-    <p>仅模拟向 {PLATFORMS[input.platform].name} 发布上面的版本。不会发到平台，不扣积分。</p>
-    <button type="button" onClick={() => setStep('ready')}>取消</button>
-    <button className={s.main} type="button" onClick={submit}>确认模拟发布</button>
+    <strong className={s.notice}>模拟发布 · 不会发到平台，不扣积分</strong>
+    <strong>{PLATFORMS[input.platform].name}{form && ' · ' + form}</strong>
+    <div className={s.preview}>
+      <div><small>正文 · 第 {bodyVersion} 版</small><p>{body}</p></div>
+      <div><small>标题和简介 · 第 {copyVersion} 版</small><h3>{title}</h3><p>{description || '未填写简介'}</p></div>
+    </div>
+    <div className={s.actions}>
+      <button type="button" onClick={cancel}>返回修改</button>
+      <button className={s.main} type="button" onClick={submit}>确认模拟发布</button>
+    </div>
   </>;
 }

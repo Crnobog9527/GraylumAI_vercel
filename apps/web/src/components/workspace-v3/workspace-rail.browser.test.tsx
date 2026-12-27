@@ -10,7 +10,18 @@ const shots = process.env.WORKSPACE_V3_SHOTS;
 let browser: Browser;
 let html = '';
 beforeAll(async () => {
-  html = await buildWorkspacePage();
+  html = await buildWorkspacePage(`
+    const read = trpc.growth.summary.useQuery;
+    trpc.growth.summary.useQuery = input => {
+      const result = read(input);
+      if (input.businessId !== 'rail') return result;
+      return answer({ ...result.data, today: '2026-12-30', stage: { startsOn: '2026-12-28', number: 1 },
+        slots: [28, 29, 30].map(day => ({ id: String(day), state: 'taken', plannedOn: '2026-12-' + day,
+          title: '手作' + day, workItemId: String(day), platforms: ['instagram'] })),
+        publications: [28, 29].map(day => ({ workItemId: String(day), platform: 'instagram', state: 'published', simulated: day === 28 })),
+      });
+    };
+  `);
   browser = await chromium.launch({ headless: true });
   if (shots) mkdirSync(shots, { recursive: true });
 }, 60000);
@@ -40,6 +51,8 @@ describe('the platform cards', () => {
     await browserExpect(page.getByRole('group', { name: '看哪个平台' }).getByRole('button', { name: 'TikTok' })).toHaveAttribute('aria-pressed', 'true');
     await browserExpect(current(page)).toHaveText('TikTok 复盘');
     await browserExpect(page).toHaveURL(/platform=tiktok/);
+    await browserExpect(page.getByRole('link', { name: '对话', exact: true })).toHaveAttribute('href',
+      '/app/workspace?business=sample-bakery&tab=review&platform=tiktok');
     await card(page, 'tiktok').click();
     await browserExpect(card(page, 'tiktok')).toHaveAttribute('aria-pressed', 'false');
     await browserExpect(current(page)).toHaveText('全平台复盘');
@@ -185,3 +198,40 @@ it.each([[1440, 900], [1280, 640], [1200, 800], [1024, 768], [768, 900], [390, 8
   }
   await close();
 }, 40000);
+
+it('keeps the active platform and date in the phone menu, separate from the old workspace', async () => {
+  const { page, errors, close } = await openTab(browser, html, PHONE);
+  try {
+    const address = '/app/workspace?business=sample-bakery&tab=schedule&platform=tiktok&date=2026-12-29';
+    await page.goto(ORIGIN + address);
+    await page.getByRole('button', { name: '打开导航' }).click();
+    const menu = page.getByRole('dialog');
+    await browserExpect(menu.getByRole('link', { name: '对话' })).toHaveAttribute('href', address);
+    await browserExpect(menu.getByRole('link', { name: '回到旧版' })).toHaveAttribute('href', '/app/positioning');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 12000);
+
+it('shows separate simulation and published marks, and jumps to the clicked empty day in the next month', async () => {
+  const brand = { id: 'rail', name: '手作', asOf: '2026-12-30', works: [], platforms: [
+    { platform: 'instagram', name: '手作', fans: 300, readOn: null, handle: null, weekNewFans: null },
+  ] };
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    await page.goto(URL_ + '?tab=schedule&platform=instagram');
+    const rail = page.getByRole('complementary', { name: '账号和平台' });
+    const week = rail.getByLabel('这周的安排');
+    await browserExpect(rail.getByTitle('看全部平台')).toHaveText('手手作1 个平台');
+    await browserExpect(rail.getByRole('button', { name: '切换账号' })).toHaveCSS('width', '24px');
+    await browserExpect(rail.getByRole('button', { name: '添加平台' })).toHaveCSS('height', '28px');
+    await browserExpect(week.getByTitle('12月28日已模拟').locator('i')).toHaveCSS('border-style', 'dashed');
+    await browserExpect(week.getByTitle('12月29日已发布').locator('i')).toHaveCSS('background-color', 'rgb(236, 220, 180)');
+    await browserExpect(week.getByTitle('1月1日没有安排').locator('i')).toHaveCSS('height', '22px');
+    expect((await page.getByRole('main').boundingBox())?.x).toBe(300);
+    await week.getByTitle('1月1日没有安排').click();
+    await browserExpect(page).toHaveURL(/tab=schedule&platform=instagram&date=2027-01-01$/);
+    await browserExpect(page.getByRole('status')).toHaveText('1月1日没有安排');
+    await browserExpect(page.getByRole('heading', { name: '2027年1月' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

@@ -29,16 +29,16 @@ type Click = (event: SyntheticEvent<HTMLElement>) => void;
  * 数据复盘 (both while the data review is switched on, `dataReview`) and 功能广场; 集成 is reached from 个人中心. A phone's bar keeps
  * 首页, 对话 and 个人中心, plus 资料库 and 数字分身 together where the studio is available.
  */
-export function GlobalHeader({ area, onOpenNav, end, dataReview = false, libraryHref = '/app/library' }: {
+export function GlobalHeader({ area, onOpenNav, end, dataReview = false, libraryHref = '/app/library', chatHref = '/app/positioning' }: {
   area: RailArea; onOpenNav?: () => void; end?: ReactNode; libraryHref?: string;
-  dataReview?: boolean }) {
+  chatHref?: string; dataReview?: boolean }) {
   const studio = useAvatarVideoNav();
   const at = (...areas: RailArea[]) => areas.includes(area) ? 'page' as const : undefined;
   return <header className={styles.global}>
     <Link prefetch={false} href="/app" className={styles.brand}><img src="/graylum-logo.png" alt="" />Graylum</Link>
     <button type="button" className={styles.mobileGlobalMenu} aria-label="打开导航" onClick={onOpenNav}><Grid2X2 size={17}/></button>
     <nav aria-label="全局导航" className={studio ? styles.studioNav : undefined}><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
-      <Link prefetch={false} href="/app/positioning" aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
+      <Link prefetch={false} href={chatHref} aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
       <Link prefetch={false} href={libraryHref} className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
         资料库</Link>
       {studio && <a href="/app/avatar-video" aria-current={at('avatar-video')}>数字分身</a>}

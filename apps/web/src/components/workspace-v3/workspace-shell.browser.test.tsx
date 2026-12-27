@@ -74,6 +74,8 @@ describe('whose data it is', () => {
     const { page, close } = await openTab(browser, html, { summary });
     await page.goto(URL_);
     const totals = page.getByRole('region', { name: '本月数字' });
+    await browserExpect(totals).toBeHidden();
+    await page.setViewportSize({ width: 1199, height: 900 });
     await browserExpect(totals).toContainText('暂无数据');
     expect(await totals.innerText()).not.toMatch(/0 条|还没发/);
     await close();
@@ -87,7 +89,14 @@ describe('whose data it is', () => {
     const { page, close } = await openTab(browser, html, { summary: { source: 'live', brands: [{ ...mine, works, platforms: [{ ...mine.platforms[0], readOn }] }] } });
     await page.goto(URL_);
     await browserExpect(tabs(page)).toBeVisible();
-    const text = await page.locator('body').innerText();
+    const totals = page.getByRole('region', { name: '本月数字' });
+    await browserExpect(totals).toBeHidden();
+    const cards = page.getByRole('group', { name: '各平台的账号' }).getByRole('button').first();
+    const desktop = await cards.innerText();
+    await page.setViewportSize({ width: 1199, height: 900 });
+    await browserExpect(totals).toBeVisible();
+    await browserExpect(cards).toHaveText(desktop.replace(/\s+/g, ' '), { useInnerText: true });
+    const text = (await cards.innerText()) + '\n' + (await totals.innerText());
     expect(text).toMatch(says);
     expect(text).not.toMatch(never);
     await close();

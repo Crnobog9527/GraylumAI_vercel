@@ -10,7 +10,8 @@ export type LoopPageProps = {
   readOnly?: boolean;
   onPick: (card: import('./workspace-types').PlatformId) => void;
   slotId: string | null;
-  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope) => void;
+  scheduleDate?: string | null;
+  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope, scheduleDate?: string | null) => void;
 };
 
 export const phases = [

@@ -1,93 +1,65 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useRef, useState } from 'react';
-import { addDays, coachFacts, PLATFORM_METRIC, platformActual, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
+import { PLATFORM_METRIC, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
-import type { PlatformId } from '../workspace-types';
-import { change, decision, nextSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { ReviewProgress } from './review-progress';
+import r from './review-progress.module.css';
+import { change, decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
 import s from './delivery.module.css';
-
-const num = (value: number | null) => value === null ? '—' : value.toLocaleString('zh-CN');
-
-function Weeks({ facts, platform }: { facts: GrowthSummary; platform: PlatformId }) {
-  const stage = facts.stage;
-  const goal = facts.goals.find(g => g.platform === platform);
-  if (!stage || !goal) return null;
-  const weeks = goal.weeks.map((target, i) => {
-    const start = addDays(stage.startsOn, i * 7);
-    const actual = platformActual(facts, platform, start, addDays(start, 6));
-    return { target, value: start > facts.today ? null : actual.value, complete: actual.complete };
-  });
-  const top = Math.max(1, ...weeks.map(w => Math.max(w.target, w.value ?? 0)));
-  return <div className={s.weeks}>
-    {weeks.map(({ target, value, complete }, i) => <div key={i}>
-      <span aria-hidden="true">
-        <i style={{ height: (value ?? 0) / top * 100 + '%' }} />
-        <u style={{ bottom: target / top * 100 + '%' }} />
-      </span>
-      <strong>{value !== null && !complete && '≥'}{num(value)}</strong>
-      <small>第 {i + 1} 周</small>
-      <small>目标 {num(target)}</small>
-    </div>)}
-  </div>;
-}
 
 export function Review(props: LoopPageProps) {
   const { facts, slotId, view, open } = props;
   const accounts = view.brand.platforms;
   const scope = view.platform === 'all' && accounts.length === 1 ? accounts[0]!.platform : view.platform;
   const sources = reviewSources(facts, scope);
-  const [selected, select] = useState<string | null>(null);
-  const active = selected ? sources.find(row => row.pub.id === selected)
-    : slotId ? sources.find(row => row.source.id === slotId) : sources[0];
-  const { goal } = coachFacts(facts, scope);
-  const goals = goal?.platforms.filter(g => scope === 'all' || scope === g.platform) ?? [];
+  const scopeLabel = scope === 'all' ? '全平台' : PLATFORMS[scope].name;
+  const slots = planSlots(facts, scope);
+  const works = slots.filter(row => row.workItemId);
+  const selected = works.find(row => row.id === slotId);
+  const active = sources.find(row => row.source.id === slotId);
   const prior = active && priorDecision(facts, active.pub);
-  const steps = [
-    ['定目标', goals.length ? '已确认' : '未设置'],
-    ['做事', sources.length ? '已模拟' : '等发布'],
-    ['看数据', goals.some(g => (g.value ?? 0) > 0) ? '有实绩' : '等数据'],
-    ['找差距', goals.length && goals.every(g => g.missing !== null) ? '已核对' : '待核对'],
-    ['改下一轮', prior?.state === 'accepted' ? '已采纳' : prior?.state === 'rejected' ? '不采纳' : '等你定'],
-  ];
+  const rows = works.flatMap(source => source.platforms.filter(p => scope === 'all' || p === scope)
+    .map(platform => {
+      const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
+      const live = records.find(pub => !pub.simulated && pub.state === 'published');
+      const practice = records.find(pub => pub.simulated && pub.state === 'published');
+      const status = live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
+        : records.some(pub => pub.state === 'pending' || pub.state === 'unknown') ? '结果待核' : '未发布';
+      return { source, platform, status, practice, live };
+    }));
+  if (!slotId) return <section className={s.panel}>
+    <ReviewProgress page={props} scope={scope} next={sources.some(row => priorDecision(facts, row.pub)?.state === 'accepted')} />
+    <section className={r.works}>
+      <h3>每条作品</h3>
+      {!rows.length && <p>当前计划还没有作品。</p>}
+      {rows.map(({ source, platform, status, practice, live }) => <div className={r.item} key={source.id + platform}>
+        <div><strong>{slotName(source)}</strong><small>{PLATFORMS[platform].name} · 计划 {source.plannedOn} · {status}</small></div>
+        {live && practice && <small>另有一次模拟</small>}
+        {practice || live ? <button type="button" onClick={() => open('review', source.id, platform)}>查看单条复盘</button>
+          : <button type="button" onClick={() => open('schedule', source.id, platform)}>查看排期</button>}
+      </div>)}
+    </section>
+  </section>;
   return <section className={s.panel}>
-    <ol className={s.steps}>
-      {steps.map(([name, label]) => <li key={name}><small>{name}</small><b>{label}</b></li>)}
-    </ol>
-    <div>
-      <small>{scope === 'all' ? '全平台' : PLATFORMS[scope].name} · 阶段复盘</small>
-      <h2>{props.readOnly ? '查看历史复盘'
-        : active ? '模拟发布完成，下一条只换开头试试' : '先发出一条，再看下一条改哪里'}</h2>
-      <p>模拟结果单独展示，不参与目标计算。各平台按自己的目标核对。</p>
+    <div className={s.row}>
+      <button type="button" onClick={() => open('review')}>返回平台复盘</button>
+      <small>{scopeLabel} · 阶段复盘</small>
     </div>
-    <div className={s.columns}>
-      <div className={s.stack}>
-        {goals.length === 0 && <p>这个平台还没有目标。</p>}
-        {goals.map(g => <div className={s.stack} key={g.platform}>
-          <div className={s.row}>
-            <h3>{PLATFORMS[g.platform].name} · {g.metric === 'views' ? '播放' : '展示'}目标</h3>
-            <strong>{g.value !== null && facts.stage && !platformActual(facts, g.platform,
-              facts.stage.startsOn, addDays(facts.stage.startsOn, 27)).complete && '≥'}{num(g.value)} / {num(g.target)}</strong>
-          </div>
-          <Weeks facts={facts} platform={g.platform} />
-          <small>{g.missing === null ? '实绩数据不完整，暂时无法判断差距。' :
-            g.missing === 0 ? '本阶段已达到目标。' : '离阶段目标还差 ' + num(g.missing) + ' 次。'}</small>
-        </div>)}
-      </div>
-      <div className={s.stack}>
-        <h3>模拟发布记录</h3>
-        {sources.map(({ source, pub }) => <button key={pub.id} type="button" className={s.record}
-          aria-pressed={pub.id === active?.pub.id} onClick={() => select(pub.id)}>
-          {PLATFORMS[pub.platform].name} · {source.plannedOn} 计划 · {slotName(source)}
-        </button>)}
-        {!active && <>
-            <p>{slotId || selected ? '找不到这条作品的模拟回执，请重新选择。' : '当前计划还没有成功的模拟发布。'}</p>
-            <button type="button" onClick={() => open('schedule')}>去发布排期</button>
-          </>}
-      </div>
-    </div>
+    <h2>{selected ? slotName(selected) : '这条作品已不在当前计划里'}</h2>
+    {rows.filter(row => row.source.id === slotId && row.live).map(({ platform, source }) => {
+      const actual = view.brand.works.find(w => w.id === source.workItemId)?.publications
+        .filter(p => p.platform === platform && p.status === 'published');
+      return <section key={platform}>
+        <h3>{PLATFORMS[platform].name} · 已发布</h3>
+        {actual?.length ? actual.map((post,i) => <p key={i}>{post.publishedOn} · {post.reach === null ? '暂无数据'
+          : post.reach.toLocaleString('zh-CN') + (platform === 'x' ? ' 次展示' : ' 次播放')}</p>) : <p>暂无单条数据。</p>}
+      </section>;
+    })}
+    {selected && !active && !rows.some(row => row.source.id === slotId && row.live) &&
+      <button type="button" onClick={() => open('schedule', slotId)}>去发布排期</button>}
     {active && <div className={s.comparison}>
       <div className={s.stack}>
         <h3>从这条看出来的</h3>

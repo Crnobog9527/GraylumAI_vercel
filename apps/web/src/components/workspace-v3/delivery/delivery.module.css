@@ -34,15 +34,23 @@
 .preview :is(h3, p) { margin-top: 6px; }
 
 .toolbar { padding: 10px 16px; border-bottom: 1px solid #ededed; }
-.toolbar h2 { font-size: 16px; margin: 0 auto 0 0; font-variant-numeric: tabular-nums; }
-.toolbar button { min-height: 32px; padding: 0 9px; }
+.toolbar h2 { font-size: 16px; margin: 0 4px 0 0; font-variant-numeric: tabular-nums; }
+.toolbar button { min-height: 28px; padding: 0 9px; }
+.toolbar button.arrow { width: 28px; padding: 0; }
+.legend, .legend span { display: flex; align-items: center; gap: 4px; }
+.legend { flex-wrap: wrap; gap: 6px 10px; color: #55524c; font-size: 12px; }
+.legend:first-of-type { margin-left: auto; }
+.legend i { display: grid; place-content: center; width: 14px; height: 14px; border-radius: 4px; border: 1px solid #aaa; background: #f6f5f3; }
+.legend .planned { border-style: dashed; background: #f9f8f7; }
+.legend + .legend { padding-left: 10px; border-left: 1px solid #ebe8e0; }
+.view .warning { color: #9a4320; }
 .switch { display: inline-flex; gap: 2px; background: #f4f4f5; padding: 2px; border-radius: 8px; }
 .switch button { background: transparent; border-color: transparent; }
 .switch button[aria-pressed='true'] { background: #fff; border-color: #e6e6e6; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); line-height: 1.5; }
 .days > span { padding: 8px 10px; color: #6b6b6b; font-size: 12px; }
 .day {
-  display: flex; flex-direction: column; gap: 4px; padding: 6px; min-height: 92px;
+  display: flex; flex-direction: column; gap: 4px; padding: 6px; min-height: 104px;
   border-top: 1px solid #ededed; border-right: 1px solid #ededed;
 }
 .day:nth-child(7n) { border-right: none; }
@@ -50,14 +58,39 @@
 .day[aria-current='date'] { background: #fffcf3; }
 .day time { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; }
 .day[aria-current='date'] time { background: #ffbb17; font-weight: 600; color: #262626; }
+.day[data-selected='true'] { box-shadow: inset 0 0 0 2px #cdb274; }
 .view .chip {
-  display: flex; min-height: 28px; width: 100%; gap: 5px; padding: 3px 6px; border: 1px dashed #aaa;
-  text-align: left; justify-content: flex-start; font-size: 12px; border-radius: 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; height: 47px; min-width: 0; width: 100%; padding: 4px 8px 5px;
+  text-align: left; font-size: 12px; border-radius: 8px; border-style: solid; line-height: 1.4;
 }
-.chip :is(b, svg) { flex: none; }
-.chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.view .chip[data-done='true'] { border-style: solid; border-color: #d9bd7f; background: #faf4e5; }
+.view .chip[data-planned='true'] { border-style: dashed; }
+.view .chip:hover { filter: brightness(.97); }
+.chipHeader, .icons { display: flex; align-items: center; gap: 2px; }
+.chipHeader b { font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; }
+.chipHeader > svg { flex: none; }
+.icons { margin-left: auto; min-width: 0; }
+.icons svg { min-width: 0; }
+.chipTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .view .chip[aria-pressed='true'] { box-shadow: inset 0 0 0 1px #262626; }
+
+.dialog {
+  margin: auto; padding: 0; width: min(1040px, 100%); max-width: calc(100vw - 24px); max-height: 92dvh;
+  border: 0; border-radius: 18px; background: white; color: #262626; overscroll-behavior: contain;
+}
+.dialog::backdrop { background: #18181855; }
+.dialog > header {
+  display: flex; align-items: center; gap: 16px; height: 54px; padding: 0 20px;
+  border-bottom: 1px solid #ebe8e0; justify-content: space-between;
+}
+.dialog > header strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dialog > header button { padding: 0; flex: none; width: 34px; border: 0; }
+.dialogBody { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; padding: 16px 20px 20px; font-size: 14px; }
+.results { display: grid; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #faf9f6; }
+.results > .row + .row { border-top: 1px solid #ebe8e0; padding-top: 12px; }
+.results [aria-pressed='true'] { font-weight: 600; }
+.checklist { margin: 0; padding-left: 18px; display: grid; gap: 6px; list-style: disc; }
+.notice { position: sticky; top: 0; background: #fbf6e9; color: #665020; border-radius: 12px; padding: 12px 14px; }
+.actions { position: sticky; bottom: 0; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 10px 0; background: #fff; }
 
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 8px; }
 .steps li { display: grid; align-content: start; gap: 1px; border-top: 3px solid #d9bd7f; padding-top: 8px; }
@@ -81,18 +114,25 @@
   .steps { gap: 4px; font-size: 12px; }
   .day { padding: 2px; min-height: 72px; }
   .days > span { text-align: center; padding: 6px 0; }
-  .view .chip { min-height: 34px; padding: 3px; justify-content: center; }
-  .chip :is(b, span) { display: none; }
+  .view .chip { grid-template-columns: minmax(0, 1fr); padding: 3px; }
+  .chip .chipTitle { display: none; }
+  .chipHeader { display: grid; grid-template-columns: auto minmax(0,1fr); justify-items: center; gap: 2px 0; }
+  .chipHeader b { font-size: 10px; }
+  .chipHeader b:first-child { grid-column: 1 / -1; }
+  .icons { grid-column: 1 / -1; margin: auto; max-width: 100%; gap: 1px; }
+  .compactList small { flex: none; margin-left: auto; }
+  .legend:first-of-type { margin-left: 0; }
+  .legend + .legend { border: 0; padding: 0; }
   .toolbar { padding: 8px; }
 }
 @container (max-width: 380px) {
-  .chip[data-done='true'] svg:last-of-type { display: none; }
+  .chipHeader > svg { width: 10px; height: 10px; }
+  .chipHeader b { max-width: 100%; }
+  .day { padding: 1px; }
+  .view .chip { padding: 1px; }
   .toolbar h2 { width: 100%; }
   .steps b { font-size: 11px; }
 }
-.legend, .legend span { display: flex; align-items: center; gap: 6px; }
-.legend { flex-wrap: wrap; gap: 8px 18px; color: #555; font-size: 12px; }
-.legend i { width: 9px; height: 9px; border-radius: 3px; }
 .comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 20px; border-top: 1px solid #e6e6e6; padding-top: 20px; }
 .evidence { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 14px; font-size: 14px; }
 .evidence dt { color: #666; }

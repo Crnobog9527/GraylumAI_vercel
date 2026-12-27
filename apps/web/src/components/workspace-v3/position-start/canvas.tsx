@@ -28,9 +28,12 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation }: P
     window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: active }));
   }, [active]);
   useEffect(() => () => {
-    window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: null }));
+    // A replacement canvas may already be showing when the previous canvas's effects clean up.
+    if (!document.querySelector('[data-position-step]')) {
+      window.dispatchEvent(new CustomEvent('workspace-position-step', { detail: null }));
+    }
   }, []);
-  return <div className={s.flow}>
+  return <div className={s.flow} data-position-step={active}>
     <div className={s.track}>
       <div className={s.modes} role="group" aria-label="画布展开方式">
         <button type="button" aria-pressed={!all} onClick={() => expand(false)}>只展开当前</button>

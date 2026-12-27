@@ -1,92 +1,122 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useState } from 'react';
-import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, TriangleAlert, X } from 'lucide-react';
 import type { LoopPageProps } from '../loop-page';
 import { directionColor } from '../positioning/month-grid';
 import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
-import { calendar, planSlots, shift, slotName, type Slot } from './plan';
+import { calendar, deliveryRows, planSlots, priorityRow, shift, slotName, type Slot } from './plan';
 import { PublishPanel } from './publish';
 import { Review } from './review';
 import s from './delivery.module.css';
 
 export function DeliveryCanvas(props: LoopPageProps) {
   const { view, facts, slotId } = props;
-  const key = [facts.businessId, view.platform, view.tab, slotId, props.readOnly].join(':');
+  const key = [facts.businessId, view.platform, view.tab, slotId, props.scheduleDate, props.readOnly].join(':');
   if (view.brand.id !== facts.businessId) return null;
   return <div className={s.view} key={key}>
     {view.tab === 'schedule' ? <Schedule {...props} /> : <Review {...props} />}
   </div>;
 }
 
-function Schedule(props: LoopPageProps) {
-  const { facts, slotId, open, view } = props;
-  const slots = planSlots(facts, view.platform);
-  const directions = [...new Set(slots.flatMap(row => row.direction ? [row.direction] : []))];
-  const [picked, pick] = useState(slotId);
-  const slot = slots.find(row => row.id === picked);
-  const [day, setDay] = useState(slot?.plannedOn ?? facts.today);
-  const [weekly, setWeekly] = useState(false);
-  const dates = calendar(day, weekly);
-  const period = weekly ? '周' : '个月';
-  const select = (row: Slot) => {
-    setDay(row.plannedOn);
-    pick(row.id);
-    requestAnimationFrame(() => document.getElementById('delivery-selection')?.focus());
-  };
-  return <>
-    {slot && <section className={s.panel} id="delivery-selection" tabIndex={-1} aria-label="作品卡" key={slot.id}>
-      <div className={s.row}>
-        <strong>计划 {slot.plannedOn} · {slotName(slot)}</strong>
-        <button type="button" onClick={() => pick(null)}>收起作品卡</button>
-      </div>
+function WorkDialog({ slot, close, ...props }: LoopPageProps & { slot: Slot; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} className={s.dialog} aria-label="作品卡" onCancel={event => { event.preventDefault(); close(); }}>
+    <header>
+      <strong>{slotName(slot)}</strong>
+      <button type="button" aria-label="收起作品卡" onClick={close}><X size={18} /></button>
+    </header>
+    <div className={s.dialogBody}>
+      <small>计划 {slot.plannedOn} · {slot.direction || '待定方向'} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
       {slot.workItemId
         ? <PublishPanel {...props} slot={slot} workItemId={slot.workItemId} />
         : props.readOnly ? <p>尚未开始，订阅后可以创建作品。</p> : <div className={s.row}>
           <p>还没开始。先选题、写稿，保存后再模拟发布。</p>
-          <button type="button" className={s.main} onClick={() => open('topics', slot.id)}>就做这条</button>
+          <button type="button" className={s.main} onClick={() => props.open('topics', slot.id)}>就做这条</button>
         </div>}
-    </section>}
+    </div>
+  </dialog>;
+}
+
+function monthDay(day: string) {
+  return Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日';
+}
+
+function Schedule(props: LoopPageProps) {
+  const { facts, slotId, open, view, scheduleDate } = props;
+  const slots = planSlots(facts, view.platform);
+  const directions = [...new Set(planSlots(facts, 'all').flatMap(row => row.direction ? [row.direction] : []))];
+  const [picked, pick] = useState(slotId);
+  const slot = slots.find(row => row.id === picked);
+  const [day, setDay] = useState(slot?.plannedOn ?? scheduleDate ?? facts.today);
+  const [weekly, setWeekly] = useState(false);
+  const dates = calendar(day, weekly);
+  const period = weekly ? '周' : '个月';
+  const empty = day === scheduleDate && !slots.some(row => row.plannedOn === day);
+  return <>
+    {slot && <WorkDialog key={slot.id} {...props} slot={slot} close={() => pick(null)} />}
     {picked && !slot && <p role="status">这条安排已更改或不在当前平台，重新选一条吧。</p>}
+    {empty && <p role="status">{monthDay(day)}没有安排</p>}
     {!slots.length && <div className={s.row}>
       <p>这个平台还没有发布计划。</p>
       <button type="button" onClick={() => open('goals')}>去目标页</button>
     </div>}
     <section className={s.calendar} aria-label="发布排期表">
       <header className={s.toolbar}>
-        <h2>{weekly ? dates[0] + ' – ' + dates[6] : day.slice(0, 4) + '年' + Number(day.slice(5, 7)) + '月'}</h2>
-        <button type="button" aria-label={'上一' + period} onClick={() => setDay(shift(day, weekly, -1))}>
+        <h2>{weekly ? monthDay(dates[0]!) + ' – ' + monthDay(dates[6]!) : day.slice(0, 4) + '年' + Number(day.slice(5, 7)) + '月'}</h2>
+        <button className={s.arrow} type="button" aria-label={'上一' + period} onClick={() => setDay(shift(day, weekly, -1))}>
           <ChevronLeft size={16} /></button>
-        <button type="button" aria-label={'下一' + period} onClick={() => setDay(shift(day, weekly, 1))}>
+        <button className={s.arrow} type="button" aria-label={'下一' + period} onClick={() => setDay(shift(day, weekly, 1))}>
           <ChevronRight size={16} /></button>
         <button type="button" onClick={() => setDay(facts.today)}>今天</button>
-        <small>虚线是计划 · ✓ 模拟成功</small>
+        <div className={s.legend} aria-label="内容方向">
+          {Array.from(new Set(slots.map(row => row.direction))).map(direction => {
+            const color = directionColor(direction, directions);
+            return <span key={direction ?? ''}>
+              <i style={{ background: color.done, borderColor: color.border }} />{direction || '待定方向'}
+            </span>;
+          })}
+        </div>
+        <div className={s.legend} aria-label="发布状态">
+          <span><i className={s.planned} />计划</span>
+          <span><i><Check size={12} /></i>已发布</span>
+          <span><i className={s.planned}><Check size={12} /></i>模拟</span>
+          <span className={s.warning}><TriangleAlert size={14} />要处理</span>
+        </div>
         <span className={s.switch}>
           <button type="button" aria-pressed={!weekly} onClick={() => setWeekly(false)}>月</button>
           <button type="button" aria-pressed={weekly} onClick={() => setWeekly(true)}>周</button>
         </span>
       </header>
-      {slots.length > 0 && <div className={s.legend} aria-label="内容方向">
-        {Array.from(new Set(slots.map(row => row.direction))).map(direction =>
-          <span key={direction ?? ''}><i style={{ background: directionColor(direction, directions) }} />{direction || '待定方向'}</span>)}
-      </div>}
       <div className={s.days}>
         {Array.from('一二三四五六日').map(d => <span key={d}>周{d}</span>)}
         {dates.map(date => <div key={date} className={s.day} data-out={!weekly && date.slice(0, 7) !== day.slice(0, 7)}
-          aria-current={date === facts.today ? 'date' : undefined}>
+          data-selected={date === scheduleDate} aria-current={date === facts.today ? 'date' : undefined}>
           <time dateTime={date}>{Number(date.slice(8))}</time>
           {slots.filter(row => row.plannedOn === date).map(row => {
-            const platforms = row.platforms.filter(p => view.platform === 'all' || view.platform === p);
-            const done = platforms.every(platform => facts.publications.some(p => p.simulated && p.state === 'published'
-              && p.workItemId === row.workItemId && p.platform === platform));
-            const title = [date, platforms.map(p => PLATFORMS[p].name).join('、'), slotName(row), done ? '模拟成功' : '计划'].join(' · ');
+            const targets = deliveryRows(facts, row, view.platform);
+            const status = priorityRow(targets)?.status ?? '计划';
+            const done = status === '模拟成功' || status === '已发布';
+            const warning = !done && status !== '计划';
+            const color = directionColor(row.direction, directions);
+            const title = [date, targets.map(t => PLATFORMS[t.platform].name).join('、'), slotName(row), status].join(' · ');
             return <button type="button" className={s.chip} key={row.id} aria-label={title} title={title}
-              style={{ borderInlineStart: `3px solid ${directionColor(row.direction, directions)}` }}
-              data-done={done} aria-pressed={picked === row.id} onClick={() => select(row)}>
-              {done ? <Check size={14} /> : <b>计划</b>}
-              <PlatformIcon platform={platforms[0]!} size={13} /><span>{slotName(row)}</span>
+              style={{ background: status === '已发布' ? color.done : color.plan, color: warning ? '#9a4320' : color.text,
+                borderColor: warning ? '#b4532a' : color.border }}
+              data-planned={status === '计划' || status === '模拟成功'} aria-pressed={picked === row.id} onClick={() => pick(row.id)}>
+              <span className={s.chipHeader}>
+                {done ? <Check size={14} /> : warning ? <TriangleAlert size={14} /> : null}
+                <b>{status === '模拟成功' ? '模拟' : warning ? '要处理' : status}</b>
+                <span className={s.icons}>{targets.map(t => <PlatformIcon key={t.platform} platform={t.platform} size={13} />)}</span>
+              </span>
+              <span className={s.chipTitle}>{slotName(row)}</span>
             </button>;
           })}
         </div>)}
@@ -94,8 +124,9 @@ function Schedule(props: LoopPageProps) {
     </section>
     <div className={s.compactList}>
       {slots.filter(row => dates.includes(row.plannedOn)).map(row =>
-        <button type="button" key={row.id} onClick={() => select(row)} aria-pressed={row.id === picked}>
+        <button type="button" key={row.id} onClick={() => pick(row.id)} aria-pressed={row.id === picked}>
           <time dateTime={row.plannedOn}>{row.plannedOn.slice(5)}</time>{slotName(row)}
+          <small>{priorityRow(deliveryRows(facts, row, view.platform))?.status}</small>
         </button>)}
     </div>
     <small>计划日期只作提醒，不会自动发布。按 {facts.stage?.timeZone ?? 'UTC'} 显示。</small>

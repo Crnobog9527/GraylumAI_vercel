@@ -22,17 +22,16 @@ export function AccountRail({ onAll, loop, ...cards }: PlatformCardsProps & { on
         <button type="button" className={styles.all} aria-pressed={scope === 'all'} title="看全部平台" onClick={onAll}>
           <i aria-hidden="true">{Array.from(brand.name)[0] ?? ''}</i>
           <span><b>{brand.name}</b>
-            <small>{one ? <><ChevronLeft size={13} aria-hidden="true" />看全部平台</>
+            <small>{count === 1 ? '1 个平台' : one ? <><ChevronLeft size={13} aria-hidden="true" />看全部平台</>
               : `${count} 个平台${fans.value === null ? '' : ` · ${formatNumber(fans.value)} 粉丝${covered}`}`}</small></span>
         </button>
         {loop && <button type="button" className={styles.swap} onClick={() => loop.open('topics')}>
           <Plus size={14} aria-hidden="true" />新作品</button>}
         <button type="button" aria-label="切换账号" className={styles.swap} data-brand-button=""
           aria-haspopup="dialog" onClick={() => workspaceHistory.openSheet('brands')}>
-          <ChevronsUpDown size={14} aria-hidden="true" />{!loop && '切换账号'}</button>
+          <ChevronsUpDown size={16} aria-hidden="true" /></button>
       </div>
-      <PlatformCards {...cards} />
-      {loop && <WeekRail {...loop} />}
+      <PlatformCards {...cards}>{loop && <WeekRail {...loop} />}</PlatformCards>
     </aside>
   );
 }

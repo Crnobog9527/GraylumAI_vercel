@@ -100,7 +100,11 @@ it.each([1440, 360])('keeps positioning through review and the next topic in the
     expect(await overflow()).toBe(0);
     await click('采用这个安排');
     await click('确认计划和第一条');
-    await ui(page.getByRole('region', { name: 'AI 教练' })).toContainText('这周做这 3 条');
+    await ui(page.getByRole('region', { name: 'AI 教练' })).toContainText(/这周要拿到 .+ 次播放，就做这 3 条/);
+    await page.getByRole('list', { name: '阶段路线' }).getByRole('button').nth(2).click({ timeout: 5000 });
+    await ui(page.getByText('还没到这个阶段')).toBeVisible();
+    await ui(page.getByText('大概要做的事')).toBeVisible();
+    await click('返回当前阶段');
     await ui(page.getByRole('region', { name: 'Instagram 四周播放' })).toContainText('第 4 周');
     await ui(page).toHaveURL(url);
     if (process.env.WORKSPACE_V3_SHOTS) {

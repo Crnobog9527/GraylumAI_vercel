@@ -114,6 +114,9 @@ it('opens the local summary before the full text and returns to the diagnostic w
     }));
     await page.getByRole('button', { name: '预览定位' }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '2');
+    const rail = page.getByLabel('定位进度');
+    await ui(rail).toContainText('1 / 5');
+    expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(700);
     await page.getByRole('button', { name: '查看定位与执行方案', exact:true }).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '3');
     await page.getByRole('button', { name: '查看完整报告', exact:true }).click();
@@ -123,6 +126,8 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
     await page.getByRole('button', {name:'返回当前步骤'}).click();
     await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
+    await ui(rail).toContainText('3 / 5');
+    await ui(rail.locator('[data-done=true]')).toHaveCount(3);
     await page.getByRole('button', {name:'取消'}).click();
     await ui(page.locator('body')).toHaveAttribute('data-position', '1');
     expect(await writes(page)).toEqual([]);

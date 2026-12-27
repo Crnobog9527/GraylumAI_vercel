@@ -50,7 +50,7 @@ function PlatformCard({ account, brand, asOf, on, small, onPick }: {
 }
 
 /** One card per connected platform, with the dates the month's numbers cover and, last, the way to add a platform. */
-export function PlatformCards({ brand, asOf, scope, onPick }: PlatformCardsProps) {
+export function PlatformCards({ brand, asOf, scope, onPick, children }: PlatformCardsProps & { children?: React.ReactNode }) {
   const connected = brand.platforms.map(account => account.platform);
   return (
     <>
@@ -60,6 +60,7 @@ export function PlatformCards({ brand, asOf, scope, onPick }: PlatformCardsProps
           <PlatformCard key={account.platform} account={account} brand={brand} asOf={asOf} on={scope === account.platform}
             small={brand.platforms.length > 2} onPick={() => onPick(account.platform)} />
         ))}
+        {children}
         {PLATFORM_IDS.some(id => !connected.includes(id)) && (
           <button type="button" className={styles.add} onClick={() => workspaceHistory.openSheet('platforms')}>
             <Plus size={15} aria-hidden="true" />添加平台</button>

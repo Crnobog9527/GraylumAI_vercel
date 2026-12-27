@@ -27,6 +27,18 @@ export function viewFromCard(now: { tab: WorkspaceTab | null; platform: Platform
   return { tab: now.tab, platform: now.platform === card ? 'all' : card };
 }
 
-export function workspaceHref({ businessId, tab, platform }: { businessId: string; tab: WorkspaceTab; platform: PlatformScope }) {
-  return `${WORKSPACE_PATH}?${new URLSearchParams({ business: businessId, tab, platform })}`;
+export function calendarDate(value?: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  if (value.startsWith('0000-') || value.startsWith('9999-')) return null;
+  const day = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(value) ? value : null;
+}
+
+export function workspaceHref({ businessId, tab, platform, scheduleDate }: {
+  businessId: string; tab: WorkspaceTab; platform: PlatformScope; scheduleDate?: string | null;
+}) {
+  const params = new URLSearchParams({ business: businessId, tab, platform });
+  const date = tab === 'schedule' && calendarDate(scheduleDate);
+  if (date) params.set('date', date);
+  return `${WORKSPACE_PATH}?${params}`;
 }

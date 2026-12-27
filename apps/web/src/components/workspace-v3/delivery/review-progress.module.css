@@ -1,0 +1,18 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.steps {display:grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap:8px; }
+.steps li {display:grid; gap:2px; padding-top:8px; border-top:5px solid #ebe8e0; }
+.steps li[data-state=done] { border-color:#d9bd7f; }
+.steps li[data-state=waiting] { border-top: 3px dashed #d9bd7f; padding-top:10px; }
+.steps b {font-size:14px; font-weight:600;}
+.overview {display:grid;grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:28px;align-items:start;}
+.facts {display:grid;gap:18px;border-left:1px solid #e9e6de;padding-left:28px;}
+.facts section, .works, .item div {display:grid;gap:5px;min-width:0;}
+.facts p, .tip p {font-size:14px;line-height:1.6;}
+.tip {background:#fbf6e9;padding:16px 18px;border-radius:12px;}
+.item {display:flex;align-items:center;justify-content:space-between;min-height:62px;gap:10px;border-top:1px solid #eee;font-size:14px;}
+.item button {flex:none;}
+@container (max-width: 720px) {
+  .overview {grid-template-columns:minmax(0,1fr);}
+  .facts {padding-left:0;border:0;}
+  .steps b {font-size:12px;}
+}
