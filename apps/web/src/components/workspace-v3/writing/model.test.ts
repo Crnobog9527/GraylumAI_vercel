@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
 import { planSlots, type Slot } from '../delivery/plan';
-import { copyPatch, findWork, startIssue, suggestions, titleIdeas } from './model';
+import { copyPatch, findWork, planTitle, withWorkNames, startIssue, suggestions, titleIdeas } from './model';
 
 const slot: Slot = {
   id: 'slot', plannedOn: '2026-12-30', title: '如何种好薄荷', direction: null,
@@ -60,4 +60,19 @@ it('explains a rejected creation and reports uncertainty only for unknown errors
   expect(startIssue(Error('GROWTH_PLATFORM_MISMATCH'))).toContain('平台账号');
   expect(startIssue(Error('GROWTH_NOT_FOUND'))).toContain('计划或作品');
   expect(startIssue(Error('TIMEOUT'))).toContain('还没确认');
+});
+
+it('keeps report matching on the planned title while displaying only active same-brand work names', () => {
+  const work = { workItemId: 'w', title: '新名', contentType: 'article', content: [], sourceAvailable: true };
+  const library = { businesses: [
+    { businessId: 'other', accounts: [{ items: [{ ...work, title: '其他品牌' }] }] },
+    { businessId: 'b', accounts: [{ items: [work, { ...work, workItemId: 'd', deleted: true }] }] },
+  ] };
+  const taken = { ...slot, state: 'taken', workItemId: 'w' };
+  const facts = { businessId: 'b', slots: [slot, taken, { ...taken, title: null }, { ...taken, workItemId: 'd' }] } as GrowthSummary;
+  const view = withWorkNames(facts, library);
+  expect(view.slots.map(row => row.title)).toEqual([slot.title, '新名', '新名', slot.title]);
+  expect(view.slots.map(planTitle)).toEqual([slot.title, slot.title, undefined, slot.title]);
+  expect(facts.slots[1]?.title).toBe(slot.title);
+  expect(withWorkNames(facts, undefined)).toBe(facts);
 });

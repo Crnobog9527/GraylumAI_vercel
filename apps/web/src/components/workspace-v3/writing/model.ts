@@ -22,6 +22,27 @@ export function findWork(library: Library | undefined, businessId: string, workI
     .flatMap(a => a.items).find(i => i.workItemId === workItemId && !i.deleted && !i.archived);
 }
 
+// Project names onto a view only. The original slot still controls report matching
+// and the cached growth summary remains untouched.
+export function withWorkNames(facts: GrowthSummary, library: Library | undefined): GrowthSummary {
+  const brand = library?.businesses.find(b => b.businessId === facts.businessId);
+  if (!brand) return facts;
+  const names = new Map<string, string>();
+  for (const account of brand.accounts) {
+    for (const item of account.items) {
+      if (!item.archived && !item.deleted && item.title?.trim()) names.set(item.workItemId, item.title);
+    }
+  }
+  return { ...facts, slots: facts.slots.map(slot => {
+    const title = slot.workItemId && names.get(slot.workItemId);
+    return title && title !== slot.title ? { ...slot, planTitle: slot.title, title } : slot;
+  }) };
+}
+
+export function planTitle(slot: Slot & { planTitle?: string | null }) {
+  return (slot.planTitle === undefined ? slot.title : slot.planTitle)?.trim();
+}
+
 export function suggestions(facts: GrowthSummary, slot: Slot, scope: PlatformScope) {
   return facts.tries.filter(t => t.state === 'accepted' && slot.platforms.includes(t.platform) && (scope === 'all' || t.platform === scope)
     && (t.targetSlotId ? t.targetSlotId === slot.id && (!t.targetWorkItemId || t.targetWorkItemId === slot.workItemId)
