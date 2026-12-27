@@ -225,11 +225,12 @@ it('retries the temporary error and opens the current report after an earlier 40
   }
 });
 
-it.each(['YouTube', 'YouTube（' + '陶'.repeat(391) + '）'])('accepts a plan from a 400-character simulated topic, case %#', async platform => {
+it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391) + '）'])('accepts a plan from a 400-character simulated topic, case %#', async platform => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent(platform));
+    await ui(page.getByText('本次模拟只安排 YouTube，其他平台不会建计划。')).toBeVisible();
     await click('查看首月目标和计划');
     await click('确认目标，预览计划');
     await ui(page.locator('[data-first-month]')).toContainText('YouTube · 首月计划');

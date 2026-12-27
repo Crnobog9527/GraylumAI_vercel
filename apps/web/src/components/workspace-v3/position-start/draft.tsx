@@ -99,6 +99,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
+  const platformField = useRef<HTMLTextAreaElement>(null);
   const [checked, setChecked] = useState('');
   const [focus, setFocus] = useState('');
   const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify);
@@ -193,7 +194,8 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
         <h3>{title}</h3>
         {fields.filter(row => row.step.id === id).map(row => (
           <label key={row.key} data-active={active?.key === row.key}>{row.field.title}
-            <textarea aria-label={row.field.title} value={row.value} rows={1} maxLength={400} readOnly={row.readOnly} disabled={row.disabled}
+            <textarea ref={simulation && row.field.id === 'platform' ? platformField : undefined}
+              aria-label={row.field.title} value={row.value} rows={1} maxLength={400} readOnly={row.readOnly} disabled={row.disabled}
               placeholder={active?.key === row.key ? '正在聊这一项' : '还没聊到'}
               onFocus={() => setFocus(row.key)} onChange={e => row.update(e.target.value)} />
           </label>
@@ -226,6 +228,14 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
     {message && <p role="status">{message}</p>}
   </>;
   return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
+    editPlatform={() => {
+      const row = fields.find(item => item.field.id === 'platform');
+      if (!row || row.disabled) return;
+      setEditing(row.step.id);
+      notify('');
+      platformField.current?.focus();
+      platformField.current?.select();
+    }}
     form={form} coach={coach} editing={!!edit || !!pending || !!editing} /> : <PositionCanvas current={1} nodes={[form]} coach={coach} />;
 }
 

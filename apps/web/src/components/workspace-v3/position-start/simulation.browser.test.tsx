@@ -16,7 +16,7 @@ const client = `
   const info = {}, states = {}, readers = new Set();
   const rows = [
     [['goal','目标','找第一批观众'],['topic','赛道与内容','手作'],['audience','人群','陶艺初学者']],
-    [['platform','平台','YouTube'],['reference','对标','用户填写的对标']],
+    [['platform','平台',opts.get('platformText') || 'YouTube'],['reference','对标','用户填写的对标']],
     [['limits','投入与限制','一周两小时'],['resources','已有条件','手机']]
   ];
   const steps = rows.map((row, i) => {
@@ -276,6 +276,31 @@ it('never offers the regular template during a simulation permission retry', asy
     await start.click();
     await ui(page.getByLabel('人群')).toHaveValue('陶艺初学者');
     expect(await writes(page)).toMatchObject([{ registration: 'sim-blank-seven' }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
+  'keeps %s editable before publishing and accepts a corrected YouTube entry', async platform => {
+  const { page, close, errors } = await load('platformText=' + encodeURIComponent(platform));
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await ui(page.getByRole('alert')).toContainText('模拟只安排 YouTube，请先修改「平台」这一项');
+    await ui(button('预览定位')).toBeDisabled();
+    await ui(button('确认定稿')).toHaveCount(0);
+    await button('修改平台').click();
+    const field = page.getByLabel('平台', { exact: true });
+    await ui(field).toBeEditable();
+    await ui(field).toBeFocused();
+    await field.fill('YouTube，主要发教程');
+    expect(await writes(page)).toEqual([]);
+    // Reopen the corrected, confirmed draft.
+    await page.goto('https://staging.example.test/app/workspace?platformText=' + encodeURIComponent('YouTube，主要发教程'));
+    await button('预览定位').click();
+    await ui(page.getByText(/本次模拟只安排 YouTube/)).toBeVisible();
+    await button('确认定稿').click();
+    await ui(button('归到账号')).toBeVisible();
+    expect(await writes(page)).toMatchObject([{ action: 'publish' }]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

@@ -4,7 +4,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ConfirmedPlan } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { trpc } from '@/trpc/client';
-import type { localPosition } from '../position-start/simulation';
+import { supportsSimulatedPlan, type localPosition } from '../position-start/simulation';
 import s from './goals.module.css';
 import { accountDisplayName } from '../platforms';
 import { localNodes, localResults, PositionCanvas } from '../position-start/canvas';
@@ -56,7 +56,8 @@ export function LocalPlan({ draftId, version, position, busy, canPlan, reconfirm
         <p>对标 · {position.reference}</p><p>投入与限制 · {position.limits}</p><p>已有条件 · {position.resources}</p>
       </details>
     <h3>选择平台账号</h3>
-      {!/^youtube(?:$|[\s（(：:])/i.test(position.platform) ? <p>当前模拟仅支持 YouTube。</p> :
+      <p>本次模拟只安排 YouTube，其他平台不会建计划。</p>
+      {!supportsSimulatedPlan(position.platform) ? <p>当前模拟仅支持 YouTube。</p> :
         accounts.length > 1 ? <p>找到多个 YouTube 账号，无法确定归属。</p> :
           !accounts.length ? <>
             <p>在当前品牌下新建一个练习账号，不会连接外部平台。</p>
