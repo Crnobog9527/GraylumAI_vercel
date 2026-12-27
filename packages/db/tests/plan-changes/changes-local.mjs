@@ -1,12 +1,15 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
+import {registerHooks} from 'node:module';
 import {Client} from 'pg';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {brand} from '../platform-position/delivery.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
+registerHooks({resolve:(spec,context,next)=>next(/\/shared\/growth\//.test(context.parentURL??'') && /^\.\/\w+$/.test(spec) ? spec+'.ts' : spec,context)});
+const {planDirect,planIntent,planCalendar,planReview,planConfirmation,planReceipt}=await import('../../../api/src/shared/growth/planChanges.ts');
 const db=await localDb();
 const c=db.client;
 const query=(sql,args=[])=>c.query(sql,args);
@@ -44,8 +47,15 @@ try {
   const baseline=await balances();
   const preview=p=>call('plan_preview',p);
   const prepare=async p=>{
-    const {previewHash,trialIds}=await preview(p);
-    return {...p,requestId:id(),previewHash,trialIds};
+    const v=planReview.parse(await call('plan_review',planIntent.parse(p)));
+    const trialIds=v.trials.map(t=>t.id);
+    const raw=await preview(p);
+    assert.equal(v.previewHash,raw.previewHash);
+    assert.deepEqual(trialIds,raw.trialIds);
+    assert.deepEqual(v.changes.map(x=>x.slotId).sort(),Object.keys(raw.targets).sort());
+    assert.deepEqual(v.goals,raw.goals.map(({platform,weeks})=>({platform,weeks})));
+    assert.equal(v.undoOf,p.undoOf??null);
+    return planConfirmation.parse({...p,requestId:id(),previewHash:v.previewHash,trialIds});
   };
   const submit=(p,conn)=>call('plan_confirm',p,conn);
   const save=async p=>submit(await prepare(p));
@@ -62,7 +72,10 @@ try {
   const request=await prepare(initial);
   await query('commit');
   assert.equal((await readStage()).plan_revision,0);
-  const saved=await submit(request);
+  const saved=planReceipt.parse(await submit(request));
+  assert.equal(planIntent.safeParse({...initial,actorId:a}).success,false);
+  assert.equal(planIntent.safeParse({...initial,changes:[add(other),add(other)]}).success,false);
+  assert.equal(planConfirmation.safeParse({...request,trialIds:[other,other]}).success,false);
   assert.deepEqual(await submit(request),saved);
   const lookup=()=>rpc(c,'growth_plan_receipt',a,businessId,request.requestId);
   assert.deepEqual(await lookup(),saved);
@@ -70,8 +83,9 @@ try {
   await assert.rejects(rpc(c,'growth_plan_receipt',a,id(),request.requestId),/NOT_FOUND/);
   const swap=await save(plan([edit(slotId,{...fields,plannedOn:next,reminderEnabled:false},1),edit(other,fields,1)],1));
   assert.equal((await row(slotId)).reminder_enabled,false);
-  const calendar=()=>rpc(c,'growth_plan_calendar',a,businessId,stageId);
+  const calendar=async()=>planCalendar.parse(await rpc(c,'growth_plan_calendar',a,businessId,stageId));
   const month=await calendar();
+  assert.equal(month.lastChange,swap.changeId);
   assert.equal(month.days.length,28);
   assert.equal(month.days.filter(day=>day.weekend).length,8);
   assert.equal(month.days[4].commitments,1);
@@ -239,6 +253,38 @@ try {
   });
   console.log('PASS F41 updated positioning permits old work reminders without reviving stale undo or archived work');
 
+  await scenario(async()=>{
+    const accountId=accounts.find(a=>a.platform==='instagram').id;
+    const pos=async change=>call('position_confirm',{businessId,change,requestId:id(),previewHash:(await readPos(change)).previewHash});
+    const {step,field,schema}=(await readPos({action:'read'})).fields[0];
+    const overrides=value=>({fields:[{step,field,schema,value}]});
+    await pos({action:'bind',mode:'adapt',accountId,reviewed:true,overrides:overrides('单独调整')});
+    const updated=await readPos({action:'read'});
+    const bindingId=updated.accounts.find(a=>a.id===accountId).bindingId;
+    await call('accept_goals',{requestId:id(),businessId,stage:{...stage,expectedRevision:(await readStage()).revision},
+      goals:[{platform:'instagram',bindingId,weeks:[100,200,300,400],positioningVersionId:updated.brandId,
+        expectedVersion:1,source:'user',reconfirm:true}]});
+    const slotId=id(),title='单独定位的旧作',plannedOn=await day(6);
+    await save(await advance([add(slotId,{...fields,title,plannedOn,platforms:['instagram']})]));
+    const {workItemId}=await call('start_work',{businessId,requestId:id(),platform:'instagram',title,slotId,expectedRevision:1,bindingId});
+    const reason=async()=> (await calendar()).slots.find(s=>s.slotId===slotId).reason;
+    assert.equal(await reason(),'reminder_only');
+    await query('savepoint brand_change');
+    await pos({action:'brand',sourceId:first.versionId,include:[],reviewed:true,overrides:overrides('调整品牌')});
+    assert.equal(await reason(),'reconfirm');
+    await query('rollback to brand_change');
+    const session=await scalar(`select d.session_id from opc_items i join artifact_versions v on v.id=i.source_version_id
+      join opc_drafts d on d.project_id=v.project_id where i.work_item_id=$1`,[workItemId]);
+    await pos({action:'bind',mode:'follow',accountId});
+    await erase(c,{actor:a},'session',session);
+    assert.equal(await reason(),'unavailable');
+    const after=await calendar();
+    assert.equal(after.slots.find(s=>s.slotId===slotId).effective,false);
+    assert.equal(after.days[6].reminders,0);
+    assert.equal(after.days[6].commitments,1);
+  });
+  console.log('PASS F41 calendar explains stale binding and keeps commitment without unreadable source reminders');
+
   await assert.rejects(preview(await advance([add(id(),{...fields,plannedOn:'2026-02-31'})])),/GROWTH_INPUT_INVALID/);
   await assert.rejects(preview(await advance([add(id())],[{platform:'youtube',version:3,total:9999999999}])),/GROWTH_GOAL_INVALID/);
   await assert.rejects(submit({businessId,stageId,requestId:id(),changes:{}}),/GROWTH_INPUT_INVALID/);
@@ -321,7 +367,12 @@ try {
   const immutable=await item();
   const ui=()=>scalar('select to_jsonb(u) from opc_work_ui u where work_item_id=$1',[w]);
   const remind=(revision,reminderOn)=>({businessId,workId:w,revision,reminderOn});
-  const firstReminder=await save(remind(1,next));
+  const readDirect=async()=>planDirect.parse(await rpc(c,'growth_plan_direct',a,businessId,w));
+  assert.deepEqual(await readDirect(),{...remind(1,null),today:start,zone:'UTC',lastChange:null});
+  await assert.rejects(rpc(c,'growth_plan_direct',a,id(),w),/GROWTH_NOT_FOUND/);
+  const firstReminder=planReceipt.parse(await save(remind(1,next)));
+  assert.equal((await readDirect()).lastChange,firstReminder.changeId);
+  assert.deepEqual((await call('plan_review',remind(2,null))).reminder,{workId:w,before:next,after:null});
   assert.equal(firstReminder.reminderRevision,2);
   const clearRequest=await prepare(remind(2,null));
   await rpc(c,'opc_work_ui_change',a,id(),w,1,'rename','保留新名称');
@@ -329,6 +380,7 @@ try {
   const cleared=await submit(clearRequest);
   assert.equal((await ui()).reminder_on,null);
   await save(undo(cleared));
+  assert.equal((await readDirect()).lastChange,null);
   assert.equal((await ui()).reminder_on,next);
   assert.equal((await ui()).display_name,'保留新名称');
   assert.equal((await ui()).revision,3);
@@ -409,6 +461,10 @@ try {
     try {
       await assert.rejects(preview(initial),/permission denied/);
       await assert.rejects(calendar(),/permission denied/);
+      await assert.rejects(call('plan_review',initial),/permission denied/);
+      await assert.rejects(readDirect(),/permission denied/);
+      await assert.rejects(rpc(c,'growth_plan_zone',a,businessId),/permission denied/);
+      await assert.rejects(rpc(c,'growth_plan_work_reason',a,businessId,w),/permission denied/);
       await assert.rejects(lookup(),/permission denied/);
       await assert.rejects(submit(request),/permission denied/);
       await assert.rejects(query('select * from growth_plan_changes'),/permission denied/);

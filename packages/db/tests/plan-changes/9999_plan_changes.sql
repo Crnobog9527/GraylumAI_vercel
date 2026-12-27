@@ -284,33 +284,86 @@ END $$;
 
 -- Full stage for the new calendar. A disabled reminder is still a commitment.
 -- Keep the legacy summary strict and hide disabled dates there until clients upgrade.
+-- Shared read guard for existing works. A reminder is never effective once
+-- the work or its source is no longer readable.
+CREATE OR REPLACE FUNCTION public.growth_plan_work_reason(a uuid,b uuid,w uuid)
+RETURNS text LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
+ SELECT coalesce((SELECT CASE WHEN growth_plan_locked(a,w) THEN 'protected'
+    WHEN NOT EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.account_project_id=ac.project_id
+      AND l.platform=ac.platform AND l.current AND growth_position_valid(a,b,ac.project_id,l.id)) THEN 'reconfirm'
+    ELSE 'reminder_only' END
+   FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id AND ac.actor_id=a AND ac.business_id=b
+   JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
+   WHERE i.work_item_id=w AND i.erased_at IS NULL AND ac.erased_at IS NULL AND ap.erased_at IS NULL
+     AND ap.content_deleted_at IS NULL AND opc_source_allowed(a,i.source_version_id)), 'unavailable')
+$$;
+
 CREATE OR REPLACE FUNCTION public.growth_plan_calendar(a uuid,b uuid,sid uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE s growth_stages; days jsonb; slots jsonb; today date;
+DECLARE s growth_stages; days jsonb; slots jsonb; today date; goals jsonb; last_change uuid;
 BEGIN
  SELECT st.* INTO s FROM growth_stages st JOIN opc_businesses o ON o.id=st.business_id
   WHERE st.id=sid AND st.actor_id=a AND o.actor_id=a AND o.id=b AND o.archived_at IS NULL AND o.erased_at IS NULL;
  IF NOT FOUND OR NOT publish_monitor_actor_open(a) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  today:=(statement_timestamp() AT TIME ZONE s.time_zone)::date;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('platform',g.platform,'version',g.version,'weeks',g.weeks,
+   'ready',EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id=g.binding_id AND l.platform=g.platform
+     AND l.brand_version_id=g.positioning_version_id AND growth_position_valid(a,b,l.account_project_id,l.id))) ORDER BY g.platform),'[]')
+ INTO goals FROM (SELECT DISTINCT ON(platform) * FROM growth_goals WHERE actor_id=a AND business_id=b AND stage_id=sid
+   ORDER BY platform,version DESC) g;
+ WITH scoped AS MATERIALIZED (
+  SELECT l.*,CASE WHEN l.state='removed' THEN 'removed' WHEN l.state='skipped' THEN 'skipped'
+     WHEN l.state='taken' THEN growth_plan_work_reason(a,b,l.work_item_id)
+     WHEN EXISTS(SELECT FROM unnest(l.platforms) p WHERE NOT EXISTS(SELECT FROM jsonb_array_elements(goals) g
+       WHERE g->>'platform'=p AND g->'ready'='true')) THEN 'reconfirm' END reason
+  FROM growth_plan_slots l WHERE l.stage_id=sid AND l.actor_id=a AND l.business_id=b AND NOT l.undone_add
+ )
  SELECT coalesce(jsonb_agg(jsonb_build_object('slotId',l.id,'title',l.title,'direction',l.direction,'platforms',l.platforms,
    'plannedOn',l.planned_on,'reminderEnabled',l.reminder_enabled,'state',l.state,'revision',l.revision,'workId',l.work_item_id,
-   'reason',CASE WHEN l.state='removed' THEN 'removed' WHEN l.state='skipped' THEN 'skipped'
-      WHEN l.state='taken' AND (l.work_item_id IS NULL OR growth_plan_locked(a,l.work_item_id)) THEN 'protected'
-      WHEN l.state='taken' THEN 'reminder_only' END) ORDER BY l.planned_on,l.id),'[]') INTO slots
- FROM growth_plan_slots l WHERE l.stage_id=sid AND l.actor_id=a AND l.business_id=b AND NOT l.undone_add;
+   'effective',l.reminder_enabled AND l.state IN ('open','taken') AND coalesce(l.reason,'') NOT IN ('protected','unavailable'),
+   'reason',l.reason) ORDER BY l.planned_on,l.id),'[]') INTO slots FROM scoped l;
+ WITH active AS MATERIALIZED (
+  SELECT v FROM jsonb_array_elements(slots) v WHERE v->>'state' IN ('open','taken')
+ )
  SELECT jsonb_agg(jsonb_build_object('day',s.starts_on+n,'weekend',extract(isodow FROM s.starts_on+n)>=6,
    'commitments',total,'reminders',reminders,'platforms',platforms) ORDER BY n) INTO days
  FROM generate_series(0,27) n CROSS JOIN LATERAL (
-  SELECT count(*) total,count(*) FILTER(WHERE reminder_enabled) reminders,
-   ARRAY(SELECT DISTINCT unnest(platforms) FROM growth_plan_slots
-    WHERE stage_id=sid AND planned_on=s.starts_on+n AND state IN ('open','taken') AND NOT undone_add ORDER BY 1) platforms
-  FROM growth_plan_slots WHERE stage_id=sid AND planned_on=s.starts_on+n AND state IN ('open','taken') AND NOT undone_add
+  SELECT count(*) total,count(*) FILTER(WHERE v->'effective'='true') reminders,
+   ARRAY(SELECT DISTINCT jsonb_array_elements_text(v->'platforms') FROM active
+    WHERE v->>'plannedOn'=(s.starts_on+n)::text ORDER BY 1) platforms
+  FROM active WHERE v->>'plannedOn'=(s.starts_on+n)::text
  ) occupancy;
- RETURN jsonb_build_object('stageId',sid,'today',today,'zone',s.time_zone,'revision',s.revision,
-   'planRevision',s.plan_revision,'slots',slots,'days',days);
+ SELECT change_id INTO last_change FROM growth_plan_changes WHERE actor_id=a AND business_id=b AND stage_id=sid
+  AND undo_of IS NULL AND after_state->'planRevision'=to_jsonb(s.plan_revision) AND after_state->'revision'=to_jsonb(s.revision)
+  ORDER BY created_at DESC,change_id DESC LIMIT 1;
+ RETURN jsonb_build_object('businessId',b,'stageId',sid,'today',today,'zone',s.time_zone,'revision',s.revision,
+   'planRevision',s.plan_revision,'slots',slots,'days',days,'goals',goals,'lastChange',last_change);
 END $$;
 
 -- Private projection used by preview and, again, under the confirmation locks.
+CREATE OR REPLACE FUNCTION public.growth_plan_zone(a uuid,b uuid)
+RETURNS text LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
+ SELECT coalesce((SELECT g.time_zone FROM growth_stages g CROSS JOIN LATERAL
+    (SELECT (statement_timestamp() AT TIME ZONE g.time_zone)::date d) local_day
+    WHERE actor_id=a AND business_id=b ORDER BY CASE WHEN d BETWEEN starts_on AND starts_on+27 THEN 0
+     WHEN d<starts_on THEN 1 ELSE 2 END,CASE WHEN d<starts_on THEN number ELSE -number END LIMIT 1),'UTC')
+$$;
+
+CREATE OR REPLACE FUNCTION public.growth_plan_direct(a uuid,b uuid,w uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE current_work jsonb; tz text; last_change uuid;
+BEGIN
+ IF w IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ current_work:=growth_plan_snapshot(a,b,NULL,'{}',w)#>'{works,0}';
+ IF current_work->'locked'='true' THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
+ tz:=growth_plan_zone(a,b);
+ SELECT change_id INTO last_change FROM growth_plan_changes WHERE actor_id=a AND business_id=b AND direct_work=w
+   AND undo_of IS NULL AND after_state#>'{works,0,revision}'=current_work->'revision'
+   ORDER BY created_at DESC,change_id DESC LIMIT 1;
+ RETURN jsonb_build_object('businessId',b,'workId',w,'zone',tz,'today',(statement_timestamp() AT TIME ZONE tz)::date,
+   'revision',current_work->'revision','reminderOn',current_work->'reminder','lastChange',last_change);
+END $$;
+
 CREATE OR REPLACE FUNCTION public.growth_plan_preview(a uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE b uuid:=(p->>'businessId')::uuid; sid uuid:=(p->>'stageId')::uuid; direct uuid:=(p->>'workId')::uuid;
@@ -349,11 +402,7 @@ BEGIN
  IF EXISTS(SELECT FROM jsonb_array_elements(ctx->'works') w WHERE w->'locked'='true')
  THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
  IF direct IS NOT NULL THEN
-  SELECT g.time_zone INTO tz FROM growth_stages g CROSS JOIN LATERAL
-    (SELECT (statement_timestamp() AT TIME ZONE g.time_zone)::date d) local_day
-    WHERE actor_id=a AND business_id=b ORDER BY CASE WHEN d BETWEEN starts_on AND starts_on+27 THEN 0
-     WHEN d<starts_on THEN 1 ELSE 2 END,CASE WHEN d<starts_on THEN number ELSE -number END LIMIT 1;
-  tz:=coalesce(tz,'UTC');
+  tz:=growth_plan_zone(a,b);
   today:=(statement_timestamp() AT TIME ZONE tz)::date;
   IF prior IS NOT NULL THEN reminder:=(prior#>>'{works,0,reminder}')::date;
   ELSE
@@ -421,6 +470,25 @@ BEGIN
  result:=jsonb_build_object('basis',ctx,'targets',targets,'trialIds',affected,'goals',goals,'today',today,'zone',tz,
    'used',slots_used,'reminderOn',reminder,'undoOf',c.change_id);
  RETURN result||jsonb_build_object('previewHash',encode(sha256(convert_to(jsonb_build_array(a,p,result)::text,'utf8')),'hex'));
+END $$;
+
+-- Only display fields cross the application boundary, never private occupancy snapshots.
+CREATE OR REPLACE FUNCTION public.growth_plan_review(a uuid,p jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE v jsonb:=growth_plan_preview(a,p); ctx jsonb:=v->'basis'; changes jsonb; affected jsonb;
+BEGIN
+ SELECT coalesce(jsonb_agg(jsonb_build_object('slotId',key,'plannedOn',value->'planned_on','platforms',value->'platforms',
+  'title',value->'title','direction',value->'direction','state',value->'state','reminderEnabled',value->'reminder_enabled',
+  'revision',value->'revision','workId',value->'work_item_id','remove',value->'undone_add') ORDER BY key),'[]')
+ INTO changes FROM jsonb_each(v->'targets');
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',t->'id','slotId',t->'slot','platform',t->'platform','variable',t->'variable')
+   ORDER BY t->>'id'),'[]') INTO affected FROM jsonb_array_elements(ctx->'trials') t WHERE v->'trialIds'?(t->>'id');
+ RETURN jsonb_build_object('businessId',p->'businessId','stageId',ctx->'stage','revision',ctx->'revision','planRevision',ctx->'planRevision',
+  'today',v->'today','zone',v->'zone','previewHash',v->'previewHash','changes',changes,'trials',affected,'undoOf',v->'undoOf',
+  'goals',(SELECT coalesce(jsonb_agg(jsonb_build_object('platform',g->'platform','weeks',g->'weeks')),'[]')
+   FROM jsonb_array_elements(v->'goals') g),
+  'reminder',CASE WHEN ctx->>'stage' IS NULL THEN jsonb_build_object('workId',ctx#>'{works,0,id}',
+    'before',ctx#>'{works,0,reminder}','after',v->'reminderOn') END);
 END $$;
 
 CREATE OR REPLACE FUNCTION public.growth_plan_apply_goals(a uuid, p jsonb, managed boolean)
@@ -834,7 +902,7 @@ END $$;
 DO $$ DECLARE fn regprocedure;
 BEGIN
  FOR fn IN SELECT oid::regprocedure FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN (
-  'growth_plan_erase','growth_plan_guard','growth_plan_locked','growth_plan_trials','growth_plan_snapshot',
+  'growth_plan_zone','growth_plan_direct','growth_plan_work_reason','growth_plan_review','growth_plan_erase','growth_plan_guard','growth_plan_locked','growth_plan_trials','growth_plan_snapshot',
   'growth_plan_weeks','growth_plan_goals','growth_plan_item','growth_plan_calendar','growth_plan_preview','growth_plan_apply_goals',
   'growth_plan_lock','growth_plan_write_slot','growth_plan_absorb','growth_plan_receipt','growth_plan_confirm') LOOP
   EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated,service_role',fn);

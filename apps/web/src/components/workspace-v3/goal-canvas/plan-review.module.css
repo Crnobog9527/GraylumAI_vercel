@@ -1,0 +1,33 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.plan { font-size: 14px; line-height: 1.6; color: #262626; overflow-wrap: anywhere; }
+.plan > fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.plan > fieldset > header, .line, .editor footer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.plan h2, .plan h3 { margin: 0; font-weight: 600; }
+.plan h2 { font-size: 21px; margin-right: auto; outline: none; }
+.plan h3 { font-size: 17px; }
+.plan button { cursor: pointer; font-size: 13px; line-height: 1.6; border: 1px solid #dededb; padding: 6px 13px; border-radius: 9px; background: white; color: inherit; }
+.plan button:enabled:hover { border-color: #696965; }
+.plan button:disabled { opacity: .55; cursor: default; }
+.plan .primary { background: #262626; color: white; border-color: #262626; }
+.plan .link { text-decoration: underline; text-underline-offset: 3px; border: 0; padding: 0; justify-self: start; background: transparent; }
+.line { margin: 14px 0; }
+.line > span { margin-right: auto; color: #65645f; }
+.plan [role="status"]:not(:empty), .note { background: #fff8e7; padding: 10px 14px; border-radius: 9px; margin: 12px 0; }
+.plan details { margin-bottom: 14px; }
+.plan summary { cursor: pointer; font-weight: 500; }
+.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 24px auto; max-width: 620px; }
+.editor:has(details[open]) { max-width: 100%; }
+.editor .line, .editor p { margin: 0; }
+.editor small { font-size: 13px; color: #65645f; }
+.editor label small { float: right; }
+.editor :is(select, textarea, input:not([type="checkbox"])) {
+  display: block; box-sizing: border-box; width: 100%; font: inherit; color: inherit; resize: vertical;
+  margin-top: 5px; border: 1px solid #dcdcd9; border-radius: 9px; padding: 9px 11px; background: #fff;
+}
+.editor input[type="checkbox"] { accent-color: #262626; vertical-align: middle; }
+.editor footer { justify-content: flex-end; border-top: 1px solid #ededed; padding-top: 14px; }
+.compare { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.compare > div { background: #f6f6f4; padding: 14px; border-radius: 12px; }
+.compare > div:first-child { color: #616161; }
+.compare small { display: block; margin-bottom: 6px; }
+.note { grid-column: 1 / -1; }
