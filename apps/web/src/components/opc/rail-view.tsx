@@ -152,10 +152,11 @@ export function RailAccount({ name, open, onToggle, renaming, renameValue, onRen
  * the others link to the unfinished positioning draft ("进行中").
  */
 export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, reviewNote = '', onOpen, menuOpen, menuPosition, onOpenMenu, onView,
-  opening = false, onBackToDiscussion, active = false, onDelete }: {
+  opening = false, discussionNotice, onBackToDiscussion, active = false, onDelete }: {
   draftId: string; accountName: string; confirmed: boolean; statusLabel?: string; reviewNote?: string; onOpen?: () => void;
   /** The positioning on screen (rail-active-draft.ts). */ active?: boolean;
-  menuOpen: boolean; menuPosition: CSSProperties; onOpenMenu?: Click; onView?: () => void; opening?: boolean; onBackToDiscussion?: () => void;
+  menuOpen: boolean; menuPosition: CSSProperties; onOpenMenu?: Click; onView?: () => void;
+  opening?: boolean; discussionNotice?: string; onBackToDiscussion?: () => void;
   /** A strategy still in progress can be deleted with its conversation (Owner 2026-12-20, g-graylum#1182). */
   onDelete?: () => void;
 }) {
@@ -171,8 +172,9 @@ export function RailStrategyRow({ draftId, accountName, confirmed, statusLabel, 
     {menuOpen&&<div className={styles.workMenu} style={menuPosition} role="menu">
       {confirmed&&<button role="menuitem" onClick={onView}>查看或修改定位</button>}
       {confirmed
-        ?<button role="menuitem" disabled={opening} onClick={onBackToDiscussion}>{opening?'正在打开…':'回到策略讨论'}</button>
+        ?<button role="menuitem" disabled={opening||!!discussionNotice} onClick={onBackToDiscussion}>{opening?'正在打开…':'回到策略讨论'}</button>
         :<Link prefetch={false} role="menuitem" href={draftHref}>回到策略讨论</Link>}
+      {confirmed&&discussionNotice&&<small>{discussionNotice}</small>}
       {!confirmed&&onDelete&&<button role="menuitem" className={styles.danger} onClick={onDelete}>删除对话</button>}
     </div>}</div>;
 }

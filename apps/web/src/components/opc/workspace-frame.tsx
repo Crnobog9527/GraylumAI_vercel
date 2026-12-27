@@ -218,7 +218,13 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   ||chats.free.has(a.projectId)||chats.bound.has(a.projectId))){
   const group=platforms.get(account.platform)??[];group.push(account);platforms.set(account.platform,group);
  }
- const assigned=new Set([...platforms.values()].flat().map(account=>account.strategyDraftId).filter(Boolean));
+ const listedAccounts=[...platforms.values()].flat();
+ const assigned=new Set(listedAccounts.map(account=>account.strategyDraftId).filter(Boolean));
+ // Only the open menu needs the confirmed account's method. An unfinished draft keeps its direct link.
+ const menuAccount=listedAccounts.find(account=>account.sourceVersionId&&menuId==='strategy:'+account.projectId);
+ const menuSchema=trpc.opc.accountStrategySchema.useQuery({accountProjectId:menuAccount?.projectId??''},{enabled:!!menuAccount,retry:false});
+ const discussionNotice=menuSchema.data?.registrationId==='sim-blank-seven'?'模拟报告不能改定位'
+  :menuSchema.data?undefined:menuSchema.error?'定位暂时无法读取':'正在读取定位…';
  // A deleted positioning conversation leaves the rail (Owner 2026-12-20, replacing the read-only row of 2026-10-14).
 
  const strategyArchived=(id?:string|null)=>Boolean(chats.index.get(draftList.find(d=>d.draftId===id)?.sessionId??'')?.archived);
@@ -329,6 +335,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
           menuOpen={menuId==='strategy:'+account.projectId} menuPosition={menuPosition}
           onOpenMenu={event=>{menuTrigger.current=event.currentTarget;const rect=event.currentTarget.getBoundingClientRect();setMenuPosition({top:Math.max(8,Math.min(window.innerHeight-130,rect.bottom+4)),left:Math.max(8,Math.min(window.innerWidth-186,rect.right-178))});setMenuId(current=>current==='strategy:'+account.projectId?'':'strategy:'+account.projectId);}}
           onView={()=>{setMenuId('');setStrategyAccount(account);}} opening={discussion.opening}
+          discussionNotice={menuAccount?.projectId===account.projectId?discussionNotice:undefined}
           onBackToDiscussion={()=>void discussion.open(account.projectId,()=>setMenuId(''))}
           onDelete={()=>deleteStrategy(account.strategyDraftId!,accountName)}/>:!account.strategyDraftId?<RailEmpty>定位策略待建立</RailEmpty>:null}
          {!archiveView&&!flag.readOnly({accountId:account.projectId})&&

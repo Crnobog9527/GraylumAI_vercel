@@ -82,6 +82,12 @@ try {
     await refused(decide({ ...target, expectedRevision: 2 }), 'GROWTH_VERSION_CONFLICT');
     await refused(decide({ kind: 'slot', id: next }), 'GROWTH_VERSION_CONFLICT');
     const current = { ...target, expectedRevision: 3 };
+    // A slot without a work has two explicit null versions. Missing either key is a stale client.
+    for (const key of ['contentVersionId', 'copyVersionId']) {
+      const incomplete = { ...current };
+      delete incomplete[key];
+      await refused(decide(incomplete), 'GROWTH_VERSION_CONFLICT');
+    }
     const accepted = { requestId: randomUUID() };
     const result = await decide(current, accepted);
     const second = await run('start_work', m, { ...start, requestId: randomUUID(), slotId: next, expectedRevision: 3, title: 'Follow up' });
