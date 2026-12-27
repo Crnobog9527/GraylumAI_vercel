@@ -62,3 +62,37 @@ describe('runtime.view (scope only)', () => {
     await expect(read({ data: { sessionId: request, scope: { kind: 'positioning_draft' }, legacy: false, executions: [] } })).rejects.toThrow('RUNTIME_VIEW_DENIED');
   });
 });
+
+describe('work sessions preserve the exact audience across view and frozen input', () => {
+  const legacy = { kind: 'work_item', projectId: request, workItemId: actor };
+  const shared = { ...legacy, audience: 'shared' };
+  const target = { ...legacy, audience: 'target', accountProjectId: actor, platform: 'youtube' };
+  const read = (scope: unknown) => readRuntimeSessionScope(
+    admin({ data: { sessionId: request, scope, legacy: false } }).client, actor, request,
+  );
+
+  it('keeps the owner and target separate, including on a resumed session', async () => {
+    const { frozen, frozenPayg } = await import('../turn/provider/frozenRun');
+    for (const scope of [legacy, shared, ...['youtube', 'instagram', 'tiktok', 'x'].map(platform => ({ ...target, platform }))]) {
+      await expect(read(scope)).resolves.toEqual({ sessionId: request, scope, legacy: false });
+      expect(frozen.shape.scope.parse(scope)).toEqual(scope);
+      expect(frozenPayg.shape.scope.parse(scope)).toEqual(scope);
+    }
+  });
+
+  it('never silently downgrades a malformed audience or starts a protected session from the browser', async () => {
+    const { frozen } = await import('../turn/provider/frozenRun');
+    const a = admin({});
+    for (const scope of [shared,target]) await expect(runtimeStart(user(), a.client, request, scope)).rejects.toThrow();
+    for (const scope of [
+      { ...target, platform: 'linkedin' }, { ...target, accountProjectId: null }, { ...target, extra: 1 },
+      { ...target, audience: 'shared' }, { ...shared, audience: 'target' }, { ...legacy, platform: 'x' },
+      { ...legacy, audience: 'other' }, { ...target, projectId: 'bad' },
+    ]) {
+      await expect(read(scope)).rejects.toThrow('RUNTIME_VIEW_DENIED');
+      expect(frozen.shape.scope.safeParse(scope).success).toBe(false);
+      await expect(runtimeStart(user(), a.client, request, scope)).rejects.toThrow();
+    }
+    expect(a.rpc).not.toHaveBeenCalled();
+  });
+});
