@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { goalsAcceptInput, type GrowthSummary, type ReceiptPage } from '@repo/api/src/shared/growth';
-import { sum, type Request } from './adjustment';
+import type { Request } from './adjustment';
 
 type Stage = NonNullable<GrowthSummary['stage']>;
 export type Scope = { actor: string; businessId: string; stage: Stage };
@@ -18,7 +18,7 @@ function read(key: string) {
     const request = goalsAcceptInput.parse(JSON.parse(sessionStorage.getItem(key) ?? 'null'));
     const [goal] = request.goals;
     if (request.goals.length === 1 && goal.source === 'revision' && goal.positioningVersionId &&
-        goal.expectedVersion > 0 && sum(goal.weeks) > 0) return request;
+        goal.expectedVersion > 0 && goal.weeks.some(n => n > 0)) return request;
   } catch { /* Invalid storage cannot authorize a retry. */ }
   return null;
 }

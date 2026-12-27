@@ -19,3 +19,7 @@
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout nav { max-height: 165px; overflow: auto; }
 }
+
+@media (min-width: 901px) {
+  .layout nav { position: sticky; top: 12px; align-self: start; max-height: 70vh; overflow-y: auto; }
+}

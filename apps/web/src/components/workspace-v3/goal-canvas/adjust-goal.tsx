@@ -5,11 +5,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { firstOpenWeek, goalsAcceptInput, stageWeek, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
+import { migrate, outcome, sameStage, type Scope } from './pending';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
-import { adjustment, changed, formatGoal, resolution, sum, type Goal, type Request } from './adjustment';
-import { migrate, outcome, recover, remember, sameStage, type Scope } from './pending';
+import { adjustment, changed, formatGoal, recover, remember, resolution, sum, type Goal, type Request } from './adjustment';
 import { fresh } from './positioning';
 import s from './goals.module.css';
 
@@ -21,10 +21,8 @@ const uncertain = '暂时无法核对保存结果。再次核对会先查结果�
 const stale = '定位已变化，请回到定位画布重新确认目标。';
 
 export function AdjustGoal(props: Props & { actor: string }) {
-  const { stage, businessId, today } = props.facts;
+  const { stage, businessId } = props.facts;
   if (!stage) return null;
-  if (firstOpenWeek(stage.startsOn, today) > 4)
-    return <p>本阶段已结束，请在阶段回看中核对历史调整。</p>;
   return <Current key={props.actor + businessId + stage.id} {...props} />;
 }
 
@@ -58,6 +56,7 @@ function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor
 
   if (!stage) return null;
   const targets = facts.goals.filter(goal => (scope === 'all' || goal.platform === scope) && sum(goal.weeks) > 0);
+  const ended = firstOpenWeek(stage.startsOn, facts.today) > 4;
   const editable = targets.filter(goal => version && goal.positioningVersionId === version);
   const start = (goal: Goal, button: HTMLButtonElement) => {
     trigger.current = button;
@@ -65,6 +64,7 @@ function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor
     edit(goal);
   };
 
+  if (ended) return <p>本阶段已结束，请在阶段回看中核对历史调整。</p>;
   const original = pending?.goals[0];
   return <>
     {pending && <Reconcile request={pending} facts={facts} finish={finish} />}
@@ -105,6 +105,10 @@ type EditorProps = Pick<Props, 'facts' | 'readOnly' | 'positioning'> & {
 function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'finish'> & { request: Request }) {
   const utils = trpc.useUtils();
   const { businessId, stage } = facts;
+  useEffect(() => {
+    const timer = window.setInterval(() => void utils.growth.summary.invalidate({ businessId }), 60000);
+    return () => window.clearInterval(timer);
+  }, [businessId, utils]);
   useEffect(() => {
     if (!stage) return;
     let live = true;
