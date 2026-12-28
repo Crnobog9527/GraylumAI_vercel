@@ -49,6 +49,7 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   const dirty = useRef(false);
   const discard = useRef(false);
   const backdrop = useRef(false);
+  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Request | undefined>(initial?.request);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -108,10 +109,11 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
       onClose={event => {
         const monthDialog = event.currentTarget;
         if (!monthDialog.isConnected || monthDialog.open) return;
-        if (busy || (!discard.current && !pending && unsaved())) {
+        // Native close can run after preflight finishes but before React paints the enabled buttons.
+        if (running.current || (!discard.current && !pending && unsaved())) {
           leave.current?.close();
           monthDialog.showModal();
-          if (!busy) leave.current?.showModal();
+          if (!running.current) leave.current?.showModal();
           return;
         }
         discard.current = false;
@@ -129,7 +131,7 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
         <button type="button" aria-label="关闭" disabled={busy} onClick={close}><X size={17} /></button>
       </header>
       {selection ? <PlanEditor dirty={dirty} selection={selection} facts={facts} allowed={version === selection.version}
-        busy={busy} setBusy={setBusy} pending={pending} setPending={setPending} back={back} /> : <>
+        running={running} busy={busy} setBusy={setBusy} pending={pending} setPending={setPending} back={back} /> : <>
         {notice && <p className={s.notice} role="status" data-saved={notice === saved}>{notice}</p>}
         <MonthGrid startsOn={stage.startsOn} slots={slots} action={slot => {
           if (!editable) return null;
@@ -152,9 +154,9 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   </>;
 }
 
-function PlanEditor({ dirty, selection, facts, allowed, back, busy, setBusy, pending, setPending }: {
+function PlanEditor({ dirty, selection, facts, allowed, back, running, busy, setBusy, pending, setPending }: {
   dirty: Ref<boolean>; selection: Selection; facts: GrowthSummary; allowed: boolean; back: (msg?: string, draft?: Draft) => void;
-  busy: boolean; setBusy: (value: boolean) => void; pending?: Request; setPending: (request?: Request) => void;
+  running: { current: boolean }; busy: boolean; setBusy: (value: boolean) => void; pending?: Request; setPending: (request?: Request) => void;
 }) {
   const { base, slot, platforms, version, draft } = selection;
   const { businessId, stage } = base;
@@ -171,7 +173,6 @@ function PlanEditor({ dirty, selection, facts, allowed, back, busy, setBusy, pen
   const [swap, setSwap] = useState(pending?.changes[1]?.slotId ?? '');
   const [request, preview] = useState(pending);
   const [error, warn] = useState('');
-  const running = useRef(false);
   const active = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const selected = slot?.platforms ?? [target];
