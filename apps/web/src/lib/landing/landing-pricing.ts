@@ -120,6 +120,7 @@ function planCard(key: 'pro' | 'gold', plan: PaywallPlan, monthly: CardQuote): L
 
 /** Builds the three cards from the server catalog and, when the server provides them, the special offers. */
 export function buildLandingPricing(source: readonly PaywallPlanSource[] | undefined, offers: LandingOffers = {}): LandingPricing {
+  if (source?.some(plan => plan.pricingVersion === 2)) offers = {};
   const plans = pickPaywallPlans(source);
   const pro = plans.find(plan => plan.level === 'pro');
   const gold = plans.find(plan => plan.level === 'gold');
