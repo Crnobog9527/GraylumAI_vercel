@@ -14,21 +14,60 @@ export type Evidence = {
   finalPoll?: boolean;
 };
 
+// Scoped to a single provider account. Compare all claims again on read so arrival order
+// never gives a link-only match priority over the original post's task id.
+export function accountClaims() {
+  const direct = new Map<string, Set<string>>();
+  const links = new Map<string, Set<string>>();
+  const aliases = new Map<string, Set<string>>();
+  function add(map: Map<string, Set<string>>, key: string, value: string) {
+    const values = map.get(key) ?? new Set<string>();
+    values.add(value);
+    map.set(key, values);
+  }
+  function observe(post: NormalizedPost) {
+    if (post.providerPublishId) add(direct, post.platformPostId, post.providerPublishId);
+    if (post.url) add(aliases, post.platformPostId, post.url);
+  }
+  function claim(job: string, url: string) {
+    add(links, url, job);
+  }
+  function match(job: string, native: string) {
+    const ids = direct.get(native);
+    if (ids) return ids.size === 1 && ids.has(job) ? 'direct' : 'conflict';
+    for (const url of aliases.get(native) ?? []) {
+      const owners = links.get(url);
+      if (owners && (owners.size !== 1 || !owners.has(job))) return 'conflict';
+    }
+    return 'link';
+  }
+  return { jobs: new Set<string>(), observe, claim, match, shared: (url: string) => (links.get(url)?.size ?? 0) > 1 };
+}
+
+export function successLinks(account: string, page: Evidence) {
+  const links = new Set<string>();
+  for (const row of page.results) {
+    if (row.socialAccountId !== account || !row.success) continue;
+    const url = publicHttpsUrl(row.url);
+    if (url) links.add(url);
+  }
+  return links;
+}
+
 /** Replay the entire history, including callbacks that arrived before the create response.
  * A job id is never a native post id. Keep conflicting evidence for review instead of picking a first link.
  */
 export function reconcile(providerPostId: string, account: string, evidence: Evidence[],
-  observations: Observation[], initial: PublicationState, zone: string, platform: GrowthPlatform, taken: (post: string) => boolean) {
+  observations: Observation[], initial: PublicationState, zone: string, platform: GrowthPlatform, claims: ReturnType<typeof accountClaims>) {
   const links = new Set<string>();
   let state = initial;
   for (const page of evidence) {
     if (page.providerPostId !== providerPostId) continue;
+    for (const url of successLinks(account, page)) links.add(url);
     for (const row of page.results) {
       if (row.socialAccountId !== account) continue;
       if (row.success) {
         state = mergePublicationState(state, 'published');
-        const url = publicHttpsUrl(row.url);
-        if (url) links.add(url);
       } else if (page.finalPoll) {
         state = mergePublicationState(state, 'failed');
       }
@@ -39,6 +78,7 @@ export function reconcile(providerPostId: string, account: string, evidence: Evi
   const receiptLinks = new Set(links);
   const matches = new Map<string, Observation>();
   let conflict = false;
+  let direct = false;
   for (const observation of observations) {
     const { post, capturedAt } = observation;
     if (post.providerPublishId !== providerPostId) {
@@ -48,18 +88,21 @@ export function reconcile(providerPostId: string, account: string, evidence: Evi
         continue;
       }
     }
-    if (taken(post.platformPostId)) {
+    const match = claims.match(providerPostId, post.platformPostId);
+    if (match === 'conflict') {
       conflict = true;
       continue;
     }
+    direct ||= match === 'direct';
     const previous = matches.get(post.platformPostId);
     if (!previous || capturedAt > previous.capturedAt) matches.set(post.platformPostId, observation);
     if (post.url) links.add(post.url);
     state = mergePublicationState(state, 'published');
   }
-  const ambiguous = conflict || links.size > 1 || matches.size > 1;
+  const ambiguous = conflict || matches.size > 1 || (!direct && (links.size > 1 || [...receiptLinks].some(claims.shared)));
   const observation = ambiguous ? undefined : matches.values().next().value;
   const post = observation?.post;
+  const uniqueUrl = links.size === 1 ? links.values().next().value : null;
   const missing = new Set(post?.missingFields);
   if (post) {
     for (const key of [PLATFORM_METRIC[platform], 'likes', 'comments', 'shares', 'saves']) {
@@ -68,7 +111,7 @@ export function reconcile(providerPostId: string, account: string, evidence: Evi
   }
   return {
     state, ambiguous, links: [...links].sort(), platformPostIds: [...matches.keys()].sort(),
-    url: ambiguous ? null : links.values().next().value ?? null,
+    url: ambiguous ? null : post?.url ?? uniqueUrl ?? null,
     platformPostId: post?.platformPostId ?? null,
     capturedAt: observation?.capturedAt ?? null, postedAt: post?.postedAt ?? null,
     postedAtSource: post?.postedAtSource ?? null,

@@ -188,7 +188,8 @@ describe('scheduled acceptance is not delivery', () => {
   it('locks cancellation ten minutes before dispatch and waits for evidence after the due time', () => {
     const target = offlineBatch(scope).confirm(scheduled, binding, account);
     target.record(accepted, start);
-    target.record({ kind: 'cancel', providerPostId: job, result: { kind: 'ok', value: true } }, start + 110 * 60000);
+    expect(target.read(start + 109 * 60000).canRequestCancel).toBe(true);
+    expect(target.read(start + 110 * 60000).canRequestCancel).toBe(false);
     expect(target.read().scheduled).toBe(true);
     expect(target.read(start + 2 * hour)).toMatchObject({ state: 'unknown', scheduled: false, canConfirmRetry: false });
   });
@@ -272,5 +273,130 @@ it('does not reuse a provider job or a native post for a different work on the s
   third.record({ kind: 'create', result: { kind: 'created', providerPostId: 'sim_other', status: 'processed' } }, start);
   third.record(refresh({ ...post, social_post_id: 'sim_other' }), start);
   expect(third.read()).toMatchObject({ manual: true, platformPostId: null, metrics: null, canConfirmRetry: false });
-  expect(first.read().platformPostId).toBe('native');
+  expect(first.read()).toMatchObject({ manual: true, platformPostId: null, metrics: null });
+});
+
+const cancelOk: Event = { kind: 'cancel', providerPostId: job, result: { kind: 'ok', value: true } };
+const timeout: Event = { ...cancelOk, result: { kind: 'unknown', reason: 'TIMEOUT' } };
+const cancelled404: Event = { ...cancelOk, result: { kind: 'rejected', status: 404 } };
+const started400: Event = { ...cancelOk, result: { kind: 'rejected', status: 400 } };
+const processed: Event = { kind: 'lookup', externalId: receipt.publicationId, result: { kind: 'ok', value: { id: job, status: 'processed' } } };
+const later = (at: number) => ({ ...receipt, publicationId: id(32), snapshotId: id(33), batch: 2, confirmedAt: new Date(at).toISOString() });
+const due = Date.parse(scheduled.scheduledAt);
+const minute = 60_000;
+function schedule() {
+  const batch = offlineBatch(scope);
+  const target = batch.confirm(scheduled, binding, account);
+  target.record(accepted, start);
+  return { batch, target };
+}
+
+describe('cancel receipts and later confirmations', () => {
+  it.each([cancelOk, cancelled404])('honours confirmation inside the lock window %j', event => {
+    const { batch, target } = schedule();
+    target.record(timeout, due - 11 * minute);
+    target.record(event, due - 9 * minute);
+    expect(target.read()).toMatchObject({ state: 'cancelled', scheduled: false, canConfirmRetry: true });
+    expect(batch.confirm(later(due), binding, account).read().state).toBe('pending');
+  });
+  it('distinguishes wrong job, dispatch started and not found after deadline', () => {
+    const { target } = schedule();
+    target.record({ ...cancelOk, providerPostId: 'other' }, start);
+    expect(target.read().scheduled).toBe(true);
+    target.record(started400, due - 9 * minute);
+    expect(target.read()).toMatchObject({ state: 'unknown', scheduled: false, canConfirmRetry: false });
+    const late = schedule().target;
+    late.record(cancelled404, due);
+    expect(late.read()).toMatchObject({ state: 'unknown', canConfirmRetry: false });
+  });
+  it('permits a fresh confirmation after timed-out cancellation followed by proven failure', () => {
+    const { batch, target } = schedule();
+    target.record(timeout, start);
+    target.record(processed, due);
+    target.record(failed, due);
+    expect(target.read()).toMatchObject({ state: 'failed', cancelling: false, canConfirmRetry: true });
+    const next = batch.confirm(later(due), binding, account);
+    target.record(callback, due + hour);
+    expect(next.read()).toMatchObject({ manual: true, canConfirmRetry: false });
+  });
+  it('does not unlock on contradictory cancellation and processing evidence in either order', () => {
+    for (const events of [[cancelOk, processed], [processed, cancelOk]]) {
+      const { batch, target } = schedule();
+      for (const event of events) target.record(event, start);
+      expect(target.read()).toMatchObject({ manual: true, canConfirmRetry: false });
+      expect(() => batch.confirm(later(due), binding, account)).toThrow('OFFLINE_LOCKED');
+    }
+  });
+  it.each(['expired', 'disconnected'])('checks the new grant after a failure (prior grant %s)', mode => {
+    const batch = offlineBatch(scope);
+    const first = batch.confirm(receipt, binding, account);
+    first.record({ kind: 'create', result: { kind: 'rejected', status: 403 } }, start);
+    if (mode === 'disconnected') first.record({ kind: 'connection', account: { ...account, status: 'disconnected' } }, start);
+    const at = mode === 'expired' ? binding.expiresAt : start;
+    expect(first.read(at).isolated).toBe(true);
+    const valid = { ...binding, expiresAt: at + hour, connectionId: mode === 'expired' ? binding.connectionId : id(47) };
+    expect(() => batch.confirm(later(at), binding, account)).toThrow('OFFLINE_CONNECTION');
+    expect(batch.confirm(later(at), valid, account).read().state).toBe('pending');
+  });
+  it('counts 24 hours from the first uncertain cancellation', () => {
+    const far = { ...scheduled, scheduledAt: '2027-01-07T01:00:00Z', localTime: '2027-01-06T20:00' };
+    const target = offlineBatch(scope).confirm(far, { ...binding, expiresAt: start + 300 * hour }, account);
+    target.record(accepted, start);
+    target.record(timeout, start + 120 * hour);
+    target.record(timeout, start + 143 * hour);
+    expect(target.read().manual).toBe(false);
+    expect(target.read(start + 144 * hour).manual).toBe(true);
+  });
+  it('checks grant, original request and batch, and does not advance time on a rejected confirmation', () => {
+    const batch = offlineBatch(scope);
+    const first = batch.confirm(receipt, binding, account);
+    expect(() => batch.confirm(receipt, { ...binding, connectionId: id(77) }, account)).toThrow('OFFLINE_CHANGED');
+    expect(() => batch.confirm(later(start + 100 * hour), binding, account)).toThrow();
+    expect(() => batch.confirm(later(start + 10 * hour), binding, account)).toThrow('OFFLINE_LOCKED');
+    first.record({ kind: 'create', result: { kind: 'rejected', status: 403 } }, start);
+    expect(() => batch.confirm({ ...later(start), batch: 1 }, binding, account)).toThrow('OFFLINE_LOCKED');
+    first.record({ ...processed, externalId: id(72) }, start);
+    expect(first.read().canConfirmRetry).toBe(true);
+    first.record(processed, start);
+    expect(first.read()).toMatchObject({ manual: true, canConfirmRetry: false });
+  });
+});
+
+describe('job id takes precedence over links', () => {
+  it('keeps a native post matched across username changes', () => {
+    const target = attempt();
+    target.record(create, start);
+    target.record({ ...callback, row: { ...success, url } }, start);
+    target.record(refresh({ ...post, platform_url: url }), start);
+    const renamed = 'https://x.example/new/42';
+    target.record(refresh({ ...post, platform_url: renamed }), start + hour);
+    expect(target.read()).toMatchObject({ url: renamed, manual: false, platformPostId: 'native', metrics: { impressions: 460 } });
+  });
+
+  it.each([true, false])('holds competing links and prefers a task in either arrival order (first=%s)', first => {
+    const batch = offlineBatch(scope);
+    const a = batch.confirm(receipt, binding, account);
+    const b = batch.confirm({ ...receipt, workItemId: id(80), snapshotId: id(81), publicationId: id(82), targetId: id(83) }, binding, account);
+    a.record(create, start);
+    b.record({ kind: 'create', result: { kind: 'created', providerPostId: 'job_b', status: 'processed' } }, start);
+    const byLink = refresh({ ...post, platform_url: url, social_post_id: null });
+    for (const target of first ? [a, b] : [b, a]) {
+      target.record({ ...callback, providerPostId: target === a ? job : 'job_b', row: { ...success, url } }, start);
+    }
+    for (const target of [a, b]) expect(target.read().manual).toBe(true);
+    for (const target of first ? [a, b] : [b, a]) target.record(byLink, start);
+    for (const target of [a, b]) expect(target.read()).toMatchObject({ manual: true, platformPostId: null, metrics: null });
+    b.record(refresh({ ...post, platform_url: url, social_post_id: 'job_b' }), start + hour);
+    expect(a.read()).toMatchObject({ manual: true, platformPostId: null });
+    expect(b.read()).toMatchObject({ manual: false, platformPostId: 'native', metrics: { impressions: 460 } });
+  });
+});
+
+it('rejects an already dated confirmation from before the previous outcome', () => {
+  const batch = offlineBatch(scope);
+  const target = batch.confirm(receipt, binding, account);
+  target.record(create, start);
+  target.record(failed, start + hour);
+  expect(() => batch.confirm(later(start), binding, account)).toThrow('OFFLINE_CLOCK');
+  expect(batch.confirm(later(start + hour), binding, account).read().state).toBe('pending');
 });
