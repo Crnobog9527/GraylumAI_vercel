@@ -87,7 +87,9 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER voice_sample_change AFTER UPDATE OF content_version,purpose,status ON public.library_documents
  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.voice_restricted AND
-  (OLD.content_version,OLD.purpose,OLD.status) IS DISTINCT FROM (NEW.content_version,NEW.purpose,NEW.status))
+  (OLD.content_version IS DISTINCT FROM NEW.content_version
+   OR OLD.purpose IS DISTINCT FROM NEW.purpose
+   OR OLD.status IS DISTINCT FROM NEW.status))
  EXECUTE FUNCTION public.voice_sample_change();
 
 -- A withdrawn imported-post connection cannot be restored by reconnecting it.
@@ -103,8 +105,14 @@ BEGIN
  RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER voice_connection_change AFTER UPDATE ON public.social_connections FOR EACH ROW
- WHEN ((OLD.business_id,OLD.account_project_id,OLD.platform,OLD.role,OLD.status,OLD.consent_read,OLD.provider_account_id,OLD.profile_ref)
-  IS DISTINCT FROM (NEW.business_id,NEW.account_project_id,NEW.platform,NEW.role,NEW.status,NEW.consent_read,NEW.provider_account_id,NEW.profile_ref))
+ WHEN (OLD.business_id IS DISTINCT FROM NEW.business_id
+  OR OLD.account_project_id IS DISTINCT FROM NEW.account_project_id
+  OR OLD.platform IS DISTINCT FROM NEW.platform
+  OR OLD.role IS DISTINCT FROM NEW.role
+  OR OLD.status IS DISTINCT FROM NEW.status
+  OR OLD.consent_read IS DISTINCT FROM NEW.consent_read
+  OR OLD.provider_account_id IS DISTINCT FROM NEW.provider_account_id
+  OR OLD.profile_ref IS DISTINCT FROM NEW.profile_ref)
  EXECUTE FUNCTION public.voice_connection_change();
 CREATE OR REPLACE TRIGGER voice_connection_deleted AFTER DELETE ON public.social_connections FOR EACH ROW
  EXECUTE FUNCTION public.voice_connection_change();
@@ -677,8 +685,10 @@ BEGIN
  RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER voice_target_change AFTER UPDATE ON public.opc_accounts FOR EACH ROW
- WHEN ((OLD.business_id,OLD.project_id,OLD.platform,OLD.erased_at) IS DISTINCT FROM
-       (NEW.business_id,NEW.project_id,NEW.platform,NEW.erased_at))
+ WHEN (OLD.business_id IS DISTINCT FROM NEW.business_id
+  OR OLD.project_id IS DISTINCT FROM NEW.project_id
+  OR OLD.platform IS DISTINCT FROM NEW.platform
+  OR OLD.erased_at IS DISTINCT FROM NEW.erased_at)
  EXECUTE FUNCTION public.voice_target_change();
 CREATE OR REPLACE TRIGGER voice_target_deleted AFTER DELETE ON public.opc_accounts FOR EACH ROW
  EXECUTE FUNCTION public.voice_target_change();

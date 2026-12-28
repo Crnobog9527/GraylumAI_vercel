@@ -145,33 +145,47 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
       assert.equal(await current(same), selected);
     } finally { await sql('rollback'); }
 
-    // Pause the real rename after its account lock but before its actor FK check. Learning
-    // must yield immediately, without consuming the request or leaving a version behind.
+    // Rename and learning both lock profiles first. Hold the UI write until learning queues.
     const request = randomUUID(), gate = await peer(), renamer = await peer();
+    const versionCount = r => one('select count(*)::int v from voice_profile_versions where actor_id=$1 and request_id=$2', [a, r]);
+    const waitForBlock = async (blocker, blocked, table) => {
+      for (let i = 0; i < 100; i++) {
+        if (await one(`select $1=any(pg_blocking_pids($2)) and exists(
+          select from pg_locks where pid=$2 and relation=$3::regclass) v`,
+          [blocker.processID, blocked.processID, table], gate)) return;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail('expected blocking on ' + table);
+    };
+    const learnDuringRename = async () => {
+      await waitForBlock(gate, renamer, 'opc_account_ui');
+      const [learned] = await Promise.all([
+        begin([chosen(seed)], request),
+        waitForBlock(renamer, c, 'profiles').then(() => gate.query('rollback')),
+      ]);
+      return learned;
+    };
+    let first;
     try {
       await gate.query('begin');
       await gate.query('lock table opc_account_ui in share mode');
-      const rename = svc('opc_account_ui_change($1,$2,$3,$4,$5)', [a, randomUUID(), ac, 1, '新名字'], renamer);
-      try {
-        let paused = false;
-        for (let i = 0; i < 100 && !paused; i++) {
-          paused = await one('select $1=any(pg_blocking_pids($2)) v', [gate.processID, renamer.processID]);
-          if (!paused) await new Promise(resolve => setTimeout(resolve, 10));
-        }
-        assert.ok(paused, 'rename did not reach the UI write');
-        await sql("set statement_timeout='2s'");
-        await assert.rejects(begin([chosen(seed)], request), /VOICE_GRANT_BUSY/);
-      } finally {
-        await gate.query('rollback');
-        await sql('reset statement_timeout');
-        assert.equal((await rename).displayName, '新名字');
-      }
-      assert.equal(await one('select count(*)::int v from voice_profile_versions where actor_id=$1 and request_id=$2', [a, request]), 0);
-      assert.equal(await current(same), legacy);
-    } finally { await gate.end(); await renamer.end(); }
-    const first = await begin([chosen(seed)], request), id = first.version.id;
+      await sql("set statement_timeout='2s'");
+      const [renamed, learned] = await Promise.all([
+        svc('opc_account_ui_change($1,$2,$3,$4,$5)', [a, randomUUID(), ac, 1, '新名字'], renamer),
+        learnDuringRename(),
+      ]);
+      assert.equal(renamed.displayName, '新名字');
+      first = learned;
+    } finally {
+      await gate.end();
+      await renamer.end();
+      await sql('reset statement_timeout');
+    }
+    const id = first.version.id;
     assert.equal(first.replayed, false);
-    report.checks.push('selected: legacy draft cannot overwrite, rename wins without deadlock, learning retries with same request');
+    assert.equal(await versionCount(request), 1);
+    assert.equal(await current(same), legacy);
+    report.checks.push('selected: legacy draft cannot overwrite, learning queues behind rename and creates one version');
     assert.deepEqual(first.material.map(d => d.documentId), [seed]);
     await sql("update voice_profile_versions set created_at=now()-interval '31 days' where id=$1", [id]);
     assert.equal((await begin([chosen(seed)], request)).material, undefined);
@@ -317,16 +331,22 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     try {
       await sql("set statement_timeout='2s'");
       for (const [query, key] of [
+        ['select project_id from opc_accounts where project_id=$1 for update', ac],
         ['select id from opc_businesses where id=$1 for update', b],
         ['select id from social_connections where id=$1 for update', conn],
       ]) {
         await holder.query('begin');
-        await holder.query(query, [key]);
+        assert.equal((await holder.query(query, [key])).rowCount, 1);
         await assert.rejects(begin([chosen(imported)], importRequest), /VOICE_GRANT_BUSY/);
+        assert.equal(await versionCount(importRequest), 0);
         await holder.query('rollback');
       }
     } finally { await holder.end(); await sql('reset statement_timeout'); }
-    const own = (await begin([chosen(imported)], importRequest)).version;
+    const retry = await begin([chosen(imported)], importRequest);
+    assert.equal(retry.replayed, false);
+    assert.equal(await versionCount(importRequest), 1);
+    report.checks.push('selected: account, brand and connection locks return busy without a version, same request succeeds');
+    const own = retry.version;
     assert.deepEqual(own.targets, { [ac]: 'fixture' });
     assert.equal(own.shared, false);
     await finish(own.id);
