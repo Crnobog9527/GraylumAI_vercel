@@ -50,7 +50,7 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = ""): Promise<string> {
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string): Promise<string> {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
@@ -58,6 +58,7 @@ export async function buildWorkspacePage(extraClient = ""): Promise<string> {
     oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
     plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;
+      if (realClientEntry && id.includes("trpc/client")) return null;
       const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
@@ -70,6 +71,7 @@ export async function buildWorkspacePage(extraClient = ""): Promise<string> {
       ` + extraClient;
       if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
       if (id !== entry) return undefined;
+      if (realClientEntry) return realClientEntry;
       return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';
         import '@/app/globals.css'; import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
         import { TryWorkspaceLink } from '@/components/workspace-v3/try-workspace-link';

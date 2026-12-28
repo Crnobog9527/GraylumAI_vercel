@@ -62,23 +62,3 @@ export function changed(facts: Facts, request: Request, today: string) {
   if (facts.today !== today) return '日期已变化，请按新的日期重新预览。';
   return '';
 }
-
-// Keep only the submitted request for this tab and brand, never a second copy of the plan.
-const key = (businessId: string) => 'growth:adjust-goal:' + businessId;
-export function recover(businessId: string) {
-  try {
-    const data = goalsAcceptInput.parse(JSON.parse(sessionStorage.getItem(key(businessId)) ?? 'null'));
-    const [goal] = data.goals;
-    if (data.businessId === businessId && data.goals.length === 1 && goal.source === 'revision' &&
-        goal.positioningVersionId && goal.expectedVersion > 0 && sum(goal.weeks) > 0) return data;
-  } catch { /* No valid pending request, or storage unavailable. */ }
-  return null;
-}
-
-export function remember(request: Request, done = false) {
-  try {
-    const name = key(request.businessId);
-    if (!done) sessionStorage.setItem(name, JSON.stringify(request));
-    else if (recover(request.businessId)?.requestId === request.requestId) sessionStorage.removeItem(name);
-  } catch { /* The mounted canvas still holds the original request. */ }
-}
