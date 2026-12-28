@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
 import { PLATFORMS } from '../platforms';
+import { PlatformHashtags } from './platform-hashtags';
 import { CanvasView } from './canvas-view';
 import { Node } from './canvas-parts';
 import { titleIdeas } from './model';
@@ -23,7 +24,7 @@ type Draft = { basis: string; name: string; changes: Partial<TextFields>; assets
 type Props = {
   io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
 };
-type Task = { send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand };
+type Task = { send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
   return <Editor key={props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
@@ -34,6 +35,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
   const [picked, pick] = useState(initial.view.targets.find(t => t.platform === initial.primary)?.targetId ?? 'shared');
   const [tab, setTab] = useState<typeof tabs[number]>('预览');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [tagEdits, setTagEdits] = useState<Record<string, { versionId: string; sourceId: string }>>({});
   const [notice, notify] = useState('');
   const [retry, setRetry] = useState<Task>();
   const [stale, setStale] = useState(false);
@@ -155,6 +157,11 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
       saved = !!task;
       if (task?.clear) discard(task.clear);
       setRetry(undefined);
+      const cmd = task?.command;
+      if (task?.hashtags && cmd?.op === 'save' && cmd.selectedId && result && 'versionId' in result) {
+        const edit = { versionId: result.versionId, sourceId: cmd.selectedId };
+        setTagEdits(prev => ({ ...prev, [cmd.targetId]: edit }));
+      }
       if (result && 'workItemId' in result) setChild(result.workItemId);
       if (result && 'publicationId' in result) setTab('回执');
       if (result && 'targetId' in result && task?.command?.op === 'target') {
@@ -182,10 +189,10 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
       setBusy(false);
     }
   }
-  function execute(input: CanvasCommand, message: string) {
+  function execute(input: CanvasCommand, message: string, hashtags = false) {
     if (blocked || readOnly) return;
     const clear = ['save', 'shared'].includes(input.op) && draft ? id : undefined;
-    void perform({ command: input, send: () => io.change(input), message, clear });
+    void perform({ command: input, send: () => io.change(input), message, clear, hashtags });
   }
   function save() {
     if (!t && shared) execute({ ...command(data), op: 'shared', fields: changed, previewHash: shared.previewHash },
@@ -284,6 +291,12 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
           </details>}
           <label>简介<textarea aria-label="简介" disabled={disabled} rows={2} maxLength={5000} value={text('description')}
             onChange={e => update({ description: e.target.value })}/></label>
+          {t && !disabled && !basisDirty && d.content && t.version && t.state !== 'unavailable' && t.state !== 'locked' &&
+            <PlatformHashtags key={id + basis} platform={t.platform} text={d.content} version={t.version} dirty={!!draft} final={d.final}
+              apply={description => execute({ ...command(data), op: 'save', ...ref(d), action: 'edit', fields: { description } },
+                name + ' 简介已添加标签，原版保留。', true)}
+              undo={tagEdits[id]?.versionId === d.selectedId ? () => execute({ ...command(data), op: 'save', ...ref(d),
+                action: 'undo', sourceId: tagEdits[id].sourceId, fields: {} }, name + ' 已追加恢复版，原标签改动仍可在历史中查看。') : undefined}/>}
         </Node>
         <Node mode={mode} number={3} summary={video ? '脚本' : '正文'} status={state}>
           {needsScript && !frozen ? <button disabled={blocked || readOnly || (!d && !shared)} onClick={() => {
