@@ -19,7 +19,7 @@ export const SIGNUP_GRANT_CREDITS = 500;
 
 export function freeStart(plans: readonly { pricingVersion?: number }[], grant: boolean, zh: 'hans' | 'tw' = 'hans') {
   const v2 = plans.some(plan => plan.pricingVersion === 2);
-  if (!grant) return zh === 'tw' ? '免費開始' : '免费开始';
+  if (!grant || !plans.length) return zh === 'tw' ? '免費開始' : '免费开始';
   if (zh === 'tw') return v2 ? '免費開始，註冊送 2,000 點數，其中 1,000 專供定位報告'
     : `免費開始，註冊送 ${SIGNUP_GRANT_CREDITS} 點數`;
   return v2 ? '免费开始，注册送 2,000 积分，其中 1,000 专供定位报告'

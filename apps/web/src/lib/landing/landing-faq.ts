@@ -172,7 +172,7 @@ export function faqAnswerText(item: LandingFaqItem) {
 
 // Keep the approved copy as the single source. Only the three catalog facts vary.
 export function catalogFaq(plans: readonly PaywallPlanSource[]) {
-  if (!plans.some(plan => plan.pricingVersion === 2)) return LANDING_FAQ;
+  if (plans.length > 0 && !plans.some(plan => plan.pricingVersion === 2)) return LANDING_FAQ;
   const pro = pickPaywallPlans(plans).find(plan => plan.level === 'pro' && plan.pricingVersion === 2);
   return LANDING_FAQ.map(group => ({
     ...group,

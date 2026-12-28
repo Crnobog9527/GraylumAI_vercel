@@ -41,3 +41,17 @@ it.each([false, true])('keeps public content and structured data on one catalog 
     expect(html).not.toContain(v2 ? '送 500' : '送 2,000');
   }
 });
+
+it('omits price and signup amounts when the catalog is unavailable', () => {
+  const home = buildLandingPageData(resolveLandingFlags(), [], offers);
+  expect(home.faqGroups.flatMap(group => group.items).map(item => item.id)).not.toContain('faq-12');
+  for (const html of [render(<FaqJ groups={home.faqGroups} />), JSON.stringify(home.faqItems), render(<FaqPage plans={[]} />)]) {
+    expect(html).not.toMatch(/\$29 |3,480|\$199 |10,000/);
+  }
+  for (const content of [compareHans([]), compareTw([]), withPricing(FEATURES_HUB,'hub',[]),
+    ...FEATURES.map(f => withPricing(f.content,f.slug,[]))]) {
+    const html = render(<ArticlePage content={content} />);
+    expect(html).toMatch(/免费开始|免費開始/);
+    expect(html).not.toMatch(/注册送|註冊送|\$29 |\$199 /);
+  }
+});
