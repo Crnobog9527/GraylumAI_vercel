@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.opc_library_edit(p_actor_id uuid, p_request_id
 AS $function$
 DECLARE saved opc_library_requests;payload jsonb;result jsonb;i opc_items;ed opc_item_edits;a opc_accounts;b opc_businesses;s runtime_sessions;n bigint;title text;current_revision bigint;
 BEGIN
+ IF p_target='item' AND EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_target_id)
+  THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object(CASE WHEN p_target='business' THEN 'businessId' ELSE 'projectId' END,p_target_id)); END IF;
 

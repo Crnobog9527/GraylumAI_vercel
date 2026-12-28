@@ -8,12 +8,27 @@ CREATE OR REPLACE FUNCTION public.voice_examples_read(a uuid, vid uuid, ids uuid
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+ SELECT voice_examples_read(a,vid,ids,NULL::uuid)
+$function$;
+
+-- voice_examples_read(uuid,uuid,uuid[],uuid)
+CREATE OR REPLACE FUNCTION public.voice_examples_read(a uuid, vid uuid, ids uuid[], sid uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
  SELECT coalesce(jsonb_agg(jsonb_build_object('documentId',d.id,'filename',d.filename,'text',
    left((SELECT string_agg(s.body,E'\n' ORDER BY s.ordinal) FROM (SELECT body,ordinal FROM library_document_segments
      WHERE document_id=d.id ORDER BY ordinal LIMIT 3) s),2000)) ORDER BY x.ord),'[]')
  FROM voice_profile_versions v
  CROSS JOIN LATERAL unnest(ids[1:3]) WITH ORDINALITY x(id,ord)
  JOIN library_documents d ON d.id=x.id AND d.actor_id=a AND d.kind='document' AND d.status='ready' AND d.deleted_at IS NULL
- WHERE v.id=vid AND v.actor_id=a AND v.status IN ('confirmed','superseded')
+ WHERE v.id=vid AND v.actor_id=a AND v.status IN ('confirmed','superseded') AND voice_visible(v,sid)
+  AND CASE WHEN v.selection_mode='legacy' THEN NOT EXISTS(SELECT FROM voice_profiles p WHERE p.actor_id=a AND NOT p.enabled)
+    ELSE EXISTS(SELECT FROM voice_profiles p WHERE p.actor_id=a AND p.enabled AND p.confirmed_version_id=v.id) END
+  AND (NOT d.voice_restricted OR (sid IS NOT NULL AND d.purpose='authored' AND EXISTS(
+    SELECT FROM library_turn_scope(a,sid) ctx CROSS JOIN LATERAL
+     library_readable_documents(a,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform,d.id) rd)))
   AND v.sources @> jsonb_build_array(jsonb_build_object('documentId',d.id,'contentVersion',d.content_version));
 $function$;

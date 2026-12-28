@@ -659,6 +659,17 @@ jobs:
             docker save --output "$archive" "$image"
           done
 
+      - name: Install FFmpeg for the platform media fixtures
+        run: |
+          set -euo pipefail
+          suites="$(node packages/db/tests/run-local-suites.mjs --ci --list --shard ${{ matrix.shard }}/6)"
+          if grep -Fxq 'work-versions/versions-local.mjs' <<< "$suites"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+            ffmpeg -version
+            ffprobe -version
+          fi
+
       # Every database suite that starts its own container (packages/db/tests/<dir>/*-local.mjs) runs in one
       # of the six shards unless packages/db/tests/local-suites-excluded.json lists it (that list only shrinks).
       - name: Integration — Database behaviour suites (run-local)

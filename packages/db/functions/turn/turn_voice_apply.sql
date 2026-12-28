@@ -27,6 +27,6 @@ BEGIN
       stats = p_result->'stats',
       documents = (SELECT jsonb_agg(e ORDER BY o) FROM jsonb_array_elements(p_result->'documents') WITH ORDINALITY x(e,o)
         WHERE sources @> jsonb_build_array(jsonb_build_object('documentId', e->>'documentId'))),
-      status = CASE WHEN corpus = voice_current_corpus(t.actor_id) THEN 'draft' ELSE 'stale' END, updated_at = clock_timestamp()
+      status = CASE WHEN voice_corpus_matches(voice_profile_versions) THEN 'draft' ELSE 'stale' END, updated_at = clock_timestamp()
     WHERE id = (p_result->>'versionId')::uuid AND actor_id = t.actor_id AND status = 'generating';
 END $function$;

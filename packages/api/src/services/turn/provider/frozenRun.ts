@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { workSessionScope } from '../../opc/workSessionScope';
 import type { CallIdentity, TransportObservation } from './fixtureAdapter';
 import { openRouterLimits } from './openRouterPolicy';
 import { paygStablePolicy, paygCallQuote } from '../admission/paygPolicy';
@@ -10,9 +11,9 @@ import { frozenBillingUnit } from '../admission/billingUnitAdmission';
  * runtime executor still instantiates) so the turn path imports its schemas and types without importing the client.
  */
 export const uuid = z.string().uuid();
-const scope = z.discriminatedUnion('kind', [
+const scope = z.union([
   z.object({ kind: z.literal('positioning_draft'), draftId: uuid }).strict(),
-  z.object({ kind: z.literal('work_item'), projectId: uuid, workItemId: uuid }).strict(),
+  workSessionScope,
   // LIB-2d (0286): one of the actor's own PDF or Word documents in the library.
   z.object({ kind: z.literal('library_document'), documentId: uuid }).strict(),
 ]);

@@ -19,6 +19,7 @@ BEGIN
   RETURN jsonb_build_object('status',d.status); END IF;
  UPDATE library_documents SET status='deleting',deleted_at=coalesce(deleted_at,clock_timestamp()),
   filename=NULL,purpose=NULL,format=NULL,original_bytes=0,text_bytes=0 WHERE id=did;
+ DELETE FROM library_item_scopes WHERE actor_id=a AND source_kind='document' AND source_id=did;
  DELETE FROM library_document_segments WHERE document_id=did;
  DELETE FROM library_recognition_units WHERE document_id=did AND bill2_request_id IS NULL;
  UPDATE library_upload_reservations SET cleanup=true,segment_hold=0 WHERE document_id=did;

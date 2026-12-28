@@ -13,6 +13,7 @@ import { Advice, TopicBasis } from './topic-context';
 import { AccountBrief, WithBrief, type Brief } from './directory-brief';
 import { TopicDirectory, WorksDirectory } from './directories';
 import d from './directory.module.css';
+import { PlatformWorkspace, platformCanvasEnabled } from './platform-workspace';
 import { WorkCanvas } from './work-canvas';
 import s from './writing.module.css';
 
@@ -102,6 +103,9 @@ export function WritingCanvas(props: LoopPageProps) {
   const works = view.tab === 'works';
   const slots = planSlots(facts, view.platform).filter(slot => !works || slot.workItemId);
   const selected = slots.find(slot => slot.id === slotId);
+  if (platformCanvasEnabled && selected && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
+    return <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>;
+  }
   if (works && slotId && selected?.workItemId) {
     return <WorkCanvas key={selected.workItemId} {...props} slot={selected} workItemId={selected.workItemId} />;
   }

@@ -69,6 +69,20 @@ BEGIN
   ELSE
     SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id FOR UPDATE;
     IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    -- Before both replay and fresh admission. Neither the browser workItem hint nor a previously valid stamp
+    -- authorizes a revoked source. This adds no business lock and reads at most three source sessions.
+    IF s.work_mapping_closed THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    IF s.scope?'audience' THEN
+      IF coalesce(cardinality(s.work_basis_sessions),0) NOT BETWEEN 1 AND 3 OR s.work_material_stamp IS NULL
+        -- Rebased conversations are simulation-only until the caller can isolate history by material.
+        OR ((s.work_material_stamp->>'revision')::bigint>1 AND (p_kind IS DISTINCT FROM 'chat' OR p_resume_of IS NOT NULL
+          OR p_policy?'continueOf' OR p_policy->'historyItems' IS DISTINCT FROM '0'::jsonb
+          OR p_policy->>'simulation' IS DISTINCT FROM CASE WHEN s.scope->>'audience'='target' THEN 'platform-script-v1' ELSE 'shared-script-v1' END))
+        OR (p_kind='chat' AND NOT p_policy?'continueOf' AND p_policy->'workMaterial' IS DISTINCT FROM s.work_material_stamp)
+        OR (SELECT count(*) FROM runtime_sessions basis WHERE basis.actor_id=p_actor_id AND basis.id=ANY(s.work_basis_sessions)
+          AND basis.content_deleted_at IS NULL AND basis.erased_at IS NULL)<>cardinality(s.work_basis_sessions)
+      THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    END IF;
     -- CONTENT-CONVERSATION-2 (0542): minutes are taken of a conversation the page offers them on (a free conversation or a topic
     -- window, both of these two scope kinds); no other scope. The session row alone decides, so no other table is read here.
     IF p_kind = 'minutes' AND s.scope->>'kind' NOT IN ('work_item', 'positioning_draft') THEN

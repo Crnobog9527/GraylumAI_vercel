@@ -13,7 +13,8 @@ BEGIN
  PERFORM account_erasure_assert_closed(a);
  -- GROWTH-LOOP: goals, plans, lessons and what links them hold no money and no provider state, so they go at once instead of
  -- waiting for the brand row.
- FOREACH t IN ARRAY ARRAY['growth_tries','growth_lessons','growth_publications','growth_plan_slots','growth_goals','growth_stages',
+ UPDATE growth_work_targets SET selected_id=NULL WHERE actor_id=a AND selected_id IS NOT NULL;
+ FOREACH t IN ARRAY ARRAY['growth_plan_changes','growth_target_snapshots','growth_platform_versions','growth_work_targets','growth_work_origins','growth_tries','growth_lessons','growth_publications','growth_plan_slots','growth_goals','growth_stages',
   'growth_requests','growth_erased_posts','growth_account_profile_versions','growth_strategy_bindings'] LOOP
   EXECUTE format('DELETE FROM public.%I WHERE actor_id=$1',t) USING a;
   GET DIAGNOSTICS n=ROW_COUNT;total:=total+n;

@@ -10,6 +10,7 @@ import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { isPlatformId, PLATFORMS } from '../platforms';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
+import { RestorePanel } from '../platform-position';
 import s from './review.module.css';
 
 type Api = inferRouterOutputs<AppRouter>['firstLoop']['fusionReview'];
@@ -58,28 +59,41 @@ export function ReportHistory({ businessId }: { businessId: string }) {
 function History({ actor, businessId, close }: { actor: string; businessId: string; close: () => void }) {
   const history = trpc.firstLoop.fusionReview.history.useQuery({ businessId }, fresh);
   const [selected, select] = useState('');
+  const [restored, done] = useState(false);
   const rows = history.data?.rows ?? [];
+  const groups = new Map<string | null, Set<string>>();
+  for (const item of [...rows].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.draftId.localeCompare(b.draftId))) {
+    const drafts = groups.get(item.platform) ?? new Set<string>();
+    groups.set(item.platform, drafts.add(item.draftId));
+  }
+  function label(item: typeof rows[number]) {
+    const drafts = groups.get(item.platform);
+    return drafts && drafts.size > 1 ? '稿件 ' + ([...drafts].indexOf(item.draftId) + 1) + ' · ' : '';
+  }
   const key = (roundId: string) => ['report-review', actor, businessId, roundId].join(':');
   const row = selected ? rows.find(r => r.roundId === selected) : rows[0];
   const [active, setActive] = useState('');
   const [failed, setFailed] = useState<string[]>([]);
   return <>
-    <header><h2>定位报告与评审</h2><small>仅查看和模拟，不改变当前定位</small>
+    <header><h2>定位报告与评审</h2><small>模拟修订仅供预览</small>
       <button aria-label="关闭报告" onClick={close}><X size={18} /></button></header>
-    {history.isError ? <p role="alert">无法读取报告历史。<button onClick={() => void history.refetch()}>重试</button></p>
+    {restored ? <section className={s.reader}>
+      <p role="status">原报告已恢复为新的品牌定稿，旧版本仍可查看。</p>
+      <button onClick={close}>完成</button>
+    </section> : history.isError ? <p role="alert">无法读取报告历史。<button onClick={() => void history.refetch()}>重试</button></p>
       : !history.isFetchedAfterMount ? <p role="status">正在查找历史报告…</p>
         : history.data?.actor !== actor ? <p role="alert">账号已变更，请重新打开。</p>
           : !rows.length ? <p>没有可查看的定稿报告。</p> : <div className={s.layout}>
             <nav aria-label="报告历史">{rows.map(item => <button key={item.roundId}
               aria-current={item === row ? 'page' : undefined} onClick={() => select(item.roundId)}>
               <b>{scopeName(item.platform)}</b>
-              <strong>第 {item.version} 版</strong>
+              <strong>{label(item)}第 {item.version} 版</strong>
               {item.current && <span>当前定稿</span>}
               <small>开始于 {new Date(item.createdAt).toLocaleString('zh-CN', { hour12: false })}</small>
               {failed.includes(item.roundId) ? <span>模拟评审失败</span>
                 : (active === item.roundId || saved(key(item.roundId))) && <span>查看模拟评审</span>}
             </button>)}</nav>
-            {row ? <Reader key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
+            {row ? <Reader onRestored={() => done(true)} key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
               onFailure={setFailed} target={{ businessId, draftId: row.draftId, roundId: row.roundId }}
               started={() => setActive(row.roundId)} />
               : <p role="alert">该版本已不可用，请选择其他报告。</p>}
@@ -88,12 +102,13 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
 }
 
 type ReaderProps = {
-  target: Target; storageKey: string; actor: string; started: () => void; close: () => void;
+  onRestored: () => void; target: Target; storageKey: string; actor: string; started: () => void; close: () => void;
   onFailure: (update: (previous: string[]) => string[]) => void;
 };
 
-function Reader({ target, storageKey, actor, started, close, onFailure }: ReaderProps) {
+function Reader({ onRestored, target, storageKey, actor, started, close, onFailure }: ReaderProps) {
   const [reviewId, resume] = useState(() => saved(storageKey) ?? undefined);
+  const [restoring, restore] = useState(false);
   const [rules, explain] = useState(false);
   const [problem, warn] = useState('');
   const [temporary, setTemporary] = useState(false);
@@ -138,6 +153,13 @@ function Reader({ target, storageKey, actor, started, close, onFailure }: Reader
     <button onClick={close}>先离开</button></div>;
   if (doc.actor !== actor || doc.draftId !== target.draftId || doc.roundId !== target.roundId)
     return <p role="alert">报告已变化，请重新打开。</p>;
+  const canRestore = doc.canRestore && !doc.current && doc.platform === null;
+  if (restoring && canRestore) return <section className={s.reader}>
+    <RestorePanel key={doc.versionId} businessId={target.businessId} onSaved={onRestored}
+      restore={{ sourceId: doc.versionId, draftId: target.draftId, cancel: () => restore(false) }}/>
+  </section>;
+  const restoreButton = canRestore && <button disabled={read.isFetching || start.isPending}
+    onClick={() => restore(true)}>恢复这份原报告</button>;
   return <section className={s.reader}>
     <div className={s.caption}><strong>{scopeName(doc.platform)} · {doc.current ? '当前定稿' : '历史报告'}</strong>
       {!reviewId && quote && <button aria-expanded={rules} onClick={() => explain(!rules)}>请评审团审阅</button>}</div>
@@ -147,8 +169,9 @@ function Reader({ target, storageKey, actor, started, close, onFailure }: Reader
       {doc.result?.state === 'completed' ? <Choices target={target} reviewId={doc.result.reviewId} rows={doc.result.opinions}
         busy={read.isFetching} close={close} recheck={() => void read.refetch()} />
         : <p role="alert">模拟评审失败，没有生成可用的修订意见。原报告保持不变。</p>}
-      <details open={failed}><summary>查看报告原文</summary><Document body={doc.body} strategy={doc.strategy} /></details>
+      <details open={failed}><summary>查看报告原文</summary>{restoreButton}<Document body={doc.body} strategy={doc.strategy} /></details>
     </> : <>
+      {restoreButton}
       {rules && quote && <section className={s.rules} aria-label="评审规则和报价">
         <h3>评审团怎么审</h3>
         <p>三位评审独立审阅，{quote.maxRounds === 2 ? '关键意见不一致时再讨论一轮，' : ''}由主笔汇总修订。每章用哪个版本由你决定。</p>
@@ -188,7 +211,7 @@ function Choices({ target, reviewId, rows, busy, close, recheck }: {
     <div ref={top} className={s.preview}><b>模拟修订预览 · 采用 {preview.data.adopted.length} 章</b>
       <button onClick={() => preview.reset()}>返回取舍</button></div>
     {preview.data.adopted.length > 0 && <p>采用章节 · {preview.data.adopted.join('、')}</p>}
-    <p>仅供核对，未保存为新版本。图表和数据沿用原报告。</p>
+    <p>模拟修订不能定稿，未保存为新版本。图表和数据沿用原报告。</p>
     <Document body={preview.data.body} strategy={preview.data.strategy} />
   </>;
   return <>

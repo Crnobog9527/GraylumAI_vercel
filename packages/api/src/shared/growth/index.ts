@@ -7,6 +7,10 @@ export * from './gap';
 export * from './publications';
 export * from './lessons';
 export * from './contract';
+export * from './history';
 export * from './actuals';
 export * from './coachFacts';
 export * from './position';
+export type { LegacyPreview, LegacyConfirm, BasisDetailKey, BasisDetail, PlatformHistory, PlatformHistoryKey,
+  Preparation, WorkBasisCommand } from './workBasis';
+export type { CanvasData, CanvasCommand, CanvasResult, WorkStart, StartPreview, AttemptPage, TargetReceipt } from './workCanvas';

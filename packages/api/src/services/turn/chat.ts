@@ -205,7 +205,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   }
   markStage('tools');
   // What the user chose for this message (V2-10): refused before anything opens, never dropped silently.
-  const chosen = input.chosen ? tools?.selection(input.chosen) ?? { refused: 'TURN_SKILL_UNAVAILABLE' } : { note: '' };
+  const chosen = input.chosen ? tools?.selection(input.chosen, Boolean(input.resume)) ?? { refused: 'TURN_SKILL_UNAVAILABLE' } : { note: '' };
   if ('refused' in chosen) return emit({ type: 'error', code: chosen.refused });
   const inputLimit = tools ? tools.inputLimit : quote.inputLimit;
   // A2: a derived work method reads one saved version, chosen by the database, frozen below; like the material, sent and never saved.

@@ -56,11 +56,15 @@ BEGIN
     wid:=gen_random_uuid();
     INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind,source_project_id,work_title) VALUES(wid,p_actor_id,src.module_id,src.skill_id,'script',ac.project_id,item->>'title');
     INSERT INTO opc_items VALUES(wid,p.id,(item->>'id')::uuid,ac.project_id,v.id,item->>'brief',(item->>'day')::date);
-    binding:=runtime_start(p_actor_id,wid,jsonb_build_object('scope',jsonb_build_object('kind','work_item','projectId',ac.project_id,'workItemId',wid)));
+    IF current_setting('graylum.work_plan',true)=p.id::text THEN
+     binding:=jsonb_build_object('sessionId',current_setting('graylum.work_entry')::uuid);
+    ELSE
+     binding:=runtime_start(p_actor_id,wid,jsonb_build_object('scope',jsonb_build_object('kind','work_item','projectId',ac.project_id,'workItemId',wid)));
     PERFORM runtime_material(p_actor_id,(binding->>'sessionId')::uuid,'save',wid,0,opc_work_material_payload(wid));
+    END IF;
    ELSE
     wid:=olditem.work_item_id;
-    SELECT jsonb_build_object('sessionId',id) INTO binding FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','work_item','projectId',ac.project_id,'workItemId',wid);
+    SELECT jsonb_build_object('sessionId',id) INTO binding FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=growth_default_scope(p_actor_id,ac.project_id,wid);
    END IF;
    result:=result||jsonb_build_array(jsonb_build_object('projectId',ac.project_id,'workItemId',wid,'sessionId',binding->>'sessionId','itemId',item->>'id'));
   END LOOP;

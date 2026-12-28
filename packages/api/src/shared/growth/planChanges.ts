@@ -50,6 +50,10 @@ export const planCalendar = z.strictObject({
   days: z.array(z.strictObject({ day, weekend: z.boolean(), commitments: count, reminders: count, platforms })).length(28),
   slots: z.array(z.strictObject({
     ...row, effective: z.boolean(),
+    publications: z.array(z.strictObject({
+      platform, simulated: z.boolean(),
+      status: z.enum(['preparing', 'scheduled', 'pending', 'cancelling', 'unknown', 'published', 'failed', 'cancelled']),
+    })).max(4).optional(),
     reason: z.enum(['removed', 'skipped', 'protected', 'reconfirm', 'unavailable', 'reminder_only']).nullable(),
   })).max(200),
 });

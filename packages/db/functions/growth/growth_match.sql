@@ -11,7 +11,8 @@ AS $function$
 DECLARE g growth_publications; publish_id text; found_ids uuid[]; s social_posts;
 BEGIN
  SELECT * INTO g FROM growth_publications WHERE id=p_publication;
- IF g.id IS NULL OR g.post_id IS NOT NULL OR NOT g.auto_match OR g.state NOT IN ('published','unknown') THEN RETURN; END IF;
+ -- Legacy simulated jobs must match their own synthetic results to exclude them from metrics.
+ IF g.id IS NULL OR (g.simulated AND g.job_id IS NULL) OR g.post_id IS NOT NULL OR NOT g.auto_match OR g.state NOT IN ('published','unknown') THEN RETURN; END IF;
  SELECT provider_post_id INTO publish_id FROM social_publish_jobs WHERE id=g.job_id;
  WITH mine AS (
   SELECT p.id,p.provider_publish_id=publish_id AS by_id,p.source='manual' AS typed FROM social_posts p JOIN social_connections c ON c.id=p.connection_id

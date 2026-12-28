@@ -13,7 +13,7 @@ AS $function$
 DECLARE sessions uuid[]:='{}'; executions uuid[]:='{}'; projects uuid[]:='{}'; versions uuid[]:='{}';
  content_ids uuid[]:='{}'; refs uuid[]:='{}'; turn_ids bigint[]:='{}';
  root_s runtime_sessions;root_p artifact_projects;root_c opc_content_versions;
- deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
+ plan_deps uuid[]; deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
 BEGIN
  IF a IS NULL OR target IS NULL THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
  IF k='answer' THEN
@@ -51,6 +51,35 @@ BEGIN
   content_ids:=ARRAY(SELECT id FROM opc_content_versions WHERE actor_id=a AND work_item_id=root_c.work_item_id AND kind=root_c.kind);
   deleted:=NOT EXISTS(SELECT 1 FROM opc_content_versions WHERE id=ANY(content_ids) AND erased_at IS NULL);
  ELSE RAISE EXCEPTION 'CONTENT_TARGET_INVALID' USING ERRCODE='22023'; END IF;
+ -- Include the exact sessions before discovering turns, raw responses and frozen materials.
+ IF k='artifact' THEN
+  -- Explicitly approved derivatives are tied to the selected account. Erase only their actual descendants.
+  content_ids:=content_ids||ARRAY(
+   WITH RECURSIVE linked(id) AS (
+    SELECT c.id FROM opc_content_versions c JOIN growth_platform_versions v ON v.id=c.derived_platform_id
+    JOIN growth_strategy_bindings l ON l.actor_id=a AND l.id=v.binding_id
+    WHERE c.actor_id=a AND v.actor_id=a AND (v.account_project_id=ANY(projects) OR l.effective_version_id=ANY(versions)
+     OR l.brand_version_id=ANY(versions) OR l.base_version_id=ANY(versions) OR l.root_version_id=ANY(versions))
+    UNION SELECT c.id FROM opc_content_versions c WHERE c.actor_id=a AND c.shared_brand_id=ANY(versions)
+    UNION
+    SELECT c.id FROM opc_content_versions c JOIN linked ON linked.id=c.source_content_id
+     WHERE c.actor_id=a AND c.shared_brand_id IS NOT NULL
+   ) SELECT id FROM linked);
+  sessions:=sessions||ARRAY(
+   SELECT o.shared_session_id FROM growth_work_origins o JOIN growth_strategy_bindings l ON l.id=o.binding_id
+   WHERE o.actor_id=a AND (o.work_item_id=ANY(projects) OR o.account_project_id=ANY(projects)
+    OR o.brand_version_id=ANY(versions) OR o.working_brand_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR EXISTS(SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id
+      WHERE v.id IN (o.brand_version_id,l.effective_version_id) AND d.actor_id=a AND d.session_id=ANY(sessions)))
+   UNION
+   SELECT t.target_session_id FROM growth_work_targets t JOIN growth_work_origins o USING(work_item_id)
+   JOIN growth_strategy_bindings l ON l.id=t.binding_id JOIN growth_strategy_bindings m ON m.id=o.binding_id
+   WHERE t.actor_id=a AND (o.work_item_id=ANY(projects) OR o.account_project_id=ANY(projects)
+    OR t.account_project_id=ANY(projects) OR o.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR m.effective_version_id=ANY(versions) OR EXISTS(SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id
+      WHERE v.id IN (o.brand_version_id,l.effective_version_id,m.effective_version_id) AND d.actor_id=a AND d.session_id=ANY(sessions)))
+  );
+ END IF;
  -- The original producing execution predates the saved content UUID. Follow its
  -- persisted identity for the selected family only, not independent descendants.
  executions:=executions||ARRAY(SELECT execution_id FROM opc_content_versions
@@ -106,6 +135,8 @@ BEGIN
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
    WHERE p.actor_id=a AND i.source_version_id=ANY(versions)
   UNION SELECT 'work_item',i.work_item_id FROM opc_items i WHERE i.account_project_id=target AND k='artifact'
+  UNION SELECT 'work_item',t.work_item_id FROM growth_work_targets t JOIN growth_strategy_bindings l ON l.id=t.binding_id
+   WHERE t.actor_id=a AND (t.account_project_id=ANY(projects) OR l.effective_version_id=ANY(versions) OR l.brand_version_id=ANY(versions))
   UNION SELECT 'reference',d.project_id FROM opc_account_strategy_drafts l JOIN opc_drafts d USING(draft_id)
    WHERE k='artifact' AND l.actor_id=a AND d.actor_id=a AND l.account_project_id=target
    AND l.ownership='unresolved' AND NOT d.project_id=ANY(projects)
@@ -114,6 +145,63 @@ BEGIN
   UNION SELECT 'content',c.id FROM opc_content_versions c WHERE c.actor_id=a AND NOT c.id=ANY(content_ids)
    AND (c.execution_id=ANY(executions) OR c.turn_id=ANY(turn_ids) OR c.id=ANY(refs))
  ) affected;
+ -- Use the same field-level provenance for preview and erasure. Keep these details in the confirmation hash.
+ IF k IN ('content','artifact') THEN
+  WITH removed AS (
+   SELECT t.id,t.work_item_id,t.platform FROM growth_work_targets t
+   JOIN growth_work_origins o ON o.work_item_id=t.work_item_id
+   JOIN growth_strategy_bindings l ON l.id IN (o.binding_id,t.binding_id)
+   WHERE t.actor_id=a AND (t.account_project_id=ANY(projects) OR t.work_item_id=ANY(projects)
+    OR o.account_project_id=ANY(projects) OR l.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR l.root_version_id=ANY(versions) OR l.base_version_id=ANY(versions))
+  ), lost AS (
+   SELECT id FROM growth_strategy_bindings WHERE actor_id=a AND
+    (brand_version_id=ANY(versions) OR effective_version_id=ANY(versions)
+      OR root_version_id=ANY(versions) OR base_version_id=ANY(versions))
+  ), affected AS (
+   SELECT v.id,jsonb_build_object('kind','platform_version','id',v.id,'workItemId',v.work_item_id,
+    'platform',v.platform,'version',v.version,'published',EXISTS(
+     SELECT FROM growth_target_snapshots snap JOIN growth_publications g ON g.id=snap.publication_id
+      WHERE snap.platform_version_id=v.id AND g.state='published')) AS item
+   FROM growth_platform_versions v WHERE v.actor_id=a AND v.erased_at IS NULL
+    AND (v.target_id IN (SELECT id FROM removed) OR v.binding_id IN (SELECT id FROM lost) OR EXISTS(
+     SELECT FROM jsonb_each_text(v.dependencies->'sources') d WHERE d.value::uuid=ANY(content_ids)))
+   UNION ALL
+   SELECT v.id,jsonb_build_object('kind',CASE WHEN carry.kept THEN 'retained_basis'
+     WHEN v.dependencies->'priorBindings' ?| ARRAY(SELECT id::text FROM lost) THEN 'retained_revision' ELSE 'retained_rewrite' END,'id',v.id,'workItemId',v.work_item_id,
+    'platform',v.platform,'version',v.version)
+   FROM growth_platform_versions v
+   CROSS JOIN LATERAL (SELECT EXISTS(
+    SELECT FROM growth_platform_versions old WHERE old.actor_id=a AND old.target_id=v.target_id AND old.version<v.version
+     AND old.binding_id IN (SELECT id FROM lost) AND old.erased_at IS NULL
+     AND (old.body=v.body OR (old.description<>'' AND old.description=v.description)
+       OR (old.title=v.title AND 'title'=ANY(old.manual)))) AS kept) carry
+   WHERE v.actor_id=a AND v.erased_at IS NULL
+    AND NOT EXISTS(SELECT FROM removed WHERE id=v.target_id) AND v.binding_id NOT IN (SELECT id FROM lost)
+    AND (carry.kept OR v.dependencies->'priorBindings' ?| ARRAY(SELECT id::text FROM lost)
+      OR EXISTS(SELECT FROM jsonb_array_elements_text(v.dependencies->'rewritten') d WHERE d::uuid=ANY(content_ids)))
+    AND NOT EXISTS(SELECT FROM jsonb_each_text(v.dependencies->'sources') d WHERE d.value::uuid=ANY(content_ids))
+   UNION ALL
+   SELECT c.id,jsonb_build_object('kind','shared_version','id',c.id,'workItemId',c.work_item_id,
+     'part',c.kind,'version',c.version)
+   FROM opc_content_versions c WHERE k='artifact' AND c.actor_id=a AND c.erased_at IS NULL
+    AND c.shared_brand_id IS NOT NULL AND c.id=ANY(content_ids)
+   UNION ALL
+   SELECT tr.id,jsonb_build_object('kind','trial','id',tr.id,'workItemId',tr.target_work_item_id,
+    'platform',tr.platform,'revision',tr.revision) FROM growth_tries tr
+    WHERE tr.actor_id=a AND tr.state='accepted' AND EXISTS(
+     SELECT FROM removed t WHERE t.work_item_id=tr.target_work_item_id AND t.platform=tr.platform)
+  ) SELECT dependents||coalesce(jsonb_agg(affected.item||CASE WHEN title.value IS NULL THEN '{}'::jsonb
+     ELSE jsonb_build_object('workTitle',title.value) END ORDER BY affected.id),'[]'::jsonb)
+    INTO dependents FROM affected LEFT JOIN LATERAL (
+     SELECT nullif(btrim(coalesce(e.title,pr.work_title)),'') AS value
+     FROM artifact_projects pr JOIN opc_items i ON i.work_item_id=pr.id
+     LEFT JOIN opc_item_edits e ON e.work_item_id=pr.id
+     WHERE pr.id=(affected.item->>'workItemId')::uuid AND pr.actor_id=a AND pr.erased_at IS NULL
+      AND pr.content_deleted_at IS NULL AND i.erased_at IS NULL AND opc_source_allowed(a,i.source_version_id)
+      AND NOT EXISTS(SELECT FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=pr.id AND ui.deleted)
+    ) title ON true;
+ END IF;
  -- Canonical sets make the preview hash independent of query plans and physical row order.
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO sessions FROM unnest(sessions) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO executions FROM unnest(executions) id WHERE id IS NOT NULL;
@@ -121,7 +209,11 @@ BEGIN
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO versions FROM unnest(versions) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO content_ids FROM unnest(content_ids) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO refs FROM unnest(refs) id WHERE id IS NOT NULL;
- RETURN jsonb_build_object('kind',k,'id',target,'alreadyDeleted',deleted,
+ plan_deps:=growth_plan_sources(a,projects,versions||ARRAY(
+   SELECT v.id FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id WHERE d.actor_id=a AND d.session_id=ANY(sessions)));
+ RETURN jsonb_build_object('planChanges',ARRAY(SELECT change_id FROM growth_plan_changes c WHERE actor_id=a
+    AND (slots||works||trials||publications||accounts||c.versions) && plan_deps ORDER BY change_id),
+'kind',k,'id',target,'alreadyDeleted',deleted,
   'sessions',to_jsonb(sessions),'executions',to_jsonb(executions),'turns',to_jsonb(turn_ids),'projects',to_jsonb(projects),
   'versions',to_jsonb(versions),'contents',to_jsonb(content_ids),'references',to_jsonb(refs),
   'affectedSources',dependents,'preservedSavedVersions',preserved,

@@ -16,7 +16,7 @@ const query=(sql,args=[])=>c.query(sql,args);
 const scalar=async(sql,args=[])=>Object.values((await query(sql,args)).rows[0])[0];
 const day=n=>scalar("select ((now() at time zone 'UTC')::date+$1::int)::text",[n]);
 try {
-  const sql=read('packages/db/tests/plan-changes/9999_plan_changes.sql');
+  const sql=read('packages/db/migrations/0599_plan_changes.sql');
   const catalog=()=>scalar(`select jsonb_object_agg(p.oid::regprocedure::text,pg_get_functiondef(p.oid))
     from pg_proc p where p.pronamespace='public'::regnamespace and starts_with(p.proname,'growth_')`);
   await query(sql);
@@ -367,9 +367,9 @@ try {
   const immutable=await item();
   const ui=()=>scalar('select to_jsonb(u) from opc_work_ui u where work_item_id=$1',[w]);
   const remind=(revision,reminderOn)=>({businessId,workId:w,revision,reminderOn});
-  const readDirect=async()=>planDirect.parse(await rpc(c,'growth_plan_direct',a,businessId,w));
+  const readDirect=async()=>planDirect.parse(await rpc(c,'growth_plan_reminder',a,businessId,w));
   assert.deepEqual(await readDirect(),{...remind(1,null),today:start,zone:'UTC',lastChange:null});
-  await assert.rejects(rpc(c,'growth_plan_direct',a,id(),w),/GROWTH_NOT_FOUND/);
+  await assert.rejects(rpc(c,'growth_plan_reminder',a,id(),w),/GROWTH_NOT_FOUND/);
   const firstReminder=planReceipt.parse(await save(remind(1,next)));
   assert.equal((await readDirect()).lastChange,firstReminder.changeId);
   assert.deepEqual((await call('plan_review',remind(2,null))).reminder,{workId:w,before:next,after:null});
@@ -387,22 +387,16 @@ try {
   assert.equal((await ui()).pinned,true);
   assert.deepEqual(await item(),immutable);
   const take=async()=>call('take_slot',{businessId,requestId:id(),slotId:other,expectedRevision:await slotRev(other),workItemId:w});
-  await query('begin');
-  try {
-    await take();
-    await assert.rejects(rpc(c,'growth_plan_absorb',a,businessId,w,other,3,true),/VERSION_CONFLICT/);
-  } finally { await query('rollback'); }
+  await assert.rejects(take(),/VERSION_CONFLICT/);
+  assert.equal((await ui()).reminder_on,next);
+  await save(remind(4,null));
   const beforeTake=await prepare(await advance([await skip(other)]));
-  await query('begin');
-  try {
+  await scenario(async()=>{
     await take();
-    await rpc(c,'growth_plan_absorb',a,businessId,w,other,4,true);
-    assert.equal((await ui()).reminder_revision,5);
     assert.equal((await ui()).reminder_on,null);
-    assert.equal((await row(other)).planned_on,next);
     await assert.rejects(submit(beforeTake),/VERSION_CONFLICT/);
-  } finally { await query('rollback'); }
-  console.log('PASS F41 published guard, taken dates only, direct reminder, pin independence and simulated takeover');
+  });
+  console.log('PASS F41 published guard, taken dates only, direct reminder, pin independence and legacy takeover');
 
   // Hold a real F-1 takeover on a different connection. It does not bump plan_revision.
   // Reverse an edit to the same slot while the actor is held, then release the takeover.
@@ -446,6 +440,9 @@ try {
   await save(undo(edge));
   const removed=await row(one);
   assert.equal(removed.undone_add,true);
+  const stageView=await rpc(c,'stage_history_detail',a,businessId,stageId);
+  assert.equal(stageView.slots.length,199);
+  assert.ok(!stageView.slots.some(s=>s.id===one));
   assert.equal((await calendar()).slots.length,199);
   assert.equal(removed.title,null);
   assert.equal(removed.direction,null);
@@ -464,7 +461,7 @@ try {
       await assert.rejects(call('plan_review',initial),/permission denied/);
       await assert.rejects(readDirect(),/permission denied/);
       await assert.rejects(rpc(c,'growth_plan_zone',a,businessId),/permission denied/);
-      await assert.rejects(rpc(c,'growth_plan_work_reason',a,businessId,w),/permission denied/);
+      await assert.rejects(rpc(c,'growth_plan_work_reason',a,businessId,w,[]),/permission denied/);
       await assert.rejects(lookup(),/permission denied/);
       await assert.rejects(submit(request),/permission denied/);
       await assert.rejects(query('select * from growth_plan_changes'),/permission denied/);

@@ -42,6 +42,45 @@ describe('content erasure impact lines', () => {
     }
   });
 
+  it('identifies works by title and warns about retained text without disclosing it', () => {
+    const text = texts(preview({ kind: 'artifact', affectedSources: [
+      { kind: 'retained_revision', workItemId: id, workTitle: '拍摄准备', id, platform: 'x', version: 6 },
+      { kind: 'retained_basis', workItemId: id, workTitle: '拍摄准备', id, platform: 'x', version: 5 },
+      { kind: 'shared_version', workItemId: 'other', workTitle: '入门', id, part: 'copy', version: 1 },
+    ] }));
+    expect(text).toContain('《拍摄准备》');
+    expect(text).toContain('第 5 版仍有相同文字');
+    expect(text).toContain('第 6 版由换定位前的稿件续写');
+    expect(text).toContain('《入门》 · 共用标题和简介');
+    expect(text).not.toContain(id);
+  });
+
+  it('names retained rewrites separately from erased shared drafts', () => {
+    const text = texts(preview({ kind: 'artifact', affectedSources: [
+      { kind: 'shared_version', workItemId: id, id, part: 'copy', version: 1 },
+      { kind: 'retained_rewrite', workItemId: id, id, platform: 'youtube', version: 3 },
+    ] }));
+    expect(text).toContain('共用标题和简介第 1 版将被永久删除');
+    expect(text).toContain('保留 · YouTube 第 3 版由这份稿改写');
+    expect(text).not.toContain(id);
+  });
+
+  it('distinguishes removed versions, simulations and withdrawn trials from retained sources', () => {
+    const version = { kind: 'platform_version', id, workItemId: id, platform: 'youtube' } as const;
+    const affectedSources = [
+      { ...version, version: 3, published: true }, { ...version, version: 2, published: false },
+      { kind: 'trial', id, workItemId: id, platform: 'instagram', revision: 1 } as const,
+    ];
+    const all = texts(preview({ kind: 'content', affectedSources }));
+    expect(all).toContain('YouTube 第 2、3 版将被永久删除。其中第 3 版已模拟发布。');
+    expect(all).toContain('Instagram 的已采纳试验将撤回。');
+    expect(all).not.toMatch(/以它为来源|11111111/);
+    const multiple = texts(preview({ affectedSources: [...affectedSources,
+      { ...version, workItemId: 'other', version: 1, published: false }] }));
+    expect(multiple).toContain('作品 1 · YouTube 第 2、3 版');
+    expect(multiple).toContain('作品 2 · YouTube 第 1 版');
+  });
+
   it('groups positioning dependents by type before confirming', () => {
     const all = texts(preview({ kind: 'artifact', affectedSources: [
       { kind: 'account', id: 'a1' }, { kind: 'account', id: 'a2' }, { kind: 'work_item', id: 'w' },
