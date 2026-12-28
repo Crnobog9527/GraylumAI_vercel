@@ -28,7 +28,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | ★ Owner 做 | **Supabase 正式项目 Auth**：SMTP 接 Resend（发件 `Graylum <mail@graylum.com>`，Owner 2026-11-07 定）；Google OAuth 客户端加新项目回调；**不开 Captcha protection**（BOT-GUARD，Owner 2026-11-13 取消人机验证），新代码上线后再开 **Before User Created** 钩子（Postgres → `public.hook_before_user_created`，步骤见 BOT-GUARD 的 PR）；Site URL＝`https://www.graylum.com`，Redirect URLs 允许 `https://www.graylum.com/**`；邮箱确认开；邮件模板和密码强度照总控给的 staging 对照清单；**手机号登录（PHONE-OTP）**：打开 Phone，SMS OTP 有效期 300 秒、6 位，**不配测试号码**，Send SMS Hook 指向 `https://www.graylum.com/api/auth/sms-hook` 并生成正式专用密钥（填进第 24 步的 `SEND_SMS_HOOK_SECRET`），短信总上限调到每小时约 100 条（步骤见 PHONE-OTP 的 PR） | 冒烟 K1 真实走一遍 | P1 |
 | 2 | ★ Owner 做 | **Stripe 正式 webhook**：端点 `https://www.graylum.com/api/stripe/webhook`，事件选"所有事件"；重试第 1、3、5 天后取消（Stripe 后台没有第 6 天选项，2026-11-07 实际设为第 1、3、5 天）；账单描述、条款链接；Stripe Tax 门槛监控；门户关"切换套餐"；开通 WeChat Pay、Alipay | 端点详情读回 | P2 |
-| 3 | ★ Owner 做 | **Stripe 正式商品目录**：受限密钥 → `scripts/stripe-mp-live-catalog.mjs plan` → `apply` → 再 `plan` 全部 exists → `sql`、`sql-packs` 输出**只交总控审核、不进仓库** → 删受限密钥 | 第二次 `plan` 没有 MISMATCH | 3.6 S1–S5 |
+| 3 | ★ Owner 批准 | 新定价正式建价暂缓，旧脚本不可用。测试项目建价和恢复步骤见 REL-1 第 3.6 节 | 正式收款保持锁定 | 3.6 |
 | 4 | ★ Owner 做 | **Post for Me 正式项目**：正式**独占**项目（不和 staging 共用）；Webhook 指向 `https://www.graylum.com/api/postforme/webhook`（账号变化、发布结果事件）；在项目里 **Enable 全部 9 个平台**（10-13 实测时 Facebook、Pinterest 没开，没开的平台拿不到授权链接）；记下套餐条数和续期时间（第 15 步要填） | 项目里只有正式账号；9 个平台都是 Enabled | P3 |
 | 5 | ★ Owner 做 | **花费上限**：OpenRouter 正式密钥每日美元上限、不自动充值；BYOK 按 Owner 11-07 新要求启用，计费和上限口径照 BILL-BYOK（#1815）；TikHub、Parallel、Firecrawl 各自硬上限 | 各家后台读回 | P4 |
 | 6 | ★ Owner 做 | 不再需要 hCaptcha sitekey（BOT-GUARD 取消人机验证；Termly 网站编号也不再需要：ANALYTICS-CONSENT 起不加载 Termly 同意脚本）；生成正式专用的 `OPENING_GRANT_HMAC_KEYS`、`CRON_SECRET`（不复用 staging） | 第 24、25 步变量名清单里有 | P5 |
@@ -46,10 +46,10 @@
 | 12 | ★ 批准 → 总控 | **正式库标记**：`runtime_environment="production"`（绝不在 staging 写） | `runtime_production_database()` 为 true；测试窗口为 0 | B2 |
 | 13 | ★ 批准 → 总控 | **模型导入**：Sonnet 5.5、Gemini 3.8 Flash、GPT-6.1 Sol、Opus 5.5、Gemini 4 Argon、GPT-6 Luna 共 6 个（Qwen 不导入，见第 4 部分问题 8）；用 SQL 写 `ai_models` 行（不含密钥，staging 种子也是这样导入的；若实际只能经后台导入，则第 13–15 步整体挪到第 30b 步之后）；价格不从 staging 抄、连接测试记录也不抄（"读取价格"要用后台，挪到第 30c 步）；Sol、Opus 加低思考档；输出上限 32768 | 后台模型页读回；记下 6 个正式 uuid | B3、B7 |
 | 14 | ★ 批准 → 总控 | **Skill 导入**：从私密仓库 `graylum-skills` 导入定位、写作、评审团评审（内部）、运营教练复盘的 Skill 和模块，**全部保持未发布**；评审团内部 Skill 记下 uuid（第 15 步要填）。运营教练复盘包（Skill 名 `review-coach`）要导入**冻结时的最新版本**（2026-11-05 已发到 **v4**，staging 上这一版的发布版本号（revision）是 `167035dd-f1f3-4327-a904-5f1574d19b43`，包哈希以 `ec8b8762` 开头（完整值以总控记录和后台读回为准）；#1777 已更新公开仓库的 v4 逐文件哈希清单；建库时以冻结版本及私密源逐文件核对，包发布记录的 packageHash 不能代替逐文件哈希；清单内容：`SKILL.md` 正文就是教练方法、`workflow.yaml`、`handbook/douyin.yaml`、`handbook/tiktok.yaml`；原文只在私密仓库，公开仓库只有 `docs/skill-candidates/review-coach-handbook/file-hashes.json` 的哈希清单），导入后逐文件哈希必须等于该清单；这一步只导入，发布和写环境变量在第 30e、30e1 步 | 后台 Skill 版本读回，状态都是未发布 | B3 |
-| 15 | ★ 批准 → 总控 | **非密钥配置种子**：复制 [production_non_secret_baseline.sql](../../../packages/db/seeds/production_non_secret_baseline.sql) 到本机私密副本（不进仓库），填 7 个占位：冻结版本的 `runtime_purpose_budgets` 和 `billing_payg_start_thresholds`、`fusion_settings` 里的正式模型和 Skill uuid 与评审预算、`primary_model_id`、`v3_summary_model_id`、`publish_monitor_review_model_id`、第 4 步 Post for Me 的条数和续期时间；按下方四项取帖门槛清单补齐并核对，不把种子必填占位当作已经缺值；整个文件作为一条 SQL 交服务端执行。还有一个占位没填、标记不对、模型 uuid 不对、价格和已有付款映射冲突，都会整段失败、一行不写。写入 21 个设置（含 9 个发布平台、运营教练复盘开、复盘上限 1 美元）、3 档套餐、3 个积分包；可以重复执行 | 第 2 部分逐项读回 | B3、B7 |
+| 15 | ★ 批准 → 总控 | **非密钥配置种子**（旧版记录，新价暂停此步，需先单独审定新价种子）：复制 [production_non_secret_baseline.sql](../../../packages/db/seeds/production_non_secret_baseline.sql) 到本机私密副本（不进仓库），填 7 个占位：冻结版本的 `runtime_purpose_budgets` 和 `billing_payg_start_thresholds`、`fusion_settings` 里的正式模型和 Skill uuid 与评审预算、`primary_model_id`、`v3_summary_model_id`、`publish_monitor_review_model_id`、第 4 步 Post for Me 的条数和续期时间；按下方四项取帖门槛清单补齐并核对，不把种子必填占位当作已经缺值；整个文件作为一条 SQL 交服务端执行。还有一个占位没填、标记不对、模型 uuid 不对、价格和已有付款映射冲突，都会整段失败、一行不写。写入 21 个设置（含 9 个发布平台、运营教练复盘开、复盘上限 1 美元）、3 档套餐、3 个积分包；可以重复执行 | 第 2 部分逐项读回 | B3、B7 |
 | 16 | — | （已挪到第 30e 步：发布 Skill 要用后台，站点要先部署） | — | B3a |
 | 17 | ★ 批准 → 总控 | **主路径设置**（B12，种子里故意不写）：按"第 8 步连接池 → `core_path_v2.stopLoss` 的 `poolSize`＝`p` → 日限 `limitUsd`"的顺序写 `core_path_v2`（含 `uFastUsd`、`uBigUsd`、`decisionUpperUsd`），再按冻结版 `services/turn/settingKeys.ts` 和 schema 写 `runtime_payg` 模型及用途档案，逐用途核对，包括 `attached_organizer`；对话模型档案需带 `"imageInput": {"maxDataUrlBytes": 819223, "maxEdge": 2048}`。当前冻结候选代码仍要求 `core_path_v2.enabled=true`；`runtime_rw_v2.catalogCache` 仍被数据库函数读取，缺省为关闭，按既定性能验收设置并复核；`runtime_payg_production` 仍由报告模型设置、Fusion 后台等正式策略读取，按 B4 单独准备并核对；冻结时重查调用链。**正式环境取值（Owner 2026-11-05 已定，Master Plan 第 2.1 节，#1763；写入时仍要 Owner 当次批准）**：`stopLoss.limitUsd`＝300、`stopLoss.p`＝8、`stopLoss.poolSize`＝8（PostgREST 连接池也设 8，先于这一步设好）、`stopLoss.uFastUsd`＝3、`stopLoss.uBigUsd`＝5、`decisionUpperUsd`＝0.002；预留带 B＝(8−1)×3+5＝26 美元，300 ≥ 10×26＝260 满足要求；`limitUsd` 在 `stopLoss` 对象里，写到顶层会让整份配置解析失败；**这些值不在非密钥种子里**（种子故意不写 `core_path_v2`，见第 15 步），只在这一步写。**不写 `core_path_v2` 时所有对话回合都被拒（`TURN_CORE_DISABLED`）** | `poolSize`＝`p` ≥ 实际连接池；日限 ≥ 10×B（B＝(p−1)×uFastUsd＋uBigUsd） | B4、B12、3.0a |
-| 18 | ★ 批准 → 总控 | **付款配置**：`payment_terms_version`＝`{"version":"<已发布版本>"}`；第 3 步审核过的 Stripe 绑定 SQL 写进 `payment_provider_refs`（每个套餐／积分包／方式／周期恰好一条当前 live 映射）；`launch_baseline_at`；钱包 `annualVerified=true`；**四条付款路由保持关** | 逐个读回；会员页 `termsVersion` 不为空 | B5 |
+| 18 | ★ 批准 → 总控 | **付款配置**：`payment_terms_version`＝`{"version":"<已发布版本>"}`；新价暂停绑定，另案批准正式 SQL 后才写进 `payment_provider_refs`（每个套餐／积分包／方式／周期恰好一条当前 live 映射）；`launch_baseline_at`；钱包 `annualVerified=true`；**四条付款路由保持关** | 逐个读回；会员页 `termsVersion` 不为空 | B5 |
 | 19 | ★ 批准 → 总控 | **限流**：`runtime_rate_limits` 初始值，`stopNewCalls`＝开（10-24 的数字在主路径重做后是否适用，按当天 staging 读回对照） | 读回 | B6 |
 | 20 | ★ 批准 → 总控 | **种子之外的功能配置（只写库的部分）**：写作 Skill 的 `modules.uses_user_voice`；`model_identity_guard` 不写（缺省开）。`research_tools_config` 的 `hardCapAttested` 要正式管理员在后台勾，挪到第 30d 步；`publish_monitor_publish_listed` 在一键发布验收通过后才开；`publish_monitor_orphan_sweep_delete` 在第 4 步独占项目确认后才开 | B8 差异表 | B7 |
 | 21 | — | （全量核对 B8／B9 已挪到第 30f 步：要等后台配置做完再核对） | — | B8、B9 |
@@ -61,8 +61,8 @@
 | # | 谁 | 做什么 | 怎么确认 | 详见 |
 | --- | --- | --- | --- | --- |
 | 24 | ★ Owner 做 | **密钥类变量**（只列名字）：`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`DATABASE_URL`；`STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET`（第 2 步新端点的）、`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`；`OPENING_GRANT_HMAC_KEYS`、`CRON_SECRET`；手机号登录（PHONE-OTP）的 `SEND_SMS_HOOK_SECRET`（第 1 步正式 Hook 的密钥）和阿里云 RAM 子账号的 `ALIYUN_SMS_ACCESS_KEY_ID`、`ALIYUN_SMS_ACCESS_KEY_SECRET`、`ALIYUN_SMS_SIGN_NAME`、`ALIYUN_SMS_TEMPLATE_CODE`；`UPSTASH_REDIS_REST_URL`、`UPSTASH_REDIS_REST_TOKEN`（正式 Redis）；`SENTRY_AUTH_TOKEN`；Waffo 正式四件（`WAFFO_MERCHANT_ID` 等，S-8 审核通过后才有）；飞书告警两件 `FEISHU_ALERT_WEBHOOK_URL`、`FEISHU_ALERT_SECRET`（ALERT-FEISHU，地址里带机器人令牌，也算密钥；**Owner 2026-11-07 已在正式 Vercel 项目 `graylum-ai-vercel-v1` 填好，只勾 Production**，建库日不用再填，只在变量名清单里核对两个名字都在；值在下一次正式部署时生效） | 变量名清单读回（不读值） | V1 |
-| 25 | ★ 批准 → 总控 | **非密钥变量**：`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_AUTH_APP_URL`＝`https://www.graylum.com`；`APP_ENV`、`NEXT_PUBLIC_APP_ENV`；**`TURN_DATABASE_HOST`＝正式 Supabase 的主机名**（主路径新增：**缺了会让 `/api/turn` 全部 503**（`TURN_DATABASE_MISMATCH`），冒烟第 31 步第一项先查它）；`V3_RUNTIME_PRODUCTION_PROJECT_ID`、`V3_RUNTIME_PRODUCTION_DATABASE_HOST`、`V3_RUNTIME_PRODUCTION_ENABLED=true`（今天代码仍读，V2-12 后重核）；`STRIPE_CARD_RECONCILIATION_MODE=live`；`PAY_PRODUCTION_CARD_CHECKOUT_ENABLED=true`、`PAY_PRODUCTION_WALLET_CHECKOUT_ENABLED=true`；`SMS_PROVIDER=aliyun`（PHONE-OTP；正式站设 `fake` 会被拒绝，手机号登录不可用）；`NEXT_PUBLIC_SENTRY_DSN`（缺了所有告警静默）、`SENTRY_ENVIRONMENT`、`SENTRY_ORG`、`SENTRY_PROJECT`；`PAYMENT_NOTICE_FROM=Graylum <mail@graylum.com>`（Owner 2026-11-07 定）；`NEXT_PUBLIC_COMPOSER_REFERENCES=on`；资料库 `NEXT_PUBLIC_LIBRARY_DOCX_EXTRACTION`、`NEXT_PUBLIC_LIBRARY_PDF_EXTRACTION`、`NEXT_PUBLIC_LIBRARY_SCAN_RECOGNITION`（照 staging）；`LANDING_PROMO_OFFERS=on`（落地页显示 Gold 首月 $49 和创始价；**先做第 25a 步**，见第 4 部分问题 20）。**`PUBLISH_MONITOR_HANDBOOK_PACKAGE` 这时不设**（它要写运营教练复盘包发布后的 Skill、版本和包哈希，见第 30e1 步）；**`SITE_INDEXING` 这时不设**；**`NEXT_PUBLIC_TERMLY_WEBSITE_UUID` 不设**（ANALYTICS-CONSENT 起代码不读它，同意条按 Vercel 标出的访客国家自己判断，不需要任何变量） | 变量名清单和本行对照 | V2 |
-| 25a | ★ 批准 → 总控（staging 验收先行） | 打开 `LANDING_PROMO_OFFERS` 之前，先在 staging 把落地页开、关两种状态各验一遍（#987 的 A/B 验收：关时只显示标准价；开时显示首月和创始价，名额为 0 或读取失败时创始块整块隐藏，JSON-LD 不含创始价）；通过后才在正式变量里设 `on`，属于正式环境设置，Owner 当次批准 | #987 上 A/B 两份验收记录 | — |
+| 25 | ★ 批准 → 总控 | **非密钥变量**：`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_AUTH_APP_URL`＝`https://www.graylum.com`；`APP_ENV`、`NEXT_PUBLIC_APP_ENV`；**`TURN_DATABASE_HOST`＝正式 Supabase 的主机名**（主路径新增：**缺了会让 `/api/turn` 全部 503**（`TURN_DATABASE_MISMATCH`），冒烟第 31 步第一项先查它）；`V3_RUNTIME_PRODUCTION_PROJECT_ID`、`V3_RUNTIME_PRODUCTION_DATABASE_HOST`、`V3_RUNTIME_PRODUCTION_ENABLED=true`（今天代码仍读，V2-12 后重核）；`STRIPE_CARD_RECONCILIATION_MODE=live`；新价正式收款开关仍关闭，另案批准；`SMS_PROVIDER=aliyun`（PHONE-OTP；正式站设 `fake` 会被拒绝，手机号登录不可用）；`NEXT_PUBLIC_SENTRY_DSN`（缺了所有告警静默）、`SENTRY_ENVIRONMENT`、`SENTRY_ORG`、`SENTRY_PROJECT`；`PAYMENT_NOTICE_FROM=Graylum <mail@graylum.com>`（Owner 2026-11-07 定）；`NEXT_PUBLIC_COMPOSER_REFERENCES=on`；资料库 `NEXT_PUBLIC_LIBRARY_DOCX_EXTRACTION`、`NEXT_PUBLIC_LIBRARY_PDF_EXTRACTION`、`NEXT_PUBLIC_LIBRARY_SCAN_RECOGNITION`（照 staging）；`LANDING_PROMO_OFFERS` 保持关闭（第 25a 步）。**`PUBLISH_MONITOR_HANDBOOK_PACKAGE` 这时不设**（它要写运营教练复盘包发布后的 Skill、版本和包哈希，见第 30e1 步）；**`SITE_INDEXING` 这时不设**；**`NEXT_PUBLIC_TERMLY_WEBSITE_UUID` 不设**（ANALYTICS-CONSENT 起代码不读它，同意条按 Vercel 标出的访客国家自己判断，不需要任何变量） | 变量名清单和本行对照 | V2 |
+| 25a | 总控 | 新价保持 LANDING_PROMO_OFFERS 关闭。测试环境验证即使误开也不显示旧优惠、名额及对应结构化数据 | 首页、价格页、公开接口均无旧优惠 | 3.6 |
 | 26 | 总控只读 | **不能设**：任何 `V3_RUNTIME_STAGING_*`、`WAFFO_TEST_*`、`E2E_*`、`LOADTEST_*`、`LANDING_PREVIEW_FEATURES`、`ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY`、`PAYMENT_NOTICE_TEST_RECIPIENTS`；`EXPECTED_APP_HOST` 也不加（只有本机检查脚本读） | 名字清单里没有 | V3 |
 | 27 | 总控只读 | **定时任务**（`apps/web/vercel.json`，Vercel Pro，全部要 `CRON_SECRET`，没有就 503）：每分钟 `runtime-recovery`；每 5 分钟 `account-erasure`、`library-cleanup`；每 10 分钟 `fusion-recovery`、`social-monitor`；每天 02:00 `tickets/auto-close`、03:00 `release-subscription-credits`、03:30 `ticket-attachments-cleanup`、04:00 `billing-reconcile`、10:00 `diagnostics`（UTC） | 第一次部署后 Vercel Cron 页列出 10 个；冒烟日看到调用记录不是 503 | A2 |
 | 28 | ★ 批准 → 总控 | **合并后手动部署**。获批将选定版本合入 `main`，确认 main CI 和 Dependency Audit 通过，不新增豁免。main 不自动部署。核对部署批准后在正式项目用 Create Deployment 选择已核准的合并提交，站点保持暂停、`stopNewCalls` 开 | 核实部署版本、Ready、连接新库 | M1 |
@@ -217,21 +217,21 @@
 | Pro | 2900 / 27900 | 3480 / 41760 | 95 | 否 / 否 | 是 / 否 / 否 | 3 | 500 MB | 30 / 30 |
 | Gold | 6900 / 62100 | 8970 / 107640 | 90 | 是 / 是 | 是 / 是 / 是 | 6 | 2 GB | 90 / 90 |
 
-和 REL-1 B3（Pro $29 / 3,480、Gold $69 / 8,970，年付 $279 / $621，免费每月 0）一致。
+以上为旧目录记录。新价 Pro 月付 $199、年付 $1,990，每月 10,000 积分。Gold 月付 $599、年付 $5,990，每月 30,000 积分。免费首次 2,000，其中 1,000 专供报告。旧种子只供比对，不能直接开放新价。
 **空库建库后没有这三行**（迁移只改列、不插行），要由 B3 写入；Owner 2026-10-25 定了"会员价格后台改只读，改价走迁移"，
 由 [正式种子文件](../../../packages/db/seeds/production_non_secret_baseline.sql) 写入（第 1 部分第 15 步，见第 4 部分问题 4）。Owner 2026-11-03 定的 Pro 2 GB、Gold 10 GB 存储随图片生成版本走，种子仍写 500 MB / 2 GB（见第 4 部分问题 19）。
 Stripe 价格编号列只来自 `payment_provider_refs`，staging 的编号是沙盒的，正式不复制。
 
-### 2.4 积分包 `credit_packages`（staging 7 行）
+### 2.4 积分包 `credit_packages`（旧价记录，禁止作为新价导入）
 
 | 名称 | 价格（美分） | 积分 | 赠送 | 在售 | 正式 |
 | --- | --- | --- | --- | --- | --- |
-| 积分包 小 | 990 | 990 | 0 | 是 | 导入 |
-| 积分包 中 | 2990 | 2990 | 0 | 是 | 导入 |
-| 积分包 大 | 9990 | 9990 | 1000 | 是 | 导入 |
+| 积分包 小 | 990 | 990 | 0 | 是 | 旧版 |
+| 积分包 中 | 2990 | 2990 | 0 | 是 | 旧版 |
+| 积分包 大 | 9990 | 9990 | 1000 | 是 | 旧版 |
 | Staging 100 / Starter / Plus / Max（4 行） | — | — | — | 否 | **staging 专用，正式不导入** |
 
-每 1 美元 100 积分、最小 9.9 美元，和 Master Plan 第 2.1 节一致。积分包按会员档定价靠 `payment_provider_refs`（Pro、Gold 各 3 个）。
+上表仅记录旧价。新价两档积分包和数字人加量包见 REL-1 第 3.6 节，Pro 无折扣，Gold 仅积分包九折。
 
 ### 2.5 模型和线路 `ai_models`（staging 7 行，全部启用）
 
@@ -276,7 +276,7 @@ staging 当前有效（`is_current`）的价格类映射，按渠道各 18 条�
 | 积分包 | Pro / Gold 各 3 | 一次性 | 6 | 6 |
 
 另有已失效的历史行（订单、结账、退款、订阅记录）都是 staging 测试数据，**正式一条都不复制**。
-正式库按第 3.6 节 S4 的 SQL 写 `mode=live`、`channel=stripe`，B5 读回时对照这张表"每个套餐/积分包/方式/周期恰好一条当前映射"；Waffo 正式映射在 S-8 才写（12 个一次性商品）。
+上表仅记录旧版测试映射。新目录每个测试渠道 14 条，核对与恢复按 REL-1 第 3.6 节。正式绑定暂缓。
 
 ### 2.8 后台密钥槽 `platform_secrets`（只看槽位名）
 
@@ -360,14 +360,14 @@ ALERT-FEISHU 起，下表的付款、退款、拒付、止损、积压告警和�
 10. ~~**B1 没写干净起点建库**~~ 已核对原文（11-03）：BASELINE-SQUASH 的干净起点只在三方逐对象一致时才用，不一致退回旧方式；所以逐个迁移回放满足决定，清单第 11 步已写明走回放。
 11. **V2 没点名 `NEXT_PUBLIC_SENTRY_DSN`**，而缺了它所有告警静默；也没有合成告警演练和 Sentry 通知规则这一步（第 3.2 节）。
 12. **staging 的止损金额全是空的**：止损告警在 staging 从没真正发过一封，正式第一次发信就是上线后。建议冒烟日 K10 用一个很低的告警线真实触发一次再改回。
-13. **REL-1 第 3.6 节说钱包"六个会员产品、七个价格"**，staging 当前有效的一次性会员价格是 6 条（标准月/年各 2、创始 1、Gold 首月 1）。以 S4 脚本输出为准，B5 读回时核对。
+13. 新价一次性会员为 Pro、Gold 月付和年付共四条，不再建创始和首月优惠。
 14. **`publish_monitor_publish_listed` staging 也没打开**：一键发布在付费墙和价格页的展示从没在 staging 看过，正式打开前要先在 staging 看一次。
 15. **Vercel 网站统计和速度统计要在正式项目打开**（10-26 第十一批发现）：代码已接 `@vercel/analytics` 和 `@vercel/speed-insights`，但项目没在 Vercel 后台开 Web Analytics 时 `/_vercel/insights/script.js` 返回 404、控制台报错，统计不上报（Owner 10-13 决定用 Vercel Web Analytics 看总量和中国大陆）。staging 10-26 已由 Owner 开启 Web Analytics（Speed Insights 早已开）。正式：Owner 在正式项目的 Analytics、Speed Insights 两页点开启，之后的第一次部署才生效；冒烟日确认两个脚本都返回 200。
 16. **钱包到期提醒的真实发信没在 staging 验过**（PAY-NOTIFY，10-26）：提醒只发到账户本人登录邮箱，且必须在 `PAYMENT_NOTICE_TEST_RECIPIENTS` 名单里；只有每天 03:00 UTC 的定时任务发信；staging 没有 7 天内到期的微信/支付宝年付单。10-26 只核对现有一条 founder_ended 提醒的去向。上线前演练：用一个登录邮箱在名单里的测试账号、一张 7 天内到期的钱包年付单，等定时任务发出并读回 `payment_notices`（state=sent）。
 17. **一键发布的平台名单 staging 是空的**（`publish_monitor_publish_platforms`）：只有名单里的平台在页面上开放发布。Owner 在场授权 X/YouTube 那次验收前，总控先在 staging 写 `["x","youtube"]`；正式按第 7 节 E1 的平台写。
 18. **历史迁移 0005 会在空库里建诊断测试账户**：逐个迁移建库会把它带进正式库。种子不新增、不改账户（测试比较执行前后账户完全一致）。**已定（Owner 2026-11-04“诊断账户选 A”）：开放前删掉**，由总控在第 37、41a 步列出并删除。
 19. ~~**存储容量**~~ 已定（总控 11-03）：上线保持 Pro 500 MB / Gold 2 GB；IMAGE-GEN 第 13.1 节批的 Pro 2 GB / Gold 10 GB 随图片版本（约 11-25）作为那个版本的配置变更一起改。种子已加注释。
-20. ~~**`LANDING_PROMO_OFFERS`**~~ 已定（总控 11-03，见上线撤回清单）：上线时设 `on`；前提是先在 staging 做 #987 的开/关 A/B 验收（第 1 部分第 25a 步），正式设置要 Owner 批准。
+20. 新价下 LANDING_PROMO_OFFERS 保持关闭，见第 25a 步。
 21. ~~**"七个平台"和名单里的 9 个**~~ 已定（总控 11-03）：以 Master Plan 10-24 E1 为准，9 个平台都开放；正式发帖只验证 X 和 YouTube。
 22. **`TURN_DATABASE_HOST` 是主路径新增的必填变量**，REL-1 第 3.4 节 V2 没有点名；没设或和实际连接的库不一致时，`/api/turn` 全部 503。已写进第 1 部分第 25 步，REL-1 V2 也该补上。
 23. ~~**REL-1 第 3.3 节 B7 的作品复盘一行没提 `publish_monitor_coach_enabled`**~~ 已在后续同步 PR 里补上（种子本来就写 `true`）。

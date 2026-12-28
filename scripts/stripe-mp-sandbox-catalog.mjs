@@ -32,16 +32,21 @@ function loadKey() {
   return key;
 }
 
-const command = process.argv[2];
-if (!['plan', 'apply', 'sql', 'sql-packs'].includes(command)) {
-  console.error('usage: node scripts/stripe-mp-sandbox-catalog.mjs plan|apply|sql|sql-packs');
+// Explicit v2 commands never create or export v1 coupons.
+const version = process.argv[2]?.startsWith('v2-') ? 2 : 1;
+const command = process.argv[2]?.replace(/^v2-/, '');
+if (!['plan', 'apply', 'sql', 'sql-packs'].includes(command) || (version === 2 && command === 'sql-packs')) {
+  console.error('usage: node scripts/stripe-mp-sandbox-catalog.mjs plan|apply|sql|sql-packs|v2-plan|v2-apply|v2-sql');
   process.exit(2);
 }
 const stripe = stripeClient(loadKey(), 'test');
 try { await assertAccount(stripe, process.env.MP_EXPECT_ACCOUNT, 'test'); }
 catch (error) { console.error(error.message); process.exit(2); }
-let state = await inspect(stripe);
-if (command === 'apply') { await apply(stripe, state); state = await inspect(stripe); }
-if (command === 'sql') console.log(sql(state, SANDBOX_TARGETS.sql));
+let state = await inspect(stripe, version);
+if (command === 'apply') { await apply(stripe, state); state = await inspect(stripe, version); }
+if (version === 2 && command === 'sql') {
+  const { stripeMapping } = await import('./pay-stripe-mp/v2-mapping.mjs');
+  console.log(stripeMapping(state, process.env.MP_EXPECT_ACCOUNT));
+} else if (command === 'sql') console.log(sql(state, SANDBOX_TARGETS.sql));
 else if (command === 'sql-packs') console.log(sqlPacks(state, SANDBOX_TARGETS.packs));
 else report(state);
