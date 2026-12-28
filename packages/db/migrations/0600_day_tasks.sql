@@ -182,7 +182,7 @@ WITH closed_days AS MATERIALIZED (
  FROM items i WHERE i.w IS NOT NULL AND NOT i.targeted
  UNION ALL
  SELECT i.stage,i.slot,i.w,i.due,ARRAY[t.platform],array_remove(ARRAY[t.account_project_id,l.id,l.brand_version_id,l.effective_version_id,t.id,v.binding_id,v.brand_version_id],NULL),
-  i.base,i.src,v.id,v.version,v.status,v.created_at,t.id::text||'/'||
+  i.base,i.src,v.id,(SELECT s.version FROM public.growth_platform_versions s WHERE s.id=t.selected_id AND s.target_id=t.id),v.status,v.created_at,t.id::text||'/'||
     CASE WHEN t.form='video' AND v.id IS NULL THEN 'real'
          WHEN v.simulated THEN t.batch||'/sim' ELSE t.batch::text END,
   coalesce(v.simulated,false),t.id,
@@ -260,9 +260,7 @@ UNION ALL
 -- Backfill only recorded days. Later drafts must never be completed by an older version.
 SELECT i.base||'/final/'||i.w||'/'||i.target||'/history/'||v.version,i.stage,i.slot,i.w,NULL,i.plats,'final',v.id,v.version,
  array_remove(i.deps||ARRAY[i.stage,i.slot,i.w,i.src,v.id],NULL),v.simulated,i.due,4,'done',v.id,v.version,v.created_at
-FROM finals i JOIN public.growth_platform_versions v ON v.target_id=i.target AND v.status='final'
- -- If the selected draft was erased, use retained finals. Skip the extra pending row for simulated video.
- AND (v.version<i.ver OR (i.ver IS NULL AND i.ready))
+FROM finals i JOIN public.growth_platform_versions v ON v.target_id=i.target AND v.status='final' AND v.version<i.ver
 WHERE v.erased_at IS NULL AND EXISTS(
  SELECT FROM closed_days t WHERE v.created_at>=t.day_start AND v.created_at<t.day_end)
 UNION ALL

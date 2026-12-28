@@ -147,24 +147,40 @@ try {
   await q("set local session_replication_role=origin");
   return yesterday;
  };
- await scope('backfill an independent final after a later synced draft is erased',async()=>{
+ for(const sameDay of [false,true])await scope(sameDay
+  ? 'a reopened final stays pending after its synced draft is erased and the day changes'
+  : 'backfill an independent final after a later synced draft is erased',async()=>{
   const work=await f.create('x',{x:'article'});
+  const finals=data=>data.tasks.filter(t=>t.workId===work&&t.node==='final').map(t=>[t.platforms,t.status,t.simulated]);
+  const pending=[[['x'],'open',false]],done=[[['x'],'done',false]];
   await sync();
   await f.act(work,'x','edit',{body:'独立正文'});
   await f.act(work,'x','final');
-  // No sync between the final and the next day's edits.
-  const yesterday=await moveFinalsToYesterday(work);
+  // Either reopen the synced final today, or reopen yesterday's final before its first sync.
+  let yesterday;
+  if(sameDay){
+   await sync();
+   assert.deepEqual(finals(await list()),done);
+  }else yesterday=await moveFinalsToYesterday(work);
   await f.act(work,'x','fork');
   await f.write('edit_shared',{workItemId:work,manifestRevision:await f.man(work),
    fields:{title:'共用标题',description:'共用简介'},previewHash:(await f.sharePreview(work,null)).previewHash});
   await f.sync(work,[['x',['title'],['body','description']]]);
   const removed=(await f.get(work,'x')).selected_id;
+  if(sameDay){
+   await sync();
+   assert.deepEqual(finals(await list()),pending);
+  }
   await erase(c,{actor:a},'content',(await f.sharePreview(work,null)).copyId);
-  const finals=data=>data.tasks.filter(t=>t.workId===work&&t.node==='final').map(t=>[t.platforms,t.status,t.simulated]);
+  if(sameDay){
+   await sync();
+   assert.deepEqual(finals(await list()),pending);
+   yesterday=await moveFinalsToYesterday(work);
+  }
   for(let k=0;k<2;k++){
    await sync();
-   assert.deepEqual(finals(await rpc(c,'growth_day_read',a,b,null,yesterday)),[[['x'],'done',false]]);
-   assert.deepEqual(finals(await list()),[[['x'],'open',false]]);
+   assert.deepEqual(finals(await rpc(c,'growth_day_read',a,b,null,yesterday)),sameDay?pending:done);
+   assert.deepEqual(finals(await list()),pending);
    await checkGone(removed);
   }
  });
