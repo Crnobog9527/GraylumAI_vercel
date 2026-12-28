@@ -1,5 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { historyListInput, historyList, historyInput, historyDetail, receiptInput } from '../shared/growth/history';
+import { readStageHistory, readStageReceipts } from '../services/growth/store';
 import { TRPCError } from '@trpc/server';
+import { attemptKey, canvasCommand, newWork, receiptKey, startCanvas } from '../shared/growth/workCanvas';
+import { changeCanvas, createCanvas, previewCanvas, readCanvas, readTargetReceipt, targetAttempts } from '../services/growth/store';
+import { legacyConfirm, platformHistoryKey, basisDetailKey, cancelAttempt, workBasisCommand, workBasisKey } from '../shared/growth/workBasis';
+import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readBasisDetail, readPreparation,
+  requestCancellation, updateWorkBasis } from '../services/growth/store';
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
 import { positionsOn } from '../services/firstLoopAccess';
@@ -54,7 +61,64 @@ const positionMember = memberProcedure.use(({ next }) => {
 });
 // These two finalize existing work with its pinned inputs. Neither accepts account edits.
 const existingDraft = (action: string) => action === 'review' || action === 'workflow';
+// Keep the integration closed until the compatibility release and the database grants have been verified.
+function requireWorkVersions() {
+  const enabled = false;
+  if (!enabled || firstLoopHost() !== 'local') throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
 export const growthRouter = router({
+  canvas: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(readCanvas(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  canvasPreview: growthProcedure.input(newWork).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(previewCanvas(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  createCanvas: memberProcedure.input(startCanvas).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(createCanvas(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  changeCanvas: memberProcedure.input(canvasCommand).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(changeCanvas(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  targetAttempts: growthProcedure.input(attemptKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(targetAttempts(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  targetReceipt: growthProcedure.input(receiptKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(readTargetReceipt(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  previewLegacyWork: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(previewLegacyWork(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  confirmLegacyWork: memberProcedure.input(legacyConfirm).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(confirmLegacyWork(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  platformHistory: growthProcedure.input(platformHistoryKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(readPlatformHistory(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  basisDetail: growthProcedure.input(basisDetailKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(readBasisDetail(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  preparation: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(readPreparation(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  changeWorkBasis: memberProcedure.input(workBasisCommand).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(updateWorkBasis(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  requestCancellation: growthProcedure.input(cancelAttempt).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(requestCancellation(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
   positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
     if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
     return guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
@@ -116,6 +180,12 @@ export const growthRouter = router({
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_decide_review', input))),
   settleTry: growthProcedure.input(trySettleInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_settle_try', input))),
+  stageList: growthProcedure.input(historyListInput)
+    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_list', input, historyList))),
+  stageDetail: growthProcedure.input(historyInput)
+    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_detail', input, historyDetail))),
+  stageReceipts: growthProcedure.input(receiptInput)
+    .query(({ ctx, input }) => guarded(readStageReceipts(ctx.supabaseAdmin, ctx.profileId, input))),
   saveLesson: growthProcedure.input(lessonSaveInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_save_lesson', input))),
 });

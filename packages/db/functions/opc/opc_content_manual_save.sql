@@ -8,10 +8,21 @@ CREATE OR REPLACE FUNCTION public.opc_content_manual_save(p_actor_id uuid, p_wor
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE i opc_items;s runtime_sessions;c opc_content_versions;previous opc_content_versions;
+DECLARE scoped growth_work_origins; approved growth_platform_versions; i opc_items;s runtime_sessions;c opc_content_versions;previous opc_content_versions;
  n bigint;material_revision bigint;clean_title text:=trim(coalesce(p_title,''));
  clean_body text:=trim(coalesce(p_body,''));
 BEGIN
+ SELECT * INTO scoped FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id;
+ IF FOUND THEN
+  IF p_request_id IS NULL OR current_setting('graylum.shared_save',true) IS DISTINCT FROM p_request_id::text
+   OR p_kind IS DISTINCT FROM (CASE WHEN scoped.form='video' THEN 'script' ELSE 'brief' END)
+   THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
+  SELECT * INTO approved FROM growth_platform_versions WHERE actor_id=p_actor_id AND work_item_id=p_work_item_id
+   AND id=nullif(current_setting('graylum.approved_source',true),'')::uuid;
+  IF current_setting('graylum.shared_authored',true) IS DISTINCT FROM p_request_id::text AND
+   (NOT FOUND OR approved.body IS DISTINCT FROM clean_body OR approved.form<>scoped.form
+    OR growth_platform_allowed(p_actor_id,approved.id) IS NOT TRUE) THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING'; END IF;
+ END IF;
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('workItemId',p_work_item_id)); END IF;
 
@@ -34,7 +45,7 @@ BEGIN
   OR (p_kind='script' AND opc_item_content_type(p_work_item_id)<>'video')
   THEN RAISE EXCEPTION 'OPC_CONTENT_INVALID';END IF;
  SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id
-  AND scope=jsonb_build_object('kind','work_item','projectId',i.account_project_id,'workItemId',i.work_item_id);
+  AND scope=jsonb_build_object('kind','work_item','projectId',i.account_project_id,'workItemId',i.work_item_id)||CASE WHEN scoped.work_item_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('audience','shared') END;
  IF s.id IS NULL THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING';END IF;
  SELECT * INTO c FROM opc_content_versions WHERE actor_id=p_actor_id
   AND request_id=p_request_id AND kind=p_kind;
@@ -49,7 +60,7 @@ BEGIN
   SELECT coalesce(max(version),0) INTO n FROM opc_content_versions
    WHERE work_item_id=p_work_item_id AND kind=p_kind;
   IF n<>p_expected_version THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
-  IF n>0 THEN
+  IF n>0 AND NOT (scoped.work_item_id IS NOT NULL AND p_kind='brief' AND p_source_content_id IS NULL) THEN
    SELECT * INTO previous FROM opc_content_versions WHERE work_item_id=p_work_item_id
     AND kind=p_kind AND version=n;
    IF previous.id IS DISTINCT FROM p_source_content_id OR
@@ -71,9 +82,11 @@ BEGIN
    ) THEN RAISE EXCEPTION 'OPC_CONTENT_SOURCE';END IF;
   END IF;
   INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,title,body,
-   source_content_id,execution_id,request_id)
+   source_content_id,execution_id,request_id,shared_brand_id,derived_platform_id,approved_fields,shared_simulated)
    VALUES(p_actor_id,p_work_item_id,p_kind,n+1,p_status,clean_title,clean_body,
-    p_source_content_id,NULL,p_request_id) RETURNING * INTO c;
+    p_source_content_id,NULL,p_request_id,coalesce(scoped.working_brand_id,scoped.brand_version_id),approved.id,
+     CASE WHEN approved.id IS NOT NULL THEN ARRAY['body'] END,
+     CASE WHEN scoped.work_item_id IS NOT NULL THEN coalesce(approved.simulated,false) OR coalesce(previous.shared_simulated,false) END) RETURNING * INTO c;
   -- A1 saved bodies stay out of scope material; injection is per derived turn (A2).
  END IF;
  RETURN jsonb_build_object('id',c.id,'kind',c.kind,'version',c.version,

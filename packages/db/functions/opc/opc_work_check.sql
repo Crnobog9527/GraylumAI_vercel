@@ -18,6 +18,18 @@ BEGIN
   RAISE EXCEPTION 'OPC_BUSINESS_ARCHIVED' USING ERRCODE='42501';
  END IF;
  item:=(s.scope->>'workItemId')::uuid;
+ IF s.scope?'audience' THEN
+  IF NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
+  SELECT jsonb_build_object('moduleId',pr.module_id,'skillId',pr.skill_id,'revisionId',r.revision_id) INTO work
+   FROM growth_session_basis(p_actor_id,s.scope) x JOIN artifact_versions v ON v.id=x.source_id
+   JOIN artifact_projects pr ON pr.id=v.project_id JOIN artifact_rounds r ON r.id=v.round_id
+   WHERE x.sid=s.id AND (NOT p_video_required OR x.form='video');
+  SELECT * INTO m FROM runtime_scope_material WHERE session_id=s.id AND NOT revoked AND erased_at IS NULL ORDER BY revision DESC LIMIT 1;
+  IF work IS NULL OR m.session_id IS NULL OR encode(sha256(convert_to(m.content::text,'UTF8')),'hex') IS DISTINCT FROM m.content_hash
+   THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
+  RETURN jsonb_build_object('work',work||jsonb_build_object('brief',m.content->'brief','material',m.content->'material',
+   'sources','[]'::jsonb,'videoPackage',false,'materialRevision',m.revision,'materialHash',m.content_hash));
+ END IF;
  IF p_video_required AND opc_item_content_type(item)<>'video' THEN RAISE EXCEPTION 'OPC_VIDEO_TYPE_REQUIRED'; END IF;
  -- The work method is the Skill revision of the round the item came from (opc_query's methodRevisionId), never the module's latest.
  SELECT jsonb_build_object('moduleId',p.module_id,'skillId',p.skill_id,'revisionId',r.revision_id) INTO work

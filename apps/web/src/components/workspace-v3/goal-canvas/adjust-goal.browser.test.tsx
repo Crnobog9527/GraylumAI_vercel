@@ -11,7 +11,7 @@ const client = `
   const version = '40000000-0000-4000-a000-000000000000';
   const other = '50000000-0000-4000-a000-000000000000';
   const today = '2026-12-31';
-  const platforms = ['instagram','tiktok', ...(params.has('x') ? ['x'] : [])];
+  const platforms = params.has('single') ? ['instagram'] : ['instagram','tiktok', ...(params.has('x') ? ['x'] : [])];
   const brand = { id, name: '陶艺手记', asOf: today, works: [], platforms: platforms.map(platform => ({
     platform, name: '手作', handle: null, fans: 300, weekNewFans: null, readOn: null,
   })) };
@@ -22,6 +22,7 @@ const client = `
   const stage = { id:'stage', startsOn, number:1, revision:4, planRevision:1, timeZone:'Asia/Shanghai' };
   const asOf = today + 'T12:00:00Z';
   const goals = platforms.map((platform,index) => ({
+    ...(params.has('managed') ? {bindingId:index ? other : id} : {}),
     id: platform, platform, version:2, source:'suggested', positioningVersionId: params.has('missing') ? null : version,
     weeks:index === 0 ? [1000,2000,3000,4000] : [500,1000,1500,2000], confirmedAt:asOf
   }));
@@ -30,6 +31,8 @@ const client = `
     connections:platforms.map(platform => ({platform,id:platform,status:'connected',readThrough:today,lastSuccessAt:asOf})),
     daysFrom:startsOn, days:platforms.map((platform,i) => ({platform,metric:i===2?'impressions':'views',on:'2026-12-22',
       posts:1,unread:0,value:[6000,9000,0][i]})), tries:[],lessons:[],publications:[],waiting:[],undated:[] };
+  if (params.has('managed')) snapshot.bindings = Object.fromEntries(goals.map(g=>[g.platform,g.bindingId]));
+  if (params.has('changed')) snapshot.bindings = {};
   if (params.has('partial')) snapshot.days[1] = {...snapshot.days[1],unread:1,value:1000};
   let businesses = [{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:params.has('old')?other:version}];
   let level = params.has('free')?'free':'gold';
@@ -45,7 +48,19 @@ const client = `
     get data() { return snapshot; },
     date(day) { snapshot = {...snapshot,today:day} },
     member(v) {level=v},
+    switchPlatform() {
+      snapshot = {...snapshot,bindings:{...snapshot.bindings,instagram:other}};
+      if (window.scenario.unreadable) {
+        cache = {...cache,snapshot:{...cache.snapshot,bindings:snapshot.bindings}};
+        readers.forEach(fn => fn());
+      } else refresh();
+    },
     replace() {businesses=[{...businesses[0],currentSourceVersionId:other}]},
+    updateTikTok() {
+      snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
+        goals:snapshot.goals.map(g=>g.platform==='tiktok'?{...g,version:g.version+1,weeks:[500,1000,1500,3000],source:'revision'}:g)};
+      refresh();
+    },
     reconfirmElsewhere() {
       businesses=[{...businesses[0],currentSourceVersionId:other}];
       snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
@@ -53,6 +68,48 @@ const client = `
       refresh();
     },
     conflict() {snapshot={...snapshot,stage:{...stage,revision:5},goals:goals.map((g,i)=>i?g:{...g,version:3,weeks:[1000,2000,3000,5000]})}},
+  };
+  const header = { ...stage, endExclusive:'2027-01-15', today, ended:false };
+  const old = { ...header, number:1, today:'2027-01-15', ended:true };
+  const second = { ...header, number:2, id:'next', startsOn:'2027-01-15', endExclusive:'2027-02-12', today:'2027-01-15' };
+  const past = { ...snapshot, stage:old, today:old.today, goals:goals.map(g=>({...g,current:true})), receipts:[],
+    connections:snapshot.connections.map(c=>({...c,readThrough:'2027-01-14',consentRead:true})),
+    posts:platforms.map((platform,i)=>({platform,id:platform,postedAt:asOf,observedAt:{views:asOf},
+      hasSnapshot:true,metric:i===2?'impressions':'views',reach:[6000,9000,0][i],likes:0,comments:null,shares:0})),
+    publications:[{id:'p1',platform:'instagram',publishedAt:asOf,state:'published',plannedStageId:'stage',actualStageId:'next'},
+      {id:'p2',platform:'tiktok',simulated:true,plannedStageId:'stage',actualStageId:null}],
+    tries:[{id:'try',platform:'instagram',decidedAt:asOf,change:'开场先展示成品',state:'accepted',
+      basis:{facts:[{name:'播放',value:5200}],comparedPosts:5,asOf}}] };
+  window.scenario.next = () => {
+    snapshot={...snapshot,stage:second,today:second.today,goals};
+    businesses=[{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:version}];
+    refresh();
+  };
+  window.scenario.saved = () => {
+    const request=window.scenario.requests[0], change=request.goals[0];
+    const written={...goals[0],...change,id:'saved',version:3,current:false};
+    past.goals=[{...written,id:'after',version:4,weeks:[1000,2000,3000,3000],current:true},written,
+      {...goals[0],current:false},past.goals[1]];
+    past.receipts=[{stageId:stage.id,requestId:request.requestId,revision:5,goals:[written]}];
+    past.stage={...old,revision:6};
+  };
+  if(params.has('history')) window.scenario.next();
+  trpc.growth.stageList={useInfiniteQuery:()=>answer({pages:[{businessId,rows:[second,old]}]})};
+  const historyAnswer = (data,kind) => {
+    current();
+    return {...answer(data),refetch:()=>{
+      window.scenario[kind]=(window.scenario[kind]??0)+1;
+      if(kind==='detailReads') past.asOf=new Date(Date.parse(past.asOf)+60000).toISOString();
+      refresh();
+    }};
+  };
+  trpc.growth.stageDetail={useQuery:({stageId})=>historyAnswer(stageId==='stage'?past:{
+    ...past,stage:second,daysFrom:second.startsOn,posts:[],publications:[],slots:[],tries:[],days:[],connections:[]},'detailReads')};
+  trpc.growth.stageReceipts={useQuery:({stageId})=>historyAnswer(stageId==='stage'?past:{...past,stage:second,receipts:[]},'receiptReads')};
+  trpc.user.getUserProfile.useQuery = () => {
+    current();
+    return {...answer({id:'u1',nickname:'陶艺'}),isError:!!window.scenario.profileError,
+      refetch:()=>{window.scenario.profileError=false;refresh()}};
   };
   trpc.opc.businesses.useQuery = () => answer(current().businesses);
   trpc.opc.read = { useQuery: () => answer({ draftId:'draft', snapshot:{state:'published'},
@@ -62,7 +119,15 @@ const client = `
   trpc.user.getEntitlements.useQuery = () => answer({level:current().level});
   trpc.growth.summary.useQuery = () => answer(current().snapshot);
   trpc.useUtils = () => ({
-    client:{ growth:{summary:{query:async () => {
+    client:{ growth:{stageReceipts:{query:async ({requestId, position}) => {
+      const obsoleteRequestId = (params.has('changed') || window.scenario.retired) &&
+        position?.platform==='instagram' && position.bindingId===id && position.positioningVersionId===version ? requestId : undefined;
+      if(window.scenario.unreadable || (window.scenario.deliver && requestId===window.scenario.requests[0].requestId)) throw Error('read offline');
+      const receipts = window.scenario.savedRequest === requestId ?
+        [{requestId,stageId:snapshot.stage.id,revision:snapshot.stage.revision,goals:[snapshot.goals[0]]}] : [];
+      return {...snapshot,obsoleteRequestId,goals:snapshot.goals.map(g=>({...g,current:true})),receipts,
+        stage:{...snapshot.stage,today:snapshot.today,ended:snapshot.today>=(snapshot.stage.endExclusive??'2027-01-15')}};
+    }},summary:{query:async () => {
       if(window.scenario.unreadable) throw Error('read offline');
       return snapshot;
     }}}, opc:{businesses:{query:async () => businesses}},
@@ -78,8 +143,9 @@ const client = `
     if(mode==='reject') throw Error('GROWTH_VERSION_CONFLICT');
     if(mode==='offline') throw Error('offline');
     if(mode==='slow') await new Promise(resolve=>test.resume=resolve);
+    if(input.stage.number!==snapshot.stage.number) throw Error('GROWTH_STAGE_ENDED');
     if(input.stage.expectedRevision!==snapshot.stage.revision) throw Error('GROWTH_VERSION_CONFLICT');
-    const past = Math.max(0, Math.floor((Date.parse(snapshot.today)-Date.parse(startsOn))/604800000));
+    const past = Math.max(0, Math.floor((Date.parse(snapshot.today)-Date.parse(snapshot.stage.startsOn))/604800000));
     for (const update of input.goals) {
       const prior = snapshot.goals.find(g=>g.platform===update.platform);
       if(update.expectedVersion!==prior.version) throw Error('GROWTH_VERSION_CONFLICT');
@@ -90,6 +156,7 @@ const client = `
       const update=input.goals.find(row=>g.platform===row.platform);
       return update?{...g,...update,version:g.version+1}:g;
     })};
+    if(params.has('receipt')) test.savedRequest=input.requestId;
     if(mode==='late') await new Promise(resolve=>test.deliver=resolve);
     if(mode==='lostRead') {
       test.unreadable=true;
@@ -338,6 +405,58 @@ it('ignores an earlier receipt after summary confirmation and a second unresolve
   } finally { await close(); }
 }, 15000);
 
+it('checks the only independent platform after offline delivery failed, another tab switched brand and the page reloaded', async () => {
+  const { page, close } = await workspace('managed&single&mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    expect(await requests(page)).toHaveLength(1);
+    await page.goto(ORIGIN + '/app/workspace?managed&single&changed&old');
+    await ui(page.getByText(/定位已变化，之前那次调整未保存/)).toBeVisible();
+    await ui(button(page, '回定位画布重新确认')).toBeVisible();
+    expect(await requests(page)).toEqual([]);
+    await page.reload();
+    await ui(button(page, '回定位画布重新确认')).toBeVisible();
+    await ui(button(page, '查看这次调整')).toHaveCount(0);
+  } finally { await close(); }
+}, 20000);
+
+it('keeps both platforms locked until a read-only check proves the Instagram binding was replaced', async () => {
+  const { page, close } = await workspace('managed&mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page,'switchPlatform()');
+    await click(page, '只查回执');
+    await ui(page.getByRole('alert')).toContainText('暂时无法核对');
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+    await scenario(page,'retired=true');
+    await click(page, '只查回执');
+    await ui(page.getByText(/定位已变化，之前那次调整未保存/)).toBeVisible();
+    await ui(button(page, '调整 TikTok 目标')).toBeEnabled();
+    await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);
+
+it('recovers a lost success by original receipt even after its independent binding changed', async () => {
+  const { page, close } = await workspace('managed&single&mode=lostRead&receipt');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'switchPlatform()');
+    await click(page, '只查回执');
+    await ui(page.getByRole('alert')).toContainText('暂时无法核对');
+    await scenario(page, 'unreadable=false');
+    await click(page, '只查回执');
+    await ui(page.getByText('Instagram 目标已保存（第 3 版）。',{exact:true})).toBeVisible();
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);
+
 it('keeps the uncertain goal locked until explicit positioning reconfirmation, then restores both platforms', async () => {
   const { page, close } = await workspace('mode=offline');
   try {
@@ -346,7 +465,8 @@ it('keeps the uncertain goal locked until explicit positioning reconfirmation, t
     await ui(button(page, '再次核对')).toBeEnabled();
     await scenario(page, 'replace()');
     await scenario(page, 'refresh()');
-    await ui(button(page, '再次核对')).toBeDisabled();
+    await ui(button(page, '再次核对')).toHaveCount(0);
+    await ui(button(page, '只查回执')).toBeEnabled();
     await click(page, '稍后核对');
     await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
     await click(page, '查看这次调整');
@@ -419,5 +539,134 @@ it('replays the identical unresolved request across weeks without changing a clo
     expect(sent[1]).toEqual(sent[0]);
     expect(await scenario(page,'data.goals[0].weeks')).toEqual([1000,2000,3000,4000]);
     await ui(button(page,'调整 Instagram 目标')).toBeEnabled();
+  } finally { await close(); }
+}, 15000);
+
+it.each(['offline','slow','late'])('separates a closed stage from a new pending adjustment (%s)', async mode => {
+  const { page, close } = await workspace('mode=' + mode);
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await page.waitForFunction('window.scenario.requests.length===1');
+    if (mode === 'late') await scenario(page, 'saved()');
+    await scenario(page, 'replace()');
+    await scenario(page, 'date("2027-01-15")');
+    await scenario(page, 'refresh()');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    await ui(button(page, '查看这次调整')).toHaveCount(0);
+    await ui(button(page, '回定位画布重新确认')).toHaveCount(0);
+    await scenario(page, 'next()');
+    await click(page, '调整 TikTok 目标');
+    await page.getByRole('textbox').fill('4000');
+    await click(page, '预览调整');
+    await scenario(page, 'mode="offline"');
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    if (mode === 'slow') await scenario(page,'resume()');
+    if (mode === 'late') await scenario(page,'deliver()');
+    await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标');
+    await click(page, '稍后核对');
+    await click(page, '阶段回看');
+    await page.getByRole('button',{name:/第 1 阶段/}).click();
+    await ui(page.getByRole('status').filter({hasText:'Instagram'}))
+      .toContainText(mode === 'late' ? '已保存 · 第 3 版' : '已结束，原结果待查');
+    if (mode === 'late') {
+      await page.evaluate(() => sessionStorage.clear());
+      await page.getByRole('button',{name:/第 2 阶段/}).click();
+      await page.getByRole('button',{name:/第 1 阶段/}).click();
+      await page.getByText(/目标调整记录/).click();
+      await ui(page.getByText(/Instagram 第 3 版/)).toContainText('已保存');
+      await ui(page.getByText(/Instagram 第 4 版/)).toContainText('9,000');
+    }
+    await ui(button(page,'再次核对')).toHaveCount(0);
+    await click(page, '返回目标页');
+    await click(page, '查看这次调整');
+    await ui(page.getByRole('dialog')).toContainText('核对 TikTok 目标');
+    expect(await requests(page)).toHaveLength(2);
+  } finally { await close(); }
+}, 20000);
+
+it('shows capped progress and historical evidence separately from latest observations, including after expiry', async () => {
+  const { page, close } = await workspace('history&free&x');
+  try {
+    await click(page, '阶段回看');
+    await page.getByRole('button',{name:/第 1 阶段/}).click();
+    const area = page.getByLabel('阶段回看',{exact:true});
+    await ui(area).toContainText('15,000 / 15,000 次播放 · 进度 73.3% · 还差 4,000');
+    await ui(area).toContainText('0 / 5,000 次展示');
+    await ui(area).toContainText('达标 1 / 3');
+    await ui(area.getByRole('progressbar',{name:'播放进度'})).toHaveAttribute('aria-valuenow','73.3');
+    const zero = area.getByRole('progressbar',{name:'展示进度'});
+    await ui(zero).toHaveCSS('height','8px');
+    await ui(zero).toHaveCSS('background-color','rgb(239, 237, 231)');
+    await ui(zero.locator('i')).toHaveCSS('width','0px');
+    await click(page,'刷新记录');
+    expect(await scenario(page,'detailReads')).toBe(1);
+    expect(await scenario(page,'receiptReads')).toBe(1);
+    await area.getByText(/逐帖数据/).click();
+    await ui(area).toContainText('赞 0 · 评论 未知');
+    await area.getByText(/发布记录/).click();
+    await ui(area).toContainText('实际 · 第 2 阶段');
+    await ui(area).toContainText('模拟，不计实绩');
+    await area.getByText(/试验与当时/).click();
+    await ui(area).toContainText('播放 5,200');
+    await shot(page,'history');
+    await ui(button(page,'调整 Instagram 目标')).toHaveCount(0);
+  } finally { await close(); }
+}, 20000);
+
+it('preserves the verified owner’s editor through a failed profile refresh', async () => {
+  const {page,close} = await workspace();
+  try {
+    await click(page,'调整 Instagram 目标');
+    await page.getByRole('textbox').fill('8120');
+    await scenario(page,'profileError=true');
+    await scenario(page,'refresh()');
+    await ui(page.getByRole('textbox')).toHaveValue('8120');
+    await click(page,'先不改');
+    await ui(page.getByRole('alert')).toHaveCSS('margin-bottom','12px');
+    await click(page,'重新读取资料');
+    await ui(button(page,'阶段回看')).toBeVisible();
+  } finally { await close(); }
+},15000);
+
+it('clears a definite rejection after positioning changes during the write', async () => {
+  const {page,close} = await workspace('mode=slow');
+  try {
+    await preview(page);
+    await click(page,'确认调整');
+    await page.waitForFunction('!!window.scenario.resume');
+    await scenario(page,'replace()');
+    await scenario(page,'refresh()');
+    await ui(page.getByRole('button',{name:'回定位画布重新确认'}).last()).toBeVisible();
+    await scenario(page,'resume()');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    await ui(button(page,'查看这次调整')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+},15000);
+
+it('names the platform and written version when a delayed confirmation has a receipt', async () => {
+  const {page,close} = await workspace('mode=lost&receipt');
+  try {
+    await preview(page);
+    await click(page,'确认调整');
+    await ui(page.getByText('Instagram 目标已保存（第 3 版）。',{exact:true})).toBeVisible();
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+},15000);
+
+it('does not report an Instagram update when only TikTok changed elsewhere', async () => {
+  const { page, close } = await workspace('mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'updateTikTok()');
+    await ui(page.getByText(/之前那次调整不再继续/)).toHaveText('本阶段目标已更新，之前那次调整不再继续，请以当前目标为准。');
+    await ui(button(page, '调整 Instagram 目标')).toBeEnabled();
+    expect(await scenario(page, 'data.goals[0]')).toMatchObject({platform:'instagram',version:2,weeks:[1000,2000,3000,4000]});
+    expect(await scenario(page, 'data.goals[1]')).toMatchObject({platform:'tiktok',version:3,weeks:[500,1000,1500,3000]});
+    expect(await requests(page)).toHaveLength(1);
   } finally { await close(); }
 }, 15000);

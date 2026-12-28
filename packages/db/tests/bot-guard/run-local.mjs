@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import pg from 'pg';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { afterReportPricing } from '../platform-position/replay.mjs';
 
 const migration = readdirSync(new URL('../../migrations/', import.meta.url)).find(name => name.endsWith('_bot_guard_signup.sql'));
 assert.ok(migration, 'the BOT-GUARD migration exists');
@@ -49,6 +50,7 @@ try {
   for (const later of readdirSync(new URL('../../migrations/', import.meta.url)).filter(name => name > migration).sort()) {
     if (redefines.test(read(`packages/db/migrations/${later}`))) await c.query(read(`packages/db/migrations/${later}`));
   }
+  await c.query(afterReportPricing());
   assert.deepEqual(await v(catalogSql), applied);
   report.checks.push('applying the migration again (twice) leaves the catalog unchanged');
 

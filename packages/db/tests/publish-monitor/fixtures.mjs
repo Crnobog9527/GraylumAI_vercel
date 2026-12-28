@@ -2,6 +2,7 @@
 // Shared PUBLISH-MONITOR local DB fixtures: a member with a business and one brand account on a platform.
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { positionAndWorkSql } from '../platform-position/replay.mjs';
 import { refusalsMigration } from '../refusal-codes/migration.mjs';
 export const fixtureSql = `CREATE SCHEMA IF NOT EXISTS pm_test;
 CREATE OR REPLACE FUNCTION pm_test.member(a uuid,plat text) RETURNS uuid LANGUAGE plpgsql AS $$
@@ -57,4 +58,5 @@ export const laterRedefinitions = from => readdirSync(resolve(import.meta.dirnam
   .map(file => `packages/db/migrations/${file}`);
 
 // The SQL to replay for one path laterRedefinitions returned.
-export const replaySql = path => REFUSALS.test(path.split('/').pop()) ? refusalsMigration() : readFileSync(resolve(import.meta.dirname, '../../../..', path), 'utf8');
+export const replaySql = path => path.endsWith('_platform_position.sql') ? positionAndWorkSql()
+  : REFUSALS.test(path.split('/').pop()) ? refusalsMigration() : readFileSync(resolve(import.meta.dirname, '../../../..', path), 'utf8');

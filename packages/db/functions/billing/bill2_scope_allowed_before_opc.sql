@@ -12,7 +12,8 @@ BEGIN
  RETURN (
  SELECT CASE WHEN s->>'kind'='positioning_draft' THEN
    NOT(s ? 'projectId' OR s ? 'workItemId') AND EXISTS(SELECT 1 FROM bill2_drafts WHERE id=(s->>'draftId')::uuid AND actor_id=a AND NOT revoked)
- WHEN s->>'kind'='work_item' THEN NOT(s ? 'draftId') AND EXISTS(
+ WHEN s->>'kind'='work_item' THEN s-ARRAY['kind','projectId','workItemId']='{}'
+   AND NOT EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=a AND o.work_item_id::text=s->>'workItemId') AND EXISTS(
    SELECT 1 FROM artifact_projects w JOIN artifact_projects p ON p.id=w.source_project_id
    WHERE w.id=(s->>'workItemId')::uuid AND p.id=(s->>'projectId')::uuid
    AND w.actor_id=a AND p.actor_id=a AND w.work_kind='script' AND p.work_kind='legacy'

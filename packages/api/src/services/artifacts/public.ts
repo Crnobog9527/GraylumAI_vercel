@@ -135,6 +135,10 @@ export const reportSchema = z.object({
           /** REPORT-VISUAL (0300): the checked strategy data stored at 定稿. */
           data: z.unknown().optional(),
         }),
+        z.object({
+          source: z.enum(['restore', 'adapt']), sourceVersionId: uuid, derivationId: uuid,
+          body: z.string(), bodyHash: z.string(), manuallyEdited: z.boolean(), data: z.unknown().optional(),
+        }),
         // R14: an adopted review revision whose field changes the user confirmed.
         z.object({
           source: z.literal('review_revision'), revisionId: uuid, sourceVersionId: uuid,
@@ -187,7 +191,9 @@ export function reportMarkdown(value: ArtifactReport): string {
       `# ${literalMarkdown(r.title)}`,
       `版本：${value.version}`,
       ...(r.generatedReport
-        ? [literalMarkdown(reportProse(reportBodyText(r.generatedReport.body))), 'source' in r.generatedReport ? '评审修订稿（字段已同步）'
+        ? [literalMarkdown(reportProse(reportBodyText(r.generatedReport.body))),
+          'source' in r.generatedReport
+            ? { review_revision: '评审修订稿（字段已同步）', restore: '历史恢复稿', adapt: '平台适配稿' }[r.generatedReport.source]
           : r.generatedReport.manuallyEdited ? '报告已手动修改' : '模型报告定稿', ...strategyMarkdown(r.generatedReport)]
         : r.sections.map(
         (s) =>

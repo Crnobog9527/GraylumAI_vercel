@@ -1,10 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {randomUUID} from 'node:crypto';
-import {readdirSync} from 'node:fs';
+import {positionAndWorkSql} from './replay.mjs';
 import assert from 'node:assert/strict';
 import {rpc} from '../erasure-b2a/cases.mjs';
 import {erase} from '../content-erasure/cases.mjs';
-import {read} from '../runtime-view-perf/local-db.mjs';
 import {brand} from './delivery.mjs';
 
 export async function legacy(db) {
@@ -24,8 +23,7 @@ export async function legacy(db) {
   const scoped=await rpc(db,'content_erasure_scope',a,'artifact',yt);
   assert.ok(!scoped.projects.includes(f.project));
   assert.ok(scoped.affectedSources.some(x=>x.kind==='reference' && x.id===f.project));
-  const file=readdirSync(new URL('../../migrations/',import.meta.url)).find(x=>/^\d{4}_platform_position\.sql$/.test(x));
-  const sql=read('packages/db/migrations/'+file);
+  const sql=positionAndWorkSql();
   const inventory=(change={action:'read'})=>rpc(db,'growth_position_preview',a,{businessId:b,change});
   const confirm=async change=>{
     const {previewHash}=await inventory(change);

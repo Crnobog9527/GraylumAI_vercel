@@ -18,16 +18,31 @@ BEGIN
   SELECT i.work_item_id INTO locked_work FROM growth_plan_slots s JOIN opc_items i ON i.work_item_id=s.work_item_id
    WHERE s.id=target AND s.actor_id=a AND s.business_id=b FOR NO KEY UPDATE OF i;
  END IF;
+ IF accepted AND p#>>'{target,kind}'='work' THEN
+  SELECT i.work_item_id INTO locked_work FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id
+   WHERE i.work_item_id=target AND ac.actor_id=a AND ac.business_id=b FOR NO KEY UPDATE OF i;
+ END IF;
+ IF accepted AND EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN
+  PERFORM growth_position_lock(a,b);
+ END IF;
  done:=growth_begin(a,p,'decide_review');
  IF done IS NOT NULL THEN RETURN done; END IF;
+ IF accepted AND EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN
+  PERFORM report_membership_check(a);
+ END IF;
  IF accepted IS NULL OR accepted<>(target IS NOT NULL) OR (NOT accepted AND p->>'lessonId' IS NOT NULL)
   THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  SELECT * INTO g FROM growth_publications WHERE id=(p->>'publicationId')::uuid AND business_id=b FOR UPDATE;
- IF g.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ -- Legacy first-loop simulations can still seed a rehearsal. New snapshots cannot seed evidence.
+ IF g.id IS NULL OR g.simulation_batch IS NOT NULL OR EXISTS(
+   SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=g.work_item_id AND deleted) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  IF g.state<>'published' THEN PERFORM growth_refuse('GROWTH_NOT_PUBLISHED'); END IF;
  -- The advice outlives the work, so it must not carry the work's title.
  IF EXISTS(SELECT 1 FROM (SELECT title FROM opc_item_edits WHERE work_item_id=g.work_item_id UNION SELECT work_title FROM artifact_projects
   WHERE id=g.work_item_id
+   UNION SELECT title FROM growth_platform_versions WHERE work_item_id=g.work_item_id
+   UNION SELECT title FROM opc_content_versions WHERE work_item_id=g.work_item_id
+   UNION SELECT original_title FROM growth_work_origins WHERE work_item_id=g.work_item_id
    UNION SELECT title FROM growth_plan_slots WHERE work_item_id=g.work_item_id) x WHERE char_length(title)>=4 AND position(title IN p->>'change')>0) THEN
   PERFORM growth_refuse('GROWTH_TEXT_NAMES_WORK'); END IF;
  IF accepted THEN
@@ -36,7 +51,7 @@ BEGIN
    IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
    IF sl.state NOT IN ('open','taken') OR sl.work_item_id IS DISTINCT FROM locked_work
     OR sl.revision IS DISTINCT FROM (p#>>'{target,expectedRevision}')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
-   IF g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
+   IF NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=sl.work_item_id) AND g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
    w:=sl.work_item_id;
    IF w IS NOT NULL THEN
     PERFORM growth_copy_access(a,b,w);
@@ -45,16 +60,22 @@ BEGIN
     SELECT id INTO copy_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
    END IF;
    -- Null is a snapshot of a missing version; omitting either field is not a snapshot.
-   IF NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
+   IF NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=w) AND (NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
     OR body_id IS DISTINCT FROM (p#>>'{target,contentVersionId}')::uuid
-    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid) THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   ELSE
    w:=growth_work(a,b,target);
    SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
   END IF;
+  IF w IS NOT NULL AND EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND (deleted OR archived))
+   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=w) THEN
+   IF locked_work IS DISTINCT FROM w THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   PERFORM growth_review_target(a,b,w,g.platform,p#>'{target,proof}');
+  END IF;
   IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   -- Advice can only be carried out by something that is not out yet.
-  IF EXISTS(SELECT 1 FROM growth_publications WHERE work_item_id=w AND platform=g.platform AND state IN ('published','unknown','pending'))
+  IF w IS NOT NULL AND NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=w) AND growth_target_locked(w,g.platform)
    THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
   IF EXISTS(SELECT 1 FROM growth_tries WHERE state='accepted' AND (target_slot_id=sl.id OR target_work_item_id=w
     OR (publication_id=g.id AND variable=p->>'variable'))) THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;

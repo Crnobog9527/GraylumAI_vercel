@@ -62,3 +62,13 @@ it('uses readable field labels in exported prose without mutating the saved vers
   expect(text).not.toMatch(/plan30|funnel|assumptions/);
   expect(JSON.stringify(final)).toContain('topics、roadmap');
 });
+it.each([['restore', '历史恢复稿'], ['adapt', '平台适配稿']])('reads and labels %s without model or review credentials', (source, label) => {
+  const derived = { source, sourceVersionId: randomUUID(), derivationId: randomUUID(), body: '## 历史正文',
+    bodyHash: 'c'.repeat(64), manuallyEdited: false, data: { textEdited: ['summary'] } };
+  const parse = (doc: unknown) => reportSchema.parse({ ...legacy, report: { ...legacy.report, generatedReport: doc } });
+  const saved = parse(derived);
+  expect(saved.report?.generatedReport).toEqual(derived);
+  expect(reportMarkdown(saved)).toContain(label);
+  expect(reportMarkdown(saved)).not.toMatch(/评审修订稿|模型报告定稿/);
+  expect(() => parse({ ...derived, derivationId: undefined })).toThrow();
+});

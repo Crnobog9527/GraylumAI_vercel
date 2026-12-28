@@ -26,12 +26,12 @@ const flaggedNames = (catalog: readonly SkillCatalogEntry[], modules: readonly s
   catalog.filter(entry => modules.includes(entry.moduleId)).map(entry => entry.name);
 
 /** The frozen voice of a catalog and the paragraph it adds (for sizing), or undefined when no writing Skill uses it. */
-export async function admitCatalogVoice(admin: SupabaseClient, actorId: string, catalog: readonly SkillCatalogEntry[], on = true):
+export async function admitCatalogVoice(admin: SupabaseClient, actorId: string, catalog: readonly SkillCatalogEntry[], on = true, sessionId?: string):
   Promise<{ frozen: FrozenVoiceProfile; text: string; examples?: VoiceExamplesSource } | undefined> {
   // The flags came with the catalog (skillCatalog.ts): no extra read, and no voice call at all when no Skill uses it.
   const flagged = catalog.filter(entry => entry.usesVoice).map(entry => entry.moduleId);
   if (!flagged.length) return undefined;
-  const voice = await admitVoice(admin, actorId, flagged, true, on ? VOICE_GUIDE : VOICE_GUIDE_FALLBACK);
+  const voice = await admitVoice(admin, actorId, flagged, true, on ? VOICE_GUIDE : VOICE_GUIDE_FALLBACK, sessionId);
   if (!voice) return undefined;
   const text = voiceText({ guide: voice.frozen.guide, profile: voice.profile, stats: voice.stats })
     + guard(flaggedNames(catalog, voice.frozen.modules), voice.frozen.guide);
@@ -45,11 +45,12 @@ export async function admitCatalogVoice(admin: SupabaseClient, actorId: string, 
 export type VoiceExamplesSource = { versionId: string; labels: VoiceDocumentLabel[]; modules: string[] };
 
 /** The passages for a load: picked by code from the labels and the current message (a topic filter), read only now. */
-export async function readVoiceExamples(admin: SupabaseClient, actorId: string, source: VoiceExamplesSource, message: string):
+export async function readVoiceExamples(admin: SupabaseClient, actorId: string, source: VoiceExamplesSource, message: string,
+  sessionId?: string):
   Promise<Array<{ text: string }>> {
   const ids = pickExamples(source.labels, message);
   if (!ids.length) return [];
-  const read = await admin.rpc('voice_examples_read', { a: actorId, vid: source.versionId, ids });
+  const read = await admin.rpc('voice_examples_read', { a: actorId, vid: source.versionId, ids, ...(sessionId ? { sid: sessionId } : {}) });
   if (read.error) throw new Error('VOICE_EXAMPLES_UNAVAILABLE');
   return (Array.isArray(read.data) ? read.data : []).filter((item): item is { text: string } => typeof item?.text === 'string');
 }

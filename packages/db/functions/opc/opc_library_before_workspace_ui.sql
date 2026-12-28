@@ -27,7 +27,7 @@ BEGIN
     ), checked AS MATERIALIZED (
      SELECT v.*,CASE WHEN v.source_allowed THEN true ELSE content_erasure_saved_fallback(p_actor_id,v.id) END AS allowed
      FROM source_checks v) SELECT jsonb_agg(jsonb_build_object('id',c.id,'kind',c.kind,'version',c.version,'status',c.status,'title',CASE WHEN c.allowed THEN c.title ELSE NULL END,'body',CASE WHEN c.allowed THEN c.body ELSE NULL END,'contentAvailable',c.allowed,'sourceAvailable',c.source_allowed,'sourceContentId',c.source_content_id,'executionId',c.execution_id,'turnId',c.turn_id,'requestId',c.request_id,'createdAt',c.created_at) ORDER BY c.created_at) FROM checked c),'[]'::jsonb)) ORDER BY i.day,p.work_title)
-    FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id LEFT JOIN opc_item_edits ed ON ed.work_item_id=i.work_item_id LEFT JOIN runtime_sessions s ON s.actor_id=p_actor_id AND s.scope=jsonb_build_object('kind','work_item','projectId',a.project_id,'workItemId',i.work_item_id)
+    FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id LEFT JOIN opc_item_edits ed ON ed.work_item_id=i.work_item_id LEFT JOIN runtime_sessions s ON s.actor_id=p_actor_id AND s.scope=growth_default_scope(p_actor_id,a.project_id,i.work_item_id)
     WHERE i.erased_at IS NULL AND p.erased_at IS NULL AND p.content_deleted_at IS NULL
  -- D7 library roots
  AND i.account_project_id=a.project_id AND (p_from IS NULL OR coalesce(ed.day,i.day)>=p_from) AND (p_to IS NULL OR coalesce(ed.day,i.day)<=p_to)

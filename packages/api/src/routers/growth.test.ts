@@ -13,11 +13,12 @@ const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
 function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
-  current?: string | null; usable?: string[] } = {}) {
+  position?: unknown; current?: string | null; usable?: string[] } = {}) {
   const calls: { client: string; name: string; args: unknown }[] = [];
   const client = (name: string) => ({
     rpc: async (fn: string, args: unknown) => {
       calls.push({ client: name, name: fn, args });
+      if (fn === 'growth_position_preview' && 'position' in options) return { data: options.position, error: null };
       const current = options.current === undefined ? id(20) : options.current;
       if (fn === 'opc_businesses_list') return { data: [{ businessId: id(2), name: 'b', archivedAt: null, isArchived: false, createdAt: 'x', drafts: [],
         currentSourceVersionId: current }], error: null };
@@ -36,7 +37,7 @@ function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolea
     user: options.signedIn === false ? null : { id: id(1), app_metadata: { provider: 'email' }, user_metadata: { email_verified: true } },
     isEmailVerified: true, authProvider: 'email', supabase: user, supabaseAuth: user, supabasePublic: {},
     supabaseAdmin: client('admin'), hasSupabaseAdminPrivileges: options.admin ?? true } as never);
-  return { caller, growthCalls: () => calls.filter(call => call.name.startsWith('growth_')) };
+  return { caller, growthCalls: () => calls.filter(call => /^(growth_|stage_history_)/.test(call.name)) };
 }
 const write = { requestId: id(50), businessId: id(2) };
 const take = { ...write, slotId: id(3), workItemId: id(4), expectedRevision: 0 };
@@ -93,9 +94,13 @@ describe('growth router', () => {
 
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
-      'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
+      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
+      'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
+      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
+      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
+      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -266,5 +271,115 @@ describe('first loop writes', () => {
       await f.caller.simulateScript(script);
       expect(f.growthCalls().at(-1)).toEqual({ client: 'admin', name: 'growth_simulate_script', args: { a: id(1), p: script } });
     } finally { vi.unstubAllEnvs(); }
+  });
+});
+
+describe('read-only stage history', () => {
+  const key = { businessId: id(2), stageId: id(3) };
+  const stage = { id: id(3), number: 1, startsOn: '2026-12-01', endExclusive: '2026-12-29', timeZone: 'UTC',
+    revision: 2, planRevision: 1, today: summary.today, ended: false };
+  it('rejects anonymous, disabled and injected scope before any read', async () => {
+    for (const opts of [{ signedIn: false }, { listed: false }, { admin: false }]) {
+      const f = fixture(opts);
+      await expect(f.caller.stageList({ businessId: id(2) })).rejects.toThrow();
+      await expect(f.caller.stageDetail(key)).rejects.toThrow();
+      await expect(f.caller.stageReceipts(key)).rejects.toThrow();
+      expect(f.growthCalls()).toEqual([]);
+    }
+    const f = fixture();
+    await expect(f.caller.stageReceipts(Object.assign({ actorId: id(7) }, key))).rejects.toThrow();
+    expect(f.growthCalls()).toEqual([]);
+  });
+  it('checks the exact platform before reading its receipt and only retires a superseded position', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const position = { platform: 'instagram' as const, positioningVersionId: id(20), bindingId: id(8), expectedVersion: 1, expectedRevision: 2 };
+    const lookup = { ...key, requestId: id(4), position };
+    const goal = { id: id(5), platform: position.platform, version: 1, weeks: [1,2,3,4], source: 'revision', current: true,
+      confirmedAt: summary.asOf, rates: null, positioningVersionId: id(20) };
+    const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [goal], receipts: [] };
+    const account = { id: id(30), platform: 'instagram', name: 'a', bio: '', assignment: 'unset', directions: [], sources: {},
+      mode: 'independent', active: false, reason: 'reconfirm', profileId: null, previousProfileId: null, profileSeq: 0, bindingSeq: 1,
+      previousBindingId: null, bindingId: id(8), sourceId: id(32), basisId: id(20), rootId: id(20), overrides: {}, fields: [], profileHistory: [] };
+    const view = { businessId: id(2), enabled: true, brandId: id(21), revision: 3, fields: [], accounts: [account], history: [],
+      goals: [{ id: goal.id, platform: goal.platform, stageId: stage.id, bindingId: id(8), brandId: id(20) }], drafts: [] };
+    const read = (position: unknown) => fixture({ position, reply: { data, error: null } });
+    const f = read(view);
+    expect(await f.caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    expect(f.growthCalls()).toEqual([
+      { client: 'admin', name: 'growth_position_preview', args: { a: id(1), p: { businessId: id(2), change: { action: 'read' } } } },
+      { client: 'admin', name: 'stage_history_receipts', args: { a: id(1), b: id(2), sid: id(3), p_request: id(4) } },
+    ]);
+    const command = accept(id(20));
+    const bound = { ...command, goals: [{ ...command.goals[0], platform: position.platform, bindingId: position.bindingId }] };
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_MEMBERSHIP_REQUIRED');
+    mocks.member.mockResolvedValue({ level: 'gold' });
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_OFF');
+    expect(f.growthCalls()).toHaveLength(2);
+
+    const sameBrand = { ...view, brandId: id(20) };
+    const enabled = { ...sameBrand, goals: [{ ...view.goals[0], bindingId: null }] };
+    expect(await read(enabled).caller.stageReceipts({ ...lookup, position: { ...position, bindingId: undefined } }))
+      .toEqual({ ...data, obsoleteRequestId: id(4) });
+    const other = { ...account, platform: 'tiktok', bindingId: id(10) };
+    const replaced = { ...sameBrand, accounts: [{ ...account, bindingId: id(9) }, other] };
+    expect(await read(replaced).caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    for (const snapshot of [null, { ...view, businessId: id(9) }, { ...view, enabled: false }, { ...view, goals: [] },
+      { ...sameBrand, accounts: [{ ...account, reason: 'draft' }, other] }, { ...sameBrand, accounts: [other] }]) {
+      expect(await read(snapshot).caller.stageReceipts(lookup)).toEqual(data);
+    }
+    for (const patch of [{ bindingId: id(9) }, { expectedVersion: 3 }, { expectedRevision: 1 }, { platform: 'tiktok' as const }]) {
+      expect(await read(view).caller.stageReceipts({ ...lookup, position: { ...position, ...patch } })).toEqual(data);
+    }
+    const saved = { ...data, stage: { ...stage, revision: 3 }, receipts: [{ requestId: id(4), stageId: stage.id,
+      revision: 3, goals: [{ id: goal.id, platform: goal.platform, version: 1 }] }] };
+    for (const snapshot of [null, view]) {
+      const received = fixture({ position: snapshot, reply: { data: saved, error: null } });
+      expect(await received.caller.stageReceipts(lookup)).toEqual(saved);
+    }
+  });
+  it('allows expired owners to read, binds the actor and checks returned scope', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [], receipts: [] };
+    const f = fixture({ reply: { data, error: null } });
+    expect(await f.caller.stageReceipts({ ...key, requestId: id(4) })).toEqual(data);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'stage_history_receipts',
+      args: { a: id(1), b: id(2), sid: id(3), p_request: id(4) } }]);
+    await expect(f.caller.stageReceipts({ ...key, stageId: id(9) })).rejects.toThrow('GROWTH_UNAVAILABLE');
+    await expect(f.caller.stageReceipts({ ...key, businessId: id(9) })).rejects.toThrow('GROWTH_UNAVAILABLE');
+    const detail = { ...summary, stage, posts: [], dailyTasks: null };
+    expect((await fixture({ reply: { data: detail, error: null } }).caller.stageDetail(key)).stage).toEqual(stage);
+    const list = fixture({ reply: { data: { ...data, rows: [stage], nextCursor: null }, error: null } });
+    expect((await list.caller.stageList({ businessId: id(2), cursor: id(6) })).rows).toEqual([stage]);
+    expect(list.growthCalls()[0].args).toEqual({ a: id(1), b: id(2), p_cursor: id(6) });
+  });
+});
+
+describe('platform work versions remain closed', () => {
+  it('rejects ordinary reads, basis changes and cancellations before the RPC', async () => {
+    const f = fixture();
+    const key = { businessId: id(2), workItemId: id(4) };
+    const input = { ...write, ...key, scope: 'shared' as const, confirmed: true as const, manifestRevision: 1, previewHash: 'a'.repeat(64) };
+    const cancel = { ...write, ...key, publicationId: id(7), revision: 2 };
+    await expect(f.caller.previewLegacyWork(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.confirmLegacyWork({ ...key, confirmed: true, requestId: id(7), previewHash: input.previewHash }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.platformHistory({ ...key, targetId: id(5), version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.basisDetail({ ...key, targetId: null, previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const work = { businessId: key.businessId, primary: 'x' as const, forms: { x: 'article' as const }, title: '标题' };
+    await expect(f.caller.canvas(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.canvasPreview(work)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.createCanvas({ work, requestId: id(5), previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetReceipt({ ...key, publicationId: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetAttempts({ ...key, prior: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeCanvas({ ...key, requestId: id(5), op: 'shared', manifestRevision: 1, fields: { title: '测试' },
+      previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.preparation(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeWorkBasis(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.requestCancellation(cancel)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const event of ['published', 'failed', 'unknown', 'cancelled']) {
+      await expect(f.caller.requestCancellation({ ...cancel, event } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    await expect(f.caller.changeWorkBasis({ ...input, confirmed: false } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([]);
   });
 });

@@ -15,7 +15,7 @@ const q=(s,args=[])=>c.query(s,args);
 const one=async(s,args)=>(await q(s,args)).rows[0];
 const value=async(s,args)=>Object.values(await one(s,args))[0];
 try {
-  const sql=['BEGIN;',...['9999_day_tasks','facts','commands'].map(f=>read('packages/db/tests/day-tasks/'+f+'.sql')),'COMMIT;'].join('\n');
+  const sql=read('packages/db/migrations/0600_day_tasks.sql');
   await q(sql);
   await q(sql);
   await q(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -271,13 +271,23 @@ try {
     platform:'youtube',account:acct.account_key,expectedRevision:acct.revision}]));
   const workItemId=independent.workItemId;
   const contentVersionId=await yesterdayFinal(workItemId,1);
+  await q('savepoint before_publication');
+  await write('take_slot',{slotId:changes[2].slotId,workItemId,expectedRevision:1});
+  assert.equal(await value('select work_item_id from growth_plan_slots where id=$1',[changes[2].slotId]),workItemId);
+  await q('rollback to before_publication');
   await write('record_publication',{source:'manual',workItemId,connectionId:connection,contentVersionId,
     publishedAt:await value("select (now()-interval '1 day')::text")});
   await moveToYesterday();
   await sync();
   const standalone=await list(null,previous);
   assert.deepEqual(standalone.tasks.filter(t=>t.workId===workItemId).map(t=>t.node).sort(),['final','publish']);
-  await write('take_slot',{slotId:changes[2].slotId,workItemId,expectedRevision:1});
+  // A publication now locks takeover. A legacy link created before the lock still has to deduplicate.
+  await q('savepoint published_lock');
+  await assert.rejects(write('take_slot',{slotId:changes[2].slotId,workItemId,expectedRevision:1}),/GROWTH_TARGET_PUBLISHED/);
+  await q('rollback to published_lock');
+  const linked=await q(`update growth_plan_slots set state='taken',work_item_id=$1,revision=revision+1
+    where id=$2 and state='open' and revision=1`,[workItemId,changes[2].slotId]);
+  assert.equal(linked.rowCount,1);
   await sync();
   await sync();
   assert.deepEqual(await list(null,previous),standalone);

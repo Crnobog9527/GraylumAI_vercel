@@ -17,7 +17,7 @@ BEGIN
   SELECT * INTO c FROM social_connections WHERE id=s.connection_id AND actor_id=a AND business_id=b AND role='own';
  END IF;
  SELECT * INTO g FROM growth_publications WHERE id=(p->>'publicationId')::uuid AND business_id=b FOR UPDATE;
- IF g.id IS NULL OR (p->>'postId' IS NOT NULL AND (s.id IS NULL OR c.id IS NULL)) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF g.simulated OR g.id IS NULL OR (p->>'postId' IS NOT NULL AND (s.id IS NULL OR c.id IS NULL)) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  IF g.revision IS DISTINCT FROM (p->>'expectedRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  IF g.post_id IS NOT NULL AND g.post_id IS DISTINCT FROM s.id AND why IS NULL THEN PERFORM growth_refuse('GROWTH_REASON_REQUIRED'); END IF;
  IF s.id IS NULL THEN

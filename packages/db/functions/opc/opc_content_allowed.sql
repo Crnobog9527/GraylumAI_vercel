@@ -17,6 +17,12 @@ BEGIN
   IF current_id=ANY(seen) THEN RETURN false;END IF;
   SELECT * INTO c FROM opc_content_versions WHERE id=current_id AND actor_id=p_actor_id;
   IF NOT FOUND OR c.erased_at IS NOT NULL THEN RETURN false;END IF;
+  IF c.shared_brand_id IS NOT NULL AND NOT EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=p_actor_id
+   AND o.work_item_id=c.work_item_id AND growth_position_source(p_actor_id,o.business_id,c.shared_brand_id))
+   THEN RETURN false; END IF;
+  IF c.derived_platform_id IS NOT NULL AND NOT EXISTS(SELECT FROM growth_platform_versions v WHERE v.id=c.derived_platform_id
+   AND v.actor_id=p_actor_id AND v.work_item_id=c.work_item_id AND v.shared_body_id IS NULL AND v.shared_copy_id IS NULL
+   AND growth_platform_allowed(p_actor_id,v.id)) THEN RETURN false; END IF;
   SELECT wi.* INTO i FROM opc_items wi WHERE wi.work_item_id=c.work_item_id;
   SELECT ap.* INTO p FROM artifact_projects ap WHERE ap.id=i.work_item_id AND ap.actor_id=p_actor_id;
   IF i.work_item_id IS NULL OR p.id IS NULL OR NOT opc_source_allowed(p_actor_id,i.source_version_id)

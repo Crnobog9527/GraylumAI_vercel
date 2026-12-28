@@ -37,7 +37,11 @@ const client = `
     throw Error('lost response');
   };
   const invalid = {invalidate:()=>{}};
-  const tools = {client:{growth:{positionPreview:{query:p=>transport('preview',p)},positionReceipt:{query:p=>transport('receipt',p)}}},
+  const tools = {client:{user:{getUserProfile:{query:async()=>({id:'u1'})}},
+    growth:{stageReceipts:{query:async ({requestId,position})=>({
+      businessId,stage:window.forGoal.stage,receipts:[],goals:[],
+      obsoleteRequestId:window.retired && position?.bindingId===version ? requestId : undefined
+    })},summary:{query:async()=>({...summary,...window.forGoal})},positionPreview:{query:p=>transport('preview',p)},positionReceipt:{query:p=>transport('receipt',p)}}},
     growth:{summary:invalid},opc:{businesses:invalid,read:invalid}};
   trpc.useUtils=()=>tools;
   trpc.growth.positionConfirm={useMutation:()=>({mutateAsync:p=>transport('confirm',p)})};
@@ -116,5 +120,40 @@ it('shows retained values on individual reconfirmation, using only the submitted
     await ui(page.getByText(/保留本平台内容 · 新适配/)).toBeVisible();
     await ui(page.getByText(/保留本平台内容 · 留空/)).toHaveCount(0);
     expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 45000);
+
+it('guards the current stage on both positioning actions and releases an ended request', async () => {
+  const html = await buildWorkspacePage(client);
+  const browser = await chromium.launch();
+  try {
+    const { page } = await openTab(browser,html);
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace');
+    const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
+    await click('平台分工与定位');
+    await page.getByRole('button', {name:'分工与简介'}).first().click();
+    await page.getByLabel(/^简介/).fill('试验更新');
+    await page.evaluate(() => {
+      const businessId='30000000-0000-4000-a000-000000000000';
+      const stage={number:1,startsOn:'2026-12-01',timeZone:'Asia/Shanghai'};
+      Object.assign(window,{forGoal:{stage:{...stage,revision:4,id:'stage'},today:'2026-12-28'}});
+      sessionStorage.setItem('growth:adjust-goal:'+businessId,JSON.stringify({businessId,requestId:crypto.randomUUID(),
+        stage:{...stage,expectedRevision:4},goals:[{platform:'instagram',weeks:[1000,2000,3000,2000],
+          bindingId:'40000000-0000-4000-a000-000000000000',positioningVersionId:crypto.randomUUID(),source:'revision',expectedVersion:1}]}));
+    });
+    await click('预览分工和资料');
+    await ui(page.getByText(/有一笔目标调整待核对/)).toBeVisible();
+    await page.evaluate('window.forGoal.today="2026-12-29"');
+    await click('预览分工和资料');
+    await ui(page.getByText('采用后会有什么变化')).toBeVisible();
+    await page.evaluate('window.forGoal.today="2026-12-28"');
+    await click('确认采用');
+    await ui(page.getByText(/目标调整仍在核对/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.calls)).toBeUndefined();
+    await page.evaluate('window.retired=true');
+    await click('确认采用');
+    await page.waitForFunction('sessionStorage.calls==="1"');
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('growth:adjust-goal:')))).toEqual([]);
   } finally { await browser.close(); }
 }, 45000);
