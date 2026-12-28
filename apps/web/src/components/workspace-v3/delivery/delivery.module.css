@@ -41,6 +41,7 @@
 .legend { flex-wrap: wrap; gap: 6px 10px; color: #55524c; font-size: 12px; }
 .legend:first-of-type { margin-left: auto; }
 .legend i { display: grid; place-content: center; width: 14px; height: 14px; border-radius: 4px; border: 1px solid #aaa; background: #f6f5f3; }
+.legend .draft { background: #f8f6ef; border-color: #e6ddc6; }
 .legend .planned { border-style: dashed; background: #f9f8f7; }
 .legend + .legend { padding-left: 10px; border-left: 1px solid #ebe8e0; }
 .view .warning { color: #9a4320; }
@@ -218,3 +219,15 @@
 .choice input { margin-top: 4px; accent-color: #222; }
 .choice small { color: #666; font-size: 12px; }
 .choice strong { display: block; margin-block: 3px; }
+.view .day > button:not(.chip) {
+  display: block; min-width: 0; width: 100%; min-height: 22px; padding: 4px; text-align: left; font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #f8f6ef; color: #685526; border-color: #e6ddc6;
+}
+
+.view .day { position: relative; }
+.view .day > button[data-add='true'] {
+  align-self: flex-end; width: 24px; height: 24px; padding: 0; text-align: center; color: #726950;
+  font-size: 16px; background: transparent; border: 0;
+}
+.days[data-week='false'] .day > button[data-add='true'] { position: absolute; right: 5px; top: 6px; }
+.view .day > button[data-add='true']:hover { background: #f0ece2; }

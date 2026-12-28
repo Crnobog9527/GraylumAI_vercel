@@ -98,7 +98,8 @@ describe('growth router', () => {
       'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
       'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
-      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
+      'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
       'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.workCopy']);
   });
@@ -382,4 +383,33 @@ describe('platform work versions remain closed', () => {
     await expect(f.caller.changeWorkBasis({ ...input, confirmed: false } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toEqual([]);
   });
+});
+
+it('protects the draft routes, including lookups after membership lapses', async () => {
+  const query = { businessId: id(2), from: '2031-01-01', to: '2031-02-01' };
+  const input = { ...write, workItemId: id(7), manifestRevision: 1, previewHash: 'b'.repeat(64), today: query.from, zone: 'UTC',
+    changes: [{ targetId: id(8), token: 'a'.repeat(64), revision: 0, action: 'save' as const, adopt: false,
+      schedule: { day: query.from, time: null, offset: null }, overrides: { description: null } }] };
+  const view = { today: query.from, zone: 'UTC', works: [], next: null, events: [], rows: [] };
+  const f = fixture({ reply: { data: view, error: null } });
+  await expect(f.caller.scheduleRead(query)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(f.growthCalls()).toEqual([]);
+  try {
+    for (const [key, value] of Object.entries({ NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1',
+      WORKSPACE_SCHEDULE_DRAFTS: '1', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:3000',
+      NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' })) vi.stubEnv(key, value);
+    await expect(fixture({ signedIn: false }).caller.scheduleRead(query)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(fixture({ listed: false }).caller.scheduleRead(query)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.scheduleRead(query)).resolves.toEqual(view);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_schedule_read', args: { a: id(1), p: query } }]);
+    for (const patch of [{ actorId: id(4) }, { published: true }, { changes: [...input.changes, ...input.changes] },
+      { changes: [{ ...input.changes[0], ready: true }] }]) {
+      await expect(f.caller.scheduleSave({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const lookup = { ...write, workItemId: id(7) };
+    await expect(fixture({ reply: { data: null, error: null } }).caller.scheduleReceipt(lookup)).resolves.toBeNull();
+  } finally { vi.unstubAllEnvs(); }
 });

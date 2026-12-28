@@ -8,6 +8,7 @@ import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
 import { ManuscriptCompare } from './manuscript-compare';
+import { DraftButton } from '../schedule/calendar';
 import { CanvasView } from './canvas-view';
 import { VersionHistory } from './version-history';
 import { CanvasHeader, Node, WorkDock } from './canvas-parts';
@@ -116,7 +117,8 @@ function restored(key: string, fallback: Draft): Draft {
   return fallback;
 }
 
-function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, locked, script, simulatedScript, workItemId, reload }: Ready) {
+function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, versions, manuscript, locked, script,
+  simulatedScript, workItemId, reload }: Ready) {
   const key = `writing:${facts.businessId}:${workItemId}`;
   const [lastCopy, setLastCopy] = useState<Copy | null>(null);
   const [savedHere, setSavedHere] = useState<Work['content']>([]);
@@ -317,6 +319,7 @@ function Editor({ open, facts, slot, view, copy, topic, versions, manuscript, lo
     </div>
     <footer className={c.footer}>
       <small>{progress}</small>
+      <DraftButton businessId={facts.businessId} workItemId={workItemId} day={slot.plannedOn} readOnly={historyOnly} label="日历草案" />
       {storageIssue && <span role="alert">浏览器未能暂存草稿，请在离开前保存。</span>}
       {issue && <span role="alert">{issue}</span>}
       <small role="status">{saving ? '保存中…' : status}</small>
