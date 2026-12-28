@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
-import { libraryTurnReader } from './source';
+import { admitSources, libraryTurnReader } from './source';
 import { turnTools, TOOL_UNAVAILABLE } from './index';
 import { ledger } from './__tests__/fixtures';
 import type { ToolPlan } from './types';
@@ -19,6 +19,32 @@ describe('read_source: one read-only query per call, no row (Owner 10-28, ENGINE
     await read('doc-2');
     expect(rpc).toHaveBeenLastCalledWith('library_turn_read', { p_actor_id: 'actor', p_session_id: 'session', p_query: 'doc-2',
       p_refs: [1, 2].map(n => ({ ref: `doc-${n}`, documentId: doc(n).documentId, version: 1 })) });
+  });
+
+  it('pins attachment and search grants privately and never recycles an old number after reauthorization', async () => {
+    const rpc = vi.fn(async (_: string, args: Record<string, unknown>) => ({ error: null,
+      data: args.p_query === 'admission' ? { kind: 'library_admission', revisions: ['1'] }
+        : { kind: 'library_search', hits: [{ ...doc(1), accessRevision: '2' }] } }));
+    const client = { rpc } as never;
+    const attached = await admitSources(client, 'actor', 'session', [doc(1)]);
+    expect(attached).toEqual([{ documentId: doc(1).documentId, version: 1, accessRevision: '1' }]);
+    const read = libraryTurnReader(client, 'actor', 'session', attached || []);
+    const hit = JSON.parse((await read('search:coffee')).text).hits[0];
+    expect(hit).toEqual({ ref: 'doc-2', version: 1, title: 'file 1' });
+    await read('doc-1');
+    expect(rpc.mock.lastCall?.[1].p_refs).toEqual([
+      { ref: 'doc-1', documentId: doc(1).documentId, version: 1, accessRevision: '1' },
+      { ref: 'doc-2', documentId: doc(1).documentId, version: 1, accessRevision: '2' },
+    ]);
+    await expect(admitSources(client, 'actor', 'session', [doc(1), doc(2)])).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
+  });
+
+  it('only a confirmed refusal means unavailable, not a failed request or invalid response', async () => {
+    const check = (data: unknown, error: unknown = null) =>
+      admitSources({ rpc: async () => ({ data, error }) } as never, 'actor', 'session', [doc(1)]);
+    expect(await check({ kind: 'unavailable' })).toBe(false);
+    await expect(check({ kind: 'unavailable' }, { status: 503 })).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
+    await expect(check(null)).rejects.toThrow('TURN_SOURCE_UNAVAILABLE');
   });
 
   it('writes no turn_calls row, counts against the turn limit, and a failed read only tells the model', async () => {

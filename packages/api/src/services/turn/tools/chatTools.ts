@@ -23,7 +23,7 @@ import type { ConfigurationRows } from '../settings/settingsRows';
 import { TurnStop } from '../call';
 import type { CounterStore } from '../limiter';
 import type { TurnClients } from '../db';
-import { libraryTurnReader } from './source';
+import { admitSources, libraryTurnReader } from './source';
 import { COACH_REVIEW_INSTRUCTIONS } from './coachReview';
 import { withStepEvents } from './announce';
 import type { StepEvent } from '../sse';
@@ -82,7 +82,8 @@ export type ChatToolsSetup = {
   /** VOICE-2 PR-3: the reply may be shown past passages, so one more model call is frozen for rewriting copied sentences. */
   voiceRewrite?: true;
   /** What the user chose for this message, as a line for the model, or the code that refuses it before anything opens. */
-  selection(chosen: ChatSelection): { note: string; skill?: WorkSkill; social?: true; contentSource?: 'script' | 'storyboard' } | { refused: string };
+  selection(chosen: ChatSelection, resuming?: boolean):
+    { note: string; skill?: WorkSkill; social?: true; contentSource?: 'script' | 'storyboard' } | { refused: string };
   /** Context fields of the request format (providerRequest.ts): the tools it may carry. */
   context: { tools: string[]; research?: { freeChat: string }; skillCatalog?: SkillCatalogEntry[]; libraryRetrieval?: boolean; workspaceContext?: boolean;
     imageGeneration?: boolean; minutesSignal?: boolean };
@@ -119,7 +120,9 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
     input.tools.skills ? swallow('turn_tools_skills_unavailable', input.tools.skills(input.actorId, input.pin), null) : null,
     swallow('turn_tools_research_switch_unavailable', chatResearchEnabled(input.admin, input.configuration), false),
     input.tools.library === true ? swallow('turn_tools_library_switch_unavailable',
-      admitLibraryRetrieval(input.admin, true, 'ordinary', [], input.configuration), false) : Boolean(input.tools.library),
+      admitLibraryRetrieval(input.admin, true, 'ordinary', [], input.configuration)
+        .then(on => on ? admitSources(input.read, input.actorId, input.sessionId, input.chosen?.references) : false), null)
+      : input.tools.library ? [] : false as const,
     input.tools.workspace ? swallow('turn_tools_workspace_unavailable', input.tools.workspace(input.actorId, input.configuration), NO_ACCESS)
       : NO_ACCESS,
     input.tools.images ? swallow('turn_tools_images_unavailable', input.tools.images.ready(input.actorId), 'disabled' as const) : null,
@@ -177,7 +180,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
     ...(skillOffered && voice?.examples ? { voiceRewrite: true as const } : {}),
     userInstructions: (voice?.text ?? '') + workspaceText + (plan.sourceRoom?.strategy ? WORKSPACE_STRATEGY_INSTRUCTIONS : '')
       + (plan.sourceRoom?.posts ? postsText : ''), ...(voice?.versionId ? { voiceVersionId: voice.versionId } : {}),
-    selection(chosen) {
+    selection(chosen, resuming) {
       let note = '', skill: WorkSkill | undefined, social = false;
       if (chosen.moduleId) {
         // A chosen Skill never silently falls back to a turn without it (as the old page's "不会自动换用其他功能").
@@ -188,8 +191,14 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
         social = Boolean(entry.social);
       }
       if (chosen.references?.length) {
-        if (!plan.available.includes('read_source')) return { refused: 'TURN_REFERENCES_UNAVAILABLE' };
-        note += `\nThe user attached ${chosen.references.map((_item, index) => `doc-${index + 1}`).join(', ')}: read them with read_source before answering.`;
+        // A pause can continue without unavailable attachments, but an inconclusive check must leave it retryable.
+        if (resuming && library === null) return { refused: 'TURN_TOOLS_UNAVAILABLE' };
+        if (!library && resuming) note += '\nThe previous attachments are unavailable. Do not rely on them.';
+        else if (!library || !plan.available.includes('read_source')) return { refused: 'TURN_REFERENCES_UNAVAILABLE' };
+        else {
+          const names = chosen.references.map((_item, index) => `doc-${index + 1}`).join(', ');
+          note += `\nThe user attached ${names}: read them with read_source before answering.`;
+        }
       }
       // Only the pinned Skill: the saved content a derived work method reads (workflow.yaml contentSource).
       const contentSource = skill && skill.moduleId === input.pin?.moduleId ? skills?.contentSource : undefined;
@@ -203,7 +212,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
       const shown: string[] = [];
       const chatReader = () => {
         const shelf = !library ? undefined : typeof input.tools.library === 'function' ? input.tools.library(input.actorId, input.sessionId)
-          : libraryTurnReader(input.read, input.actorId, input.sessionId, input.chosen?.references);
+          : libraryTurnReader(input.read, input.actorId, input.sessionId, library);
         if (!workspaceRead) return shelf;
         return workspaceTurnReader(input.read, input.actorId, input.sessionId,
           { ...access, posts: plan.sourceRoom?.posts ? access.posts : null, strategy: Boolean(plan.sourceRoom?.strategy) }, shelf);
