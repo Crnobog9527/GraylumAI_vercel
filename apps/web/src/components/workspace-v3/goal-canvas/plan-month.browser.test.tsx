@@ -328,16 +328,26 @@ it.each(['preflight','saving'])('keeps the dialog open on delayed Escape during 
   } finally { await close(); }
 });
 
-it('discards the unsent confirmation if the dialog closes during preflight', async () => {
+it.each(['before', 'after'])('cancels the write but preserves the preview when preflight resumes %s native close handling', async timing => {
   const { page, close } = await workspace();
   try {
     await exchange(page);
     await page.evaluate('window.scenario.hold=true');
     await click(page,'确认调整');
     await page.waitForFunction('!!window.scenario.resume');
-    // The native close event is queued, so resume before React can unmount the editor.
-    await page.evaluate("document.querySelector('dialog[open]').close();window.scenario.resume()");
-    await ui(month(page)).not.toBeVisible();
+    if (timing === 'before') {
+      await page.evaluate("document.querySelector('dialog[open]').close();window.scenario.resume()");
+      await ui(button(page, '继续编辑')).toBeFocused();
+      await click(page, '继续编辑');
+    } else {
+      await page.evaluate("document.querySelector('dialog[open]').close()");
+      await ui(month(page)).toBeVisible();
+      await page.evaluate('window.scenario.resume()');
+    }
+    await ui(button(page, '确认调整')).toBeEnabled();
+    await ui(month(page)).toContainText('互换这两条的提醒日');
+    await click(page, '关闭');
+    await click(page, '放弃修改');
     await click(page,'看整个月');
     await ui(row(page,'上釉试色')).toContainText('12月29日', { timeout: 1000 });
     expect(await requests(page)).toEqual([]);
@@ -431,3 +441,46 @@ it('closes unchanged and reverted forms directly, including the default day of a
     expect(await requests(page)).toEqual([]);
   } finally { await close(); }
 });
+
+
+it('retains the edit through repeated Escape, held Escape and forced native dismissal', async () => {
+  const { page, close, errors } = await workspace();
+  try {
+    await click(page, '加题');
+    const title = page.getByLabel('题目', { exact: true });
+    const prompt = page.getByRole('alertdialog', { name: '有未保存的修改' });
+    await title.fill('手捏壶把');
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('Escape');
+      if (i % 2 === 0) await ui(button(page, '继续编辑')).toBeFocused();
+      else await ui(prompt).not.toBeVisible();
+      await ui(title).toHaveValue('手捏壶把');
+    }
+    for (const showing of [true, false]) {
+      for (let i = 0; i < 10; i++) await page.keyboard.down('Escape');
+      await page.keyboard.up('Escape');
+      if (showing) await ui(button(page, '继续编辑')).toBeFocused();
+      else await ui(prompt).not.toBeVisible();
+      await ui(title).toHaveValue('手捏壶把');
+    }
+    for (const prompted of [false, true]) {
+      if (prompted) await click(page, '关闭');
+      await page.evaluate(() => new Promise<void>(resolve => {
+        const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="四周计划"]')!;
+        dialog.addEventListener('close', () => resolve(), { once: true });
+        dialog.close();
+      }));
+      await ui(button(page, '继续编辑')).toBeFocused();
+      await click(page, '继续编辑');
+      await ui(month(page)).toBeVisible();
+      await ui(title).toHaveValue('手捏壶把');
+    }
+    await click(page, '关闭');
+    await click(page, '放弃修改');
+    await click(page, '看整个月');
+    await click(page, '加题');
+    await ui(title).toHaveValue('');
+    expect(await requests(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
