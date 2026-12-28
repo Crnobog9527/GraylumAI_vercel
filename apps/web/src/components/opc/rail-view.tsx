@@ -246,7 +246,7 @@ export function RailNotices({ items }: { items: Array<{ text: string; role: 'ale
 
 /** Feedback, credits and the account button at the bottom of the rail. */
 export function RailBottom({ creditsLabel, creditsOpen, profileOpen, avatar, avatarUrl, name, membership, onFeedback, onCredits, onProfile }: {
-  creditsLabel: string | number | null; creditsOpen: boolean; profileOpen: boolean; avatar: string; avatarUrl?: string | null;
+  creditsLabel: React.ReactNode; creditsOpen: boolean; profileOpen: boolean; avatar: string; avatarUrl?: string | null;
   name: string; membership: string;
   onFeedback?: Click; onCredits?: Click; onProfile?: Click;
 }) {

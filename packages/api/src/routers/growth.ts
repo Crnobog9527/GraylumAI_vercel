@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { historyListInput, historyList, historyInput, historyDetail, receiptInput } from '../shared/growth/history';
-import { readStageHistory, readStageReceipts } from '../services/growth/store';
+import { transitionCommand, transitionDetail } from '../shared/growth/transition';
+import { confirmTransition, readStageHistory, readStageReceipts } from '../services/growth/store';
 import { TRPCError } from '@trpc/server';
 import { attemptKey, canvasCommand, newWork, receiptKey, startCanvas } from '../shared/growth/workCanvas';
 import { changeCanvas, createCanvas, previewCanvas, readCanvas, readTargetReceipt, targetAttempts } from '../services/growth/store';
@@ -14,6 +15,7 @@ import { scheduleConfirm, scheduleRecovery, scheduleAcknowledgement, scheduleOut
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
 import { positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -198,8 +200,11 @@ export const growthRouter = router({
   summary: growthProcedure.input(growthSummaryInput)
     .query(async ({ ctx, input }) => {
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
-      return positionsOn() ? { ...facts, positionAvailable: true } : facts;
+      const summary = positionsOn() ? { ...facts, positionAvailable: true } : facts;
+      return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;
     }),
+  reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
+    firstLoopHost() === 'local' ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
@@ -224,6 +229,12 @@ export const growthRouter = router({
     .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_list', input, historyList))),
   stageDetail: growthProcedure.input(historyInput)
     .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_detail', input, historyDetail))),
+  transitionDetail: growthProcedure.input(historyInput).query(({ ctx, input }) => {
+    requirePositions();
+    return guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_transition_detail', input, transitionDetail));
+  }),
+  transitionConfirm: positionMember.input(transitionCommand)
+    .mutation(({ ctx, input }) => guarded(confirmTransition(ctx.supabaseAdmin, ctx.profileId, input))),
   stageReceipts: growthProcedure.input(receiptInput)
     .query(({ ctx, input }) => guarded(readStageReceipts(ctx.supabaseAdmin, ctx.profileId, input))),
   saveLesson: growthProcedure.input(lessonSaveInput)

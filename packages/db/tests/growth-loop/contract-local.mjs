@@ -303,10 +303,12 @@ try {
     assert.deepEqual(s.days.map(d => [d.on, d.value]), [[local, 8]]);
     assert.deepEqual(s.undated, [{ platform: 'instagram', posts: 1 }]);
   });
-  const decide = (m, publicationId, target, extra = {}) => run('decide_review', m, { publicationId, variable: 'ending', change: 'end with one question', metric: 'comments',
+  const decide = async (m, publicationId, target, extra = {}) => run('decide_review', m, {
+    publicationId, expectedPublicationRevision: (await row('growth_publications', publicationId)).revision, variable: 'ending', change: 'end with one question', metric: 'comments',
     basis: { watchedVideo: false, comparedPosts: 3, asOf: new Date().toISOString(), facts: [{ name: 'views', value: 7653, source: 'platform' }] },
     decision: target ? 'accepted' : 'rejected', lessonId: null,
-    target: target?.kind === 'slot' ? { expectedRevision: 1, contentVersionId: null, copyVersionId: null, ...target } : target, ...extra });
+    target: target?.kind === 'slot' ? { expectedRevision: 1, contentVersionId: null, copyVersionId: null, ...target }
+      : target ? { contentVersionId: null, copyVersionId: null, ...target } : null, ...extra });
   const settle = (m, id, result, extra = {}) => run('settle_try', m, { tryId: id, expectedRevision: 1, result, ...extra });
   await it('27 benchmark accounts, other brands and pretend publishes never count as own results', async () => {
     const m = await member();
@@ -367,12 +369,44 @@ try {
   });
 
   // ---------------------------------------------------------------- review to the next step
+  // Comparable platform readings, never the counts supplied by the caller.
+  const daySeven = async (m, platform, pub, metrics, age) => {
+    const at = new Date(Date.now() - age * 86400000);
+    const id = await post(m, platform, { at, metrics });
+    await c.query("UPDATE social_metric_snapshots SET captured_on=(SELECT (posted_at AT TIME ZONE 'UTC')::date+7 FROM social_posts WHERE id=$1) WHERE post_id=$1", [id]);
+    await attach(m, pub.id, id, 'verified post');
+    await svc('SELECT publish_monitor_settle_facts(100) v');
+    return id;
+  };
+  const backdateAdoption = tryId => c.query("UPDATE growth_tries SET decided_at=now()-interval '20 days' WHERE id=$1", [tryId]);
   const src = await manual(u, await work(u, 'the very private title'), 'instagram');
+  await daySeven(u, 'instagram', src, { views: 100, comments: 0 }, 30);
   const next = await slot(u);
+  await it('T-504 stale or missing proof, invented watch receipts and raw figures cannot survive a review', async () => {
+    const w = await work(u), target = { kind: 'work', id: w };
+    await refused(decide(u, src.id, target, { expectedPublicationRevision: 0 }), 'GROWTH_VERSION_CONFLICT');
+    await refused(decide(u, src.id, target, { expectedPublicationRevision: undefined }), 'GROWTH_VERSION_CONFLICT');
+    await refused(decide(u, src.id, target, { target }), 'GROWTH_VERSION_CONFLICT');
+    await refused(decide(u, src.id, { ...target, copyVersionId: randomUUID() }), 'GROWTH_VERSION_CONFLICT');
+    await refused(decide(u, src.id, target, { basis: { watchedVideo: true } }), 'GROWTH_INPUT_INVALID');
+    for (const change of ['播放 7,653 次', '１２％', '评论١٢', '七千六百次', '百分之五的人看完', '播放破万', '评论涨了三倍', 'Five thousand views', 'twenty likes']) {
+      await refused(decide(u, src.id, target, { change }), 'GROWTH_INPUT_INVALID');
+      await refused(decide(u, src.id, null, { change }), 'GROWTH_INPUT_INVALID');
+      await refused(run('save_lesson', u, { change: { op: 'add', lessonId: randomUUID(), statement: change } }), 'GROWTH_INPUT_INVALID');
+    }
+    for (const statement of ['千万别先讲背景', '万一没人看懂就补一句', 'Ask one question']) {
+      assert.equal((await c.query('SELECT growth_has_figures($1) AS blocked', [statement])).rows[0].blocked, false);
+    }
+    const lessonId = randomUUID();
+    await run('save_lesson', u, { change: { op: 'add', lessonId, statement: '结尾只问一个问题' } });
+    await refused(run('save_lesson', u, { change: { op: 'edit', lessonId, expectedRevision: 1, statement: '7.3%' } }), 'GROWTH_INPUT_INVALID');
+    assert.equal((await row('growth_lessons', lessonId)).revision, 1);
+  });
   const d1 = await decide(u, src.id, { kind: 'slot', id: next });
   await it('29 the change, its lesson and the next work are the same thing all the way (prototype defect: "ending" became "opening")', async () => {
     const w = await work(u);
     await take(u, next, w);
+    await refused(decide(u, src.id, { kind: 'slot', id: next }, { variable: 'title' }), 'GROWTH_VERSION_CONFLICT');
     const s = await summary(u), x = s.tries.find(y => y.id === d1.tryId);
     assert.deepEqual([x.variable, x.change, x.targetSlotId, x.targetWorkItemId, x.publicationId], ['ending', 'end with one question', next, w, src.id]);
     assert.equal(s.lessons.find(l => l.id === d1.lessonId).statement, x.change);
@@ -407,6 +441,17 @@ try {
     await refused(win({ publicationId: src.id }), 'GROWTH_NOT_FOUND');
     await refused(win({ publicationId: (await manual(u, d1.work, 'x')).id }), 'GROWTH_PLATFORM_MISMATCH');
     await c.query("UPDATE social_metric_snapshots SET metrics='{\"views\":12}' WHERE post_id=(SELECT post_id FROM growth_publications WHERE id=$1)", [p.id]);
+    await refused(win(), 'GROWTH_NO_DATA');
+    const resultPost = await daySeven(u, 'instagram', p, { views: 12, comments: 3 }, 15);
+    // A post published before adoption cannot be credited, even with a valid archive.
+    await refused(win(), 'GROWTH_NO_DATA');
+    assert.equal((await row('growth_lessons', d1.lessonId)).better, 0);
+    await backdateAdoption(d1.tryId);
+    // A same-day refresh cannot change the direction already recorded in the archive.
+    await c.query(`UPDATE social_metric_snapshots SET metrics='{"views":15,"comments":0}' WHERE post_id=$1`, [resultPost]);
+    await refused(win({ outcome: 'worse' }), 'GROWTH_INPUT_INVALID');
+    await refused(win({ outcome: 'same' }), 'GROWTH_INPUT_INVALID');
+    assert.equal((await row('growth_tries', d1.tryId)).state, 'accepted');
     await win();
     await refused(win(), 'GROWTH_TRY_CLOSED');
     const lesson = (await summary(u)).lessons.find(l => l.id === d1.lessonId);
@@ -443,9 +488,16 @@ try {
   await it('44 one real publication is one sample, and advice for something already out is refused', async () => {
     const m = await member(), from = await manual(m, await work(m), 'x'), w = await work(m), url = 'https://x.com/i/status/44';
     await goals(m, [['x', [1, 1, 1, 1]]]);
+    const originalPost = await daySeven(m, 'x', from, { impressions: 100, comments: 5 }, 130);
     const d = await decide(m, from.id, { kind: 'work', id: w }), p = await manual(m, w, 'x', { url });
     await post(m, 'x', { url, metrics: { impressions: 90 } });
     const win = async tryId => settle(m, tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: 'better' }, { expectedRevision: (await row('growth_tries', tryId)).revision });
+    await refused(win(d.tryId), 'GROWTH_NO_DATA');
+    await daySeven(m, 'x', p, { impressions: 90, comments: 6 }, 15);
+    await backdateAdoption(d.tryId);
+    // The original post's snapshot has expired, its archived reading remains.
+    await svc('SELECT publish_monitor_snapshot_prune(50000) v');
+    assert.equal((await c.query('SELECT 1 FROM social_metric_snapshots WHERE post_id=$1', [originalPost])).rowCount, 0);
     await win(d.tryId);
     await refused(decide(m, from.id, { kind: 'work', id: w }, { lessonId: d.lessonId }), 'GROWTH_TARGET_PUBLISHED');
     const s = await slot(m, { platforms: ['x'] }), again = await decide(m, from.id, { kind: 'slot', id: s }, { lessonId: d.lessonId });
@@ -454,8 +506,26 @@ try {
     assert.equal((await row('growth_plan_slots', s)).state, 'open');
     // Even if the two ever met (a receipt arriving in between), the second count is refused.
     await c.query('UPDATE growth_tries SET target_work_item_id=$2 WHERE id=$1', [again.tryId, w]);
+    await backdateAdoption(again.tryId);
     await refused(win(again.tryId), 'GROWTH_RESULT_COUNTED');
     assert.equal((await row('growth_lessons', d.lessonId)).better, 1);
+  });
+  await it('T-504 server checks the selected metric and direction, including equality and zero', async () => {
+    for (const [comments, outcome] of [[0, 'worse'], [2, 'same'], [null, null]]) {
+      const m = await member(), from = await manual(m, await work(m), 'instagram'), w = await work(m);
+      await daySeven(m, 'instagram', from, { views: 50, comments: 2 }, 30);
+      const d = await decide(m, from.id, { kind: 'work', id: w });
+      const p = await manual(m, w, 'instagram');
+      await daySeven(m, 'instagram', p, { views: 500, comments }, 15);
+      await backdateAdoption(d.tryId);
+      const submit = value => settle(m, d.tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: value });
+      await refused(submit('better'), outcome ? 'GROWTH_INPUT_INVALID' : 'GROWTH_NO_DATA');
+      assert.equal((await row('growth_lessons', d.lessonId)).better, 0);
+      if (outcome) {
+        await submit(outcome);
+        assert.equal((await row('growth_lessons', d.lessonId))[outcome], 1);
+      }
+    }
   });
   await it('46 advice for one platform needs a step on that platform and must be withdrawn before removal', async () => {
     const m = await member(), from = await manual(m, await work(m), 'x');

@@ -171,7 +171,7 @@ function createCreditsCaller(args: {
     supabase: userScopedSupabase,
     supabaseAuth: userScopedSupabase,
     supabasePublic: {},
-    supabaseAdmin: args.supabaseAdmin ?? {},
+    supabaseAdmin: args.supabaseAdmin ?? { rpc: async () => ({ data: { reserved: 0, freeV2: false } }) },
     hasSupabaseAdminPrivileges: true,
   } as any);
 }
@@ -182,6 +182,19 @@ describe('creditsRouter permissions', () => {
     for (const name of ['addCredits', 'deductCredits', 'checkSufficientCredits']) {
       expect(procedures).not.toContain(name);
     }
+  });
+
+  it.each([true, false])('returns spendable credits separately from report credits (free=%s)', async freeV2 => {
+    const rpc = vi.fn(async () => ({ data: { reserved: 1000, available: 0, freeV2 } }));
+    const caller = createCreditsCaller({ supabase: createBalanceSupabase({ credits: 1000 }), supabaseAdmin: { rpc } });
+    expect(await caller.getBalance()).toMatchObject({ credits: 0, reservedReportCredits: 1000,
+      ...(freeV2 ? { freeV2: true } : {}) });
+    expect(rpc).toHaveBeenCalledWith('credit_display', { p_actor_id: 'user-1' });
+  });
+
+  it('does not present the raw balance when the split is unreadable', async () => {
+    const caller = createCreditsCaller({ supabaseAdmin: { rpc: async () => ({ error: { code: '42501' } }) } });
+    await expect(caller.getBalance()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
   });
 
   it('allows ordinary users to read their balance', async () => {

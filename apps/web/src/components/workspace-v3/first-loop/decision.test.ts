@@ -10,7 +10,7 @@ const next: GrowthSummary['slots'][number] = {id:id(), revision:1, state:'open',
 const ctx: Parameters<typeof decideOpening>[0] = {businessId:id(),slots:[{...next,id:id(),state:'taken',workItemId:pub.workItemId},next],tries:[]};
 const accept = {requestId:id(),decision:'accepted' as const,businessId:ctx.businessId,asOf:new Date().toISOString()};
 it('links a single variable to the selected slot only on acceptance', () => {
-  expect(decideOpening(ctx,pub,next,accept)).toMatchObject({publicationId:pub.id, variable:'opening', change:OPENING_CHANGE, target:{kind:'slot',id:next.id},
+  expect(decideOpening(ctx,pub,next,accept)).toMatchObject({publicationId:pub.id, expectedPublicationRevision:pub.revision, variable:'opening', change:OPENING_CHANGE, target:{kind:'slot',id:next.id},
     basis:{watchedVideo:false,comparedPosts:0,facts:[]},lessonId:null});
   expect(decideOpening(ctx,pub,next,{...accept,decision:'rejected'}).target).toBeNull();
   expect(next.workItemId).toBeNull();

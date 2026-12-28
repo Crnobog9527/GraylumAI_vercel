@@ -1,5 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useCreditNotice } from '@/components/chat/use-credit-notice';
 import Link from 'next/link';
 import { DisplayHeading } from '@/components/chat-display/display-heading';
 import { IMPORT_READ_HINT, type ImportReadNotice } from '@/lib/voice/import-read';
@@ -15,6 +16,7 @@ export type ImportPostsViewProps = { sources: ImportSource[] | null; busy: boole
 
 /** VOICE-2 PR-6: 「从我的账号导入」— the user's own posts from the latest paid read of a connected account (数据复盘). */
 export function ImportPostsView(props: ImportPostsViewProps) {
+  const creditNotice = useCreditNotice();
   const { sources, busy } = props;
   return <section className={styles.panel} aria-label="从我的账号导入">
     <DisplayHeading as="h2">从我的账号导入</DisplayHeading>
@@ -39,7 +41,7 @@ export function ImportPostsView(props: ImportPostsViewProps) {
           {source.supported && <small className={styles.importState}>{source.posts > 0 && source.fetchedAt
             ? `最近一次读到 ${source.posts} 条（${source.fetchedAt.slice(0, 10)}）。` : '还没有读到帖子。'}{IMPORT_READ_HINT}</small>}
           {props.notice?.connectionId === source.connectionId && <p role={props.notice.tone === 'error' ? 'alert' : 'status'}
-            className={props.notice.tone === 'error' ? styles.importError : styles.hint}>{props.notice.text}</p>}
+            className={props.notice.tone === 'error' ? styles.importError : styles.hint}>{creditNotice(props.notice.text)}</p>}
           {opened && <ImportList {...props} />}
         </li>;
       })}</ul>}

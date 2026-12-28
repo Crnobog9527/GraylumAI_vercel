@@ -124,10 +124,11 @@ const client = `
     if (input.contentVersionId !== body.id || input.copyVersionId !== copy.id || snapshot.publications.length) throw Error();
     const id = crypto.randomUUID();
     receipts.set(id, { contentVersion: body.version, copyVersion: copy.version });
-    snapshot = { ...snapshot, publications: [{ ...input, id, state: 'published', simulated: true }] };
+    snapshot = { ...snapshot, publications: [{ ...input, id, revision: 3, state: 'published', simulated: true }] };
     return { publicationId: id };
   });
   trpc.growth.decideReview = mutation(input => {
+    if (input.expectedPublicationRevision !== snapshot.publications[0].revision) throw Error('stale publication');
     const id = crypto.randomUUID();
     snapshot = { ...snapshot, tries: [{ ...input, id, state: input.decision, platform: 'instagram', revision: 1,
       sourceDeleted: false, targetWorkItemId: null, targetSlotId: input.target?.id ?? null }] };

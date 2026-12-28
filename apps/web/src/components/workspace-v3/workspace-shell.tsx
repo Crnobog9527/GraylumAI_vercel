@@ -57,7 +57,10 @@ function ProfileLinks({ rail = false }: { rail?: boolean }) {
       {rail && <><span className={styles.nickname}>{name}</span>{tier && <small>{tier}</small>}</>}
     </Link>
     <Link prefetch={false} href="/app/profile?tab=subscription" title="剩余积分" className={styles.credits}>
-      {rail && <Wallet size={15} aria-hidden="true" />}{amount}<span className={rail ? 'sr-only' : undefined}> 积分</span>
+      {rail && <Wallet size={15} aria-hidden="true" />}
+      {credits.reservedReportCredits ? <span className="text-xs leading-tight">
+        可用 {amount}<br />报告专用 {credits.reservedReportCredits.toLocaleString('en-US')}
+      </span> : <>{amount}<span className={rail ? 'sr-only' : undefined}> 积分</span></>}
     </Link>
     {rail && <WorkspaceFeedback />}
   </div>;

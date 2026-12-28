@@ -19,7 +19,7 @@ const PUBLICATIONS = 200;
  * read, by code only: progress, dates and counts are computed here and the model never has to add anything up. Text written by the user
  * stays in its own fields and is data, never an instruction. Bounded: long lists are cut and `omitted` says how much was left out.
  */
-export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all' = 'all') {
+export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all' = 'all', currentWorkId?: string) {
   const { stage, today } = summary;
   const inScope = (platform: GrowthPlatform | null) => scope === 'all' || platform === null || platform === scope;
   const unknown: { code: CoachUnknown; platform: GrowthPlatform | null }[] = [];
@@ -56,6 +56,13 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   // Only advice the user accepted, and only lessons that count right now: a rejected or switched-off one must not come back.
   const tries = summary.tries.filter(row => row.state === 'accepted' && inScope(row.platform));
   const lessons = summary.lessons.filter(row => inScope(row.platform) && lessonInUse(row, row.choice));
+  // Fill the normal budget with current targets and explicit choices first. Never cut those to meet the budget.
+  const slotIds = new Set(slots.map(slot => slot.id));
+  const workIds = new Set(slots.flatMap(slot => slot.workItemId ? [slot.workItemId] : []));
+  if (currentWorkId) workIds.add(currentWorkId);
+  const selectedTries = prioritize(tries, TRIES, row =>
+    !!((row.targetSlotId && slotIds.has(row.targetSlotId)) || (row.targetWorkItemId && workIds.has(row.targetWorkItemId))));
+  const selectedLessons = prioritize(lessons, LESSONS, row => row.choice === 'on');
   const testing = summary.lessons.filter(row => inScope(row.platform) && row.choice === 'auto' && lessonGrade(row) === 'testing').length;
   return {
     asOf: summary.asOf, today, scope,
@@ -70,13 +77,19 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
         direction: slot.direction, title: slot.title, state: slot.state, workItemId: slot.workItemId })),
     },
     published: { ...countPublished(sent.filter(row => inScope(row.platform))), atLeast },
-    tries: tries.slice(0, TRIES).map(({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId }) =>
+    tries: selectedTries.map(({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId }) =>
       ({ id, platform, variable, change, metric, targetSlotId, targetWorkItemId, lessonId })),
-    lessons: lessons.slice(0, LESSONS).map(row => ({ id: row.id, platform: row.platform, statement: row.statement, chosenByUser: row.choice === 'on',
+    lessons: selectedLessons.map(row => ({ id: row.id, platform: row.platform, statement: row.statement, chosenByUser: row.choice === 'on',
       grade: lessonGrade(row), better: row.better, same: row.same, worse: row.worse })),
     lessonsStillTested: testing,
     unknown,
-    omitted: { slots: Math.max(0, ahead.length - SLOTS), tries: Math.max(0, tries.length - TRIES), lessons: Math.max(0, lessons.length - LESSONS) },
+    omitted: { slots: Math.max(0, ahead.length - SLOTS),
+      tries: tries.length - selectedTries.length, lessons: lessons.length - selectedLessons.length },
   };
 }
 export type CoachFacts = ReturnType<typeof coachFacts>;
+
+function prioritize<T>(rows: T[], limit: number, keep: (row: T) => boolean) {
+  const pinned = rows.filter(keep);
+  return pinned.concat(rows.filter(row => !keep(row)).slice(0, Math.max(0, limit - pinned.length)));
+}

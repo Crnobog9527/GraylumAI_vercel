@@ -37,6 +37,11 @@ BEGIN
  IF g.id IS NULL OR g.simulation_batch IS NOT NULL OR EXISTS(
    SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=g.work_item_id AND deleted) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  IF g.state<>'published' THEN PERFORM growth_refuse('GROWTH_NOT_PUBLISHED'); END IF;
+ IF g.revision IS DISTINCT FROM (p->>'expectedPublicationRevision')::int THEN
+  PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ -- No provider watch receipt exists yet. Observations belong in erasable basis, not permanent text.
+ IF p#>'{basis,watchedVideo}' IS DISTINCT FROM 'false'::jsonb OR growth_has_figures(p->>'change')
+    OR growth_has_figures(p->>'metric') THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  -- The advice outlives the work, so it must not carry the work's title.
  IF EXISTS(SELECT 1 FROM (SELECT title FROM opc_item_edits WHERE work_item_id=g.work_item_id UNION SELECT work_title FROM artifact_projects
   WHERE id=g.work_item_id
@@ -49,29 +54,31 @@ BEGIN
   IF p#>>'{target,kind}'='slot' THEN
    SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
    IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-   IF sl.state NOT IN ('open','taken') OR sl.work_item_id IS DISTINCT FROM locked_work
+   IF sl.state NOT IN ('open','taken')
     OR sl.revision IS DISTINCT FROM (p#>>'{target,expectedRevision}')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
    IF NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=sl.work_item_id) AND g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
    w:=sl.work_item_id;
+  ELSIF p#>>'{target,kind}'='work' THEN
+   w:=growth_work(a,b,target);
+   SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
+  ELSE PERFORM growth_refuse('GROWTH_INPUT_INVALID');
+  END IF;
+  IF w IS DISTINCT FROM locked_work THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  IF w IS NOT NULL AND EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND (deleted OR archived))
+   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=w) THEN
+   PERFORM growth_review_target(a,b,w,g.platform,p#>'{target,proof}');
+  ELSE
+   -- Both direct work and slot adoption need the exact versions shown. Missing is not null.
    IF w IS NOT NULL THEN
     PERFORM growth_copy_access(a,b,w);
     SELECT id INTO body_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w
      AND kind=CASE WHEN opc_item_content_type(w)='video' THEN 'script' ELSE 'brief' END ORDER BY version DESC LIMIT 1;
     SELECT id INTO copy_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
    END IF;
-   -- Null is a snapshot of a missing version; omitting either field is not a snapshot.
-   IF NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=w) AND (NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
+   IF NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
     OR body_id IS DISTINCT FROM (p#>>'{target,contentVersionId}')::uuid
-    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid) THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
-  ELSE
-   w:=growth_work(a,b,target);
-   SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
-  END IF;
-  IF w IS NOT NULL AND EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND (deleted OR archived))
-   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-  IF EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=w) THEN
-   IF locked_work IS DISTINCT FROM w THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
-   PERFORM growth_review_target(a,b,w,g.platform,p#>'{target,proof}');
+    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   END IF;
   IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   -- Advice can only be carried out by something that is not out yet.

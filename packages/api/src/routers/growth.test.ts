@@ -37,7 +37,7 @@ function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolea
     user: options.signedIn === false ? null : { id: id(1), app_metadata: { provider: 'email' }, user_metadata: { email_verified: true } },
     isEmailVerified: true, authProvider: 'email', supabase: user, supabaseAuth: user, supabasePublic: {},
     supabaseAdmin: client('admin'), hasSupabaseAdminPrivileges: options.admin ?? true } as never);
-  return { caller, growthCalls: () => calls.filter(call => /^(growth_|stage_history_)/.test(call.name)) };
+  return { caller, growthCalls: () => calls.filter(call => /^(growth_|stage_history_|stage_transition_)/.test(call.name)) };
 }
 const write = { requestId: id(50), businessId: id(2) };
 const take = { ...write, slotId: id(3), workItemId: id(4), expectedRevision: 0 };
@@ -98,10 +98,11 @@ describe('growth router', () => {
       'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
       'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
-      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
+      'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
       'growth.scheduleConfirm', 'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleResult', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
-      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.workCopy']);
+      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt',
+      'growth.transitionConfirm', 'growth.transitionDetail', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -153,7 +154,7 @@ describe('growth router', () => {
     await expect(f.caller.acceptGoals(accept(id(20)))).rejects.toMatchObject(refused);
     await expect(f.caller.takeSlot(take)).rejects.toMatchObject(refused);
     await expect(f.caller.saveSlots({ ...write, stageId: id(5), expectedPlanRevision: 0, changes: [{ op: 'skip', slotId: id(3) }] })).rejects.toMatchObject(refused);
-    await expect(f.caller.decideReview({ ...write, publicationId: id(6), variable: 'opening', change: 'c', metric: 'impressions',
+    await expect(f.caller.decideReview({ ...write, publicationId: id(6), expectedPublicationRevision: 1, variable: 'opening', change: 'c', metric: 'impressions',
       basis: { watchedVideo: false, comparedPosts: 0, asOf: '2026-12-26T00:00:00Z', facts: [] }, decision: 'accepted',
       target: { kind: 'slot', id: id(3), expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null })).rejects.toMatchObject(refused);
     expect(f.growthCalls()).toEqual([]);
@@ -249,6 +250,29 @@ describe('first loop writes', () => {
     await f.caller.startWork(start);
     await expect(f.caller.simulatePublication({ ...send, text: 'unsaved' } as typeof send)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_start_work', args: { a: id(1), p: start } }]);
+  });
+  it('limits single publication results to listed users in the isolated local runner', async () => {
+    const key = { businessId: id(2), publicationIds: [id(3)] };
+    const f = fixture({ reply: { data: [], error: null } });
+    try {
+      vi.stubEnv('VERCEL', '1');
+      expect(await f.caller.reviewResults(key)).toBeNull();
+      expect(await fixture().caller.summary({ businessId: id(2) })).not.toHaveProperty('reviewAvailable');
+      expect(f.growthCalls()).toEqual([]);
+      vi.stubEnv('VERCEL', '');
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('SIM_KEEP_COMPILED', '1');
+      for (const host of ['SIM_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SUPABASE_URL']) vi.stubEnv(host, 'http://127.0.0.1:3600');
+      for (const mode of ['PRODUCTION', 'STAGING']) {
+        vi.stubEnv(`V3_RUNTIME_${mode}_PROJECT_ID`, '');
+        vi.stubEnv(`V3_RUNTIME_${mode}_DATABASE_HOST`, '');
+      }
+      await expect(fixture({ listed: false }).caller.reviewResults(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.reviewResults({ ...key, actor: id(4) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(await fixture().caller.summary({ businessId: id(2) })).toMatchObject({ reviewAvailable: true });
+      expect(await f.caller.reviewResults(key)).toEqual([]);
+      expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_review_results', args: { a: id(1), b: id(2), p_ids: [id(3)] } }]);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('requires a verified test environment and issues only a simulated receipt', async () => {
     const f = fixture();
@@ -382,6 +406,36 @@ describe('platform work versions remain closed', () => {
     }
     await expect(f.caller.changeWorkBasis({ ...input, confirmed: false } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toEqual([]);
+  });
+});
+
+describe('stage transitions', () => {
+  const key = { businessId: id(2), stageId: id(3) };
+  const input = { ...key, requestId: id(4), today: '2026-12-28', startsOn: '2026-12-28', number: 2,
+    timeZone: 'UTC', choices: { youtube: { mode: 'keep' as const } }, plan: null, previewHash: 'a'.repeat(64) };
+  it('does not let a posted payload bypass the local switch, membership, or typed plan choices', async () => {
+    const f = fixture();
+    await expect(f.caller.transitionDetail(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.transitionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.growthCalls()).toHaveLength(0);
+  });
+  it('uses only the signed-in actor and rejects malformed results and unselected platforms', async () => {
+    const access = await import('../services/firstLoopAccess');
+    const feature = vi.spyOn(access, 'positionsOn').mockReturnValue(true);
+    try {
+      const data = { stageId: id(5), created: true };
+      const f = fixture({ reply: { data, error: null } });
+      await expect(f.caller.transitionConfirm(input)).resolves.toEqual(data);
+      expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'stage_transition_confirm', args: { a: id(1), p: input } }]);
+      await expect(fixture().caller.transitionConfirm(input)).rejects.toMatchObject({ message: 'GROWTH_UNAVAILABLE' });
+      await expect(f.caller.transitionConfirm({ ...input, actor: id(8) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(f.caller.transitionConfirm({ ...input, plan: [{ title: 'x', plannedOn: input.today, platforms: ['x'] }] }))
+        .rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      mocks.member.mockResolvedValue({ level: 'free' });
+      await expect(f.caller.transitionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(fixture({ listed: false }).caller.transitionDetail(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toHaveLength(1);
+    } finally { feature.mockRestore(); }
   });
 });
 

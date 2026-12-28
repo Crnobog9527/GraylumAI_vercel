@@ -46,3 +46,12 @@
   .shell aside nav button { min-height: 38px; }
 }
 .shell footer > button { margin-right: 0; }
+.dialog.hashtags { zoom: var(--history-scale, 1); grid-template-columns: minmax(0, 1fr); }
+.hashtags legend { margin-bottom: 6px; font-weight: 600; }
+.hashtags .check small { margin-left: auto; flex: none; }
+.hashtags .check input { flex: none; }
+.hashtags .field p { max-height: 14vh; }
+@container (max-width: 480px) {
+  .dialog.hashtags { gap: 10px; padding: 14px; }
+  .hashtags .field p { max-height: 11vh; }
+}

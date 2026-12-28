@@ -22,5 +22,9 @@ BEGIN
  done:=growth_begin(a,p,'accept_goals');
  IF managed AND done IS NULL THEN PERFORM report_membership_check(a); END IF;
  IF done IS NOT NULL THEN RETURN done; END IF;
+ -- The v1 entry still supports the first stage, existing stages and legacy brands.
+ IF managed AND (p#>>'{stage,number}')::int>1 AND NOT EXISTS(
+  SELECT FROM growth_stages WHERE actor_id=a AND business_id=b AND number=(p#>>'{stage,number}')::int)
+ THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  RETURN growth_done(a,p,'accept_goals',growth_plan_apply_goals(a,p,managed));
 END $function$;

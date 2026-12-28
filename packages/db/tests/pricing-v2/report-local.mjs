@@ -20,8 +20,26 @@ try{
  db.sql(read('packages/db/tests/content-erasure/fixture.sql'));
  db.sql(read('packages/db/tests/turn-core/report-fixture.sql'));
  await setting('signup_gift_daily_cap',100);
- assert.equal(await balance(await user()),500);
+ const old=await user();
+ assert.equal(await balance(old),500);
+ const claim=id=>one("select opening_grant_claim($1,$2) v",
+   [id,JSON.stringify([{kind:'email',key_version:'one',digest:randomBytes(32).toString('hex')}])]);
+ const display=id=>one('select credit_display($1) v',[id]);
+ assert.deepEqual(await display(old),{reserved:0,freeV2:false});
  await setting('pricing_v2_enabled',true);
+ assert.equal((await claim(old)).granted,false);
+ assert.equal(await balance(old),500);
+ const fresh=randomUUID();
+ await c.query('insert into profiles(id,credits) values($1,0)',[fresh]);
+ const repeat=()=>one('select opening_grant_claim($1,$2) v',
+   [fresh,JSON.stringify([{kind:'email',key_version:'one',digest:randomBytes(32).toString('hex')}])],pool);
+ assert.equal((await Promise.all([repeat(),repeat()])).filter(x=>x.granted).length,1);
+ assert.equal((await claim(fresh)).granted,false);
+ assert.deepEqual(await display(fresh),{reserved:1000,available:1000,freeV2:true});
+ await c.query("select atomic_pre_deduct($1,1000,'chat',$2)",[fresh,randomUUID()]);
+ assert.equal(await balance(fresh),0);
+ await assert.rejects(c.query("select atomic_pre_deduct($1,1,'chat',$2)",[fresh,randomUUID()]));
+ assert.deepEqual(await display(fresh),{reserved:1000,available:0,freeV2:true});
  // Switch pricing exactly between grant insertion and earmarking in this isolated fixture.
  await c.query('begin');
  await c.query(`create function turn_test.flip_price() returns trigger language plpgsql as $$
@@ -31,7 +49,7 @@ try{
  end $$;
  create trigger flip_price after insert on credit_transactions for each row
  when (new.idempotency_key like 'opening_grant:%') execute function turn_test.flip_price()`);
- for(const [total,available] of [[1700,700],[500,500]]){
+ for(const [total,available] of [[2000,1000],[500,500]]){
   const id=await user();
   assert.equal(await one('select credits v from profiles where id=$1',[id]),total);
   assert.equal(await balance(id),available);
@@ -41,8 +59,8 @@ try{
  const cases=[];
  for(let i=0;i<20;i++){
   const id=await user(), request=randomUUID();
-  assert.equal(await balance(id),700);
-  assert.equal(await one('select credits v from profiles where id=$1',[id]),1700);
+  assert.equal(await balance(id),1000);
+  assert.equal(await one('select credits v from profiles where id=$1',[id]),2000);
   const s=await one('select turn_test.report_source($1) v',[id]);
   await c.query("update profiles set membership_level='free' where id=$1",[id]);
   const policy={reportV2:true,freeReport:true,q:100,gCredits:1000,minCredits:1000,fixedCredits:1000,uTurnUsd:4,uModelCredits:2000,
@@ -58,14 +76,14 @@ try{
  const winner=cases[results.indexOf(successes[0])],t=successes[0].value;
  assert.equal(t.reservedCredits,1000);
  assert.equal((await winner.open()).replay,true);
- assert.equal(await balance(winner.id),700);
+ assert.equal(await balance(winner.id),1000);
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
  // Even an explicit confirmation cannot make a free user's undeliverable partial report chargeable.
  const stop=(actor,turn,confirmed)=>one('select turn_stop($1,$2,$3,1) v',[actor,turn,confirmed]);
  for(const confirmed of [false,true,true]){
   await assert.rejects(stop(winner.id,t.turnId,confirmed),/TURN_STOP_NOT_ALLOWED/);
   assert.equal(await one('select state v from turns where id=$1',[t.turnId]),'running');
-  assert.equal(await balance(winner.id),700);
+  assert.equal(await balance(winner.id),1000);
   assert.equal(await one("select (report_allowance($1)->>'dailyRemaining')::int v",[winner.id]),0);
  }
  // A stale stop already marked chargeable must never take the free reader's earmark.
@@ -74,7 +92,7 @@ try{
    'stopped',false,2000,1000,now()) where r.id=$1`,[t.turnId]),0);
  const close=()=>one("select turn_close($1,$2,'failed','[]',false,false,null) v",[winner.id,t.turnId]);
  await close();await close();
- assert.equal(await balance(winner.id),700);
+ assert.equal(await balance(winner.id),1000);
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),0);
  assert.equal(await one('select credits v from report_reservations where request_id is null and actor_id=$1',[winner.id]),1000);
  const identityOf=async(a,turn)=>{
@@ -89,17 +107,19 @@ try{
  const body='## One\nFirst part of the report.\n## Two\nSecond part.';
 
  const next=cases.find(x=>x!==winner),a={actor:next.id};
- await assert.rejects(c.query("select atomic_pre_deduct($1,701,'test',$2)",[a.actor,randomUUID()]));
+ await assert.rejects(c.query("select atomic_pre_deduct($1,1001,'test',$2)",[a.actor,randomUUID()]));
  const o=await next.open();
  await c.query("select turn_call_begin($1,$2,1,'model',$3,null,null,$4,4,5)",[a.actor,o.turnId,randomUUID(),'e'.repeat(64)]);
  await c.query("select turn_call_record($1,$2,1,'ok',0.5,0.5,'{}',null,$3,'ok')",[a.actor,o.turnId,'d'.repeat(64)]);
  await setting('pricing_v2_enabled',false);
  const done=await closeReport(a,o.turnId,'completed',{text:body,delivered:true});
  assert.equal(done.chargedCredits,1000);
- assert.equal(await balance(a.actor),700);
+ assert.deepEqual(await display(a.actor),{reserved:0,freeV2:false});
+ assert.deepEqual(await display(winner.id),{reserved:1000,available:1000,freeV2:false});
+ assert.equal(await balance(a.actor),1000);
  assert.equal(await one('select count(*)::int v from report_reservations where slot is not null'),1);
 
- assert.equal(await balance(winner.id),700);
+ assert.equal(await balance(winner.id),1000);
  // Membership keeps the ordinary two free stops and third-stop confirmation.
  await setting('pricing_v2_enabled',true);
  const member=cases.find(x=>x!==winner&&x!==next);
@@ -130,7 +150,7 @@ try{
   test.policy.freeReport=false;
   const o=await test.open();
   assert.equal(await one("select metadata->>'chargedGrantId' v from billing_history where id=(select (policy->>'holdId')::uuid from turns where id=$1)",[o.turnId]),grant);
-  await pool.query("select atomic_pre_deduct($1,$2,'parallel spend',$3)",[actor,700+amount,randomUUID()]);
+  await pool.query("select atomic_pre_deduct($1,$2,'parallel spend',$3)",[actor,1000+amount,randomUUID()]);
   assert.equal(await balance(actor),0);
   await c.query("update subscription_credit_grants set status='reversed' where id=$1",[grant]);
   const fail=()=>one("select turn_close($1,$2,'failed','[]',false,false,null) v",[actor,o.turnId]);

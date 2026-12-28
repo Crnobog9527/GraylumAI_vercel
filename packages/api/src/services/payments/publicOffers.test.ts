@@ -23,7 +23,7 @@ function database(count: number | null, error: unknown = null) {
     or: (...args: unknown[]) => { filters.push(['or', ...args]); return Promise.resolve({ count, error }); },
   };
   const from = vi.fn((table: string) => { filters.push(['from', table]); return chain; });
-  return { db: { from } as never, from, filters };
+  return { db: { from, rpc: async () => ({ data: false }) } as never, from, filters };
 }
 const stripeIn = (livemode: boolean) => ({
   accounts: { retrieveCurrent: vi.fn(async () => ({ id: 'acct_test123' })) },
@@ -62,7 +62,7 @@ describe('public offers', () => {
   });
 
   it('hides the founder offer instead of guessing when the database or count is unavailable and survives Stripe outages', async () => {
-    expect(await readPublicOffers(null, stripeIn(false))).toEqual({ goldFirstMonth: 49, founder: null });
+    expect(await readPublicOffers(null, stripeIn(false))).toEqual({ goldFirstMonth: null, founder: null });
     expect(await readPublicOffers(database(null, { code: '57014' }).db, stripeIn(false))).toEqual({ goldFirstMonth: 49, founder: null });
     const broken = { accounts: { retrieveCurrent: async () => { throw new Error('down'); } }, balance: { retrieve: async () => ({}) } };
     expect(await readPublicOffers(database(1).db, broken as never)).toEqual({ goldFirstMonth: 49,
@@ -81,4 +81,14 @@ describe('public offers', () => {
     expect(later.from).not.toHaveBeenCalled();
     expect((await readPublicOffers(later.db, stripeIn(false), 62_001)).founder?.available).toBe(1);
   });
+});
+
+it('checks the flag before cached v1 prices and fails closed without reading seats', async () => {
+  await readPublicOffers(database(1).db, null);
+  for (const flag of [{ data: true }, { error: new Error() }, { data: null }]) {
+    const from = vi.fn();
+    const db = { from, rpc: async () => flag };
+    expect(await readPublicOffers(db as never, null)).toEqual({ goldFirstMonth: null, founder: null });
+    expect(from).not.toHaveBeenCalled();
+  }
 });

@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { FreeChatContext } from '@/lib/balance-cut';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { importReadError, importReadNotice } from '@/lib/voice/import-read';
@@ -7,8 +8,8 @@ import { ImportPostsView, type ImportPostsViewProps } from './import-posts-view'
 const noop = () => undefined;
 const source = (extra: Partial<NonNullable<ImportPostsViewProps['sources']>[number]> = {}) => ({ connectionId: 'c1', platform: 'douyin',
   displayHint: '老周', supported: true, fetchedAt: '2026-11-14', posts: 2, ...extra });
-const render = (props: Partial<ImportPostsViewProps> = {}) => renderToStaticMarkup(<ImportPostsView sources={[source()]} busy={false}
-  open={null} candidates={null} picked={[]} onOpen={noop} onPick={noop} onImport={noop} {...props} />);
+const render = (props: Partial<ImportPostsViewProps> = {}, free = false) => renderToStaticMarkup(<FreeChatContext.Provider value={free}><ImportPostsView sources={[source()]} busy={false}
+  open={null} candidates={null} picked={[]} onOpen={noop} onPick={noop} onImport={noop} {...props} /></FreeChatContext.Provider>);
 
 describe('从我的账号导入 (VOICE-2 PR-6)', () => {
   it('says what is imported and that importing costs nothing', () => {
@@ -62,4 +63,12 @@ describe('从我的账号导入 (VOICE-2 PR-6)', () => {
     expect(xhs).toContain('选择帖子（2）');
     expect(render()).toContain('>读取最新帖子</button>');
   });
+});
+
+it('offers a subscription for free v2 accounts and keeps the legacy credit message', () => {
+  const low = { notice: { connectionId: 'c1', ...importReadNotice('insufficient_credits') } };
+  expect(render(low)).toContain('充值');
+  const html = render(low, true);
+  expect(html).toContain('href="/app/profile?tab=subscription"');
+  expect(html).not.toContain('充值');
 });

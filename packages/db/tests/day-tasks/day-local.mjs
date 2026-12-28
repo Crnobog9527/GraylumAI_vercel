@@ -393,7 +393,7 @@ try {
   await write('record_publication',{...manual,publishedAt:await value('select clock_timestamp()::text'),contentVersionId:body});
   await sync();
   assert.equal(await find('publish',pub),undefined);
-  await write('decide_review',{publicationId:published,decision:'rejected',variable:'title',change:'调整标题',metric:'views',basis:{}});
+  await write('decide_review',{expectedPublicationRevision:1,publicationId:published,decision:'rejected',variable:'title',change:'调整标题',metric:'views',basis:{watchedVideo:false}});
   const before=await ledger();
   await sync();
   assert.equal((await find('review',published)).status,'done');

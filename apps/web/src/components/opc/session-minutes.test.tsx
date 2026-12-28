@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { FreeChatContext } from '@/lib/balance-cut';
+import { minutesNotice } from '@/lib/session-minutes';
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 vi.mock('@/trpc/client', () => ({ trpc: {} }));
@@ -43,3 +45,11 @@ it('says that minutes asked for in the chat have started and are charged on thei
   expect(html).toContain('单独按实际用量扣积分');
 });
 
+
+it.each(['TURN_INSUFFICIENT_CREDITS','TURN_PAUSED_FOR_CREDITS'])('links only free v2 minutes to subscriptions (%s)', code => {
+  const panel = <SessionMinutesPanel minutes={minutes({ notice: minutesNotice(code) })} title="纪要" />;
+  expect(renderToStaticMarkup(panel)).toContain('充值后再整理');
+  const html = renderToStaticMarkup(<FreeChatContext.Provider value>{panel}</FreeChatContext.Provider>);
+  expect(html).toContain('href="/app/profile?tab=subscription"');
+  expect(html).not.toContain('充值');
+});

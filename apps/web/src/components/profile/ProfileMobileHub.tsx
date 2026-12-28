@@ -15,12 +15,12 @@ const sectionLabel = (tab: ProfileTab) => PROFILE_MENU_ITEMS.find(item => item.i
  * data or a new destination: every row opens a section the desktop menu already has. Shown only at 639px and below
  * (profile-mobile.module.css); the page renders it while no section is chosen in the address.
  */
-export function ProfileMobileHub({ name, initial, avatarUrl, membership, credits, onOpen, onFeedback, isAdmin = false }: {
+export function ProfileMobileHub({ name, initial, avatarUrl, membership, credits, reservedReportCredits, onOpen, onFeedback, isAdmin = false }: {
   name: string; initial: string; avatarUrl?: string | null;
   /** The plan line under the name; empty while it is not known (never a default plan). */
   membership: string;
   /** The balance, or undefined while it cannot be verified: then a dash, never a zero. */
-  credits: number | undefined;
+  credits: number | undefined; reservedReportCredits?: number;
   onOpen: (tab: ProfileTab) => void; onFeedback: () => void;
   /** An admin's way into the admin console (Owner 2026-11-13). Only the link: /admin still checks the role on the server. */
   isAdmin?: boolean;
@@ -37,7 +37,9 @@ export function ProfileMobileHub({ name, initial, avatarUrl, membership, credits
         <a className={styles.pill} href={profileTabHref('subscription')} onClick={open('subscription')}>订阅管理</a>
       </div>
       <div className={`${styles.card} ${styles.credits}`}>
-        <div className={styles.who}><small>积分余额</small><b>{credits === undefined ? '—' : credits.toLocaleString('en-US')}</b></div>
+        <div className={styles.who}><small>
+          {reservedReportCredits ? `可用积分 · 报告专用 ${reservedReportCredits.toLocaleString('en-US')}` : '积分余额'}
+        </small><b>{credits === undefined ? '—' : credits.toLocaleString('en-US')}</b></div>
         <a className={styles.pill} href={profileTabHref('credits')} onClick={open('credits')}>积分记录</a>
       </div>
 

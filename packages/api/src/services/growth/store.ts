@@ -9,6 +9,7 @@ import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
 import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
+import { transitionResult, type TransitionCommand } from '../../shared/growth/transition';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
 import { scheduleDraftsOn } from '../firstLoopAccess';
 import { logger } from '../../lib/logger';
@@ -85,12 +86,12 @@ export async function writeGrowth<K extends GrowthWrite>(db: Db, actorId: string
 
 // Detail includes every post in the same snapshot. A separate row-set RPC could be truncated by PostgREST.
 export async function readStageHistory<T extends { businessId: string; stage?: { id: string } }>(
-  db: Db, actorId: string, call: 'stage_history_list' | 'stage_history_detail' | 'stage_history_receipts',
+  db: Db, actorId: string, call: 'stage_history_list' | 'stage_history_detail' | 'stage_transition_detail' | 'stage_history_receipts',
   input: { businessId: string; stageId?: string; cursor?: string | null; requestId?: string }, schema: z.ZodType<T>,
 ) {
   const scope = { a: actorId, b: input.businessId };
   const args = call === 'stage_history_list' ? { ...scope, p_cursor: input.cursor ?? null }
-    : call === 'stage_history_detail' ? { ...scope, sid: input.stageId }
+    : call !== 'stage_history_receipts' ? { ...scope, sid: input.stageId }
     : { ...scope, sid: input.stageId, p_request: input.requestId ?? null };
   const { data, error } = await db.rpc(call, args);
   if (error) throw refused(call, error);
@@ -337,6 +338,14 @@ export async function changeCanvas(db: Db, actor: string, input: CanvasCommand) 
   if ((input.op === 'save' || input.op === 'target') &&
     (!('revision' in saved) || saved.revision !== input.targetRevision + 1)) throw refused(call, error);
   return saved;
+}
+
+export async function confirmTransition(db: Db, actor: string, input: TransitionCommand) {
+  const call = 'stage_transition_confirm';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  const result = transitionResult.safeParse(data);
+  if (error || !result.success || result.data.stageId === input.stageId) throw refused(call, error);
+  return result.data;
 }
 
 /** Schedule v1 stays separate from the existing growth v1 payloads. */

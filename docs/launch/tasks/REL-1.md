@@ -221,7 +221,7 @@
 | P5 | ★ Owner 操作 | 不再需要 hCaptcha sitekey（Termly 网站编号不再需要，ANALYTICS-CONSENT）；生成正式专用的 `OPENING_GRANT_HMAC_KEYS`（不复用 staging）、`CRON_SECRET`（没有它所有定时任务返回 503） | 3.3 节变量清单里有这些变量名 |
 | P6 | ★ Owner 操作 | 正式 Sentry、Vercel、Resend 的日志保留期 ≤30 天；`Graylum_main` 的每日备份和 PITR 保留期 ≤30 天（隐私政策承诺；删除清单在 Redis 里保留 35 天，备份保留期更长会让已删内容在恢复后复活） | 各后台读回，记进上线记录 |
 | P7 | ★ Owner 操作 | 隐私条款补写：素材经 Post for Me 处理、发布期间是公开链接、失败素材约一天后由对方清理；Parallel 未书面确认零保留前按"可能用于训练"写（条款文字由 Owner 用第三方工具生成，AI 不写） | Owner 确认 |
-| P8 | ★ Owner 操作 | Stripe 正式商品目录（第 3.6 节 S1–S5），在建库日之前跑完 `plan`、`apply`；`sql`、`sql-packs` 的输出只交总控审核 | 再跑一次 `plan` 全部 exists、没有 MISMATCH |
+| P8 | ★ Owner 批准 | 新定价见第 3.6 节，正式建价暂缓 | 正式收款仍锁定 |
 | P9 | ★ Owner 批准 → 总控 | 正式只读核验：Vercel 项目仍暂停、Pro、sfo1；`Graylum_main` 是 Pro、PostgreSQL 17、有 `supabase_vault`、允许迁移 0010 建 `pg_cron` 再由 0148 删掉；`rls_auto_enable` / `ensure_rls` 事件触发器取值和 staging 一致；Vercel 正式变量名清单（不读值）；正式变量里不再出现旧项目的地址和编号 | 只读报告，每项 PASS / NOT_RUN；缺项 Owner 当天补 |
 
 ### 3.2 冻结版本选定后、建库前
@@ -243,10 +243,10 @@
 | --- | --- | --- | --- |
 | B1 | ★ Owner 批准 → 总控 | 按[顺序清单第 11 步](REL-1-BUILD-PREP.md)从空库逐文件建库，平台前置 → baseline → 全部迁移（同名 bridge 紧挨迁移前）。每个文件整段提交，不用 `psql -f` | 只读核对正式库指纹，不套用 staging 测试权限，未知差异为零 |
 | B2 | ★ Owner 批准 → 总控 | 写正式库标记：`runtime_environment="production"`，读回 `runtime_production_database()` 为 true；正式库启用的测试窗口为 0（**绝不在 staging 写**） | 读回 |
-| B3 | ★ Owner 批准 → 总控 | 配置类数据：套餐（Pro $29 / 3,480、Gold $69 / 8,970，年付 $279 / $621，免费每月 0、每年 0）、积分包和会员折扣、`billing_credits_per_usd`=100、`billing_token_price_multiplier`=6、模型和线路（用 SQL 写入；"读取价格"要用后台，排在部署之后；不从 staging 复制价格）、`runtime_purpose_budgets`、已发布的 Skill 和模块、输出上限 32768。不复制 staging 的测试账号、对话、订单、流水、沙盒编号、测试窗口 | 逐项读回 |
+| B3 | ★ Owner 批准 → 总控 | 配置类数据：套餐（新价见第 3.6 节，正式暂缓）、积分包和会员折扣、`billing_credits_per_usd`=100、`billing_token_price_multiplier` 新价为 5、模型和线路（用 SQL 写入；"读取价格"要用后台，排在部署之后；不从 staging 复制价格）、`runtime_purpose_budgets`、已发布的 Skill 和模块、输出上限 32768。不复制 staging 的测试账号、对话、订单、流水、沙盒编号、测试窗口 | 逐项读回 |
 | B3a | ★ Owner 确认 → 总控 | （排在部署并恢复站点之后）**首批创作 Skill 正式发布前，Owner 看过样例并单独确认**（Master Plan 第 2.1 节 2026-10-17：只豁免 staging 测试发布，正式版本仍须单独确认）。确认前这些 Skill 不在正式库发布（可以导入但保持未发布）；不能用"同意建库""同意上线"这类通用批准代替 | Owner 原话记在上线记录；正式后台 Skill 版本读回 |
 | B4 | ★ Owner 批准 → 总控 | 正式准入档案（当前正式策略仍读取 `runtime_payg_production`，主路径报价另读 `runtime_payg`，见第 3.0a 节；结构同 staging，去掉 windowId 和到期日；模型 id 字符串和线路可照抄取证，`ai_models` 的 uuid 要用正式库的）。**必须覆盖**：对话和报告模型（Claude、Gemini）；整理模型（`v3_summary_model_id` 指向 GPT-6 Luna）要有 `organizer` 用途、`serial-tools-v6-reasoning` 格式和报价（文风生成用它）；评审团三位评审和汇总；对比四个模型的 `fusion_compare` 用途和 `fusion-text-v1-stream` 格式；自由对话研究工具 `maxTools` ≥5、定位导师回合 ≥9；档案用途上限 9 | 读回；应急关闭写 `{"enabled":false}` |
-| B5 | ★ Owner 批准 → 总控 | 付款配置：`payment_terms_version`＝`{"version":"<已发布版本>"}`（对象）；Stripe 正式目录绑定写进 `payment_provider_refs`（第 3.6 节 S4 的 SQL，每个套餐/积分包/方式/周期恰好一条当前 live 映射）；`launch_baseline_at`（建库后、第一笔真钱前）；微信、支付宝 `annualVerified=true`（路由 `enabled` 仍关）；新购买渠道 `payment_method_routes.newPurchaseChannel` 缺省就是 `stripe`，读回即可（旧键 `payment_new_purchase_channel` 只剩后台旧面板读取，写不写不影响用户） | 逐个读回；会员页 `termsVersion` 不为空、可结账 |
+| B5 | ★ Owner 批准 → 总控 | 付款配置：`payment_terms_version`＝`{"version":"<已发布版本>"}`（对象）；Stripe 正式目录绑定写进 `payment_provider_refs`（新定价须单独批准，禁止使用第 3.6 节测试 SQL，每个套餐/积分包/方式/周期恰好一条当前 live 映射）；`launch_baseline_at`（建库后、第一笔真钱前）；微信、支付宝 `annualVerified=true`（路由 `enabled` 仍关）；新购买渠道 `payment_method_routes.newPurchaseChannel` 缺省就是 `stripe`，读回即可（旧键 `payment_new_purchase_channel` 只剩后台旧面板读取，写不写不影响用户） | 逐个读回；会员页 `termsVersion` 不为空、可结账 |
 | B6 | ★ Owner 批准 → 总控 | 限流和停止：`runtime_rate_limits` 消息 10/分钟、200/天，调用 30/分钟、600/天，`stopNewCalls`＝开（这些数字是 10-24 的值，主路径重做后是否仍适用**未核实**，建库日按当天 staging 读回值对照） | 读回 |
 | B7 | ★ Owner 批准 → 总控 | 功能配置（取值来自 Owner 已定的决定）：对比 `fusion_settings.compare`（允许 Sonnet/Gemini/Sol/Opus 的正式 uuid，默认 Sonnet 5.5、Gemini 3.8 Flash、GPT-6.1 Sol，`minModels`=2，`answerOutputTokens`=8192，`maxBudgetUsd` 随实现改成“用户扣的积分合计 ≤ 500 积分”，Owner 2026-10-26；旧值 3.5 作废）；Sol、Opus 的 `config.reasoning.purposes.interactive` 加低思考档；`allow_fusion_compare` 和评审团只给 Gold；研究工具 `chat_research_tools_enabled`、`research_tools_config`（三家供应商 `enabled`；`hardCapAttested` 要正式管理员在后台勾，排在部署和管理员注册之后、各家上限设好之后；已验证平台、每条回答子调用 ≤12）、`billing_provider_prices`（未过期）、`billing_payg_start_thresholds`；资料库 `library_agent_read_enabled`、`chat_library_retrieval_enabled`、`chat_my_posts_enabled`、`library_upload_enabled`、`library_scan_recognition_enabled`；作品复盘 `publish_monitor_enabled`（JSON 布尔 `true`）、`_review_enabled`、`publish_monitor_coach_enabled`（布尔 `true`，运营教练复盘，Owner 2026-10-27／11-02；正式变量 `PUBLISH_MONITOR_HANDBOOK_PACKAGE` 在教练复盘 Skill 发布后设，见 [BUILD-PREP](REL-1-BUILD-PREP.md) 第 30e1 步）、`_review_model_id`、`_review_max_usd`＝每份复盘平台成本上限 1 美元（Owner 2026-10-27，取代 0.30；字段名和格式以当天 staging 读回为准，**未核实**）；一键发布 `publish_monitor_publish_platforms`（名单见第 7 节 E1）、`publish_monitor_publish_quota`（条数和 Post for Me 套餐一致，不填就不能发布）、`publish_monitor_publish_listed`；P3 的独占项目确认后才打开孤儿清扫删除 `publish_monitor_orphan_sweep_delete`（默认只记录不删）；自由对话主力模型 `primary_model_id`（正式库 `ai_models` 的 uuid，且这个模型在 B4 准入档案里，不配则自由对话全部被拒）；定位报告开关 `runtime_report_generation`＝`{"enabled":true}`（空库没有迁移写它，不写则定位报告全部 REPORT_DISABLED）；写作 Skill `modules.uses_user_voice`（`short-video-script`、`post-and-article`、`video-storyboard`、`video-editing-guide`）；`model_identity_guard` 开 | B8 差异表 |
 | B8 | 总控（只读 staging，需批准读新库） | （排在部署并恢复站点之后）**种子配置全量核对**：列出 staging 全部 `system_settings` 键、套餐、积分包、模型、Skill 发布状态、`payment_provider_refs`，和新库逐项对照；每个差异补上或写明为什么不需要 | 差异表没有未处理项，附在执行记录 |
@@ -276,22 +276,19 @@
 | S-5 | 总控 | 受控身份发一条消息：返回"新调用暂停"（不是限流 5xx），Upstash 有读写记录 | 限流连上了 |
 | S-6 | ★ Owner 批准 → 总控 | 冒烟窗口内临时关 `stopNewCalls`，结束后立刻重新打开；打开 `card`、`card_cn`、`wechat_pay`、`alipay` 四条付款路由并逐个读回 | 读回 |
 | S-7 | 总控 + ★ Owner | 第 4 节冒烟清单逐项做 | 第 4 节记录 |
-| S-8 | ★ Owner 操作 | Waffo 应急渠道：正式站能打开后在 Waffo 客服群提交正式审核；审核通过后建 12 个正式一次性商品、填正式密钥、总控写正式映射（channel=waffo、mode=live），**渠道保持 stripe**。审核通过前没有备用渠道（已知、接受） | 映射 12/12；后台切换开关显示当前为 Stripe |
+| S-8 | ★ Owner 操作 | Waffo 应急渠道审核。新价正式商品与映射须另批，测试准备见第 3.6 节 | 不切换渠道 |
 
-### 3.6 正式 Stripe 商品目录（Owner 亲自操作；脚本 `scripts/stripe-mp-live-catalog.mjs`，[#1113](https://github.com/Crnobog9527/GraylumAI_vercel/pull/1113)）
+### 3.6 新定价商品目录与恢复（正式收款保持关闭）
 
-脚本在 Stripe 正式账号里建商品、价格和首月优惠券（建对象不扣任何人的钱），并打印要在正式库执行的绑定 SQL。
-覆盖：银行卡订阅（Pro/Gold 月付年付、创始年付、Gold 首月优惠券）、微信/支付宝一次性会员（六个会员产品、七个价格，含 Gold 首月）、六个会员档积分包。
+**正式环境停在这里。** 旧版 `stripe-mp-live-catalog.mjs` 和旧种子不能用于新价售卖。正式目录必须在正式价格映射、订单产生前准备。正式建价、收款解锁迁移及执行都需另案审核和 Owner 当次批准。H 批接通数字人、沙盒付款及退款验收完成前不开放。不要打开旧首月和创始优惠。
 
-| # | 谁 | 做什么 | 怎么确认 |
-| --- | --- | --- | --- |
-| S1 | ★ Owner 操作 | 建一把受限密钥（`rk_live_…`），只开 Products、Prices、Coupons 读写和 Balance/Account 读；只放本机环境变量，不发给任何人 | 密钥权限页读回 |
-| S2 | ★ Owner 操作 | `STRIPE_LIVE_SECRET_KEY=… MP_EXPECT_ACCOUNT=acct_… node scripts/stripe-mp-live-catalog.mjs plan`（只读） | 账号是预期的正式账号 |
-| S3 | ★ Owner 操作 | `apply` 只建缺的，再跑一次 `plan` | 全部 exists、没有 MISMATCH |
-| S4 | ★ Owner 运行；Owner 批准 → 总控执行 | `sql`（会员价格和首月优惠券）、`sql-packs`（积分包）打印绑定 SQL，**只交总控审核，不进仓库** | 建库日 B5 读回 `payment_provider_refs` |
-| S5 | ★ Owner 操作 | 用完立刻删除这把受限密钥 | Stripe 后台没有它 |
+以下仅供独立测试项目获得执行授权后使用。禁止把测试 SQL、外部编号、密钥复制到正式环境或提交到仓库。每份 SQL 都用校验过目标的独立连接和 `psql -X -v ON_ERROR_STOP=1` 执行，报错断开并查实际状态。
 
-`apply` 建错的价格不能改金额，要新建并归档旧的，再让总控重新生成 SQL。
+1. 确认两个渠道各有唯一旧版测试商户，保留全部旧映射。核对 Pro 月/年 $199/$1,990，Gold $599/$5,990，订阅和一次性各四条。积分包 2,900/9,900 对 Pro 收 $29/$99、Gold 收 $26.10/$89.10。Turbo 10 分钟两档均 $69，分开建编号。共每渠道 14 条，不建优惠券、首月或创始价。
+2. Stripe 指定测试账号 MP_EXPECT_ACCOUNT，按 `node scripts/stripe-mp-sandbox-catalog.mjs` 的 `v2-plan`、`v2-apply`、`v2-plan`、`v2-sql` 顺序操作。只补缺项，第二次检查必须全部存在且无不符项。核对输出 SQL 的商户及金额来源后才能执行。
+3. Waffo 用 `node scripts/pay-stripe-mp/waffo-v2.mjs template` 输出参数模板，在仓库外按每个键填入核对过金额、币种、周期、用途的测试商品编号（PROD_ 后接字母数字）。用 `node scripts/pay-stripe-mp/waffo-v2.mjs sql <测试商户> <私有文件>` 生成映射 SQL 供审核。两份映射 SQL 均只写版本 2，新包不上架，Waffo 新映射随切换启用、恢复时停用，避免旧目录重复计数。它们不会验证 Waffo 实际商品。
+4. 暂停新购，确认没有在途购买或并行改价，先由 Owner 设置正数的每日免费报告份数。核对旧套餐、在售包、倍率、评审团价、开关和备份。执行 `scripts/pay-stripe-mp/enable-v2.sql`，它会检查两套映射、保存原值到 `system_settings.pricing_v2_restore`、切换目录并最后打开开关。不要单跑 prepare_pricing_catalog。核对套餐和积分包、评审团 3,000、文字 5 倍、每美元 100 积分及公开页缓存，再做测试下单。
+5. 需要恢复时暂停新购，在同一测试库执行一次 `scripts/pay-stripe-mp/restore-v1.sql`，不要只关开关。比对第 4 步原值，确认旧积分包重新可买、旧 Pro 月单 $29，新价已成交订单和分钟账仍在。版本 2 映射保留，新包恢复为停用。快照缺失且目录仍为新价时停止，按备份核查，禁止猜测原值。
 
 ### 3.7 公开开放
 
@@ -376,7 +373,7 @@
 4. 我来自己设 OpenRouter 正式密钥的每日上限、TikHub / Parallel / Firecrawl 硬上限。（建库后的后台止损金额见 C 组）
 5. 我来把正式 Sentry、Vercel、Resend 日志和 Supabase 备份的保留期设为不超过 30 天。
 6. 我来准备隐私条款里 Post for Me 三件事和 Parallel 训练措辞。
-7. 我来按手册第 3.6 节跑 Stripe 正式目录脚本，SQL 交总控审核，用完删除受限密钥。
+7. 新价正式商品按第 3.6 节暂缓，另案批准。
 8. 同意总控只读核验正式环境：Vercel 项目 `graylum-ai-vercel-v1` 的暂停状态和绑定、Supabase `Graylum_main` 的版本、扩展、项目设置和备份设置；不输出密钥。（P9；**在 Owner 说这句话之前，任何人不得访问正式环境，连只读日志也不行**）
 
 **B. 定日期和冻结**
@@ -405,7 +402,7 @@
 27. 同意在 staging 用备份恢复功能原地演练一次备份恢复和删除重放。（E2；Owner 2026-11-03 原话：直接用 staging 的备份恢复功能做恢复测试，数据丢了没关系）
 28. Waffo 后台的拒付邮件通知已打开。（E5，Owner 亲手做）
 28a. 我来在 Stripe **正式**后台把信用卡账单商户名（Settings → Business → Public details 的 statement descriptor）设为 `GRAYLUM AI`。（E6，Owner 亲手做；Master Plan 第 2.1 节 2026-11-14 CHARGEBACK 决定）
-29. 我来在 Waffo 提交正式审核；通过后建 12 个正式一次性商品、填正式密钥，渠道保持 Stripe。（S-8，可在上线后）
+29. Waffo 正式审核和商品按第 3.6 节另批，渠道保持 Stripe。
 
 **E. 公开开放**
 30. 同意对账无误后公开开放：关闭“停止新调用”、撤掉部署访问保护，设置 `SITE_INDEXING=public` 并重新部署，核对 robots 和响应头后让搜索引擎收录。

@@ -1,5 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useCreditNotice } from '@/components/chat/use-credit-notice';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { trpc } from '@/trpc/client';
@@ -14,6 +15,7 @@ const REQUEST_KEY = 'voice-generate-request';
 const POLL_MS = 5000;
 
 export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
+  const creditNotice = useCreditNotice();
   const [polling, setPolling] = useState(false);
   const query = trpc.voice.state.useQuery(undefined, { refetchOnMount: 'always', refetchInterval: polling ? POLL_MS : false });
   const state = query.data as VoiceState | undefined;
@@ -49,7 +51,7 @@ export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
     setBusy(true);
     try { await action(); }
     catch (error) {
-      toast.error(voiceErrorMessage(error));
+      toast.error(creditNotice(voiceErrorMessage(error)));
       if (voiceErrorCode(error) === 'VOICE_REVISION_CONFLICT') await query.refetch();
     } finally { setBusy(false); }
   }
@@ -76,7 +78,7 @@ export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
   }
 
   if (query.isPending) return <div className={styles.root}><PageSkeleton compact rows={3} label="我的文风读取中" /></div>;
-  if (!state) return <div className={styles.root}><p className={styles.warn}>{voiceErrorMessage(query.error)}</p>
+  if (!state) return <div className={styles.root}><p className={styles.warn}>{creditNotice(voiceErrorMessage(query.error))}</p>
     <button type="button" onClick={() => void query.refetch()}>重试</button></div>;
   return <MyVoiceView state={state} preferred={preferred ?? []} busy={busy} generating={generate.isPending}
     onTogglePreferred={id => setPreferred(current => (current ?? []).includes(id)

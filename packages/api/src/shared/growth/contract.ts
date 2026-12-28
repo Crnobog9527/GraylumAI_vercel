@@ -5,11 +5,13 @@ import { PUBLICATION_STATES } from './publications';
 import { TRY_OUTCOMES } from './lessons';
 
 /**
- * GROWTH-LOOP contract v1 (docs/launch/implementation/GROWTH_LOOP_CONTRACT.md): what the new workspace sends and receives for
+ * GROWTH-LOOP contract v2 (docs/launch/implementation/GROWTH_LOOP_CONTRACT.md): what the new workspace sends and receives for
  * goals, plan slots, publications, review decisions and lessons. Every write carries `requestId`: the same id with the same content
  * returns the first result, with other content it is refused. Every write also names the version it was decided on.
  */
-export const GROWTH_CONTRACT_VERSION = 1;
+export const GROWTH_CONTRACT_VERSION = 2;
+// Only the write contract changed. Old and new clients read the same summary.
+const SUMMARY_VERSION = 1;
 
 const id = z.string().uuid();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
@@ -89,21 +91,34 @@ export const publicationAttachInput = z.object({
 export const TRY_VARIABLES = ['opening', 'title', 'cover', 'ending', 'length', 'topic', 'format', 'time', 'direction', 'other'] as const;
 /** Where a number came from; shown beside it, never merged. */
 export const EVIDENCE_SOURCES = ['platform', 'computed', 'screenshot', 'user'] as const;
+// Keep these wording rules in sync with growth_has_figures.
+const countWords = /(?!千万别|万一)[零〇一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{2,}/u;
+const metricWords = /[百千万萬亿億]分之|[破超达達][百千万萬亿億]|[零〇一二两兩三四五六七八九十百千万萬亿億](%|倍|播放|评论|点赞|转发|展示)|[零〇二两兩三四五六七八九十百千万萬亿億](次|条|條)/u;
+const englishCounts = new RegExp(
+  String.raw`\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|` +
+  String.raw`thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|` +
+  String.raw`hundred|thousand|million|billion)[\s-]+(hundred|thousand|million|billion|percent|` +
+  String.raw`views?|likes?|comments?|shares?|impressions?|plays?|followers?)\b`, 'iu',
+);
+const lastingText = (max: number) => text(max).refine(value => {
+  const normalized = value.normalize('NFKC');
+  return !/\p{Nd}/u.test(normalized) && !countWords.test(normalized) && !metricWords.test(normalized) && !englishCounts.test(normalized);
+}, { message: 'GROWTH_INPUT_INVALID' });
 export const reviewDecideInput = z.object({
   ...write,
   /** The publication whose numbers the advice is about. */
-  publicationId: id, variable: z.enum(TRY_VARIABLES),
+  publicationId: id, expectedPublicationRevision: revision, variable: z.enum(TRY_VARIABLES),
   /** What to do next time, in general words: no original title and no numbers, because it outlives the work. */
-  change: text(300), metric: text(40),
+  change: lastingText(300), metric: lastingText(40),
   basis: z.object({
-    watchedVideo: z.boolean(), comparedPosts: z.number().int().min(0).max(1000), asOf: z.string().datetime({ offset: true }),
+    watchedVideo: z.literal(false), comparedPosts: z.number().int().min(0).max(1000), asOf: z.string().datetime({ offset: true }),
     facts: z.array(z.object({ name: text(40), value: z.number().finite().nullable(), source: z.enum(EVIDENCE_SOURCES) }).strict()).max(20),
   }).strict(),
   decision: z.enum(['accepted', 'rejected']),
   /** Accepted advice names the exact next step: a plan slot or a work. */
   target: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('slot'), id, expectedRevision: revision, contentVersionId: id.nullable(), copyVersionId: id.nullable() }).strict(),
-    z.object({ kind: z.literal('work'), id }).strict(),
+    z.object({ kind: z.literal('work'), id, contentVersionId: id.nullable(), copyVersionId: id.nullable() }).strict(),
   ]).nullable(),
   /** The lesson this try tests again; null starts a new one. */
   lessonId: id.nullable(),
@@ -122,8 +137,8 @@ export const trySettleInput = z.object({
 export const lessonSaveInput = z.object({
   ...write,
   change: z.discriminatedUnion('op', [
-    z.object({ op: z.literal('add'), lessonId: id, platform: platform.nullable(), statement: text(300) }).strict(),
-    z.object({ op: z.literal('edit'), lessonId: id, expectedRevision: revision, statement: text(300) }).strict(),
+    z.object({ op: z.literal('add'), lessonId: id, platform: platform.nullable(), statement: lastingText(300) }).strict(),
+    z.object({ op: z.literal('edit'), lessonId: id, expectedRevision: revision, statement: lastingText(300) }).strict(),
     z.object({ op: z.literal('choose'), lessonId: id, expectedRevision: revision, choice: z.enum(['auto', 'on', 'off']) }).strict(),
     z.object({ op: z.literal('remove'), lessonId: id, expectedRevision: revision }).strict(),
   ]),
@@ -163,7 +178,7 @@ export const publicationsPage = z.object({ rows: z.array(publication), nextCurso
 
 /** One read for the account pages and for the coach: both see the same facts at the same moment. */
 export const growthSummary = z.object({
-  contractVersion: z.literal(GROWTH_CONTRACT_VERSION), businessId: id, asOf: at,
+  contractVersion: z.literal(SUMMARY_VERSION), businessId: id, asOf: at,
   positionAvailable: z.boolean().optional(), primaryPlatform: z.string().nullish(), bindings: z.record(z.string(), id).optional(),
   /** Today in the stage time zone (UTC without a stage). */
   today: day,

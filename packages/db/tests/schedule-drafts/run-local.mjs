@@ -422,8 +422,8 @@ export async function run(db,address) {
     const proof={manifestRevision:x.manifestRevision,targetId:x.targetId,targetRevision:(await get(w,'x')).revision,
       selectedId:(await get(w,'x')).selected_id,contentVersionId:null,copyVersionId:null};
     const pub=await one("insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at) values($1,$2,$3,'x','manual','published',now()) returning id",a,b,other);
-    await f.write('decide_review',{decision:'accepted',publicationId:pub.id,variable:'opening',change:'改开头',metric:'impressions',
-      basis:{},target:{kind:'work',id:w,proof}});
+    await f.write('decide_review',{expectedPublicationRevision:1,decision:'accepted',publicationId:pub.id,variable:'opening',change:'改开头',metric:'impressions',
+      basis:{watchedVideo:false},target:{kind:'work',id:w,proof}});
     assert.equal((await one("select count(*)::int n from growth_tries where target_work_item_id=$1 and state='accepted'",w)).n,1);
   });
   await scenario('no cross-brand lookup, no stale-day submit',async()=>{

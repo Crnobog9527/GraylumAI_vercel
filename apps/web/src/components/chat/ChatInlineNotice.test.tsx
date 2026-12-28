@@ -56,3 +56,15 @@ describe("pending send status", () => {
     expect(renderToStaticMarkup(createElement(ChatPendingStatus, { sending: true }))).toContain('role="status"');
   });
 });
+
+import { FreeChatContext, REFUSED_BALANCE, balanceCutNotice } from '@/lib/balance-cut';
+
+it.each([true, false])('only directs free v2 chat failures to subscribe (freeV2=%s)', freeV2 => {
+  const cut = balanceCutNotice({ freeV2, turnId: 2, mode: 'top-up', locked: false, onContinue: vi.fn() });
+  const html = renderToStaticMarkup(createElement(FreeChatContext.Provider, { value: freeV2 },
+    createElement(ChatNoticeList, { notices: [{ id: 'notice', text: REFUSED_BALANCE, tone: 'warning' }, cut] })));
+  expect(html).toContain('/app/profile?tab=subscription');
+  expect(html).toContain(freeV2 ? '请订阅后继续' : '请充值后继续');
+  expect(html).toContain(freeV2 ? '订阅后继续' : '充值后继续');
+  expect(html).not.toContain(freeV2 ? '充值' : '订阅');
+});

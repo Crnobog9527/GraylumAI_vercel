@@ -194,6 +194,7 @@ describe('protectedProcedure profile bootstrap', () => {
       p_amount?: number;
       p_idempotency_key?: string;
     }) => {
+      if (_functionName === 'credit_display') return { data: { reserved: 0, freeV2: false }, error: null };
       const args = { ...claim, p_user_id: claim.p_profile_id, p_amount: 100,
         p_idempotency_key: `opening_grant:${claim.p_profile_id}` };
       const sequencedError = options.rpcErrorSequence?.[rpcCallIndex];
@@ -1252,7 +1253,8 @@ describe('protectedProcedure profile bootstrap', () => {
       creditsExpiryDate: null,
     });
     expect(supabaseMocks.profileInserts).toHaveLength(1);
-    expect(supabaseMocks.rpc).toHaveBeenCalledTimes(1);
+    expect(supabaseMocks.rpc).toHaveBeenCalledTimes(2);
+    expect(supabaseMocks.rpc).toHaveBeenLastCalledWith('credit_display', { p_actor_id: user.id });
   });
 
   it('keeps ordinary protected profile reads on the user-scoped Supabase client', async () => {
