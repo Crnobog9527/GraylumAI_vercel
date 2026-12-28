@@ -154,7 +154,7 @@ describe('growth router', () => {
     await expect(f.caller.acceptGoals(accept(id(20)))).rejects.toMatchObject(refused);
     await expect(f.caller.takeSlot(take)).rejects.toMatchObject(refused);
     await expect(f.caller.saveSlots({ ...write, stageId: id(5), expectedPlanRevision: 0, changes: [{ op: 'skip', slotId: id(3) }] })).rejects.toMatchObject(refused);
-    await expect(f.caller.decideReview({ ...write, publicationId: id(6), variable: 'opening', change: 'c', metric: 'impressions',
+    await expect(f.caller.decideReview({ ...write, publicationId: id(6), expectedPublicationRevision: 1, variable: 'opening', change: 'c', metric: 'impressions',
       basis: { watchedVideo: false, comparedPosts: 0, asOf: '2026-12-26T00:00:00Z', facts: [] }, decision: 'accepted',
       target: { kind: 'slot', id: id(3), expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null })).rejects.toMatchObject(refused);
     expect(f.growthCalls()).toEqual([]);

@@ -170,7 +170,7 @@ export async function run(db) {
     assert.ok(before.affectedSources.some(x=>x.kind==='trial'&&x.id===f.tr&&x.platform==='instagram'));
     const t=await get(item,'tiktok');
     const pub=await one("insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at) values($1,$2,$3,'tiktok','manual','published',now()) returning id",f.a,f.b,w);
-    await write('decide_review',{decision:'accepted',publicationId:pub.id,variable:'opening',change:'换个开头',metric:'views',basis:{},
+    await write('decide_review',{expectedPublicationRevision:1,decision:'accepted',publicationId:pub.id,variable:'opening',change:'换个开头',metric:'views',basis:{watchedVideo:false},
       target:{kind:'work',id:item,proof:{manifestRevision:await f.man(item),targetId:t.id,targetRevision:t.revision,
         selectedId:null,contentVersionId:null,copyVersionId:null}}});
   });

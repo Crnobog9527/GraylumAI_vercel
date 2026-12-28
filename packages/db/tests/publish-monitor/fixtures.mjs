@@ -68,7 +68,7 @@ function latestTurnDefinitions(files) {
   throw new Error('Missing turn definitions: ' + [...missing].join(', '));
 }
 
-const MONITOR_REPLAY = /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold|bill_actual_overdraft_setting|skill_menu_bundle|page_reads|permission_checks_once|library_strategy_version_count|topic_multi|chat_history|chat_flow|platform_position|growth_loop|growth_review_results|growth_goals_current_positioning|work_copy_versions|first_loop_writes|report_pricing|report_diagnosis|catalog_price_versions)\.sql$/;
+const MONITOR_REPLAY = /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold|bill_actual_overdraft_setting|skill_menu_bundle|page_reads|permission_checks_once|library_strategy_version_count|topic_multi|chat_history|chat_flow|platform_position|growth_loop|growth_review_results|growth_review_guards|growth_goals_current_positioning|work_copy_versions|first_loop_writes|report_pricing|report_diagnosis|catalog_price_versions)\.sql$/;
 export const laterRedefinitions = from => {
   const files = readdirSync(resolve(import.meta.dirname, '../../migrations')).filter(file => /^\d{4}_.*\.sql$/.test(file)).sort();
   const latest = latestTurnDefinitions(files);

@@ -12,6 +12,7 @@ DECLARE done jsonb:=growth_begin(a,p,
  'save_lesson'); b uuid:=(p->>'businessId')::uuid; x jsonb:=p->'change'; k uuid:=(p#>>'{change,lessonId}')::uuid; l growth_lessons;
 BEGIN
  IF done IS NOT NULL THEN RETURN done; END IF;
+ IF x->>'op' IN ('add','edit') AND growth_has_figures(x->>'statement') THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  SELECT * INTO l FROM growth_lessons WHERE id=k FOR UPDATE;
  IF x->>'op'='add' THEN
   IF k IS NULL OR l.id IS NOT NULL OR (SELECT count(*) FROM growth_lessons WHERE business_id=b)>=200 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;

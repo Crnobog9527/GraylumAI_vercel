@@ -170,7 +170,7 @@ it('reviews the selected date and rechecks then reuses the identical simulation 
     await click('重试同一决定');
     await browserExpect(page.getByRole('button', { name: '重试同一决定' })).toBeVisible();
     const decisions = await read();
-    expect(decisions[0]).toMatchObject({ publicationId: id(6), target: { kind: 'slot', id: id(7), expectedRevision: 1, contentVersionId: null, copyVersionId: null },
+    expect(decisions[0]).toMatchObject({ publicationId: id(6), expectedPublicationRevision: 1, target: { kind: 'slot', id: id(7), expectedRevision: 1, contentVersionId: null, copyVersionId: null },
       decision: 'accepted', basis: { watchedVideo: false, comparedPosts: 0, facts: [] } });
     expect(decisions).toEqual([decisions[0], 'check', decisions[0], 'check']);
     expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
