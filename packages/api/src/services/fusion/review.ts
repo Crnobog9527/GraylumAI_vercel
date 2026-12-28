@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { reviewPosition } from './reviewPosition';
 import { derivedUuid } from './derivedUuid';
 import type { StepValues } from './hostChecks';
 import { config, type Source } from './reviewCore';
@@ -19,7 +20,7 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, item:
 export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
   /** R14 reportRevisionPropose / Apply with the user's own client (they require the user's verified identity). */
   propose?: (input: { draftId: string; requestId: string; sourceVersionId: string; body: string; fields: StepValues }) =>
-    Promise<{ revisionId: string; diffHash: string; diff: unknown }>;
+    Promise<{ revisionId: string; diffHash: string; diff: unknown; positionBusinessId?: string; decision?: string | null; versionId?: string | null }>;
   apply?: (input: { draftId: string; revisionId: string; requestId: string; expectedDiffHash: string }) =>
     Promise<{ versionId: string | null }>;
   decline?: (input: { draftId: string; revisionId: string; requestId: string }) => Promise<unknown> }) {
@@ -98,12 +99,26 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
         return { state: 'recorded' as const, versionId: null, adopted: [], kept: merged.kept };
       }
       const proposal = await proposeMerged(view, input.requestId, merged);
-      return { state: 'proposed' as const, revisionId: proposal.revisionId, diff: proposal.diff, diffHash: proposal.diffHash,
+      const position = reviewPosition(admin, actorId, view.draftId, proposal);
+      if (position && view.adoption?.state === 'reserved') {
+        if (canonical(view.adoption.choices) !== canonical(adoptionChoices.parse(input.choices))) throw new Error('FUSION_REVIEW_ADOPTED');
+        // The publish committed but its response was lost. Recover only our own reserved decision.
+        if (view.adoption.decision === 'apply' && proposal.decision === 'applied') {
+          const versionId = await position.receipt(derivedUuid(`${view.reviewId}:adopt:${input.requestId}:apply`));
+          if (!versionId || versionId !== proposal.versionId) throw new Error('REPORT_REVISION_DECIDED');
+          const result = { state: 'recorded' as const, versionId, adopted: merged.adopted, kept: merged.kept };
+          await record.recordAdoption(view.reviewId, { ...result, requestId: input.requestId, choices: input.choices,
+            revisionId: proposal.revisionId, decision: 'apply' });
+          return result;
+        }
+      }
+      const impact = await position?.preview();
+      return { state: 'proposed' as const, ...(impact && { impact }), revisionId: proposal.revisionId, diff: proposal.diff, diffHash: proposal.diffHash,
         adopted: merged.adopted, kept: merged.kept };
     },
     /** Step 2: the user, having seen the diff, applies it (a new formal version) or declines it (nothing changes).
      * The same choices re-propose idempotently; the diff must be the one the user saw. Recorded once. */
-    async confirmAdoption(input: { reviewId: string; requestId: string; choices: AdoptionChoice[]; expectedDiffHash: string;
+    async confirmAdoption(input: { reviewId: string; requestId: string; choices: AdoptionChoice[]; expectedDiffHash: string; positionHash?: string;
       decision: 'apply' | 'decline' }) {
       const { view, merged } = await adoptionInput(input);
       if (recordedChoice(view)) return adopted(view);
@@ -117,6 +132,10 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
       }
       const proposal = await proposeMerged(view, input.requestId, merged);
       if (proposal.diffHash !== input.expectedDiffHash) throw new Error('FUSION_ADOPTION_STALE');
+      const position = input.decision === 'apply' && reviewPosition(admin, actorId, view.draftId, proposal);
+      if (position && (!input.positionHash || (!reserved && (await position.preview()).hash !== input.positionHash))) {
+        throw new Error('FUSION_ADOPTION_STALE');
+      }
       // Reserve the choice under the review lock before R14 decides anything: a concurrent request is refused from
       // here on, so the formal version and the recorded choice can never disagree (#962 review).
       const won = await record.recordAdoption(view.reviewId, { state: 'reserved', requestId: input.requestId, choices: input.choices,
@@ -130,7 +149,8 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
       let versionId: string | null = null;
       try {
         if (input.decision === 'apply') {
-          ({ versionId } = await deps.apply({ draftId: view.draftId, revisionId: proposal.revisionId, expectedDiffHash: proposal.diffHash,
+          if (position) versionId = await position.apply(decisionId, input.positionHash!);
+          else ({ versionId } = await deps.apply({ draftId: view.draftId, revisionId: proposal.revisionId, expectedDiffHash: proposal.diffHash,
             requestId: decisionId }));
         } else await deps.decline({ draftId: view.draftId, revisionId: proposal.revisionId, requestId: decisionId });
       } catch (error) {

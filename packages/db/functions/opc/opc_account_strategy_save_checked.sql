@@ -11,6 +11,7 @@ AS $function$
 DECLARE schema_now jsonb;result jsonb;saved_registration text;basis opc_account_strategy_request_bases;
  pending opc_drafts;round_now artifact_rounds;step_edit record;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,NULL,p_account_project_id);
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('projectId',p_account_project_id)); END IF;
 

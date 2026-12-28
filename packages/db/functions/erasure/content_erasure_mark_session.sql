@@ -56,6 +56,8 @@ BEGIN
   AND NOT EXISTS(SELECT 1 FROM runtime_scope_material m JOIN runtime_sessions o ON o.id=m.session_id
    WHERE o.actor_id=a AND m.session_id<>target AND m.erased_at IS NULL
     AND (content_erasure_references(m.request,refs) OR content_erasure_references(m.content,refs)));
+ PERFORM growth_position_erasure(a,ARRAY[]::uuid[],ARRAY(
+  SELECT v.id FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id WHERE d.actor_id=a AND d.session_id=target));
  UPDATE runtime_sessions SET content_deleted_at=clock_timestamp() WHERE id=target RETURNING content_deleted_at INTO stamp;
  -- CORE-PATH-V2: the conversation's messages leave the visible history now (one indexed update, still under the session
  -- lock turn_close appends under); their text is cleared with the rest of the conversation by content_erasure_confirm.

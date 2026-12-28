@@ -38,7 +38,8 @@ export function ReviewResult({ draftId, detail, source, names, fee, onChanged }:
     propose: async ({ requestId, choices }) =>
       await adopt({ reviewId, requestId, choices }) as AdoptProposed | AdoptRecorded,
     confirm: async ({ requestId, choices, proposal, decision }) => {
-      const recorded = await confirm({ reviewId, requestId, choices, expectedDiffHash: proposal.diffHash, decision });
+      const recorded = await confirm({ reviewId, requestId, choices, expectedDiffHash: proposal.diffHash,
+        ...(proposal.impact && { positionHash: proposal.impact.hash }), decision });
       // A new formal version changes the positioning page; the sidebar mark goes away once a choice is recorded.
       await Promise.all([utils.opc.read.invalidate({ draftId }), utils.fusionReview.mine.invalidate()]);
       return recorded as AdoptRecorded;

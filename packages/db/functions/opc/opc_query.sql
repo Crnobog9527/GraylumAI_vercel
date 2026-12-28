@@ -34,7 +34,7 @@ BEGIN
       AND revision.request_id=revision.round_id AND revision.action='opc_revision'
       AND prior.steps->info.key->'information'->(field->>'id')->>'status'='confirmed')
   ),'[]'::jsonb))) INTO information FROM jsonb_each(projection_result->'information') info;
-  SELECT * INTO binding FROM opc_account_strategy_drafts WHERE draft_id=p_draft_id AND actor_id=p_actor_id;
+  SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=p_draft_id AND actor_id=p_actor_id;
   IF binding.draft_id IS NOT NULL THEN
    SELECT r.* INTO source_r FROM artifact_versions v JOIN artifact_rounds r ON r.id=v.round_id WHERE v.id=binding.base_source_version_id;
    SELECT jsonb_object_agg(step->>'id',jsonb_build_object('title',step->>'title','schema',step->'information','values',source_r.steps->(step->>'id')->'information'))
@@ -90,6 +90,9 @@ BEGIN
    END LOOP;
    information:=jsonb_set(information,ARRAY[step_id],information->step_id||jsonb_build_object('meta',metas,'notes',coalesce(st->'notes','[]')));
   END LOOP;
+  projection_result:=projection_result||coalesce((SELECT jsonb_build_object('positionBusinessId',o.id)
+   FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id WHERE m.draft_id=p_draft_id
+    AND o.actor_id=p_actor_id AND o.strategy_version=1 AND binding.draft_id IS NULL),'{}');
   RETURN opc_readonly_projection(jsonb_set(projection_result,'{information}',coalesce(information,'{}'::jsonb)));
  END IF;
  projection_result:=jsonb_set(projection_result,'{drafts}',coalesce((SELECT jsonb_agg(entry || jsonb_build_object(

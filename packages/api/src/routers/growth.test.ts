@@ -47,9 +47,54 @@ const accept = (positioningVersionId: string | null, businessId = id(2)) => ({ r
 beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' }); });
 
 describe('growth router', () => {
+  it('keeps platform writes isolated, rejects forged approvals and permits receipt lookup after expiry', async () => {
+    const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 0 };
+    const f = fixture({ reply: { data: record, error: null } });
+    const input = { ...write, previewHash: 'a'.repeat(64), change: { action: 'enable' as const } };
+    await expect(f.caller.positionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.positionPublish(input)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(f.caller.positionPreview({ businessId: id(2), change: { action: 'profile',
+      accountId: id(3), profile: { name: 'fake', sources: {} } } } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([]);
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.positionReceipt(write)).resolves.toEqual(record);
+    await expect(fixture({ signedIn: false }).caller.positionReceipt(write)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(fixture({ listed: false }).caller.positionReceipt(write)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('keeps paid report preview and finalization open after expiry and shutdown, without new account changes', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const change = { action: 'publish' as const, executionId: id(4), bodyHash: 'a'.repeat(64), revision: 0, include: [] };
+    const view = { businessId: id(2), enabled: true, brandId: id(20), revision: 1, fields: [], accounts: [], history: [],
+      goals: [], drafts: [], previewHash: 'b'.repeat(64) };
+    const f = fixture({ reply: { data: view, error: null } });
+    await expect(f.caller.positionPreview({ businessId: id(2), change })).resolves.toMatchObject(view);
+    const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 1 };
+    const ready = fixture({ reply: { data: record, error: null } });
+    const input = { ...write, previewHash: view.previewHash, change };
+    await expect(ready.caller.positionPublish(input)).resolves.toMatchObject(record);
+    await expect(ready.caller.positionPublish({ ...input, change: { ...change, include: [id(5)] } }))
+      .rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    await expect(ready.caller.positionPreview({ businessId: id(2), change: { action: 'enable' } }))
+      .rejects.toMatchObject({ message: 'GROWTH_OFF' });
+    const pending = [
+      { action: 'workflow' as const, draftId: id(4), roundId: id(5), expectedSteps: { s: { version: 1, reviewVersion: 0 } } },
+      { action: 'review' as const, draftId: id(4), revisionId: id(6), diffHash: 'c'.repeat(64) },
+    ];
+    for (const change of pending) {
+      await expect(f.caller.positionPreview({ businessId: id(2), change })).resolves.toMatchObject(view);
+      await expect(ready.caller.positionPublish({ ...input, change })).resolves.toMatchObject(record);
+      await expect(ready.caller.positionPublish({ ...input, change: { ...change, include: [id(5)] } } as never))
+        .rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(fixture({ listed: false }).caller.positionPublish({ ...input, change })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(ready.growthCalls()).toHaveLength(3);
+  });
+
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.publications', 'growth.recordPublication', 'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
+      'growth.publications', 'growth.recordPublication', 'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
@@ -205,6 +250,7 @@ describe('first loop writes', () => {
     try {
       vi.stubEnv('VERCEL', '1');
       expect(await f.caller.reviewResults(key)).toBeNull();
+      expect(await fixture().caller.summary({ businessId: id(2) })).not.toHaveProperty('reviewAvailable');
       expect(f.growthCalls()).toEqual([]);
       vi.stubEnv('VERCEL', '');
       vi.stubEnv('NODE_ENV', 'development');
@@ -216,6 +262,7 @@ describe('first loop writes', () => {
       }
       await expect(fixture({ listed: false }).caller.reviewResults(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(f.caller.reviewResults({ ...key, actor: id(4) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(await fixture().caller.summary({ businessId: id(2) })).toMatchObject({ reviewAvailable: true });
       expect(await f.caller.reviewResults(key)).toEqual([]);
       expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_review_results', args: { a: id(1), b: id(2), p_ids: [id(3)] } }]);
     } finally { vi.unstubAllEnvs(); }

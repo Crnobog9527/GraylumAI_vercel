@@ -5,7 +5,7 @@ import { TaskProgress, planProgress } from '../goal-canvas/tasks';
 import { phases, type LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
-import { deliveryRows, planSlots, reviewSources, slotName } from './plan';
+import { deliveryRows, liveReviewEnabled, planSlots, reviewSources, slotName } from './plan';
 import s from './review-progress.module.css';
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
@@ -95,7 +95,7 @@ function reason(row: Progress) {
 
 function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: PlatformScope; practice: boolean }) {
   const { facts, open, readOnly } = page;
-  const sample = practice && reviewSources(facts, scope).find(row => row.pub.simulated);
+  const sample = practice && reviewSources(facts, scope, liveReviewEnabled(facts)).find(row => row.pub.simulated);
   const choices = planSlots(facts, scope).flatMap(slot => deliveryRows(facts, slot, scope).map(row => ({ ...row, slot })));
   const issue = choices.find(row => row.status === '结果待核' || row.status === '上次没成功');
   const missed = choices.find(row => row.status === '计划' && row.slot.plannedOn < facts.today);

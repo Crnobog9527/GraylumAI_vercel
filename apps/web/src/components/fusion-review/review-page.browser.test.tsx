@@ -72,11 +72,11 @@ beforeAll(async () => {
   css = output.filter((item: { type: string; fileName: string }) => item.type === 'asset' && item.fileName.endsWith('.css'))
     .map((item: { source: string | Uint8Array }) => String(item.source)).join('\n');
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.FUSION_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); }, 30000);
 
-async function open(state: string, opts: { draftId?: string; width?: number; long?: boolean; adoption?: unknown } = {}) {
+async function open(state: string, opts: { draftId?: string; width?: number; long?: boolean; adoption?: unknown; staleOnce?: boolean } = {}) {
   const page = await browser.newPage({ viewport: { width: opts.width ?? 1440, height: 900 } });
   page.setDefaultTimeout(5000);
   const errors: string[] = [];
@@ -89,9 +89,15 @@ async function open(state: string, opts: { draftId?: string; width?: number; lon
     calls[name] = (calls[name] ?? 0) + 1;
     // A slow server: a double click must still send one request.
     if (name === 'fusionReview.adopt' || name === 'fusionReview.confirmAdoption') await new Promise(done => setTimeout(done, 300));
+    if (opts.staleOnce && name === 'fusionReview.confirmAdoption' && calls[name] === 1)
+      return route.fulfill({ contentType: 'application/json', status: 409, body: JSON.stringify({
+        error: { message: 'FUSION_ADOPTION_STALE', code: -32009, data: { code: 'CONFLICT' } },
+      }) });
     const result = name === 'fusionReview.detail' ? detail(state, opts.draftId, opts.long, opts.adoption) : name === 'fusionReview.events' ? events(state)
       : name === 'fusionReview.panel' ? PANEL : name === 'opc.list' ? { drafts: [{ draftId: DRAFT, businessName: '小林做饭' }] }
         : name === 'fusionReview.adopt' ? { state: 'proposed', revisionId: 'rev', diffHash: 'a'.repeat(64), adopted: ['定位'], kept: [],
+          impact: { hash: (calls[name] > 1 ? 'c' : 'b').repeat(64), goals: 1, drafts: 2, accounts: [
+            { platform: 'youtube', name: '主账号', follow: true }, { platform: 'tiktok', name: '独立账号', follow: false }] },
           diff: { changes: [{ stepId: 's', stepTitle: '定位', fieldId: 'f', fieldTitle: '一句话定位', before: { value: '旧', status: 'confirmed' },
             after: { value: '新', status: 'confirmed' } }], cascade: [] } }
           : name === 'fusionReview.confirmAdoption' ? (JSON.parse(route.request().postData() ?? '{}').decision === 'decline'
@@ -121,13 +127,54 @@ it('shows an ended review as the whole report with the 全文 card, and submits 
     await page.getByRole('button', { name: '确认', exact: true }).dblclick();
     await ui(page.getByText('确认前先看一眼')).toBeVisible({ timeout: 5000 });
     expect(calls['fusionReview.adopt']).toBe(1);
+    await ui(page.getByText(/主账号.*跟随品牌更新/)).toBeVisible();
+    await ui(page.getByText(/独立账号.*确认前不能开新稿/)).toBeVisible();
+    const adopting = page.waitForRequest(r => r.url().includes('fusionReview.confirmAdoption'));
     await page.getByRole('button', { name: '确认采用，生成新版本' }).dblclick();
+    expect((await adopting).postDataJSON().positionHash).toBe('b'.repeat(64));
     await ui(page.getByText('新版本已生成')).toBeVisible({ timeout: 5000 });
     expect(calls['fusionReview.confirmAdoption']).toBe(1);
     expect(calls['fusionReview.markSeen']).toBeGreaterThanOrEqual(1);
     expect(calls['fusionReview.continue'] ?? 0).toBe(0); // an ended review is never handed on
     expect(await noSideScroll(page)).toBe(true);
     expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('rechecks a changed platform with the same adoption request and a new impact hash', async () => {
+  const { page, errors } = await open('completed', { staleOnce: true });
+  try {
+    await page.getByText('采用修订版').first().click();
+    const propose = page.getByRole('button', { name: '确认', exact: true });
+    const apply = page.getByRole('button', { name: '确认采用，生成新版本' });
+    const submit = async () => {
+      const sent = page.waitForRequest(r => r.url().includes('fusionReview.confirmAdoption'));
+      await propose.click();
+      await ui(page.getByText(/YouTube.*主账号/)).toBeVisible();
+      await apply.click();
+      return (await sent).postDataJSON();
+    };
+    const first = await submit();
+    await ui(page.getByText('内容有更新，请重新查看后再确认。')).toBeVisible();
+    const second = await submit();
+    expect(first.positionHash).toBe('b'.repeat(64));
+    expect(second).toEqual({ ...first, positionHash: 'c'.repeat(64) });
+    await ui(page.getByText('新版本已生成')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 30000);
+
+it('restores the reserved decision and request after reopening the review', async () => {
+  const adoption = { state: 'reserved', decision: 'apply', requestId: REVIEW, choices: [{ section: '定位', use: 'revised' }] };
+  const { page } = await open('completed', { adoption });
+  try {
+    await ui(page.getByText('上次的选择已保留，请重新核对后确认。')).toBeVisible();
+    const sent = page.waitForRequest(r => r.url().includes('fusionReview.adopt'));
+    await page.getByRole('button', { name: '确认', exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({ requestId: REVIEW, choices: adoption.choices });
+    await ui(page.getByRole('button', { name: '确认采用，生成新版本' })).toBeVisible();
+    await ui(page.getByText('放弃这次修改')).toHaveCount(0);
+    await ui(page.getByText('返回修改选择')).toHaveCount(0);
   } finally { await page.close(); }
 }, 30000);
 

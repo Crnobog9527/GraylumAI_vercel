@@ -8,9 +8,20 @@ CREATE OR REPLACE FUNCTION public.growth_accept_goals(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'accept_goals'); b uuid:=(p->>'businessId')::uuid; st jsonb:=p->'stage'; s growth_stages; today date;
+DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid; st jsonb:=p->'stage'; s growth_stages; today date;
  starts date:=(st->>'startsOn')::date; tz text:=st->>'timeZone'; open_week integer; g jsonb; old growth_goals; w integer[]; positioning uuid; made jsonb:='[]';
 BEGIN
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
+  PERFORM growth_position_lock(a,b);
+  managed:=true;
+ ELSE
+  PERFORM publish_monitor_actor(a);
+  PERFORM pg_advisory_xact_lock(hashtextextended(a::text,107));
+  SELECT strategy_version IS NOT NULL INTO managed FROM opc_businesses WHERE id=b AND actor_id=a;
+  IF managed THEN PERFORM growth_position_lock(a,b); END IF;
+ END IF;
+ done:=growth_begin(a,p,'accept_goals');
+ IF managed AND done IS NULL THEN PERFORM report_membership_check(a); END IF;
  IF done IS NOT NULL THEN RETURN done; END IF;
  IF starts IS NULL OR tz IS NULL OR jsonb_typeof(p->'goals') IS DISTINCT FROM 'array' OR jsonb_array_length(p->'goals') NOT BETWEEN 1 AND 4 THEN
   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
@@ -56,8 +67,14 @@ BEGIN
   ) OR opc_source_allowed(a,positioning) IS NOT TRUE THEN
     PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED');
   END IF;
-  INSERT INTO growth_goals(actor_id,business_id,stage_id,platform,version,weeks,source,positioning_version_id)
-  VALUES(a,b,s.id,g->>'platform',coalesce(old.version,0)+1,w,g->>'source',positioning) RETURNING * INTO old;
+  IF managed THEN
+   IF NOT EXISTS(SELECT FROM growth_strategy_bindings l WHERE l.id::text=g->>'bindingId' AND l.platform=g->>'platform'
+    AND growth_position_valid(a,b,l.account_project_id,l.id))
+    OR (old.id IS NOT NULL AND old.binding_id IS DISTINCT FROM (g->>'bindingId')::uuid AND g->'reconfirm' IS DISTINCT FROM 'true')
+   THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  ELSIF g?'bindingId' THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  INSERT INTO growth_goals(actor_id,business_id,stage_id,platform,version,weeks,source,positioning_version_id,binding_id)
+  VALUES(a,b,s.id,g->>'platform',coalesce(old.version,0)+1,w,g->>'source',positioning,(g->>'bindingId')::uuid) RETURNING * INTO old;
   made:=made||jsonb_build_object('id',old.id,'platform',old.platform,'version',old.version);
  END LOOP;
  RETURN growth_done(a,p,'accept_goals',jsonb_build_object('stageId',s.id,'revision',s.revision,'goals',made));

@@ -35,16 +35,18 @@ export function PublicationResult({ row, pub, title, zone, asOf }: {
   const judgment = row.place !== null ? <>{'第 7 天' + unit(row) + '在同平台 ' + row.samples + ' 条里'}<span>排第 {row.place}</span></>
     : early ? '刚发布不满 7 天，先看累计数据' : row.day7 === null ? '缺少第 7 天的数据，暂时无法比较'
     : '再发几条才能比较';
-  return <section className={s.top}>
+  return <section className={s.top} data-first={row.place === 1 && row.reach !== null}>
     <div className={s.cover} aria-label="作品文字封面"><span>{title}</span></div>
     <div className={s.caption}>
-      <small><PlatformIcon platform={row.platform} size={14} />{PLATFORMS[row.platform].name} · {date ? date + ' 发出' : '日期待核'}</small>
+      <small><PlatformIcon platform={row.platform} size={14} />
+        <span>{PLATFORMS[row.platform].name} · {date ? <>{date} <span>发出</span></> : '日期待核'}</span>
+      </small>
       <strong>{judgment}</strong>
       <p>{row.day7 === null ? '只看已读到的数据，未看成片。' :
         '第 7 天' + unit(row) + ' ' + fmt(row.day7) + ' 次。' + (row.place === null ? '同平台满 5 条可比作品才排名。' : '只比较相同天数的数据。')}</p>
     </div>
     <div className={s.total}>
-      <strong>{fmt(row.reach)}</strong><small>累计{unit(row)}</small>
+      <strong className={row.reach === null ? undefined : s.arc}>{fmt(row.reach)}</strong><small>累计{unit(row)}</small>
     </div>
   </section>;
 }
@@ -53,8 +55,9 @@ export function PublicationMetrics({ row }: { row: ReviewResult }) {
   const { attempt } = row;
   const source = row.manual ? '手动记录' : '平台提供';
   const saves = row.includesSaves ? '含收藏' : '不含收藏';
-  const now = attempt?.metric === 'comments' ? '评论 ' + fmt(row.comments)
-    : attempt?.metric === (row.platform === 'x' ? 'impressions' : 'views') ? reachLabel(row) : '观察指标暂无数据';
+  const now = attempt?.metric === 'comments' && row.comments !== null ? '这条现在 ' + fmt(row.comments) + ' 条评论'
+    : attempt?.metric === (row.platform === 'x' ? 'impressions' : 'views') && row.reach !== null
+      ? '这条现在 ' + reachLabel(row) : '这条的观察指标暂无数据';
   const metrics = [
     [unit(row), source, fmt(row.reach), '发出后累计'],
     ['互动合计', '系统计算', fmt(row.interactions), '赞、评论、转发，' + saves],
@@ -64,9 +67,9 @@ export function PublicationMetrics({ row }: { row: ReviewResult }) {
   ];
   return <>
     {attempt && <section className={s.attempt}>
-      <small>这条试的是</small>
-      <strong>{partNames[attempt.variable]} · {now}</strong>
-      <p>同一做法已采纳 {attempt.adopted} 条，实际做过几条还未核实。做过 3 条、另有 5 条可比才下结论。</p>
+      <small>这条采纳过的建议</small>
+      <strong>改{partNames[attempt.variable]}</strong>
+      <p>{now}，是否照做还未核实。同一做法已采纳 {attempt.adopted} 条，做过 3 条、另有 5 条可比才下结论。</p>
     </section>}
     <dl className={s.metrics}>
       {metrics.map(([label, from, value, detail]) => <div key={label}>

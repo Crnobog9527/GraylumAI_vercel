@@ -6,7 +6,11 @@
   gap: 18px;
   padding: 18px 20px;
   border-radius: 18px;
+  background: linear-gradient(110deg, #f7f6f3, #fbfaf8);
+}
+.top[data-first="true"] {
   background: linear-gradient(112deg, #eef3eb, #fafbf9);
+  --arc: #88a17e;
 }
 .cover {
   display: grid;
@@ -22,15 +26,15 @@
 }
 .cover span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .caption, .attempt { display: grid; gap: 4px; }
-.caption strong span { white-space: nowrap; }
+.caption strong span, .caption small span span { white-space: nowrap; }
 .caption small { display: flex; align-items: center; gap: 5px; }
 .caption strong, .metrics dd, .total strong { font-size: 19px; font-weight: 600; line-height: 1.4; }
 .caption p, .caption small, .attempt p, .attempt small, .metrics dt, .metrics small, .total small { color: #606460; }
 .total { display: grid; justify-items: center; gap: 6px; }
-.total strong {
+.arc {
   min-width: 100px;
-  padding: 18px 6px 0;
-  border: 7px solid #88a17e;
+  padding: 18px 16px 0;
+  border: 7px solid var(--arc, rgba(60, 50, 30, .1));
   border-bottom: 0;
   border-radius: 80px 80px 4px 4px;
   text-align: center;

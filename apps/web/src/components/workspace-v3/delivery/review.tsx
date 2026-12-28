@@ -11,7 +11,7 @@ import { type ReviewResult, evidence, PublicationMetrics, PublicationResult, rea
 import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { coverNote, metricName, parts, suggestionsByPart, watch, type Part } from './plan';
-import { decision, latestLive, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { decision, latestLive, liveReviewEnabled, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
 import { findWork } from '../writing/model';
 import { displayDate } from '../display-date';
@@ -20,20 +20,29 @@ import s from './delivery.module.css';
 
 type Step = 'card' | 'pick' | 'preview';
 export function Review(props: LoopPageProps) {
-  if (process.env.NODE_ENV === 'development') {
-    const ids = reviewSources(props.facts, props.view.platform).filter(x => !x.pub.simulated).map(x => x.pub.id);
-    if (ids.length) return <ReviewQuery {...props} ids={ids} />;
-  }
-  return <ReviewPage {...props} />;
+  return liveReviewEnabled(props.facts) ? <ReviewQuery {...props} /> : <ReviewPage {...props} />;
 }
 
-function ReviewQuery(props: LoopPageProps & { ids: string[] }) {
+function ReviewQuery(props: LoopPageProps) {
+  const { facts, slotId, view } = props;
+  const utils = trpc.useUtils();
+  const sources = reviewSources(facts, view.platform).filter(x => !x.pub.simulated);
+  const ids = sources.map(x => x.pub.id);
+  // DeliveryCanvas keys this view by brand, platform and slot. Unrelated publications must not
+  // replace an open dialog's query and unmount its pending decision or retry command.
+  const [initialIds] = useState(ids);
+  const selected = sources.filter(x => x.source.id === slotId);
+  const publicationIds = selected.length && selected.every(x => initialIds.includes(x.pub.id)) ? initialIds : ids;
   const { data, isError, isFetchedAfterMount, refetch } = trpc.growth.reviewResults.useQuery({
-    businessId: props.facts.businessId, publicationIds: props.ids,
-  }, { retry: false, refetchOnMount: 'always', refetchOnWindowFocus: false, refetchOnReconnect: false });
-  if (data === null) return <ReviewPage {...props} />;
+    businessId: facts.businessId, publicationIds,
+  }, { enabled: publicationIds.length > 0, retry: false, refetchOnMount: 'always',
+    refetchOnWindowFocus: false, refetchOnReconnect: false });
+  const retry = () => {
+    void utils.growth.summary.invalidate({ businessId: facts.businessId });
+    void refetch();
+  };
   return <ReviewPage {...props} results={isFetchedAfterMount && !isError ? data ?? [] : []}
-    retryResults={() => void refetch()} pending={!isFetchedAfterMount && !isError} />;
+    retryResults={retry} pending={!isFetchedAfterMount && !isError} />;
 }
 
 function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => void }) {

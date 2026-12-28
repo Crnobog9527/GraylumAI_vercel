@@ -37,6 +37,10 @@ try {
   assert.equal(one.samples, 1);
   assert.equal(one.place, null);
   assert.deepEqual(one.attempt, { variable: 'ending', metric: 'comments', adopted: 1 });
+  for (const status of ['reauth_required', 'quarantined', 'connected']) {
+    await c.query('UPDATE social_connections SET status=$2 WHERE id=$1', [m.connections.instagram, status]);
+    assert.deepEqual((await read([pub.id]))[0].metrics, metrics);
+  }
   for (const views of [5, 9, 21, 22]) {
     const id = await post(m, 'instagram', { at, metrics: { views } });
     await c.query("UPDATE social_metric_snapshots SET captured_on=current_date-33 WHERE post_id=$1", [id]);
@@ -44,15 +48,25 @@ try {
   const x = await manual(m, await work(m, 'text', 'x'), 'x');
   const xPost = await post(m, 'x', { at, metrics: { impressions: 42 } });
   await run('attach_post', m, { publicationId: x.id, expectedRevision: x.revision, postId: xPost, reason: null });
-  await settle();
   const rows = await read([x.id, pub.id]);
   assert.equal(rows.find(r => r.id === x.id).metrics.impressions, 42);
-  const ranked = rows.find(r => r.id === pub.id);
+  await c.query(`UPDATE social_metric_snapshots SET metrics='{"views":500}',captured_on=current_date-33 WHERE post_id=$1`, [xPost]);
+  await settle();
+  const settled = await read([x.id, pub.id]);
+  const legacy = settled.find(r => r.id === x.id);
+  assert.equal(legacy.metrics.impressions, 500);
+  assert.equal(legacy.day7, 500);
+  const ranked = settled.find(r => r.id === pub.id);
   assert.equal(ranked.day7, 21);
   assert.equal(ranked.samples, 5);
   assert.equal(ranked.place, 2);
   await c.query("UPDATE social_posts SET work_erased=true WHERE id=$1", [attached]);
   assert.deepEqual((await read([pub.id]))[0].metrics, {});
+  await c.query(`UPDATE growth_tries SET state='settled',carried_out=false,outcome='insufficient',
+    result_publication_id=$2 WHERE publication_id=$1`, [src.id, pub.id]);
+  assert.equal((await read([pub.id]))[0].attempt, null);
+  await c.query('UPDATE growth_tries SET carried_out=true WHERE publication_id=$1', [src.id]);
+  assert.equal((await read([pub.id]))[0].attempt.adopted, 1);
   await c.query('UPDATE growth_publications SET simulated=true WHERE id=$1', [src.id]);
   assert.deepEqual(await read([src.id]), []);
   assert.equal((await read([pub.id]))[0].attempt, null);

@@ -38,7 +38,10 @@ const newRequestId = () => crypto.randomUUID();
  */
 export function useAdoption(detail: JuryDetail, actions: AdoptActions = MOCK_ADOPT_ACTIONS) {
   const sections = detail.summary.sections;
-  const { state, setState, clear } = useDraftChoices(detail.reviewId);
+  const { state: draft, setState, clear } = useDraftChoices(detail.reviewId);
+  const { reservation } = detail;
+  const state = reservation ? Object.fromEntries(reservation.choices.map(choice =>
+    [choice.section, { use: choice.use, confirmed: choice.confirmedNoFactChange }])) : draft;
   const [proposal, setProposal] = useState<AdoptProposed | null>(null);
   const [result, setResult] = useState<AdoptRecorded | null>(detail.adoption);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +50,7 @@ export function useAdoption(detail: JuryDetail, actions: AdoptActions = MOCK_ADO
   const pending = useRef(false);
   // The proposal and its confirmation share one request id, so a retried confirmation is the same request.
   const requestId = useRef('');
+  const submitted = useRef('');
 
   // A choice recorded elsewhere (another tab, an earlier visit) shows when the review is read again.
   useEffect(() => { if (detail.adoption) setResult(detail.adoption); }, [detail.adoption]);
@@ -57,7 +61,10 @@ export function useAdoption(detail: JuryDetail, actions: AdoptActions = MOCK_ADO
     setBusy(true);
     try { await work(); } catch (cause) {
       const code = codeOf(cause);
-      if (code === 'FUSION_ADOPTION_STALE') setProposal(null); // outdated: the next look fetches and shows the new one
+      if (code === 'FUSION_ADOPTION_STALE') {
+        setProposal(null);
+        actions.onRecordedElsewhere?.(); // a reservation may now bind this decision across reloads
+      }
       if (code === 'FUSION_REVIEW_ADOPTED') { setProposal(null); actions.onRecordedElsewhere?.(); }
       setError(adoptErrorLabel(code));
     } finally {
@@ -73,14 +80,18 @@ export function useAdoption(detail: JuryDetail, actions: AdoptActions = MOCK_ADO
       return;
     }
     setError(null);
-    requestId.current = newRequestId();
-    const answer = await actions.propose({ requestId: requestId.current, choices: toChoices(state, sections), sections });
+    const choices = reservation?.choices ?? toChoices(state, sections);
+    const key = JSON.stringify([detail.reviewId, choices]);
+    // Rechecking a stale platform preview must keep the reserved review request.
+    requestId.current = reservation?.requestId ?? (key === submitted.current ? requestId.current : newRequestId());
+    submitted.current = key;
+    const answer = await actions.propose({ requestId: requestId.current, choices, sections });
     if (answer.state === 'recorded') { clear(); setResult(answer); } else setProposal(answer);
   });
   const confirm = (decision: 'apply' | 'decline') => run(async () => {
     if (!proposal) return;
     setError(null);
-    const recorded = await actions.confirm({ requestId: requestId.current, choices: toChoices(state, sections), proposal, decision });
+    const recorded = await actions.confirm({ requestId: requestId.current, choices: reservation?.choices ?? toChoices(state, sections), proposal, decision });
     clear();
     // A decline answers like "everything kept"; remember it was a decline so the page says so.
     setResult(decision === 'decline' ? { ...recorded, declined: true } : recorded);
@@ -93,7 +104,7 @@ export function useAdoption(detail: JuryDetail, actions: AdoptActions = MOCK_ADO
     total: choosable(sections).length,
     done: chosenCount(shown, sections),
     unconfirmed: result ? [] : unconfirmedSections(shown, sections),
-    locked: Boolean(result || proposal),
+    locked: Boolean(result || proposal || reservation), reserved: reservation?.decision,
     use: (section: string, use: Use) => { setState(value => setUse(value, sections, section, use)); setError(null); },
     setConfirmed: (section: string, confirmed: boolean) => setState(value => setConfirmed(value, section, confirmed)),
     propose, confirm,

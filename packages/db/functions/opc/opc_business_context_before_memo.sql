@@ -21,11 +21,11 @@ BEGIN
   -- Account-bound revisions already inherit their own immutable source through
   -- 0134's steps/provenance. A shared business profile must not override it.
   'source',CASE WHEN b.current_source_version_id IS NULL OR EXISTS(
-   SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts a ON a.draft_id=d.draft_id AND a.actor_id=p_actor_id
+   SELECT 1 FROM opc_drafts d JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a ON a.draft_id=d.draft_id AND a.actor_id=p_actor_id
    WHERE d.session_id=p_session_id AND d.actor_id=p_actor_id) THEN NULL ELSE
    jsonb_build_object('versionId',b.current_source_version_id,'profile',
     CASE WHEN EXISTS(SELECT 1 FROM artifact_versions v JOIN opc_drafts source_d ON source_d.project_id=v.project_id AND source_d.actor_id=p_actor_id
       JOIN opc_draft_businesses source_binding ON source_binding.draft_id=source_d.draft_id AND source_binding.business_id=b.id
-      WHERE v.id=b.current_source_version_id AND NOT EXISTS(SELECT 1 FROM opc_account_strategy_drafts a WHERE a.draft_id=source_d.draft_id)) AND opc_source_allowed(p_actor_id,b.current_source_version_id)
+      WHERE v.id=b.current_source_version_id AND NOT EXISTS(SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a WHERE a.draft_id=source_d.draft_id)) AND opc_source_allowed(p_actor_id,b.current_source_version_id)
      THEN opc_profile(b.current_source_version_id) ELSE NULL END) END);
 END $function$;

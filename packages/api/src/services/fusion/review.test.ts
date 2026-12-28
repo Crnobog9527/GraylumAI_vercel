@@ -33,6 +33,12 @@ const db = vi.hoisted(() => ({ review: null as Record<string, unknown> | null, c
   groups: new Map<string, { groupId: string; runs: Array<{ runId: string; index: number; phase: string; body: string; call: { model: string } }> }>() }));
 const ids = { reviewers: ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000a3'],
   summary: '00000000-0000-4000-8000-0000000000b1' };
+const positioned = vi.hoisted(() => ({ preview: vi.fn(), apply: vi.fn(), receipt: vi.fn() }));
+vi.mock('../workspaceV3/access', () => ({ readWorkspaceV3Access: async () => ({ enabled: true }) }));
+vi.mock('./reviewPosition', () => ({
+  reviewPosition: (_db: unknown, _actor: string, _draft: string, p: { positionBusinessId?: string }) =>
+    p.positionBusinessId ? positioned : null,
+}));
 vi.mock('./reviewPrompts', async original => ({ ...(await original<typeof import('./reviewPrompts')>()),
   resolveReviewSkill: async () => ({ skillId: '00000000-0000-4000-8000-0000000000c1', revisionId: '00000000-0000-4000-8000-0000000000c2', packageHash: 'a'.repeat(64) }),
   readReviewSkill: async () => ({ reviewer: 'review', summary: 'summarize', rubric: 'rubric' }) }));
@@ -193,7 +199,8 @@ function driver(deps: { admin: SupabaseClient; actorId: string;
     },
   };
 }
-function setup(script: (call: Call) => string | null, refuse?: string) {
+function setup(script: (call: Call) => string | null, refuse?: string, positionBusinessId?: string) {
+  const answer: { decision?: string; versionId?: string } = {};
   const proposals: unknown[] = [];
   const applied: unknown[] = [];
   const declined: unknown[] = [];
@@ -209,7 +216,7 @@ function setup(script: (call: Call) => string | null, refuse?: string) {
   const actorId = randomUUID();
   const flow = { ...reviewFlow({ admin, actorId,
     propose: async input => { if (refuse) throw new Error(refuse); proposals.push(input);
-      return { revisionId: '00000000-0000-4000-8000-0000000000d1', diffHash: 'f'.repeat(64), diff: { changes: [], cascade: [] } }; },
+      return { ...answer, positionBusinessId, revisionId: '00000000-0000-4000-8000-0000000000d1', diffHash: 'f'.repeat(64), diff: { changes: [], cascade: [] } }; },
     apply: async input => { if (applyRefusal.value) throw new Error(applyRefusal.value); applied.push(input);
       return { versionId: '00000000-0000-4000-8000-0000000000e1' }; },
     decline: async input => { declined.push(input); return null; } }),
@@ -219,11 +226,67 @@ function setup(script: (call: Call) => string | null, refuse?: string) {
     for (const call of step.calls) await flow.dispatch(String(db.review!.reviewId), call.callId);
     return step;
   };
-  return { flow, proposals, applied, declined, runAll };
+  return { flow, proposals, applied, declined, runAll, answer };
 }
 
 describe('review flow', () => {
   beforeEach(() => { db.review = null; db.calls = []; db.outputs.clear(); db.savedAt.clear(); db.groups.clear(); requests.length = 0; profile.replyLanguage = null; caps.length = 0; });
+
+  it('shows platform impact before reserving adoption and rejects a changed account set', async () => {
+    const t = setup(call => call.phase === 'fusion_summary' ? revision('新目标') : opinion('major'), undefined, randomUUID());
+    await t.flow.start({ requestId: randomUUID(), draftId: randomUUID(), sourceVersionId: randomUUID() });
+    await t.runAll();
+    await t.runAll();
+    await t.flow.continue(String(db.review!.reviewId));
+    const choice = { reviewId: String(db.review!.reviewId), requestId: randomUUID(),
+      choices: [{ section: '定位', use: 'revised' as const }] };
+    const impact = { hash: 'a'.repeat(64), accounts: [{ platform: 'youtube', name: '主平台', follow: true }] };
+    positioned.preview.mockResolvedValue(impact);
+    expect(await t.flow.adopt(choice)).toMatchObject({ state: 'proposed', impact });
+    const confirm = { ...choice, expectedDiffHash: 'f'.repeat(64), decision: 'apply' as const };
+    await expect(t.flow.confirmAdoption({ ...confirm, positionHash: 'b'.repeat(64) })).rejects.toThrow('FUSION_ADOPTION_STALE');
+    expect(db.review!.adoption).toBeNull();
+    const versionId = randomUUID();
+    positioned.apply.mockResolvedValue(versionId);
+    expect(await t.flow.confirmAdoption({ ...confirm, positionHash: impact.hash })).toMatchObject({ versionId });
+    expect(positioned.apply).toHaveBeenCalledWith(expect.any(String), impact.hash);
+    expect(t.applied).toEqual([]);
+    expect(db.review!.adoption).toMatchObject({ state: 'recorded', decision: 'apply', versionId });
+  });
+
+  it('re-previews a reserved adoption after a rename, then recovers the committed version after a lost response', async () => {
+    const t = setup(call => call.phase === 'fusion_summary' ? revision('新目标') : opinion('major'), undefined, randomUUID());
+    await t.flow.start({ requestId: randomUUID(), draftId: randomUUID(), sourceVersionId: randomUUID() });
+    await t.runAll(); await t.runAll(); await t.flow.continue(String(db.review!.reviewId));
+    const choice = { reviewId: String(db.review!.reviewId), requestId: randomUUID(), choices: [{ section: '定位', use: 'revised' as const }] };
+    const h1 = 'a'.repeat(64), h2 = 'b'.repeat(64);
+    positioned.preview.mockResolvedValue({ hash: h1, accounts: [] });
+    await t.flow.adopt(choice);
+    const real = await vi.importActual<typeof import('./reviewPosition')>('./reviewPosition');
+    const conflict = { rpc: async () => ({ data: null, error: { message: 'GROWTH_VERSION_CONFLICT', code: 'PT409' } }) };
+    const flow = real.reviewPosition(conflict as never, randomUUID(), randomUUID(),
+      { positionBusinessId: randomUUID(), revisionId: randomUUID(), diffHash: 'f'.repeat(64) })!;
+    positioned.apply.mockReset().mockRejectedValueOnce(new Error('FUSION_REVIEW_UNAVAILABLE')).mockImplementationOnce(flow.apply);
+    const confirm = { ...choice, expectedDiffHash: 'f'.repeat(64), decision: 'apply' as const, positionHash: h1 };
+    await expect(t.flow.confirmAdoption(confirm)).rejects.toThrow('FUSION_REVIEW_UNAVAILABLE');
+    await expect(t.flow.confirmAdoption(confirm)).rejects.toThrow('FUSION_ADOPTION_STALE');
+    expect(db.review!.adoption).toMatchObject({ state: 'reserved', decision: 'apply' });
+    positioned.preview.mockResolvedValue({ hash: h2, accounts: [] });
+    expect(await t.flow.adopt(choice)).toMatchObject({ impact: { hash: h2 } });
+    const versionId = randomUUID();
+    positioned.apply.mockImplementationOnce(async () => {
+      Object.assign(t.answer, { decision: 'applied', versionId });
+      throw new Error('FUSION_REVIEW_UNAVAILABLE');
+    });
+    await expect(t.flow.confirmAdoption({ ...confirm, positionHash: h2 })).rejects.toThrow('FUSION_REVIEW_UNAVAILABLE');
+    const decision = positioned.apply.mock.calls[0][0];
+    expect(positioned.apply.mock.calls[2]).toEqual([decision, h2]);
+    positioned.receipt.mockResolvedValueOnce(versionId);
+    expect(await t.flow.adopt(choice)).toMatchObject({ state: 'recorded', versionId });
+    expect(positioned.receipt).toHaveBeenCalledWith(decision);
+    expect(db.review!.adoption).toMatchObject({ state: 'recorded', decision: 'apply', versionId });
+    expect(positioned.apply).toHaveBeenCalledTimes(3);
+  });
 
   it('without a split: round 1, one summary, proposes the revision to R14, never re-reviewed by the panel', async () => {
     const t = setup(call => call.phase === 'fusion_summary' ? revision('新目标') : opinion('major'));

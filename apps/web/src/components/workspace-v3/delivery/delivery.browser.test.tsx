@@ -20,15 +20,19 @@ const fixture = `
   const youtube = args.has('youtube');
   const scenario = args.get('scenario');
   const channel = scenario === 'x' ? 'x' : 'instagram';
+  let extra = false, revision = 1;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
     if (publicationIds.length !== 1 || publicationIds[0] !== '${id(6)}') throw Error('Wrong publication');
+    const absent = scenario === 'absent', last = scenario === 'last';
     const single = scenario === 'one', missing = scenario === 'missing', x = scenario === 'x';
-    return answer([{ id: publicationIds[0], revision: 1, platform: channel, manual: false,
-      reach: 1077, comments: 3, shares: missing ? null : 3, interactions: missing ? null : 56,
-      rate: missing ? null : 56 / 1077, includesSaves: !x, day7: 970, samples: single ? 1 : 6,
-      place: single ? null : 1, suggestion: 'opening',
-      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : 'views', adopted: 2 } }]);
+    return { refetch: async () => log.push('refetch'), ...answer([{ id: publicationIds[0], revision: scenario === 'stale' ? 2 : 1, platform: channel, manual: false,
+      reach: absent ? null : last ? 120 : 1077, comments: absent ? null : 3,
+      shares: missing || absent ? null : 3, interactions: missing || absent ? null : 56,
+      rate: missing || absent ? null : 56 / (last ? 120 : 1077), includesSaves: !x, day7: absent ? null : last ? 100 : 970,
+      samples: absent ? 0 : single ? 1 : 6,
+      place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
+      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } }]) };
   } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
@@ -49,15 +53,18 @@ const fixture = `
   trpc.growth.summary.useQuery = input => {
     const [, setVersion] = useSummaryState(0);
     refresh = () => setVersion(v => v + 1);
+    window.publishAnother = () => { extra = true; refresh(); };
     const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
-    return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
-      publications: reviewing || failed ? platforms.map(platform => ({
+    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries,
+      publications: reviewing || failed ? [...platforms.map(platform => ({
         id: platform === 'tiktok' ? '${id(9)}' : '${id(6)}', workItemId, platform,
-        revision: 1, publishedAt: scenario ? '2026-11-18T10:00:00Z' : args.has('clock') ? '2026-12-26T23:47:00Z' : null,
+        revision, publishedAt: scenario ? '2026-11-18T10:00:00Z' : args.has('clock') ? '2026-12-26T23:47:00Z' : null,
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
-      })) : [],
+      })), ...(extra ? [{ id: '${id(30)}', workItemId: '${id(31)}', revision: 1, platform: channel,
+        state: 'published', simulated: false, publishedAt: '2026-12-25T10:00:00Z' }] : [])] : [],
       slots: [
+        ...(extra ? [{ id: '${id(32)}', workItemId: '${id(31)}', revision: 1, title: '刚发出的作品', state: 'taken', plannedOn: '2026-12-25', platforms: [channel] }] : []),
         ...(alternate ? [{ id: '${id(14)}', workItemId: alternate.workItemId, revision: 1, title: '第三件作品', state: 'taken', plannedOn: '2026-12-28', platforms: ['instagram'] }] : []),
         { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : [channel] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
@@ -104,7 +111,7 @@ const fixture = `
         if (alternate && input.workItemId === nextWork.workItemId) await new Promise(resolve => window.finishFirst = resolve);
         return { copy: null };
       } },
-      summary: { invalidate: async () => { log.push('check'); refresh(); } }
+      summary: { invalidate: async () => { log.push('check'); if (scenario === 'stale') revision = 2; refresh(); } }
     }
   });
 `;
@@ -714,10 +721,11 @@ it.each(['full','missing','one','x'])('reviews a live-shaped %s publication acro
     await browserExpect(dialog).not.toContainText(/模拟发布|练习建议|已看成片/);
     if (scenario === 'one') {
       await browserExpect(dialog).toContainText('再发几条才能比较');
-      await browserExpect(dialog).not.toContainText(/排第|这条试的是/);
+      await browserExpect(dialog).not.toContainText(/排第|这条采纳过的建议/);
     } else {
       await browserExpect(dialog).toContainText('6 条里排第 1');
-      await browserExpect(dialog).toContainText('已采纳 2 条，实际做过几条还未核实');
+      await browserExpect(dialog).toContainText('这条采纳过的建议');
+      await browserExpect(dialog).toContainText('是否照做还未核实。同一做法已采纳 2 条');
     }
     const numbers = dialog.locator('dl').last().locator('dd');
     expect(await numbers.allTextContents()).toEqual(scenario === 'missing'
@@ -743,6 +751,52 @@ it.each(['full','missing','one','x'])('reviews a live-shaped %s publication acro
     await dialog.getByRole('button', { name: '确认采纳' }).click();
     await browserExpect(dialog).toContainText('已采纳 · 待验证');
     expect(await page.evaluate('window.deliveryLog[0]')).toMatchObject({ publicationId: id(6), variable: 'ending', metric: 'comments' });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('preserves the preview and identical retry when an unrelated publication arrives', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&slot=' + id(5));
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    await click('换一处试');
+    await dialog.getByRole('radio', { name: /结尾/ }).check();
+    await click('就试这一处');
+    await click('下一条就试它');
+    await page.evaluate('window.publishAnother()');
+    await browserExpect(page.getByText('刚发出的作品', { exact: true }).first()).toBeAttached();
+    await browserExpect(dialog).toContainText('观察评论数');
+    await click('确认采纳');
+    await browserExpect(dialog).toContainText('未收到明确回复');
+    await click('重试同一决定');
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[0]).toMatchObject({ variable: 'ending', publicationId: id(6) });
+    expect(saves[1]).toEqual(saves[0]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it.each(['stale','last','absent'])('handles %s publication results without a misleading success indicator', async scenario => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&slot=' + id(5) + '&scenario=' + scenario);
+    const dialog = page.getByRole('dialog');
+    if (scenario === 'stale') {
+      await dialog.getByRole('button', { name: '重新读取数据' }).click();
+      await browserExpect(dialog).toContainText('1,077 次播放');
+      expect(await page.evaluate('window.deliveryLog')).toEqual(['check','refetch']);
+    } else {
+      const top = dialog.locator('[data-first="false"]');
+      await browserExpect(top).toContainText(scenario === 'absent' ? '暂无数据' : '排第 6');
+      await browserExpect(dialog).toContainText(scenario === 'absent' ? '这条的观察指标暂无数据' : '这条现在 3 条评论');
+      await browserExpect(top.locator('strong').last()).toHaveCSS('border-top-width', scenario === 'absent' ? '0px' : '7px');
+      if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-' + scenario + '.png' });
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
