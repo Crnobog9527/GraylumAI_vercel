@@ -69,3 +69,25 @@ test('a capped or expiring first-month coupon is reported as a mismatch, never m
     assert.deepEqual((await run(patch)).problems, [[COUPON.id, 'redeem_by/max_redemptions']]);
   }
 });
+
+test('v2 builds only the 14 standard prices per channel with no legacy key or coupon', async () => {
+  const { PRICES_V2, apply } = await import('../pay-stripe-mp/catalog-core.mjs');
+  const { waffoMapping } = await import('../pay-stripe-mp/v2-mapping.mjs');
+  const calls = [];
+  const fake = async (method, path, body) => {
+    calls.push({method, path, body});
+    return null;
+  };
+  const state = await inspect(fake,2);
+  await apply(fake,state);
+  assert.equal(calls.some(c => c.path.includes('coupon')),false);
+  const created = calls.filter(c => c.method === 'POST' && c.path === '/prices').map(c => c.body);
+  assert.deepEqual(created.map(p => p.unit_amount),[19900,19900,199000,199000,59900,59900,599000,599000,2900,2610,9900,8910,6900,6900]);
+  assert.deepEqual(created.filter(p => p.recurring).map(p => p.recurring.interval),['month','year','month','year']);
+  assert.equal(new Set(created.map(p => p.lookup_key)).size,14);
+  assert.ok(created.every(p => p.metadata.graylum_offer === 'standard' && !PRICES.some(v => v.lookupKey === p.lookup_key)));
+  const ids = Object.fromEntries(PRICES_V2.map((p,i) => [p.lookupKey,'PROD_'+i]));
+  assert.match(waffoMapping('test',ids),/pricing_version/);
+  assert.throws(() => waffoMapping('test',{}));
+  assert.throws(() => waffoMapping('test',{...ids,[PRICES_V2[0].lookupKey]:'PROD_1'}));
+});

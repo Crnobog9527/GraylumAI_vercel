@@ -101,28 +101,52 @@ function couponProblem(coupon) {
   return products.length === 1 && products[0] === 'graylum_mp_gold' ? null : 'applies_to';
 }
 
-export async function inspect(stripe) {
-  const products = await Promise.all(PRODUCTS.map(async want => ({ want, found: await stripe('GET', `/products/${want.id}`) })));
+// Keep legacy products, prices and coupon intact. Even equal amounts have distinct tier refs.
+const packsV2 = [
+  { key: '2900', name: '2,900 积分', price: 2900, credits: 2900 },
+  { key: '9900', name: '9,900 积分', price: 9900, credits: 9900 },
+  { key: 'turbo', name: '数字人加量包 · Turbo 10 分钟', price: 6900, credits: 0 },
+];
+const productsV2 = [...PRODUCTS.slice(0, 2), ...packsV2.map(pack => ({
+  id: `graylum_mp_pack_${pack.key}`, level: `pack_${pack.key}`, name: `Graylum ${pack.name}`,
+}))];
+export const PRICES_V2 = [
+  ...PLAN_PRICES.filter(p => p.offer === 'standard').map(p => ({
+    ...p, amount: (p.level === 'pro' ? 19900 : 59900) * (p.cycle === 'yearly' ? 10 : 1),
+    lookupKey: `v2_${p.lookupKey}`,
+  })),
+  ...packsV2.flatMap(pack => ['pro', 'gold'].map(tier => ({
+    pack, tier, level: `pack_${pack.key}`, cycle: 'one_time', usage: 'package', offer: 'standard',
+    amount: memberPrice(pack.price, tier === 'gold' && pack.credits ? 90 : 100),
+    product: `graylum_mp_pack_${pack.key}`, lookupKey: `v2_graylum_mp_pack_${pack.key}_${tier}`,
+  }))),
+];
+
+export async function inspect(stripe, version = 1) {
+  if (![1, 2].includes(version)) throw new Error('Unknown catalog');
+  const wants = version === 2 ? PRICES_V2 : PRICES;
+  const catalog = version === 2 ? productsV2 : PRODUCTS;
+  const products = await Promise.all(catalog.map(async want => ({ want, found: await stripe('GET', `/products/${want.id}`) })));
   const byKey = new Map();
-  for (let i = 0; i < PRICES.length; i += 10) { // Stripe accepts at most 10 lookup keys per request.
-    const listed = await stripe('GET', '/prices', { limit: 10, lookup_keys: PRICES.slice(i, i + 10).map(p => p.lookupKey) });
+  for (let i = 0; i < wants.length; i += 10) { // Stripe accepts at most 10 lookup keys per request.
+    const listed = await stripe('GET', '/prices', { limit: 10, lookup_keys: wants.slice(i, i + 10).map(p => p.lookupKey) });
     for (const price of listed?.data ?? []) byKey.set(price.lookup_key, price);
   }
-  const prices = PRICES.map(want => ({ want, found: byKey.get(want.lookupKey) ?? null }));
-  const coupon = await stripe('GET', `/coupons/${COUPON.id}`, { 'expand[]': 'applies_to' });
+  const prices = wants.map(want => ({ want, found: byKey.get(want.lookupKey) ?? null }));
+  const coupon = version === 2 ? null : await stripe('GET', `/coupons/${COUPON.id}`, { 'expand[]': 'applies_to' });
   const problems = [
     ...products.filter(p => p.found).map(p => [p.want.id, productProblem(p.found, p.want)]),
     ...prices.filter(p => p.found).map(p => [p.want.lookupKey, priceProblem(p.found, p.want)]),
     ...(coupon ? [[COUPON.id, couponProblem(coupon)]] : []),
   ].filter(([, problem]) => problem);
-  return { products, prices, coupon, problems };
+  return { products, prices, coupon, problems, version };
 }
 
 export function report(state) {
   const line = (name, found) => console.log(`${found ? 'exists ' : 'MISSING'}  ${name}`);
   for (const p of state.products) line(p.want.id, p.found);
   for (const p of state.prices) line(`${p.want.lookupKey} (${p.want.amount})`, p.found);
-  line(COUPON.id, state.coupon);
+  if (state.version !== 2) line(COUPON.id, state.coupon);
   for (const [name, problem] of state.problems) console.log(`MISMATCH ${name}: ${problem}`);
 }
 
@@ -140,7 +164,7 @@ export async function apply(stripe, state) {
       metadata: { graylum_catalog: 'pay-stripe-mp', graylum_offer: p.want.offer, graylum_usage: p.want.usage } },
     `graylum-mp-price-${p.want.lookupKey}`);
   }
-  if (!state.coupon) {
+  if (state.version !== 2 && !state.coupon) {
     await stripe('POST', '/coupons', { id: COUPON.id, amount_off: COUPON.amountOff, currency: 'usd', duration: 'once',
       name: 'Gold first month', applies_to: { products: ['graylum_mp_gold'] }, metadata: { graylum_catalog: 'pay-stripe-mp' } },
     `graylum-mp-coupon-${COUPON.id}`);
