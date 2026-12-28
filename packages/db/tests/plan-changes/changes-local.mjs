@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {registerHooks} from 'node:module';
 import {Client} from 'pg';
+import {reviewGuards} from '../platform-position/replay.mjs';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {brand} from '../platform-position/delivery.mjs';
@@ -16,7 +17,7 @@ const query=(sql,args=[])=>c.query(sql,args);
 const scalar=async(sql,args=[])=>Object.values((await query(sql,args)).rows[0])[0];
 const day=n=>scalar("select ((now() at time zone 'UTC')::date+$1::int)::text",[n]);
 try {
-  const sql=read('packages/db/migrations/0599_plan_changes.sql');
+  const sql=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards();
   const catalog=()=>scalar(`select jsonb_object_agg(p.oid::regprocedure::text,pg_get_functiondef(p.oid))
     from pg_proc p where p.pronamespace='public'::regnamespace and starts_with(p.proname,'growth_')`);
   await query(sql);
@@ -305,7 +306,7 @@ try {
   const {workItemId,slot:taken}=await makeWork();
   const pub=await scalar(`insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
      values($1,$2,$3,'youtube','manual','published',now()) returning id`,[a,businessId,workItemId]);
-  const accept=async slot=>call('decide_review',{businessId,requestId:id(),publicationId:pub,variable:'opening',decision:'accepted',
+  const accept=async slot=>call('decide_review',{businessId,requestId:id(),publicationId:pub,expectedPublicationRevision:1,variable:'opening',decision:'accepted',
     target:{kind:'slot',id:slot,expectedRevision:await slotRev(slot),contentVersionId:null,copyVersionId:null},
     change:'缩短开头',metric:'views',basis:{watchedVideo:false,comparedPosts:1,asOf:new Date().toISOString(),facts:[]}});
   const pending=await prepare(await advance([await skip(slotId)]));

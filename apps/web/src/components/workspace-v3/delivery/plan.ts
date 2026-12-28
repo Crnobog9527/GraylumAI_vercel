@@ -101,7 +101,7 @@ export function decision(facts: GrowthSummary, pub: GrowthPublication, target: S
     throw new Error('PLAN_CHANGED');
   }
   return reviewDecideInput.parse({
-    requestId, businessId: facts.businessId, publicationId: pub.id, variable,
+    requestId, businessId: facts.businessId, publicationId: pub.id, expectedPublicationRevision: pub.revision, variable,
     change: suggestionsByPart[variable][1], metric: watch(pub.platform, variable),
     lessonId: null, decision: target ? 'accepted' : 'rejected',
     basis: { watchedVideo: false, comparedPosts: 0, asOf: facts.asOf, facts: [] },

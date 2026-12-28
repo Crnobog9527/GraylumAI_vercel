@@ -25,7 +25,7 @@ export function decideOpening(context: Context, pub: GrowthPublication, target: 
   }
   // No fabricated platform observations or real watch evidence. No existing lesson is altered.
   return reviewDecideInput.parse({
-    requestId: input.requestId, businessId: input.businessId, publicationId: pub.id, variable: 'opening',
+    requestId: input.requestId, businessId: input.businessId, publicationId: pub.id, expectedPublicationRevision: pub.revision, variable: 'opening',
     change: OPENING_CHANGE, metric: 'views', lessonId: null, decision: input.decision,
     basis: { watchedVideo: false, comparedPosts: 0, asOf: input.asOf, facts: [] },
     target: accepted ? { kind: 'slot', id: target.id, expectedRevision: target.revision, contentVersionId: null, copyVersionId: null } : null,

@@ -37,7 +37,7 @@ try {
   await receipt(jobId, { state: 'completed', results: { [m.connections.tiktok]: { status: 'published', url: 'https://example.com/v' } } });
   const lessonId = randomUUID();
   await run('save_lesson', m, { change: { op: 'add', lessonId, platform: null, statement: 'say the result first' } });
-  await run('decide_review', m, { publicationId: p.id, variable: 'opening', change: 'say the result first', metric: 'impressions',
+  await run('decide_review', m, { publicationId: p.id, expectedPublicationRevision: (await parse()).publications.find(x => x.id === p.id).revision, variable: 'opening', change: 'say the result first', metric: 'impressions',
     basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted', target: { kind: 'slot', id: slotId, expectedRevision: 1, contentVersionId: null, copyVersionId: null }, lessonId: null });
   const full = await parse();
   assert.deepEqual([full.goals.length, full.slots.length, full.publications.length, full.tries.length, full.undated.length], [2, 1, 2, 1, 1]);
@@ -52,5 +52,15 @@ try {
   assert.equal(facts.tries[0].targetSlotId, slotId);
   assert.equal(await v('SELECT count(*)::int v FROM growth_publications WHERE simulated', []), 1);
   report.checks.push('the coach is told the same facts');
+  await db.client.query(`INSERT INTO growth_tries(actor_id,business_id,platform,variable,change,metric,basis,state,decided_at)
+    SELECT $1,$2,'x','opening','start strong','impressions','{}','accepted',now()+interval '1 second' FROM generate_series(1,101)`,
+    [m.a,m.business]);
+  await db.client.query(`INSERT INTO growth_lessons(id,actor_id,business_id,platform,statement,origin,updated_at)
+    SELECT gen_random_uuid(),$1,$2,'x','ask a question','review',now()+interval '1 second' FROM generate_series(1,201)`,
+    [m.a,m.business]);
+  const crowded = coachFacts(await parse(), 'x');
+  assert.ok(crowded.tries.some(t => t.targetSlotId === slotId));
+  assert.ok(crowded.lessons.some(l => l.id === lessonId && l.chosenByUser));
+  report.checks.push('current trial and manual choice survive both database and coach limits');
 } catch (error) { report.failed = String(error.stack ?? error); process.exitCode = 1; }
 finally { await db.close(); console.log(JSON.stringify(report, null, 2)); }

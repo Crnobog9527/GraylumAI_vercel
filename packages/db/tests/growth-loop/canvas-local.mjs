@@ -68,7 +68,7 @@ try {
     await save(body);
     assert.deepEqual(await reopen(m, m.business), versions);
     const change = 'Ask a question first';
-    const decision = { publicationId: pub.id, variable: 'opening', change, metric: 'views',
+    const decision = { publicationId: pub.id, expectedPublicationRevision: pub.revision, variable: 'opening', change, metric: 'views',
       basis: { watchedVideo: false, comparedPosts: 0, asOf: new Date().toISOString(), facts: [] }, decision: 'accepted', lessonId: null };
     const target = { kind: 'slot', id: next, expectedRevision: 1, contentVersionId: null, copyVersionId: null };
     const decide = (snapshot, extra = {}) => run('decide_review', m, { ...decision, target: snapshot, ...extra });

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {Client} from 'pg';
+import {reviewGuards} from '../platform-position/replay.mjs';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {rpc,closeAccount} from '../erasure-b2a/cases.mjs';
 import {preview,erase} from '../content-erasure/cases.mjs';
@@ -9,7 +10,7 @@ import {v2} from '../work-versions/recovery-fixture.mjs';
 
 const env=await localDb();
 const db=env.client;
-const install=read('packages/db/migrations/0599_plan_changes.sql');
+const install=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards();
 try {
   await db.query(install);
   const replay=read('packages/db/migrations/0598_work_versions.sql');
@@ -161,7 +162,7 @@ try {
       values($1,$2,$3,$4,'manual','published',now()) returning id`,a,b,work,platform);
     return {work,pub:pub.id};
   };
-  const accept=(publicationId,target,variable='opening')=>write('decide_review',{publicationId,decision:'accepted',
+  const accept=(publicationId,target,variable='opening')=>write('decide_review',{publicationId,expectedPublicationRevision:1,decision:'accepted',
     target,variable,change:'先说清楚问题',metric:'impressions',basis:{watchedVideo:false,comparedPosts:1,asOf:new Date().toISOString(),facts:[]}});
   const openSlot={kind:'slot',id:slotId,expectedRevision:1,contentVersionId:null,copyVersionId:null};
   const trial=id=>one('select * from growth_tries where id=$1',id);
@@ -304,7 +305,7 @@ try {
   });
   await check('X1 durable managed plan edits and adoption cannot be repeated after 31 days',async()=>{
     const {pub}=await source();
-    const req={requestId:id(),publicationId:pub,decision:'accepted',target:openSlot,variable:'opening',
+    const req={requestId:id(),publicationId:pub,expectedPublicationRevision:1,decision:'accepted',target:openSlot,variable:'opening',
       change:'换个开头',metric:'impressions',basis:{watchedVideo:false,comparedPosts:1,asOf:new Date().toISOString(),facts:[]}};
     const trial=await write('decide_review',req);
     const cmd={stageId,expectedPlanRevision:1,requestId:id(),changes:[{op:'add',slotId:id(),

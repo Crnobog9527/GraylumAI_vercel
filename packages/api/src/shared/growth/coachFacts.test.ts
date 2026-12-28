@@ -104,7 +104,7 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
     summary.slots = Array.from({ length: 200 }, (_, n) => slot(n, n < 100 ? '2026-12-20' : '2026-12-10', { ...WORDS.mixed, title: long('标题 title ', 200), direction: long('方向', 80) }));
     summary.publications = Array.from({ length: 200 }, (_, n) => sent(n, 'x'));
     summary.lessons = Array.from({ length: 200 }, (_, n) => lesson(n, long('经验 lesson ', 300)));
-    summary.tries = Array.from({ length: 60 }, (_, n) => ({ ...summary.tries[0]!, id: id(800 + n), change: long('改动 change ', 300) }));
+    summary.tries = Array.from({ length: 60 }, (_, n) => ({ ...summary.tries[0]!, id: id(800 + n), targetSlotId: id(1000 + n), change: long('改动 change ', 300) }));
   }, facts => {
     expect(facts.published).toEqual({ works: 200, publications: 200, atLeast: true });
     expect(facts.omitted).toEqual({ slots: 188, tries: 48, lessons: 180 });
@@ -115,6 +115,19 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
 ];
 
 describe('coach facts', () => {
+  it('keeps manually enabled lessons and current targets beyond both cutoffs', () => {
+    const summary = account('zh');
+    summary.lessons = Array.from({ length: 45 }, (_, i) => lesson(i, '重点', { choice: i >= 21 ? 'on' : 'auto' }));
+    summary.tries = Array.from({ length: 16 }, (_, i) => ({
+      ...summary.tries[0]!, id: id(800 + i), targetSlotId: i === 14 ? id(502) : null,
+      targetWorkItemId: i === 15 ? id(301) : id(900 + i),
+    }));
+    const facts = coachFacts(summary, 'tiktok');
+    expect(facts.lessons.filter(l => l.chosenByUser)).toHaveLength(24);
+    expect(facts.tries.map(t => t.id)).toEqual(expect.arrayContaining([id(814), id(815)]));
+    expect(facts.omitted.lessons).toBe(45 - facts.lessons.length);
+    expect(facts.omitted.tries).toBe(16 - facts.tries.length);
+  });
   const langs: Lang[] = ['zh', 'en', 'mixed'];
   const cases = SCENARIOS.flatMap(([name, change, check]) => langs.map(lang => ({ name, lang, change, check })));
   it.each(cases)('$name ($lang)', ({ lang, change, check }) => {
