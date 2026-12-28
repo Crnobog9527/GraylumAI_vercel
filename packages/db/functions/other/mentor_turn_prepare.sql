@@ -13,7 +13,7 @@ BEGIN
   SELECT * INTO d FROM opc_drafts WHERE actor_id = a AND session_id = s;
   IF d.draft_id IS NULL THEN RETURN jsonb_build_object('source', jsonb_build_object('allowed', false)); END IF;
   -- Only a draft with a source pays for the whole chain, as turn_open requires.
-  IF EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE draft_id = d.draft_id)
+  IF EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership<>'delivery' AND draft_id = d.draft_id)
     OR EXISTS (SELECT 1 FROM opc_draft_businesses db JOIN opc_businesses b ON b.id = db.business_id
       WHERE db.draft_id = d.draft_id AND b.current_source_version_id IS NOT NULL) THEN
     source := mentor_source_check(a, s);

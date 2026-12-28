@@ -11,6 +11,7 @@ AS $function$
 DECLARE d opc_drafts;p artifact_projects;r artifact_rounds;v artifact_versions;rv artifact_requests;prior artifact_requests;
  request jsonb;diff jsonb;applied jsonb;
 BEGIN
+ IF p_action='apply' THEN PERFORM growth_position_fence(p_actor_id,NULL,p_draft_id,NULL); END IF;
  -- 0324 archived business guard
  IF p_action NOT IN ('read','latest') THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',p_draft_id)); END IF;
 
@@ -24,7 +25,7 @@ BEGIN
  IF NOT bill2_scope_allowed(p_actor_id,jsonb_build_object('kind','positioning_draft','draftId',p_draft_id)) THEN
   RAISE EXCEPTION 'REPORT_REVISION_DENIED'; END IF;
  -- Account strategy drafts keep their own edit flow and lock order (0135).
- IF EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE draft_id=d.draft_id) THEN RAISE EXCEPTION 'REPORT_REVISION_UNSUPPORTED'; END IF;
+ IF EXISTS(SELECT 1 FROM opc_account_strategy_drafts WHERE ownership='revision' AND draft_id=d.draft_id) THEN RAISE EXCEPTION 'REPORT_REVISION_UNSUPPORTED'; END IF;
  SELECT * INTO p FROM artifact_projects WHERE id=d.project_id AND actor_id=p_actor_id FOR UPDATE;
  IF p.id IS NULL THEN RAISE EXCEPTION 'REPORT_REVISION_DENIED'; END IF;
  IF p.erased_at IS NOT NULL OR p.content_deleted_at IS NOT NULL THEN RAISE EXCEPTION 'CONTENT_ERASED'; END IF;
@@ -98,6 +99,10 @@ BEGIN
  IF artifact_hash(diff) IS DISTINCT FROM rv.response->>'diffHash' OR p_expected_diff_hash IS DISTINCT FROM rv.response->>'diffHash' THEN
   RAISE EXCEPTION 'REPORT_REVISION_STALE'; END IF;
  IF NOT report_body_complete(rv.payload->>'body',r.workflow->'reportGeneration') THEN RAISE EXCEPTION 'REPORT_NOT_COMPLETE'; END IF;
+ IF EXISTS(SELECT FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id
+  WHERE m.draft_id=p_draft_id AND o.strategy_version=1)
+  AND current_setting('graylum.position_review',true) IS DISTINCT FROM rv.request_id::text
+ THEN RAISE EXCEPTION 'REPORT_POSITION_PREVIEW_REQUIRED'; END IF;
  applied:=report_revision_apply_core(p_actor_id,d,p,r,rv);
  INSERT INTO artifact_requests(project_id,request_id,round_id,action,payload,response)
   VALUES(p.id,p_request_id,(applied->>'roundId')::uuid,'report_revision_apply',request,applied);

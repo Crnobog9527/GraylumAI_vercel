@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { PlatformPosition } from "@/components/workspace-v3/platform-position";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ export function SavedReportEditor({ draftId, projectId, versionId, body, view, b
   const [restored, setRestored] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ businessId: string; revisionId: string; diffHash: string }>();
   const [done, setDone] = useState(false);
   const proposed = useRef<PendingRequest | null>(null);
   const applied = useRef<PendingRequest | null>(null);
@@ -50,8 +52,8 @@ export function SavedReportEditor({ draftId, projectId, versionId, body, view, b
     const kept = readDraft(projectId, versionId);
     if (kept !== null && kept !== original) { setDraft(kept); setRestored(true); }
   }, [projectId, versionId, original]);
-  const change = (text: string) => { setDraft(text); writeDraft(projectId, versionId, text); };
-  const leave = () => { setDraft(null); setRestored(false); setAsking(false); setProblem(null); clearDraft(projectId, versionId); };
+  const change = (text: string) => { setPreview(undefined); setDraft(text); writeDraft(projectId, versionId, text); };
+  const leave = () => { setPreview(undefined); setDraft(null); setRestored(false); setAsking(false); setProblem(null); clearDraft(projectId, versionId); };
 
   const finalize = async () => {
     if (draft === null || working || !editorChanged({ body }, draft)) return;
@@ -59,6 +61,10 @@ export function SavedReportEditor({ draftId, projectId, versionId, body, view, b
     const first = proposed.current = requestFor(proposed.current, [versionId, "propose", text], () => crypto.randomUUID());
     try {
       const revision = await propose.mutateAsync({ draftId, requestId: first.requestId, sourceVersionId: versionId, body: text, fields: {} });
+      if (revision.positionBusinessId) {
+        setPreview({ businessId: revision.positionBusinessId, revisionId: revision.revisionId, diffHash: revision.diffHash });
+        return;
+      }
       const second = applied.current = requestFor(applied.current, [revision.revisionId, revision.diffHash, "apply"], () => crypto.randomUUID());
       await apply.mutateAsync({ draftId, revisionId: revision.revisionId, requestId: second.requestId, expectedDiffHash: revision.diffHash });
       proposed.current = applied.current = null;
@@ -93,7 +99,10 @@ export function SavedReportEditor({ draftId, projectId, versionId, body, view, b
     <div className={resultStyles.consentActions}>
       {asking ? <>
         <p>{SAVED_EDIT_TEXT.ask}</p>
-        <Button disabled={busy || working || !canFinalize} onClick={() => void finalize()}>{SAVED_EDIT_TEXT.confirm}</Button>
+        {preview ? <PlatformPosition businessId={preview.businessId} disabled={busy || working || !canFinalize}
+          report={{ action: 'review', draftId, revisionId: preview.revisionId, diffHash: preview.diffHash }}
+          onSaved={() => { leave(); setDone(true); }} /> :
+          <Button disabled={busy || working || !canFinalize} onClick={() => void finalize()}>{SAVED_EDIT_TEXT.confirm}</Button>}
         <Button variant="outline" disabled={working} onClick={() => setAsking(false)}>{SAVED_EDIT_TEXT.back}</Button>
       </> : draft !== null ? <>
         <Button disabled={busy || !canFinalize} onClick={() => { setProblem(null); setAsking(true); }}>{SAVED_EDIT_TEXT.save}</Button>

@@ -32,7 +32,10 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const platform = view.platform === 'all' ? slot.platforms[0] : view.platform;
+  const [pick, choose] = useState('');
+  const multi = !!facts.bindings && view.platform === 'all' && slot.platforms.length > 1;
+  const platform = view.platform !== 'all' ? view.platform : multi
+    ? slot.platforms.find(p => p === (pick || facts.primaryPlatform)) : slot.platforms[0];
   const video = slot.platforms.includes('youtube');
   async function create() {
     const text = title.trim();
@@ -41,11 +44,17 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
     setSaving(true);
     setIssue('');
     try {
-      if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
+      const bindingId = facts.bindings?.[platform];
+      if (facts.bindings && (!bindingId || facts.goals.find(g => g.platform === platform)?.bindingId !== bindingId)) {
+        setIssue('请先回到定位画布，核对这个平台的定位并重新确认目标。');
+        return;
+      }
+      const signature = JSON.stringify([text, platform, bindingId]);
+      if (request.current?.text !== signature) request.current = { text: signature, id: crypto.randomUUID() };
       const origin = location.href;
       await start.mutateAsync({
         businessId: facts.businessId, platform, slotId: slot.id, expectedRevision: revision,
-        requestId: request.current.id, title: text,
+        requestId: request.current.id, title: text, ...(bindingId ? { bindingId } : {}),
       });
       await utils.growth.summary.invalidate({ businessId: facts.businessId });
       if (mounted.current && location.href === origin) open('works', slot.id);
@@ -61,6 +70,11 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
     <div className={s.details}>
       <small><CalendarDays size={14} /> {displayDate(slot.plannedOn)} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
+      {multi && !slot.workItemId && !readOnly && <label>这篇稿的主平台
+        <select value={platform ?? ''} disabled={saving} onChange={e => choose(e.target.value)}>
+          <option value="" disabled>请选择主平台</option>
+          {slot.platforms.map(p => <option key={p} value={p}>{PLATFORMS[p].name}</option>)}
+        </select></label>}
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
       {video && <p>自录视频 · YouTube 只支持视频。
         {!readOnly && !slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}

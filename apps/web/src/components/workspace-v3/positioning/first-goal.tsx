@@ -14,7 +14,7 @@ type Context = {
   positioningVersionId: string | null;
   currentVersionId: string | null;
   subscribed: boolean;
-  summary: Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'asOf'>;
+  summary: Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'asOf' | 'bindings'>;
 };
 type Command = ReturnType<typeof goalsAcceptInput.parse>;
 type Props = Context & {
@@ -34,18 +34,20 @@ export function firstGoal(context: Context, total: number, requestId: string) {
   const { businessId, platform, summary, timeZone, positioningVersionId } = context;
   if (!context.subscribed || !positioningVersionId || positioningVersionId !== context.currentVersionId ||
       businessId !== summary.businessId || summary.stage || summary.goals.length) return null;
+  const bindingId = summary.bindings?.[platform];
+  if (summary.bindings && !bindingId) return null;
   const template = firstWeeks(platform);
   if (!Number.isSafeInteger(total) || total < 10 || total > 1_000_000_000 || total % 10 !== 0) return null;
   return goalsAcceptInput.parse({
     businessId, requestId, stage: { number: 1, startsOn: localDate(summary.asOf, timeZone), timeZone, expectedRevision: 0 },
-    goals: [{ platform, expectedVersion: 0, positioningVersionId, weeks: reviseWeeks(template, total, 1),
+    goals: [{ platform, ...(bindingId ? { bindingId } : {}), expectedVersion: 0, positioningVersionId, weeks: reviseWeeks(template, total, 1),
       source: total === goalTotal(template) ? 'suggested' : 'user' }],
   });
 }
 
 export function FirstGoal(props: Props) {
   const { platform, positioningVersionId, timeZone } = props;
-  const scope = [props.businessId, platform, positioningVersionId, timeZone, props.subscribed].join(':');
+  const scope = [props.businessId, platform, positioningVersionId, props.summary.bindings?.[platform], timeZone, props.subscribed].join(':');
   return <GoalDraft key={scope} {...props} />;
 }
 
@@ -66,6 +68,7 @@ function GoalForm(props: Props & { initial: number; total: string; setTotal: (s:
   if (!props.positioningVersionId || props.positioningVersionId !== props.currentVersionId || props.businessId !== summary.businessId)
     return <p>请先确认当前账号的最新定位报告。</p>;
   if (summary.stage || summary.goals.length || status === 'saved') return <p role="status">已有目标，请查看当前计划。</p>;
+  if (summary.bindings && !summary.bindings[platform]) return <p>请先在「平台分工与定位」确认这个平台的定位。</p>;
   const valid = /^\d{1,10}$/.test(total) && Number(total) >= 10 && Number(total) <= 1_000_000_000 && Number(total) % 10 === 0;
   const weeks = reviseWeeks(firstWeeks(platform), valid ? Number(total) : initial, 1);
   const start = localDate(summary.asOf, timeZone);

@@ -10,6 +10,7 @@ CREATE OR REPLACE FUNCTION public.opc_account_ui_change(p_actor_id uuid, p_reque
 AS $function$
 DECLARE saved opc_library_requests;payload jsonb;state opc_account_ui;result jsonb;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,NULL,p_account_project_id);
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('projectId',p_account_project_id)); END IF;
 
@@ -24,7 +25,12 @@ BEGIN
   AND opc_source_allowed(p_actor_id,a.source_version_id) FOR UPDATE OF a;
  IF NOT FOUND THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  SELECT * INTO state FROM opc_account_ui WHERE actor_id=p_actor_id AND account_project_id=p_account_project_id FOR UPDATE;
- IF FOUND THEN
+ IF EXISTS(SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id WHERE ac.project_id=p_account_project_id AND o.strategy_version=1) THEN
+  IF coalesce(state.revision,1)<>p_expected_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
+  PERFORM growth_save_profile(p_actor_id,(SELECT business_id FROM opc_accounts WHERE project_id=p_account_project_id),
+   p_account_project_id,p_request_id,jsonb_build_object('name',trim(p_name)));
+  SELECT * INTO state FROM opc_account_ui WHERE actor_id=p_actor_id AND account_project_id=p_account_project_id;
+ ELSIF state.account_project_id IS NOT NULL THEN
   IF state.revision<>p_expected_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
   UPDATE opc_account_ui SET display_name=trim(p_name),revision=revision+1
    WHERE actor_id=p_actor_id AND account_project_id=p_account_project_id RETURNING * INTO state;

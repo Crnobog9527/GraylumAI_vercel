@@ -39,6 +39,9 @@ BEGIN
   END LOOP;
  END LOOP;
  PERFORM set_config('graylum.report_revision',rv.request_id::text,true);
+ IF current_setting('graylum.position_review',true)=rv.request_id::text THEN
+  PERFORM set_config('graylum.position_round',nr::text,true);
+ END IF;
  result:=artifact_transition(a,p.module_id,p.skill_id,'publish',p.id,nr,gen_random_uuid(),
   jsonb_build_object('reviewRevisionId',rv.request_id));
  PERFORM set_config('graylum.report_revision','',true);

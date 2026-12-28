@@ -14,7 +14,9 @@ AS $function$
 
 -- R9 account proof
 
-DECLARE entry record; n bigint; total bigint:=(SELECT count(*) FROM opc_data_events WHERE actor_id=p_profile_id)
+DECLARE entry record; n bigint; total bigint:=(SELECT count(*) FROM growth_account_profile_versions WHERE actor_id=p_profile_id)
+  +(SELECT count(*) FROM growth_strategy_bindings WHERE actor_id=p_profile_id)
+  +(SELECT count(*) FROM opc_data_events WHERE actor_id=p_profile_id)
   +(SELECT count(*) FROM fusion_call_outputs WHERE actor_id=p_profile_id)+(SELECT count(*) FROM fusion_reviews WHERE actor_id=p_profile_id)+(SELECT count(*) FROM fusion_compares WHERE actor_id=p_profile_id)
   +(SELECT count(*) FROM runtime_session_results WHERE actor_id=p_profile_id)
   +(SELECT count(*) FROM runtime_session_names WHERE actor_id=p_profile_id)

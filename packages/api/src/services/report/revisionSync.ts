@@ -41,6 +41,7 @@ const errors: Record<string, 'FORBIDDEN' | 'CONFLICT' | 'BAD_REQUEST'> = {
   REPORT_REVISION_INVALID: 'BAD_REQUEST',
   REPORT_REVISION_REQUIRED: 'BAD_REQUEST',
   REPORT_NOT_COMPLETE: 'BAD_REQUEST',
+  REPORT_POSITION_PREVIEW_REQUIRED: 'CONFLICT',
   REPORT_REVISION_STALE: 'CONFLICT',
   REPORT_REVISION_DECIDED: 'CONFLICT',
   REPORT_REQUEST_CONFLICT: 'CONFLICT',
@@ -97,6 +98,7 @@ export type ReportRevisionDiff = {
     fields: Array<{ fieldId: string; fieldTitle: string; before: FieldState; after: FieldState }> }>;
 };
 export type ReportRevision = {
+  positionBusinessId?: string;
   revisionId: string;
   draftId: string;
   sourceVersionId: string;

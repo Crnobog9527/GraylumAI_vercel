@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { PlatformPosition } from "@/components/workspace-v3/platform-position";
 import { trpc } from "@/trpc/client";
 import { platformName } from "@/components/publish-monitor/labels";
 import { Button } from "@/components/ui/button";
@@ -134,13 +135,17 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
         <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
         <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>
       </> : <>
-        <p><strong>看着没问题，就定稿</strong>报告会存进资料库里{platform ? `你的 ${platformName(platform)} 账号` : "你选的账号"}。</p>
+        {doc.choices?.positionBusinessId ? <p>这份报告将成为新的品牌定位，请先核对各平台的变化。</p> :
+        <p><strong>看着没问题，就定稿</strong>报告会存进资料库里{platform ? `你的 ${platformName(platform)} 账号` : "你选的账号"}。</p>}
         <Button variant="outline" disabled={busy || working}
           onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
           {REPORT_DOC_TEXT.edit}</Button>
+        {doc.choices?.positionBusinessId ? <PlatformPosition key={doc.bodyHash} businessId={doc.choices.positionBusinessId}
+          report={{action: 'publish', executionId, bodyHash: doc.bodyHash, revision: doc.revision, include: []}}
+          disabled={busy || working || !doc.candidate} /> :
         <Button disabled={busy || working || !canFinalize(doc, false)}
           onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
-          {REPORT_DOC_TEXT.finalize}</Button>
+          {REPORT_DOC_TEXT.finalize}</Button>}
       </>}
   </>;
   const length = draft === null ? 0 : reportLength(draft.text);
