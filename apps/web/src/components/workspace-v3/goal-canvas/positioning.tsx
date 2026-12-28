@@ -6,6 +6,7 @@ import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draf
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
+import { useGoalReads } from '../account-reads';
 import { PlatformPosition } from '../platform-position';
 import { needsReconfirmation } from '../platform-position/goals';
 import { LocalPlan } from './local-plan';
@@ -123,7 +124,7 @@ function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPagePr
 }
 
 export function Positioning({ facts, canSwitch = false }: Pick<LoopPageProps, 'facts'> & { canSwitch?: boolean }) {
-  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
+  const { brands } = useGoalReads();
   if (brands.isError) return <p role="alert">暂时无法核对定位。
     <button className={s.link} onClick={() => void brands.refetch()}>重试</button></p>;
   if (!brands.isFetchedAfterMount) return <p role="status">正在核对这个账号的定位…</p>;

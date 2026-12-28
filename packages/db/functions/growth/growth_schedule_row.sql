@@ -10,7 +10,7 @@ AS $function$
 DECLARE d growth_schedule_drafts; v growth_platform_versions; prior growth_platform_versions; o growth_work_origins;
  a uuid:=t.actor_id; b uuid:=t.business_id; w uuid:=t.work_item_id; stamp jsonb; safe_text boolean;
  valid_position boolean; locked boolean; stale boolean; problems text[]:='{}'; proposed jsonb; fields jsonb;
- at_time timestamptz; token text; discard boolean:=change->>'action'='discard'; media_ok boolean;
+ at_time timestamptz; token text; discard boolean:=change->>'action'='discard'; media_ok boolean; brand uuid;
 BEGIN
  SELECT * INTO STRICT o FROM growth_work_origins WHERE work_item_id=w;
  -- An unconsumed draft keeps its original batch until explicit adoption. A removed
@@ -20,14 +20,15 @@ BEGIN
   ORDER BY draft.batch DESC LIMIT 1;
  IF d.batch<t.batch THEN d.revision:=0; END IF;
  SELECT * INTO v FROM growth_platform_versions WHERE target_id=t.id AND id=t.selected_id AND erased_at IS NULL;
- valid_position:=growth_position_valid(a,b,t.account_project_id,t.binding_id)
-  AND EXISTS(SELECT FROM opc_businesses WHERE id=b AND current_source_version_id=o.brand_version_id);
+ -- The binding in use decides. growth_position_valid already ties it to the current brand version.
+ valid_position:=growth_position_valid(a,b,t.account_project_id,t.binding_id);
+ SELECT brand_version_id INTO brand FROM growth_strategy_bindings WHERE id=t.binding_id;
  safe_text:=v.id IS NOT NULL AND growth_platform_text_allowed(a,v.id) IS TRUE
-  AND v.form=t.form AND v.binding_id=t.binding_id AND v.brand_version_id=o.brand_version_id;
+  AND v.form=t.form AND v.binding_id=t.binding_id AND v.brand_version_id=brand;
  media_ok:=safe_text AND growth_media_allowed(t,v.assets) IS TRUE;
  locked:=growth_target_locked(w,t.platform) OR EXISTS(SELECT FROM growth_target_snapshots WHERE target_id=t.id AND batch=t.batch);
  stamp:=jsonb_build_object('manifestRevision',o.revision,'revision',t.revision,'bindingId',t.binding_id,'form',t.form,
-  'sessionId',t.target_session_id,'brandId',o.brand_version_id,'selectedId',t.selected_id,'version',v.version,
+  'sessionId',t.target_session_id,'brandId',brand,'selectedId',t.selected_id,'version',v.version,
   'sources',CASE WHEN safe_text THEN v.dependencies->'sources' END,'rootId',CASE WHEN safe_text THEN v.root_id END,
   'assets',CASE WHEN media_ok THEN v.assets END,'mediaOk',media_ok,'readable',safe_text);
  stale:=d.state='active' AND (d.batch<>t.batch OR d.basis<>stamp OR d.zone<>z OR

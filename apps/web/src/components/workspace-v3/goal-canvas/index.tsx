@@ -2,10 +2,11 @@
 'use client';
 
 import { displayDate, monthDay } from '../display-date';
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
+import { AccountReads, useGoalReads } from '../account-reads';
 import { directionColor } from '../positioning/month-grid';
 import { PlanMonth } from './plan-month';
 import { planSlots } from '../delivery/plan';
@@ -100,13 +101,22 @@ function progressPercent(goals: Goals) {
   return Math.floor(100 * Math.min(...ratios));
 }
 
+// The parallel check belongs to the initial view only. Opening positioning or
+// returning from a different stage still needs a fresh ownership check.
+function RecheckBrands({ children }: { children: ReactNode }) {
+  const reads = useGoalReads();
+  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
+  return <AccountReads.Provider value={{ ...reads, brands }}>{children}</AccountReads.Provider>;
+}
+
 function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
   const { facts, view: { platform } } = page;
   const coach = coachFacts(facts, platform);
   const stage = coach.stage;
   const current = Math.min(stage?.number ?? 0, phases.length - 1);
   const startedWithoutPlan = useRef(!facts.stage?.planRevision);
-  const [focus, setFocus] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>();
+  const Section = focus === undefined ? Fragment : RecheckBrands;
   const [history, setHistory] = useState(false);
   const selected = focus ?? current;
   const goals = coach.goal?.platforms.filter(row => platform === 'all' || row.platform === platform) ?? [];
@@ -156,7 +166,7 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
       })}
     </ol>
     {selected !== current && <button className={s.link} onClick={() => setFocus(null)}>返回当前阶段</button>}
-    {selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> :
+    <Section key={focus ?? "current"}>{selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> :
       <Positioning facts={facts} canSwitch={page.view.canSwitch} />) :
       <div className={s.columns}>
         <section className={s.chapter}>
@@ -175,18 +185,17 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
           <section><h3>大概要做的事</h3><ul>{ahead[selected].map(task => <li key={task}>{task}</li>)}</ul></section>
         </aside>}
         {selected === current && !!goals.length && <ThisWeek page={page} coach={coach} />}
-      </div>}
+      </div>}</Section>
   </section>;
 }
 
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const { profile, membership } = useGoalReads();
   const [verified, setVerified] = useState({ brand: brand.id, actor: '' });
   const current = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
   const actor = current || (profile.isError && verified.brand === brand.id && profile.data?.id === verified.actor ? verified.actor : '');
   if (verified.actor !== actor || verified.brand !== brand.id) setVerified({ brand: brand.id, actor });
-  const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
   if (facts.businessId !== brand.id) return null;
   const paid = !membership.isError && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
   return <>

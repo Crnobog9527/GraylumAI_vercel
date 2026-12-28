@@ -100,7 +100,11 @@ const client = `
       window.checkMissing=value=>{window.checking=value; readers.forEach(fn=>fn());};
       return {isFetchedAfterMount:true,isPending:busy,isError:!busy,error:busy?null:{data:{code:'NOT_FOUND',httpStatus:404}}};
     };
-    trpc.opc.businesses.useQuery = () => ({...answer(businesses),refetch:async()=>answer(businesses)});
+    // Notify the owner of the shared query after a child creates a replacement draft.
+    trpc.opc.businesses.useQuery = () => {
+      const [list, setList] = useState(businesses);
+      return {...answer(list), refetch: async () => { setList(businesses); return answer(businesses); }};
+    };
     trpc.opc.start.useMutation = () => ({mutateAsync: async input => {
       writes.push(input);
       sessionStorage.setItem('fixture-made', 'yes');

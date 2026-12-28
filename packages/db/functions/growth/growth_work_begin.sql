@@ -19,7 +19,7 @@ BEGIN
  PERFORM report_membership_check(a);
  PERFORM 1 FROM growth_work_origins o JOIN opc_businesses ob ON ob.id=b
   WHERE o.work_item_id=w AND o.revision=(p->>'manifestRevision')::int AND (coalesce(o.working_brand_id,o.brand_version_id)=ob.current_source_version_id
-    OR op IN ('shared_basis','platform_save','confirm_target','reopen_session','derive_work')
+    OR op IN ('shared_basis','platform_save','confirm_target','reopen_session','derive_work','schedule_save')
     OR (op='target_change' AND p->'active'='false'::jsonb))
    AND growth_position_source(a,b,o.brand_version_id) FOR UPDATE OF o;
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;

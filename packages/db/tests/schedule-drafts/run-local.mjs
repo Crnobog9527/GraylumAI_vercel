@@ -286,6 +286,40 @@ export async function run(db,address) {
     assert.deepEqual(tomb,{deleted:true,result:null});
     await refused(()=>call('save',p),/GROWTH_|OPC_/);
   });
+  await scenario('old work can save and discard after adopting the new brand on one target',async()=>{
+    await f.confirm({action:'brand',sourceId:(await f.inv()).brandId,include:[],reviewed:true,
+      overrides:{fields:[{step:f.step,field:f.field,schema:f.schema,value:'新定位'}]}});
+    const changed=await load(),blocked=row(changed,'x');
+    assert.ok(blocked.missing.includes('position'));
+    await refused(()=>prepare(single(item(blocked,at(),{},true),changed)),/GROWTH_POSITIONING_REQUIRED/);
+    const prep=()=>rpc(db,'growth_target_preparation',a,b,w);
+    const {basisReview}=(await prep()).targets.find(t=>t.platform==='x');
+    await act(w,'x','rebase',{},{confirmed:true,previewHash:basisReview.previewHash});
+    await act(w,'x','final');
+    const next=await load(),target=row(next,'x');
+    assert.ok(!target.missing.includes('position'));
+    assert.equal(target.source.title,'原题');
+    assert.equal(target.source.description,'说明');
+    assert.equal(target.stale,true);
+    assert.ok(target.changes.includes('binding'));
+    await db.query('savepoint discard_before_resave');
+    await save(single(discard(target),next));
+    assert.equal(row(await load(),'x').active,false);
+    await db.query('rollback to discard_before_resave');
+    await refused(()=>prepare(single(item(target),next)),conflict);
+    await save(single(item(target,target.oldSchedule,target.overrides,true),next));
+    const savedView=await load(),fresh=row(savedView,'x');
+    assert.equal(fresh.stale,false);
+    assert.equal(fresh.overrides.title,'手写');
+    await save(single(discard(fresh),savedView));
+    assert.equal(row(await load(),'x').active,false);
+    const {sharedReview}=await prep();
+    await f.write('shared_basis',{workItemId:w,manifestRevision:sharedReview.manifestRevision,
+      previewHash:sharedReview.previewHash,confirmed:true});
+    const empty=await load();
+    await save(single(item(row(empty,'x')),empty));
+    assert.equal(row(await load(),'x').active,true);
+  });
   await scenario('stale version, explicit adoption, no implicit reset',async()=>{
     const v=row(current,'tiktok');
     await save(single(item(v,at(),{description:'原手填'})));

@@ -3,13 +3,15 @@ import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
 import { PositionEdits } from '../position-start/edits';
-import { GoalCanvas } from './index';
+import { GoalCanvas as Canvas } from './index';
+import { AccountReads, useAccountReads } from '../account-reads';
 import { GoalProgress } from './progress';
 import { planProgress, updateStreak } from './tasks';
 
 const { entitlement, read } = vi.hoisted(() => ({ entitlement: vi.fn(), read: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: {
   user: { getUserProfile: { useQuery: () => ({ isFetchedAfterMount: true, data: { id: 'owner' } }) }, getEntitlements: { useQuery: entitlement } },
+  firstLoop: { access: { useQuery: () => ({ data: null }) } },
   workspaceV3: { access: { useQuery: () => ({ isFetchedAfterMount: true, data: { enabled: true } }) } },
   opc: {
     businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [
@@ -18,6 +20,10 @@ vi.mock('@/trpc/client', () => ({ trpc: {
     read: { useQuery: read },
   },
 } }));
+
+function GoalCanvas(page: LoopPageProps) {
+  return <AccountReads.Provider value={useAccountReads(true)}><Canvas {...page} /></AccountReads.Provider>;
+}
 
 const today = '2026-12-27';
 const props: LoopPageProps = {
