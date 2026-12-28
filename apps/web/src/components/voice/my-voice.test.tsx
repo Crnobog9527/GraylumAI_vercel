@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { FreeChatContext } from '@/lib/balance-cut';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { canClearRequestId, fromForm, generationJustEnded, toForm, topicsFromText, voiceErrorMessage, type VoiceState, type VoiceVersion } from '@/lib/voice/format';
@@ -12,9 +13,9 @@ const version = (status: VoiceVersion['status'], extra: Partial<VoiceVersion> = 
 const base: VoiceState = { enabled: true, revision: 1, needsUpdate: false, confirmed: null, latest: null,
   documents: [{ id: 'd1', filename: '旧笔记.md', textBytes: 3000, preferred: false }] };
 const noop = () => undefined;
-const render = (state: Partial<VoiceState> = {}, props: Partial<MyVoiceViewProps> = {}) => renderToStaticMarkup(<MyVoiceView
+const render = (state: Partial<VoiceState> = {}, props: Partial<MyVoiceViewProps> = {}, free = false) => renderToStaticMarkup(<FreeChatContext.Provider value={free}><MyVoiceView
   state={{ ...base, ...state }} preferred={[]} busy={false} generating={false} onTogglePreferred={noop} onGenerate={noop}
-  onToggleEnabled={noop} onConfirm={noop} onDelete={noop} onRemove={async () => null} onOpenDocuments={noop} {...props} />);
+  onToggleEnabled={noop} onConfirm={noop} onDelete={noop} onRemove={async () => null} onOpenDocuments={noop} {...props} /></FreeChatContext.Provider>);
 
 describe('MyVoiceView', () => {
   it('without authored documents points to 我的文档 and offers no generation', () => {
@@ -133,3 +134,11 @@ describe('the labels on a narrow screen', () => {
   });
 });
 
+
+it('offers a subscription for free v2 accounts and keeps the legacy credit message', () => {
+  const low = { latest: version('failed', { failure: 'VOICE_INSUFFICIENT_CREDITS' }) };
+  expect(render(low)).toContain('充值');
+  const html = render(low, {}, true);
+  expect(html).toContain('href="/app/profile?tab=subscription"');
+  expect(html).not.toContain('充值');
+});

@@ -3,7 +3,8 @@
  */
 
 import { trpc } from '@/trpc/client';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
 
 // ============================================================================
 // 余额预警阈值配置
@@ -22,6 +23,9 @@ export type CreditsBalanceStatus = 'loading' | 'ready' | 'unavailable';
 export interface CreditsBalanceState {
   status: CreditsBalanceStatus;
   credits: number | null;
+  reservedReportCredits?: number;
+  freeV2?: boolean;
+  actorId?: string;
   creditsExpiringSoon: number | null;
   creditsExpiryDate: string | null;
   warningLevel: WarningLevel | null;
@@ -56,6 +60,9 @@ export function deriveCreditsBalanceState(input: {
     return {
       status: 'ready',
       credits: data.credits,
+      reservedReportCredits: isValidCredits(data.reservedReportCredits) ? data.reservedReportCredits : 0,
+      freeV2: data.freeV2 === true,
+      actorId: typeof data.actorId === 'string' ? data.actorId : undefined,
       creditsExpiringSoon: isValidCredits(data.creditsExpiringSoon) ? data.creditsExpiringSoon : 0,
       creditsExpiryDate: typeof data.creditsExpiryDate === 'string' ? data.creditsExpiryDate : null,
       warningLevel: getWarningLevel(data.credits),
@@ -158,6 +165,10 @@ export function useCreditsBalance(options?: { enabled?: boolean }) {
     error: query.error,
     isLoading: query.isLoading,
   });
+  useEffect(() => {
+    const message = lowChatWarning(balanceState, claimWarning);
+    if (message) toast.warning(message, { id: 'low-chat-credits' });
+  }, [balanceState]);
   const refreshBalance = useCallback(async (): Promise<CreditsBalanceState> => {
     try {
       const result = await query.refetch();
@@ -188,4 +199,23 @@ export function useCreditsBalance(options?: { enabled?: boolean }) {
       && balanceState.credits !== null
       && balanceState.credits > CREDIT_THRESHOLDS.EMPTY,
   };
+}
+
+const seen = new Set<string>();
+function claimWarning(key: string) {
+  if (seen.has(key)) return false;
+  seen.add(key);
+  try {
+    if (localStorage.getItem(key)) return false;
+    localStorage.setItem(key, '1');
+  } catch { /* The in-memory guard still works without storage. */ }
+  return true;
+}
+
+// 12-24 sample: roughly 30–130 credits per turn. Warn before one costly turn can exhaust the balance.
+export function lowChatWarning(state: CreditsBalanceState, claim: (key: string) => boolean) {
+  const { credits, reservedReportCredits, actorId, freeV2 } = state;
+  if (!freeV2 || !actorId || credits === null || credits <= 0 || credits > 200 || !claim('low-chat:' + actorId)) return null;
+  return `可用积分还剩 ${credits}，用完后需订阅才能继续对话。`
+    + (reservedReportCredits ? `报告专用的 ${reservedReportCredits.toLocaleString('en-US')} 积分还在。` : '');
 }

@@ -25,6 +25,8 @@ export interface MockUser {
   phone_masked?: string;
   avatar_url?: string;
   credits?: number;
+  reservedReportCredits?: number;
+  freeV2?: boolean;
   total_credits_used?: number;
   total_credits_purchased?: number;
   subscription_tier?: 'free' | 'basic' | 'pro' | 'enterprise';
@@ -233,7 +235,9 @@ export const CreditsAndSubscriptionCards = memo(function CreditsAndSubscriptionC
         }}
       >
         <div className="flex items-center justify-between mb-4">
-          <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>积分余额</h3>
+          <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {user?.reservedReportCredits ? `可用积分 · 报告专用 ${user.reservedReportCredits.toLocaleString('en-US')}` : '积分余额'}
+              </h3>
           <Coins className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
         </div>
         <div
@@ -258,7 +262,7 @@ export const CreditsAndSubscriptionCards = memo(function CreditsAndSubscriptionC
             }}
           >
             <Plus className="h-4 w-4" />
-            购买积分包
+            {user?.freeV2 ? '订阅会员' : '购买积分包'}
           </Button>
         )}
       </div>

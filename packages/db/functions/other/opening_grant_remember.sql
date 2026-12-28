@@ -100,7 +100,7 @@ BEGIN
     END IF;
     -- Existing monetary writer, same transaction; no change to purchases/refunds/settlement.
     use_v2 := public.pricing_v2_active();
-    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, CASE WHEN use_v2 THEN 1700 ELSE 500 END, 'addition',
+    PERFORM * FROM public.atomic_apply_credit_ledger_entry(p_profile_id, CASE WHEN use_v2 THEN 2000 ELSE 500 END, 'addition',
       'Opening grant for new user profile bootstrap', 'opening_grant:' || p_profile_id::text);
     IF use_v2 THEN
       INSERT INTO report_reservations(actor_id,credits) VALUES(p_profile_id,1000);

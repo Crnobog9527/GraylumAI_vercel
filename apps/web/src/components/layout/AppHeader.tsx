@@ -58,7 +58,7 @@ export function AppHeader() {
     refetchOnWindowFocus: false,
   });
   const {
-    credits,
+    credits, reservedReportCredits, freeV2,
     status: creditsStatus,
     warningLevel,
     warningColor,
@@ -167,7 +167,7 @@ export function AppHeader() {
                 background: warningBgColor,
                 border: `1px solid ${warningBorderColor}`
               }}
-              title={isLowBalance ? `积分不足，请充值` : undefined}
+              title={isLowBalance ? (freeV2 ? '积分不足，请订阅' : '积分不足，请充值') : undefined}
             >
               {isLowBalance ? (
                 <AlertTriangle className="h-4 w-4" style={{ color: warningColor }} />
@@ -175,7 +175,8 @@ export function AppHeader() {
                 <Sparkles className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
               )}
               <span className="font-semibold" style={{ color: warningColor }}>
-                {formatCreditsBalance(creditsStatus, credits)}
+                {reservedReportCredits ? `可用 ${credits} · 报告专用 ${reservedReportCredits.toLocaleString('en-US')}`
+                  : formatCreditsBalance(creditsStatus, credits)}
               </span>
               <span className="text-sm" style={{ color: isLowBalance ? warningColor : 'var(--text-tertiary)' }}>
                 积分
@@ -188,7 +189,7 @@ export function AppHeader() {
                     color: 'white',
                   }}
                 >
-                  {warningLevel === 'empty' ? '已用完' : warningLevel === 'critical' ? '即将用完' : '请充值'}
+                  {warningLevel === 'empty' ? '已用完' : warningLevel === 'critical' ? '即将用完' : freeV2 ? '请订阅' : '请充值'}
                 </span>
               )}
             </div>
@@ -257,7 +258,7 @@ export function AppHeader() {
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     <CreditCard className="h-4 w-4" />
-                    <span>充值积分</span>
+                    <span>{freeV2 ? '订阅会员' : '充值积分'}</span>
                   </DropdownMenuItem>
                 </Link>
               )}

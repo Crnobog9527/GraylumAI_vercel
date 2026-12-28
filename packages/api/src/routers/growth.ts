@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { historyListInput, historyList, historyInput, historyDetail, receiptInput } from '../shared/growth/history';
-import { readStageHistory, readStageReceipts } from '../services/growth/store';
+import { transitionCommand, transitionDetail } from '../shared/growth/transition';
+import { confirmTransition, readStageHistory, readStageReceipts } from '../services/growth/store';
 import { TRPCError } from '@trpc/server';
 import { attemptKey, canvasCommand, newWork, receiptKey, startCanvas } from '../shared/growth/workCanvas';
 import { changeCanvas, createCanvas, previewCanvas, readCanvas, readTargetReceipt, targetAttempts } from '../services/growth/store';
@@ -210,6 +211,12 @@ export const growthRouter = router({
     .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_list', input, historyList))),
   stageDetail: growthProcedure.input(historyInput)
     .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_detail', input, historyDetail))),
+  transitionDetail: growthProcedure.input(historyInput).query(({ ctx, input }) => {
+    requirePositions();
+    return guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_transition_detail', input, transitionDetail));
+  }),
+  transitionConfirm: positionMember.input(transitionCommand)
+    .mutation(({ ctx, input }) => guarded(confirmTransition(ctx.supabaseAdmin, ctx.profileId, input))),
   stageReceipts: growthProcedure.input(receiptInput)
     .query(({ ctx, input }) => guarded(readStageReceipts(ctx.supabaseAdmin, ctx.profileId, input))),
   saveLesson: growthProcedure.input(lessonSaveInput)

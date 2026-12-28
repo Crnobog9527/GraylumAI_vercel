@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import { FINAL_ACTION, HERO, HERO_H, HOW_IT_WORKS, PRICE_COMPARE, RISK_REVERSAL, VOICE_WALL } from './landing-copy';
-import { LANDING_FAQ, faqAnswerText } from './landing-faq';
+import { catalogFaq, faqAnswerText } from './landing-faq';
 import { FLOW_STEPS } from './landing-flow';
 import { allSamplesReady, SAMPLE_REPORTS } from './landing-samples';
 import { allOn, visibleItems, type LandingFlags } from './landing-flags';
@@ -22,7 +22,7 @@ export function buildLandingPageData(flags: LandingFlags, plans: readonly Paywal
   const pricing = buildLandingPricing(plans, flags.founder ? offers : { goldFirstMonth: offers.goldFirstMonth });
   // The founder FAQ promises a price, 50 seats and a live seat count: only while the server says the offer is on sale.
   const faqFlags = { ...flags, founder: flags.founder && pricing.founderOpen };
-  const faqGroups = LANDING_FAQ
+  const faqGroups = catalogFaq(plans)
     .map(group => ({ ...group, items: visibleItems(faqFlags, group.items) }))
     .filter(group => group.items.length > 0);
   const founderSeats = pricing.founderOpen && offers.founder ? offers.founder.available : null;

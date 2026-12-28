@@ -21,7 +21,7 @@ describe('feature page pricing sentence', () => {
   });
 
   it('sends the reader to the pricing page when the catalog cannot be read', () => {
-    expect(pricingSentence('content', [])).toBe(`免费开始，注册送 ${SIGNUP_GRANT_CREDITS} 积分；会员价格见价格页。`);
+    expect(pricingSentence('content', [])).toBe(`免费开始；会员价格见价格页。`);
     expect(pricingSentence('jury', [])).toContain('价格见价格页');
   });
 
