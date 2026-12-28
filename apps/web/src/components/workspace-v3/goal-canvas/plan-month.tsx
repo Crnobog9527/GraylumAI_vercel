@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { X } from 'lucide-react';
 import { GROWTH_ERRORS, slotsSaveInput, type GrowthSummary, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
@@ -25,6 +25,12 @@ const saved = '计划已更新。';
 const names = (platforms: GrowthPlatform[]) => platforms.map(p => PLATFORMS[p].name).join('、');
 const uncertain = '保存结果待核对。还没查到这次调整，请再次核对。';
 
+function outside(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const rect = event.currentTarget.getBoundingClientRect();
+  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+}
+
 export function PlanMonth({ page }: { page: LoopPageProps }) {
   const { facts, readOnly, view } = page;
   const { stage, businessId } = facts;
@@ -39,6 +45,10 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
   const trigger = useRef(initial?.selection.slot?.id ?? 'add');
   const [notice, notify] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
+  const leave = useRef<HTMLDialogElement>(null);
+  const dirty = useRef(false);
+  const discard = useRef(false);
+  const backdrop = useRef(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Request | undefined>(initial?.request);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -48,15 +58,21 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
       (notice ? heading.current : button ?? heading.current)?.focus();
     }
   }, [selection, notice]);
-  // Disabling the focused submit button can move focus to body, outside the dialog.
+  const unsaved = () => dirty.current || drafts.current.size > 0;
+  // Repeated Escape can bypass a dialog's cancel event. Focus can also be on
+  // body after disabling the submit button, so intercept before native dismissal.
   useLayoutEffect(() => {
-    if (!busy) return;
-    const hold = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && dialog.current?.open) event.preventDefault();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !dialog.current?.open) return;
+      if (!busy && (pending || !unsaved())) return;
+      event.preventDefault();
+      if (busy || event.repeat) return;
+      if (leave.current?.open) leave.current.close();
+      else leave.current?.showModal();
     };
-    window.addEventListener('keydown', hold, true);
-    return () => window.removeEventListener('keydown', hold, true);
-  }, [busy]);
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [busy, pending]);
   if (!stage) return null;
   const slots = planSlots(facts, view.platform);
   const platforms = facts.goals.filter(g => g.positioningVersionId === version && g.weeks.some(n => n > 0))
@@ -78,10 +94,27 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
     select(undefined);
     notify(message);
   };
+  const close = () => {
+    if (busy) return;
+    if (!pending && unsaved()) leave.current?.showModal();
+    else dialog.current?.close();
+  };
   return <>
     <button className={goals.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
     <dialog className={month.dialog + ' ' + s.dialog} ref={dialog} aria-label="四周计划"
-      onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => {
+      onPointerDown={e => { backdrop.current = outside(e); }}
+      onClick={e => { if (backdrop.current && outside(e)) close(); }}
+      onCancel={e => { e.preventDefault(); close(); }}
+      onClose={event => {
+        const monthDialog = event.currentTarget;
+        if (!monthDialog.isConnected || monthDialog.open) return;
+        if (busy || (!discard.current && !pending && unsaved())) {
+          leave.current?.close();
+          monthDialog.showModal();
+          if (!busy) leave.current?.showModal();
+          return;
+        }
+        discard.current = false;
         if (!pending) {
           drafts.current.clear();
           back();
@@ -93,9 +126,9 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
           {facts.slots.length >= 200 ? <small>本阶段已满 200 条</small> :
             <button type="button" data-plan-action="add" className={s.primary} onClick={() => start()}>加题</button>}
         </div>}
-        <button type="button" aria-label="关闭" disabled={busy} onClick={() => dialog.current?.close()}><X size={17} /></button>
+        <button type="button" aria-label="关闭" disabled={busy} onClick={close}><X size={17} /></button>
       </header>
-      {selection ? <PlanEditor selection={selection} facts={facts} allowed={version === selection.version}
+      {selection ? <PlanEditor dirty={dirty} selection={selection} facts={facts} allowed={version === selection.version}
         busy={busy} setBusy={setBusy} pending={pending} setPending={setPending} back={back} /> : <>
         {notice && <p className={s.notice} role="status" data-saved={notice === saved}>{notice}</p>}
         <MonthGrid startsOn={stage.startsOn} slots={slots} action={slot => {
@@ -106,11 +139,21 @@ export function PlanMonth({ page }: { page: LoopPageProps }) {
         }} />
       </>}
     </dialog>
+    <dialog ref={leave} className={month.dialog + ' ' + s.dialog + ' ' + s.leave} role="alertdialog" aria-label="有未保存的修改">
+      <section className={s.editor}>
+        <h2>有未保存的修改</h2>
+        <p>放弃后，刚才的修改会丢失，原计划保持不变。</p>
+        <footer>
+          <button className={s.primary} onClick={() => leave.current?.close()}>继续编辑</button>
+          <button onClick={() => { discard.current = true; leave.current?.close(); dialog.current?.close(); }}>放弃修改</button>
+        </footer>
+      </section>
+    </dialog>
   </>;
 }
 
-function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, setPending }: {
-  selection: Selection; facts: GrowthSummary; allowed: boolean; back: (msg?: string, draft?: Draft) => void;
+function PlanEditor({ dirty, selection, facts, allowed, back, busy, setBusy, pending, setPending }: {
+  dirty: Ref<boolean>; selection: Selection; facts: GrowthSummary; allowed: boolean; back: (msg?: string, draft?: Draft) => void;
   busy: boolean; setBusy: (value: boolean) => void; pending?: Request; setPending: (request?: Request) => void;
 }) {
   const { base, slot, platforms, version, draft } = selection;
@@ -139,6 +182,11 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
       base.goals.some(g => g.platform === p && g.positioningVersionId === version && g.weeks.some(n => n > 0)))) : [];
   const other = choices.find(row => row.id === swap);
   const plannedOn = day || free[0] || '';
+  // Compare displayed values. For a new or overdue item the first free day is a default, not an edit.
+  const [initialDay] = useState(plannedOn);
+  const changed = !!request || !!swap || plannedOn !== initialDay || title !== (slot?.title ?? '') ||
+    direction !== (slot?.direction ?? '') || (!slot && target !== platforms[0]);
+  useImperativeHandle(dirty, () => changed, [changed]);
   const fields = { plannedOn, title: title.trim() || null, direction: direction.trim() || null, platforms: selected };
   const changes = edits(id, fields, other, slot);
   const invalid = !other && (!plannedOn || (!fields.title && (!slot || slot.title)) ||
@@ -166,6 +214,11 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
   };
   const check = async () => {
     if (running.current || (!pending && (invalid || stale))) return;
+    const dialog = heading.current?.closest('dialog');
+    if (!dialog?.open) return;
+    let interrupted = false;
+    const interrupt = () => { interrupted = true; };
+    dialog.addEventListener('close', interrupt);
     running.current = true;
     setBusy(true);
     warn('');
@@ -173,8 +226,8 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
       const [brands, member] = await Promise.all([utils.client.opc.businesses.query(), utils.client.user.getEntitlements.query()]);
       // This must be the last await before saveSlots. A trial can be accepted during the other reads.
       const latest = await read();
-      // close() clears the open flag synchronously, before the queued close event unmounts us.
-      if (!heading.current?.closest('dialog')?.open) return;
+      // A forced close cancels this check even if the draft was already reopened.
+      if (interrupted || !dialog.open || !dialog.isConnected) return;
       if (latest.businessId !== businessId) return warn('未能核对当前品牌，请刷新后重试。');
       if (pending && reconcile(latest, pending)) return;
       const problem = conflict(base, latest, changes);
@@ -213,6 +266,7 @@ function PlanEditor({ selection, facts, allowed, back, busy, setBusy, pending, s
     } catch {
       warn(pending ? uncertain : '暂时无法核对计划，请稍后重试。');
     } finally {
+      dialog.removeEventListener('close', interrupt);
       running.current = false;
       setBusy(false);
     }
