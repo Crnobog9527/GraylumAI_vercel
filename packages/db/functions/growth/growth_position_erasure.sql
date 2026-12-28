@@ -7,7 +7,24 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
  LANGUAGE plpgsql
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+DECLARE link record;
 BEGIN
+ -- The source may be withdrawn before its binding is deleted. Keep other
+ -- platforms even if the shared operation receipt becomes a tombstone.
+ UPDATE growth_stages SET transition_basis='{"unavailable":true}'
+ WHERE actor_id=a AND (transition_basis->>'brandVersionId')::uuid=ANY(versions);
+ FOR link IN SELECT business_id,platform,id FROM growth_strategy_bindings
+   WHERE actor_id=a AND (account_project_id=ANY(projects) OR effective_version_id=ANY(versions)
+    OR root_version_id=ANY(versions) OR base_version_id=ANY(versions))
+   -- A paused platform awaiting positioning review has no current binding.
+   -- Match such rows only on actual account removal, not on a version change.
+   UNION ALL SELECT business_id,platform,NULL::uuid FROM opc_accounts
+    WHERE actor_id=a AND project_id=ANY(projects)
+ LOOP
+  UPDATE growth_stages SET transition_basis=jsonb_set(transition_basis,ARRAY['rows',link.platform],'{"unavailable":true}')
+   WHERE actor_id=a AND business_id=link.business_id
+    AND transition_basis->'rows'->link.platform->'bindingId'=coalesce(to_jsonb(link.id),'null'::jsonb);
+ END LOOP;
  PERFORM public.growth_day_detach(a,l.business_id,NULL,l.platform,l.id)
  FROM public.growth_strategy_bindings l WHERE l.actor_id=a AND (l.account_project_id=ANY(projects)
   OR l.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions) OR l.root_version_id=ANY(versions)
