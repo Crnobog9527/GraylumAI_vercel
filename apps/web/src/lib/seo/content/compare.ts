@@ -7,7 +7,7 @@
 import { formatUsd, pickPaywallPlans, type PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import type { ArticleContent } from '../article';
 import { landingFaq, signupGrantShown } from './landing-faq-pick';
-import { SIGNUP_CTA_HREF, SIGNUP_GRANT_CREDITS } from './shared';
+import { SIGNUP_CTA_HREF, freeStart } from './shared';
 import { ZH_TW_CRUMB } from './zh-tw/links';
 
 // "Graylum 和 ChatGPT 做自媒体有什么不同？" in Simplified (/graylum-vs-chatgpt) and Taiwan Traditional
@@ -30,9 +30,7 @@ const ALTERNATES = { 'zh-Hans': COMPARE_PATH, 'zh-TW': COMPARE_PATH_TW } as cons
 
 function graylumPrice(plans: readonly PaywallPlanSource[], zh: 'hans' | 'tw') {
   const pro = pickPaywallPlans(plans).find(plan => plan.level === 'pro');
-  const grant = signupGrantShown();
-  const free = zh === 'hans' ? (grant ? `免费开始，注册送 ${SIGNUP_GRANT_CREDITS} 积分` : '免费开始')
-    : (grant ? `免費開始，註冊送 ${SIGNUP_GRANT_CREDITS} 點數` : '免費開始');
+  const free = freeStart(plans, signupGrantShown(), zh);
   if (!pro) return zh === 'hans' ? `${free}；会员价格见价格页` : `${free}；會員價格見價格頁`;
   const price = formatUsd(pro.price.monthly);
   return zh === 'hans' ? `${free}；会员 Pro 每月 ${price} 起` : `${free}；會員 Pro 每月 ${price} 起`;

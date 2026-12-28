@@ -24,6 +24,7 @@ export type PricingLinks = { signup: string; membership: string };
 export function PricingPlans({ plans: source, links, offers }: {
   plans: readonly PaywallPlanSource[]; links: PricingLinks; offers?: PricingOffers;
 }) {
+  if (source.some(plan => plan.pricingVersion === 2)) offers = undefined;
   return <PricingOffersProvider offers={offers}><PricingPlansInner plans={source} links={links} offers={offers} /></PricingOffersProvider>;
 }
 
@@ -35,7 +36,7 @@ function PricingPlansInner({ plans: source, links, offers }: {
 }) {
   const plans = pickPaywallPlans(source);
   const v2 = plans.some(p => p.pricingVersion === 2);
-  const freePoints = v2 ? ['符合条件的新用户可领 1,700 积分，其中 1,000 专供定位报告',
+  const freePoints = v2 ? ['符合条件的新用户可领 2,000 积分，其中 1,000 专供定位报告',
     '每日名额有限，生成前确认扣分', '可读诊断、理由和一条选题样例，订阅后解锁打法与带练'] : COPY.freePoints;
   const features = trpc.publishMonitor.features.useQuery(undefined, { retry: false, staleTime: 300_000 }).data;
   const [billing, setBilling] = useState<PaywallBilling>('monthly');

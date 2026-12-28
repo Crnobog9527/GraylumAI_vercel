@@ -9,7 +9,7 @@ import { getPublicSiteSettings } from '@/lib/public-site';
 import { FAQ_PAGE } from '@/lib/seo/content/faq';
 import { buildPageMetadata } from '@/lib/seo/metadata';
 
-// Static with hourly refresh (SEO_GEO_SPEC section 9); only the footer e-mail comes from site settings.
+// Static with hourly refresh (SEO_GEO_SPEC section 9); the FAQ uses the same catalog as the home page.
 export const revalidate = 3600;
 
 export function generateMetadata() {
@@ -17,6 +17,6 @@ export function generateMetadata() {
 }
 
 export default async function Page() {
-  const { supportEmail } = await getPublicSiteSettings();
-  return <FaqPage supportEmail={supportEmail} />;
+  const { supportEmail, membershipPlans } = await getPublicSiteSettings();
+  return <FaqPage plans={membershipPlans} supportEmail={supportEmail} />;
 }
