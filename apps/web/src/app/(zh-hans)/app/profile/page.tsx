@@ -85,7 +85,7 @@ function ProfilePageContent() {
     refetch: refetchProfile,
   } = trpc.user.getUserProfile.useQuery();
   const {
-    credits,
+    credits, reservedReportCredits, freeV2,
     status: creditsStatus,
     isLoading: isBalanceLoading,
     error: creditsError,
@@ -129,8 +129,8 @@ function ProfilePageContent() {
   // Sync localUser with userData when data loads
   const effectiveUser = useMemo(() => ({
     ...(localUser ?? userData),
-    credits: userData.credits,
-  }), [localUser, userData]);
+    credits: userData.credits, reservedReportCredits, freeV2,
+  }), [localUser, userData, reservedReportCredits, freeV2]);
 
   const handleNavigateToCreateTicket = () => {
     setTicketInitialView('create');
@@ -187,7 +187,7 @@ function ProfilePageContent() {
           {userProfile && onHub && <ProfileMobileHub
             name={accountDisplayName({ data: userProfile }) ?? '用户'} avatarUrl={effectiveUser.avatar_url}
             initial={effectiveUser.full_name?.[0] || effectiveUser.email?.[0]?.toUpperCase() || 'U'}
-            membership={membershipText({ data: userProfile })} credits={effectiveUser.credits}
+            membership={membershipText({ data: userProfile })} credits={effectiveUser.credits} reservedReportCredits={reservedReportCredits}
             onOpen={openFromHub} onFeedback={() => { setTicketInitialView('create'); openFromHub('tickets'); }}
             isAdmin={isAdmin} />}
 

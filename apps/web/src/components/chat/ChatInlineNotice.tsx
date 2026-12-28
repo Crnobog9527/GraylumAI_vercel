@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
+import { FreeChatContext, freeChatNotice } from '@/lib/balance-cut';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import styles from './chat-inline-notice.module.css';
@@ -78,7 +79,9 @@ export function uniqueNotices(notices: readonly MaybeNotice[]): ChatNotice[] {
 }
 
 export function ChatNoticeList({ notices, className }: { notices: readonly MaybeNotice[]; className?: string }) {
-  const shown = uniqueNotices(notices);
+  const freeV2 = useContext(FreeChatContext);
+  const unique = uniqueNotices(notices);
+  const shown = freeV2 ? unique.map(freeChatNotice) : unique;
   if (!shown.length) return null;
   return (
     <div className={cn(styles.list, className)} data-chat-notices="">

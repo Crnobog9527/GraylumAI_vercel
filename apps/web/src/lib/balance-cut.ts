@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { createContext } from 'react';
 import type { ChatNotice } from '@/components/chat/ChatInlineNotice';
 
 /*
@@ -39,13 +40,13 @@ export function continueMode(credits: number | null, shortAt: number | null): 'c
 }
 
 export function balanceCutNotice(input: {
-  turnId: number; mode: 'continue' | 'top-up'; locked: boolean; onContinue: () => void;
+  freeV2?: boolean; turnId: number; mode: 'continue' | 'top-up'; locked: boolean; onContinue: () => void;
 }): ChatNotice {
   return {
     id: 'balance-cut-' + input.turnId, tone: 'warning', text: BALANCE_CUT_NOTICE,
     actions: [input.mode === 'top-up'
-      ? { label: CONTINUE_AFTER_TOPUP, href: TOP_UP_HREF, onClick: () => {} }
-      : { label: CONTINUE_AFTER_TOPUP, disabled: input.locked, onClick: input.onContinue }],
+      ? { label: input.freeV2 ? '订阅后继续' : CONTINUE_AFTER_TOPUP, href: TOP_UP_HREF, onClick: () => {} }
+      : { label: input.freeV2 ? CONTINUE_TEXT : CONTINUE_AFTER_TOPUP, disabled: input.locked, onClick: input.onContinue }],
   };
 }
 
@@ -55,4 +56,20 @@ export function unsavedBalanceText(code: string): string | null {
   if (code === BALANCE_CUT) return '余额不足，请充值后继续。这一轮没有生成内容，没有扣费。';
   if (code === 'TURN_CONTINUE_DENIED') return '这段回答现在不能接着写了：对话里已经有了新的内容。直接发一条消息就可以继续聊，这次没有扣费。';
   return null;
+}
+
+export const FreeChatContext = createContext(false);
+export const REFUSED_BALANCE = '余额不足，请充值后继续。这条消息没有发送，也没有扣费。';
+export const PAUSED_BALANCE = '积分不足，这一轮已暂停，已完成的部分不会重复扣费。充值后点继续。超过 24 小时未继续会自动退回。';
+export const IMAGE_BALANCE = '积分不足，带截图的这一轮没有完成，已全额退回积分。充值后请重新附上截图发送。';
+
+// Only known billing notices, including a possible restored-input suffix from the mentor.
+const topUpMessages = [REFUSED_BALANCE, PAUSED_BALANCE, IMAGE_BALANCE, unsavedBalanceText(BALANCE_CUT)!,
+  unsavedBalanceText('TURN_INSUFFICIENT_CREDITS')!, '可用积分不够，报告没有开始生成。充值后再试。'];
+
+export function freeChatNotice(notice: ChatNotice) {
+  const text = notice.text;
+  if (typeof text !== 'string' || !topUpMessages.some(message => text.startsWith(message))) return notice;
+  return { ...notice, text: text.replace('充值', '订阅'),
+    actions: [{ label: '订阅会员', href: TOP_UP_HREF, onClick: () => {} }, ...(notice.actions ?? [])] };
 }

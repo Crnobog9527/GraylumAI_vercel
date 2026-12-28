@@ -25,6 +25,7 @@ export function fixture(level: 'free' | 'pro' | 'gold' = 'pro') {
   const writes: Array<{ table: string; value: unknown }> = [];
   const client = {
     async rpc(name: string, args: Record<string, unknown>) {
+      if (name === 'credit_display') return { data: { reserved: 0, freeV2: false }, error: null };
       if (name === 'pay_common_membership_facts') {
         reads.push({ table: name, column: 'p_user_id', value: args.p_user_id });
         if (failures.has('user_subscriptions') || failures.has('payment_orders')) {
