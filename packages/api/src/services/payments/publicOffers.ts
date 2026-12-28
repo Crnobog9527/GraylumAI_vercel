@@ -16,11 +16,11 @@ export const FOUNDER_SEATS_TOTAL = 50;
 
 /** Dollars, as the landing cards format them. Nothing about any user or order is ever returned. */
 export type PublicOffers = {
-  goldFirstMonth: number;
+  goldFirstMonth: number | null;
   founder: { price: number; total: number; available: number } | null;
 };
 
-type OffersDb = Pick<SupabaseClient, 'from'>;
+type OffersDb = Pick<SupabaseClient, 'from' | 'rpc'>;
 type ScopeStripe = Pick<Stripe, 'accounts' | 'balance'>;
 
 const CACHE_MS = 60_000;
@@ -48,6 +48,15 @@ async function founderSeats(db: OffersDb | null, mode: 'test' | 'live') {
 /** Cached for a minute per instance: the public numbers never need per-request precision. */
 export async function readPublicOffers(db: OffersDb | null, _stripe: ScopeStripe | null, now = Date.now(),
   env: Record<string, string | undefined> = process.env): Promise<PublicOffers> {
+  // A cached legacy seat count must not re-enable either offer after cutover.
+  const hidden = { goldFirstMonth: null, founder: null };
+  if (!db) return hidden;
+  try {
+    const flag = await db.rpc('pricing_v2_active');
+    if (flag.error || flag.data !== false) return hidden;
+  } catch {
+    return hidden;
+  }
   const mode = paymentDeploymentMode(env);
   if (cached && cached.mode === mode && now - cached.at < CACHE_MS) return cached.value;
   const value: PublicOffers = { goldFirstMonth: GOLD_FIRST_MONTH_CENTS / 100, founder: await founderSeats(db, mode) };

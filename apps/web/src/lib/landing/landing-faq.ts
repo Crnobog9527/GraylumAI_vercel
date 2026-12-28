@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { formatUsd, monthlyCredits, pickPaywallPlans, type PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import type { LandingFeature } from './landing-flags';
 
 /**
@@ -167,4 +168,24 @@ export const LANDING_FAQ: readonly LandingFaqGroup[] = [
 /** Plain text of an answer, the same string the FAQPage JSON-LD carries. */
 export function faqAnswerText(item: LandingFaqItem) {
   return item.answer.join('\n');
+}
+
+// Keep the approved copy as the single source. Only the three catalog facts vary.
+export function catalogFaq(plans: readonly PaywallPlanSource[]) {
+  if (!plans.some(plan => plan.pricingVersion === 2)) return LANDING_FAQ;
+  const pro = pickPaywallPlans(plans).find(plan => plan.level === 'pro' && plan.pricingVersion === 2);
+  return LANDING_FAQ.map(group => ({
+    ...group,
+    items: group.items.flatMap(item => {
+      if (item.needs.includes('founder')) return [];
+      if (item.id !== 'faq-12') return [item];
+      if (!pro || !monthlyCredits(pro)) return [];
+      return [{
+        ...item,
+        question: item.question.replace('$29', formatUsd(pro.price.monthly)),
+        answer: item.answer.map(text => text.replace('3,480', monthlyCredits(pro).toLocaleString('en-US'))
+          .replace('Pro 会员 9.5 折，Gold 会员 9 折', 'Gold 会员买积分包 9 折')),
+      }];
+    }),
+  }));
 }

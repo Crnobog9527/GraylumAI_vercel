@@ -4,6 +4,7 @@
  * This code is proprietary and confidential.
  */
 
+import type { PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import Link from 'next/link';
 import { OfferFaq } from '@/components/landing/offer/OfferFaq';
 import { JsonLd } from '@/components/seo/JsonLd';
@@ -14,9 +15,9 @@ import { SITE_CHROME, visibleHref } from './site-chrome';
 import styles from './article.module.css';
 
 /** /faq: the landing page's FAQ on its own page; the FAQPage data is made from the same groups the page shows. */
-export function FaqPage({ supportEmail }: { supportEmail?: string | null }) {
+export function FaqPage({ supportEmail, plans }: { plans?: readonly PaywallPlanSource[]; supportEmail?: string | null }) {
   const chrome = SITE_CHROME['zh-Hans'];
-  const groups = faqGroups();
+  const groups = faqGroups(plans);
   return (
     <SiteShell locale="zh-Hans" supportEmail={supportEmail}>
       <JsonLd data={[

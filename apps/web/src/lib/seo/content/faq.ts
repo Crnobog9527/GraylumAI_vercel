@@ -4,8 +4,9 @@
  * This code is proprietary and confidential.
  */
 
+import type { PaywallPlanSource } from '@/components/paywall/paywallPlans';
 import { resolveLandingFlags, visibleItems } from '@/lib/landing/landing-flags';
-import { faqAnswerText, LANDING_FAQ, type LandingFaqGroup } from '@/lib/landing/landing-faq';
+import { faqAnswerText, catalogFaq, type LandingFaqGroup } from '@/lib/landing/landing-faq';
 
 // /faq shows the landing page's own FAQ (Owner's final offer 2026-10-13; `lib/landing/landing-faq.ts` stays the single
 // source, nothing is written twice). The founder answers depend on the live seat count the landing page reads from the
@@ -21,9 +22,9 @@ export const FAQ_PAGE = {
   breadcrumb: [{ name: '首页', path: '/' }, { name: '常见问题', path: '/faq' }],
 };
 
-export function faqGroups(): LandingFaqGroup[] {
+export function faqGroups(plans: readonly PaywallPlanSource[] = []): LandingFaqGroup[] {
   const flags = { ...resolveLandingFlags(), founder: false };
-  return LANDING_FAQ
+  return catalogFaq(plans)
     .map(group => ({ ...group, items: visibleItems(flags, group.items) }))
     .filter(group => group.items.length > 0);
 }
