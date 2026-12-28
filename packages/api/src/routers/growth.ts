@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { historyListInput, historyList, historyInput, historyDetail, receiptInput, receiptPage } from '../shared/growth/history';
-import { readStageHistory } from '../services/growth/store';
+import { historyListInput, historyList, historyInput, historyDetail, receiptInput } from '../shared/growth/history';
+import { readStageHistory, readStageReceipts } from '../services/growth/store';
 import { TRPCError } from '@trpc/server';
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
@@ -123,7 +123,7 @@ export const growthRouter = router({
   stageDetail: growthProcedure.input(historyInput)
     .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_detail', input, historyDetail))),
   stageReceipts: growthProcedure.input(receiptInput)
-    .query(({ ctx, input }) => guarded(readStageHistory(ctx.supabaseAdmin, ctx.profileId, 'stage_history_receipts', input, receiptPage))),
+    .query(({ ctx, input }) => guarded(readStageReceipts(ctx.supabaseAdmin, ctx.profileId, input))),
   saveLesson: growthProcedure.input(lessonSaveInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_save_lesson', input))),
 });

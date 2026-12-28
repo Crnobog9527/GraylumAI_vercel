@@ -15,7 +15,12 @@ const envelope = { businessId: id, asOf: at };
 
 export const historyListInput = z.object({ businessId: id, cursor: id.nullish(), direction: z.enum(['forward', 'backward']).optional() }).strict();
 export const historyInput = z.object({ businessId: id, stageId: id }).strict();
-export const receiptInput = historyInput.extend({ requestId: id.optional() });
+export const receiptInput = historyInput.extend({
+  requestId: id.optional(),
+  position: z.strictObject({
+    platform, positioningVersionId: id, bindingId: id.optional(), expectedVersion: z.int().positive(), expectedRevision: z.int().nonnegative(),
+  }).optional(),
+}).refine(input => !input.position || !!input.requestId);
 export const historyList = z.object({ ...envelope, rows: header.array(), nextCursor: id.nullable() });
 export const receiptPage = z.object({
   ...envelope, stage: header, goals,
@@ -43,5 +48,5 @@ export const historyDetail = z.object({
   }).array(),
 });
 export type HistoryDetail = z.infer<typeof historyDetail>;
-export type ReceiptPage = z.infer<typeof receiptPage>;
+export type ReceiptPage = z.infer<typeof receiptPage> & { obsoleteRequestId?: string };
 export type StageHeader = z.infer<typeof header>;

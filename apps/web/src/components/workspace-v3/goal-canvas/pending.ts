@@ -78,6 +78,16 @@ export function migrate(scope: Scope) {
   } catch { /* Never discard an unpersisted legacy request. */ }
 }
 
+export function receiptQuery(stageId: string, request: Request, bindings: GrowthSummary['bindings']) {
+  const { businessId, requestId, stage: { expectedRevision } } = request;
+  const { platform, positioningVersionId, bindingId, expectedVersion } = request.goals[0];
+  const position = positioningVersionId && (bindingId || bindings)
+    ? { platform, positioningVersionId, bindingId, expectedVersion, expectedRevision } : undefined;
+  return { businessId, stageId, requestId, position };
+}
+
+export const obsolete = '定位已变化，之前那次调整未保存。请重新确认定位和目标。';
+
 export function outcome(page: ReceiptPage, request: Request) {
   const { stage, goals, receipts } = page;
   if (page.businessId !== request.businessId || !sameStage(stage, request)) throw Error('Wrong stage');
@@ -87,12 +97,14 @@ export function outcome(page: ReceiptPage, request: Request) {
   const matches = (g: ReceiptPage['goals'][number]) => g.platform === change.platform &&
     g.version === change.expectedVersion + 1 && g.positioningVersionId === change.positioningVersionId &&
     g.source === change.source && change.weeks.every((value, i) => value === g.weeks[i]);
-  if (saved && goals.some(g => g.id === saved.id && g.version === saved.version && matches(g)))
+  if (saved && receipt?.revision === request.stage.expectedRevision + 1 && receipt.goals.length === 1 &&
+      goals.some(g => g.id === saved.id && g.version === saved.version && matches(g)))
     return '已保存 · 第 ' + saved.version + ' 版';
   if (receipt) return '原结果待查';
   if (stage.revision > request.stage.expectedRevision) {
     return goals.some(g => g.current && matches(g)) ? '现值一致，未查到原回执' : '已被更新';
   }
   if (stage.ended) return '已结束，原结果待查';
+  if (stage.revision === request.stage.expectedRevision && page.obsoleteRequestId === request.requestId) return obsolete;
   return null;
 }

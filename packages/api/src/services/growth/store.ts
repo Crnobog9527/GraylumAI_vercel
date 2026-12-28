@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
 import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
+import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
 import { logger } from '../../lib/logger';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
   type simulateScriptInput } from '../../shared/growth/contract';
@@ -90,6 +91,28 @@ export async function readStageHistory<T extends { businessId: string; stage?: {
   if (!result.success || result.data.businessId !== input.businessId || result.data.stage?.id !== input.stageId)
     throw new GrowthRefused('GROWTH_UNAVAILABLE');
   return result.data;
+}
+
+export async function readStageReceipts(db: Db, actor: string, input: z.output<typeof receiptInput>): Promise<ReceiptPage> {
+  const { businessId, stageId, requestId, position } = input;
+  // Position changes and goal writes share growth_position_lock. Read the receipt AFTER observing a
+  // replacement so any write that won the lock first is visible. A failed inventory must not hide a receipt.
+  const view = position ? await positionPreview(db, actor, { businessId, change: { action: 'read' } }).catch(() => null) : null;
+  const page = await readStageHistory(db, actor, 'stage_history_receipts', input, receiptPage);
+  if (!view?.enabled || !position || !requestId || page.receipts.length || page.stage.ended ||
+      page.stage.revision !== position.expectedRevision) return page;
+
+  const { platform, bindingId, positioningVersionId, expectedVersion } = position;
+  const goal = page.goals.find(g => g.current && g.platform === platform);
+  if (!goal || goal.version !== expectedVersion || goal.positioningVersionId !== positioningVersionId ||
+      !view.goals.some(g => g.stageId === stageId && g.platform === platform && g.id === goal.id &&
+        g.brandId === positioningVersionId && g.bindingId === (bindingId ?? null))) return page;
+
+  // Enabling managed positions requires a binding. Restoring a brand or undoing a binding creates
+  // a fresh id. An inactive account alone (e.g. an unfinished draft) can recover and proves nothing.
+  const accounts = view.accounts.filter(ac => ac.platform === platform);
+  const replaced = accounts.length === 1 && accounts[0].bindingId && accounts[0].bindingId !== bindingId;
+  return !bindingId || view.brandId !== positioningVersionId || replaced ? { ...page, obsoleteRequestId: requestId } : page;
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
