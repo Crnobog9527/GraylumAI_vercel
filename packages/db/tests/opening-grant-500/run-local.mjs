@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import pg from 'pg';
+import { afterReportPricing } from '../platform-position/replay.mjs';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 
 const migrationPath = 'packages/db/migrations/0230_opening_grant_500.sql';
@@ -128,6 +129,8 @@ try {
   report.checks.push('clients cannot call either function; service_role only through opening_grant_claim');
 
   for (const name of later) await c.query(read(`packages/db/migrations/${name}`));
+  // 0581 also restores its older turn_open. Replay its successors before comparing the whole catalog.
+  await c.query(afterReportPricing());
   assert.deepEqual(await catalog(), fullChain);
   if (later.length) report.checks.push(`re-applying ${later.join(', ')} after the 0230-era checks gives back the full-chain catalog`);
 } catch (error) { report.failed = String(error.stack ?? error); process.exitCode = 1; }
