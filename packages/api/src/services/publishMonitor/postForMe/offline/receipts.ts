@@ -76,13 +76,20 @@ export function reconcile(providerPostId: string, account: string, evidence: Evi
 
   // The caller has checked owner, connection, platform and authorization for each observation.
   const receiptLinks = new Set(links);
+  // A link must first match exactly. Subsequent captures may use a new username
+  // while retaining the same native id. Do not match other posts by the new URL.
+  const linked = new Set<string>();
+  for (const { post } of observations) {
+    if (post.url && receiptLinks.has(post.url)) linked.add(post.platformPostId);
+  }
+  const unmatched = new Set(receiptLinks);
   const matches = new Map<string, Observation>();
   let conflict = false;
   let direct = false;
   for (const observation of observations) {
     const { post, capturedAt } = observation;
     if (post.providerPublishId !== providerPostId) {
-      if (!post.url || !receiptLinks.has(post.url)) continue;
+      if (!linked.has(post.platformPostId)) continue;
       if (post.providerPublishId) {
         conflict = true;
         continue;
@@ -96,10 +103,15 @@ export function reconcile(providerPostId: string, account: string, evidence: Evi
     direct ||= match === 'direct';
     const previous = matches.get(post.platformPostId);
     if (!previous || capturedAt > previous.capturedAt) matches.set(post.platformPostId, observation);
-    if (post.url) links.add(post.url);
+    if (post.url) {
+      links.add(post.url);
+      unmatched.delete(post.url);
+    }
     state = mergePublicationState(state, 'published');
   }
-  const ambiguous = conflict || matches.size > 1 || (!direct && (links.size > 1 || [...receiptLinks].some(claims.shared)));
+  // A single native id cannot explain multiple success links until each has been observed on that post.
+  const ambiguous = conflict || matches.size > 1 || (receiptLinks.size > 1 && unmatched.size > 0) ||
+    (!direct && [...receiptLinks].some(claims.shared));
   const observation = ambiguous ? undefined : matches.values().next().value;
   const post = observation?.post;
   const uniqueUrl = links.size === 1 ? links.values().next().value : null;

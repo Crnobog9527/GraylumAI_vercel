@@ -400,3 +400,51 @@ it('rejects an already dated confirmation from before the previous outcome', () 
   expect(() => batch.confirm(later(start), binding, account)).toThrow('OFFLINE_CLOCK');
   expect(batch.confirm(later(start + hour), binding, account).read().state).toBe('pending');
 });
+
+describe('contradictions after a cancellation', () => {
+  it.each(['scheduled', 'draft', null] as const)('blocks a new confirmation when lookup finds the original job as %s', status => {
+    for (const outcome of [cancelOk, cancelled404]) {
+      const { batch, target } = schedule();
+      target.record(outcome, start);
+      target.record({ ...processed, result: { kind: 'ok', value: { id: job, status } } }, start + minute);
+      expect(target.read()).toMatchObject({ state: 'unknown', manual: true, scheduled: false, canConfirmRetry: false });
+      expect(() => batch.confirm(later(due), binding, account)).toThrow('OFFLINE_LOCKED');
+    }
+  });
+
+  it('alerts an already confirmed batch if the cancelled job is found again', () => {
+    const { batch, target } = schedule();
+    target.record(cancelOk, start);
+    target.record({ ...processed, result: { kind: 'ok', value: null } }, start);
+    const next = batch.confirm(later(start + minute), binding, account);
+    expect(next.read().manual).toBe(false);
+    target.record({ ...processed, result: { kind: 'ok', value: { id: job, status: 'scheduled' } } }, start + 2 * minute);
+    expect(next.read()).toMatchObject({ manual: true, canConfirmRetry: false });
+  });
+});
+
+describe('multiple links and updated original posts', () => {
+  it.each([false, true])('keeps unmatched success links under review until all point to one post (feed first=%s)', feedFirst => {
+    const target = attempt();
+    const other = url + '3';
+    target.record(create, start);
+    const page: Event = { ...failed, result: { kind: 'ok', value: [{ ...success, url }, { ...success, url: other }] } };
+    const feed = refresh({ ...post, platform_url: url });
+    for (const event of feedFirst ? [feed, page] : [page, feed]) target.record(event, start);
+    expect(target.read()).toMatchObject({ state: 'published', links: [url, other], manual: true, metrics: null, platformPostId: null });
+    target.record(refresh({ ...post, platform_url: other }), start + hour);
+    expect(target.read()).toMatchObject({ manual: false, platformPostId: 'native', url: other, metrics: { impressions: 460 } });
+  });
+
+  it('uses the latest observation of a uniquely link-matched original across a rename', () => {
+    const target = attempt();
+    target.record(create, start);
+    target.record({ ...callback, row: { ...success, url } }, start);
+    const linked = { ...post, social_post_id: null, platform_url: url };
+    target.record(refresh(linked), start);
+    const renamed = 'https://x.example/new/42';
+    target.record(refresh({ ...linked, platform_url: renamed, metrics: { public_metrics: { impression_count: 999 } } }), start + hour);
+    expect(target.read()).toMatchObject({ manual: false, platformPostId: 'native', url: renamed, capturedAt: start + hour,
+      metrics: { impressions: 999 } });
+  });
+});

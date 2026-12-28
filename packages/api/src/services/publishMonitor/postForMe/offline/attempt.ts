@@ -102,7 +102,8 @@ function offlineAttempt(scope: Scope, receipt: TargetReceipt, grant: Binding, ac
       conflict = true;
       return;
     }
-    if (creation === 'rejected') conflict = true;
+    // Even a draft or a job with no status contradicts a confirmed cancellation.
+    if (creation === 'rejected' || cancelled) conflict = true;
     claims.jobs.add(post.id);
     id = post.id;
     if (post.status === 'processed') phase = 'processed';
@@ -183,12 +184,13 @@ function offlineAttempt(scope: Scope, receipt: TargetReceipt, grant: Binding, ac
     const sending = phase === 'processing' || phase === 'processed';
     const waiting = phase === 'scheduled' && due !== null && last < due && cancelPendingSince === null;
     const rejected = creation === 'rejected' && !id;
-    const initial: PublicationState = rejected ? 'failed' : cancelled && !sending ? 'cancelled' :
+    const disputed = conflict || (cancelled && sending);
+    const initial: PublicationState = disputed ? 'unknown' : rejected ? 'failed' : cancelled ? 'cancelled' :
       waiting || !creation ? 'pending' : 'unknown';
     const result = reconcile(id ?? '', binding.providerAccountId, id ? evidence : [], id ? observations : [],
       initial, zone, platform, claims);
     const uncertainSince = cancelPendingSince ?? (due && id ? due : start);
-    const manual = conflict || (cancelled && sending) || result.ambiguous ||
+    const manual = disputed || result.ambiguous ||
       (result.state === 'unknown' && last >= uncertainSince + 86400000);
     const settled = !manual && (result.state === 'failed' || result.state === 'cancelled');
     return { result, manual, settled, waiting };
