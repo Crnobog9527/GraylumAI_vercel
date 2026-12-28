@@ -84,7 +84,7 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
     return { ...view, fee: await record.settleFee(view.reviewId) ?? view.fee };
   }
 
-  return {
+  const flow = {
     /** The review as it stands, without advancing it (the page reads while the server advances). */
     read: async (reviewId: string) => settled(await record.read(reviewId)),
     /** Per-section adoption, step 1: validates the choices and, when any section is adopted, proposes the merged text
@@ -102,6 +102,11 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
       const position = reviewPosition(admin, actorId, view.draftId, proposal);
       if (position && view.adoption?.state === 'reserved') {
         if (canonical(view.adoption.choices) !== canonical(adoptionChoices.parse(input.choices))) throw new Error('FUSION_REVIEW_ADOPTED');
+        if (view.adoption.decision === 'decline' && proposal.decision === 'declined') {
+          // R14 only replays the original decision id and payload. Another decline is a permanent refusal.
+          // Replay confirmation to finish the reservation without previewing an already decided revision.
+          return flow.confirmAdoption({ ...input, decision: 'decline', expectedDiffHash: proposal.diffHash });
+        }
         // The publish committed but its response was lost. Recover only our own reserved decision.
         if (view.adoption.decision === 'apply' && proposal.decision === 'applied') {
           const versionId = await position.receipt(derivedUuid(`${view.reviewId}:adopt:${input.requestId}:apply`));
@@ -192,4 +197,5 @@ export function reviewFlow(deps: { admin: SupabaseClient; actorId: string;
         revision: revisionInput(view, src) });
     },
   };
+  return flow;
 }

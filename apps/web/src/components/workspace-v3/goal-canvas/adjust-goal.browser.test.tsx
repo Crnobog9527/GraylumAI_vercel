@@ -11,7 +11,7 @@ const client = `
   const version = '40000000-0000-4000-a000-000000000000';
   const other = '50000000-0000-4000-a000-000000000000';
   const today = '2026-12-31';
-  const platforms = ['instagram','tiktok', ...(params.has('x') ? ['x'] : [])];
+  const platforms = params.has('single') ? ['instagram'] : ['instagram','tiktok', ...(params.has('x') ? ['x'] : [])];
   const brand = { id, name: '陶艺手记', asOf: today, works: [], platforms: platforms.map(platform => ({
     platform, name: '手作', handle: null, fans: 300, weekNewFans: null, readOn: null,
   })) };
@@ -22,6 +22,7 @@ const client = `
   const stage = { id:'stage', startsOn, number:1, revision:4, planRevision:1, timeZone:'Asia/Shanghai' };
   const asOf = today + 'T12:00:00Z';
   const goals = platforms.map((platform,index) => ({
+    ...(params.has('managed') ? {bindingId:index ? other : id} : {}),
     id: platform, platform, version:2, source:'suggested', positioningVersionId: params.has('missing') ? null : version,
     weeks:index === 0 ? [1000,2000,3000,4000] : [500,1000,1500,2000], confirmedAt:asOf
   }));
@@ -30,6 +31,8 @@ const client = `
     connections:platforms.map(platform => ({platform,id:platform,status:'connected',readThrough:today,lastSuccessAt:asOf})),
     daysFrom:startsOn, days:platforms.map((platform,i) => ({platform,metric:i===2?'impressions':'views',on:'2026-12-22',
       posts:1,unread:0,value:[6000,9000,0][i]})), tries:[],lessons:[],publications:[],waiting:[],undated:[] };
+  if (params.has('managed')) snapshot.bindings = Object.fromEntries(goals.map(g=>[g.platform,g.bindingId]));
+  if (params.has('changed')) snapshot.bindings = {};
   if (params.has('partial')) snapshot.days[1] = {...snapshot.days[1],unread:1,value:1000};
   let businesses = [{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:params.has('old')?other:version}];
   let level = params.has('free')?'free':'gold';
@@ -45,6 +48,13 @@ const client = `
     get data() { return snapshot; },
     date(day) { snapshot = {...snapshot,today:day} },
     member(v) {level=v},
+    switchPlatform() {
+      snapshot = {...snapshot,bindings:{...snapshot.bindings,instagram:other}};
+      if (window.scenario.unreadable) {
+        cache = {...cache,snapshot:{...cache.snapshot,bindings:snapshot.bindings}};
+        readers.forEach(fn => fn());
+      } else refresh();
+    },
     replace() {businesses=[{...businesses[0],currentSourceVersionId:other}]},
     updateTikTok() {
       snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},
@@ -109,17 +119,22 @@ const client = `
   trpc.user.getEntitlements.useQuery = () => answer({level:current().level});
   trpc.growth.summary.useQuery = () => answer(current().snapshot);
   trpc.useUtils = () => ({
-    client:{ growth:{stageReceipts:{query:async ({requestId}) => {
+    client:{ growth:{stageReceipts:{query:async ({requestId, position}) => {
+      const obsoleteRequestId = (params.has('changed') || window.scenario.retired) &&
+        position?.platform==='instagram' && position.bindingId===id && position.positioningVersionId===version ? requestId : undefined;
       if(window.scenario.unreadable || (window.scenario.deliver && requestId===window.scenario.requests[0].requestId)) throw Error('read offline');
       const receipts = window.scenario.savedRequest === requestId ?
-        [{requestId,stageId:snapshot.stage.id,revision:snapshot.stage.revision,goals:snapshot.goals}] : [];
-      return {...snapshot,goals:snapshot.goals.map(g=>({...g,current:true})),receipts,
+        [{requestId,stageId:snapshot.stage.id,revision:snapshot.stage.revision,goals:[snapshot.goals[0]]}] : [];
+      return {...snapshot,obsoleteRequestId,goals:snapshot.goals.map(g=>({...g,current:true})),receipts,
         stage:{...snapshot.stage,today:snapshot.today,ended:snapshot.today>=(snapshot.stage.endExclusive??'2027-01-15')}};
     }},summary:{query:async () => {
       if(window.scenario.unreadable) throw Error('read offline');
       return snapshot;
     }}}, opc:{businesses:{query:async () => businesses}},
-      user:{getEntitlements:{query:async()=>({level})}} },
+      user:{getEntitlements:{query:async()=>{
+        if (window.scenario.holdMember) await new Promise(resolve => window.scenario.resumeMember = resolve);
+        return {level};
+      }}} },
     growth:{summary:{setData:refresh,invalidate:refresh}},
     opc:{businesses:{setData:refresh,invalidate:refresh}},user:{getEntitlements:{invalidate:refresh}},
   });
@@ -393,6 +408,58 @@ it('ignores an earlier receipt after summary confirmation and a second unresolve
   } finally { await close(); }
 }, 15000);
 
+it('checks the only independent platform after offline delivery failed, another tab switched brand and the page reloaded', async () => {
+  const { page, close } = await workspace('managed&single&mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    expect(await requests(page)).toHaveLength(1);
+    await page.goto(ORIGIN + '/app/workspace?managed&single&changed&old');
+    await ui(page.getByText(/定位已变化，之前那次调整未保存/)).toBeVisible();
+    await ui(button(page, '回定位画布重新确认')).toBeVisible();
+    expect(await requests(page)).toEqual([]);
+    await page.reload();
+    await ui(button(page, '回定位画布重新确认')).toBeVisible();
+    await ui(button(page, '查看这次调整')).toHaveCount(0);
+  } finally { await close(); }
+}, 20000);
+
+it('keeps both platforms locked until a read-only check proves the Instagram binding was replaced', async () => {
+  const { page, close } = await workspace('managed&mode=offline');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page,'switchPlatform()');
+    await click(page, '只查回执');
+    await ui(page.getByRole('alert')).toContainText('暂时无法核对');
+    await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
+    await scenario(page,'retired=true');
+    await click(page, '只查回执');
+    await ui(page.getByText(/定位已变化，之前那次调整未保存/)).toBeVisible();
+    await ui(button(page, '调整 TikTok 目标')).toBeEnabled();
+    await ui(button(page, '调整 Instagram 目标')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);
+
+it('recovers a lost success by original receipt even after its independent binding changed', async () => {
+  const { page, close } = await workspace('managed&single&mode=lostRead&receipt');
+  try {
+    await preview(page);
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeEnabled();
+    await scenario(page, 'switchPlatform()');
+    await click(page, '只查回执');
+    await ui(page.getByRole('alert')).toContainText('暂时无法核对');
+    await scenario(page, 'unreadable=false');
+    await click(page, '只查回执');
+    await ui(page.getByText('Instagram 目标已保存（第 3 版）。',{exact:true})).toBeVisible();
+    expect(await requests(page)).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);
+
 it('keeps the uncertain goal locked until explicit positioning reconfirmation, then restores both platforms', async () => {
   const { page, close } = await workspace('mode=offline');
   try {
@@ -401,7 +468,8 @@ it('keeps the uncertain goal locked until explicit positioning reconfirmation, t
     await ui(button(page, '再次核对')).toBeEnabled();
     await scenario(page, 'replace()');
     await scenario(page, 'refresh()');
-    await ui(button(page, '再次核对')).toBeDisabled();
+    await ui(button(page, '再次核对')).toHaveCount(0);
+    await ui(button(page, '只查回执')).toBeEnabled();
     await click(page, '稍后核对');
     await ui(button(page, '调整 TikTok 目标')).toHaveCount(0);
     await click(page, '查看这次调整');
@@ -605,3 +673,18 @@ it('does not report an Instagram update when only TikTok changed elsewhere', asy
     expect(await requests(page)).toHaveLength(1);
   } finally { await close(); }
 }, 15000);
+
+it('does not write when membership expires during the final check after changing platform', async () => {
+  const { page, close } = await workspace();
+  try {
+    await page.getByRole('group', { name: '看哪个平台' }).getByText('Instagram').click();
+    await preview(page);
+    await page.evaluate('window.scenario.holdMember = true');
+    await click(page, '确认调整');
+    await page.waitForFunction('!!window.scenario.resumeMember');
+    expect(await requests(page)).toEqual([]);
+    await page.evaluate("window.scenario.member('free'); window.scenario.resumeMember()");
+    await ui(page.getByRole('alert')).toContainText('会员');
+    expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+}, 12000);

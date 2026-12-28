@@ -8,47 +8,64 @@ CREATE OR REPLACE FUNCTION public.growth_save_slots(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'save_slots'); b uuid:=(p->>'businessId')::uuid; s growth_stages; x jsonb; f jsonb; sl growth_plan_slots; plats text[];
+DECLARE b uuid:=(p->>'businessId')::uuid; ids uuid[]; done jsonb; s growth_stages; sl growth_plan_slots;
+ x jsonb; f jsonb; op text; platforms_new text[];
 BEGIN
+ IF NOT EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND erased_at IS NULL)
+  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ -- An archived brand still permits v1 receipt recovery. This path never writes.
+ IF EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND archived_at IS NOT NULL) THEN
+  done:=growth_begin(a,p,'save_slots');
+  IF done IS NOT NULL THEN RETURN done; END IF;
+  PERFORM growth_refuse('GROWTH_NOT_FOUND');
+ END IF;
+ IF octet_length(p::text)>200000 OR jsonb_typeof(p->'changes') IS DISTINCT FROM 'array'
+   OR jsonb_array_length(p->'changes') NOT BETWEEN 1 AND 100 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ ids:=ARRAY(SELECT DISTINCT (v->>'slotId')::uuid FROM jsonb_array_elements(p->'changes') v);
+ IF cardinality(ids)<>jsonb_array_length(p->'changes') THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ PERFORM growth_plan_lock(a,b,ids,NULL);
+ done:=growth_begin(a,p,'save_slots');
  IF done IS NOT NULL THEN RETURN done; END IF;
- SELECT * INTO s FROM growth_stages WHERE id=(p->>'stageId')::uuid AND business_id=b FOR UPDATE;
- IF s.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ SELECT * INTO s FROM growth_stages WHERE id=(p->>'stageId')::uuid AND business_id=b AND actor_id=a FOR UPDATE;
+ IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND strategy_version=1) THEN
+  PERFORM report_membership_check(a);
+ END IF;
  IF s.plan_revision IS DISTINCT FROM (p->>'expectedPlanRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  IF (clock_timestamp() AT TIME ZONE s.time_zone)::date>=s.starts_on+28 THEN PERFORM growth_refuse('GROWTH_STAGE_ENDED'); END IF;
- IF jsonb_typeof(p->'changes') IS DISTINCT FROM 'array' OR jsonb_array_length(p->'changes') NOT BETWEEN 1 AND 100 THEN
-  PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
- FOR x IN SELECT * FROM jsonb_array_elements(p->'changes') LOOP
-  f:=x->'slot';plats:=ARRAY(SELECT jsonb_array_elements_text(f->'platforms') ORDER BY 1);
-  SELECT * INTO sl FROM growth_plan_slots WHERE id=(x->>'slotId')::uuid;
-  IF x->>'op' IN ('add','edit') AND ((f->>'plannedOn')::date BETWEEN s.starts_on AND s.starts_on+27) IS NOT TRUE THEN
-   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-  IF x->>'op'='add' THEN
+ -- growth_plan_lock already holds the work and positioning locks for the whole batch.
+ -- Validate all managed works once. Keep the per-item lock, trial and reminder checks below.
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND strategy_version=1) AND EXISTS(
+   SELECT FROM growth_plan_slots WHERE actor_id=a AND stage_id=s.id AND id=ANY(ids) AND work_item_id IS NOT NULL)
+ THEN PERFORM growth_plan_snapshot(a,b,s.id,ids,NULL); END IF;
+ FOR x IN SELECT * FROM jsonb_array_elements(p->'changes') ORDER BY value->>'slotId' LOOP
+  f:=x->'slot'; op:=x->>'op'; platforms_new:=ARRAY(SELECT jsonb_array_elements_text(f->'platforms') ORDER BY 1);
+  SELECT * INTO sl FROM growth_plan_slots WHERE id=(x->>'slotId')::uuid AND stage_id=s.id AND actor_id=a FOR UPDATE;
+  IF op='add' THEN
    IF sl.id IS NOT NULL THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-   INSERT INTO growth_plan_slots(id,actor_id,business_id,stage_id,platforms,planned_on,direction,title)
-   VALUES((x->>'slotId')::uuid,a,b,s.id,plats,(f->>'plannedOn')::date,f->>'direction',f->>'title');
-   CONTINUE;
-  END IF;
-  IF sl.id IS NULL OR sl.stage_id<>s.id THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-  -- A slot with a work can still move to another day; everything else about it is the work's now.
-  IF sl.state='taken' AND (x->>'op'<>'edit' OR (plats,f->>'direction',f->>'title') IS DISTINCT FROM (sl.platforms,sl.direction,sl.title)) THEN
-   PERFORM growth_refuse('GROWTH_SLOT_TAKEN'); END IF;
-  IF (CASE x->>'op' WHEN 'edit' THEN sl.state NOT IN ('open','taken') WHEN 'skip' THEN sl.state<>'open'
-    WHEN 'reopen' THEN sl.state<>'skipped' ELSE true END) THEN
-   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
-  IF x->>'op'='edit' THEN
-   UPDATE growth_plan_slots SET platforms=plats,planned_on=(f->>'plannedOn')::date,direction=f->>'direction',title=f->>'title',
-    revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
-   -- An open step that no longer goes to that platform cannot test its change either. In a taken one the change belongs to the work,
-   -- which may go to more platforms than were planned; moving it to another day leaves the change alone.
-   UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp()
-    WHERE sl.state='open' AND target_slot_id=sl.id AND state='accepted' AND platform<>ALL(plats);
+   sl.id:=(x->>'slotId')::uuid; sl.revision:=0; sl.reminder_enabled:=true;
   ELSE
-   UPDATE growth_plan_slots SET state=CASE x->>'op' WHEN 'skip' THEN 'skipped' ELSE 'open' END,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
-   -- A skipped step tries nothing: the accepted change is free for another one.
-   UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp() WHERE target_slot_id=sl.id AND state='accepted';
+   IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   IF sl.state='taken' AND (op IS DISTINCT FROM 'edit' OR (platforms_new,f->>'direction',f->>'title')
+      IS DISTINCT FROM (sl.platforms,sl.direction,sl.title)) THEN PERFORM growth_refuse('GROWTH_SLOT_TAKEN'); END IF;
+   IF (CASE op WHEN 'edit' THEN sl.state NOT IN ('open','taken') WHEN 'skip' THEN sl.state<>'open'
+    WHEN 'reopen' THEN sl.state<>'skipped' ELSE true END) THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+   IF growth_plan_locked(a,sl.work_item_id) OR NOT sl.reminder_enabled OR EXISTS(
+     SELECT FROM growth_tries WHERE target_slot_id=sl.id AND state='accepted' AND
+       (op<>'edit' OR (sl.state='open' AND platform<>ALL(platforms_new))))
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   END IF;
+  IF op IN ('add','edit') THEN
+   sl.planned_on:=(f->>'plannedOn')::date;
+   IF (sl.planned_on BETWEEN s.starts_on AND s.starts_on+27) IS NOT TRUE THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+   sl.platforms:=platforms_new; sl.direction:=f->>'direction'; sl.title:=f->>'title';
+  ELSE
+   sl.state:=CASE op WHEN 'skip' THEN 'skipped' ELSE 'open' END;
+  END IF;
+  sl.revision:=sl.revision+1;
+  PERFORM growth_plan_write_slot(a,b,s.id,sl);
  END LOOP;
- IF (SELECT count(*) FROM growth_plan_slots WHERE stage_id=s.id)>200 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ IF (SELECT count(*) FROM growth_plan_slots WHERE stage_id=s.id AND NOT undone_add)>200 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  UPDATE growth_stages SET plan_revision=plan_revision+1,updated_at=clock_timestamp() WHERE id=s.id RETURNING * INTO s;
  RETURN growth_done(a,p,'save_slots',jsonb_build_object('stageId',s.id,'planRevision',s.plan_revision));
 END $function$;

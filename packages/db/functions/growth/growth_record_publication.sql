@@ -38,7 +38,7 @@ BEGIN
   IF c.platform NOT IN ('instagram','tiktok','youtube','x') THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
   IF at IS NULL OR at>clock_timestamp()+interval '5 minutes' OR at<'2005-01-01' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
   -- The same link, or without one the same moment, is the same publication however often it is said.
-  SELECT id INTO one FROM growth_publications WHERE work_item_id=w AND platform=c.platform
+  SELECT id INTO one FROM growth_publications WHERE work_item_id=w AND NOT simulated AND platform=c.platform
    AND CASE WHEN p->>'url' IS NULL THEN published_at=at ELSE url=p->>'url' END ORDER BY created_at LIMIT 1;
   IF one IS NULL THEN
    IF p->>'url' IS NOT NULL AND growth_post_marked(a,c.platform,NULL,NULL,p->>'url') THEN PERFORM growth_refuse('GROWTH_POST_DELETED'); END IF;

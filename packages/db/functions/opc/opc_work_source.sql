@@ -12,5 +12,6 @@ DECLARE s runtime_sessions;
 BEGIN
  SELECT * INTO s FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
  IF s.id IS NULL OR s.scope->>'kind' IS DISTINCT FROM 'work_item' THEN RETURN jsonb_build_object('status','none'); END IF;
+ IF s.scope?'audience' THEN RETURN jsonb_build_object('status','none'); END IF;
  RETURN opc_content_source_pick(p_actor_id,(s.scope->>'workItemId')::uuid,p_kind,NULL,false);
 END $function$;

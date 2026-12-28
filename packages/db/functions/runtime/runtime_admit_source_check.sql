@@ -14,6 +14,7 @@ BEGIN
  IF jsonb_typeof(frozen) IS DISTINCT FROM 'object' OR coalesce(frozen->>'kind','') NOT IN ('script','storyboard')
   OR coalesce(frozen->>'contentId','') !~ '^[0-9a-f-]{36}$' OR s.scope->>'kind' IS DISTINCT FROM 'work_item' THEN
   RAISE EXCEPTION 'RUNTIME_CONTENT_SOURCE_MISSING';END IF;
+ IF s.scope?'audience' THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING'; END IF;
  picked:=opc_content_source_pick(p_actor_id,(s.scope->>'workItemId')::uuid,frozen->>'kind',(frozen->>'contentId')::uuid,true);
  IF picked->>'status'<>'ready' THEN RAISE EXCEPTION '%',picked->>'code';END IF;
 END $function$;

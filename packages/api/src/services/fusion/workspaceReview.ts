@@ -5,7 +5,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { reportBodyText } from '../../shared/reportData';
 import { workbenchService } from '../artifacts/workbench';
-import { simulationAllowed } from '../firstLoopAccess';
+import { positionsOn, simulationAllowed, simulationRegistration } from '../firstLoopAccess';
 import { readMembershipEntitlements } from '../membershipEntitlements';
 import { listBusinesses } from '../opc/businessArchive';
 import { adoptionChoices, adoptionSections, applyChoices, sectionTexts } from './reviewAdoption';
@@ -138,7 +138,11 @@ export function workspaceReview(admin: SupabaseClient, user: SupabaseClient, act
       credits: review.fixedPriceCredits, maxRounds: review.maxRounds,
       requestId: createHash('sha256').update(JSON.stringify([id, review.fixedPriceCredits, review.maxRounds])).digest('hex'),
     } : null;
-    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === active, platform, body, strategy, quote };
+    // The draft's latest workflow may differ from the selected historical round.
+    const canRestore = positionsOn() && platform === null && saved.id !== active &&
+      await bench.read(draft.projectId, roundId).then(s => s.workflow.id !== simulationRegistration, () => false);
+    const document = { actor, draftId, roundId, versionId: saved.id, current: saved.id === active, platform, body, strategy, quote,
+      canRestore };
     return { document, id };
   }
 

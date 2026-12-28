@@ -204,6 +204,7 @@ function setup(script: (call: Call) => string | null, refuse?: string, positionB
   const proposals: unknown[] = [];
   const applied: unknown[] = [];
   const declined: unknown[] = [];
+  const decline = vi.fn(async (input: { requestId: string }) => { declined.push(input); return null; });
   const executor = { run: vi.fn(async (_run: unknown, claimed: { id: string }, judge: (text: string) => string) => {
     const call = db.calls.find(c => c.callId === claimed.id)!;
     call.dispatched = true; call.dispatchedAt = clock.next();
@@ -219,14 +220,14 @@ function setup(script: (call: Call) => string | null, refuse?: string, positionB
       return { ...answer, positionBusinessId, revisionId: '00000000-0000-4000-8000-0000000000d1', diffHash: 'f'.repeat(64), diff: { changes: [], cascade: [] } }; },
     apply: async input => { if (applyRefusal.value) throw new Error(applyRefusal.value); applied.push(input);
       return { versionId: '00000000-0000-4000-8000-0000000000e1' }; },
-    decline: async input => { declined.push(input); return null; } }),
+    decline }),
     ...driver({ admin, actorId, executor: executor as never }) };
   const runAll = async () => {
     const step = await flow.continue(String(db.review!.reviewId));
     for (const call of step.calls) await flow.dispatch(String(db.review!.reviewId), call.callId);
     return step;
   };
-  return { flow, proposals, applied, declined, runAll, answer };
+  return { flow, proposals, applied, declined, decline, runAll, answer };
 }
 
 describe('review flow', () => {
@@ -252,6 +253,40 @@ describe('review flow', () => {
     expect(positioned.apply).toHaveBeenCalledWith(expect.any(String), impact.hash);
     expect(t.applied).toEqual([]);
     expect(db.review!.adoption).toMatchObject({ state: 'recorded', decision: 'apply', versionId });
+  });
+
+  it.each([true, false])('recovers a lost decline response only for its own decision (same request: %s)', async same => {
+    const t = setup(call => call.phase === 'fusion_summary' ? revision('新目标') : opinion('major'), undefined, randomUUID());
+    await t.flow.start({ requestId: randomUUID(), draftId: randomUUID(), sourceVersionId: randomUUID() });
+    await t.runAll();
+    await t.runAll();
+    await t.flow.continue(String(db.review!.reviewId));
+    const choice = { reviewId: String(db.review!.reviewId), requestId: randomUUID(), choices: [{ section: '定位', use: 'revised' as const }] };
+    positioned.preview.mockReset().mockResolvedValueOnce({ hash: 'a'.repeat(64), accounts: [] })
+      .mockRejectedValue(new Error('REPORT_REVISION_DECIDED'));
+    await t.flow.adopt(choice);
+    t.decline.mockImplementationOnce(async () => {
+      t.answer.decision = 'declined';
+      throw new Error('REPORT_UNAVAILABLE');
+    });
+    await expect(t.flow.confirmAdoption({ ...choice, expectedDiffHash: 'f'.repeat(64), decision: 'decline' }))
+      .rejects.toThrow('REPORT_UNAVAILABLE');
+    expect(db.review!.adoption).toMatchObject({ state: 'reserved', decision: 'decline' });
+    await expect(t.flow.adopt({ ...choice, requestId: randomUUID() })).rejects.toThrow('FUSION_REVIEW_ADOPTED');
+    if (!same) t.decline.mockRejectedValueOnce(new Error('REPORT_REVISION_DECIDED'));
+    if (same) {
+      const done = { state: 'recorded', versionId: null, adopted: [], kept: ['定位', '结语'] };
+      expect(await t.flow.adopt(choice)).toEqual(done);
+      expect(db.review!.adoption).toMatchObject({ ...done, decision: 'decline', requestId: choice.requestId });
+      expect(await t.flow.adopt(choice)).toEqual(done);
+    } else {
+      await expect(t.flow.adopt(choice)).rejects.toThrow('REPORT_REVISION_DECIDED');
+      expect(db.review!.adoption).toMatchObject({ state: 'recorded', decision: 'refused', refusal: 'REPORT_REVISION_DECIDED' });
+    }
+    expect(t.decline).toHaveBeenCalledTimes(2);
+    expect(t.decline.mock.calls[1]).toEqual(t.decline.mock.calls[0]);
+    expect(positioned.preview).toHaveBeenCalledTimes(1);
+    expect(t.applied).toEqual([]);
   });
 
   it('re-previews a reserved adoption after a rename, then recovers the committed version after a lost response', async () => {

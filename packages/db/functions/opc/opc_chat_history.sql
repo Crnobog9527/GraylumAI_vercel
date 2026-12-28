@@ -24,6 +24,8 @@ BEGIN
    AND (p_search IS NOT NULL OR d.session_id IS NULL OR s.chat_archived)
    AND (s.chat_account_id IS NULL OR EXISTS(SELECT 1 FROM opc_accounts a
      WHERE a.actor_id=p_actor_id AND a.project_id=s.chat_account_id AND a.erased_at IS NULL))
+   AND (NOT (s.scope?'audience') OR s.scope=growth_default_scope(p_actor_id,
+     (s.scope->>'projectId')::uuid,(s.scope->>'workItemId')::uuid))
    AND bill2_scope_allowed(p_actor_id,s.scope)
    AND (d.draft_id IS NULL OR turn_mentor_source_live(d.draft_id))
  ), records AS (

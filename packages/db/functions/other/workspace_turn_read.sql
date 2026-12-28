@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.workspace_turn_read(p_actor_id uuid, p_session
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE q text := coalesce(p_query, ''); entries jsonb; entry jsonb; body text; version_id uuid; item_id uuid; bench_session uuid;
+DECLARE sc jsonb; scoped_source uuid; q text := coalesce(p_query, ''); entries jsonb; entry jsonb; body text; version_id uuid; item_id uuid; bench_session uuid;
   cap integer := 4000; produced jsonb; strategy jsonb; fit jsonb; profile jsonb;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL OR octet_length(q) > 400 OR p_allowed IS NULL OR cardinality(p_allowed) > 200 THEN
@@ -21,6 +21,14 @@ BEGIN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
  END IF;
 
+ SELECT scope INTO sc FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
+ IF sc?'audience' THEN
+  scoped_source:=growth_session_read_source(p_actor_id,p_session_id);
+  IF scoped_source IS NULL OR (scoped_source=ANY(p_allowed)) IS NOT TRUE THEN
+   RETURN jsonb_build_object('kind','unavailable','reason','source_deleted');
+  END IF;
+  p_allowed:=ARRAY[scoped_source];
+ END IF;
  -- A revoked draft or an erased version is dropped at every read, not only at turn start: the list from turn_open can be minutes old.
  -- (The deeper chain, evidence and result-link tombstones, is the check before turn_open; the next turn sees any change there.)
  SELECT coalesce(array_agg(v.id), '{}') INTO p_allowed FROM artifact_versions v
@@ -54,6 +62,7 @@ BEGIN
     'account', coalesce((SELECT u.display_name FROM opc_account_ui u WHERE u.actor_id = p_actor_id AND u.account_project_id = ac.project_id),
      ac.account_key), 'sourceVersionId', ac.source_version_id)
   FROM opc_accounts ac WHERE ac.actor_id = p_actor_id AND ac.source_version_id = ANY(p_allowed)
+   AND (NOT (sc?'audience') OR ac.project_id::text=sc->>'accountProjectId')
   UNION ALL
   SELECT 2, i.work_item_id::text, jsonb_build_object('id', i.work_item_id, 'kind', 'topic', 'platform', ac.platform,
     'account', coalesce((SELECT u.display_name FROM opc_account_ui u WHERE u.actor_id = p_actor_id AND u.account_project_id = ac.project_id),
@@ -62,6 +71,7 @@ BEGIN
   FROM opc_items i JOIN opc_accounts ac ON ac.project_id = i.account_project_id
   JOIN artifact_projects p ON p.id = i.work_item_id AND p.actor_id = p_actor_id
   WHERE ac.actor_id = p_actor_id AND i.source_version_id = ANY(p_allowed)
+   AND NOT (sc?'audience')
   ORDER BY rank, id LIMIT 40
  ) x;
  IF q = '' THEN RETURN jsonb_build_object('kind', 'workspace_index', 'entries', entries); END IF;

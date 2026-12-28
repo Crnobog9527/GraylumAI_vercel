@@ -5,12 +5,15 @@
 CREATE OR REPLACE FUNCTION public.growth_simulation_receipt(a uuid, b uuid, p_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
- STABLE SECURITY DEFINER
+ SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE pub growth_publications; receipt jsonb;
 BEGIN
  IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT FROM growth_target_snapshots ss WHERE ss.publication_id=p_id AND ss.actor_id=a AND ss.business_id=b) THEN
+  RETURN growth_target_receipt(a,b,p_id);
+ END IF;
  SELECT * INTO pub FROM growth_publications
   WHERE id=p_id AND actor_id=a AND business_id=b AND simulated AND state='published';
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;

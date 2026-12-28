@@ -15,7 +15,7 @@ BEGIN
  entry:=jsonb_build_object('documentId',did,'type',label_type,'topics',coalesce(topics,'[]'),'edited',true);
  IF NOT voice_documents_valid(jsonb_build_array(entry)) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
  SELECT * INTO v FROM voice_profile_versions WHERE id=vid AND actor_id=a
-  AND status IN ('draft','confirmed','superseded','stale') FOR UPDATE;
+  AND selection_mode='legacy' AND status IN ('draft','confirmed','superseded','stale') FOR UPDATE;
  IF v.id IS NULL OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(v.documents,'[]')) e WHERE e->>'documentId'=did::text)
  THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
  UPDATE voice_profile_versions SET documents=(SELECT jsonb_agg(CASE WHEN e->>'documentId'=did::text THEN entry ELSE e END ORDER BY o)

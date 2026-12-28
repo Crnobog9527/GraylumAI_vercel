@@ -20,5 +20,15 @@ BEGIN
     UNION SELECT (p_result->>'workItemId')::uuid WHERE p_result?'workItemId')
   WHERE actor_id=a AND request_id=(p->>'requestId')::uuid;
  END IF;
+ IF p_command IN ('take_slot','save_slots','decide_review') AND EXISTS(
+   SELECT FROM opc_businesses WHERE actor_id=a AND id=(p->>'businessId')::uuid AND strategy_version=1) THEN
+  UPDATE growth_requests SET durable=true,object_ids=ARRAY(
+    SELECT v FROM unnest(ARRAY[(p_result->>'workItemId')::uuid,(p_result->>'slotId')::uuid,(p_result->>'stageId')::uuid,
+     (p_result->>'tryId')::uuid,(p_result->>'targetWorkItemId')::uuid,(p_result->>'targetSlotId')::uuid]) v WHERE v IS NOT NULL
+    UNION SELECT (x->>'slotId')::uuid FROM jsonb_array_elements(CASE WHEN p_command='save_slots' THEN p->'changes' ELSE '[]' END) x
+    UNION SELECT id FROM growth_publications WHERE actor_id=a AND id=(p->>'publicationId')::uuid AND p_command='decide_review'
+    UNION SELECT work_item_id FROM growth_publications WHERE actor_id=a AND id=(p->>'publicationId')::uuid AND p_command='decide_review')
+  WHERE actor_id=a AND request_id=(p->>'requestId')::uuid;
+ END IF;
  RETURN p_result;
 END $function$;

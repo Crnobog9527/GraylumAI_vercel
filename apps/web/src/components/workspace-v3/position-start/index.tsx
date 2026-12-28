@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
+import { useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
@@ -74,10 +75,19 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   </div>]} />;
 }
 
-export function PositionStart(props: StartProps) {
-  const { businessId, recovery } = props;
-  const list = trpc.opc.businesses.useQuery(undefined, fresh);
+export function EmptyPositionStart() {
+  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  return <Start reads={{ brands, profile }} />;
+}
+
+export function PositionStart(props: StartProps) {
+  return <Start {...props} reads={useGoalReads()} />;
+}
+
+function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
+  const { businessId, recovery } = props;
+  const { brands: list, profile } = reads;
   const { edits, confirmations } = usePositionEdits();
   const [selected, select] = useState('');
   const [existingId, setExistingId] = useState('');

@@ -17,11 +17,13 @@ BEGIN
   -- A recovery attempt always moves the row to the back of the queue, settled or not.
   UPDATE voice_profile_versions SET billing_settled=billing_settled OR coalesce(settled,false),updated_at=clock_timestamp()
    WHERE id=vid RETURNING * INTO v;
-  RETURN voice_version_view(v);
+  RETURN CASE WHEN v.selection_mode='selected' THEN jsonb_build_object('status',v.status)
+  ELSE voice_version_view(v) END;
  END IF;
  IF (result IS NULL)=(failure_code IS NULL) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;
  UPDATE voice_profile_versions SET profile=result,failure=failure_code,billing_settled=coalesce(settled,false),
-  status=CASE WHEN failure_code IS NOT NULL THEN 'failed' WHEN corpus=voice_current_corpus(a) THEN 'draft' ELSE 'stale' END,
+  status=CASE WHEN failure_code IS NOT NULL THEN 'failed' WHEN voice_corpus_matches(voice_profile_versions) THEN 'draft' ELSE 'stale' END,
   updated_at=clock_timestamp() WHERE id=vid RETURNING * INTO v;
- RETURN voice_version_view(v);
+ RETURN CASE WHEN v.selection_mode='selected' THEN jsonb_build_object('status',v.status)
+  ELSE voice_version_view(v) END;
 END $function$;

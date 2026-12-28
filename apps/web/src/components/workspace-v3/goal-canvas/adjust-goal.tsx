@@ -5,13 +5,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { firstOpenWeek, goalsAcceptInput, stageWeek, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
-import { migrate, outcome, recover, remember, sameStage, type Scope } from './pending';
+import { migrate, obsolete, outcome, receiptQuery, recover, remember, sameStage, type Scope } from './pending';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
 import { adjustment, changed, formatGoal, resolution, sum, type Goal, type Request } from './adjustment';
 import { needsReconfirmation } from '../platform-position/goals';
-import { fresh } from './positioning';
+import { useGoalReads } from '../account-reads';
 import s from './goals.module.css';
 
 type Props = { facts: GrowthSummary; scope: PlatformScope; readOnly?: boolean; positioning: () => void };
@@ -29,7 +29,7 @@ export function AdjustGoal(props: Props & { actor: string }) {
 
 function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor: string }) {
   const { businessId, stage } = facts;
-  const brands = trpc.opc.businesses.useQuery(undefined, { ...fresh, enabled: !readOnly });
+  const { brands } = useGoalReads();
   const brand = brands.data?.find(row => row.businessId === businessId && !row.isArchived);
   const version = !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length ? brand.currentSourceVersionId : null;
   const [identity] = useState<Scope>(() => ({ actor, businessId, stage: stage! }));
@@ -103,6 +103,14 @@ type EditorProps = Pick<Props, 'facts' | 'readOnly' | 'positioning'> & {
   restoreFocus: () => void;
 };
 
+function finishReceipt(request: Request, result: string | null, finish: EditorProps['finish'], utils: ReturnType<typeof trpc.useUtils>) {
+  if (result !== obsolete && !result?.startsWith('已保存 · ')) return false;
+  finish(request, result === obsolete ? obsolete : name(request.goals[0]) + ' 目标已保存（' + result.slice('已保存 · '.length) + '）。');
+  void utils.growth.summary.invalidate({ businessId: request.businessId });
+  if (result === obsolete) void utils.opc.businesses.invalidate();
+  return true;
+}
+
 function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'finish'> & { request: Request }) {
   const utils = trpc.useUtils();
   const { businessId, stage } = facts;
@@ -113,18 +121,18 @@ function Reconcile({ request, facts, finish }: Pick<EditorProps, 'facts' | 'fini
   useEffect(() => {
     if (!stage) return;
     let live = true;
-    void utils.client.growth.stageReceipts.query({ businessId, stageId: stage.id, requestId: request.requestId })
+    void utils.client.growth.stageReceipts.query(receiptQuery(stage.id, request, facts.bindings))
       .then(page => {
         if (!live || page.stage.id !== stage.id) return;
         const result = outcome(page, request);
+        if (finishReceipt(request, result, finish, utils)) return;
         if (page.stage.ended || page.stage.revision > stage.revision) {
           void utils.growth.summary.invalidate({ businessId });
           return;
         }
         if (result && !result.includes('待查') && resolution(facts, request)) {
           const target = name(request.goals[0]) + ' 目标';
-          const message = result.startsWith('已保存') ? target + '已保存（' + result.slice('已保存 · '.length) + '）。'
-            : result.startsWith('现值一致') ? target + '已是你要改的数，但没查到那次保存的记录。请以当前目标为准。'
+          const message = result.startsWith('现值一致') ? target + '已是你要改的数，但没查到那次保存的记录。请以当前目标为准。'
             : '本阶段目标已更新，之前那次调整不再继续，请以当前目标为准。';
           finish(request, message);
         }
@@ -155,6 +163,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   const current = facts.goals.find(row => row.platform === goal.platform);
   const blocked = readOnly ? expired : !version ? unavailable : needsReconfirmation(facts, goal, version) ? stale : '';
   const showPosition = !readOnly && (blocked === stale || !version || error === stale);
+  const lookupOnly = !!pending && (!!blocked || error === stale);
   const saving = busy && !!pending && !!preview && !error;
   const week = facts.stage && stageWeek(facts.stage.startsOn, facts.today);
   const conflict = !pending && (preview ? changed(facts, preview.request, preview.today) :
@@ -173,7 +182,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   const invalid = !command && total !== String(sum(goal.weeks)) && candidate.error;
 
   const check = async () => {
-    if (running.current || blocked || conflict) return;
+    if (running.current || (!lookupOnly && blocked) || conflict) return;
     running.current = true;
     setBusy(true);
     setError('');
@@ -181,12 +190,16 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
     try {
       const request = command ?? goalsAcceptInput.parse({ ...candidate.input, requestId: crypto.randomUUID() });
       if (pending && facts.stage) {
-        const page = await utils.client.growth.stageReceipts.query({ businessId, stageId: facts.stage.id, requestId: pending.requestId });
-        if (!canSend.current) return;
-        if (page.stage.id !== facts.stage.id || outcome(page, pending) || page.stage.revision !== pending.stage.expectedRevision) {
+        const page = await utils.client.growth.stageReceipts.query(receiptQuery(facts.stage.id, pending, facts.bindings));
+        if (!mounted.current) return;
+        if (page.stage.id !== facts.stage.id) return setError(uncertain);
+        const result = outcome(page, pending);
+        if (finishReceipt(pending, result, finish, utils)) return;
+        if (result || page.stage.revision !== pending.stage.expectedRevision) {
           void utils.growth.summary.invalidate({ businessId });
           return setError(uncertain);
         }
+        if (lookupOnly || !canSend.current) return setError(uncertain);
       }
       const [latest, businesses, member] = await Promise.all([
         utils.client.growth.summary.query({ businessId }),
@@ -285,7 +298,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         {!pending && <p className="text-sm text-neutral-600">还未保存。剩余目标按各周原有占比分配，最后一周补齐差额。</p>}
       </>}
       {!saving && (blocked || conflict || error || invalid || pending) && <p role="alert" className="text-sm text-amber-900">
-        {busy ? '正在核对这次调整…' : blocked || conflict || error || invalid || uncertain}
+        {busy ? '正在核对这次调整…' : (pending && error) || blocked || conflict || error || invalid || uncertain}
       </p>}
       <div className={actions.actions}>
         {!pending && preview && <button className={actions.secondary} disabled={busy}
@@ -293,9 +306,9 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         <button className={actions.secondary} disabled={busy} onClick={close}>{pending ? '稍后核对' : '先不改'}</button>
         {showPosition && <button className={actions.primary} disabled={busy} onClick={positioning}>回定位画布重新确认</button>}
         <button className={showPosition ? actions.secondary : actions.primary}
-          disabled={busy || showPosition || !!blocked || !!conflict || (!command && !candidate.input)}
+          disabled={busy || (!lookupOnly && (showPosition || !!blocked || !!conflict || (!command && !candidate.input)))}
           onClick={() => void check()}>
-          {saving ? '正在保存…' : busy ? '正在核对…' : pending ? '再次核对' : preview ? '确认调整' : '预览调整'}
+          {saving ? '正在保存…' : busy ? '正在核对…' : lookupOnly ? '只查回执' : pending ? '再次核对' : preview ? '确认调整' : '预览调整'}
         </button>
       </div>
     </DialogContent>

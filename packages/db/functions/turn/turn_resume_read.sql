@@ -20,6 +20,18 @@ BEGIN
   -- As turn_resume_carry, which checks all of this again under the locks.
   IF t.id IS NULL OR s.active_turn_id IS DISTINCT FROM t.id OR t.state IS DISTINCT FROM 'paused'
     OR t.pause_reason IS DISTINCT FROM 'waiting_credits' THEN RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000'; END IF;
+  -- Replay can include bodies inherited from earlier pauses. Check every original binding.
+  IF t.policy?'voiceVersionId' OR t.resume_of IS NOT NULL THEN
+    IF EXISTS(WITH RECURSIVE chain AS (
+        SELECT t.policy AS policy, t.resume_of AS previous
+        UNION ALL
+        SELECT x.policy, x.resume_of FROM chain c JOIN turns x ON x.actor_id=p_actor_id AND x.id=c.previous)
+      -- A removed version cannot be classified. Only a surviving selected binding adds a refusal.
+      SELECT FROM chain WHERE policy?'voiceVersionId'
+        AND (public.voice_turn_selected(p_actor_id,policy)).id IS NOT NULL
+        AND (public.turn_tombstones(p_actor_id,p_session_id,policy)->>'voiceSourceRevoked')::boolean)
+      THEN RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000'; END IF;
+  END IF;
   -- A call that will be made again does not use up the limits (turn_resume_carry counts the same way).
   broke := public.turn_resume_break(p_actor_id, t.id);
   SELECT count(*) FILTER (WHERE call_kind = 'model'), count(*) FILTER (WHERE call_kind = 'tool' AND upper_usd > 0),

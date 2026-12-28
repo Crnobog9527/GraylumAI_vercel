@@ -32,8 +32,12 @@ const STUBS: Record<string, string> = {
     const answer = data => ({ data, isFetchedAfterMount: data !== undefined, isPending: data === undefined, isSuccess: data !== undefined, error: null });
     export const trpc = {
       firstLoop: { access: { useQuery: () => answer(null) } },
-      workspaceV3: { access: { useQuery: () => window.testAccess === 'failed' ? { data: undefined, isPending: false, isError: true, isFetchedAfterMount: true, error: new Error('x') }
-        : answer(window.testAccess) },
+      workspaceV3: { access: { useQuery: () => {
+        const [retried, retry] = useSummaryState(false);
+        if (window.testAccess !== 'failed') return answer(window.testAccess);
+        return retried ? answer({ enabled: true }) : { data: undefined, isPending: false, isError: true,
+          isFetchedAfterMount: true, error: new Error('x'), refetch: () => retry(true) };
+      } },
         summary: { useQuery: (_, options) => {
           // What the server sends: the sample stands in for it (with its mark) unless the test gives an answer of its own.
           const [tries, setTries] = useSummaryState(0), given = window.testSummary;
@@ -50,11 +54,13 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = "", realClientEntry?: string): Promise<string> {
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false): Promise<string> {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
-    configFile: false, logLevel: 'silent', define: { 'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },
+    configFile: false, logLevel: 'silent', define: {
+      'process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS': JSON.stringify(scheduleDrafts ? '1' : '0'),
+      'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },
     oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
     plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;

@@ -66,7 +66,17 @@ BEGIN
   IF p_refund_all AND v_kind NOT IN ('failed','expired','erased') THEN RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023'; END IF;
   -- A tombstone wins: nothing is saved and the turn closes as erased.
   IF t.kind = 'report' THEN v_kind := public.turn_report_close_kind(t, v_kind); END IF;
-  tomb := turn_tombstones(p_actor_id, t.session_id, t.policy);
+  -- Only chat binds a writing voice. Other kinds keep their original checks, including voice generation.
+  IF t.kind = 'chat' THEN
+    tomb := public.turn_tombstones(p_actor_id, t.session_id, t.policy);
+    IF t.policy ? 'voiceVersionId' AND (tomb->>'voiceSourceRevoked')::boolean
+      AND (public.voice_turn_selected(p_actor_id,t.policy)).id IS NOT NULL THEN
+      -- The actor's turn is locked above, in the same order as receipt recording.
+      DELETE FROM turn_call_raw WHERE turn_id=t.id;
+    END IF;
+  ELSE
+    tomb := public.turn_base_tombstones(p_actor_id, t.session_id, t.policy);
+  END IF;
   IF v_kind IN ('completed','stopped') AND ((tomb->>'sessionTombstoned')::boolean OR (tomb->>'accountErasing')::boolean
     OR (tomb->>'voiceSourceRevoked')::boolean) THEN v_kind := 'erased'; END IF;
   -- VOICE-ABORT-FIX (0535): erased only because the writing voice it used was deleted (the conversation and the account are
