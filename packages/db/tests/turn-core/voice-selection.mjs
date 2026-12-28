@@ -128,7 +128,50 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     await assert.rejects(begin([chosen(seed)]), /MEMBERSHIP_REQUIRED/);
     assert.equal(await current(free), legacy);
     await sql("update profiles set membership_level='gold' where id=$1", [a]);
-    const request = randomUUID(), first = await begin([chosen(seed)], request), id = first.version.id;
+    // Keep a real legacy draft open while a selected version becomes current. A refresh cannot
+    // resolve that conflict, and the old signature must never replace the selected version.
+    await sql('begin');
+    try {
+      await doc('legacy-only');
+      const old = (await svc('voice_generation_begin($1,$2)', [a, randomUUID()])).version.id;
+      await finish(old);
+      const selected = (await begin([chosen(seed)])).version.id;
+      await finish(selected);
+      const adopted = await confirm(selected, (await state()).revision);
+      assert.equal((await svc('voice_state($1)', [a])).latest.id, old);
+      await sql('savepoint old_page');
+      await assert.rejects(svc('voice_profile_confirm($1,$2,$3,$4)', [a, old, adopted.revision, profile]), /VOICE_SELECTED_ACTIVE/);
+      await sql('rollback to old_page');
+      assert.equal(await current(same), selected);
+    } finally { await sql('rollback'); }
+
+    // Pause the real rename after its account lock but before its actor FK check. Learning
+    // must yield immediately, without consuming the request or leaving a version behind.
+    const request = randomUUID(), gate = await peer(), renamer = await peer();
+    try {
+      await gate.query('begin');
+      await gate.query('lock table opc_account_ui in share mode');
+      const rename = svc('opc_account_ui_change($1,$2,$3,$4,$5)', [a, randomUUID(), ac, 1, '新名字'], renamer);
+      try {
+        let paused = false;
+        for (let i = 0; i < 100 && !paused; i++) {
+          paused = await one('select $1=any(pg_blocking_pids($2)) v', [gate.processID, renamer.processID]);
+          if (!paused) await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        assert.ok(paused, 'rename did not reach the UI write');
+        await sql("set statement_timeout='2s'");
+        await assert.rejects(begin([chosen(seed)], request), /VOICE_GRANT_BUSY/);
+      } finally {
+        await gate.query('rollback');
+        await sql('reset statement_timeout');
+        assert.equal((await rename).displayName, '新名字');
+      }
+      assert.equal(await one('select count(*)::int v from voice_profile_versions where actor_id=$1 and request_id=$2', [a, request]), 0);
+      assert.equal(await current(same), legacy);
+    } finally { await gate.end(); await renamer.end(); }
+    const first = await begin([chosen(seed)], request), id = first.version.id;
+    assert.equal(first.replayed, false);
+    report.checks.push('selected: legacy draft cannot overwrite, rename wins without deadlock, learning retries with same request');
     assert.deepEqual(first.material.map(d => d.documentId), [seed]);
     await sql("update voice_profile_versions set created_at=now()-interval '31 days' where id=$1", [id]);
     assert.equal((await begin([chosen(seed)], request)).material, undefined);
@@ -268,7 +311,22 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
         await sql('rollback to before_refusal');
       }
     } finally { await sql('rollback'); }
-    const own = (await begin([chosen(imported)])).version;
+    // The server-side statement timeout is just a test guard. A lock timeout would itself
+    // raise lock_not_available and could hide a missing NOWAIT clause.
+    const holder = await peer(), importRequest = randomUUID();
+    try {
+      await sql("set statement_timeout='2s'");
+      for (const [query, key] of [
+        ['select id from opc_businesses where id=$1 for update', b],
+        ['select id from social_connections where id=$1 for update', conn],
+      ]) {
+        await holder.query('begin');
+        await holder.query(query, [key]);
+        await assert.rejects(begin([chosen(imported)], importRequest), /VOICE_GRANT_BUSY/);
+        await holder.query('rollback');
+      }
+    } finally { await holder.end(); await sql('reset statement_timeout'); }
+    const own = (await begin([chosen(imported)], importRequest)).version;
     assert.deepEqual(own.targets, { [ac]: 'fixture' });
     assert.equal(own.shared, false);
     await finish(own.id);

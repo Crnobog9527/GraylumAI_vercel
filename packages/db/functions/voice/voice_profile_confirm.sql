@@ -28,7 +28,7 @@ BEGIN
  SELECT * INTO v FROM voice_profile_versions WHERE id=vid AND actor_id=a FOR UPDATE;
  IF NOT voice_visible(v,sid) THEN RAISE EXCEPTION 'VOICE_VERSION_GONE'; END IF;
  IF sid IS NULL AND EXISTS(SELECT FROM voice_profile_versions current_v WHERE current_v.actor_id=a
-  AND current_v.id=p.confirmed_version_id AND current_v.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_REVISION_CONFLICT'; END IF;
+  AND current_v.id=p.confirmed_version_id AND current_v.selection_mode='selected') THEN RAISE EXCEPTION 'VOICE_SELECTED_ACTIVE'; END IF;
  IF restore AND (v.status<>'superseded' OR v.profile IS DISTINCT FROM result) THEN RAISE EXCEPTION 'VOICE_NOT_CONFIRMABLE'; END IF;
  IF v.selection_mode='selected' THEN
   IF NOT voice_result_valid(result) OR NOT voice_result_valid(v.profile) THEN RAISE EXCEPTION 'VOICE_INVALID'; END IF;

@@ -24,11 +24,16 @@ BEGIN
  PERFORM report_membership_check(a);
  -- Even on first use there may be no committed voice_profiles row for a revocation trigger to lock.
  -- Hold the grant sources through insertion so a concurrent withdrawal sees this generation.
- PERFORM 1 FROM opc_businesses WHERE actor_id=a AND id=b FOR SHARE;
- PERFORM 1 FROM opc_accounts WHERE actor_id=a AND business_id=b AND erased_at IS NULL ORDER BY project_id FOR SHARE;
- PERFORM 1 FROM social_connections c JOIN library_document_imports i ON i.actor_id=a AND i.connection_id=c.id
-  WHERE c.actor_id=a AND c.business_id=b AND i.document_id::text IN
-   (SELECT e->>'documentId' FROM jsonb_array_elements(chosen) e) ORDER BY c.id FOR SHARE OF c;
+ -- Account changes can lock their source before referencing the actor. Do not wait in reverse order.
+ BEGIN
+  PERFORM 1 FROM opc_businesses WHERE actor_id=a AND id=b FOR SHARE NOWAIT;
+  PERFORM 1 FROM opc_accounts WHERE actor_id=a AND business_id=b AND erased_at IS NULL ORDER BY project_id FOR SHARE NOWAIT;
+  PERFORM 1 FROM social_connections c JOIN library_document_imports i ON i.actor_id=a AND i.connection_id=c.id
+   WHERE c.actor_id=a AND c.business_id=b AND i.document_id::text IN
+    (SELECT e->>'documentId' FROM jsonb_array_elements(chosen) e) ORDER BY c.id FOR SHARE OF c NOWAIT;
+ EXCEPTION WHEN lock_not_available THEN
+  RAISE EXCEPTION 'VOICE_GRANT_BUSY';
+ END;
  plan:=voice_selection_material(a,sid,b,chosen);
  IF EXISTS(SELECT FROM voice_profile_versions WHERE actor_id=a AND status='generating') THEN
   RAISE EXCEPTION 'VOICE_GENERATION_BUSY'; END IF;
