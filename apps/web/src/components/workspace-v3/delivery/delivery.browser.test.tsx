@@ -23,16 +23,21 @@ const fixture = `
   let extra = false, revision = 1;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
-    if (publicationIds.length !== 1 || publicationIds[0] !== '${id(6)}') throw Error('Wrong publication');
+    const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
+    if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
+    window.reviewIds = publicationIds;
     const absent = scenario === 'absent', last = scenario === 'last';
     const single = scenario === 'one', missing = scenario === 'missing', x = scenario === 'x';
-    return { refetch: async () => log.push('refetch'), ...answer([{ id: publicationIds[0], revision: scenario === 'stale' ? 2 : 1, platform: channel, manual: false,
+    const original = { id: '${id(6)}', revision: scenario === 'stale' ? 2 : 1, platform: channel, manual: false,
       reach: absent ? null : last ? 120 : 1077, comments: absent ? null : 3,
       shares: missing || absent ? null : 3, interactions: missing || absent ? null : 56,
       rate: missing || absent ? null : 56 / (last ? 120 : 1077), includesSaves: !x, day7: absent ? null : last ? 100 : 970,
       samples: absent ? 0 : single ? 1 : 6,
       place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
-      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } }]) };
+      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } };
+    const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
+      interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
+    return { refetch: async () => log.push('refetch'), ...answer(both ? [latest, original] : [original]) };
   } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
@@ -784,6 +789,7 @@ it('preserves the preview and identical retry when an unrelated publication arri
     await page.evaluate('window.publishAnother()');
     await browserExpect(page.getByText('刚发出的作品', { exact: true }).first()).toBeAttached();
     await browserExpect(dialog).toContainText('观察评论数');
+    expect(await page.evaluate('window.reviewIds')).toEqual([id(6)]);
     await click('确认采纳');
     await browserExpect(dialog).toContainText('未收到明确回复');
     await click('重试同一决定');
@@ -815,3 +821,29 @@ it.each(['stale','last','absent'])('handles %s publication results without a mis
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it('returns from a preview to both publications without adopting or mixing their results', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full');
+    const review = (slot: number) => page.getByRole('button', { name: '查看单条复盘', exact: true })
+      .and(page.locator('[data-review-slot="' + id(slot) + '"]'));
+    const dialog = page.getByRole('dialog');
+    await review(5).click();
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    await page.evaluate('window.publishAnother()');
+    await browserExpect(review(32)).toBeAttached();
+    await browserExpect(dialog.getByRole('button', { name: '确认采纳' })).toBeEnabled();
+    await dialog.getByRole('button', { name: '关闭单条复盘' }).click();
+    await browserExpect(review(5)).toBeFocused();
+    await browserExpect(review(5).locator('..')).toContainText('1,077 次播放');
+    await browserExpect(review(32).locator('..')).toContainText('246 次播放');
+    await review(32).click();
+    await browserExpect(dialog).toContainText('刚发出的作品');
+    await browserExpect(dialog).toContainText('246');
+    await browserExpect(dialog).not.toContainText('1,077');
+    expect(await page.evaluate('window.deliveryLog')).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
