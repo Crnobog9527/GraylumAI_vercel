@@ -33,19 +33,25 @@ export async function saveChainCases(t){
   const w=await workspace();
   const script=await save(w,{kind:'script',id:await reply(w,{text:'SCRIPT'}),expected:await latest(w,'script')});
   const workSources=[{kind:'script',contentId:script.id}];
-  for(const [name,storyHeading,editHeading] of [
+  for(const [name,storyHeading,editHeading,advice='cut '+name] of [
    ['first','## 分镜','## 剪辑建议'],['second','### 分镜','### 剪辑建议'],
-   ['bold','**分镜**','**剪辑建议**'],['table','## 分镜表','## 剪辑建议']
+   ['bold','**分镜**','**剪辑建议**'],['table','## 分镜表','## 剪辑建议'],
+   ['A\n### 分镜表\nB','## 分镜','## 剪辑建议'],
+   ['A\n**分镜表**\nB','## 分镜','## 剪辑建议'],
+   ['A\n**分镜表**：\nB','## 分镜','## 剪辑建议'],
+   ['A','## 分镜','## 剪辑建议','cut\n**分镜**\nC'],
+   ['A\n#### 分镜表\nB','### 分镜','### 剪辑建议'],
+   ['colon','**分镜：**','**剪辑建议：**']
   ]){
    const first=await reply(w,{text:storyHeading+'\n'+name+'\n\n'+editHeading.slice(0,-2),cut:true,extra:{workSources}});
-   const last=await reply(w,{text:editHeading.slice(-2)+'\ncut '+name,extra:{continueOf:Number(first)}});
+   const last=await reply(w,{text:editHeading.slice(-2)+'\n'+advice,extra:{continueOf:Number(first)}});
    const op={kind:'editing',id:last,expected:await latest(w,'editing'),request:randomUUID()};
    await assert.rejects(save(w,op),/OPC_CONTENT_SOURCE/);
    const story=await save(w,{kind:'storyboard',id:first,expected:await latest(w,'storyboard')});
    assert.equal(story.body,name);
    assert.equal(await sourceOf(story.id),script.id);
    const edit=await save(w,op);
-   assert.equal(edit.body,'cut '+name);
+   assert.equal(edit.body,advice);
    assert.equal(await sourceOf(edit.id),story.id);
    assert.deepEqual(await save(w,op),edit);
    workSources[1]={kind:'storyboard',contentId:story.id};
