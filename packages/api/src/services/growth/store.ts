@@ -6,6 +6,7 @@ import { positionView, positionResult, type PositionCommand, type positionInput,
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
 import { logger } from '../../lib/logger';
+import { swallow } from '../../lib/swallow';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
   type simulateScriptInput } from '../../shared/growth/contract';
 import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type GrowthSummary, type goalsAcceptInput, type growthSummaryInput,
@@ -97,7 +98,8 @@ export async function readStageReceipts(db: Db, actor: string, input: z.output<t
   const { businessId, stageId, requestId, position } = input;
   // Position changes and goal writes share growth_position_lock. Read the receipt AFTER observing a
   // replacement so any write that won the lock first is visible. A failed inventory must not hide a receipt.
-  const view = position ? await positionPreview(db, actor, { businessId, change: { action: 'read' } }).catch(() => null) : null;
+  const view = position ? await swallow('growth_receipt_position_read_failed',
+    positionPreview(db, actor, { businessId, change: { action: 'read' } }), null, { category: 'api' }) : null;
   const page = await readStageHistory(db, actor, 'stage_history_receipts', input, receiptPage);
   if (!view?.enabled || !position || !requestId || page.receipts.length || page.stage.ended ||
       page.stage.revision !== position.expectedRevision) return page;
