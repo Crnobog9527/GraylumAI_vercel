@@ -485,13 +485,28 @@ try{
  {
   const a=await account(),rv=await review(a),o=await open(a,{product:{reviewId:rv}});
   await begin(a,o.turnId,1);await one('select turn_call_identity($1,$2,$3,$4) v',[a.actor,o.turnId,1,'gen-pending']);
+  // Neither a report version nor a comparison is a writing voice. Narrow a confirmed grant
+  // between cells and verify both the previous body and the new output survive.
+  const narrowVoice=async(actor,id)=>{
+   assert.equal(await one("select policy?'voiceVersionId' v from turns where id=$1",[id]),false);
+   const version=randomUUID(),lost=randomUUID(),kept=randomUUID();
+   await c.query(`insert into voice_profile_versions(id,actor_id,request_id,version,status,profile,confirmed_at,
+    selection_mode,origin_business_id,allowed_targets) values($1,$2,$3,1,'confirmed','{"tone":"test"}',now(),
+    'selected',$4,$5)`,[version,actor,randomUUID(),randomUUID(),{[lost]:'instagram',[kept]:'youtube'}]);
+   await c.query('insert into voice_profiles(actor_id,confirmed_version_id) values($1,$2)',[actor,version]);
+   await c.query('update voice_profile_versions set allowed_targets=allowed_targets-$2::text where id=$1',[version,lost]);
+  };
   const saved=await one('select turn_fusion_output($1,$2,$3,$4) v',[a.actor,o.turnId,1,JSON.stringify(seat('kept'))]);
   assert.equal(saved.productGone,false);
+  await narrowVoice(a.actor,o.turnId);
   assert.deepEqual((await c.query('select o.body,c.status from fusion_turn_outputs o join turn_calls c using(turn_id,seq) where o.turn_id=$1',[o.turnId])).rows,
    [{body:'kept',status:'identified'}]);
-  await one('select turn_fusion_output($1,$2,$3,$4) v',[a.actor,o.turnId,1,JSON.stringify(seat('kept'))]);
+  const replay=await one('select turn_fusion_output($1,$2,$3,$4) v',[a.actor,o.turnId,1,JSON.stringify(seat('kept'))]);
+  assert.equal(replay.voiceSourceRevoked,false);
   assert.match(await refusal(one('select turn_fusion_output($1,$2,$3,$4) v',[a.actor,o.turnId,1,JSON.stringify(seat('other'))])),/TURN_CALL_CONFLICT/);
   await begin(a,o.turnId,2);await record(a,o.turnId,2,{output:seat('done')});
+  assert.deepEqual((await c.query('select body from fusion_turn_outputs where turn_id=$1 order by seq',[o.turnId])).rows,
+    [{body:'kept'},{body:'done'}]);
   assert.match(await refusal(one('select turn_fusion_output($1,$2,$3,$4) v',[a.actor,o.turnId,2,JSON.stringify(seat('x'))])),/TURN_CALL_DENIED/,
    'a call with its final receipt keeps the answer of its receipt');
   // #1522 review: a deliverable revision saved before its cost was final still pays the fixed price once settled.
@@ -534,7 +549,11 @@ try{
   await begin(k,ok.turnId,1);await begin(k,ok.turnId,2);
   await record(k,ok.turnId,1,{n:0.0021,output:{phase:'fusion_compare',body:'answer',verdict:'usable'}});
   await one('select turn_call_identity($1,$2,$3,$4) v',[k.actor,ok.turnId,2,'gen-refused']);
-  await one('select turn_fusion_output($1,$2,$3,$4) v',[k.actor,ok.turnId,2,JSON.stringify({phase:'fusion_compare',body:'refused',verdict:'no_delivery'})]);
+  await narrowVoice(k.actor,ok.turnId);
+  const output=await one('select turn_fusion_output($1,$2,$3,$4) v',[k.actor,ok.turnId,2,JSON.stringify({phase:'fusion_compare',body:'refused',verdict:'no_delivery'})]);
+  assert.equal(output.voiceSourceRevoked,false);
+  assert.deepEqual((await c.query('select body from fusion_turn_outputs where turn_id=$1 order by seq',[ok.turnId])).rows,
+    [{body:'answer'},{body:'refused'}]);
   assert.equal((await close(k,ok.turnId,'completed',{delivered:true})).settlement,'pending');
   await one('select turn_call_record($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) v',[k.actor,ok.turnId,2,'ok',0.0021,0.0021,'{}',null,hash('late2'),null]);
   assert.equal((await close(k,ok.turnId,'completed',{delivered:true})).chargedCredits,2,'only the delivered column (ceil(100 x 0.0021 x 6) = 2)');
