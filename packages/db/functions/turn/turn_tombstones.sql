@@ -4,17 +4,19 @@
 -- turn_tombstones(uuid,uuid,jsonb)
 CREATE OR REPLACE FUNCTION public.turn_tombstones(p_actor_id uuid, p_session_id uuid, p_policy jsonb)
  RETURNS jsonb
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT jsonb_build_object(
-  -- A voice generation has no conversation (V2-12 B7), so the missing session is not a tombstone.
-  'sessionTombstoned', CASE WHEN p_policy ? 'voice' THEN false ELSE p_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM runtime_sessions s
-    WHERE s.id = p_session_id AND s.actor_id = p_actor_id AND s.content_deleted_at IS NULL AND s.erased_at IS NULL) END,
-  'accountErasing', EXISTS (SELECT 1 FROM account_erasure_requests r WHERE r.profile_id = p_actor_id),
-  -- For a voice generation the source is the version being written: deleted (or no longer generating) means the work is void.
-  'voiceSourceRevoked', CASE WHEN p_policy ? 'voice' THEN public.turn_voice_revoked(p_actor_id, p_policy)
-    ELSE p_policy ? 'voiceVersionId' AND NOT EXISTS (SELECT 1 FROM voice_profiles v WHERE v.actor_id = p_actor_id
-      AND v.enabled AND v.confirmed_version_id::text = p_policy->>'voiceVersionId') END)
-$function$;
+DECLARE tomb jsonb;
+BEGIN
+  tomb:=public.turn_base_tombstones(p_actor_id,p_session_id,p_policy);
+  IF p_policy?'voiceVersionId' AND NOT (p_policy?'voice') AND NOT (tomb->>'voiceSourceRevoked')::boolean THEN
+    IF NOT EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.actor_id=p.actor_id
+      WHERE p.actor_id=p_actor_id AND v.status='confirmed' AND v.revoked_at IS NULL
+        AND public.voice_turn_visible(v,p_session_id,p_policy->'workMaterial')) THEN
+      RETURN tomb || '{"voiceSourceRevoked":true}'::jsonb;
+    END IF;
+  END IF;
+  RETURN tomb;
+END $function$;

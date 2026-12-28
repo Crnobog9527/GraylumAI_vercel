@@ -52,6 +52,11 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     const chosen = (id, rev = '1') => ({ documentId: id, contentVersion: 1, accessRevision: rev });
     const state = (sid = same) => svc('voice_state($1,$2)', [a, sid]);
     const current = sid => svc('voice_profile_current($1,$2)', [a, sid]).then(r => r.versionId);
+    const compareScope = async (version, sid, expected) => {
+      const { rows: [result] } = await sql(`select voice_visible(x,$2) as entry,
+        voice_turn_visible(x,$2,null) as checkpoint from voice_profile_versions x where x.id=$1`, [version, sid]);
+      assert.deepEqual(result, { entry: expected, checkpoint: expected });
+    };
     const get = (id, sid) => svc('voice_profile_read($1,$2,$3)', [a, id, sid]);
     const begin = (items, r = randomUUID(), sid = same, client = c) =>
       svc('voice_generation_begin($1,$2,$3,$4,$5)', [a, r, sid, b, JSON.stringify(items)], client);
@@ -90,6 +95,8 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
     await bind(wrong, b2);
     await bind(big);
     assert.equal(await current(same), legacy);
+    for (const sid of [free, same, across, f.session]) await compareScope(legacy, sid, true);
+    assert.equal(await current(null), legacy);
     assert.equal((await svc('voice_state($1)', [a])).documents.length, 0);
     await assert.rejects(svc('voice_generation_begin($1,$2,$3)', [a, randomUUID(), [seed]]), /VOICE_NO_CORPUS/);
     for (const items of [[chosen(ref)], [chosen(wrong)], [chosen(ignored), chosen(second)], [chosen(seed, '2')],
@@ -212,11 +219,13 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
       assert.match(results.find(r => r.status === 'rejected').reason.message, /VOICE_REVISION_CONFLICT/);
     } finally { await p.end(); }
     for (const sid of [free, same, f.session]) {
+      await compareScope(id, sid, true);
       assert.equal(await current(sid), id);
       assert.deepEqual((await get(id, sid)).profile, profile);
       assert.equal((await svc('voice_examples_read($1,$2,$3,$4)', [a, id, [seed, ignored], sid])).length, 1);
     }
     for (const sid of [across, randomUUID(), other.session, actor.session, null]) {
+      await compareScope(id, sid, false);
       assert.equal(await current(sid), null);
       assert.equal(await get(id, sid), null);
       assert.deepEqual(await svc('voice_examples_read($1,$2,$3,$4)', [a, id, [seed], sid]), []);
@@ -248,11 +257,15 @@ export async function selectedCases({ c, one, account, peer, report }, { profile
       await finish(v);
       await confirm(v, (await state()).revision);
       await sql('savepoint before_narrow');
+      await sql("update voice_profile_versions set allowed_targets=$2 where id=$1", [v, { [ac]: 'wrong' }]);
+      await compareScope(v, f.session, false);
+      await sql('rollback to before_narrow');
       for (const revoke of [
         () => sql("update opc_accounts set account_key='erased:'||project_id,erased_at=now() where project_id=$1", [sibling]),
         () => change(two, 'targets=$2', [{ [ac]: 'fixture' }]),
       ]) {
         await revoke();
+        await compareScope(v, f.session, true);
         assert.equal(await current(f.session), v);
         assert.deepEqual((await state()).confirmed.targets, { [ac]: 'fixture' });
         const copy = await confirm(v, (await state()).revision, { ...profile, tone: 'retained' });

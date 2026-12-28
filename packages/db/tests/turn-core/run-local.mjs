@@ -208,15 +208,15 @@ try{
   assert.equal(closed.closeKind,'erased');assert.equal(closed.chargedCredits,6,'the receipt is still charged (deletion abort)');
   assert.equal(await one('select count(*)::int v from session_messages where session_id=$1',[a.session]),0);
   const v=await account(),version=randomUUID();
-  await c.query("insert into voice_profile_versions(id,actor_id,request_id,status,version) values($1,$2,$3,'confirmed',1)",[version,v.actor,randomUUID()]).catch(()=>{});
-  await c.query('insert into voice_profiles(actor_id,confirmed_version_id,enabled) values($1,$2,true)',[v.actor,version]).catch(()=>{});
+  await c.query(`update runtime_sessions set scope=jsonb_build_object('kind','positioning_draft','draftId',bill2_create_draft($1))
+    where id=$2`,[v.actor,v.session]);
+  await c.query(`insert into voice_profile_versions(id,actor_id,request_id,status,version,profile,confirmed_at)
+    values($1,$2,$3,'confirmed',1,'{"tone":"x"}',now())`,[version,v.actor,randomUUID()]);
+  await c.query('insert into voice_profiles(actor_id,confirmed_version_id,enabled) values($1,$2,true)',[v.actor,version]);
   const vo=await open(v,{pol:policy({voiceVersionId:version})});
-  const voiceKnown=await one('select count(*)::int v from voice_profiles where actor_id=$1',[v.actor]);
-  await begin(v,vo.turnId,1);
-  if(voiceKnown){
-   assert.equal((await record(v,vo.turnId,1)).voiceSourceRevoked,false);
-   await c.query('update voice_profiles set enabled=false where actor_id=$1',[v.actor]);
-  }
+  assert.equal((await begin(v,vo.turnId,1)).voiceSourceRevoked,false);
+  assert.equal((await record(v,vo.turnId,1)).voiceSourceRevoked,false);
+  await c.query('update voice_profiles set enabled=false where actor_id=$1',[v.actor]);
   assert.equal((await one('select turn_tombstones($1,$2,$3) v',[v.actor,v.session,JSON.stringify({voiceVersionId:version})])).voiceSourceRevoked,true);
   report.checks.push('a deleted conversation, an erasing account or a revoked voice source is returned by every call write; close saves nothing and closes erased');
  }

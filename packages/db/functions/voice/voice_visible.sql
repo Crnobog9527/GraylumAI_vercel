@@ -13,12 +13,7 @@ BEGIN
  IF v.id IS NULL OR v.revoked_at IS NOT NULL THEN RETURN false; END IF;
  IF sid IS NULL THEN RETURN v.selection_mode='legacy'; END IF;
  SELECT * INTO ctx FROM library_turn_scope(v.actor_id,sid);
- IF NOT FOUND THEN RETURN false; END IF;
- IF v.selection_mode='legacy' THEN RETURN ctx.mode IN ('free','legacy'); END IF;
- IF v.origin_business_id IS NULL OR NOT EXISTS(SELECT FROM opc_businesses b WHERE b.actor_id=v.actor_id
-   AND b.id=v.origin_business_id AND b.erased_at IS NULL AND b.archived_at IS NULL) THEN RETURN false; END IF;
- IF ctx.mode='free' THEN RETURN ctx.business_id IS NULL OR ctx.business_id=v.origin_business_id; END IF;
- IF ctx.mode NOT IN ('legacy','target','shared') OR ctx.business_id IS DISTINCT FROM v.origin_business_id THEN RETURN false; END IF;
- RETURN v.allow_shared OR (ctx.mode IN ('legacy','target') AND
-   coalesce(v.allowed_targets->>ctx.account_id::text=ctx.platform,false));
+ IF NOT FOUND OR EXISTS(SELECT FROM runtime_sessions s WHERE s.id=sid AND s.work_mapping_closed)
+   THEN RETURN false; END IF;
+ RETURN public.voice_scope_allowed(v,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform);
 END $function$;
