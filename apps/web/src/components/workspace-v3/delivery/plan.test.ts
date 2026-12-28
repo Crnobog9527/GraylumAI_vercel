@@ -122,3 +122,17 @@ it('limits each simulated change by platform and uses Chinese metrics', () => {
   expect(decision(facts, pub, null, id(10), undefined, 'ending')).toMatchObject({ variable:'ending', metric:'comments', decision:'rejected' });
   expect(() => decision(facts, pub, null, id(10), undefined, 'title')).toThrow();
 });
+
+it('uses one latest live publication per platform, and checks its exact source before adoption', () => {
+  const live = { ...pub, id: id(43), simulated: false };
+  const older = { ...live, id: id(44), publishedAt: '2026-11-10T00:00:00Z' };
+  const campaign = { ...facts, publications: [...facts.publications, older, live] };
+  expect(reviewSources(campaign, 'x').map(r => r.pub)).toEqual([live]);
+  expect(reviewSources(campaign, 'x', false).map(r => r.pub)).toEqual([pub]);
+  expect(nextSlots(campaign, live)).toEqual([slot(7)]);
+  expect(() => decision(campaign, older, slot(7), id(8))).toThrow('PLAN_CHANGED');
+  expect(decision(campaign, live, slot(7), id(8), undefined, 'ending')).toMatchObject({
+    publicationId: live.id, metric: 'comments', variable: 'ending', basis: { watchedVideo: false, facts: [] },
+    target: { kind: 'slot', expectedRevision: 1 },
+  });
+});

@@ -1,0 +1,60 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import assert from 'node:assert/strict';
+import { localDb } from '../runtime-view-perf/local-db.mjs';
+import { tools } from './fixtures.mjs';
+
+const db = await localDb();
+try {
+  const { c, svc, member, work, manual, post, run, refused } = await tools(db);
+  const m = await member(), other = await member();
+  const read = (ids, owner = m) => svc('SELECT growth_review_results($1,$2,$3) v', [owner.a, owner.business, ids]);
+  const at = new Date(Date.now() - 40 * 86400000);
+  const target = await work(m);
+  const pub = await manual(m, target, 'instagram', { publishedAt: at.toISOString() });
+  const src = await manual(m, await work(m), 'instagram');
+  const [empty] = await read([pub.id]);
+  assert.deepEqual(empty.metrics, {});
+  assert.equal(empty.place, null);
+  assert.equal(empty.attempt, null);
+  assert.deepEqual(await read([pub.id], other), []);
+  await refused(read([pub.id], { ...m, a: other.a }), 'GROWTH_NOT_FOUND');
+  await refused(read([]), 'GROWTH_INPUT_INVALID');
+  const url = 'https://example.test/one';
+  const attached = await post(m, 'instagram', { at, url, source: 'manual', metrics: { views: 900 } });
+  await run('attach_post', m, { publicationId: pub.id, expectedRevision: pub.revision, postId: attached, reason: null });
+  const metrics = { views: 101, likes: 2, shares: 0, saves: 1 };
+  const canonical = await post(m, 'instagram', { at, url, metrics });
+  await c.query(`INSERT INTO growth_tries(actor_id,business_id,platform,publication_id,target_work_item_id,
+    variable,metric,change,basis,state,decided_at) VALUES($1,$2,'instagram',$3,$4,'ending','comments','ask','{}','accepted',$5)`,
+    [m.a, m.business, src.id, target, at]);
+  await c.query(`INSERT INTO social_metric_snapshots(actor_id,connection_id,post_id,captured_on,source,metrics)
+    SELECT actor_id,connection_id,id,(posted_at AT TIME ZONE 'UTC')::date+7,source,'{"views":21}' FROM social_posts WHERE id=$1`, [canonical]);
+  const settle = () => svc('SELECT publish_monitor_settle_facts(100) v');
+  await settle();
+  const [one] = await read([pub.id]);
+  assert.deepEqual(one.metrics, metrics);
+  assert.equal(one.manual, false);
+  assert.equal(one.samples, 1);
+  assert.equal(one.place, null);
+  assert.deepEqual(one.attempt, { variable: 'ending', metric: 'comments', adopted: 1 });
+  for (const views of [5, 9, 21, 22]) {
+    const id = await post(m, 'instagram', { at, metrics: { views } });
+    await c.query("UPDATE social_metric_snapshots SET captured_on=current_date-33 WHERE post_id=$1", [id]);
+  }
+  const x = await manual(m, await work(m, 'text', 'x'), 'x');
+  const xPost = await post(m, 'x', { at, metrics: { impressions: 42 } });
+  await run('attach_post', m, { publicationId: x.id, expectedRevision: x.revision, postId: xPost, reason: null });
+  await settle();
+  const rows = await read([x.id, pub.id]);
+  assert.equal(rows.find(r => r.id === x.id).metrics.impressions, 42);
+  const ranked = rows.find(r => r.id === pub.id);
+  assert.equal(ranked.day7, 21);
+  assert.equal(ranked.samples, 5);
+  assert.equal(ranked.place, 2);
+  await c.query("UPDATE social_posts SET work_erased=true WHERE id=$1", [attached]);
+  assert.deepEqual((await read([pub.id]))[0].metrics, {});
+  await c.query('UPDATE growth_publications SET simulated=true WHERE id=$1', [src.id]);
+  assert.deepEqual(await read([src.id]), []);
+  assert.equal((await read([pub.id]))[0].attempt, null);
+  console.log('Single publication review passed');
+} finally { await db.close(); }

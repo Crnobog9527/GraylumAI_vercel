@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
+import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -62,6 +63,8 @@ export const growthRouter = router({
     .mutation(({ ctx, input }) => guarded(saveWorkCopy(ctx.supabaseAdmin, ctx.profileId, input))),
   summary: growthProcedure.input(growthSummaryInput)
     .query(({ ctx, input }) => guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input))),
+  reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
+    firstLoopHost() === 'local' ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)

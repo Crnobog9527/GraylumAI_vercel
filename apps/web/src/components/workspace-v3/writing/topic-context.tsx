@@ -15,7 +15,7 @@ export function Advice({ facts, view, slot, open }: Context) {
       p.id === t.publicationId && p.platform === t.platform && p.state === 'published');
     const source = pub && facts.slots.find(row => row.state === 'taken' && row.workItemId === pub.workItemId
       && row.platforms.includes(t.platform));
-    const canOpen = source && pub && pub.simulated &&
+    const canOpen = source && pub && (pub.simulated || process.env.NODE_ENV === 'development') &&
       reviewSources(facts, t.platform).find(row => row.source.id === source.id)?.pub.id === pub.id;
     const metric = metricName(t.metric);
     return <div className={s.note} key={t.id}>

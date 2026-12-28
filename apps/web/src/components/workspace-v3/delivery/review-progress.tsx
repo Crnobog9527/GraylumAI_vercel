@@ -95,7 +95,7 @@ function reason(row: Progress) {
 
 function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: PlatformScope; practice: boolean }) {
   const { facts, open, readOnly } = page;
-  const sample = practice && reviewSources(facts, scope)[0];
+  const sample = practice && reviewSources(facts, scope).find(row => row.pub.simulated);
   const choices = planSlots(facts, scope).flatMap(slot => deliveryRows(facts, slot, scope).map(row => ({ ...row, slot })));
   const issue = choices.find(row => row.status === '结果待核' || row.status === '上次没成功');
   const missed = choices.find(row => row.status === '计划' && row.slot.plannedOn < facts.today);

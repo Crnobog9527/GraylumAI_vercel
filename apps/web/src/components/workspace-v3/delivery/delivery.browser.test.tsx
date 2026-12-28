@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { writeFileSync } from 'node:fs';
 import { chromium, expect as browserExpect, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
@@ -17,6 +18,18 @@ const fixture = `
   const readSummary = trpc.growth.summary.useQuery;
   const args = new URLSearchParams(location.search);
   const youtube = args.has('youtube');
+  const scenario = args.get('scenario');
+  const channel = scenario === 'x' ? 'x' : 'instagram';
+  trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
+    if (!scenario) return answer(null);
+    if (publicationIds.length !== 1 || publicationIds[0] !== '${id(6)}') throw Error('Wrong publication');
+    const single = scenario === 'one', missing = scenario === 'missing', x = scenario === 'x';
+    return answer([{ id: publicationIds[0], revision: 1, platform: channel, manual: false,
+      reach: 1077, comments: 3, shares: missing ? null : 3, interactions: missing ? null : 56,
+      rate: missing ? null : 56 / 1077, includesSaves: !x, day7: 970, samples: single ? 1 : 6,
+      place: single ? null : 1, suggestion: 'opening',
+      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : 'views', adopted: 2 } }]);
+  } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
   const nextWork = args.has('nextWork') ? { ...item, workItemId: '${id(11)}', title: '第二件作品' } : null;
@@ -24,8 +37,8 @@ const fixture = `
   if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
   const reviewing = args.get('tab') === 'review' || args.has('receipt');
   const attempt = { id: '${id(8)}', publicationId: '${id(6)}', targetSlotId: '${id(7)}', revision: 4,
-    platform: youtube ? 'youtube' : 'instagram', state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
-  const platforms = args.has('multi') ? ['instagram', 'tiktok'] : youtube || args.has('wrongKind') ? ['youtube'] : ['instagram'];
+    platform: youtube ? 'youtube' : channel, state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
+  const platforms = scenario ? [channel] : args.has('multi') ? ['instagram', 'tiktok'] : youtube || args.has('wrongKind') ? ['youtube'] : ['instagram'];
   if (args.has('wrongKind')) {
     item.contentType = 'image_text';
     item.content[0].kind = 'brief';
@@ -41,12 +54,12 @@ const fixture = `
     return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
       publications: reviewing || failed ? platforms.map(platform => ({
         id: platform === 'tiktok' ? '${id(9)}' : '${id(6)}', workItemId, platform,
-        publishedAt: args.has('clock') ? '2026-12-26T23:47:00Z' : null,
+        revision: 1, publishedAt: scenario ? '2026-11-18T10:00:00Z' : args.has('clock') ? '2026-12-26T23:47:00Z' : null,
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
       })) : [],
       slots: [
         ...(alternate ? [{ id: '${id(14)}', workItemId: alternate.workItemId, revision: 1, title: '第三件作品', state: 'taken', plannedOn: '2026-12-28', platforms: ['instagram'] }] : []),
-        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : ['instagram'] },
+        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : [channel] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
       ]
     });
@@ -100,6 +113,7 @@ let browser: Browser;
 let html: string;
 beforeAll(async () => {
   html = await buildWorkspacePage(fixture);
+  if (process.env.WORKSPACE_V3_SHOTS) writeFileSync(process.env.WORKSPACE_V3_SHOTS + '/review.html', html);
   browser = await chromium.launch({ headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); });
@@ -682,3 +696,53 @@ it('ignores the slow first manuscript after switching the target', async () => {
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+it.each(['full','missing','one','x'])('reviews a live-shaped %s publication across months on synthetic data', async scenario => {
+  const platform = scenario === 'x' ? 'x' : 'instagram';
+  const width = scenario === 'x' ? 375 : 1440;
+  const summary = { source: 'live', brands: [{ ...brand, platforms: [{ ...brand.platforms[0], platform }] }] };
+  const { page, errors, close } = await openTab(browser, html, { width, summary });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=' + platform + '&real&commit&scenario=' + scenario;
+    await page.goto(url);
+    await browserExpect(page.getByText('1,077 次' + (platform === 'x' ? '展示' : '播放'), { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '查看单条复盘' }).click();
+    const dialog = page.getByRole('dialog');
+    await browserExpect(dialog).toContainText('11月18日');
+    await browserExpect(dialog).toContainText('资料库');
+    await browserExpect(dialog).not.toContainText(/模拟发布|练习建议|已看成片/);
+    if (scenario === 'one') {
+      await browserExpect(dialog).toContainText('再发几条才能比较');
+      await browserExpect(dialog).not.toContainText(/排第|这条试的是/);
+    } else {
+      await browserExpect(dialog).toContainText('6 条里排第 1');
+      await browserExpect(dialog).toContainText('已采纳 2 条，实际做过几条还未核实');
+    }
+    const numbers = dialog.locator('dl').last().locator('dd');
+    expect(await numbers.allTextContents()).toEqual(scenario === 'missing'
+      ? ['1,077','暂无数据','暂无数据','暂无数据'] : ['1,077','56','5.2%','3']);
+    if (platform === 'x') {
+      await browserExpect(dialog).not.toContainText('播放');
+      await browserExpect(dialog).toContainText('不含收藏');
+    }
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= innerHeight)).toBe(true);
+    if (process.env.WORKSPACE_V3_SHOTS) {
+      await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-' + scenario + '.png' });
+    }
+    if (width === 375 && process.env.WORKSPACE_V3_SHOTS) {
+      await numbers.last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-x-details.png' });
+    }
+    await dialog.getByRole('button', { name: '换一处试' }).click();
+    if (platform === 'x') await browserExpect(dialog).not.toContainText('封面');
+    await dialog.getByRole('radio', { name: /结尾/ }).check();
+    await dialog.getByRole('button', { name: '就试这一处' }).click();
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    expect(await page.evaluate('window.deliveryLog')).toEqual([]);
+    await dialog.getByRole('button', { name: '确认采纳' }).click();
+    await browserExpect(dialog).toContainText('已采纳 · 待验证');
+    expect(await page.evaluate('window.deliveryLog[0]')).toMatchObject({ publicationId: id(6), variable: 'ending', metric: 'comments' });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
