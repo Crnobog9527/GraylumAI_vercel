@@ -21,6 +21,9 @@ const shell = `
       id:r.publicationId,workItemId,platform:r.platform,simulated:true,state:r.state,
       simulationScheduled:r.state==='pending'&&!r.cancelRequestedAt?true:undefined,
     }));
+    if(location.search.includes('live=1')) publications.push({
+      id:'live-ig',workItemId,platform:'instagram',simulated:false,state:'published',publishedAt:today+'T15:00:00Z',
+    });
     const slots=[slot];
     if(location.search.includes('next=1')) slots.push({...slot,id:'next',workItemId:'next',title:'春天怎么种香菜',platforms:['x']});
     const goals = slot.platforms.map(platform=>({platform,positioningVersionId:'current',weeks:[100,200,300,400]}));
@@ -443,6 +446,25 @@ it('labels simulated slots in the weekly goal card without crediting a publicati
     await check(coach).toContainText('已登记发布 0 / 1 条');
     await card.click();
     await check(page.getByRole('button',{name:/模拟已排 · 11:20 · X/}).first()).toBeVisible({timeout:1200});
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('keeps a live post visible alongside a scheduled simulation on the same platform', async () => {
+  const { page, errors, close, confirmBoth, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl);
+    await confirmBoth();
+    await click('按原请求查回 X');
+    await click('关闭草案');
+    await check(page.getByText('模拟已排，已确认的版本只能查看。')).toBeVisible();
+    await page.goto(simulationUrl + '&live=1');
+    await check(page.getByText('这条作品已登记发布，另有模拟排期，只能查看。')).toBeVisible();
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=review&simulate=1&live=1');
+    await check(page.getByText(/Instagram · 计划 .* · 已发布/)).toBeVisible();
+    await check(page.getByText('另有模拟排期', { exact: true })).toBeVisible();
+    await check(page.getByText(/X · 计划 .* · 模拟已排/)).toBeVisible();
+    await check(page.getByRole('button', { name: '查看单条复盘' })).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

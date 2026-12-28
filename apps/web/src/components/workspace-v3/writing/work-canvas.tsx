@@ -55,11 +55,13 @@ export function WorkCanvas(props: Props) {
   const versions = item.content.filter(v => v.kind === (script ? 'script' : 'brief'));
   const simulatedScript = script && versions.some(v => v.version === 1 && v.contentAvailable && v.body.startsWith('【模拟脚本】'));
   const manuscript = versions.sort((a, b) => b.version - a.version)[0];
-  const sent = item.publication?.status === 'published' || facts.publications.some(row =>
-    row.workItemId === workItemId && !['cancelled', 'failed'].includes(row.state));
+  const records = facts.publications.filter(row => row.workItemId === workItemId);
+  const published = item.publication?.status === 'published' || records.some(row => !row.simulated && row.state === 'published');
+  const scheduled = records.some(row => row.simulated && row.state === 'pending' && row.simulationScheduled);
+  const sent = published || records.some(row => !['cancelled', 'failed'].includes(row.state));
   const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。'
-    : sent && facts.publications.some(row => row.workItemId === workItemId && row.simulationScheduled)
-      ? '模拟已排，已确认的版本只能查看。'
+    : published && scheduled ? '这条作品已登记发布，另有模拟排期，只能查看。'
+    : scheduled ? '模拟已排，已确认的版本只能查看。'
     : sent ? '这条作品已登记发布，只能查看。'
       : !item.sourceAvailable || manuscript?.contentAvailable === false ? '来源已不可用，不能继续改稿。' : '';
   return <Editor key={locked} restoreCalendar={restoreCalendar} versions={versions} {...props} topic={item.title} locked={locked}
