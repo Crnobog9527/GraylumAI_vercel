@@ -30,6 +30,8 @@ export { ProfileCatalogState, CreditPackagesSection };
 interface MockUser {
   subscription_tier?: 'free' | 'basic' | 'pro' | 'enterprise';
   credits?: number;
+  reservedReportCredits?: number;
+  freeV2?: boolean;
   total_credits_used?: number;
 }
 
@@ -405,7 +407,9 @@ export const CreditStatsCard = memo(function CreditStatsCard({ user }: { user: M
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-8">
             <div>
-              <div className="text-sm font-medium mb-1" style={{ color: 'var(--text-tertiary)' }}>积分余额</div>
+              <div className="text-sm font-medium mb-1" style={{ color: 'var(--text-tertiary)' }}>
+                {user?.reservedReportCredits ? `可用积分 · 报告专用 ${user.reservedReportCredits.toLocaleString('en-US')}` : '积分余额'}
+              </div>
               <div
                 className="text-3xl font-bold"
                 style={{ color: 'var(--text-primary)' }}
@@ -440,7 +444,7 @@ export const CreditStatsCard = memo(function CreditStatsCard({ user }: { user: M
       </ProfileSection>
 
       {/* 积分加油包 */}
-      {hasVerifiedBalance && (
+      {hasVerifiedBalance && !user?.freeV2 && (
         <CreditPackagesSection onBuyClick={handlePackageBuy} checkoutOpen={checkout.methodsFor('credit_package').length > 0}
           renewalGrace={currentMethodMembership(checkout.entry?.memberships as MethodMembershipRow[] | undefined)?.inGrace === true} />
       )}

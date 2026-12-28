@@ -7,7 +7,7 @@ import { useCreditsBalance } from './use-credits';
 
 /** BILL-ACTUAL: one conversation's cut reply, and what its "充值后继续" does with the balance as it is now. */
 export function useBalanceCut(view: Parameters<typeof cutReplyTurn>[0]) {
-  const { credits } = useCreditsBalance();
+  const { credits, freeV2 } = useCreditsBalance();
   const [shortAt, setShortAt] = useState<number | null>(null);
   const [deniedTurn, setDeniedTurn] = useState<number | null>(null);
   const found = cutReplyTurn(view);
@@ -19,6 +19,6 @@ export function useBalanceCut(view: Parameters<typeof cutReplyTurn>[0]) {
   }, [credits]);
   const notice = (locked: boolean, onContinue: (cut: number) => void): ChatNotice | null =>
     turnId === null ? null
-      : balanceCutNotice({ turnId, mode: continueMode(credits, shortAt), locked, onContinue: () => onContinue(turnId) });
+      : balanceCutNotice({ freeV2, turnId, mode: continueMode(credits, shortAt), locked, onContinue: () => onContinue(turnId) });
   return { turnId, notice, refused };
 }

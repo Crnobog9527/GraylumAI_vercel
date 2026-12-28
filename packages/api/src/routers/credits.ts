@@ -114,13 +114,22 @@ export const creditsRouter = router({
    */
   getBalance: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const credits = ctx.pageProfile ? normalizeCreditBalance(ctx.pageProfile.credits) : await readCreditBalance(ctx.supabase, ctx.profileId);
+      const total = ctx.pageProfile ? normalizeCreditBalance(ctx.pageProfile.credits) : await readCreditBalance(ctx.supabase, ctx.profileId);
+      // Always require the user-scoped read above. The split comes from a single ledger snapshot for this verified actor.
+      const display = await ctx.supabaseAdmin!.rpc('credit_display', { p_actor_id: ctx.profileId });
+      if (display.error && display.error.code !== 'PGRST202') throw display.error;
+      const split = display.error ? { reserved: 0, freeV2: false } : z.object({
+        reserved: z.number().int().nonnegative(), available: z.number().int().nonnegative().optional(), freeV2: z.boolean(),
+      }).parse(display.data);
+      const credits = split.reserved ? normalizeCreditBalance(split.available) : total;
       logger.info('billing', 'credits_balance_read', {
         outcome: credits === 0 ? 'real_zero' : 'ready',
       });
 
       return {
         credits,
+        ...(split.reserved ? { reservedReportCredits: split.reserved } : {}),
+        ...(split.freeV2 ? { freeV2: true, actorId: ctx.profileId } : {}),
         creditsExpiringSoon: 0,
         creditsExpiryDate: null,
       };

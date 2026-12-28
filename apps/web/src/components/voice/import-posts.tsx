@@ -1,5 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useCreditNotice } from '@/components/chat/use-credit-notice';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { trpc } from '@/trpc/client';
@@ -10,6 +11,7 @@ import { ImportPostsView } from './import-posts-view';
 
 /** VOICE-2 PR-6: the import panel's data. Imports add 「我本人写的」 documents; `onImported` refreshes the voice page's list. */
 export function ImportPosts({ onImported }: { onImported: () => void }) {
+  const creditNotice = useCreditNotice();
   const [open, setOpen] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const sources = trpc.voice.importSources.useQuery(undefined, { refetchOnMount: 'always' });
@@ -37,7 +39,7 @@ export function ImportPosts({ onImported }: { onImported: () => void }) {
       setPicked([]);
       await Promise.all([candidates.refetch(), sources.refetch()]);
       onImported();
-    } catch (error) { toast.error(voiceErrorMessage(error)); }
+    } catch (error) { toast.error(creditNotice(voiceErrorMessage(error))); }
   }
   return <ImportPostsView sources={(sources.data as ImportSource[] | undefined) ?? (sources.isError ? [] : null)}
     busy={importPosts.isPending || reading !== null}
