@@ -131,7 +131,10 @@ const client = `
       if(window.scenario.unreadable) throw Error('read offline');
       return snapshot;
     }}}, opc:{businesses:{query:async () => businesses}},
-      user:{getEntitlements:{query:async()=>({level})}} },
+      user:{getEntitlements:{query:async()=>{
+        if (window.scenario.holdMember) await new Promise(resolve => window.scenario.resumeMember = resolve);
+        return {level};
+      }}} },
     growth:{summary:{setData:refresh,invalidate:refresh}},
     opc:{businesses:{setData:refresh,invalidate:refresh}},user:{getEntitlements:{invalidate:refresh}},
   });
@@ -670,3 +673,18 @@ it('does not report an Instagram update when only TikTok changed elsewhere', asy
     expect(await requests(page)).toHaveLength(1);
   } finally { await close(); }
 }, 15000);
+
+it('does not write when membership expires during the final check after changing platform', async () => {
+  const { page, close } = await workspace();
+  try {
+    await page.getByRole('group', { name: '看哪个平台' }).getByText('Instagram').click();
+    await preview(page);
+    await page.evaluate('window.scenario.holdMember = true');
+    await click(page, '确认调整');
+    await page.waitForFunction('!!window.scenario.resumeMember');
+    expect(await requests(page)).toEqual([]);
+    await page.evaluate("window.scenario.member('free'); window.scenario.resumeMember()");
+    await ui(page.getByRole('alert')).toContainText('会员');
+    expect(await requests(page)).toEqual([]);
+  } finally { await close(); }
+}, 12000);

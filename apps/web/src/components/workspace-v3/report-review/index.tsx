@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
@@ -10,7 +10,7 @@ import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { isPlatformId, PLATFORMS } from '../platforms';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
-import { useGoalReads } from '../account-reads';
+import { AccountReads } from '../account-reads';
 import { RestorePanel } from '../platform-position';
 import s from './review.module.css';
 
@@ -38,7 +38,9 @@ function Document({ body, strategy }: { body: string; strategy?: unknown }) {
 }
 
 export function ReportHistory({ businessId }: { businessId: string }) {
-  const { grant } = useGoalReads();
+  const initial = useContext(AccountReads);
+  const check = trpc.firstLoop.access.useQuery(undefined, { ...fresh, enabled: !initial });
+  const grant = initial?.grant ?? check;
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, show] = useState(false);
   const actor = grant.data?.actor;

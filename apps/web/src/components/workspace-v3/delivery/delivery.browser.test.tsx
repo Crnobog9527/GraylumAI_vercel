@@ -39,6 +39,10 @@ const fixture = `
     const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
     return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
+      ...(args.has('fromGoals') ? {
+        stage: { id: 'stage', number: 1, startsOn: '2026-12-25', revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
+        goals: [{ platform: 'instagram', weeks: [100,200,300,400], positioningVersionId: 'v1' }],
+      } : {}),
       publications: reviewing || failed ? platforms.map(platform => ({
         id: platform === 'tiktok' ? '${id(9)}' : '${id(6)}', workItemId, platform,
         publishedAt: args.has('clock') ? '2026-12-26T23:47:00Z' : null,
@@ -682,3 +686,14 @@ it('ignores the slow first manuscript after switching the target', async () => {
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+it('restores focus to the matching review button when opened from the goals canvas', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?fromGoals&receipt');
+    await page.getByRole('main').getByRole('button', { name: /周末手作/ }).click({ timeout: 4000 });
+    await page.getByRole('button', { name: '关闭单条复盘' }).click({ timeout: 4000 });
+    await browserExpect(page.getByRole('button', { name: '查看单条复盘', exact: true })).toBeFocused();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 12000);
