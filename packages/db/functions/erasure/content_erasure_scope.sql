@@ -13,7 +13,7 @@ AS $function$
 DECLARE sessions uuid[]:='{}'; executions uuid[]:='{}'; projects uuid[]:='{}'; versions uuid[]:='{}';
  content_ids uuid[]:='{}'; refs uuid[]:='{}'; turn_ids bigint[]:='{}';
  root_s runtime_sessions;root_p artifact_projects;root_c opc_content_versions;
- deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
+ plan_deps uuid[]; deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
 BEGIN
  IF a IS NULL OR target IS NULL THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
  IF k='answer' THEN
@@ -209,7 +209,11 @@ BEGIN
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO versions FROM unnest(versions) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO content_ids FROM unnest(content_ids) id WHERE id IS NOT NULL;
  SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO refs FROM unnest(refs) id WHERE id IS NOT NULL;
- RETURN jsonb_build_object('kind',k,'id',target,'alreadyDeleted',deleted,
+ plan_deps:=growth_plan_sources(a,projects,versions||ARRAY(
+   SELECT v.id FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id WHERE d.actor_id=a AND d.session_id=ANY(sessions)));
+ RETURN jsonb_build_object('planChanges',ARRAY(SELECT change_id FROM growth_plan_changes c WHERE actor_id=a
+    AND (slots||works||trials||publications||accounts||c.versions) && plan_deps ORDER BY change_id),
+'kind',k,'id',target,'alreadyDeleted',deleted,
   'sessions',to_jsonb(sessions),'executions',to_jsonb(executions),'turns',to_jsonb(turn_ids),'projects',to_jsonb(projects),
   'versions',to_jsonb(versions),'contents',to_jsonb(content_ids),'references',to_jsonb(refs),
   'affectedSources',dependents,'preservedSavedVersions',preserved,
