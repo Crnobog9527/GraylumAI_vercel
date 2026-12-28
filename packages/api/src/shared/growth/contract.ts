@@ -91,11 +91,18 @@ export const publicationAttachInput = z.object({
 export const TRY_VARIABLES = ['opening', 'title', 'cover', 'ending', 'length', 'topic', 'format', 'time', 'direction', 'other'] as const;
 /** Where a number came from; shown beside it, never merged. */
 export const EVIDENCE_SOURCES = ['platform', 'computed', 'screenshot', 'user'] as const;
-const countWords = /[零〇一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{2,}/u;
-const metricWords = /[零〇一二两兩三四五六七八九十百千万萬亿億](%|播放|评论|点赞|转发|展示)|[零〇二两兩三四五六七八九十百千万萬亿億](次|条|條)/u;
+// Keep these wording rules in sync with growth_has_figures.
+const countWords = /(?!千万别|万一)[零〇一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{2,}/u;
+const metricWords = /[百千万萬亿億]分之|[破超达達][百千万萬亿億]|[零〇一二两兩三四五六七八九十百千万萬亿億](%|倍|播放|评论|点赞|转发|展示)|[零〇二两兩三四五六七八九十百千万萬亿億](次|条|條)/u;
+const englishCounts = new RegExp(
+  String.raw`\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|` +
+  String.raw`thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|` +
+  String.raw`hundred|thousand|million|billion)[\s-]+(hundred|thousand|million|billion|percent|` +
+  String.raw`views?|likes?|comments?|shares?|impressions?|plays?|followers?)\b`, 'iu',
+);
 const lastingText = (max: number) => text(max).refine(value => {
   const normalized = value.normalize('NFKC');
-  return !/\p{Nd}/u.test(normalized) && !countWords.test(normalized) && !metricWords.test(normalized);
+  return !/\p{Nd}/u.test(normalized) && !countWords.test(normalized) && !metricWords.test(normalized) && !englishCounts.test(normalized);
 }, { message: 'GROWTH_INPUT_INVALID' });
 export const reviewDecideInput = z.object({
   ...write,

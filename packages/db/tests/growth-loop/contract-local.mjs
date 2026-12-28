@@ -376,7 +376,9 @@ try {
     await c.query("UPDATE social_metric_snapshots SET captured_on=(SELECT (posted_at AT TIME ZONE 'UTC')::date+7 FROM social_posts WHERE id=$1) WHERE post_id=$1", [id]);
     await attach(m, pub.id, id, 'verified post');
     await svc('SELECT publish_monitor_settle_facts(100) v');
+    return id;
   };
+  const backdateAdoption = tryId => c.query("UPDATE growth_tries SET decided_at=now()-interval '20 days' WHERE id=$1", [tryId]);
   const src = await manual(u, await work(u, 'the very private title'), 'instagram');
   await daySeven(u, 'instagram', src, { views: 100, comments: 0 }, 30);
   const next = await slot(u);
@@ -387,10 +389,13 @@ try {
     await refused(decide(u, src.id, target, { target }), 'GROWTH_VERSION_CONFLICT');
     await refused(decide(u, src.id, { ...target, copyVersionId: randomUUID() }), 'GROWTH_VERSION_CONFLICT');
     await refused(decide(u, src.id, target, { basis: { watchedVideo: true } }), 'GROWTH_INPUT_INVALID');
-    for (const change of ['播放 7,653 次', '１２％', '评论١٢', '七千六百次']) {
+    for (const change of ['播放 7,653 次', '１２％', '评论١٢', '七千六百次', '百分之五的人看完', '播放破万', '评论涨了三倍', 'Five thousand views', 'twenty likes']) {
       await refused(decide(u, src.id, target, { change }), 'GROWTH_INPUT_INVALID');
       await refused(decide(u, src.id, null, { change }), 'GROWTH_INPUT_INVALID');
       await refused(run('save_lesson', u, { change: { op: 'add', lessonId: randomUUID(), statement: change } }), 'GROWTH_INPUT_INVALID');
+    }
+    for (const statement of ['千万别先讲背景', '万一没人看懂就补一句', 'Ask one question']) {
+      assert.equal((await c.query('SELECT growth_has_figures($1) AS blocked', [statement])).rows[0].blocked, false);
     }
     const lessonId = randomUUID();
     await run('save_lesson', u, { change: { op: 'add', lessonId, statement: '结尾只问一个问题' } });
@@ -437,7 +442,13 @@ try {
     await refused(win({ publicationId: (await manual(u, d1.work, 'x')).id }), 'GROWTH_PLATFORM_MISMATCH');
     await c.query("UPDATE social_metric_snapshots SET metrics='{\"views\":12}' WHERE post_id=(SELECT post_id FROM growth_publications WHERE id=$1)", [p.id]);
     await refused(win(), 'GROWTH_NO_DATA');
-    await daySeven(u, 'instagram', p, { views: 12, comments: 3 }, 15);
+    const resultPost = await daySeven(u, 'instagram', p, { views: 12, comments: 3 }, 15);
+    // A post published before adoption cannot be credited, even with a valid archive.
+    await refused(win(), 'GROWTH_NO_DATA');
+    assert.equal((await row('growth_lessons', d1.lessonId)).better, 0);
+    await backdateAdoption(d1.tryId);
+    // A same-day refresh cannot change the direction already recorded in the archive.
+    await c.query(`UPDATE social_metric_snapshots SET metrics='{"views":15,"comments":0}' WHERE post_id=$1`, [resultPost]);
     await refused(win({ outcome: 'worse' }), 'GROWTH_INPUT_INVALID');
     await refused(win({ outcome: 'same' }), 'GROWTH_INPUT_INVALID');
     assert.equal((await row('growth_tries', d1.tryId)).state, 'accepted');
@@ -477,12 +488,16 @@ try {
   await it('44 one real publication is one sample, and advice for something already out is refused', async () => {
     const m = await member(), from = await manual(m, await work(m), 'x'), w = await work(m), url = 'https://x.com/i/status/44';
     await goals(m, [['x', [1, 1, 1, 1]]]);
-    await daySeven(m, 'x', from, { impressions: 100, comments: 5 }, 30);
+    const originalPost = await daySeven(m, 'x', from, { impressions: 100, comments: 5 }, 130);
     const d = await decide(m, from.id, { kind: 'work', id: w }), p = await manual(m, w, 'x', { url });
     await post(m, 'x', { url, metrics: { impressions: 90 } });
     const win = async tryId => settle(m, tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: 'better' }, { expectedRevision: (await row('growth_tries', tryId)).revision });
     await refused(win(d.tryId), 'GROWTH_NO_DATA');
     await daySeven(m, 'x', p, { impressions: 90, comments: 6 }, 15);
+    await backdateAdoption(d.tryId);
+    // The original post's snapshot has expired, its archived reading remains.
+    await svc('SELECT publish_monitor_snapshot_prune(50000) v');
+    assert.equal((await c.query('SELECT 1 FROM social_metric_snapshots WHERE post_id=$1', [originalPost])).rowCount, 0);
     await win(d.tryId);
     await refused(decide(m, from.id, { kind: 'work', id: w }, { lessonId: d.lessonId }), 'GROWTH_TARGET_PUBLISHED');
     const s = await slot(m, { platforms: ['x'] }), again = await decide(m, from.id, { kind: 'slot', id: s }, { lessonId: d.lessonId });
@@ -491,6 +506,7 @@ try {
     assert.equal((await row('growth_plan_slots', s)).state, 'open');
     // Even if the two ever met (a receipt arriving in between), the second count is refused.
     await c.query('UPDATE growth_tries SET target_work_item_id=$2 WHERE id=$1', [again.tryId, w]);
+    await backdateAdoption(again.tryId);
     await refused(win(again.tryId), 'GROWTH_RESULT_COUNTED');
     assert.equal((await row('growth_lessons', d.lessonId)).better, 1);
   });
@@ -501,6 +517,7 @@ try {
       const d = await decide(m, from.id, { kind: 'work', id: w });
       const p = await manual(m, w, 'instagram');
       await daySeven(m, 'instagram', p, { views: 500, comments }, 15);
+      await backdateAdoption(d.tryId);
       const submit = value => settle(m, d.tryId, { kind: 'settled', carriedOut: true, publicationId: p.id, outcome: value });
       await refused(submit('better'), outcome ? 'GROWTH_INPUT_INVALID' : 'GROWTH_NO_DATA');
       assert.equal((await row('growth_lessons', d.lessonId)).better, 0);

@@ -30,23 +30,23 @@ BEGIN
   IF o<>'insufficient' THEN
    -- Compare the same observation window and metric on two distinct platform posts.
    -- Never take numbers from the request, a simulation, a manually entered post or a different account.
+   -- Day-seven facts are frozen. Live snapshots may be refreshed that day or expire later.
    WITH evidence AS (
     SELECT pub.id,sp.platform_post_id,sp.posted_at,sp.post_url,f.day7->t.metric AS val
     FROM growth_publications pub
     JOIN social_connections c ON c.id=pub.connection_id AND c.role='own' AND c.actor_id=a AND c.business_id=b AND c.platform=t.platform
     JOIN social_posts sp ON sp.id=pub.post_id AND sp.actor_id=a AND sp.connection_id=c.id AND NOT sp.work_erased AND sp.source<>'manual'
     JOIN social_post_facts f ON f.post_id=sp.id AND f.connection_id=c.id AND f.actor_id=a AND f.business_id=b AND f.platform=t.platform
-    JOIN social_metric_snapshots snap ON snap.post_id=sp.id AND snap.captured_on=f.day7_on AND snap.actor_id=a AND snap.connection_id=c.id
     WHERE pub.id IN (t.publication_id,g.id) AND pub.actor_id=a AND pub.business_id=b AND pub.platform=t.platform
      AND NOT t.source_deleted AND pub.connection_id=g.connection_id AND pub.state='published' AND NOT pub.simulated
      AND f.posted_at=sp.posted_at AND sp.posted_at<=now()-interval '7 days' AND f.day7_on<=(now() AT TIME ZONE 'UTC')::date
-     AND snap.source=sp.source AND snap.captured_at<=now() AND NOT (t.metric=ANY(snap.missing_fields))
-     AND snap.metrics->t.metric=f.day7->t.metric AND jsonb_typeof(f.day7->t.metric)='number' AND f.day7->t.metric>='0'::jsonb
+     AND jsonb_typeof(f.day7->t.metric)='number' AND f.day7->t.metric>='0'::jsonb
      AND t.metric IN ('comments',CASE WHEN t.platform='x' THEN 'impressions' ELSE 'views' END)
    )
    SELECT src.val::numeric,dst.val::numeric INTO source_value,result_value FROM evidence src CROSS JOIN evidence dst
     WHERE src.id=t.publication_id AND dst.id=g.id AND src.platform_post_id<>dst.platform_post_id
-     AND (src.post_url IS NULL OR dst.post_url IS DISTINCT FROM src.post_url) AND src.posted_at<dst.posted_at;
+     AND (src.post_url IS NULL OR dst.post_url IS DISTINCT FROM src.post_url) AND src.posted_at<dst.posted_at
+     AND dst.posted_at>=t.decided_at;
    IF source_value IS NULL OR result_value IS NULL THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
    IF o<> (CASE WHEN result_value>source_value THEN 'better' WHEN result_value<source_value THEN 'worse' ELSE 'same' END)
     THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;

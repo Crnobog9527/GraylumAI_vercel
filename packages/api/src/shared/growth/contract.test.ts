@@ -42,7 +42,12 @@ describe('growth contract', () => {
     expect(ok(reviewDecideInput, { ...request, target: { kind: 'work', id: id(8) } })).toBe(false);
     expect(ok(reviewDecideInput, { ...request, target: { kind: 'work', id: id(8), contentVersionId: null, copyVersionId: null } })).toBe(true);
     expect(ok(reviewDecideInput, { ...request, basis: { ...advice.basis, watchedVideo: true } })).toBe(false);
-    expect(ok(reviewDecideInput, { ...request, change: '上一条有１２３次播放' })).toBe(false);
+    for (const change of ['上一条有１２３次播放', '百分之五的人看完', '播放破万', '评论涨了三倍', 'Five thousand views', 'twenty likes']) {
+      expect(ok(reviewDecideInput, { ...request, change }), change).toBe(false);
+    }
+    for (const change of ['千万别先讲背景', '万一没人看懂就补一句', 'Ask one question']) {
+      expect(ok(reviewDecideInput, { ...request, change }), change).toBe(true);
+    }
     expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: { ...target, copyVersionId: undefined } })).toBe(false);
     expect(ok(reviewDecideInput, { ...advice, decision: 'accepted', target: null })).toBe(false);
     expect(ok(reviewDecideInput, { ...advice, decision: 'rejected', target: null })).toBe(true);

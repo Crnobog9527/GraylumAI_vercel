@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_has_figures(value text)
 AS $function$
  -- Normalize full-width, circled and superscript forms. Keep ordinary wording like 一个问题.
  -- Non-ASCII Unicode decimal ranges (Nd). PG17 [:digit:] only recognizes ASCII in the local database.
- SELECT normalize(value, NFKC) COLLATE "C" ~
+ SELECT normalize(value, NFKC) COLLATE "C" ~*
   ('[0-9' ||
    U&'\0660-\0669\06f0-\06f9\07c0-\07c9\0966-\096f\09e6-\09ef\0a66-\0a6f\0ae6-\0aef\0b66-\0b6f' ||
    U&'\0be6-\0bef\0c66-\0c6f\0ce6-\0cef\0d66-\0d6f\0de6-\0def\0e50-\0e59\0ed0-\0ed9\0f20-\0f29' ||
@@ -20,7 +20,9 @@ AS $function$
    U&'\+0116d0-\+0116e3\+011730-\+011739\+0118e0-\+0118e9\+011950-\+011959\+011bf0-\+011bf9\+011c50-\+011c59\+011d50-\+011d59\+011da0-\+011da9' ||
    U&'\+011de0-\+011de9\+011f50-\+011f59\+016130-\+016139\+016a60-\+016a69\+016ac0-\+016ac9\+016b50-\+016b59\+016d70-\+016d79\+01ccf0-\+01ccf9' ||
    U&'\+01d7ce-\+01d7ff\+01e140-\+01e149\+01e2f0-\+01e2f9\+01e4f0-\+01e4f9\+01e5f1-\+01e5fa\+01e950-\+01e959\+01fbf0-\+01fbf9' ||
-   ']|[零〇一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{2,}|[零〇一二两兩三四五六七八九十百千万萬亿億](%|播放|评论|点赞|转发|展示)|[零〇二两兩三四五六七八九十百千万萬亿億](次|条|條)')
+   ']|(?!千万别|万一)[零〇一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{2,}|' ||
+   '[百千万萬亿億]分之|[破超达達][百千万萬亿億]|[零〇一二两兩三四五六七八九十百千万萬亿億](%|倍|播放|评论|点赞|转发|展示)|[零〇二两兩三四五六七八九十百千万萬亿億](次|条|條)|' ||
+   '\m(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)[\s-]+(hundred|thousand|million|billion|percent|views?|likes?|comments?|shares?|impressions?|plays?|followers?)\M')
 $function$;
 REVOKE ALL ON FUNCTION public.growth_has_figures(text) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -183,23 +185,23 @@ BEGIN
   IF o<>'insufficient' THEN
    -- Compare the same observation window and metric on two distinct platform posts.
    -- Never take numbers from the request, a simulation, a manually entered post or a different account.
+   -- Day-seven facts are frozen. Live snapshots may be refreshed that day or expire later.
    WITH evidence AS (
     SELECT pub.id,sp.platform_post_id,sp.posted_at,sp.post_url,f.day7->t.metric AS val
     FROM growth_publications pub
     JOIN social_connections c ON c.id=pub.connection_id AND c.role='own' AND c.actor_id=a AND c.business_id=b AND c.platform=t.platform
     JOIN social_posts sp ON sp.id=pub.post_id AND sp.actor_id=a AND sp.connection_id=c.id AND NOT sp.work_erased AND sp.source<>'manual'
     JOIN social_post_facts f ON f.post_id=sp.id AND f.connection_id=c.id AND f.actor_id=a AND f.business_id=b AND f.platform=t.platform
-    JOIN social_metric_snapshots snap ON snap.post_id=sp.id AND snap.captured_on=f.day7_on AND snap.actor_id=a AND snap.connection_id=c.id
     WHERE pub.id IN (t.publication_id,g.id) AND pub.actor_id=a AND pub.business_id=b AND pub.platform=t.platform
      AND NOT t.source_deleted AND pub.connection_id=g.connection_id AND pub.state='published' AND NOT pub.simulated
      AND f.posted_at=sp.posted_at AND sp.posted_at<=now()-interval '7 days' AND f.day7_on<=(now() AT TIME ZONE 'UTC')::date
-     AND snap.source=sp.source AND snap.captured_at<=now() AND NOT (t.metric=ANY(snap.missing_fields))
-     AND snap.metrics->t.metric=f.day7->t.metric AND jsonb_typeof(f.day7->t.metric)='number' AND f.day7->t.metric>='0'::jsonb
+     AND jsonb_typeof(f.day7->t.metric)='number' AND f.day7->t.metric>='0'::jsonb
      AND t.metric IN ('comments',CASE WHEN t.platform='x' THEN 'impressions' ELSE 'views' END)
    )
    SELECT src.val::numeric,dst.val::numeric INTO source_value,result_value FROM evidence src CROSS JOIN evidence dst
     WHERE src.id=t.publication_id AND dst.id=g.id AND src.platform_post_id<>dst.platform_post_id
-     AND (src.post_url IS NULL OR dst.post_url IS DISTINCT FROM src.post_url) AND src.posted_at<dst.posted_at;
+     AND (src.post_url IS NULL OR dst.post_url IS DISTINCT FROM src.post_url) AND src.posted_at<dst.posted_at
+     AND dst.posted_at>=t.decided_at;
    IF source_value IS NULL OR result_value IS NULL THEN PERFORM growth_refuse('GROWTH_NO_DATA'); END IF;
    IF o<> (CASE WHEN result_value>source_value THEN 'better' WHEN result_value<source_value THEN 'worse' ELSE 'same' END)
     THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;

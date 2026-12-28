@@ -246,8 +246,8 @@ export async function run(db) {
   const pub=async plat=>(await one(`insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
     values($1,$2,$3,$4,'manual','published',now()) returning id`,a,businessId,reviewSource.workItemId,plat)).id;
   const publishedIg=await pub('instagram');
-  const review=(publicationId,target)=>write('decide_review',{decision:'accepted',publicationId,
-    variable:'opening',change:'使用一句问题',metric:'views',basis:{},target});
+  const review=(publicationId,target)=>write('decide_review',{expectedPublicationRevision:1,decision:'accepted',publicationId,
+    variable:'opening',change:'使用一句问题',metric:'views',basis:{watchedVideo:false},target});
   const reviewTargets=[{kind:'slot',id:slotId,expectedRevision:2},{kind:'work',id:w}];
   for(const dest of reviewTargets)await assert.rejects(review(publishedIg,dest),/GROWTH_PLATFORM_MISMATCH/);
   const back=await write('target_change',{...change,manifestRevision:2,targetRevision:2,active:true});
