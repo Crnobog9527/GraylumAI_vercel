@@ -215,15 +215,37 @@ try {
   await sync();
   assert.equal((await find('final',solo.workItemId)).remaining,4);
   await q('rollback');
+  const moveToYesterday=()=>q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',
+    day_end=day_end-interval '1 day',occurred_at=occurred_at-interval '1 day'`);
+  const yesterdayFinal=(work,ver)=>value(`insert into opc_content_versions(actor_id,work_item_id,kind,version,status,body,request_id,created_at)
+    values($1,$2,'script',$3,'final','private',gen_random_uuid(),now()-interval '1 day') returning id`,[a,work,ver]);
+  const previous=await date(-1);
+  for(const count of [1,2]){
+    await q('begin');
+    let latest;
+    for(let v=1;v<=count;v++) latest=await yesterdayFinal(w,v);
+    await moveToYesterday();
+    await manuscript(count+1,'draft');
+    await sync();
+    const historical=await list(null,previous);
+    assert.deepEqual(historical.tasks.filter(t=>t.workId===w && t.node==='final').map(t=>t.status),['done']);
+    assert.equal(await value("select event_id from growth_day_tasks where work_id=$1 and node='final' and local_day=$2 and status='done'",
+      [w,previous]),latest);
+    assert.equal((await find('final',w)).status,'open');
+    await sync();
+    assert.deepEqual(await list(null,previous),historical);
+    await q('rollback');
+  }
+  // The last visit already saw a newer draft. Its unfinished task must survive the next sync.
   await q('begin');
-  await q(`insert into opc_content_versions(actor_id,work_item_id,kind,version,status,body,request_id,created_at)
-    values($1,$2,'script',1,'final','private',gen_random_uuid(),now()-interval '1 day')`,[a,w]);
-  await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',day_end=day_end-interval '1 day',
-    occurred_at=occurred_at-interval '1 day'`);
+  await yesterdayFinal(w,1);
   await manuscript(2,'draft');
   await sync();
-  assert.equal((await list(null,await date(-1))).tasks.find(t=>t.workId===w && t.node==='final').status,'done');
-  assert.equal((await find('final',w)).status,'open');
+  await moveToYesterday();
+  const openDraft=await list(null,previous);
+  assert.ok(openDraft.tasks.some(t=>t.workId===w && t.node==='final' && t.status==='open'));
+  await sync();
+  assert.deepEqual(await list(null,previous),openDraft);
   await q('rollback');
   const body=await manuscript(1);
   const copy=await write('save_copy',{workItemId:w,expectedVersion:0,title:'Private copy'});
@@ -239,6 +261,28 @@ try {
   const connection=await value(`insert into social_connections(actor_id,business_id,account_project_id,role,source,platform,
     provider_account_id,status,consent_read,consent_publish,provider_can_publish)
     values($1,$2,$3,'own','postforme','youtube','test_day','connected',true,true,true) returning id`,[a,b,yt]);
+  // A later take_slot changes the key prefix but must not replay a standalone work's evidence.
+  await q('begin');
+  const acct=await one('select * from opc_accounts where project_id=$1',[yt]);
+  const revision=await value('select coalesce(max(version),0) from opc_plans where draft_id=$1',[draft]);
+  const plan=await rpc(c,'opc_save_plan',a,draft,id(),revision,first.versionId,JSON.stringify([{
+    id:id(),title:'Independent',brief:'x',day,platform:'youtube',account:acct.account_key,contentType:'video'}]));
+  const [independent]=await rpc(c,'opc_handoff_b1',a,draft,id(),plan.planId,JSON.stringify([{
+    platform:'youtube',account:acct.account_key,expectedRevision:acct.revision}]));
+  const workItemId=independent.workItemId;
+  const contentVersionId=await yesterdayFinal(workItemId,1);
+  await write('record_publication',{source:'manual',workItemId,connectionId:connection,contentVersionId,
+    publishedAt:await value("select (now()-interval '1 day')::text")});
+  await moveToYesterday();
+  await sync();
+  const standalone=await list(null,previous);
+  assert.deepEqual(standalone.tasks.filter(t=>t.workId===workItemId).map(t=>t.node).sort(),['final','publish']);
+  await write('take_slot',{slotId:changes[2].slotId,workItemId,expectedRevision:1});
+  await sync();
+  await sync();
+  assert.deepEqual(await list(null,previous),standalone);
+  await q('rollback');
+  console.log('day tasks: historical evidence survives redrafts, multiple finals and joining a plan');
   const makeJob=async()=>{
     const jobId=await value(`insert into social_publish_jobs(actor_id,business_id,idempotency_key,request_fingerprint,work_item_id,targets,
       state,scheduled_at) values($1,$2,$3,repeat('a',64),$4,$5,'dispatching',now()+interval '4 days') returning id`,
@@ -252,7 +296,6 @@ try {
   assert.equal(prep.remaining,3);
   // Keep yesterday's open tasks, then deliver evidence after the last read.
   await q('begin');
-  const previous=await date(-1);
   const delayed=await makeJob();
   await q("update social_publish_jobs set state='scheduled',provider_post_id='delayed' where id=$1",[delayed.jobId]);
   await q("update social_publish_jobs set state='unknown' where id=$1",[delayed.jobId]);

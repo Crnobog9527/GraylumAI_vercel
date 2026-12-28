@@ -22,11 +22,29 @@ BEGIN
   SELECT DISTINCT local_day,zone,day_start,day_end FROM public.growth_day_tasks
    WHERE actor_id=a AND business_id=b AND local_day<d
   UNION ALL SELECT d,tz,lo,hi
- ), active AS MATERIALIZED (
-  SELECT f.*,w.*,p.* FROM windows w JOIN facts f ON
+ ), candidates AS (
+  -- Only one final per work per recorded day, even if several versions arrived between syncs.
+  SELECT DISTINCT ON (w.local_day,f.node,f.simulated,CASE WHEN f.node='final' THEN f.work_id::text ELSE f.task_key END)
+    f.*,w.* FROM windows w JOIN facts f ON
    (f.status='done' AND f.occurred_at>=w.day_start AND f.occurred_at<w.day_end AND f.occurred_at<=ts)
    OR (w.local_day=d AND f.status<>'done')
-  CROSS JOIN LATERAL public.growth_day_priority(f.due_on-w.local_day,f.remaining) p
+  ORDER BY w.local_day,f.node,f.simulated,CASE WHEN f.node='final' THEN f.work_id::text ELSE f.task_key END,
+    f.source_version DESC,f.task_key
+ ), active AS MATERIALIZED (
+  -- Joining a plan changes the key, not an earlier day's evidence. Reuse that day's row
+  -- for corrections, and never let an older final close a newer draft.
+  SELECT f.*,coalesce(old.task_key,f.task_key) day_key,p.*
+  FROM candidates f
+  LEFT JOIN LATERAL (
+   SELECT h.task_key,h.source_version FROM public.growth_day_tasks h
+   WHERE f.local_day<d AND h.actor_id=a AND h.business_id=b AND h.local_day=f.local_day
+    AND h.node=f.node AND h.simulated=f.simulated AND h.status NOT IN ('withdrawn','replaced')
+    AND (h.task_key=f.task_key OR (h.work_id=f.work_id AND
+       (f.node='final' OR h.publication_id=f.publication_id OR (f.node='start' AND h.event_id=f.event_id))))
+   ORDER BY (h.task_key=f.task_key) DESC,h.source_version DESC,h.task_key LIMIT 1
+  ) old ON true
+  CROSS JOIN LATERAL public.growth_day_priority(f.due_on-f.local_day,f.remaining) p
+  WHERE f.node<>'final' OR old.source_version IS NULL OR f.source_version>=old.source_version
  ), retire AS (
   UPDATE public.growth_day_tasks t SET
    status=CASE WHEN EXISTS(SELECT FROM facts f WHERE f.work_id=t.work_id AND (f.node=t.node OR t.node='schedule' AND f.node='publish' AND f.status='done')
@@ -35,26 +53,26 @@ BEGIN
      THEN 'replaced' ELSE 'withdrawn' END,
    manual_level=NULL,event_id=NULL,event_version=NULL,occurred_at=NULL,revision=t.revision+1
   WHERE t.actor_id=a AND t.business_id=b AND t.status NOT IN ('withdrawn','replaced')
-   AND NOT EXISTS(SELECT FROM active f WHERE f.task_key=t.task_key AND f.local_day=t.local_day)
+   AND NOT EXISTS(SELECT FROM active f WHERE f.day_key=t.task_key AND f.local_day=t.local_day)
    AND (t.local_day=d
     OR (t.node='schedule' AND t.status='open' AND EXISTS(SELECT FROM active f
       WHERE f.local_day=t.local_day AND f.node IN ('schedule','publish') AND f.status='done' AND NOT f.simulated AND f.work_id=t.work_id
         AND f.platforms=t.platforms AND (t.source_id=ANY(f.refs) OR EXISTS(
           SELECT FROM public.growth_publications g WHERE g.id=f.publication_id AND g.source='manual' AND g.content_version_id IS NULL))))
-    OR (t.node='publish' AND t.status='done' AND EXISTS(SELECT FROM facts f WHERE f.task_key=t.task_key
+    OR (t.node='publish' AND t.status='done' AND EXISTS(SELECT FROM facts f WHERE f.node='publish' AND f.publication_id=t.publication_id
       AND f.status='done' AND f.occurred_at<=ts AND (f.occurred_at<t.day_start OR f.occurred_at>=t.day_end))))
  )
  INSERT INTO public.growth_day_tasks AS t(actor_id,business_id,local_day,zone,day_start,day_end,task_key,stage_id,slot_id,work_id,
   publication_id,platforms,node,source_id,source_version,refs,simulated,due_on,remaining,auto_level,reason,manual_level,
   status,event_id,event_version,occurred_at)
- SELECT a,b,f.local_day,f.zone,f.day_start,f.day_end,f.task_key,f.stage_id,f.slot_id,f.work_id,f.publication_id,f.platforms,f.node,
+ SELECT a,b,f.local_day,f.zone,f.day_start,f.day_end,f.day_key,f.stage_id,f.slot_id,f.work_id,f.publication_id,f.platforms,f.node,
   f.source_id,f.source_version,f.refs,f.simulated,f.due_on,f.remaining,f.level,f.why,
   CASE WHEN f.status<>'done' AND prev.status NOT IN ('done','withdrawn','replaced') THEN prev.manual_level END,
   f.status,CASE WHEN f.status='done' THEN f.event_id END,CASE WHEN f.status='done' THEN f.event_version END,
   CASE WHEN f.status='done' THEN f.occurred_at END
  FROM active f LEFT JOIN LATERAL (
   SELECT h.manual_level,h.status FROM public.growth_day_tasks h WHERE h.actor_id=a AND h.business_id=b
-   AND h.local_day<f.local_day AND h.task_key=f.task_key ORDER BY h.local_day DESC LIMIT 1
+   AND h.local_day<f.local_day AND h.task_key=f.day_key ORDER BY h.local_day DESC LIMIT 1
  ) prev ON true
  ON CONFLICT(actor_id,business_id,local_day,task_key) DO UPDATE SET
   work_id=excluded.work_id,publication_id=excluded.publication_id,platforms=CASE WHEN t.local_day=d THEN excluded.platforms ELSE t.platforms END,source_id=excluded.source_id,source_version=excluded.source_version,

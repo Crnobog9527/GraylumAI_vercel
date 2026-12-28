@@ -5,7 +5,10 @@ RETURNS TABLE(task_key text,stage_id uuid,slot_id uuid,work_id uuid,publication_
  node text,source_id uuid,source_version bigint,refs uuid[],simulated boolean,due_on date,remaining int,
  status text,event_id uuid,event_version bigint,occurred_at timestamptz)
 LANGUAGE sql STABLE SET jit=off SET search_path=pg_catalog,pg_temp AS $$
-WITH bindings AS MATERIALIZED (
+WITH closed_days AS MATERIALIZED (
+ SELECT DISTINCT day_start,day_end FROM public.growth_day_tasks
+ WHERE actor_id=a AND business_id=b AND day_end<=statement_timestamp()
+), bindings AS MATERIALIZED (
  SELECT l.*,public.growth_position_valid(a,b,l.account_project_id,l.id) ready
  FROM public.growth_strategy_bindings l
  JOIN public.opc_accounts ac ON ac.project_id=l.account_project_id AND ac.actor_id=a AND ac.business_id=b
@@ -101,8 +104,7 @@ FROM items i CROSS JOIN LATERAL (
   AND c.kind=CASE public.opc_item_content_type(i.w) WHEN 'video' THEN 'script' ELSE 'brief' END AND c.version<i.ver
 ) v
 WHERE i.batch>0 AND public.opc_content_allowed(a,v.id) AND EXISTS(
- SELECT FROM public.growth_day_tasks t WHERE t.actor_id=a AND t.business_id=b
-  AND v.created_at>=t.day_start AND v.created_at<t.day_end AND t.day_end<=statement_timestamp())
+ SELECT FROM closed_days t WHERE v.created_at>=t.day_start AND v.created_at<t.day_end)
 UNION ALL
 -- No unconfirmed draft, missing connection, or simulated receipt can finish the real preparation step.
 SELECT i.base||'/'||l.platform||'/'||i.body||'/prepare',i.stage,i.slot,i.w,NULL,ARRAY[l.platform],
