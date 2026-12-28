@@ -17,7 +17,9 @@ const skills = async () => ({ catalog, prepared: new Map([['Hooks', 'hooks text'
 
 function prepare(tools: ChatToolDeps, switches: Record<string, unknown> = {}) {
   const rows = Object.entries({ ...researchSettings(false), ...switches }).map(([key, value]) => ({ key, value }));
-  return prepareChatTools({ admin: {} as SupabaseClient, read: { rpc: vi.fn() } as never, configuration: Promise.resolve({ data: rows, error: null }),
+  return prepareChatTools({ admin: {} as SupabaseClient, read: {
+    rpc: vi.fn(async () => ({ data: { kind: 'library_admission', revisions: [] }, error: null })),
+  } as never, configuration: Promise.resolve({ data: rows, error: null }),
     tools, actorId, sessionId, requiredBytes: 1000, interactiveBytes: 90_000, quotedBytes: 150_000, modelMultiplier: '6', defaultMultiplier: '6', maxTools: 9 });
 }
 const build = (setup: Awaited<ReturnType<typeof prepare>>, gated: boolean) => setup.build({} as never, { slots: freeSlots, currentMessage: 'x',
@@ -67,6 +69,15 @@ describe('a free chat\'s tools from the route\'s dependencies (CORE-PATH-V2 V2-6
     expect(off.sharedInstructions(false)).not.toContain(LIBRARY_RETRIEVAL_INSTRUCTIONS);
   });
 
+  it('unavailable attachments refuse new turns but let a saved pause resume without library access', async () => {
+    const setup = await prepare({ library: true });
+    const chosen = { references: [{ documentId: actorId, version: 1 }] };
+    expect(setup.selection(chosen)).toEqual({ refused: 'TURN_REFERENCES_UNAVAILABLE' });
+    expect(setup.selection(chosen, true)).toEqual({ note: expect.stringContaining('unavailable') });
+    expect(setup.context.libraryRetrieval).toBeUndefined();
+    expect(setup.plan.offered).not.toContain('read_source');
+  });
+
   it('the workspace keeps read_source offered with the library off, its rules per user, and own posts raise the reads', async () => {
     const posts = { windowDays: 30, benchmarks: false, review: false };
     const setup = await prepare({ library: true, workspace: async () => ({ sources: ['v1'], strategy: true, posts }) });
@@ -75,6 +86,7 @@ describe('a free chat\'s tools from the route\'s dependencies (CORE-PATH-V2 V2-6
     expect(setup.context.libraryRetrieval).toBeUndefined();
     expect(setup.sharedInstructions(false)).not.toContain(WORKSPACE_CONTEXT_INSTRUCTIONS);
     for (const text of [WORKSPACE_CONTEXT_INSTRUCTIONS, OWN_POSTS_INSTRUCTIONS]) expect(setup.userInstructions).toContain(text);
+    expect(setup.selection({ references: [{ documentId: actorId, version: 1 }] })).toEqual({ refused: 'TURN_REFERENCES_UNAVAILABLE' });
     expect(setup.plan.readCalls).toBe(5);
     expect(setup.plan.limits.freeTools).toBe(5);
   });

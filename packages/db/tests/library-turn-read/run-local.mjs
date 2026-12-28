@@ -3,6 +3,7 @@
 // the search (word rules, literal % and _, ranking before the result limit, per-document limit, trigram indexes). It replaces what the retired suites
 // library-references (0262) and library-search (0302) tested on the old runtime_library_read path (retirement proposal, docs/validation/
 // nightly-db-suites-0505-retirement-proposal.md). Deletion and ownership after library_delete stay in turn-erasure (block 14).
+import { scopeCases } from './scopes.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {localDb} from '../runtime-view-perf/local-db.mjs';
@@ -12,8 +13,8 @@ const refusal=async promise=>{try{await promise;}catch(e){return e.message;}asse
 async function account(){
  const actor=randomUUID(),session=randomUUID();
  await c.query('insert into profiles(id,credits) values($1,1000)',[actor]);
- await c.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2,$3,$4,'{}')",
-  [session,actor,JSON.stringify({kind:'positioning_draft',probe:randomUUID()}),randomUUID()]);
+ await c.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2," +
+    "jsonb_build_object('kind','positioning_draft','draftId',bill2_create_draft($2)),$3,'{}')", [session,actor,randomUUID()]);
  return {actor,session,docs:[]};
 }
 // A ready document with the given segments ({title,body}); its reference is doc-N in the order they are made.
@@ -135,5 +136,6 @@ try{
   assert.deepEqual(await read(b,'doc-31'),{kind:'unavailable',reason:'unknown_query'});
   report.checks.push('not found, not listed, not readable: failed and non-text documents; the 30th reference is readable, a 31st is unknown');
  }
+ await scopeCases({db,account,doc,one,report});
 }catch(error){report.failed=String(error.stack??error);process.exitCode=1;}
 finally{await db.close();report.cleanup='PASS';console.log(JSON.stringify(report,null,2));}
