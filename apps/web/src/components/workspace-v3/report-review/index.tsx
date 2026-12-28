@@ -10,6 +10,7 @@ import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { isPlatformId, PLATFORMS } from '../platforms';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
+import { useGoalReads } from '../account-reads';
 import { RestorePanel } from '../platform-position';
 import s from './review.module.css';
 
@@ -37,11 +38,12 @@ function Document({ body, strategy }: { body: string; strategy?: unknown }) {
 }
 
 export function ReportHistory({ businessId }: { businessId: string }) {
-  const grant = trpc.firstLoop.access.useQuery(undefined, fresh);
+  const { grant } = useGoalReads();
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, show] = useState(false);
   const actor = grant.data?.actor;
   const authorized = grant.isFetchedAfterMount && !grant.isError && grant.data?.localSimulation && actor;
+  if (!open && grant.isError) return <button className={s.entry} onClick={() => void grant.refetch()}>重试核对报告权限</button>;
   if (!authorized && !open) return null;
   return <>
     <button className={s.entry} onClick={() => { show(true); dialog.current?.showModal(); }}>

@@ -12,7 +12,7 @@ import { PLATFORMS } from '../platforms';
 import { MonthGrid } from '../positioning/month-grid';
 import month from '../positioning/month-grid.module.css';
 import { conflict, edits, matches, remaining, shortName, skipReason, swaps, vacancies, type Request } from './plan-changes';
-import { fresh } from './positioning';
+import { useGoalReads } from '../account-reads';
 import goals from './goals.module.css';
 import s from './plan-month.module.css';
 
@@ -28,7 +28,7 @@ const uncertain = '保存结果待核对。还没查到这次调整，请再次�
 export function PlanMonth({ page }: { page: LoopPageProps }) {
   const { facts, readOnly, view } = page;
   const { stage, businessId } = facts;
-  const brands = trpc.opc.businesses.useQuery(undefined, { ...fresh, enabled: !readOnly });
+  const { brands } = useGoalReads();
   const brand = brands.data?.find(b => b.businessId === businessId && !b.isArchived);
   const version = !readOnly && !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length
     ? brand.currentSourceVersionId : null;
