@@ -33,7 +33,8 @@ function Choice({ platform, row, pick, select }: { platform: GrowthPlatform; row
       <p>上段 {fmt(row.target)}{row.span && row.span < 4 && '（按有效 ' + row.span + ' 周折算）'} · 下段基线 {fmt(row.baseline)}</p>}
     {!row.bindingId ? <p role="alert">平台定位待核对。可回定位画布处理，或明确选择本段不设目标。</p> :
       <><small>{row.typical !== null && <>最近 {row.sample} 条普通帖的中位数为 {fmt(row.typical)}，上段计划 {row.frequency} 条。</>}
-        {explanation[row.reason]}
+        {row.reason === 'low' && row.typical === 0 ?
+          '暂时无法估算正目标，可以保留基线或自己修改。' : explanation[row.reason]}
         {row.outliers > 0 && ' 已排除 ' + row.outliers + ' 条爆款，实绩照计。'}</small>
         {row.suggested && <label><input type="checkbox" checked={pick.mode === 'suggested'}
           onChange={e => select({ mode: e.target.checked ? 'suggested' : 'keep' })} />

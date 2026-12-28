@@ -15,10 +15,11 @@ const c = db.client;
 const query = (sql, args = []) => c.query(sql, args);
 const scalar = async (sql, args) => Object.values((await query(sql, args)).rows[0])[0];
 async function checkSuggestions() {
-  const row=(values,platform='instagram',weeks=[1500,1500,1500,1500],frequency=12)=>scalar('select stage_transition_row($1,$2,null)',[
+  const row=(values,platform='instagram',weeks=[1500,1500,1500,1500],frequency=12,skips=0)=>scalar('select stage_transition_row($1,$2,null)',[
     {stage:{number:1,endExclusive:'2026-12-29'},connections:[{platform,status:'connected',consentRead:true,readThrough:'2026-12-28'}],
       undated:[],waiting:[],posts:values.map(reach=>({platform,reach})),slots:[
-        ...Array(frequency).fill({platforms:[platform],state:'open'}),{platforms:[platform],state:'removed'},{platforms:['other'],state:'taken'},
+        ...Array(frequency).fill({platforms:[platform],state:'open'}),...Array(skips).fill({platforms:[platform],state:'skipped'}),
+        {platforms:[platform],state:'removed'},{platforms:['other'],state:'taken'},
       ]},{platform,weeks},
   ]);
   for(const v of [300,500,700]) assert.equal((await row(Array(12).fill(v))).suggested,null);
@@ -28,6 +29,15 @@ async function checkSuggestions() {
     assert.equal(met.suggested,null);
   }
   assert.equal((await row([0,0,0,800,900])).reason,'low');
+  const zero=await row(Array(5).fill(0));
+  assert.equal(zero.sample,5);
+  assert.equal(zero.actual,0);
+  assert.equal(zero.typical,0);
+  assert.equal(zero.suggested,null);
+  const skipped=await row(Array(6).fill(500),'instagram',[1500,1500,1500,1500],6,6);
+  assert.equal(skipped.frequency,12);
+  assert.equal(skipped.reason,'steady');
+  assert.equal(skipped.suggested,null);
   assert.equal((await row(Array(5).fill(250))).suggested,3800);
   assert.equal((await row(Array(5).fill(750))).suggested,10400);
   assert.equal((await row(Array(4).fill(800))).reason,'few');
@@ -143,6 +153,17 @@ try {
   await query('begin');
   await query("update growth_strategy_bindings set current=false where business_id=$1 and platform='instagram'",[businessId]);
   await assert.rejects(send(input),/VERSION_CONFLICT/);
+  await query('rollback');
+  await query('begin');
+  await query("update growth_strategy_bindings set current=false where business_id=$1 and platform='instagram'",[businessId]);
+  const paused=await send({...await prepare(),choices:{instagram:{mode:'omit'},youtube:{mode:'keep'}}});
+  const frozen=(await detail(paused.stageId)).transition.previous;
+  assert.equal(frozen.rows.instagram.bindingId,null);
+  assert.equal(frozen.rows.instagram.actual,13400);
+  await erase(c,{actor:a},'artifact',ig);
+  const afterErase=(await detail(paused.stageId)).transition.previous;
+  assert.deepEqual(afterErase.rows.instagram,{unavailable:true});
+  assert.deepEqual(afterErase.rows.youtube,frozen.rows.youtube);
   await query('rollback');
   await query('begin');
   await query('update growth_stages set number=100 where id=$1',[stageId]);

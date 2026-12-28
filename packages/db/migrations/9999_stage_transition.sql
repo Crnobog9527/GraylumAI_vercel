@@ -70,10 +70,14 @@ BEGIN
  FOR link IN SELECT business_id,platform,id FROM growth_strategy_bindings
    WHERE actor_id=a AND (account_project_id=ANY(projects) OR effective_version_id=ANY(versions)
     OR root_version_id=ANY(versions) OR base_version_id=ANY(versions))
+   -- A paused platform awaiting positioning review has no current binding.
+   -- Match such rows only on actual account removal, not on a version change.
+   UNION ALL SELECT business_id,platform,NULL::uuid FROM opc_accounts
+    WHERE actor_id=a AND project_id=ANY(projects)
  LOOP
   UPDATE growth_stages SET transition_basis=jsonb_set(transition_basis,ARRAY['rows',link.platform],'{"unavailable":true}')
    WHERE actor_id=a AND business_id=link.business_id
-    AND transition_basis->'rows'->link.platform->>'bindingId'=link.id::text;
+    AND transition_basis->'rows'->link.platform->'bindingId'=coalesce(to_jsonb(link.id),'null'::jsonb);
  END LOOP;
  PERFORM public.growth_day_detach(a,l.business_id,NULL,l.platform,l.id)
  FROM public.growth_strategy_bindings l WHERE l.actor_id=a AND (l.account_project_id=ANY(projects)
@@ -118,7 +122,8 @@ BEGIN
  IF EXISTS(SELECT FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i)
    WHERE i>5-span AND x::int=0) THEN span:=4; END IF;
  SELECT count(*) INTO frequency FROM jsonb_array_elements(d->'slots') slot
- WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken');
+ -- Skipping changes delivery, not the planned per-post target.
+ WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken','skipped');
  SELECT count(*)>0 AND bool_and(coalesce(c->>'status'='connected' AND (c->>'consentRead')::boolean AND
     (c->>'readThrough')::date >= (d#>>'{stage,endExclusive}')::date-1,false))
  INTO complete FROM jsonb_array_elements(d->'connections') c WHERE c->>'platform'=pl;
@@ -157,7 +162,9 @@ BEGIN
   reason:=CASE WHEN outliers>0 THEN CASE WHEN typical>=before_hit*1.5 AND typical*frequency>target*1.2 THEN 'rise' ELSE 'steady' END
    WHEN typical*frequency>=target*1.5 THEN 'rise'
    WHEN typical*frequency<target*0.6 THEN 'low' ELSE 'steady' END;
-  IF reason IN ('rise','low') THEN
+  -- A real zero counts towards the median, but cannot support a positive
+  -- estimate. Do not turn the rounding floor into an adjustment.
+  IF reason IN ('rise','low') AND typical>0 THEN
    proposed:=stage_transition_estimate(typical*frequency*factor*4/span*(CASE WHEN reason='low' THEN 1.1 ELSE 1 END));
    IF (reason='rise' AND proposed<=baseline) OR (reason='low' AND proposed>=baseline) THEN proposed:=NULL; reason:='steady'; END IF;
   END IF;

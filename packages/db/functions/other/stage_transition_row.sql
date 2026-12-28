@@ -18,7 +18,8 @@ BEGIN
  IF EXISTS(SELECT FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i)
    WHERE i>5-span AND x::int=0) THEN span:=4; END IF;
  SELECT count(*) INTO frequency FROM jsonb_array_elements(d->'slots') slot
- WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken');
+ -- Skipping changes delivery, not the planned per-post target.
+ WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken','skipped');
  SELECT count(*)>0 AND bool_and(coalesce(c->>'status'='connected' AND (c->>'consentRead')::boolean AND
     (c->>'readThrough')::date >= (d#>>'{stage,endExclusive}')::date-1,false))
  INTO complete FROM jsonb_array_elements(d->'connections') c WHERE c->>'platform'=pl;
@@ -57,7 +58,9 @@ BEGIN
   reason:=CASE WHEN outliers>0 THEN CASE WHEN typical>=before_hit*1.5 AND typical*frequency>target*1.2 THEN 'rise' ELSE 'steady' END
    WHEN typical*frequency>=target*1.5 THEN 'rise'
    WHEN typical*frequency<target*0.6 THEN 'low' ELSE 'steady' END;
-  IF reason IN ('rise','low') THEN
+  -- A real zero counts towards the median, but cannot support a positive
+  -- estimate. Do not turn the rounding floor into an adjustment.
+  IF reason IN ('rise','low') AND typical>0 THEN
    proposed:=stage_transition_estimate(typical*frequency*factor*4/span*(CASE WHEN reason='low' THEN 1.1 ELSE 1 END));
    IF (reason='rise' AND proposed<=baseline) OR (reason='low' AND proposed>=baseline) THEN proposed:=NULL; reason:='steady'; END IF;
   END IF;

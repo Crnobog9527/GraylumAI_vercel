@@ -27,6 +27,10 @@ const entry = `
     baseline:i?10400:6900,suggested:i?null:11000,reason:i?'steady':'rise'}]));
   if(params.has('resume')) options.youtube={goalId:null,bindingId:id(22),target:null,actual:null,complete:false,
     frequency:0,typical:null,sample:0,outliers:0,span:null,baseline:null,suggested:null,reason:'no_goal'};
+  if(params.has('zero')){
+    samples.instagram=[0,0,0,0,0];
+    Object.assign(options.instagram,{actual:0,typical:0,reason:'low',suggested:null});
+  }
   const header=(number,startsOn,endExclusive,ended)=>({id:id(number+2),number,startsOn,endExclusive,ended,today,revision:1,planRevision:0,timeZone:'UTC'});
   const old=header(1,'2026-12-01',today,true);
   const previous=()=>JSON.parse(localStorage.result || 'null');
@@ -173,6 +177,20 @@ it('leaves the recap read-only after membership expiry', async () => {
   const { page, close } = await visit('free');
   try { await ui(page.getByText('准备第 2 阶段')).toHaveCount(0); } finally { await close(); }
 });
+
+it('counts true zeros without proposing the rounding floor as a target', async () => {
+  const { page, close } = await visit('zero');
+  try {
+    await click(page,'准备第 2 阶段');
+    const platform=page.getByRole('group',{name:/Instagram/});
+    await ui(platform).toContainText('中位数为 0');
+    await ui(platform).toContainText('暂时无法估算正目标');
+    await ui(platform.getByRole('checkbox')).toHaveCount(0);
+    await ui(platform.getByLabel('保留基线')).toBeChecked();
+    await click(page,'预览下一阶段');
+    await ui(page.getByLabel('确认前预览')).toContainText('保留基线 · 6,900');
+  } finally { await close(); }
+},30000);
 
 it('allows manual re-entry of a bound platform without a prior goal, defaulting to omission', async () => {
   const {page, close, errors} = await visit('resume');
