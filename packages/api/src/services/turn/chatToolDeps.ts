@@ -100,12 +100,13 @@ export function chatToolDeps(admin: SupabaseClient, user: () => SupabaseClient, 
       const contentSource = pin && pinned && pinnedListed ? await entryContentSource(sourceOf(pin), pinned, FREE_RESULT_RESERVE_BYTES) : undefined;
       return { catalog, prepared, ...(contentSource ? { contentSource } : {}) };
     },
-    async voice(actorId, catalog, examplesOn) {
-      const voice = await admitCatalogVoice(admin, actorId, catalog, examplesOn);
+    async voice(actorId, catalog, examplesOn, sessionId) {
+      const voice = await admitCatalogVoice(admin, actorId, catalog, examplesOn, sessionId);
       const source = voice?.examples;
       return voice && { text: voice.text, ...(voice.frozen.versionId ? { versionId: voice.frozen.versionId } : {}),
         // VOICE-2 PR-2: read only when the model loads one of these Skills (tools/skills.ts), never for a reply that writes nothing.
-        ...(source ? { examples: { modules: source.modules, read: (message: string) => readVoiceExamples(admin, actorId, source, message) } } : {}) };
+        ...(source ? { examples: { modules: source.modules,
+          read: (message: string) => readVoiceExamples(admin, actorId, source, message, sessionId) } } : {}) };
     },
     // Before turn_open: the old path's full source check, and the own-data tier (read-only, so no lock on the profile). Free members
     // get window 0 and read the "members only" note; an unknown tier means no post reads this turn.

@@ -8,9 +8,8 @@ CREATE OR REPLACE FUNCTION public.voice_import_read(a uuid, cid uuid, routes jso
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT r.* FROM social_connections c
- JOIN social_billed_reads r ON r.connection_id=c.id AND r.actor_id=a AND r.state='answered'
-  AND r.result->>'route' IS NOT NULL AND r.result->>'route'=routes->>c.platform AND jsonb_typeof(r.result->'items')='array'
- WHERE c.id=cid AND c.actor_id=a AND c.role='own' AND c.status='connected'
- ORDER BY r.updated_at DESC LIMIT 1;
+ SELECT r.* FROM social_connections c JOIN social_billed_reads r ON r.connection_id=c.id AND r.actor_id=a AND r.state='answered'
+  AND r.result->>'route'=routes->>c.platform AND jsonb_typeof(r.result->'items')='array'
+ WHERE c.id=cid AND c.actor_id=a AND c.role='own' AND c.status='connected' AND c.consent_read AND c.source='tikhub'
+ ORDER BY r.updated_at DESC,r.id LIMIT 1
 $function$;

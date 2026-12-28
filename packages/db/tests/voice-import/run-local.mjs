@@ -22,8 +22,8 @@ const profile = async () => { const id = randomUUID(); await c.query('INSERT INT
 const raw = async (sql, args) => { await c.query("SET session_replication_role='replica'"); try { await c.query(sql, args); } finally { await c.query("SET session_replication_role='origin'"); } };
 const connection = async (a, { role = 'own', status = 'connected', platform = 'douyin' } = {}) => {
   const id = randomUUID();
-  await raw(`INSERT INTO social_connections(id,actor_id,business_id,account_project_id,role,source,platform,profile_ref,status)
-    VALUES($1,$2,$3,$4,$5,'tikhub',$6,'ref',$7)`, [id, a, randomUUID(), role === 'benchmark' ? null : randomUUID(), role, platform, status]);
+  await raw(`INSERT INTO social_connections(id,actor_id,business_id,account_project_id,role,source,platform,profile_ref,status,consent_read)
+    VALUES($1,$2,$3,$4,$5,'tikhub',$6,'ref',$7,true)`, [id, a, randomUUID(), role === 'benchmark' ? null : randomUUID(), role, platform, status]);
   return id;
 };
 const post = (id, title, extra = {}) => ({ url: `https://www.douyin.com/video/${id}`, fields: { id, title, publishedAt: '2026-11-01T10:00:00Z', ...extra }, missing: [] });
@@ -70,6 +70,10 @@ try {
   assert.deepEqual((await candidates(a, gone)).posts, [], 'a disconnected connection');
   report.checks.push('sources and candidates: only the owner\'s own connected connection, its latest answered posts read; others, benchmarks, disconnected: nothing');
 
+  await raw('UPDATE social_connections SET consent_read=false WHERE id=$1', [cid]);
+  assert.deepEqual((await candidates(a, cid)).posts, []);
+  assert.match(await refusal(importPosts(a, cid, ['p1'])), /VOICE_IMPORT_NOTHING/);
+  await raw('UPDATE social_connections SET consent_read=true WHERE id=$1', [cid]);
   const result = await importPosts(a, cid, ['p1', 'p2', 'nope']);
   assert.deepEqual(result, { imported: 2, skipped: 1 });
   const docs = (await c.query(`SELECT d.id,d.status,d.kind,d.format,d.purpose,d.filename,d.original_bytes,d.text_bytes,s.body FROM library_documents d

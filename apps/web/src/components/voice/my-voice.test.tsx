@@ -64,6 +64,12 @@ describe('voice form', () => {
     expect(fromForm({ ...toForm(profile), samples: ['只有一段', '', ''] })).toBeNull();
     expect(fromForm({ ...toForm(profile), phrases: ' 咋整 \n\n搞定 ' })?.phrases).toEqual(['咋整', '搞定']);
   });
+  it('explains why the legacy page cannot overwrite a selected voice', () => {
+    const message = voiceErrorMessage(new Error('VOICE_SELECTED_ACTIVE'));
+    expect(message).toContain('旧入口无法覆盖');
+    expect(message).toContain('未扣积分');
+    expect(message).not.toContain('刷新');
+  });
   it('maps unknown errors to a plain sentence', () => {
     expect(voiceErrorMessage(new Error('boom'))).toBe('暂时无法完成，请稍后再试。');
   });
