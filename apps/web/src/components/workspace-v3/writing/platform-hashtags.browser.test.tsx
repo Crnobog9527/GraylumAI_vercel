@@ -18,12 +18,23 @@ beforeAll(async () => {
     }));
     const original = { title: 'Coffee Latte', body:'Espresso roast',
       description:mode === 'long' ? '茶'.repeat(2193) : '抹茶  拿铁\\n＃ＣＯＦＦＥＥ', assets:[], manual:[], outdated:[] };
+    if (mode === 'five') original.description = '#one #two #three #four ＃five';
+    if (mode === 'basque') Object.assign(original, {
+      title:'在家做巴斯克蛋糕的三个方法', description:'新手也能一次成功', body:'今天教你做巴斯克蛋糕。'
+    });
+    if (mode === 'english') Object.assign(original, {
+      title:'How to brew coffee at home', description:'It is easier than you think', body:'If you want to make better coffee, start with fresh beans.'
+    });
+    if (mode === 'question') Object.assign(original, {
+      title:'为什么你的蛋糕总是塌？', description:'因为你没有注意这一点', body:'很多人都会遇到这个问题。'
+    });
     const details = targets.map(({targetId}, i) => ({
       targetId, targetRevision:1, selectedId:targetId+'1', media:[], final:mode==='final',
       content: i ? {...original, title:'Cakes', body:'Bakery Cookies', description:'生日蛋糕'} : original,
     }));
     const data = {title:'短标题', originalTitle:'原题', businessId:'garden', workItemId:'work', primary:'instagram', form:'image_text',
       view:{workItemId:'work',targets,manifestRevision:9}, shared:{...original, description:'共用稿简介'}, choices:[], details};
+    const versions = new Map(details.map(d => [d.targetId, [d.content]]));
     const sent = window.sent = [];
     const io = { change: async input => {
       sent.push(input);
@@ -31,10 +42,22 @@ beforeAll(async () => {
       if(mode==='retry' && sent.length===1) throw Error('lost');
       const i = details.findIndex(d => d.targetId===input.targetId);
       const d = details[i];
-      d.content = input.action === 'undo' ? original : {...d.content,...input.fields,manual:['description']};
+      const saved = versions.get(d.targetId);
+      const source = input.action === 'undo' || input.action === 'restore'
+        ? saved.find((_, n) => d.targetId + (n + 1) === input.sourceId)
+        : {...d.content,...input.fields,manual:['description']};
+      if (!source || input.selectedId !== d.selectedId || input.targetRevision !== d.targetRevision ||
+          (input.action === 'undo' && input.sourceId !== d.targetId + (saved.length - 1))) throw Error('GROWTH_VERSION_CONFLICT');
+      d.content = source;
+      saved.push(source);
       d.selectedId = input.targetId + (++targets[i].version);
       return {versionId:d.selectedId, revision:++d.targetRevision};
-    }, load:async () => structuredClone(data)};
+    }, load:async () => structuredClone(data), history: async ({workItemId,targetId,version}) => {
+      const saved = versions.get(targetId)[version - 1];
+      return {workItemId,targetId,version,content:saved ? {
+        versionId:targetId+version, title:saved.title, description:saved.description, body:saved.body, status:'draft', simulated:false
+      } : null};
+    }};
     const mount = document.body.appendChild(document.createElement('main'));
     mount.style.height = '100dvh';
     createRoot(mount).render(createElement(PlatformCanvas,{initial:structuredClone(data), io, readOnly:mode==='readonly'}));
@@ -165,6 +188,71 @@ it('rejects a stale preview and reuses the request after a lost response', async
     await button(page,'保存平台稿').click();
     await ui(button(page,/Instagram · v3/)).toBeVisible();
     await ui(button(page,'撤销添加标签')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 25000);
+
+it.each([
+  ['How to brew coffee at home', 'It is easier than you think', 'If you want to make better coffee, start with fresh beans.',
+    ['#brew', '#coffee', '#beans']],
+  ['为什么你的蛋糕总是塌？', '因为你没有注意这一点', '很多人都会遇到这个问题。', ['#蛋糕']],
+  ['在家做巴斯克蛋糕的三个方法', '新手也能一次成功', '今天教你做巴斯克蛋糕。', ['#巴斯克', '#蛋糕', '#新手']],
+] as const)('extracts topic words from complete sentences in %s', (title, description, body, tags) => {
+  for (const platform of ['instagram','tiktok'] as const) {
+    const ideas = hashtagIdeas(platform, {title, description, body});
+    expect(ideas.map(item => item.tag).sort()).toEqual([...tags].sort());
+  }
+});
+
+it('undo and history use the selected TikTok script and never the Instagram draft', async () => {
+  const {page, errors, close} = await openTab(browser, html);
+  try {
+    await page.goto(ORIGIN + '/canvas');
+    await button(page,/TikTok · v1/).click();
+    await open(page).click();
+    for (const item of await page.getByRole('checkbox').all()) await item.uncheck();
+    await page.getByRole('checkbox',{name:/Bakery/}).check();
+    await button(page,'确认添加 1 个标签').click();
+    await ui(page.getByLabel('简介',{exact:true})).toHaveValue('生日蛋糕\n#Bakery');
+    await button(page,'撤销添加标签').click();
+    await ui(button(page,/TikTok · v3/)).toBeVisible();
+    await ui(page.getByLabel('标题',{exact:true})).toHaveValue('Cakes');
+    await ui(page.getByLabel('简介',{exact:true})).toHaveValue('生日蛋糕');
+    await ui(page.getByLabel('脚本',{exact:true})).toHaveValue('Bakery Cookies');
+    expect((await sent(page))[1]).toMatchObject({targetId:'tiktok', action:'undo', selectedId:'tiktok2', sourceId:'tiktok1'});
+    await button(page,'平台与版本').click();
+    await button(page,'TikTok 查看版本').click();
+    const history = page.getByRole('article');
+    await ui(history).toContainText('简介 · 生日蛋糕');
+    await button(page,'上一版').click();
+    await ui(history).toContainText('简介 · 生日蛋糕 #Bakery');
+    await button(page,'上一版').click();
+    await ui(history).not.toContainText('#Bakery');
+    await ui(history).toContainText('Bakery Cookies');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 25000);
+
+
+it('defaults to available topics without padding to three or exceeding five existing tags', async () => {
+  const {page, errors, close} = await openTab(browser, html);
+  try {
+    for (const [mode, expected] of [
+      ['english', ['#brew', '#coffee', '#beans']],
+      ['question', ['#蛋糕']],
+      ['basque', ['#巴斯克', '#蛋糕', '#新手']],
+      ['five', []],
+    ] as const) {
+      await page.goto(ORIGIN + '/' + mode);
+      await open(page).click();
+      const dialog = page.getByRole('dialog');
+      await ui(dialog.getByRole('checkbox').first()).toBeVisible();
+      expect(await dialog.locator('input:checked + b').allTextContents()).toEqual(expected);
+      if (mode === 'five') {
+        await ui(dialog.getByText(/已有 5 个/)).toBeVisible();
+        await ui(button(page,/确认添加/)).toBeDisabled();
+      }
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 25000);

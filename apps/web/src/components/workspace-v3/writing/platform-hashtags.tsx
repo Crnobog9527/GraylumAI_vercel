@@ -10,12 +10,38 @@ import w from './writing.module.css';
 type Supported = 'instagram' | 'tiktok';
 type Suggestion = { tag: string; source: string };
 const key = (value: string) => value.normalize('NFKC').toLowerCase();
-const skip = new Set(['这个', '那个', '一个', '今天', '怎么', '如何', '可以', '我们', '你们', '就是',
-  '模拟', '脚本', '实际', '例子', '一次', 'the', 'and', 'for', 'this', 'with', 'your', 'are', 'you']);
+const skip = new Set([
+  '这个 那个 一个 今天 怎么 如何 可以 我们 你们 就是 模拟 脚本 实际 例子 一次 先看 再试一次',
+  '为什么 怎样 什么 哪些 你的 我的 他的 她的 自己 总是 因为 所以 但是 如果 没有 也能 都会',
+  '很多 一点 这样 注意 遇到 问题 在家 方法 成功 其实 非常 需要 这些 那些 还有 现在 一起 分享',
+  'the and for this with your are you how to at it is if on in by an of or as do be we my its was were',
+  'why what when where who which can could would should will from that have has had does did our they them',
+  'then than but not into about just get want make think easier better start here there some home fresh',
+].join(' ').split(' '));
+
+const singleStops = '的了着过也在有是一二三四五六七八九十个这那我你他她它和或与把被就都能会要做教用让从到来去很不更最吗呢吧啊';
+const existingTags = (text: string) => Array.from(key(text).matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu), m => m[1]);
+
+function* words(segmenter: Intl.Segmenter, plain: string) {
+  // ICU can split a name into a word and a single Han character, or a compound into individual characters.
+  let pending = '';
+  for (const {segment, isWordLike} of segmenter.segment(plain)) {
+    const single = /^\p{Script=Han}$/u.test(segment);
+    const usable = isWordLike && !skip.has(key(segment)) && !(single && singleStops.includes(segment));
+    if (single && usable && (/^\p{Script=Han}$/u.test(pending) ||
+      (/^\p{Script=Han}{2}$/u.test(pending) && '克斯尔特亚式感风'.includes(segment)))) {
+      pending += segment;
+      continue;
+    }
+    if (pending) yield pending;
+    pending = usable ? segment : '';
+  }
+  if (pending) yield pending;
+}
 
 // Only use text already visible in this platform version. Never inspect another target or the media library.
 export function hashtagIdeas(platform: Supported, text: TextFields) {
-  const seen = new Set(Array.from(key(text.description).matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu), m => m[1]));
+  const seen = new Set(existingTags(text.description));
   const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
   const suggestions: Suggestion[] = [];
   const sources = [
@@ -27,9 +53,9 @@ export function hashtagIdeas(platform: Supported, text: TextFields) {
     const plain = value.normalize('NFKC')
       .replace(/(?:https?:\/\/|www\.)\S+|(?<!\S)\S*@\S+|#[\p{L}\p{M}\p{N}_]+/giu, ' ');
     let added = 0;
-    for (const { segment, isWordLike } of segmenter.segment(plain)) {
+    for (const segment of words(segmenter, plain)) {
       const word = key(segment);
-      if (!isWordLike || !/^\p{L}[\p{L}\p{M}\p{N}_]{1,29}$/u.test(segment) || skip.has(word) || seen.has(word)) continue;
+      if (!/^\p{L}[\p{L}\p{M}\p{N}_]{1,29}$/u.test(segment) || /^(.)\1+$/u.test(word) || skip.has(word) || seen.has(word)) continue;
       seen.add(word);
       suggestions.push({ tag: '#' + segment, source });
       if (++added === 2 || suggestions.length === 5) break;
@@ -54,10 +80,11 @@ export function PlatformHashtags({ platform, text, version, dirty, final, apply,
   }
   if (dirty) return <small>请先保存或放弃本平台的修改，再添加话题标签。</small>;
   if (final) return <small>要加话题标签，请先另起新版。</small>;
+  const existing = existingTags(text.description).length;
   function show(target: Supported) {
     const next = hashtagIdeas(target, text);
     setIdeas(next);
-    select(next.slice(0, 3).map(item => item.tag));
+    select(next.slice(0, Math.max(0, Math.min(3, 5 - existing))).map(item => item.tag));
     dialog.current?.showModal();
   }
   const tags = ideas.filter(item => selected.includes(item.tag)).map(item => item.tag);
@@ -71,7 +98,7 @@ export function PlatformHashtags({ platform, text, version, dirty, final, apply,
       <p>根据本版稿件演示，不代表实时热度。</p>
       {ideas.length ? <>
         <fieldset className={s.list}>
-          <legend>选择要追加的标签</legend>
+          <legend>选择要追加的标签 <small>已有 {existing} 个，建议共 3–5 个</small></legend>
           {ideas.map(({ tag, source }) => <label key={tag} className={s.check}>
             <input type="checkbox" checked={selected.includes(tag)}
               onChange={e => select(e.target.checked ? [...selected, tag] : selected.filter(v => v !== tag))}/>
