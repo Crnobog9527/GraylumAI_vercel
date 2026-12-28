@@ -33,7 +33,7 @@ const client = `
           revision:2,reminderOn:'2027-01-05',lastChange:null};
       }
       if(work)return {businessId:scope.businessId,workId:direct.workId,zone:basis.zone,today:basis.today,revision:1,
-        reminderOn:work==='clear'?'2027-01-05':null,lastChange:work==='undo'?id(12):null};
+        reminderOn:state.conflict?'2027-01-06':work==='clear'?'2027-01-05':null,lastChange:work==='undo'?id(12):null};
       if(state.readOffline)throw Error('offline');
       if(state.erased)return {...calendar,slots:calendar.slots.slice(1)};
       return calendar;
@@ -50,6 +50,10 @@ const client = `
     },
     confirm:async command=>{
       state.writes.push(command);
+      if(state.conflict) {
+        await new Promise(resolve=>setTimeout(resolve,50));
+        throw Error('GROWTH_VERSION_CONFLICT');
+      }
       if(command.undoOf && state.undone)throw Error('GROWTH_ALREADY_UNDONE');
       throw Error('offline');
     },
@@ -176,6 +180,30 @@ it.each(['set', 'clear', 'undo'])('names the direct work and compares reminder d
     await ui(main.getByRole('button', { name: '刷新' })).toHaveCount(0);
     await click('返回');
     expect(await page.evaluate('window.planTest.writes.length')).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['direct', 'calendar'])('retains the %s draft when another tab saves after preview', async kind => {
+  const direct = kind === 'direct';
+  const { page, main, close, click, first, errors } = await open(direct ? '?work=set' : '');
+  try {
+    const field = main.locator(direct ? 'input[type=date]' : 'textarea');
+    const draft = direct ? '2027-01-07' : '我手动改的选题';
+    if (!direct) await first();
+    await field.fill(draft);
+    await click(direct ? '预览提醒' : '预览调整');
+    await page.evaluate('window.planTest.conflict=true');
+    await click('确认调整');
+    await ui(main.getByRole('status')).toContainText('已有变化');
+    await ui(field).toBeVisible();
+    await ui(field).toHaveValue(draft);
+    await ui(main.getByRole('button', { name: '确认调整' })).toHaveCount(0);
+    expect(await page.evaluate('Object.values(sessionStorage)')).toEqual([]);
+    await click('放弃修改并刷新');
+    if (direct) await ui(field).toHaveValue('2027-01-06');
+    else await ui(field).toHaveCount(0);
+    expect(await page.evaluate('[window.planTest.writes.length,window.planTest.reads.length]')).toEqual([1, 0]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

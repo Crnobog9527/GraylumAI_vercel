@@ -161,13 +161,17 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       const last = sessionStorage.getItem(storageKey);
       if (last) return recover(last);
       sessionStorage.setItem(storageKey, requestId);
-      show(undefined);
-      edit(undefined);
-      remember(requestId);
+      // Keep the disabled preview and its editor mounted until the server accepts or rejects the write.
       let result;
       try { result = await api.confirm(command); }
       catch (e) {
         const code = e instanceof Error ? e.message : '';
+        show(undefined);
+        if (code === 'GROWTH_VERSION_CONFLICT' && (editor || direct) && !('undoOf' in command)) {
+          forget(requestId);
+          throw e;
+        }
+        edit(undefined);
         if (code === 'GROWTH_ALREADY_UNDONE' || GROWTH_ERRORS.some(c => c === code && c !== 'GROWTH_UNAVAILABLE')) {
           forget(requestId);
           setBase(undefined);
@@ -175,6 +179,9 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
         }
         return recover(requestId);
       }
+      show(undefined);
+      edit(undefined);
+      remember(requestId);
       await finish(requestId, result);
     });
   }
