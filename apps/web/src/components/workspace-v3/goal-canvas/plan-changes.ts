@@ -27,7 +27,8 @@ export function skipReason(facts: GrowthSummary, slot: Slot) {
 
 export function remaining(facts: GrowthSummary) {
   const { stage, today } = facts;
-  if (!stage?.planRevision) return [];
+  // A confirmed follow-up stage may deliberately start without a plan.
+  if (!stage || (!stage.planRevision && !(facts.positionAvailable && stage.number > 1))) return [];
   return Array.from({ length: STAGE_DAYS }, (_, i) => addDays(stage.startsOn, i)).filter(day => day >= today);
 }
 
