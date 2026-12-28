@@ -62,7 +62,18 @@ export function DraftButton({ label, picker, ...props }: Base & { label: string;
 
 export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Base & { close: (saved?: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const dismiss = (saved = false) => { dialog.current?.close(); close(saved); };
+  // A newly locked work remounts its editor. Keep the receipt dialog open until the user leaves it.
+  const utils = trpc.useUtils();
+  const dirty = useRef(false);
+  const onResult = () => {
+    if (dialog.current?.open) dirty.current = true;
+    else void utils.growth.summary.invalidate({ businessId });
+  };
+  const dismiss = (saved = false) => {
+    dialog.current?.close();
+    if (dirty.current) onResult();
+    close(saved);
+  };
   const [work, setWork] = useState(workItemId);
   const [pages, setPages] = useState<string[]>([]);
   const query = trpc.growth.scheduleRead.useQuery({
@@ -97,7 +108,8 @@ export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Ba
         </> : !data.rows.length ? <p>当前作品没有可准备的平台。</p> : <>
           {!workItemId && <button className={css.back} onClick={() => setWork(undefined)}>返回作品列表</button>}
           {query.isError && <p role="alert">暂时无法刷新，输入已保留。<button onClick={refresh}>重试</button></p>}
-          <DraftEditor key={work} {...{ businessId, day, data, close: () => dismiss(true), readOnly, refresh, unavailable: query.isError }} workItemId={work} />
+          <DraftEditor key={work} workItemId={work} close={() => dismiss(true)} unavailable={query.isError}
+            {...{ businessId, day, data, readOnly, refresh, onResult }} />
         </>}
     </div>
   </dialog>;

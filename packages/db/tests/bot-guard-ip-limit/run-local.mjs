@@ -8,7 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import pg from 'pg';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
-import { afterReportPricing } from '../platform-position/replay.mjs';
+import { afterReportPricing } from '../schedule-drafts/replay.mjs';
 
 const migration = readdirSync(new URL('../../migrations/', import.meta.url)).find(name => name.endsWith('_bot_guard_ip_limit.sql'));
 assert.ok(migration, 'the BOT-GUARD ip-limit migration exists');

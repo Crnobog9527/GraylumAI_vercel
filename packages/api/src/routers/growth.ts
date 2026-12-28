@@ -13,7 +13,7 @@ import { scheduleCall } from '../services/growth/store';
 import { scheduleConfirm, scheduleRecovery, scheduleAcknowledgement, scheduleOutcome } from '../shared/growth/schedule';
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
-import { positionsOn, scheduleDraftsOn } from '../services/firstLoopAccess';
+import { positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -129,11 +129,11 @@ export const growthRouter = router({
   scheduleRead: growthProcedure.input(scheduleWindow).query(async ({ ctx, input }) => {
     requireCalendar();
     const result = await guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_read', input, scheduleResult));
-    return input.simulation ? { ...result, canSimulate: process.env.WORKSPACE_SCHEDULE_SIMULATION === '1' } : result;
+    return input.simulation ? { ...result, canSimulate: scheduleSimulationOn() } : result;
   }),
   scheduleConfirm: memberProcedure.input(scheduleConfirm).mutation(({ ctx, input }) => {
     requireCalendar();
-    if (process.env.WORKSPACE_SCHEDULE_SIMULATION !== '1') throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+    if (!scheduleSimulationOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
     const { confirmed, ...proposal } = input;
     if (!confirmed) throw toTrpc(new GrowthRefused('GROWTH_INPUT_INVALID'));
     return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_confirm_target',

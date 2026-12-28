@@ -30,6 +30,7 @@ export async function run(db,address) {
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
     for(const op of ['save','preview','read','receipt','result'])await assert.rejects(call(op,window),/permission denied/);
+    await assert.rejects(rpc(db,'growth_schedule_summary',a,b,null),/permission denied/);
     await assert.rejects(db.query('select * from growth_schedule_drafts'),/permission denied/);
     await db.query('reset role');
   }
@@ -113,6 +114,10 @@ export async function run(db,address) {
     await refused(()=>f.fire({...confirmX,kind:'submit',schedule:undefined}),conflict);
     const result=await f.fire(confirmX);
     const pid=result.publicationId;
+    const scheduled=async()=> (await rpc(db,'growth_schedule_summary',a,b,null)).publications.find(r=>r.id===pid).simulationScheduled;
+    assert.equal(await scheduled(),true);
+    assert.equal((await rpc(db,'growth_summary',a,b,null,true)).publications.find(r=>r.id===pid).simulationScheduled,undefined);
+    await refused(()=>rpc(db,'growth_schedule_summary',randomUUID(),b,null),/GROWTH_NOT_FOUND/);
     await db.query("update growth_requests set created_at=now()-interval '35 days' where request_id=$1",[confirmX.requestId]);
     assert.deepEqual(await f.fire(confirmX),result);
     await refused(()=>f.fire({...confirmX,batch:3}),/GROWTH_REQUEST_REUSED/);
@@ -139,10 +144,13 @@ export async function run(db,address) {
     for(const k of ['ledger','jobs','posts','connections','trials']) assert.equal(counts[k],totals[k]);
     assert.equal(Number(counts.publications),Number(totals.publications)+2);
     await f.resolve(w,pid,'cancel');
+    assert.equal(await scheduled(),undefined);
     assert.equal((await lookup(confirmX)).lockReason,'cancelling');
     await f.resolve(w,pid,'unknown');
+    assert.equal(await scheduled(),undefined);
     assert.equal(row(await inspect(),'x').locked,true);
     await f.resolve(w,pid,'published');
+    assert.equal(await scheduled(),undefined);
     await refused(()=>f.resolve(w,pid,'cancelled'),conflict);
     assert.equal((await lookup(confirmX)).state,'published');
     await db.query('insert into opc_work_ui(actor_id,work_item_id) values($1,$2) on conflict do nothing',[a,w]);

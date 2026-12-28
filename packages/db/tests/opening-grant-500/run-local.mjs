@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import pg from 'pg';
-import { afterReportPricing } from '../platform-position/replay.mjs';
+import { afterReportPricing } from '../schedule-drafts/replay.mjs';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 
 const migrationPath = 'packages/db/migrations/0230_opening_grant_500.sql';

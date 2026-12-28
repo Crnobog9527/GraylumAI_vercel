@@ -13,7 +13,7 @@ import css from './schedule.module.css';
 
 type Props = {
   businessId: string; workItemId: string; data: ScheduleData; day: string; readOnly?: boolean; unavailable?: boolean;
-  close: () => void; refresh: () => void;
+  onResult: () => void; close: () => void; refresh: () => void;
 };
 type Review = { proposal: ScheduleProposal; previewHash: string; rows: ScheduleRow[]; requestId: string };
 const changed = { version: '平台版本', assets: '素材清单或权限', binding: '账号定位', sources: '共用来源', zone: '时区或时差' };
@@ -56,7 +56,7 @@ function rebase(edit: ScheduleChange, previous: ScheduleChange, current: Schedul
   return { change: { ...current, schedule, overrides }, edited: edited || schedule !== current.schedule };
 }
 
-export function DraftEditor({ businessId, workItemId, data, day, readOnly, close, refresh, unavailable }: Props) {
+export function DraftEditor({ businessId, workItemId, data, day, readOnly, close, refresh, unavailable, onResult }: Props) {
   const { rows, zone, today } = data;
   const key = 'schedule-draft:' + businessId + ':' + workItemId;
   const [simulating, setSimulating] = useState(false);
@@ -178,7 +178,7 @@ export function DraftEditor({ businessId, workItemId, data, day, readOnly, close
     return null;
   }
   if (simulating && !pending && !unavailable) {
-    return <Simulation {...{ businessId, workItemId, data, readOnly }} back={() => setSimulating(false)} />;
+    return <Simulation {...{ businessId, workItemId, data, readOnly, onResult }} back={() => setSimulating(false)} />;
   }
   return <>
     {pending ? <div className={css.card} role="status">

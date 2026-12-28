@@ -18,7 +18,7 @@ export function weekRows(facts: Input['facts'], scope: Input['view']['platform']
     const simulated = done && deliveries.some(row => row.receipt?.simulated);
     const status = priorityRow(deliveries)?.status;
     const issue = status === '结果待核' || status === '上次没成功' ? status : null;
-    return { ...slot, issue, published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
+    return { ...slot, issue, scheduled: status === '模拟已排', published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
   });
 }
 
@@ -32,7 +32,7 @@ export function weekAgenda({ facts, view }: Input) {
     return { date, items: rows.filter(slot => slot.plannedOn === date) };
   });
   const unfinished = rows.filter(slot => slot.plannedOn < today && !slot.done);
-  const overdue = unfinished.filter(slot => !slot.issue);
+  const overdue = unfinished.filter(slot => !slot.issue && !slot.scheduled);
   const scheduled = rows.filter(slot => slot.plannedOn === today);
   const due = [...unfinished, ...scheduled];
   const upcoming = rows.find(slot => slot.plannedOn > today && !slot.done);
@@ -101,13 +101,13 @@ export function WeekRail(props: LoopPageProps) {
       {!stage ? <button type="button" onClick={() => open('goals')}>从账号定位开始</button> :
         !current.length ? <p>今天没有必须做的。<button type="button" onClick={() => open('topics')}>去挑选题</button></p> :
           current.map(slot => <button type="button" key={slot.id} data-next={slot === next} className={s.task}
-            onClick={() => open(slot.issue ? 'schedule' : slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+            onClick={() => open(slot.issue || slot.scheduled ? 'schedule' : slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
             <i data-state={slot.published ? 'published' : slot.simulated ? 'simulated' : 'planned'}>{slot.done && <Check size={12} />}</i>
             <span><b>{slotName(slot)}</b>
               <small data-issue={!!slot.issue}>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
-                slot.issue ?? (slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
+                slot.issue ?? (slot.scheduled ? '模拟已排' : slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
               {slot.issue ? <strong data-issue="true">{slot.issue === '结果待核' ? '去核对' : '去处理'}</strong>
-                : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
+                : !slot.scheduled && slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>
           </button>)}
     </section>

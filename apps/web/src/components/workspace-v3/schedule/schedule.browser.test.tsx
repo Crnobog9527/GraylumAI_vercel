@@ -12,8 +12,17 @@ const shell = `
   const businessId = '${businessId}', workItemId = '${workItemId}', title = '秋天怎么给薄荷换盆', today = '2032-11-07';
   const stage = { startsOn: '2032-11-04', timeZone: 'America/New_York', number: 1 };
   const slot = { id:'${slotId}', workItemId, title, revision: 1, plannedOn: today, state:'taken', platforms:['instagram','x'] };
+  const summaryWatchers = new Set();
   const read = trpc.growth.summary.useQuery;
-  trpc.growth.summary.useQuery = p => answer({...read(p).data, today, stage, daysFrom: stage.startsOn, slots:[slot]});
+  trpc.growth.summary.useQuery = p => {
+    const [,update]=useSummaryState(0);
+    summaryWatchers.add(update);
+    const publications=['instagram','x'].map(result).filter(Boolean).map(r=>({
+      id:r.publicationId,workItemId,platform:r.platform,simulated:true,state:r.state,
+      simulationScheduled:r.state==='pending'&&!r.cancelRequestedAt?true:undefined,
+    }));
+    return answer({...read(p).data,today,stage,daysFrom:stage.startsOn,slots:[slot],publications});
+  };
   const item = { title, workItemId, contentType:'image_text', sourceAvailable:true, archived:false, deleted:false, content:[] };
   trpc.opc.library.useQuery = () => answer({businesses:[{businessId, accounts:[{items:[item]}]}]});
   trpc.growth.workCopy = {useQuery: () => answer({copy:null})};
@@ -85,16 +94,20 @@ const responses = `
     const log=JSON.parse(sessionStorage.sent||'[]');
     sessionStorage.sent=JSON.stringify([...log,p]);
     const r=simulationRows().find(r=>r.targetId===p.targetId);
+    const undelivered=location.search.includes('undelivered=1');
+    if (undelivered && p.targetId==='x' && !log.some(m=>m.targetId==='x')) throw Error('GROWTH_UNAVAILABLE');
     const publicationId='sim-'+p.targetId;
     const receipt={publicationId,workItemId,platform:p.targetId,targetId:p.targetId,batch:1,
       kind:'schedule',state:'pending',lockReason:'pending',title:r.overrides.title,description:r.source.description,
-      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,assets:[]};
+      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,
+      scheduledAt:new Date(today+'T'+r.schedule.time+':00-05:00').toISOString(),
+      assets:Array.from({length:r.simulation.preview.assets},(_,i)=>({order:i+1}))};
     sessionStorage.setItem('saved:'+p.requestId,JSON.stringify(receipt));
-    if (p.targetId==='x') throw Error('offline');
+    if (p.targetId==='x' && !undelivered) throw Error('offline');
     sessionStorage.setItem('receipt:'+p.targetId,JSON.stringify(receipt));
     return {publicationId};
   });
-  trpc.useUtils=()=>({growth:{scheduleResult:{fetch: async p=>{
+  trpc.useUtils=()=>({growth:{summary:{invalidate:async()=>summaryWatchers.forEach(fn=>fn(n=>n+1))},scheduleResult:{fetch: async p=>{
     sessionStorage.checked=p.requestId;
     const saved=sessionStorage.getItem('saved:'+p.requestId);
     if(!saved)return null;
@@ -306,6 +319,9 @@ it('confirms only selected ready drafts, recovers just the lost response after r
     await click('确认模拟排期（2）');
     await check(dialog).toContainText('模拟已排');
     await check(dialog).toContainText('确认结果待核');
+    await dialog.locator('summary').filter({hasText:'查看回执'}).click();
+    await check(dialog).toContainText('确认时附带 2 份素材');
+    await check(dialog).toContainText('2032-11-07T15:35:00.000Z');
     const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
     expect(sent).toHaveLength(2);
     expect(sent[0].requestId).not.toEqual(sent[1].requestId);
@@ -319,8 +335,43 @@ it('confirms only selected ready drafts, recovers just the lost response after r
     await check(dialog.getByText(/模拟已排 · 第 1 批/)).toHaveCount(2);
     expect(await page.evaluate(()=>sessionStorage.checked)).toBe(sent.find((p:{targetId:string})=>p.targetId==='x').requestId);
     expect(await page.evaluate(()=>JSON.parse(sessionStorage.sent))).toEqual(sent);
+    await click('关闭草案');
+    await check(page.getByRole('region',{name:'今天的安排'})).toContainText('模拟已排');
     await page.goto(url.replace('tab=works','tab=schedule'));
     await check(page.getByRole('button',{name:/模拟已排 · 11:20 · X/}).first()).toBeVisible();
+    const rail = page.getByRole('region',{name:'今天的安排'});
+    await check(rail).toContainText('模拟已排');
+    await check(rail).not.toContainText('去核对');
+    await check(page.getByRole('button',{name:/秋天怎么给薄荷换盆 · 模拟已排/}).first()).toBeVisible();
+    await check(page.getByRole('button',{name:/秋天怎么给薄荷换盆 · 结果待核/})).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+
+it('retries only an undelivered request with its exact original input and explicit consent', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=works&slot=' + slotId + '&simulate=1&undelivered=1';
+    const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
+    const dialog = page.getByRole('dialog');
+    const open = async () => { await click('日历草案'); await click('核对模拟排期'); };
+    await page.goto(url);
+    await open();
+    await dialog.getByLabel('模拟排期 Instagram').check();
+    await dialog.getByLabel('模拟排期 X').check();
+    await click('确认模拟排期（2）');
+    await check(dialog).toContainText('确认结果待核');
+    await page.reload();
+    await open();
+    await check(dialog.getByRole('button',{name:'按原请求重试 X'})).toHaveCount(0);
+    await click('按原请求查回 X');
+    await check(dialog).toContainText('暂未查到结果');
+    const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
+    expect(sent).toHaveLength(2);
+    await click('按原请求重试 X');
+    await check(dialog.getByText(/模拟已排 · 第 1 批/)).toHaveCount(2);
+    expect(await page.evaluate(()=>JSON.parse(sessionStorage.sent))).toEqual([...sent, sent.find((p:{targetId:string})=>p.targetId==='x')]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

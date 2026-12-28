@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it } from 'vitest';
 import type { GrowthPublication, GrowthSummary } from '@repo/api/src/shared/growth';
-import { calendarEntries, calendar, decision, parts, watch, metricName, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
+import { deliveryRows, calendarEntries, calendar, decision, parts, watch, metricName, nextSlots, priorDecision, reviewSources, shift, type Slot } from './plan';
 import { checkedWrite } from './write';
 import { manuscript } from './publish';
 
@@ -121,4 +121,14 @@ it('limits each simulated change by platform and uses Chinese metrics', () => {
   expect(metricName(watch('youtube','ending'))).toBe('评论数');
   expect(decision(facts, pub, null, id(10), undefined, 'ending')).toMatchObject({ variable:'ending', metric:'comments', decision:'rejected' });
   expect(() => decision(facts, pub, null, id(10), undefined, 'title')).toThrow();
+});
+
+it('requires evidence of a scheduled simulation before removing a pending warning', () => {
+  const status = (patch: Partial<GrowthPublication>) => deliveryRows({
+    ...facts, publications: [{ ...pub, state: 'pending', publishedAt: null, ...patch }],
+  }, facts.slots[0]!, 'all')[0]!.status;
+  expect(status({ simulationScheduled: true })).toBe('模拟已排');
+  expect(status({})).toBe('结果待核');
+  expect(status({ simulated: false, simulationScheduled: true })).toBe('结果待核');
+  expect(status({ state: 'unknown', simulationScheduled: true })).toBe('结果待核');
 });

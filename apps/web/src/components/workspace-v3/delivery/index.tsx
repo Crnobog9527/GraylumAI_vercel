@@ -141,7 +141,7 @@ function Schedule(props: LoopPageProps) {
             {entries.filter(entry => entry.date === date && entry.hour === hour).map(({ slot: row, targets, clock }) => {
                 const status = priorityRow(targets)?.status ?? '计划';
                 const done = status === '模拟成功' || status === '已发布';
-                const warning = !done && status !== '计划';
+                const warning = status === '结果待核' || status === '上次没成功';
                 const color = directionColor(row.direction, directions);
                 const title = [displayDate(date) + (clock ? ' ' + clock : ''),
                   targets.map(t => PLATFORMS[t.platform].name).join('、'), slotName(row), status].join(' · ');
@@ -149,7 +149,7 @@ function Schedule(props: LoopPageProps) {
                   aria-label={title} title={title}
                   style={{ background: status === '已发布' ? color.done : color.plan, color: warning ? '#9a4320' : color.text,
                     borderColor: warning ? '#b4532a' : color.border }}
-                  data-planned={status === '计划' || status === '模拟成功'} aria-pressed={picked === row.id}
+                  data-planned={status === '计划' || status === '模拟已排' || status === '模拟成功'} aria-pressed={picked === row.id}
                   onClick={() => choose(row.id, priorityRow(targets)?.platform)}>
                   <span className={s.chipHeader}>
                     {done ? <Check size={14} /> : warning ? <TriangleAlert size={14} /> : null}

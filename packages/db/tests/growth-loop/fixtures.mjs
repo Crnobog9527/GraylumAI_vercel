@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { positionAndWorkSql } from '../platform-position/replay.mjs';
+import { positionAndWorkSql } from '../schedule-drafts/replay.mjs';
 import { read } from '../runtime-view-perf/local-db.mjs';
 
 export const growthMigration = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))

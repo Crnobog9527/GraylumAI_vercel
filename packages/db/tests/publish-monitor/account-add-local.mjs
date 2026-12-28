@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { positionAndWorkSql } from '../platform-position/replay.mjs';
+import { positionAndWorkSql } from '../schedule-drafts/replay.mjs';
 import { fixtureSql } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0347_publish_monitor_account_add.sql';

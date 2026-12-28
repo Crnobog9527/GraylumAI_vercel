@@ -56,6 +56,8 @@ export function WorkCanvas(props: Props) {
   const sent = item.publication?.status === 'published' || facts.publications.some(row =>
     row.workItemId === workItemId && !['cancelled', 'failed'].includes(row.state));
   const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。'
+    : sent && facts.publications.some(row => row.workItemId === workItemId && row.simulationScheduled)
+      ? '模拟已排，已确认的版本只能查看。'
     : sent ? '这条作品已登记发布，只能查看。'
       : !item.sourceAvailable || manuscript?.contentAvailable === false ? '来源已不可用，不能继续改稿。' : '';
   return <Editor key={locked} versions={versions} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}

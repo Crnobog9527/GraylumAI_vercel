@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
+BEGIN;
+SET LOCAL lock_timeout='5s';
 -- Calendar confirmation uses the immutable platform version plus its consumed override row.
 -- No copied script or assets. Existing schedule erasure and target cascades own the override lifetime.
 ALTER TABLE public.growth_schedule_drafts DROP CONSTRAINT IF EXISTS growth_schedule_drafts_state_check;
@@ -212,3 +215,20 @@ BEGIN
  UPDATE growth_work_targets SET revision=revision+1 WHERE id=t.id;
  RETURN growth_work_finish(a,p,'confirm_target',jsonb_build_object('publicationId',pid),ARRAY[t.account_project_id,v.id,v.brand_version_id,pid]);
 END $function$;
+
+-- Only the local calendar client opts in. Legacy summaries and publication pages stay unchanged.
+CREATE OR REPLACE FUNCTION public.growth_schedule_summary(a uuid,b uuid,p_from date)
+ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE result jsonb:=growth_summary(a,b,p_from,true);
+BEGIN
+ RETURN jsonb_set(result,'{publications}',(
+  SELECT coalesce(jsonb_agg(CASE WHEN s.id IS NOT NULL THEN item || '{"simulationScheduled":true}'::jsonb
+   ELSE item END ORDER BY n),'[]')
+  FROM jsonb_array_elements(result->'publications') WITH ORDINALITY rows_in(item,n)
+  LEFT JOIN growth_publications g ON g.id=(item->>'id')::uuid AND g.actor_id=a AND g.business_id=b
+   AND g.simulated AND g.state='pending' AND g.cancel_requested_at IS NULL
+  LEFT JOIN growth_target_snapshots s ON s.publication_id=g.id AND s.actor_id=a AND s.business_id=b AND s.kind='schedule'
+ ));
+END $$;
+REVOKE ALL ON FUNCTION public.growth_schedule_summary FROM PUBLIC,anon,authenticated,service_role;
+COMMIT;

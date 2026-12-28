@@ -407,6 +407,10 @@ it('protects the draft routes, including lookups after membership lapses', async
       { changes: [{ ...input.changes[0], ready: true }] }]) {
       await expect(f.caller.scheduleSave({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     }
+    const calendar = fixture();
+    await expect(calendar.caller.summary({ businessId: query.businessId })).resolves.toMatchObject(summary);
+    expect(calendar.growthCalls()).toEqual([{ client: 'admin', name: 'growth_schedule_summary',
+      args: { a: id(1), b: query.businessId, p_from: null } }]);
     const recovery = { ...write, workItemId: id(7), targetId: id(8) };
     const command = { ...recovery, manifestRevision: 2, selectedId: id(10), targetRevision: 1, batch: 1,
       confirmed: true as const, schedule: { draftId: id(9), token: 'a'.repeat(64), revision: 1 } };

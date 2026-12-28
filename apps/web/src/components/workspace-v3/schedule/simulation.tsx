@@ -31,13 +31,17 @@ export function FrozenReceipt({ receipt }: { receipt: TargetReceipt }) {
 export const recoveryKey = (business: string, work: string, target: string) =>
   ['calendar-confirm', business, work, target].join(':');
 
-type Props = { businessId: string; workItemId: string; data: ScheduleData; readOnly?: boolean; back: () => void };
+type Props = { businessId: string; workItemId: string; data: ScheduleData; readOnly?: boolean; onResult: () => void; back: () => void };
 const focusHeading = (el: HTMLHeadingElement | null) => { el?.focus(); };
-const version = (r: ScheduleRow) => [r.targetId, r.token, r.revision, r.simulation?.preview?.draftId].join(':');
+const version = (r: ScheduleRow) => {
+  const preview = r.simulation?.preview;
+  return [r.targetId, r.manifestRevision, r.batch, r.token, r.revision,
+    preview?.targetRevision, preview?.selectedId, preview?.draftId].join(':');
+};
 const rejected = new Set(['GROWTH_VERSION_CONFLICT', 'GROWTH_TARGET_PUBLISHED', 'GROWTH_MEDIA_REQUIRED',
   'GROWTH_POSITIONING_REQUIRED', 'GROWTH_INPUT_INVALID', 'GROWTH_MEMBERSHIP_REQUIRED', 'GROWTH_NOT_FOUND', 'GROWTH_OFF']);
 
-export function Simulation({ businessId, workItemId, data, readOnly, back }: Props) {
+export function Simulation({ businessId, workItemId, data, readOnly, onResult, back }: Props) {
   const { rows, zone } = data;
   const key = (id: string) => recoveryKey(businessId, workItemId, id);
   const [pending, setPending] = useState<Record<string,string>>(() => {
@@ -45,6 +49,7 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
       return Object.fromEntries(rows.map(r => [r.targetId, sessionStorage.getItem(key(r.targetId)) || '']));
     } catch { return {}; }
   });
+  const [unresolved, setUnresolved] = useState<Record<string,string>>({});
   const [selection, select] = useState<string[]>([]);
   const [messages, setMessages] = useState<Record<string,string>>({});
   const [busy, setBusy] = useState(false);
@@ -56,41 +61,45 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
   const chosen = rows.filter(r => available(r) && selection.includes(version(r)));
   const changed = chosen.length !== selection.length;
   const say = (id: string, note: string) => setMessages(old => ({ ...old, [id]: note }));
-  function finish(id: string, requestId: string, message: string) {
+  function finish(id: string, stored: string, message: string) {
     try {
-      if (sessionStorage.getItem(key(id)) === requestId) sessionStorage.removeItem(key(id));
+      if (sessionStorage.getItem(key(id)) === stored) sessionStorage.removeItem(key(id));
     } catch {
       say(id, '本机请求记录暂时不可用，请刷新状态核对回执。');
       return;
     }
     setPending(old => ({ ...old, [id]: '' }));
+    setUnresolved(old => ({ ...old, [id]: '' }));
     say(id, message);
   }
-  async function submit(r: ScheduleRow) {
+  async function submit(r: ScheduleRow, original?: string) {
     const { targetId, manifestRevision, revision, batch, token } = r;
     const { targetRevision, selectedId, draftId } = r.simulation!.preview!;
-    let requestId: string;
+    // Store only request and version identifiers. Never pair a recovered ID with a new proposal.
+    const requestId = original?.split('|')[0] ?? crypto.randomUUID();
+    const record = requestId + '|' + version(r);
     try {
-      requestId = crypto.randomUUID();
       const stored = sessionStorage.getItem(key(targetId));
-      if (stored) {
-        setPending(old => ({ ...old, [targetId]: stored }));
+      if (original ? stored !== original || original !== record : stored !== null) {
+        setPending(old => ({ ...old, [targetId]: stored ?? '' }));
+        say(targetId, '请求记录有变化，请重新核对。');
         return;
       }
-      sessionStorage.setItem(key(targetId), requestId);
+      sessionStorage.setItem(key(targetId), record);
     } catch {
       say(targetId, '无法在此浏览器保存请求号，本次没有提交。');
       return;
     }
-    setPending(old => ({ ...old, [targetId]: requestId }));
+    setUnresolved(old => ({ ...old, [targetId]: '' }));
+    setPending(old => ({ ...old, [targetId]: record }));
     say(targetId, '正在确认模拟…');
     try {
       await confirm.mutateAsync({ businessId, workItemId, targetId, requestId, manifestRevision, targetRevision,
         selectedId, batch, confirmed: true, schedule: { draftId, token, revision } });
-      finish(targetId, requestId, '模拟已确认，请查看回执。');
+      finish(targetId, record, '模拟已确认，请查看回执。');
     } catch (err) {
       if (err instanceof Error && rejected.has(err.message)) {
-        finish(targetId, requestId, '本次未确认，请重新核对平台稿、时间和权限。');
+        finish(targetId, record, '本次未确认，请重新核对平台稿、时间和权限。');
       } else say(targetId, '尚未收到回执，请按原请求查回。');
     }
   }
@@ -101,17 +110,22 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
     select([]);
     try {
       await action?.();
+      onResult();
       await utils.scheduleRead.invalidate();
     } finally {
       guard.current = false;
       setBusy(false);
     }
   }
-  const lookup = (targetId: string, requestId: string) => run(async () => {
+  const lookup = (targetId: string, record: string) => run(async () => {
+    const requestId = record.split('|')[0]!;
     try {
       const receipt = await utils.scheduleResult.fetch({ businessId, workItemId, targetId, requestId }, { staleTime: 0, retry: false });
-      if (receipt) finish(targetId, requestId, '已查回原请求。');
-      else say(targetId, '暂未查到结果，请稍后再查。');
+      if (receipt) finish(targetId, record, '已查回原请求。');
+      else {
+        setUnresolved(old => ({ ...old, [targetId]: record }));
+        say(targetId, '暂未查到结果，仍在待核。');
+      }
     } catch { say(targetId, '结果仍待核，请稍后再查。'); }
   });
   return <>
@@ -125,6 +139,8 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
       const value = version(row);
       const checked = selection.includes(value);
       const preview = simulation?.preview;
+      const record = pending[id];
+      const retry = record && unresolved[id] === record && data.canSimulate && !readOnly;
       return <fieldset className={css.card} key={id} disabled={busy} data-selected={checked}>
         <label className={css.line}>
           {available(row) && <input type="checkbox" aria-label={'模拟排期 ' + name} checked={checked}
@@ -133,8 +149,14 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
           {row.active && <span>{stamp(row.oldSchedule)}</span>}
         </label>
         {simulation?.receipt && <FrozenReceipt receipt={simulation.receipt} />}
-        {pending[id] ? <div className={css.line}>
-          <strong>确认结果待核</strong><button onClick={() => lookup(id, pending[id]!)}>按原请求查回 {name}</button>
+        {record ? <div className={css.line}>
+          <strong>确认结果待核</strong><button onClick={() => lookup(id, record)}>按原请求查回 {name}</button>
+          {retry && (preview && record.endsWith('|' + value)
+            ? <button onClick={() => run(() => submit(row, record))}>按原请求重试 {name}</button>
+            : <>
+              <p>原版已变化或无法核对，不能按新内容重发。重新读取不会取消原请求。</p>
+              <button onClick={() => run(async () => finish(id, record, '请核对当前草案和回执。'))}>重新读取 {name} 草案</button>
+            </>)}
         </div> : preview ? <>
           <small>平台稿第 {row.version} 版 · {preview.assets ? preview.assets + ' 份素材' : '纯文字'}</small>
           {(['title','description'] as const).map(field => <p key={field}>
@@ -153,7 +175,7 @@ export function Simulation({ businessId, workItemId, data, readOnly, back }: Pro
       <button disabled={busy} onClick={back}>返回草案</button>
       <button disabled={busy} onClick={() => run()}>刷新状态</button>
       {!readOnly && data.canSimulate && <button className={css.primary} disabled={busy || changed || !chosen.length}
-        onClick={() => run(() => Promise.allSettled(chosen.map(submit)))}>确认模拟排期（{chosen.length}）</button>}
+        onClick={() => run(() => Promise.allSettled(chosen.map(r => submit(r))))}>确认模拟排期（{chosen.length}）</button>}
     </footer>
   </>;
 }

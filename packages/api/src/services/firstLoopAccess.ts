@@ -43,3 +43,7 @@ export function positionsOn(env: Record<string, string | undefined> = process.en
 export function scheduleDraftsOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_SCHEDULE_DRAFTS === '1' && positionsOn(env);
 }
+
+export function scheduleSimulationOn(env: Record<string, string | undefined> = process.env) {
+  return scheduleDraftsOn(env) && env.WORKSPACE_SCHEDULE_SIMULATION === '1';
+}

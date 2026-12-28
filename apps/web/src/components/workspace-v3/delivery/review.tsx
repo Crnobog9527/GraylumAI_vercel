@@ -34,7 +34,8 @@ export function Review(props: LoopPageProps) {
       const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
       const live = records.find(pub => !pub.simulated && pub.state === 'published');
       const practice = records.find(pub => pub.simulated && pub.state === 'published');
-      const status = live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
+      const scheduled = records.some(pub => pub.state === 'pending' && pub.simulated && pub.simulationScheduled);
+      const status = scheduled ? '模拟已排' : live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
         : records.some(pub => pub.state === 'pending' || pub.state === 'unknown') ? '结果待核' : '未发布';
       const posts = live ? view.brand.works.find(w => w.id === source.workItemId)?.publications
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
