@@ -70,10 +70,10 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
           style={slot.issue ? { color: '#9a4320' } : slot.published ? { background: color, color: palette.text } : undefined}
           aria-label={slot === next ? '去定选题' : undefined} title={slot.direction || '方向待定'}
           data-simulated={!slot.published && slot.simulated}
-          onClick={() => open(slot.issue ? 'schedule' : done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+          onClick={() => open(slot.issue || slot.scheduled ? 'schedule' : done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
           <small>{displayDate(slot.plannedOn)}</small>
           <b>{slot.issue ? <>{slot.issue} · {slot.issue === '结果待核' ? '去核对' : '去处理'}</>
-            : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
+            : slot.scheduled ? '模拟已排' : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
           <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
           {slot.title && slot.direction && <small>{slot.direction}</small>}
         </button>;

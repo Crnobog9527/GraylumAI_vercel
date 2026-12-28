@@ -96,7 +96,7 @@ export function decision(facts: GrowthSummary, pub: GrowthPublication, target: S
 }
 
 /** A pending write or existing publication must never offer another simulation. */
-export function deliveryRows(facts: GrowthSummary, slot: Slot, scope: PlatformScope) {
+export function deliveryRows(facts: Pick<GrowthSummary, 'publications'>, slot: Slot, scope: PlatformScope) {
   return slot.platforms.filter(p => scope === 'all' || p === scope).map(platform => {
     const records = slot.workItemId
       ? facts.publications.filter(p => p.workItemId === slot.workItemId && p.platform === platform) : [];

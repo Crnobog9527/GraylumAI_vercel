@@ -93,3 +93,16 @@ it('distinguishes publishing issues from overdue work using the same platform pr
   expect(html).toContain('去处理');
   expect(html).not.toMatch(/过了计划日|接着做/);
 });
+
+it('keeps the next action in view when simulated schedules occupy all three rows', () => {
+  const ids = ['A','B','C'];
+  const patch = {
+    slots: [...ids.map(id => slot(id, today)), slot('D', '2026-12-28')],
+    publications: ids.map(id => ({ ...published(id, true), state: 'pending', simulationScheduled: true })),
+  };
+  const { current, next, currentDone } = weekAgenda(props(patch));
+  expect(current).toHaveLength(3);
+  expect(next?.id).toBe('D');
+  expect(currentDone).toBe(0);
+  expect(render(patch)).toContain('接着做');
+});

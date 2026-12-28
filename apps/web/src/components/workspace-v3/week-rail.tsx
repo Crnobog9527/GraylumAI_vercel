@@ -35,11 +35,18 @@ export function weekAgenda({ facts, view }: Input) {
   const overdue = unfinished.filter(slot => !slot.issue && !slot.scheduled);
   const scheduled = rows.filter(slot => slot.plannedOn === today);
   const due = [...unfinished, ...scheduled];
-  const upcoming = rows.find(slot => slot.plannedOn > today && !slot.done);
-  if (upcoming && due.every(slot => slot.done)) due.push(upcoming);
+  const actionable = (slot: typeof rows[number]) => !slot.done && !slot.scheduled;
+  const upcoming = rows.find(slot => slot.plannedOn > today && actionable(slot));
+  if (upcoming && !due.some(actionable)) due.push(upcoming);
   const current = due.slice(0, 3);
   if (scheduled.length && unfinished.length >= 3) current[2] = scheduled[0];
-  return { days, elapsed, overdue, current, currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
+  // Simulations can wait indefinitely. Keep an actionable item visible even when all three rows are occupied.
+  const waiting = current.findIndex(slot => slot.scheduled);
+  if (waiting >= 0 && !current.some(actionable)) {
+    const task = due.find(actionable);
+    if (task) current[waiting] = task;
+  }
+  return { days, elapsed, overdue, current, next: current.find(actionable), currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
 }
 
 function stageResults({ facts, view }: Input) {
@@ -73,12 +80,11 @@ const timing = (date: string, today: string) => date < today ? monthDay(date) + 
 
 export function WeekRail(props: LoopPageProps) {
   const { facts: { stage, today }, open } = props;
-  const { days, elapsed, current, overdue, currentDone, currentTotal } = weekAgenda(props);
+  const { days, elapsed, current, next, overdue, currentDone, currentTotal } = weekAgenda(props);
   const week = days.flatMap(day => day.items);
   const simulations = week.filter(slot => slot.simulated).length;
   const phase = Math.min(stage?.number ?? 0, phases.length - 1);
   const progress = stageResults(props);
-  const next = current.find(slot => !slot.done);
   return <div className={s.panel}>
     <button type="button" className={s.stage} onClick={() => open('goals')}>
       <small>{stage && elapsed >= 0 && `第 ${elapsed + 1} 天 · `}第 {phase + 1} / 6 段</small>
@@ -107,7 +113,7 @@ export function WeekRail(props: LoopPageProps) {
               <small data-issue={!!slot.issue}>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
                 slot.issue ?? (slot.scheduled ? '模拟已排' : slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
               {slot.issue ? <strong data-issue="true">{slot.issue === '结果待核' ? '去核对' : '去处理'}</strong>
-                : !slot.scheduled && slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
+                : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>
           </button>)}
     </section>
