@@ -39,7 +39,13 @@ BEGIN
   UPDATE credit_packages SET active=(snapshot->'packs'->>id::text) WHERE (snapshot->'packs') ? id::text;
   GET DIAGNOSTICS n=ROW_COUNT;
   IF n<>(SELECT count(*) FROM jsonb_object_keys(snapshot->'packs')) THEN RAISE EXCEPTION 'PACK_CHANGED'; END IF;
-  FOREACH setting IN ARRAY ARRAY['fusion_settings','billing_token_price_multiplier','billing_credits_per_usd','pricing_v2_enabled'] LOOP
+  -- Only this price belongs to the catalog. Preserve concurrent model and budget changes.
+  UPDATE system_settings SET value=CASE WHEN saved #> '{fusion_settings,review,fixedPriceCredits}' IS NULL
+    THEN value #- '{review,fixedPriceCredits}'
+    ELSE jsonb_set(value,'{review,fixedPriceCredits}',saved #> '{fusion_settings,review,fixedPriceCredits}') END
+    WHERE key='fusion_settings' AND jsonb_typeof(value->'review')='object';
+  IF NOT FOUND THEN RAISE EXCEPTION 'CATALOG_REVIEW_CONFIG_REQUIRED'; END IF;
+  FOREACH setting IN ARRAY ARRAY['billing_token_price_multiplier','billing_credits_per_usd','pricing_v2_enabled'] LOOP
     IF saved ? setting THEN
       INSERT INTO system_settings(key,value) VALUES(setting,saved->setting) ON CONFLICT(key) DO UPDATE SET value=excluded.value;
     ELSE

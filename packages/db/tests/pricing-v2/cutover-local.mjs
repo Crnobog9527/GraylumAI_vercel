@@ -108,6 +108,9 @@ try {
   const saved = await history();
   assert.equal(saved.seconds,600);
   await rejected(restore.replace('COMMIT;', "select 1/0; COMMIT;"), /division by zero/);
+  const edited = { review: { fixedPriceCredits: 3000, reviewerModelIds: ['new'], budget: 7 }, compare: ['new'] };
+  await setting('fusion_settings', edited);
+  before.settings.fusion_settings = { ...edited, review: { ...edited.review, fixedPriceCredits: 1500 } };
   await setting('pricing_v2_enabled',false);
   await twice(restore);
   await c.query(restore);
@@ -115,5 +118,13 @@ try {
   assert.deepEqual(await history(),saved);
   assert.equal((await waffoReady()).n,1);
   await buy(2900);
+  // A missing legacy price stays absent, without reverting other edits.
+  await setting('fusion_settings', { review: {} });
+  await c.query(enable);
+  await setting('fusion_settings', edited);
+  await c.query(restore);
+  assert.deepEqual((await config()).settings.fusion_settings, {
+    review: { reviewerModelIds: ['new'], budget: 7 }, compare: ['new'],
+  });
   console.log('PASS simulated v1/v2/v1 checkout, rollback, repeat, retained payment and 600 seconds');
 } finally { await db.close(); }
