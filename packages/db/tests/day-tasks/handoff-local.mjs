@@ -137,6 +137,37 @@ try {
   assert.equal(tasks.find(r=>r.workId===done&&r.node==='final')?.status,'done');
   assert.ok(!tasks.some(r=>r.workId===done&&r.node==='schedule'));
  });
+ const moveFinalsToYesterday=async work=>{
+  const yesterday=(await one("select ($1::date-1)::text as day",day)).day;
+  await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',
+    day_end=day_end-interval '1 day',occurred_at=occurred_at-interval '1 day'`);
+  // Move the fixture clock without touching the stored finals' identity or content.
+  await q("set local session_replication_role=replica");
+  await q("update growth_platform_versions set created_at=created_at-interval '1 day' where work_item_id=$1",[work]);
+  await q("set local session_replication_role=origin");
+  return yesterday;
+ };
+ await scope('backfill an independent final after a later synced draft is erased',async()=>{
+  const work=await f.create('x',{x:'article'});
+  await sync();
+  await f.act(work,'x','edit',{body:'独立正文'});
+  await f.act(work,'x','final');
+  // No sync between the final and the next day's edits.
+  const yesterday=await moveFinalsToYesterday(work);
+  await f.act(work,'x','fork');
+  await f.write('edit_shared',{workItemId:work,manifestRevision:await f.man(work),
+   fields:{title:'共用标题',description:'共用简介'},previewHash:(await f.sharePreview(work,null)).previewHash});
+  await f.sync(work,[['x',['title'],['body','description']]]);
+  const removed=(await f.get(work,'x')).selected_id;
+  await erase(c,{actor:a},'content',(await f.sharePreview(work,null)).copyId);
+  const finals=data=>data.tasks.filter(t=>t.workId===work&&t.node==='final').map(t=>[t.platforms,t.status,t.simulated]);
+  for(let k=0;k<2;k++){
+   await sync();
+   assert.deepEqual(finals(await rpc(c,'growth_day_read',a,b,null,yesterday)),[[['x'],'done',false]]);
+   assert.deepEqual(finals(await list()),[[['x'],'open',false]]);
+   await checkGone(removed);
+  }
+ });
  await scope('past finals survive chat and image removal, including late sync',async()=>{
   const work=await f.create('x',{x:'article',instagram:'image_text'});
   await sync();
@@ -144,13 +175,7 @@ try {
   await f.act(work,'x','final');
   await f.act(work,'instagram','edit',{body:'图文'},{assets:[await f.media(work,'instagram'),await f.media(work,'instagram',2)]});
   await f.act(work,'instagram','final');
-  const yesterday=(await one("select ($1::date-1)::text as day",day)).day;
-  await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',
-    day_end=day_end-interval '1 day',occurred_at=occurred_at-interval '1 day'`);
-  // Move the fixture clock without touching either stored final's identity or content.
-  await q("set local session_replication_role=replica");
-  await q("update growth_platform_versions set created_at=created_at-interval '1 day' where work_item_id=$1",[work]);
-  await q("set local session_replication_role=origin");
+  const yesterday=await moveFinalsToYesterday(work);
   await f.act(work,'x','fork');
   // Creation and deletion happen in separate requests. Check all deferred ownership constraints first.
   await q('set constraints all immediate');

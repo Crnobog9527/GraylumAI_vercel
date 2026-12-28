@@ -4180,7 +4180,7 @@
   "fn:growth_day_before_loss()": "c5f645f78a1f",
   "fn:growth_day_detach(uuid,uuid,uuid,text,uuid)": "30572fadc515",
   "fn:growth_day_erase(uuid,uuid,uuid[])": "37c4b616b41f",
-  "fn:growth_day_facts(uuid,uuid,uuid,text)": "104cc8fee860",
+  "fn:growth_day_facts(uuid,uuid,uuid,text)": "4156fffbfe31",
   "fn:growth_day_history_allowed(growth_day_tasks)": "53c5ae6bd036",
   "fn:growth_day_priority(integer,integer)": "ce710765897d",
   "fn:growth_day_read(uuid,uuid,text,date,integer)": "e3e752b669d4",
