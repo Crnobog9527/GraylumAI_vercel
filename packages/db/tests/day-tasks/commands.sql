@@ -14,7 +14,7 @@ BEGIN
   hi:=(d+1)::timestamp AT TIME ZONE tz;
   SELECT coalesce(max(t.day_end),lo) INTO lo FROM public.growth_day_tasks t
    WHERE t.actor_id=a AND t.business_id=b AND t.local_day<d AND t.day_end<=ts
-     AND (t.day_end>lo OR (t.local_day=d-1 AND lo>ts));
+     AND (t.day_end>lo OR t.local_day=d-1);
  END IF;
  IF ts<lo OR ts>=hi THEN PERFORM public.growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  WITH facts AS MATERIALIZED (SELECT * FROM public.growth_day_facts(a,b,sid,tz)),
@@ -29,7 +29,7 @@ BEGIN
   CROSS JOIN LATERAL public.growth_day_priority(f.due_on-w.local_day,f.remaining) p
  ), retire AS (
   UPDATE public.growth_day_tasks t SET
-   status=CASE WHEN EXISTS(SELECT FROM facts f WHERE f.work_id=t.work_id AND f.node=t.node
+   status=CASE WHEN EXISTS(SELECT FROM facts f WHERE f.work_id=t.work_id AND (f.node=t.node OR t.node='schedule' AND f.node='publish' AND f.status='done')
      AND f.platforms && t.platforms AND f.simulated=t.simulated)
      AND NOT EXISTS(SELECT FROM public.growth_publications pub WHERE pub.id=t.publication_id AND pub.state='cancelled')
      THEN 'replaced' ELSE 'withdrawn' END,
@@ -38,8 +38,9 @@ BEGIN
    AND NOT EXISTS(SELECT FROM active f WHERE f.task_key=t.task_key AND f.local_day=t.local_day)
    AND (t.local_day=d
     OR (t.node='schedule' AND t.status='open' AND EXISTS(SELECT FROM active f
-      WHERE f.local_day=t.local_day AND f.node='schedule' AND NOT f.simulated AND f.work_id=t.work_id
-        AND f.platforms=t.platforms AND t.source_id=ANY(f.refs)))
+      WHERE f.local_day=t.local_day AND f.node IN ('schedule','publish') AND f.status='done' AND NOT f.simulated AND f.work_id=t.work_id
+        AND f.platforms=t.platforms AND (t.source_id=ANY(f.refs) OR EXISTS(
+          SELECT FROM public.growth_publications g WHERE g.id=f.publication_id AND g.source='manual' AND g.content_version_id IS NULL))))
     OR (t.node='publish' AND t.status='done' AND EXISTS(SELECT FROM facts f WHERE f.task_key=t.task_key
       AND f.status='done' AND f.occurred_at<=ts AND (f.occurred_at<t.day_start OR f.occurred_at>=t.day_end))))
  )
@@ -57,7 +58,9 @@ BEGIN
  ) prev ON true
  ON CONFLICT(actor_id,business_id,local_day,task_key) DO UPDATE SET
   work_id=excluded.work_id,publication_id=excluded.publication_id,platforms=CASE WHEN t.local_day=d THEN excluded.platforms ELSE t.platforms END,source_id=excluded.source_id,source_version=excluded.source_version,
-  refs=excluded.refs,due_on=CASE WHEN t.local_day=d THEN excluded.due_on ELSE t.due_on END,
+  refs=CASE WHEN t.local_day=d THEN excluded.refs
+    ELSE ARRAY(SELECT DISTINCT ref FROM unnest(t.refs||excluded.refs) ref ORDER BY ref) END,
+  due_on=CASE WHEN t.local_day=d THEN excluded.due_on ELSE t.due_on END,
   remaining=CASE WHEN t.local_day=d THEN excluded.remaining ELSE t.remaining END,
   auto_level=CASE WHEN t.local_day=d THEN excluded.auto_level ELSE t.auto_level END,
   reason=CASE WHEN t.local_day=d THEN excluded.reason ELSE t.reason END,

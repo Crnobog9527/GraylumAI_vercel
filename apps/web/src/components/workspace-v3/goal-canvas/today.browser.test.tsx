@@ -27,7 +27,10 @@ const fixture = `
   }));
   const recover=location.search.includes('recover');
   if (recover) sessionStorage.setItem('today/'+actorId+'/'+businessId,uuid(88));
-  if (location.search.includes('timing')) tasks[3].status='time_pending';
+  if (location.search.includes('timing')) {
+    Object.assign(tasks[3],{status:'time_pending',auto:'P2',reason:'no_date',dueOn:'2026-12-27'});
+    if (location.search.includes('legacy')) Object.assign(tasks[3],{auto:'P0',reason:'imminent'});
+  }
   const rank=t=>['failed','paused'].includes(t.status)?0:t.status==='done'?2:1;
   const api = {
     read: async()=>recover&&!demo.synced ?
@@ -49,7 +52,7 @@ const fixture = `
       if (demo.lost) {demo.pending={id:p.requestId,result};throw Error('offline')}
       return result;
     },
-    receipt: async id=>{demo.reads.push(id);if(recover)return {op:'sync',day:'2026-12-27'};return demo.pending?.id===id?demo.pending.result:null},
+    receipt: async id=>{demo.reads.push(id);if(recover)return {op:'sync',day:location.search.includes('same')?'2026-12-28':'2026-12-27'};return demo.pending?.id===id?demo.pending.result:null},
   };
   function Demo() {
     const [scope,setScope]=state('all');
@@ -116,9 +119,9 @@ it('keeps warnings first, restores auto priority, drills into one receipt and fi
     await page.getByRole('button', { name: '返回清单' }).press('Enter');
     await ui(main.getByRole('button', { name: '查回结果' })).toBeFocused();
     await click('YouTube');
-    await ui(main).toContainText('YouTube 1 / 4');
+    await ui(main).toContainText('YouTube 已完成 1 / 4');
     await click('Instagram');
-    await ui(main).toContainText('Instagram 0 / 3');
+    await ui(main).toContainText('Instagram 已完成 0 / 3');
     await click('全部');
     await ui(main).toContainText('全部平台已完成 1 / 6');
     await click('收起');
@@ -136,7 +139,7 @@ it('recovers a lost response by request id and discards stale actions', async ()
     await click('核对结果');
     await ui(main.locator('li').filter({ hasText: '改版暂停' }).locator('select')).toHaveValue('P1');
     expect(await page.evaluate('window.todayDemo.reads[0]===window.todayDemo.writes[1].requestId')).toBe(true);
-    expect(await page.evaluate('window.todayDemo.writes.length')).toBe(2);
+    expect(await page.evaluate('window.todayDemo.writes.map(p=>p.op)')).toEqual(['sync','priority','sync']);
     await page.evaluate('window.todayDemo.conflict=true');
     await main.locator('select').first().selectOption('P2');
     await ui(main.getByRole('status')).toContainText('请刷新');
@@ -175,23 +178,29 @@ it('only reads on a read-only visit and refresh', async () => {
   } finally { await close(); }
 }, 15000);
 
-it('syncs the new day after recovering a previous day and keeps readable warnings when sync is refused', async () => {
-  const recovered = await preview('?recover');
+it.each(['?recover','?recover-same'])('syncs current facts after settling a receipt %s', async query => {
+  const recovered = await preview(query);
   try {
     expect(await recovered.page.evaluate('window.todayDemo.reads.length')).toBe(1);
     expect(await recovered.page.evaluate('window.todayDemo.writes.map(p=>p.day)')).toEqual(['2026-12-28']);
     await ui(recovered.main).toContainText('全部平台已完成 1 / 6');
   } finally { await recovered.close(); }
+}, 15000);
+
+it('keeps readable warnings on sync refusal and never warns about a published post being overdue', async () => {
   const refused = await preview('?refused');
   try {
     await ui(refused.main).toContainText('发布失败');
     await ui(refused.main).toContainText('当前清单只读');
     await ui(refused.main.locator('select')).toHaveCount(0);
   } finally { await refused.close(); }
-  const timing = await preview('?timing');
+  const timing = await preview('?timing-legacy');
   try {
     await timing.click('查看全部 7 项（含模拟 1 项）');
-    await ui(timing.main).toContainText('已发布，时间待核');
+    const published = timing.main.locator('li').filter({ hasText: '已发布，时间待核' });
+    await ui(published).toContainText('平台已确认发布，等待核对发布时间');
+    await ui(published).not.toContainText('提醒');
+    await ui(published.locator('[data-urgent=true]')).toHaveCount(0);
     await ui(timing.main).not.toContainText('查回结果');
   } finally { await timing.close(); }
 }, 20000);

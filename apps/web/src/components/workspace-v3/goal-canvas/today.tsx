@@ -102,15 +102,11 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
           setMessage('还没查到这次操作的结果，请稍后再核对。');
           return;
         }
-        const recovered = dayReceipt.parse(result);
+        dayReceipt.parse(result);
         remember(null);
-        if (recovered.day === before.day) {
-          const latest = await load();
-          if (mounted.current) setData(latest);
-          return;
-        }
+        // The receipt settles the previous command only. Sync new facts, never repeat an edit.
+        edit = undefined;
       }
-      // A receipt from yesterday settles that request only. Initialise today's list separately.
       {
         const basis = { businessId, requestId: crypto.randomUUID(), day: before.day, zone: before.zone };
         const payload = dayCommand.parse(edit
@@ -173,7 +169,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
     {data && <>
       <div className={s.summary}>
         <span>全部平台已完成 <b>{data.global[1]} / {data.global[0]}</b></span>
-        {scope !== 'all' && <span>{platform[scope]} <b>{done} / {real.length}</b></span>}
+        {scope !== 'all' && <span>{platform[scope]} 已完成 <b>{done} / {real.length}</b></span>}
         {sims.length > 0 && <span>模拟已完成 <b>{sims.filter(t => t.status === 'done').length} / {sims.length}</b></span>}
       </div>
       {progress && <p className={s.route}>全部平台阶段路线 · {progress.denominator} 项
@@ -182,6 +178,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
       <ol>{shown.map(t => {
         const warning = t.status === 'failed' || t.status === 'paused';
         const finished = t.status === 'done';
+        const pendingTime = t.status === 'time_pending';
         const title = t.label || action[t.node] + ' · ' + t.platforms.map(p => platform[p]).join('、');
         return <li key={t.taskKey} data-alert={warning} data-finished={finished}>
           <div className={s.info}>
@@ -192,16 +189,19 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
               {t.platforms.map(p => <span key={p}><PlatformIcon platform={p} size={13} />{platform[p]}</span>)}
             </div>
             <h4>{title}</h4>
-            <small data-urgent={!finished && (t.manual ?? t.auto) === 'P0'}>{finished ? action[t.node] + ' · ' + new Intl.DateTimeFormat('zh-CN', {
+            <small data-urgent={!finished && !pendingTime && !t.manual && t.auto === 'P0'}>
+              {finished ? action[t.node] + ' · ' + new Intl.DateTimeFormat('zh-CN', {
               timeZone: data.zone, hour: '2-digit', minute: '2-digit',
-            }).format(new Date(t.occurredAt!)) : <>
+            }).format(new Date(t.occurredAt!)) : pendingTime ? '平台已确认发布，等待核对发布时间' : <>
               {t.dueOn && monthDay(t.dueOn) + ' · '}自动 {t.auto} · {explain(t, data.day)}
               {t.reason === 'steps' && '，还剩 ' + t.remaining + ' 步'}
             </>}</small>
           </div>
           <div className={s.actions}>
-            {!finished && (readOnly || stale ? <small>{t.manual ? '手动 ' + t.manual : '自动 ' + t.auto}</small> :
-              <select aria-label={title + '优先级'} disabled={busy || !!request.current} value={t.manual ?? ''}
+            {!finished && (readOnly || stale ?
+              <small data-urgent={!pendingTime && t.manual === 'P0'}>{t.manual ? '手动 ' + t.manual : '自动 ' + t.auto}</small> :
+              <select data-urgent={!pendingTime && t.manual === 'P0'} aria-label={title + '优先级'}
+                disabled={busy || !!request.current} value={t.manual ?? ''}
                 onChange={e => {
                   const level = levels.find(l => l === e.target.value) ?? null;
                   void update({ item: t, level });
@@ -210,7 +210,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
                 {levels.map(l => <option key={l} value={l}>手动 {l}</option>)}
               </select>)}
             <button disabled={busy || stale || (!!request.current && !readOnly)} onClick={() => open(t)}>
-              {finished || t.status === 'time_pending' ? '查看记录' : t.status === 'unknown' ? '查回结果' : warning ? '查看原因' : action[t.node]}
+              {finished || pendingTime ? '查看记录' : t.status === 'unknown' ? '查回结果' : warning ? '查看原因' : action[t.node]}
               <ArrowUpRight size={14} />
             </button>
           </div>

@@ -105,6 +105,19 @@ try {
   await q('rollback');
   const start=async(i,platform)=>write('start_work',{platform,bindingId:goals.find(g=>g.platform===platform).bindingId,
     slotId:changes[i].slotId,expectedRevision:1,title:'New work'});
+  await q('begin');
+  const slotId=changes[0].slotId;
+  await write('save_slots',{stageId,expectedPlanRevision:1,changes:[{op:'edit',slotId,
+    slot:{...changes[0].slot,platforms:['youtube']}}]});
+  await write('start_work',{platform:'youtube',bindingId:goals.find(g=>g.platform==='youtube').bindingId,
+    slotId,expectedRevision:2,title:'Late work'});
+  await q("update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',day_end=day_end-interval '1 day'");
+  await q("update growth_plan_slots set taken_at=taken_at-interval '1 day' where id=$1",[slotId]);
+  await sync();
+  const past=await list('instagram',await date(-1));
+  assert.deepEqual(past.global,[4,1]);
+  assert.deepEqual(past.selected,[2,1]);
+  await q('rollback');
   const {workItemId:w}=await start(0,'youtube');
   await sync();
   assert.deepEqual((await list()).global,[5,1]);
@@ -202,6 +215,16 @@ try {
   await sync();
   assert.equal((await find('final',solo.workItemId)).remaining,4);
   await q('rollback');
+  await q('begin');
+  await q(`insert into opc_content_versions(actor_id,work_item_id,kind,version,status,body,request_id,created_at)
+    values($1,$2,'script',1,'final','private',gen_random_uuid(),now()-interval '1 day')`,[a,w]);
+  await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',day_end=day_end-interval '1 day',
+    occurred_at=occurred_at-interval '1 day'`);
+  await manuscript(2,'draft');
+  await sync();
+  assert.equal((await list(null,await date(-1))).tasks.find(t=>t.workId===w && t.node==='final').status,'done');
+  assert.equal((await find('final',w)).status,'open');
+  await q('rollback');
   const body=await manuscript(1);
   const copy=await write('save_copy',{workItemId:w,expectedVersion:0,title:'Private copy'});
   await setting(false);
@@ -263,6 +286,8 @@ try {
   await q("update social_publish_jobs set state='completed',results=$2 where id=$1",[jobId,JSON.stringify({[connection]:{status:'published'}})]);
   await sync();
   assert.equal((await find('publish',pub)).status,'time_pending');
+  assert.equal((await find('publish',pub)).dueOn,null);
+  assert.equal((await find('publish',pub)).auto,'P2');
   assert.equal((await find('review',pub)).remaining,1);
   await q('rollback');
   const secondBody=await manuscript(2);
@@ -311,7 +336,7 @@ try {
   const review=await find('review',published);
   assert.equal(review.status,'await_review');
   assert.equal((await find('publish',published)).status,'done');
-  assert.equal((await find('publish',pub)).status,'failed'); // different manuscript batch
+  assert.equal(await find('publish',pub),undefined); // edited manuscript supersedes the failed attempt
   await write('record_publication',{...manual,publishedAt:await value('select clock_timestamp()::text'),contentVersionId:body});
   await sync();
   assert.equal(await find('publish',pub),undefined);

@@ -57,7 +57,8 @@ WITH bindings AS MATERIALIZED (
   CASE WHEN p.state='published' THEN CASE WHEN p.source='manual' THEN coalesce(post.posted_at,p.published_at) ELSE post.posted_at END END sent,
   t.id decision,t.decided_at,t.revision trial_rev,
   i.base||'/'||p.platform||'/'||p.id::text||CASE WHEN p.simulated THEN '/sim' ELSE '/real' END prefix,
-  array_remove(i.deps||ARRAY[i.stage,i.slot,i.w,i.src,p.id,p.content_version_id,p.copy_version_id,p.job_id,p.connection_id,p.post_id],NULL) links
+  array_remove(ARRAY[l.account_project_id,l.id,l.brand_version_id,l.effective_version_id,i.stage,i.slot,i.w,i.src,
+    p.id,p.content_version_id,p.copy_version_id,p.job_id,p.connection_id,p.post_id],NULL) links
  FROM items i JOIN public.growth_publications p ON p.actor_id=a AND p.business_id=b AND p.work_item_id=i.w
  JOIN bindings l ON l.platform=p.platform AND l.platform=ANY(i.plats)
  LEFT JOIN public.social_publish_jobs j ON j.id=p.job_id AND j.actor_id=a AND j.business_id=b AND j.work_item_id=i.w
@@ -89,6 +90,20 @@ SELECT i.base||'/final/'||i.w||'/'||i.batch,i.stage,i.slot,i.w,NULL,i.plats,'fin
  CASE WHEN i.final='final' THEN 'done' ELSE 'open' END,i.body,i.ver,i.saved
 FROM items i WHERE i.w IS NOT NULL
 UNION ALL
+-- A final saved after the last sync still belongs to that day even if the next draft is already open.
+-- Use the same batch index as the current final. Never reintroduce an older batch on today's list.
+SELECT i.base||'/final/'||i.w||'/'||v.batch,i.stage,i.slot,i.w,NULL,i.plats,'final',v.id,v.version,
+ array_remove(i.deps||ARRAY[i.stage,i.slot,i.w,i.src,v.id],NULL),false,i.due,1+3*cardinality(i.plats),
+ 'done',v.id,v.version,v.created_at
+FROM items i CROSS JOIN LATERAL (
+ SELECT c.id,c.version,c.created_at,row_number() OVER (ORDER BY c.version)-1 batch
+ FROM public.opc_content_versions c WHERE c.actor_id=a AND c.work_item_id=i.w AND c.status='final'
+  AND c.kind=CASE public.opc_item_content_type(i.w) WHEN 'video' THEN 'script' ELSE 'brief' END AND c.version<i.ver
+) v
+WHERE i.batch>0 AND public.opc_content_allowed(a,v.id) AND EXISTS(
+ SELECT FROM public.growth_day_tasks t WHERE t.actor_id=a AND t.business_id=b
+  AND v.created_at>=t.day_start AND v.created_at<t.day_end AND t.day_end<=statement_timestamp())
+UNION ALL
 -- No unconfirmed draft, missing connection, or simulated receipt can finish the real preparation step.
 SELECT i.base||'/'||l.platform||'/'||i.body||'/prepare',i.stage,i.slot,i.w,NULL,ARRAY[l.platform],
  'schedule',i.body,i.ver,array_remove(ARRAY[i.stage,i.slot,i.w,i.src,i.body,l.id,l.account_project_id],NULL),
@@ -105,16 +120,16 @@ SELECT p.prefix||'/schedule',p.stage,p.slot,p.w,p.pub,ARRAY[p.platform],'schedul
 FROM pubs p WHERE p.schedule_confirmed_at IS NOT NULL AND p.scheduled_at IS NOT NULL
 UNION ALL
 SELECT p.prefix||'/publish',p.stage,p.slot,p.w,p.pub,ARRAY[p.platform],'publish',p.pub,p.revision,p.links,p.simulated,
- coalesce((p.scheduled_at AT TIME ZONE tz)::date,p.due),2,
+ CASE WHEN p.state<>'published' OR p.sent IS NOT NULL THEN coalesce((p.scheduled_at AT TIME ZONE tz)::date,p.due) END,2,
  CASE WHEN p.state='published' AND p.sent IS NOT NULL THEN 'done'
   WHEN p.state='failed' THEN 'failed' WHEN p.state='unknown' THEN 'unknown' WHEN p.state='published' THEN 'time_pending'
   WHEN p.job_state='scheduled' AND p.content IS NOT NULL AND p.content IS DISTINCT FROM p.body THEN 'paused'
   ELSE 'open' END,p.pub,p.revision,p.sent
 FROM pubs p
--- Retry identity is the work, platform, frozen version and real/simulated lane. An unknown
+-- Retry identity is the work, platform and real/simulated lane, even after redrafting. An unknown
 -- outcome is never retired by a later attempt. A backdated manual entry is not a retry.
 WHERE p.state<>'failed' OR NOT EXISTS(SELECT FROM pubs later WHERE later.w=p.w AND later.platform=p.platform
- AND later.simulated=p.simulated AND later.content IS NOT DISTINCT FROM p.content
+ AND later.simulated=p.simulated
  AND later.created_at>p.created_at AND (later.sent IS NULL OR later.sent>=p.created_at))
 UNION ALL
 SELECT p.prefix||'/review',p.stage,p.slot,p.w,p.pub,ARRAY[p.platform],'review',p.pub,p.revision,
