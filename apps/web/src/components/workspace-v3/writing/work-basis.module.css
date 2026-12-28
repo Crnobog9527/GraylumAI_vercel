@@ -1,0 +1,41 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.panel { padding: 20px; color: #262626; background: white; border: 1px solid #e7e6e2; border-radius: 12px; font-size: 14px; line-height: 1.65; }
+.panel header, .line, .panel footer, .diff, .message { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.panel header { justify-content: space-between; }
+.panel h2 { font-size: 17px; font-weight: 600; }
+.panel .intro { color: #66635e; margin: 6px 0 16px; }
+.panel button, .line span { display: inline-flex; align-items: center; gap: 5px; }
+.panel button { background: white; border: 1px solid #dfddd7; border-radius: 8px; padding: 6px 12px; color: #333; font-size: 13px; cursor: pointer; }
+.panel button:focus-visible { outline: 2px solid #996c16; outline-offset: 2px; }
+.panel button:hover:enabled { border-color: #aa894c; }
+.panel button:disabled { opacity: .52; cursor: default; }
+.panel .primary { color: white; background: #262626; border-color: #262626; }
+.row { border-top: 1px solid #edece8; padding: 12px 0; }
+.row:last-child { padding-bottom: 0; }
+.line { min-height: 36px; }
+.line b { min-width: 100px; font-weight: 600; }
+.line span { min-width: 48px; font-size: 13px; color: #62605b; }
+.line > span:first-of-type { min-width: 124px; }
+.line [data-attention=true] { color: #80570f; }
+.line button:first-of-type { margin-left: auto; }
+.line button[aria-expanded=true] svg { transform: rotate(180deg); }
+.detail { margin-top: 8px; padding: 14px 16px; border-radius: 8px; background: #faf8f3; overflow-wrap: anywhere; }
+.diff { gap: 24px; margin-bottom: 12px; }
+.diff span { font-size: 12px; color: #6e675b; }
+.diff strong { display: block; color: #292723; font-weight: 600; font-size: 15px; }
+.detail p { margin: 4px 0; }
+.detail textarea { border-radius: 8px; resize: vertical; display: block; width: 100%; border: 1px solid #dcd9d2; background: white; padding: 8px; }
+.detail footer { justify-content: flex-end; margin-top: 14px; }
+.message { padding: 10px 0 0; font-weight: 500; }
+.changes { width: 100%; table-layout: fixed; font-size: 13px; text-align: left; margin: 8px 0 12px; }
+.changes th, .changes td { padding: 6px 8px; vertical-align: top; border-bottom: 1px solid #e6e2da; white-space: pre-wrap; }
+.changes th { color: #635e54; font-weight: 500; }
+.changes th:first-child { width: 20%; }
+.changes td:last-child { background: #f4ecd9; }
+
+.original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; margin-top: 8px; }
+.detail summary { color: #80570f; cursor: pointer; }
+@media (max-width: 480px) {
+  .line button:first-of-type { margin-left: 0; }
+  .line { gap: 8px; }
+}

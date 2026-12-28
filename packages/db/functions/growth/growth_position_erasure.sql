@@ -8,6 +8,21 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ PERFORM public.growth_day_detach(a,l.business_id,NULL,l.platform,l.id)
+ FROM public.growth_strategy_bindings l WHERE l.actor_id=a AND (l.account_project_id=ANY(projects)
+  OR l.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions) OR l.root_version_id=ANY(versions)
+  OR l.base_version_id=ANY(versions));
+ PERFORM public.growth_day_erase(a,owner.id,ARRAY(SELECT x FROM unnest(projects||versions) x
+  WHERE NOT EXISTS (SELECT FROM opc_accounts ac WHERE ac.project_id=x AND ac.actor_id=a)))
+ FROM opc_businesses owner WHERE owner.actor_id=a;
+
+ -- Capture links before any cascades or automatic trial withdrawals.
+ PERFORM growth_plan_erase(a,growth_plan_sources(a,projects,versions));
+ -- Simulations have no external job. A deleted secondary account must not leave an orphaned pending lock.
+ DELETE FROM growth_publications g USING growth_target_snapshots s
+  WHERE g.actor_id=a AND g.simulated AND g.id=s.publication_id AND s.actor_id=a AND
+   (s.account_project_id=ANY(projects) OR s.work_item_id=ANY(projects));
+ DELETE FROM growth_work_origins WHERE actor_id=a AND work_item_id=ANY(projects);
  UPDATE growth_account_profile_versions SET bio='',sources=sources-'bio'||
   jsonb_build_object('bio',jsonb_build_object('kind','inherited','ref',account_project_id,'at',created_at))
  WHERE actor_id=a AND sources#>>'{bio,kind}'='simulated' AND (sources#>>'{bio,ref}')::uuid=ANY(versions);

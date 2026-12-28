@@ -28,7 +28,17 @@ BEGIN
   v_account_project:=s.chat_account_id;
   IF v_account_project IS NULL THEN RETURN NEXT; RETURN; END IF;
  ELSIF s.scope->>'kind'='work_item' THEN
-  -- G-2's source/target relation is not installed yet. Resolve only the existing OPC work binding.
+  IF s.scope?'audience' THEN
+   IF s.start_payload?'chatAccount' OR growth_session_read_source(p_actor_id,p_session_id) IS NULL THEN RETURN; END IF;
+   SELECT o.business_id INTO business_id FROM growth_work_origins o JOIN opc_businesses b
+    ON b.id=o.business_id AND b.actor_id=p_actor_id WHERE o.actor_id=p_actor_id
+    AND o.work_item_id::text=s.scope->>'workItemId' AND b.archived_at IS NULL AND b.erased_at IS NULL;
+   IF NOT FOUND THEN RETURN; END IF;
+   mode:=s.scope->>'audience';
+   IF mode='target' THEN account_id:=(s.scope->>'accountProjectId')::uuid; platform:=s.scope->>'platform'; END IF;
+   IF s.chat_account_id IS NOT NULL AND s.chat_account_id IS DISTINCT FROM account_id THEN RETURN; END IF;
+   RETURN NEXT; RETURN;
+  END IF;
   IF s.start_payload ? 'chatAccount' OR s.scope - 'projectId' - 'workItemId' <> '{"kind":"work_item"}' THEN RETURN; END IF;
   SELECT i.account_project_id INTO v_account_project
    FROM artifact_projects w JOIN opc_items i ON i.work_item_id=w.id AND i.account_project_id=w.source_project_id

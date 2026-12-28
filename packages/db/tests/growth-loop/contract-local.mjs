@@ -412,11 +412,14 @@ try {
     const lesson = (await summary(u)).lessons.find(l => l.id === d1.lessonId);
     assert.deepEqual([lesson.better, lesson.same, lesson.worse], [1, 0, 0], 'counted once');
   });
-  await it('33 an insufficient or withdrawn result adds nothing to the lesson, and a skipped step frees the change', async () => {
+  await it('33 an insufficient or withdrawn result adds nothing to the lesson, and skipping requires withdrawal first', async () => {
     const p = await manual(u, await work(u), 'instagram'), s = await slot(u);
     const d = await decide(u, p.id, { kind: 'slot', id: s }, { lessonId: d1.lessonId });
     await settle(u, d.tryId, { kind: 'settled', carriedOut: false, publicationId: null, outcome: 'insufficient' });
     const again = await decide(u, p.id, { kind: 'slot', id: s }, { lessonId: d1.lessonId });
+    await refused(plan(u, [{ op: 'skip', slotId: s }]), 'GROWTH_VERSION_CONFLICT');
+    assert.equal((await row('growth_tries', again.tryId)).state, 'accepted');
+    await settle(u, again.tryId, { kind: 'withdrawn' });
     await plan(u, [{ op: 'skip', slotId: s }]);
     assert.equal((await row('growth_tries', again.tryId)).state, 'withdrawn');
     const l = await row('growth_lessons', d1.lessonId);
@@ -454,7 +457,7 @@ try {
     await refused(win(again.tryId), 'GROWTH_RESULT_COUNTED');
     assert.equal((await row('growth_lessons', d.lessonId)).better, 1);
   });
-  await it('46 advice for one platform needs a step on that platform, and leaves with it', async () => {
+  await it('46 advice for one platform needs a step on that platform and must be withdrawn before removal', async () => {
     const m = await member(), from = await manual(m, await work(m), 'x');
     await goals(m, [['x', [1, 1, 1, 1]]]);
     await refused(decide(m, from.id, { kind: 'slot', id: await slot(m) }), 'GROWTH_PLATFORM_MISMATCH');
@@ -462,6 +465,9 @@ try {
     const change = platforms => plan(m, [{ op: 'edit', slotId, slot: { platforms, plannedOn: start, direction: null, title: null } }]);
     await change(['x']);
     assert.equal((await row('growth_tries', d.tryId)).state, 'accepted');
+    await refused(change(['instagram']), 'GROWTH_VERSION_CONFLICT');
+    assert.equal((await row('growth_tries', d.tryId)).state, 'accepted');
+    await settle(m, d.tryId, { kind: 'withdrawn' });
     await change(['instagram']);
     assert.equal((await row('growth_tries', d.tryId)).state, 'withdrawn');
     // Accepted for a work, before or after it took a step planned for another platform: a new day for the step does not lose it.
@@ -497,9 +503,21 @@ try {
     assert.deepEqual([lesson.statement, lesson.sourceDeleted], ['end with one question', true]);
     const kept = await row('growth_tries', d.tryId);
     assert.deepEqual([kept.state, kept.source_deleted, kept.basis, kept.publication_id], ['accepted', true, {}, null], 'what to do next still stands');
-    const left = JSON.stringify((await Promise.all(['growth_plan_slots', 'growth_tries', 'growth_lessons', 'growth_requests', 'growth_erased_posts'].map(async table =>
-      (await c.query(`SELECT * FROM ${table} WHERE business_id=$1`, [m.business])).rows))));
-    for (const trace of [title, 'g35', '4321', '7653']) assert.ok(!left.includes(trace), `"${trace}" is still stored`);
+    const tables = ['growth_plan_slots', 'growth_tries', 'growth_lessons', 'growth_requests', 'growth_erased_posts'];
+    const rows = await Promise.all(tables.map(async table =>
+      (await c.query(`SELECT * FROM ${table} WHERE business_id=$1`, [m.business])).rows));
+    const checkErased = data => {
+      const text = JSON.stringify(data, (_key, value) => {
+        // Compare metrics as complete values, including numbers serialized as strings inside receipts.
+        assert.ok(![4321, 7653, '4321', '7653'].includes(value), `"${value}" is still stored`);
+        return value;
+      });
+      for (const trace of [title, 'g35']) assert.ok(!text.includes(trace), `"${trace}" is still stored`);
+    };
+    checkErased(rows);
+    checkErased({ id: '43210000-0000-4000-8000-000000007653' });
+    assert.throws(() => checkErased({ result: { views: 4321 } }), /"4321" is still stored/);
+    assert.throws(() => checkErased({ basis: { facts: [{ value: '7653' }] } }), /"7653" is still stored/);
     Object.assign(m, { gone, j });
     u.deleted = m;
   });

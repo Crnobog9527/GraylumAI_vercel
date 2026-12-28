@@ -45,7 +45,7 @@ BEGIN
    FROM (SELECT DISTINCT ON (platform) * FROM growth_goals WHERE stage_id=s.id ORDER BY platform,version DESC) g),
   'slots',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'revision',l.revision,'platforms',to_jsonb(l.platforms),'plannedOn',l.planned_on,
     'direction',l.direction,'title',l.title,'state',l.state,'workItemId',l.work_item_id) ORDER BY l.planned_on,l.id),'[]')
-   FROM growth_plan_slots l WHERE l.stage_id=s.id),
+   FROM growth_plan_slots l WHERE l.stage_id=s.id AND NOT l.undone_add AND l.reminder_enabled),
   'days',days,'daysFrom',since,'undated',undated,
   'connections',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,'lastSuccessAt',c.last_success_at,
     -- The last day that was over when the account was read to its end. None while older posts are still being read page by page.

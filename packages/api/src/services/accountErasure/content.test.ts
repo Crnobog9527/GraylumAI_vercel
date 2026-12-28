@@ -13,6 +13,22 @@ describe('content erasure API boundary',()=>{
   database.rpc.mockResolvedValue({data:{...result,id:actor},error:null});
   await expect(previewContentErasure(database,actor,{kind:'answer',id})).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
  });
+ it('accepts only the disclosed version and trial metadata',async()=>{
+  const version={kind:'platform_version',id,workItemId:actor,platform:'youtube',version:3,published:true};
+  const shared={kind:'shared_version',id,workItemId:actor,part:'copy',version:1};
+  const kept={kind:'retained_rewrite',id,workItemId:actor,platform:'youtube',version:4};
+  const trial={kind:'trial',id,workItemId:actor,platform:'instagram',revision:1};
+  const result={kind:'artifact',id,alreadyDeleted:false,affectedExecutions:0,affectedSources:[version,trial,shared,kept,
+    {...kept,kind:'retained_basis',workTitle:'拍摄准备',version:5},{...kept,kind:'retained_revision',version:6}],
+   preservedSavedVersions:0,previewHash:hash};
+  const database={rpc:vi.fn().mockResolvedValue({data:result,error:null})};
+  const preview=()=>previewContentErasure(database,actor,{kind:'artifact',id});
+  expect(await preview()).toEqual(result);
+  for(const bad of [{...shared,part:"unknown"},{...kept,body:"private"},{...version,body:'private'},{...version,published:null},{...trial,revision:0},{...trial,platform:'unknown'}]){
+   database.rpc.mockResolvedValue({data:{...result,affectedSources:[bad]},error:null});
+   await expect(preview()).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
+  }
+ });
  it('requires explicit impact acknowledgement and does not accept caller ownership',()=>{
   const input={kind:'session',id,previewHash:hash,acknowledged:true};
   expect(contentConfirmation.safeParse(input).success).toBe(true);

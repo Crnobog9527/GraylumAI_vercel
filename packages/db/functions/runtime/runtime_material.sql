@@ -20,6 +20,9 @@ BEGIN
  IF s.id IS NULL OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED';END IF;
  SELECT coalesce(max(revision),0) INTO n FROM runtime_scope_material WHERE session_id=s.id;
  IF p_action='save' THEN
+  IF s.scope?'audience' AND ((n<>0 AND nullif(current_setting('graylum.material_refresh',true),'') IS DISTINCT FROM p_request_id::text)
+    OR p_payload IS DISTINCT FROM growth_session_material(p_actor_id,s.scope))
+   THEN RAISE EXCEPTION 'RUNTIME_MATERIAL_INVALID'; END IF;
   IF p_request_id IS NULL OR p_expected_revision IS NULL OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
    OR jsonb_typeof(p_payload->'brief') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'material') IS DISTINCT FROM 'string'
    OR octet_length(p_payload::text)>24000 OR p_payload-ARRAY['brief','material','roundId']<>'{}'::jsonb THEN RAISE EXCEPTION 'RUNTIME_MATERIAL_INVALID';END IF;
@@ -35,6 +38,9 @@ BEGIN
  ELSIF p_action='revoke' THEN
   UPDATE runtime_scope_material SET revoked=true WHERE session_id=s.id AND revision=p_expected_revision RETURNING * INTO m;
   IF m.session_id IS NULL THEN RAISE EXCEPTION 'RUNTIME_MATERIAL_MISSING';END IF;
+  IF s.scope?'audience' THEN
+   UPDATE runtime_sessions SET work_material_stamp=NULL WHERE actor_id=p_actor_id AND id=s.id;
+  END IF;
  ELSE RAISE EXCEPTION 'RUNTIME_MATERIAL_ACTION';END IF;
  RETURN jsonb_build_object('sessionId',m.session_id,'revision',m.revision,'hash',m.content_hash,'revoked',m.revoked);
 END $function$;

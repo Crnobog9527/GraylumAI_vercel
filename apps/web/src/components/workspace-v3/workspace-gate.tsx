@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { SignedInShell } from '@/components/opc/signed-in-shell';
 import { trpc } from '@/trpc/client';
 import { READ_RETRY, statusOf } from '@/trpc/read-retry';
+import { useWorkspaceHistory } from './workspace-history';
 
 // The shell and its sample data are a file of their own, asked for only after the server said yes.
 const WorkspaceData = dynamic(() => import('./workspace-data').then(module => module.WorkspaceData),
@@ -18,7 +19,7 @@ export function WorkspaceGate() {
   const access = trpc.workspaceV3.access.useQuery(undefined, {
     ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
-  if (access.isPending || !access.isFetchedAfterMount) return <SignedInShell />;
+  if (access.isPending || !access.isFetchedAfterMount) return <WorkspaceRead admitted={false} />;
   if (access.data?.enabled !== true) notFound();
   if (access.isError) {
     const status = statusOf(access.error);
@@ -29,5 +30,19 @@ export function WorkspaceGate() {
         onClick={() => void access.refetch()}>{access.isFetching ? '正在核对…' : '重试'}</button>
     </main>;
   }
-  return <WorkspaceData />;
+  return <WorkspaceRead admitted />;
+}
+
+// Summary enforces the same allowlist on the server. Start both reads on mount, but keep
+// the shell behind the fresh grant. Losing the grant also unmounts this summary observer.
+function WorkspaceRead({ admitted }: { admitted: boolean }) {
+  const business = new URLSearchParams(useWorkspaceHistory().search).get('business');
+  // Leave sample URLs to the lazy module that knows the actual sample ids.
+  if (business?.startsWith('sample-')) return admitted ? <WorkspaceData /> : <SignedInShell />;
+  return <LiveRead admitted={admitted} />;
+}
+
+function LiveRead({ admitted }: { admitted: boolean }) {
+  const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
+  return admitted ? <WorkspaceData summary={summary} /> : <SignedInShell />;
 }

@@ -9,6 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_business_tombstone()
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ PERFORM growth_plan_erase(OLD.actor_id,ARRAY[OLD.id]);
  UPDATE growth_requests SET deleted=true,business_id=NULL,command=NULL,input_hash=NULL,result=NULL,object_ids='{}',created_at=NULL
  WHERE actor_id=OLD.actor_id AND business_id=OLD.id AND durable;
  RETURN OLD;

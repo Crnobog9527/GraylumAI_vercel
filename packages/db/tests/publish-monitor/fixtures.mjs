@@ -2,6 +2,7 @@
 // Shared PUBLISH-MONITOR local DB fixtures: a member with a business and one brand account on a platform.
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { positionAndWorkSql } from '../platform-position/replay.mjs';
 import { refusalsMigration } from '../refusal-codes/migration.mjs';
 export const fixtureSql = `CREATE SCHEMA IF NOT EXISTS pm_test;
 CREATE OR REPLACE FUNCTION pm_test.member(a uuid,plat text) RETURNS uuid LANGUAGE plpgsql AS $$
@@ -52,9 +53,29 @@ export const catalogMigrationPath = () => `packages/db/migrations/${readdirSync(
 const OLD_OBJECTS = /^(?!\s*--).*\b(runtime_executions|bill2_prepare|bill2_runs|bill2_calls|bill2_claim|bill2_close|bill2_receipts|runtime_tool_calls|runtime_session_history|runtime_admit\w*|runtime_cancel|report_fees|fusion_billing_groups|fusion_review_fees)\b/m;
 const REFUSALS = /^\d{4}_refusals_no_postgrest_retry\.sql$/; // replays without its content_erasure_confirm copy (replaySql)
 const namesDroppedPrepare = file => !REFUSALS.test(file) && OLD_OBJECTS.test(readFileSync(resolve(import.meta.dirname, '../../migrations', file), 'utf8'));
-export const laterRedefinitions = from => readdirSync(resolve(import.meta.dirname, '../../migrations'))
-  .filter(file => /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold|bill_actual_overdraft_setting|skill_menu_bundle|page_reads|permission_checks_once|library_strategy_version_count|topic_multi|chat_history|chat_flow|platform_position|growth_loop|growth_goals_current_positioning|work_copy_versions|first_loop_writes|report_pricing|report_diagnosis|catalog_price_versions)\.sql$/.test(file) && file.slice(0, 4) > from && !namesDroppedPrepare(file)).sort()
-  .map(file => `packages/db/migrations/${file}`);
+// Historical monitor migrations also overwrite these turn functions. Find the last full
+// definition of each in migration order, including when a provisional number is replaced.
+function latestTurnDefinitions(files) {
+  const missing = new Set(['turn_close', 'turn_resume_read', 'turn_call_record']);
+  const latest = new Set();
+  for (const file of files.toReversed()) {
+    const sql = readFileSync(resolve(import.meta.dirname, '../../migrations', file), 'utf8');
+    for (const [, name] of sql.matchAll(/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.(\w+)\s*\(/gim)) {
+      if (missing.delete(name.toLowerCase())) latest.add(file);
+    }
+    if (!missing.size) return latest;
+  }
+  throw new Error('Missing turn definitions: ' + [...missing].join(', '));
+}
+
+const MONITOR_REPLAY = /^\d{4}_(?:publish_monitor.*|turn_steps_history|mentor_turn_steps_history|shotviva_image_steps|refusals_no_postgrest_retry|voice_abort_keep_user_message|cc2_minutes|membership_catalog_entitlements|turn_call_supersede|bill_actual|bill_actual_start_threshold|bill_actual_overdraft_setting|skill_menu_bundle|page_reads|permission_checks_once|library_strategy_version_count|topic_multi|chat_history|chat_flow|platform_position|growth_loop|growth_goals_current_positioning|work_copy_versions|first_loop_writes|report_pricing|report_diagnosis|catalog_price_versions)\.sql$/;
+export const laterRedefinitions = from => {
+  const files = readdirSync(resolve(import.meta.dirname, '../../migrations')).filter(file => /^\d{4}_.*\.sql$/.test(file)).sort();
+  const latest = latestTurnDefinitions(files);
+  return files.filter(file => file.slice(0, 4) > from && (MONITOR_REPLAY.test(file) || latest.has(file)) && !namesDroppedPrepare(file))
+    .map(file => `packages/db/migrations/${file}`);
+};
 
 // The SQL to replay for one path laterRedefinitions returned.
-export const replaySql = path => REFUSALS.test(path.split('/').pop()) ? refusalsMigration() : readFileSync(resolve(import.meta.dirname, '../../../..', path), 'utf8');
+export const replaySql = path => path.endsWith('_platform_position.sql') ? positionAndWorkSql()
+  : REFUSALS.test(path.split('/').pop()) ? refusalsMigration() : readFileSync(resolve(import.meta.dirname, '../../../..', path), 'utf8');

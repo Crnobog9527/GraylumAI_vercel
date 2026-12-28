@@ -13,11 +13,12 @@ const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
 function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
-  current?: string | null; usable?: string[] } = {}) {
+  position?: unknown; current?: string | null; usable?: string[] } = {}) {
   const calls: { client: string; name: string; args: unknown }[] = [];
   const client = (name: string) => ({
     rpc: async (fn: string, args: unknown) => {
       calls.push({ client: name, name: fn, args });
+      if (fn === 'growth_position_preview' && 'position' in options) return { data: options.position, error: null };
       const current = options.current === undefined ? id(20) : options.current;
       if (fn === 'opc_businesses_list') return { data: [{ businessId: id(2), name: 'b', archivedAt: null, isArchived: false, createdAt: 'x', drafts: [],
         currentSourceVersionId: current }], error: null };
@@ -93,9 +94,14 @@ describe('growth router', () => {
 
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
-      'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
+      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
+      'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
+      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
+      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
+      'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleSave', 'growth.settleTry',
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
+      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -285,6 +291,53 @@ describe('read-only stage history', () => {
     await expect(f.caller.stageReceipts(Object.assign({ actorId: id(7) }, key))).rejects.toThrow();
     expect(f.growthCalls()).toEqual([]);
   });
+  it('checks the exact platform before reading its receipt and only retires a superseded position', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const position = { platform: 'instagram' as const, positioningVersionId: id(20), bindingId: id(8), expectedVersion: 1, expectedRevision: 2 };
+    const lookup = { ...key, requestId: id(4), position };
+    const goal = { id: id(5), platform: position.platform, version: 1, weeks: [1,2,3,4], source: 'revision', current: true,
+      confirmedAt: summary.asOf, rates: null, positioningVersionId: id(20) };
+    const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [goal], receipts: [] };
+    const account = { id: id(30), platform: 'instagram', name: 'a', bio: '', assignment: 'unset', directions: [], sources: {},
+      mode: 'independent', active: false, reason: 'reconfirm', profileId: null, previousProfileId: null, profileSeq: 0, bindingSeq: 1,
+      previousBindingId: null, bindingId: id(8), sourceId: id(32), basisId: id(20), rootId: id(20), overrides: {}, fields: [], profileHistory: [] };
+    const view = { businessId: id(2), enabled: true, brandId: id(21), revision: 3, fields: [], accounts: [account], history: [],
+      goals: [{ id: goal.id, platform: goal.platform, stageId: stage.id, bindingId: id(8), brandId: id(20) }], drafts: [] };
+    const read = (position: unknown) => fixture({ position, reply: { data, error: null } });
+    const f = read(view);
+    expect(await f.caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    expect(f.growthCalls()).toEqual([
+      { client: 'admin', name: 'growth_position_preview', args: { a: id(1), p: { businessId: id(2), change: { action: 'read' } } } },
+      { client: 'admin', name: 'stage_history_receipts', args: { a: id(1), b: id(2), sid: id(3), p_request: id(4) } },
+    ]);
+    const command = accept(id(20));
+    const bound = { ...command, goals: [{ ...command.goals[0], platform: position.platform, bindingId: position.bindingId }] };
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_MEMBERSHIP_REQUIRED');
+    mocks.member.mockResolvedValue({ level: 'gold' });
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_OFF');
+    expect(f.growthCalls()).toHaveLength(2);
+
+    const sameBrand = { ...view, brandId: id(20) };
+    const enabled = { ...sameBrand, goals: [{ ...view.goals[0], bindingId: null }] };
+    expect(await read(enabled).caller.stageReceipts({ ...lookup, position: { ...position, bindingId: undefined } }))
+      .toEqual({ ...data, obsoleteRequestId: id(4) });
+    const other = { ...account, platform: 'tiktok', bindingId: id(10) };
+    const replaced = { ...sameBrand, accounts: [{ ...account, bindingId: id(9) }, other] };
+    expect(await read(replaced).caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    for (const snapshot of [null, { ...view, businessId: id(9) }, { ...view, enabled: false }, { ...view, goals: [] },
+      { ...sameBrand, accounts: [{ ...account, reason: 'draft' }, other] }, { ...sameBrand, accounts: [other] }]) {
+      expect(await read(snapshot).caller.stageReceipts(lookup)).toEqual(data);
+    }
+    for (const patch of [{ bindingId: id(9) }, { expectedVersion: 3 }, { expectedRevision: 1 }, { platform: 'tiktok' as const }]) {
+      expect(await read(view).caller.stageReceipts({ ...lookup, position: { ...position, ...patch } })).toEqual(data);
+    }
+    const saved = { ...data, stage: { ...stage, revision: 3 }, receipts: [{ requestId: id(4), stageId: stage.id,
+      revision: 3, goals: [{ id: goal.id, platform: goal.platform, version: 1 }] }] };
+    for (const snapshot of [null, view]) {
+      const received = fixture({ position: snapshot, reply: { data: saved, error: null } });
+      expect(await received.caller.stageReceipts(lookup)).toEqual(saved);
+    }
+  });
   it('allows expired owners to read, binds the actor and checks returned scope', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
     const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [], receipts: [] };
@@ -300,4 +353,63 @@ describe('read-only stage history', () => {
     expect((await list.caller.stageList({ businessId: id(2), cursor: id(6) })).rows).toEqual([stage]);
     expect(list.growthCalls()[0].args).toEqual({ a: id(1), b: id(2), p_cursor: id(6) });
   });
+});
+
+describe('platform work versions remain closed', () => {
+  it('rejects ordinary reads, basis changes and cancellations before the RPC', async () => {
+    const f = fixture();
+    const key = { businessId: id(2), workItemId: id(4) };
+    const input = { ...write, ...key, scope: 'shared' as const, confirmed: true as const, manifestRevision: 1, previewHash: 'a'.repeat(64) };
+    const cancel = { ...write, ...key, publicationId: id(7), revision: 2 };
+    await expect(f.caller.previewLegacyWork(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.confirmLegacyWork({ ...key, confirmed: true, requestId: id(7), previewHash: input.previewHash }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.platformHistory({ ...key, targetId: id(5), version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.basisDetail({ ...key, targetId: null, previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const work = { businessId: key.businessId, primary: 'x' as const, forms: { x: 'article' as const }, title: '标题' };
+    await expect(f.caller.canvas(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.canvasPreview(work)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.createCanvas({ work, requestId: id(5), previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetReceipt({ ...key, publicationId: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetAttempts({ ...key, prior: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeCanvas({ ...key, requestId: id(5), op: 'shared', manifestRevision: 1, fields: { title: '测试' },
+      previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.preparation(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeWorkBasis(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.requestCancellation(cancel)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const event of ['published', 'failed', 'unknown', 'cancelled']) {
+      await expect(f.caller.requestCancellation({ ...cancel, event } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    await expect(f.caller.changeWorkBasis({ ...input, confirmed: false } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([]);
+  });
+});
+
+it('protects the draft routes, including lookups after membership lapses', async () => {
+  const query = { businessId: id(2), from: '2031-01-01', to: '2031-02-01' };
+  const input = { ...write, workItemId: id(7), manifestRevision: 1, previewHash: 'b'.repeat(64), today: query.from, zone: 'UTC',
+    changes: [{ targetId: id(8), token: 'a'.repeat(64), revision: 0, action: 'save' as const, adopt: false,
+      schedule: { day: query.from, time: null, offset: null }, overrides: { description: null } }] };
+  const view = { today: query.from, zone: 'UTC', works: [], next: null, events: [], rows: [] };
+  const f = fixture({ reply: { data: view, error: null } });
+  await expect(f.caller.scheduleRead(query)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(f.growthCalls()).toEqual([]);
+  try {
+    for (const [key, value] of Object.entries({ NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1',
+      WORKSPACE_SCHEDULE_DRAFTS: '1', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:3000',
+      NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' })) vi.stubEnv(key, value);
+    await expect(fixture({ signedIn: false }).caller.scheduleRead(query)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(fixture({ listed: false }).caller.scheduleRead(query)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.scheduleRead(query)).resolves.toEqual(view);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_schedule_read', args: { a: id(1), p: query } }]);
+    for (const patch of [{ actorId: id(4) }, { published: true }, { changes: [...input.changes, ...input.changes] },
+      { changes: [{ ...input.changes[0], ready: true }] }]) {
+      await expect(f.caller.scheduleSave({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const lookup = { ...write, workItemId: id(7) };
+    await expect(fixture({ reply: { data: null, error: null } }).caller.scheduleReceipt(lookup)).resolves.toBeNull();
+  } finally { vi.unstubAllEnvs(); }
 });

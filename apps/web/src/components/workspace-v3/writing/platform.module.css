@@ -1,0 +1,48 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.shell { container-type: inline-size; min-width: 0; line-height: 1.55; }
+.shell :is(button,summary,select):enabled, .shell summary { cursor: pointer; }
+.shell :focus-visible { outline: 2px solid #906119; outline-offset: 2px; }
+.start { background: #faf9f6; padding: clamp(12px, 4vw, 48px); overflow-y: auto; }
+.start > * { width: min(100%, 720px); margin-inline: auto; }
+.start fieldset { min-width: 0; }
+.start fieldset select { margin-left: 10px; }
+.shell select { background: white; border: 1px solid #dedad3; border-radius: 8px; padding: 6px 9px; color: inherit; }
+.strip, .notice, .heading, .buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.strip { padding: 9px 16px; border-bottom: 1px solid #eceae6; }
+.strip small { margin-left: auto; }
+.shell :is(textarea, input[type=text], input:not([type])):disabled { color: #635e54; background: #f5f4f1; }
+.strip button[aria-pressed=true], .strip button[aria-pressed=true]:enabled:hover { background: #262626; border-color: #262626; color: white; }
+.shell aside nav { scroll-margin-top: 8px; gap: 2px; padding: 0 6px; }
+.shell aside nav button { padding: 6px; font-size: 13px; }
+.shell aside nav [aria-pressed=true] { color: #262626; font-weight: 600; border-color: #262626; }
+.shell aside section { border: none; padding: 0 0 16px; }
+.shell aside section header { gap: 6px; }
+.shell aside section button:first-of-type { margin-left: 0; }
+.shell .notice { background: #faf6ed; color: #674710; padding: 9px 18px; font-size: 13px; max-height: 28vh; overflow: auto; }
+.shell .notice[open] { display: block; }
+.heading { justify-content: space-between; font-size: 15px; }
+.heading span { font-size: 13px; color: #635e54; }
+.list, .block, .field, .text { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; align-content: start; }
+.block { border-top: 1px solid #edeae5; padding: 12px 0 4px; }
+.shell summary { font-size: 14px; font-weight: 500; color: #624716; }
+.shell details[open] > * + * { margin-top: 10px; }
+.field, .text { padding: 12px; border-radius: 10px; background: #f8f7f4; }
+.field p, .text p, .text b { white-space: pre-wrap; overflow-wrap: anywhere; }
+.field p { max-height: 16vh; overflow: auto; }
+.text { line-height: 1.75; max-height: 46vh; overflow: auto; }
+.text b { font-size: 16px; }
+.shell label.check { display: flex; gap: 7px; align-items: center; }
+.shell .check input { display: inline; width: 16px; height: 16px; margin: 0; accent-color: #262626; }
+.dialog { margin: auto; width: min(92vw, 480px); padding: 20px; border: 1px solid #edeae5; border-radius: 16px; }
+.dialog[open] { display: grid; gap: 16px; color: #262626; }
+.dialog::backdrop { background: #26262655; }
+.dialog .buttons { justify-content: flex-end; }
+.shell footer > small { margin-right: auto; }
+@container (max-width: 760px) {
+  .shell header h2 { max-width: 70%; }
+  .strip { gap: 4px; padding-inline: 8px; }
+  .strip small { width: 100%; margin-left: 0; }
+  .shell aside nav { flex-wrap: wrap; }
+  .shell aside nav button { min-height: 38px; }
+}
+.shell footer > button { margin-right: 0; }

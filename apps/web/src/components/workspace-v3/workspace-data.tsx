@@ -1,5 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { UseQueryResult } from '@tanstack/react-query';
+import type { WorkspaceSummary } from './workspace-types';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import light from '@/components/design/light-tokens.module.css';
@@ -18,14 +20,19 @@ export const isSampleAddress = (search: string) => {
 };
 
 /** WORKSPACE-V3 (unfinished): the user's own brands. A failed read says so and never falls back to the sample. */
-export function WorkspaceData() {
+export function WorkspaceData({ summary }: { summary?: UseQueryResult<WorkspaceSummary, unknown> }) {
   const sample = isSampleAddress(useWorkspaceHistory().search);
-  return sample ? <WorkspaceShell summary={SAMPLE_WORKSPACE} /> : <LiveWorkspace />;
+  if (sample) return <WorkspaceShell summary={SAMPLE_WORKSPACE} />;
+  return summary ? <SummaryResult summary={summary} /> : <LiveWorkspace />;
 }
 
 // Returning from a sample mounts a new read even when the previous account is cached.
 function LiveWorkspace() {
   const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
+  return <SummaryResult summary={summary} />;
+}
+
+function SummaryResult({ summary }: { summary: UseQueryResult<WorkspaceSummary, unknown> }) {
   if (summary.isPending || !summary.isFetchedAfterMount) return <SignedInShell />;
   const status = statusOf(summary.error);
   if (status === 403 || status === 401) notFound();

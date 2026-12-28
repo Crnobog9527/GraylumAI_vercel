@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.opc_work_ui_change(p_actor_id uuid, p_request_
 AS $function$
 DECLARE saved opc_library_requests;payload jsonb;state opc_work_ui;result jsonb;item opc_items;ed opc_item_edits;s runtime_sessions;n bigint;
 BEGIN
+ IF p_action='rename' AND EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id)
+  THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('workItemId',p_work_item_id)); END IF;
 
@@ -25,6 +27,8 @@ BEGIN
  SELECT i.* INTO item FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
   WHERE i.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,i.source_version_id) FOR NO KEY UPDATE OF i;
  IF NOT FOUND THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
+ -- A plan can depend on this work as a trial source without holding its item lock.
+ IF p_action='delete' THEN PERFORM publish_monitor_actor(p_actor_id); END IF;
  SELECT * INTO state FROM opc_work_ui WHERE actor_id=p_actor_id AND work_item_id=p_work_item_id FOR UPDATE;
  IF FOUND THEN
   IF state.revision<>p_expected_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
@@ -33,7 +37,12 @@ BEGIN
   IF p_expected_revision<>1 THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
   INSERT INTO opc_work_ui(actor_id,work_item_id) VALUES(p_actor_id,p_work_item_id) RETURNING * INTO state;
  END IF;
+ IF p_action='delete' THEN
+  PERFORM growth_plan_erase(p_actor_id,growth_plan_sources(p_actor_id,ARRAY[p_work_item_id],'{}'));
+ END IF;
  UPDATE opc_work_ui SET
+  reminder_on=CASE WHEN p_action='delete' THEN NULL ELSE reminder_on END,
+  reminder_revision=reminder_revision+CASE WHEN p_action='delete' THEN 1 ELSE 0 END,
   display_name=CASE WHEN p_action='rename' THEN trim(p_name) ELSE display_name END,
   pinned=CASE WHEN p_action='pin' THEN true WHEN p_action IN ('unpin','archive','delete') THEN false ELSE pinned END,
   archived=CASE WHEN p_action='archive' THEN true WHEN p_action='restore' THEN false ELSE archived END,
