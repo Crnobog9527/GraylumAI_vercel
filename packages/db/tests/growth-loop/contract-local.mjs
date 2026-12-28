@@ -497,9 +497,21 @@ try {
     assert.deepEqual([lesson.statement, lesson.sourceDeleted], ['end with one question', true]);
     const kept = await row('growth_tries', d.tryId);
     assert.deepEqual([kept.state, kept.source_deleted, kept.basis, kept.publication_id], ['accepted', true, {}, null], 'what to do next still stands');
-    const left = JSON.stringify((await Promise.all(['growth_plan_slots', 'growth_tries', 'growth_lessons', 'growth_requests', 'growth_erased_posts'].map(async table =>
-      (await c.query(`SELECT * FROM ${table} WHERE business_id=$1`, [m.business])).rows))));
-    for (const trace of [title, 'g35', '4321', '7653']) assert.ok(!left.includes(trace), `"${trace}" is still stored`);
+    const tables = ['growth_plan_slots', 'growth_tries', 'growth_lessons', 'growth_requests', 'growth_erased_posts'];
+    const rows = await Promise.all(tables.map(async table =>
+      (await c.query(`SELECT * FROM ${table} WHERE business_id=$1`, [m.business])).rows));
+    const checkErased = data => {
+      const text = JSON.stringify(data, (_key, value) => {
+        // Compare metrics as complete values, including numbers serialized as strings inside receipts.
+        assert.ok(![4321, 7653, '4321', '7653'].includes(value), `"${value}" is still stored`);
+        return value;
+      });
+      for (const trace of [title, 'g35']) assert.ok(!text.includes(trace), `"${trace}" is still stored`);
+    };
+    checkErased(rows);
+    checkErased({ id: '43210000-0000-4000-8000-000000007653' });
+    assert.throws(() => checkErased({ result: { views: 4321 } }), /"4321" is still stored/);
+    assert.throws(() => checkErased({ basis: { facts: [{ value: '7653' }] } }), /"7653" is still stored/);
     Object.assign(m, { gone, j });
     u.deleted = m;
   });

@@ -28,8 +28,12 @@ describe('durable wallet checkout', () => {
     mocks.dispatch.mockResolvedValue({ id: 'cs_1', status: 'open', url: 'https://checkout.stripe.com/c/pay/test' });
   });
   it('dispatches only after persistent claim and recovers the frozen request on retry', async () => {
-    const f = fixture(false); const before = Math.floor(Date.now() / 1000); await createWalletCheckout(f.input);
-    expect(mocks.build.mock.calls[0]?.[0].expiresAt).toBeLessThanOrEqual(before + 31 * 60);
+    const now = Date.parse('2028-01-01T00:00:00.999Z');
+    vi.useFakeTimers({ now });
+    try {
+      await createWalletCheckout(fixture(false).input);
+      expect(mocks.build.mock.calls[0]?.[0].expiresAt).toBe(Math.floor(now / 1000) + 31 * 60);
+    } finally { vi.useRealTimers(); }
     expect(mocks.dispatch).toHaveBeenCalledWith(expect.objectContaining({ createIfMissing: false,
       closeBeforeDispatch: undefined, intent: expect.objectContaining({ id, recover: true, walletMethod: 'alipay', request: { original: true } }) }));
   });

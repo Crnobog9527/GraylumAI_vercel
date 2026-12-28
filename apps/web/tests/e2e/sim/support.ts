@@ -93,11 +93,11 @@ export async function expectNothingFrozen(actorId: string, timeoutMs = 60_000) {
 
 /** The sidebar's balance ("积分 N"), as the user sees it. */
 export const sidebarCredits = (page: Page) => page.getByRole('button', { name: /^积分\s*(\d+|查看)$/ });
-export async function readSidebarCredits(page: Page): Promise<number> {
+export async function readSidebarCredits(page: Page): Promise<number | null> {
   const text = await sidebarCredits(page).innerText();
   const match = /(\d+)/.exec(text);
-  if (!match) throw new Error(`the sidebar shows no balance: ${text}`);
-  return Number(match[1]);
+  // The existing expect.poll must see a mismatch while the button reads "积分 查看".
+  return match ? Number(match[1]) : null;
 }
 
 export const replies = (page: Page) => page.getByRole('button', { name: /保存到成果夹|再存一段到成果夹/ });
