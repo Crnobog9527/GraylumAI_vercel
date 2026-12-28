@@ -23,6 +23,13 @@ BEGIN
     WHERE l.business_id=b AND l.actor_id=a AND l.platform=pl AND growth_position_valid(a,b,l.account_project_id,l.id);
    rows:=rows||jsonb_build_object(pl,stage_transition_row(d,g,link));
   END LOOP;
+  -- Previously paused and newly bound platforms have no carry-over goal.
+  FOR pl,link IN SELECT l.platform,l.id FROM growth_strategy_bindings l
+    WHERE l.actor_id=a AND l.business_id=b AND l.current AND NOT rows?l.platform
+      AND l.platform IN ('instagram','tiktok','youtube','x') AND growth_position_valid(a,b,l.account_project_id,l.id)
+  LOOP
+   rows:=rows||jsonb_build_object(pl,stage_transition_row(d,jsonb_build_object('platform',pl),link));
+  END LOOP;
   token:=encode(sha256(convert_to(jsonb_build_array(a,d-'asOf',rows)::text,'utf8')),'hex');
  END IF;
  meta:=jsonb_build_object('previous',s.transition_basis,'nextId',following.id,'nextRequest',following.transition_basis->'requestId',

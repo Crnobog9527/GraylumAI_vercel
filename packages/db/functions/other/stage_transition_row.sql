@@ -10,35 +10,59 @@ CREATE OR REPLACE FUNCTION public.stage_transition_row(d jsonb, g jsonb, link uu
 AS $function$
 DECLARE pl text:=g->>'platform'; complete boolean; observed numeric; n numeric; normal numeric[]:='{}';
  typical numeric; baseline numeric; proposed int; target bigint; frequency int; sample int; outliers int:=0;
+ reference numeric; before_hit numeric; recent numeric[]:='{}'; factor numeric; reason text; span int;
 BEGIN
- SELECT sum(x::int) INTO target FROM jsonb_array_elements_text(g->'weeks') x;
+ SELECT sum(x::int),5-min(i) FILTER (WHERE x::int>0) INTO target,span
+ FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i);
+ -- A sparse cadence (e.g. alternate weeks) is not a late start.
+ IF EXISTS(SELECT FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i)
+   WHERE i>5-span AND x::int=0) THEN span:=4; END IF;
+ SELECT count(*) INTO frequency FROM jsonb_array_elements(d->'slots') slot
+ WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken');
  SELECT count(*)>0 AND bool_and(coalesce(c->>'status'='connected' AND (c->>'consentRead')::boolean AND
     (c->>'readThrough')::date >= (d#>>'{stage,endExclusive}')::date-1,false))
  INTO complete FROM jsonb_array_elements(d->'connections') c WHERE c->>'platform'=pl;
  complete:=complete AND NOT EXISTS(SELECT FROM jsonb_array_elements((d->'undated')||(d->'waiting')) w WHERE w->>'platform'=pl);
+ -- stage_history_detail orders same-day posts by publication time and ID.
  FOR n IN SELECT (p->>'reach')::numeric FROM jsonb_array_elements(d->'posts') WITH ORDINALITY t(p,i)
     WHERE p->>'platform'=pl ORDER BY i LOOP
   IF n IS NULL THEN complete:=false; CONTINUE; END IF;
   observed:=coalesce(observed,0)+n;
   IF cardinality(normal)>=3 AND n>=3000 THEN
-   SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(normal) x;
-   IF typical>0 AND n>=5*typical THEN outliers:=outliers+1; CONTINUE; END IF;
+   SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO reference FROM unnest(normal) x;
+   IF reference>0 AND n>=5*reference THEN
+    outliers:=outliers+1; before_hit:=reference; recent:='{}'; CONTINUE;
+   END IF;
   END IF;
   normal:=array_append(normal,n);
   IF cardinality(normal)>6 THEN normal:=normal[2:7]; END IF;
+  recent:=array_append(recent,n);
+  IF cardinality(recent)>5 THEN recent:=recent[2:6]; END IF;
  END LOOP;
- sample:=cardinality(normal);
- typical:=NULL;
- frequency:=CASE pl WHEN 'youtube' THEN 2 WHEN 'x' THEN 8 ELSE 12 END;
- -- The confirmed four-week target includes previous adjustments. Long-range
- -- estimates never become new four-week goals without an explicit decision.
- baseline:=CASE WHEN (d#>>'{stage,number}')::int=1 THEN stage_transition_estimate(target*1.15)
-    ELSE least(1000000000,greatest(10,round(target::numeric/10)*10)) END;
- IF complete AND sample>=3 THEN
-  SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(normal) x;
-  IF typical>0 THEN proposed:=stage_transition_estimate(typical*frequency*1.15/1.1); END IF;
+ sample:=cardinality(recent);
+ IF target>0 THEN
+  factor:=CASE WHEN (d#>>'{stage,number}')::int=1 THEN 1.15 ELSE 1 END;
+  baseline:=CASE WHEN factor>1 THEN stage_transition_estimate(target*factor*4/span)
+    ELSE least(1000000000,greatest(10,round(target::numeric*4/span/10)*10)) END;
  END IF;
- RETURN jsonb_build_object('goalId',g->'id','bindingId',link,'target',target,
+ IF target IS NULL THEN reason:='no_goal';
+ ELSIF NOT complete THEN reason:='incomplete';
+ ELSIF frequency=0 THEN reason:='no_plan';
+ ELSIF outliers>0 AND sample<3 THEN reason:='after_hit';
+ ELSIF outliers=0 AND sample<5 THEN reason:='few';
+ ELSE
+  SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(recent) x;
+  -- N09: compare the ordinary median with this platform's scheduled unit
+  -- target. After a hit both thresholds apply. A low proposal keeps 10% headroom.
+  reason:=CASE WHEN outliers>0 THEN CASE WHEN typical>=before_hit*1.5 AND typical*frequency>target*1.2 THEN 'rise' ELSE 'steady' END
+   WHEN typical*frequency>=target*1.5 THEN 'rise'
+   WHEN typical*frequency<target*0.6 THEN 'low' ELSE 'steady' END;
+  IF reason IN ('rise','low') THEN
+   proposed:=stage_transition_estimate(typical*frequency*factor*4/span*(CASE WHEN reason='low' THEN 1.1 ELSE 1 END));
+   IF (reason='rise' AND proposed<=baseline) OR (reason='low' AND proposed>=baseline) THEN proposed:=NULL; reason:='steady'; END IF;
+  END IF;
+ END IF;
+ RETURN jsonb_build_object('goalId',g->'id','bindingId',link,'target',target,'reason',reason,'span',span,
   'actual',CASE WHEN complete THEN coalesce(observed,0) ELSE observed END,'complete',complete,
   'sample',sample,'outliers',outliers,'typical',typical,'baseline',baseline,'suggested',proposed,'frequency',frequency);
 END $function$;

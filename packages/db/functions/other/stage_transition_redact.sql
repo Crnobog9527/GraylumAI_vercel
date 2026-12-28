@@ -14,9 +14,15 @@ BEGIN
   posted:=OLD.posted_at;
   SELECT business_id,platform INTO b,plat FROM social_connections WHERE id=OLD.connection_id AND actor_id=a AND role='own';
  ELSIF TG_TABLE_NAME='growth_requests' THEN
-  b:=OLD.business_id;
-  UPDATE growth_stages SET transition_basis='{"unavailable":true}'
-   WHERE actor_id=a AND business_id=b AND transition_basis->>'requestId'=OLD.request_id::text;
+  -- Invalidate the shared receipt without dropping unrelated evidence.
+  UPDATE growth_stages SET transition_basis=transition_basis-'requestId'
+   WHERE actor_id=a AND business_id=OLD.business_id AND id=(OLD.result->>'stageId')::uuid
+     AND transition_basis->>'requestId'=OLD.request_id::text;
+  RETURN NULL;
+ ELSIF TG_TABLE_NAME='growth_plan_changes' THEN
+  UPDATE growth_stages SET transition_basis=(transition_basis-'planId')||'{"items":null}'::jsonb
+   WHERE actor_id=a AND business_id=OLD.business_id AND id=OLD.stage_id
+     AND transition_basis->>'planId'=OLD.change_id::text;
   RETURN NULL;
  ELSE
   b:=OLD.business_id; plat:=OLD.platform;

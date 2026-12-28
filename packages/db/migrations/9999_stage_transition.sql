@@ -16,9 +16,15 @@ BEGIN
   posted:=OLD.posted_at;
   SELECT business_id,platform INTO b,plat FROM social_connections WHERE id=OLD.connection_id AND actor_id=a AND role='own';
  ELSIF TG_TABLE_NAME='growth_requests' THEN
-  b:=OLD.business_id;
-  UPDATE growth_stages SET transition_basis='{"unavailable":true}'
-   WHERE actor_id=a AND business_id=b AND transition_basis->>'requestId'=OLD.request_id::text;
+  -- Invalidate the shared receipt without dropping unrelated evidence.
+  UPDATE growth_stages SET transition_basis=transition_basis-'requestId'
+   WHERE actor_id=a AND business_id=OLD.business_id AND id=(OLD.result->>'stageId')::uuid
+     AND transition_basis->>'requestId'=OLD.request_id::text;
+  RETURN NULL;
+ ELSIF TG_TABLE_NAME='growth_plan_changes' THEN
+  UPDATE growth_stages SET transition_basis=(transition_basis-'planId')||'{"items":null}'::jsonb
+   WHERE actor_id=a AND business_id=OLD.business_id AND id=OLD.stage_id
+     AND transition_basis->>'planId'=OLD.change_id::text;
   RETURN NULL;
  ELSE
   b:=OLD.business_id; plat:=OLD.platform;
@@ -33,10 +39,10 @@ BEGIN
  RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER stage_transition_consent AFTER UPDATE OF consent_read,status,role,business_id,account_project_id ON public.social_connections
- FOR EACH ROW WHEN (OLD.role='own' AND (NOT NEW.consent_read OR NEW.status<>'connected' OR NEW.role<>'own'
+ FOR EACH ROW WHEN (OLD.role='own' AND (NOT NEW.consent_read OR NEW.status IN ('disconnected','deleting') OR NEW.role<>'own'
  OR OLD.business_id IS DISTINCT FROM NEW.business_id OR OLD.account_project_id IS DISTINCT FROM NEW.account_project_id))
  EXECUTE FUNCTION public.stage_transition_redact();
-CREATE OR REPLACE TRIGGER stage_transition_connection BEFORE DELETE ON public.social_connections
+CREATE OR REPLACE TRIGGER stage_transition_connection AFTER DELETE ON public.social_connections
  FOR EACH ROW WHEN (OLD.role='own') EXECUTE FUNCTION public.stage_transition_redact();
 CREATE OR REPLACE TRIGGER stage_transition_post AFTER UPDATE OF work_erased ON public.social_posts
  FOR EACH ROW WHEN (NEW.work_erased AND NOT OLD.work_erased) EXECUTE FUNCTION public.stage_transition_redact();
@@ -46,6 +52,50 @@ CREATE OR REPLACE TRIGGER stage_transition_binding AFTER DELETE ON public.growth
  FOR EACH ROW EXECUTE FUNCTION public.stage_transition_redact();
 CREATE OR REPLACE TRIGGER stage_transition_request AFTER UPDATE OF deleted ON public.growth_requests
  FOR EACH ROW WHEN (NEW.deleted AND OLD.command='stage_transition') EXECUTE FUNCTION public.stage_transition_redact();
+
+CREATE OR REPLACE TRIGGER stage_transition_plan_deleted AFTER DELETE ON public.growth_plan_changes
+ FOR EACH ROW WHEN (OLD.kind='plan') EXECUTE FUNCTION public.stage_transition_redact();
+
+CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[], versions uuid[])
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE link record;
+BEGIN
+ -- The source may be withdrawn before its binding is deleted. Keep other
+ -- platforms even if the shared operation receipt becomes a tombstone.
+ UPDATE growth_stages SET transition_basis='{"unavailable":true}'
+ WHERE actor_id=a AND (transition_basis->>'brandVersionId')::uuid=ANY(versions);
+ FOR link IN SELECT business_id,platform,id FROM growth_strategy_bindings
+   WHERE actor_id=a AND (account_project_id=ANY(projects) OR effective_version_id=ANY(versions)
+    OR root_version_id=ANY(versions) OR base_version_id=ANY(versions))
+ LOOP
+  UPDATE growth_stages SET transition_basis=jsonb_set(transition_basis,ARRAY['rows',link.platform],'{"unavailable":true}')
+   WHERE actor_id=a AND business_id=link.business_id
+    AND transition_basis->'rows'->link.platform->>'bindingId'=link.id::text;
+ END LOOP;
+ PERFORM public.growth_day_detach(a,l.business_id,NULL,l.platform,l.id)
+ FROM public.growth_strategy_bindings l WHERE l.actor_id=a AND (l.account_project_id=ANY(projects)
+  OR l.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions) OR l.root_version_id=ANY(versions)
+  OR l.base_version_id=ANY(versions));
+ PERFORM public.growth_day_erase(a,owner.id,ARRAY(SELECT x FROM unnest(projects||versions) x
+  WHERE NOT EXISTS (SELECT FROM opc_accounts ac WHERE ac.project_id=x AND ac.actor_id=a)))
+ FROM opc_businesses owner WHERE owner.actor_id=a;
+
+ -- Capture links before any cascades or automatic trial withdrawals.
+ PERFORM growth_plan_erase(a,growth_plan_sources(a,projects,versions));
+ -- Simulations have no external job. A deleted secondary account must not leave an orphaned pending lock.
+ DELETE FROM growth_publications g USING growth_target_snapshots s
+  WHERE g.actor_id=a AND g.simulated AND g.id=s.publication_id AND s.actor_id=a AND
+   (s.account_project_id=ANY(projects) OR s.work_item_id=ANY(projects));
+ DELETE FROM growth_work_origins WHERE actor_id=a AND work_item_id=ANY(projects);
+ UPDATE growth_account_profile_versions SET bio='',sources=sources-'bio'||
+  jsonb_build_object('bio',jsonb_build_object('kind','inherited','ref',account_project_id,'at',created_at))
+ WHERE actor_id=a AND sources#>>'{bio,kind}'='simulated' AND (sources#>>'{bio,ref}')::uuid=ANY(versions);
+ UPDATE growth_requests SET deleted=true,business_id=NULL,command=NULL,input_hash=NULL,result=NULL,object_ids='{}',created_at=NULL
+ WHERE actor_id=a AND durable AND NOT deleted AND object_ids && (projects||versions);
+END $function$;
 
 -- N05: round a forecast according to its scale, not each partial week.
 CREATE OR REPLACE FUNCTION public.stage_transition_estimate(n numeric)
@@ -60,35 +110,59 @@ CREATE OR REPLACE FUNCTION public.stage_transition_row(d jsonb,g jsonb,link uuid
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SET search_path=public,pg_temp AS $$
 DECLARE pl text:=g->>'platform'; complete boolean; observed numeric; n numeric; normal numeric[]:='{}';
  typical numeric; baseline numeric; proposed int; target bigint; frequency int; sample int; outliers int:=0;
+ reference numeric; before_hit numeric; recent numeric[]:='{}'; factor numeric; reason text; span int;
 BEGIN
- SELECT sum(x::int) INTO target FROM jsonb_array_elements_text(g->'weeks') x;
+ SELECT sum(x::int),5-min(i) FILTER (WHERE x::int>0) INTO target,span
+ FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i);
+ -- A sparse cadence (e.g. alternate weeks) is not a late start.
+ IF EXISTS(SELECT FROM jsonb_array_elements_text(g->'weeks') WITH ORDINALITY w(x,i)
+   WHERE i>5-span AND x::int=0) THEN span:=4; END IF;
+ SELECT count(*) INTO frequency FROM jsonb_array_elements(d->'slots') slot
+ WHERE slot->'platforms'?pl AND slot->>'state' IN ('open','taken');
  SELECT count(*)>0 AND bool_and(coalesce(c->>'status'='connected' AND (c->>'consentRead')::boolean AND
     (c->>'readThrough')::date >= (d#>>'{stage,endExclusive}')::date-1,false))
  INTO complete FROM jsonb_array_elements(d->'connections') c WHERE c->>'platform'=pl;
  complete:=complete AND NOT EXISTS(SELECT FROM jsonb_array_elements((d->'undated')||(d->'waiting')) w WHERE w->>'platform'=pl);
+ -- stage_history_detail orders same-day posts by publication time and ID.
  FOR n IN SELECT (p->>'reach')::numeric FROM jsonb_array_elements(d->'posts') WITH ORDINALITY t(p,i)
     WHERE p->>'platform'=pl ORDER BY i LOOP
   IF n IS NULL THEN complete:=false; CONTINUE; END IF;
   observed:=coalesce(observed,0)+n;
   IF cardinality(normal)>=3 AND n>=3000 THEN
-   SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(normal) x;
-   IF typical>0 AND n>=5*typical THEN outliers:=outliers+1; CONTINUE; END IF;
+   SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO reference FROM unnest(normal) x;
+   IF reference>0 AND n>=5*reference THEN
+    outliers:=outliers+1; before_hit:=reference; recent:='{}'; CONTINUE;
+   END IF;
   END IF;
   normal:=array_append(normal,n);
   IF cardinality(normal)>6 THEN normal:=normal[2:7]; END IF;
+  recent:=array_append(recent,n);
+  IF cardinality(recent)>5 THEN recent:=recent[2:6]; END IF;
  END LOOP;
- sample:=cardinality(normal);
- typical:=NULL;
- frequency:=CASE pl WHEN 'youtube' THEN 2 WHEN 'x' THEN 8 ELSE 12 END;
- -- The confirmed four-week target includes previous adjustments. Long-range
- -- estimates never become new four-week goals without an explicit decision.
- baseline:=CASE WHEN (d#>>'{stage,number}')::int=1 THEN stage_transition_estimate(target*1.15)
-    ELSE least(1000000000,greatest(10,round(target::numeric/10)*10)) END;
- IF complete AND sample>=3 THEN
-  SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(normal) x;
-  IF typical>0 THEN proposed:=stage_transition_estimate(typical*frequency*1.15/1.1); END IF;
+ sample:=cardinality(recent);
+ IF target>0 THEN
+  factor:=CASE WHEN (d#>>'{stage,number}')::int=1 THEN 1.15 ELSE 1 END;
+  baseline:=CASE WHEN factor>1 THEN stage_transition_estimate(target*factor*4/span)
+    ELSE least(1000000000,greatest(10,round(target::numeric*4/span/10)*10)) END;
  END IF;
- RETURN jsonb_build_object('goalId',g->'id','bindingId',link,'target',target,
+ IF target IS NULL THEN reason:='no_goal';
+ ELSIF NOT complete THEN reason:='incomplete';
+ ELSIF frequency=0 THEN reason:='no_plan';
+ ELSIF outliers>0 AND sample<3 THEN reason:='after_hit';
+ ELSIF outliers=0 AND sample<5 THEN reason:='few';
+ ELSE
+  SELECT percentile_cont(0.5) WITHIN GROUP(ORDER BY x) INTO typical FROM unnest(recent) x;
+  -- N09: compare the ordinary median with this platform's scheduled unit
+  -- target. After a hit both thresholds apply. A low proposal keeps 10% headroom.
+  reason:=CASE WHEN outliers>0 THEN CASE WHEN typical>=before_hit*1.5 AND typical*frequency>target*1.2 THEN 'rise' ELSE 'steady' END
+   WHEN typical*frequency>=target*1.5 THEN 'rise'
+   WHEN typical*frequency<target*0.6 THEN 'low' ELSE 'steady' END;
+  IF reason IN ('rise','low') THEN
+   proposed:=stage_transition_estimate(typical*frequency*factor*4/span*(CASE WHEN reason='low' THEN 1.1 ELSE 1 END));
+   IF (reason='rise' AND proposed<=baseline) OR (reason='low' AND proposed>=baseline) THEN proposed:=NULL; reason:='steady'; END IF;
+  END IF;
+ END IF;
+ RETURN jsonb_build_object('goalId',g->'id','bindingId',link,'target',target,'reason',reason,'span',span,
   'actual',CASE WHEN complete THEN coalesce(observed,0) ELSE observed END,'complete',complete,
   'sample',sample,'outliers',outliers,'typical',typical,'baseline',baseline,'suggested',proposed,'frequency',frequency);
 END $$;
@@ -109,6 +183,13 @@ BEGIN
    SELECT l.id INTO link FROM growth_strategy_bindings l
     WHERE l.business_id=b AND l.actor_id=a AND l.platform=pl AND growth_position_valid(a,b,l.account_project_id,l.id);
    rows:=rows||jsonb_build_object(pl,stage_transition_row(d,g,link));
+  END LOOP;
+  -- Previously paused and newly bound platforms have no carry-over goal.
+  FOR pl,link IN SELECT l.platform,l.id FROM growth_strategy_bindings l
+    WHERE l.actor_id=a AND l.business_id=b AND l.current AND NOT rows?l.platform
+      AND l.platform IN ('instagram','tiktok','youtube','x') AND growth_position_valid(a,b,l.account_project_id,l.id)
+  LOOP
+   rows:=rows||jsonb_build_object(pl,stage_transition_row(d,jsonb_build_object('platform',pl),link));
   END LOOP;
   token:=encode(sha256(convert_to(jsonb_build_array(a,d-'asOf',rows)::text,'utf8')),'hex');
  END IF;
@@ -207,7 +288,7 @@ BEGIN
   THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   -- An expired read grant cannot be used to re-create a previously redacted summary.
   IF EXISTS(SELECT FROM social_connections c WHERE c.actor_id=a AND c.business_id=b AND c.role='own'
-    AND c.platform=pl AND NOT c.consent_read)
+    AND c.platform=pl AND (NOT c.consent_read OR c.status IN ('disconnected','deleting')))
   THEN frozen:=frozen||jsonb_build_object(pl,jsonb_build_object('unavailable',true));
   ELSE frozen:=frozen||jsonb_build_object(pl,opt||pick); END IF;
   IF mode='omit' THEN CONTINUE; END IF;
@@ -216,7 +297,7 @@ BEGIN
   deps:=deps||ARRAY[link.account_project_id,link.effective_version_id,link.root_version_id,link.base_version_id];
   IF mode='custom' AND (pick->>'total')::bigint>1000000000 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   total:=CASE mode WHEN 'custom' THEN (pick->>'total')::int WHEN 'keep' THEN (opt->>'baseline')::int ELSE (opt->>'suggested')::int END;
-  IF total IS NULL OR total%10<>0 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
+  IF total IS NULL OR total<=0 OR total%10<>0 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   goals:=goals||jsonb_build_object('platform',pl,'bindingId',link.id,'positioningVersionId',pos,
    'weeks',growth_plan_weeks(ARRAY[0,0,0,0],total,1),'expectedVersion',0,
    'source',CASE mode WHEN 'custom' THEN 'user' WHEN 'suggested' THEN 'own_history' ELSE 'suggested' END);
@@ -227,7 +308,8 @@ BEGIN
  next_id:=(result->>'stageId')::uuid;
  slots:=stage_transition_plan(a,b,next_id,req,p->'plan');
  prior:=jsonb_build_object('requestId',req,'previousId',sid,'revision',s.revision,'planRevision',s.plan_revision,
-  'asOf',d->'asOf','version',1,'rows',frozen,'items',cardinality(slots));
+  'asOf',d->'asOf','version',1,'rows',frozen,'items',cardinality(slots),'brandVersionId',pos,
+  'planId',(SELECT change_id FROM growth_plan_changes WHERE actor_id=a AND stage_id=next_id AND request_id=req));
  UPDATE growth_stages SET transition_basis=prior WHERE id=next_id;
  done:=growth_done(a,p,'stage_transition',jsonb_build_object('stageId',next_id,'created',true));
  UPDATE growth_requests SET durable=true,object_ids=array_remove(deps||next_id||slots,NULL)

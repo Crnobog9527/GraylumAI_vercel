@@ -26,15 +26,17 @@ export const transitionCommand = historyInput.extend({
       && x.platforms.every(k => active.includes(k))));
 });
 const option = z.object({
-  goalId: id, bindingId: id.nullable(), target: z.int(), actual: z.number().nullable(), complete: z.boolean(),
-  sample: z.int(), outliers: z.int(), typical: z.number().nullable(), baseline: z.int(), suggested: z.int().nullable(), frequency: z.int(),
+  goalId: id.nullable(), bindingId: id.nullable(), target: z.int().nullable(), actual: z.number().nullable(), complete: z.boolean(),
+  reason: z.enum(['no_goal', 'incomplete', 'no_plan', 'after_hit', 'few', 'rise', 'low', 'steady']),
+  span: z.int().min(1).max(4).nullable(), sample: z.int(), outliers: z.int(), typical: z.number().nullable(),
+  baseline: z.int().nullable(), suggested: z.int().nullable(), frequency: z.int(),
 });
 const gone = z.object({ unavailable: z.literal(true) });
 const previous = z.object({
   previousId: id, revision: z.int(), planRevision: z.int(), asOf: z.string().datetime({ offset: true }), version: z.literal(1),
   rows: z.partialRecord(platform, z.union([gone, option.extend({
     mode: z.enum(['keep', 'omit', 'custom', 'suggested']), total: z.int().optional(),
-  })])), items: z.int(),
+  })])), items: z.int().nullable(),
 });
 export const transitionDetail = historyDetail.extend({
   transition: z.object({

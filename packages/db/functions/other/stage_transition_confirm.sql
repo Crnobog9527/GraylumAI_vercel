@@ -59,7 +59,7 @@ BEGIN
   THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   -- An expired read grant cannot be used to re-create a previously redacted summary.
   IF EXISTS(SELECT FROM social_connections c WHERE c.actor_id=a AND c.business_id=b AND c.role='own'
-    AND c.platform=pl AND NOT c.consent_read)
+    AND c.platform=pl AND (NOT c.consent_read OR c.status IN ('disconnected','deleting')))
   THEN frozen:=frozen||jsonb_build_object(pl,jsonb_build_object('unavailable',true));
   ELSE frozen:=frozen||jsonb_build_object(pl,opt||pick); END IF;
   IF mode='omit' THEN CONTINUE; END IF;
@@ -68,7 +68,7 @@ BEGIN
   deps:=deps||ARRAY[link.account_project_id,link.effective_version_id,link.root_version_id,link.base_version_id];
   IF mode='custom' AND (pick->>'total')::bigint>1000000000 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   total:=CASE mode WHEN 'custom' THEN (pick->>'total')::int WHEN 'keep' THEN (opt->>'baseline')::int ELSE (opt->>'suggested')::int END;
-  IF total IS NULL OR total%10<>0 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
+  IF total IS NULL OR total<=0 OR total%10<>0 THEN PERFORM growth_refuse('GROWTH_GOAL_INVALID'); END IF;
   goals:=goals||jsonb_build_object('platform',pl,'bindingId',link.id,'positioningVersionId',pos,
    'weeks',growth_plan_weeks(ARRAY[0,0,0,0],total,1),'expectedVersion',0,
    'source',CASE mode WHEN 'custom' THEN 'user' WHEN 'suggested' THEN 'own_history' ELSE 'suggested' END);
@@ -79,7 +79,8 @@ BEGIN
  next_id:=(result->>'stageId')::uuid;
  slots:=stage_transition_plan(a,b,next_id,req,p->'plan');
  prior:=jsonb_build_object('requestId',req,'previousId',sid,'revision',s.revision,'planRevision',s.plan_revision,
-  'asOf',d->'asOf','version',1,'rows',frozen,'items',cardinality(slots));
+  'asOf',d->'asOf','version',1,'rows',frozen,'items',cardinality(slots),'brandVersionId',pos,
+  'planId',(SELECT change_id FROM growth_plan_changes WHERE actor_id=a AND stage_id=next_id AND request_id=req));
  UPDATE growth_stages SET transition_basis=prior WHERE id=next_id;
  done:=growth_done(a,p,'stage_transition',jsonb_build_object('stageId',next_id,'created',true));
  UPDATE growth_requests SET durable=true,object_ids=array_remove(deps||next_id||slots,NULL)

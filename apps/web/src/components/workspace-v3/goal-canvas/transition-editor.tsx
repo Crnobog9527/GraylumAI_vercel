@@ -14,24 +14,36 @@ type Pick = NonNullable<Choices[GrowthPlatform]>;
 type Plan = NonNullable<TransitionCommand['plan']>;
 type Props = { data: TransitionDetail; preview: (p: TransitionCommand) => void; refreshing: boolean };
 
+const explanation = {
+  no_goal: '上段未设目标，可手动填写本段目标。',
+  incomplete: '实绩尚未读全，暂不建议调整。',
+  no_plan: '上段没有可比较的计划条数，暂不建议调整。',
+  after_hit: '爆款之后的普通帖不足 3 条，暂不建议调整。',
+  few: '普通帖不足 5 条，暂不建议调整。',
+  steady: '表现未达到调整条件，建议沿用基线。',
+  rise: '普通帖表现持续高于计划，可以调高目标。',
+  low: '普通帖表现偏低，建议按近期水平再提高一成后估算。',
+};
+
 function Choice({ platform, row, pick, select }: { platform: GrowthPlatform; row: StageOption; pick: Pick; select: (p: Pick) => void }) {
   const name = PLATFORMS[platform].name;
   return <fieldset className={h.platform}>
     <legend>{name} · {platform === 'x' ? '展示' : '播放'}目标</legend>
-    <p>上段 {fmt(row.target)} · 下段基线 {fmt(row.baseline)}</p>
+    {row.target !== null && row.baseline !== null &&
+      <p>上段 {fmt(row.target)}{row.span && row.span < 4 && '（按有效 ' + row.span + ' 周折算）'} · 下段基线 {fmt(row.baseline)}</p>}
     {!row.bindingId ? <p role="alert">平台定位待核对。可回定位画布处理，或明确选择本段不设目标。</p> :
-      <><small>{!row.complete ? '实绩尚未读全，暂不建议调整。' : row.typical === null ?
-        '普通帖不足 3 条，暂不建议调整。' :
-        '最近 ' + row.sample + ' 条普通帖的中位数为 ' + fmt(row.typical) + '，按四周 ' + row.frequency + ' 条估算。'}
+      <><small>{row.typical !== null && <>最近 {row.sample} 条普通帖的中位数为 {fmt(row.typical)}，上段计划 {row.frequency} 条。</>}
+        {explanation[row.reason]}
         {row.outliers > 0 && ' 已排除 ' + row.outliers + ' 条爆款，实绩照计。'}</small>
         {row.suggested && <label><input type="checkbox" checked={pick.mode === 'suggested'}
           onChange={e => select({ mode: e.target.checked ? 'suggested' : 'keep' })} />
           采用 {name} 建议 {fmt(row.suggested)}</label>}
       </>}
     <div className={h.actions}>
-      <label><input type="radio" name={platform} checked={pick.mode === 'keep'} onChange={() => select({ mode: 'keep' })} />保留基线</label>
+      {row.baseline !== null && <label><input type="radio" name={platform}
+        checked={pick.mode === 'keep'} onChange={() => select({ mode: 'keep' })} />保留基线</label>}
       {row.bindingId && <label><input type="radio" name={platform} checked={pick.mode === 'custom'}
-        onChange={() => select({ mode: 'custom', total: row.baseline })} />自己修改</label>}
+        onChange={() => select({ mode: 'custom', total: row.baseline ?? 0 })} />自己修改</label>}
       <label><input type="radio" name={platform} checked={pick.mode === 'omit'}
         onChange={() => select({ mode: 'omit' })} />本段不设目标</label>
     </div>
@@ -44,7 +56,8 @@ function Choice({ platform, row, pick, select }: { platform: GrowthPlatform; row
 export function TransitionEditor({ data, preview, refreshing }: Props) {
   const { stage, today, businessId, transition: { options, previewHash } } = data;
   const platforms = GROWTH_PLATFORMS.filter(k => options[k]);
-  const [choices, choose] = useState<Choices>(() => Object.fromEntries(platforms.map(k => [k, { mode: 'keep' }])));
+  const [choices, choose] = useState<Choices>(() => Object.fromEntries(platforms.map(k =>
+    [k, { mode: options[k]?.baseline == null ? 'omit' : 'keep' }])));
   const [startsOn, start] = useState(today);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, warn] = useState('');

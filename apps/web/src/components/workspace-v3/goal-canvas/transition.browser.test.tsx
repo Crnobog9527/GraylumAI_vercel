@@ -21,16 +21,19 @@ const entry = `
   const actor=id(1),businessId=id(2),today='2026-12-29',asOf=today+'T12:00:00Z';
   const params=new URLSearchParams(location.search);
   const platforms=['instagram','tiktok'];
-  const samples={instagram:[4500,3900,600,500,500],tiktok:[600,700,800,1200,1700]};
+  const samples={instagram:[3500,4400,800,600,700],tiktok:[600,700,800,1200,1700]};
   const options=Object.fromEntries(platforms.map((key,i)=>[key,{goalId:id(10+i),bindingId:id(20+i),
-    actual:i?5000:10000,target:i?9000:6000,complete:true,frequency:12,typical:i?800:600,sample:5,outliers:0,
-    baseline:i?10400:6900,suggested:i?10000:7500}]));
+    actual:i?5000:10000,target:i?9000:6000,complete:true,frequency:12,typical:800,sample:5,outliers:0,span:4,
+    baseline:i?10400:6900,suggested:i?null:11000,reason:i?'steady':'rise'}]));
+  if(params.has('resume')) options.youtube={goalId:null,bindingId:id(22),target:null,actual:null,complete:false,
+    frequency:0,typical:null,sample:0,outliers:0,span:null,baseline:null,suggested:null,reason:'no_goal'};
   const header=(number,startsOn,endExclusive,ended)=>({id:id(number+2),number,startsOn,endExclusive,ended,today,revision:1,planRevision:0,timeZone:'UTC'});
   const old=header(1,'2026-12-01',today,true);
   const previous=()=>JSON.parse(localStorage.result || 'null');
   const make=p=>({...header(2,p.startsOn,addDays(p.startsOn,28),false),planRevision:p.plan?1:0});
   const read=(path,input)=>{
     const saved=previous();
+    if(path==='getEntitlements')return {level:params.has('free')?'free':'gold'};
     if(path==='businesses')return [{businessId,currentSourceVersionId:id(6),drafts:[{draftId:id(7)}]}];
     if(path==='summary'){
       const d=read('transitionDetail',{stageId:previous()?id(4):id(3)});
@@ -39,17 +42,18 @@ const entry = `
     if(path==='stageList')return {rows:saved?[make(saved),old]:[old],businessId,asOf,nextCursor:null};
     const first=input.stageId===old.id;
     const stage=first?old:make(saved);
-    const active=platforms.filter(k=>first||saved.choices[k].mode!=='omit');
+    const active=first?platforms:Object.keys(options).filter(k=>saved.choices[k].mode!=='omit');
     const goals=active.map((platform,i)=>{
       const row=options[platform],pick=saved?.choices[platform];
       const total=first?row.target:pick.mode==='custom'?pick.total:pick.mode==='suggested'?row.suggested:row.baseline;
-      return {id:id(30+i),current:true,version:1,platform,positioningVersionId:id(6),bindingId:id(20+i),confirmedAt:asOf,weeks:reviseWeeks([0,0,0,0],total,1)};
+      return {id:id(30+i),current:true,version:1,platform,positioningVersionId:id(6),bindingId:row.bindingId,confirmedAt:asOf,weeks:reviseWeeks([0,0,0,0],total,1)};
     });
     const base={businessId,stage,asOf,goals};
     if(path==='stageReceipts')return {...base,receipts:[]};
-    const rows=saved&&Object.fromEntries(platforms.map(k=>[k,{...options[k],...saved.choices[k]}]));
+    const rows=saved&&Object.fromEntries(Object.keys(options).map(k=>[k,{...options[k],...saved.choices[k]}]));
     return {...base,today,daysFrom:stage.startsOn,waiting:[],undated:[],tries:[],publications:[],
-      slots:first?[]:(saved.plan||[]).map((x,i)=>({...x,id:id(90+i),state:'open'})),
+      slots:first?Array.from({length:12},(_,i)=>({id:id(100+i),revision:1,platforms,plannedOn:addDays(old.startsOn,2*i),
+        title:'上段选题 '+(i+1),state:'open'})):(saved.plan||[]).map((x,i)=>({...x,id:id(90+i),state:'open'})),
       connections:active.map((platform,i)=>({id:id(70+i),platform,status:'connected',consentRead:true,readThrough:'2026-12-28'})),
       posts:first?platforms.flatMap((platform,j)=>[0,1,2,3,4].map((i)=>({id:id(50+j*6+i),platform,postedAt:old.startsOn+'T10:00:00Z',
         reach:samples[platform][i],likes:null,comments:null,shares:null,hasSnapshot:true,metric:'views',observedAt:{}}))):[],
@@ -115,7 +119,8 @@ it('separates capped progress from actual totals and never writes when declined'
     await page.getByLabel('采用 Instagram 建议',{exact:false}).check();
     await click(page,'预览下一阶段');
     await ui(page.getByLabel('确认前预览')).toContainText('保留基线 · 10,400');
-    await ui(page.getByLabel('确认前预览')).toContainText('采用建议 · 7,500');
+    await ui(page.getByLabel('确认前预览')).toContainText('采用建议 · 11,000');
+    await ui(page.getByLabel('确认前预览')).not.toContainText('已排除爆款');
     await click(page,'暂不开启');
     expect(await page.evaluate(() => localStorage.result)).toBeUndefined();
     await click(page,'准备第 2 阶段');
@@ -169,24 +174,43 @@ it('leaves the recap read-only after membership expiry', async () => {
   try { await ui(page.getByText('准备第 2 阶段')).toHaveCount(0); } finally { await close(); }
 });
 
-it('opens from the goal canvas and returns to the new empty stage without offering the first-month template',async () => {
+it('allows manual re-entry of a bound platform without a prior goal, defaulting to omission', async () => {
+  const {page, close, errors} = await visit('resume');
+  try {
+    await click(page,'准备第 2 阶段');
+    const youtube=page.getByRole('group',{name:/YouTube/});
+    await ui(youtube.getByLabel('本段不设目标')).toBeChecked();
+    await ui(youtube.getByLabel('保留基线')).toHaveCount(0);
+    await youtube.getByLabel('自己修改').check();
+    await youtube.getByLabel('YouTube 新目标').fill('3500');
+    await submit(page);
+    await page.getByText('开启本阶段时确认的小结').click();
+    await ui(page.locator('details[open]')).toContainText('上段未设目标 · 自己修改 3,500');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},30000);
+
+it.each([1,2])('reaches the first topic confirmation after starting with %i platforms and no plan',async count => {
   const { page, errors, close } = await openTab(browser,html);
   page.setDefaultTimeout(5000);
   try {
     await page.goto(ORIGIN + '/app/workspace?canvas');
     await click(page,'查看阶段小结');
     await click(page,'准备第 2 阶段');
+    if (count === 1) await page.getByLabel('本段不设目标').first().check();
     await submit(page);
     await ui(page.getByText('已确认小结，下一阶段已开启。')).toBeVisible();
     await click(page,'返回目标页');
     await ui(page.getByText(/为这四周加新选题/)).toBeVisible();
-    await ui(page.getByRole('button',{name:'调整 Instagram 目标'})).toBeVisible();
+    await ui(page.getByRole('button',{name:'调整 TikTok 目标'})).toBeVisible();
     await click(page,'看整个月');
     await ui(page.getByRole('dialog',{name:'四周计划'})).toBeVisible();
     await click(page,'加题');
     await page.getByLabel('题目',{exact:true}).fill('下一段第一条');
     await click(page,'预览调整');
-    await ui(page.getByText('下一段第一条')).toBeVisible();
+    await ui(page.getByRole('button',{name:'确认调整',exact:true})).toBeEnabled();
+    await ui(page.getByRole('heading',{name:'确认新的安排'})).toBeVisible();
+    await ui(page.locator('strong').filter({hasText:'下一段第一条'})).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 },30000);

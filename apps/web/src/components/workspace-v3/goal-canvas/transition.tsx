@@ -41,6 +41,7 @@ function resolved(key: string, request: string) {
 }
 
 function status(row: StageOption) {
+  if (row.target === null) return '上段未设目标';
   if (row.actual === null) return '实绩未知';
   const gap = row.target - row.actual;
   return (row.complete ? '实绩 ' : '已知至少 ') + fmt(row.actual) + ' · ' +
@@ -52,13 +53,14 @@ function Previous({ data }: Pick<Props, 'data'>) {
   if (!previous) return null;
   if ('unavailable' in previous) return <p>开段时的依据已不可用。</p>;
   return <details><summary>开启本阶段时确认的小结</summary>
-    <small>当时统计到 {stamp(previous.asOf, data.stage.timeZone)} · 同时确认计划 {previous.items} 项</small>
+    <small>当时统计到 {stamp(previous.asOf, data.stage.timeZone)} · {previous.items === null ?
+      '原计划依据已不可用' : '同时确认计划 ' + previous.items + ' 项'}</small>
     {GROWTH_PLATFORMS.map(k => {
       const row = previous.rows[k];
       if (!row) return null;
       return <p key={k}><b>{PLATFORMS[k].name}</b> · {'unavailable' in row ? '原依据已不可用' :
-        <>上段目标 {fmt(row.target)} · {status(row)} · {labels[row.mode]}
-          {row.mode !== 'omit' && ' ' + fmt(row.total ?? (row.mode === 'suggested' ? row.suggested! : row.baseline))}</>}</p>;
+        <>{row.target !== null && <>上段目标 {fmt(row.target)} · </>}{status(row)} · {labels[row.mode]}
+          {row.mode !== 'omit' && ' ' + fmt(row.total ?? (row.mode === 'suggested' ? row.suggested! : row.baseline!))}</>}</p>;
     })}
   </details>;
 }
@@ -92,7 +94,8 @@ function Preview({ command, data }: { command: TransitionCommand; data: Transiti
         {pick.mode !== 'omit' && total && <> · {fmt(total)} 次{k === 'x' ? '展示' : '播放'}
           <small>第 1 至 4 周　{reviseWeeks([0,0,0,0], total, 1).map(fmt).join(' / ')}</small>
           {command.number === 2 && <Forecast total={total} platform={k} />}</>}
-        {pick.mode === 'suggested' && <small>按最近 {row.sample} 条普通帖的中位数 {fmt(row.typical!)} 估算，已排除爆款。</small>}
+        {pick.mode === 'suggested' && <small>按最近 {row.sample} 条普通帖的中位数 {fmt(row.typical!)} 估算。
+          {row.outliers > 0 && '已排除爆款。'}</small>}
         {pick.mode !== 'suggested' && row.suggested && <small>未采用建议 {fmt(row.suggested)}</small>}
       </div>;
     })}
