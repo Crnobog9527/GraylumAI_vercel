@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { migrate, outcome, recover, remember, type Scope } from './pending';
+import { migrate, obsolete, outcome, recover, remember, type Scope } from './pending';
 import type { Request } from './adjustment';
 import type { ReceiptPage } from '@repo/api/src/shared/growth';
 
@@ -57,6 +57,23 @@ it('distinguishes an expired receipt, equal current values and a proven earlier 
   expect(outcome(page,request)).toBe('已被更新');
   page.receipts.push({requestId:request.requestId,stageId:stage.id,revision:5,goals:[goal]});
   expect(outcome(page,request)).toBe('已保存 · 第 3 版');
+});
+
+it('requires proof for this request and never substitutes a same-id receipt with different content', () => {
+  const asOf = '2026-12-31T00:00:00Z';
+  const page: ReceiptPage = { businessId: scope.businessId, asOf, stage: { ...stage, today: '2026-12-31', ended: false,
+    endExclusive: '2027-01-15' }, receipts: [], goals: [], obsoleteRequestId: id(7) };
+  expect(outcome(page, request)).toBeNull();
+  page.obsoleteRequestId = request.requestId;
+  expect(outcome(page, request)).toBe(obsolete);
+  const goal = { ...request.goals[0], id: id(10), current: true, confirmedAt: asOf, version: 3, rates: null, weeks: [1,2,3,4] };
+  page.goals.push(goal);
+  page.receipts.push({ requestId: request.requestId, stageId: stage.id, revision: 5, goals: [goal] });
+  expect(outcome(page, request)).toBe('原结果待查');
+  page.stage.revision++;
+  expect(outcome(page, request)).toBe('原结果待查');
+  goal.weeks = request.goals[0].weeks;
+  expect(outcome(page, request)).toBe('已保存 · 第 3 版');
 });
 
 it('retires the exact legacy request even if storage was full during migration', () => {

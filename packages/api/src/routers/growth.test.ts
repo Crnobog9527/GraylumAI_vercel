@@ -13,11 +13,12 @@ const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
 function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
-  current?: string | null; usable?: string[] } = {}) {
+  position?: unknown; current?: string | null; usable?: string[] } = {}) {
   const calls: { client: string; name: string; args: unknown }[] = [];
   const client = (name: string) => ({
     rpc: async (fn: string, args: unknown) => {
       calls.push({ client: name, name: fn, args });
+      if (fn === 'growth_position_preview' && 'position' in options) return { data: options.position, error: null };
       const current = options.current === undefined ? id(20) : options.current;
       if (fn === 'opc_businesses_list') return { data: [{ businessId: id(2), name: 'b', archivedAt: null, isArchived: false, createdAt: 'x', drafts: [],
         currentSourceVersionId: current }], error: null };
@@ -288,6 +289,53 @@ describe('read-only stage history', () => {
     const f = fixture();
     await expect(f.caller.stageReceipts(Object.assign({ actorId: id(7) }, key))).rejects.toThrow();
     expect(f.growthCalls()).toEqual([]);
+  });
+  it('checks the exact platform before reading its receipt and only retires a superseded position', async () => {
+    mocks.member.mockResolvedValue({ level: 'free' });
+    const position = { platform: 'instagram' as const, positioningVersionId: id(20), bindingId: id(8), expectedVersion: 1, expectedRevision: 2 };
+    const lookup = { ...key, requestId: id(4), position };
+    const goal = { id: id(5), platform: position.platform, version: 1, weeks: [1,2,3,4], source: 'revision', current: true,
+      confirmedAt: summary.asOf, rates: null, positioningVersionId: id(20) };
+    const data = { businessId: id(2), stage, asOf: summary.asOf, goals: [goal], receipts: [] };
+    const account = { id: id(30), platform: 'instagram', name: 'a', bio: '', assignment: 'unset', directions: [], sources: {},
+      mode: 'independent', active: false, reason: 'reconfirm', profileId: null, previousProfileId: null, profileSeq: 0, bindingSeq: 1,
+      previousBindingId: null, bindingId: id(8), sourceId: id(32), basisId: id(20), rootId: id(20), overrides: {}, fields: [], profileHistory: [] };
+    const view = { businessId: id(2), enabled: true, brandId: id(21), revision: 3, fields: [], accounts: [account], history: [],
+      goals: [{ id: goal.id, platform: goal.platform, stageId: stage.id, bindingId: id(8), brandId: id(20) }], drafts: [] };
+    const read = (position: unknown) => fixture({ position, reply: { data, error: null } });
+    const f = read(view);
+    expect(await f.caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    expect(f.growthCalls()).toEqual([
+      { client: 'admin', name: 'growth_position_preview', args: { a: id(1), p: { businessId: id(2), change: { action: 'read' } } } },
+      { client: 'admin', name: 'stage_history_receipts', args: { a: id(1), b: id(2), sid: id(3), p_request: id(4) } },
+    ]);
+    const command = accept(id(20));
+    const bound = { ...command, goals: [{ ...command.goals[0], platform: position.platform, bindingId: position.bindingId }] };
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_MEMBERSHIP_REQUIRED');
+    mocks.member.mockResolvedValue({ level: 'gold' });
+    await expect(f.caller.acceptGoals(bound)).rejects.toThrow('GROWTH_OFF');
+    expect(f.growthCalls()).toHaveLength(2);
+
+    const sameBrand = { ...view, brandId: id(20) };
+    const enabled = { ...sameBrand, goals: [{ ...view.goals[0], bindingId: null }] };
+    expect(await read(enabled).caller.stageReceipts({ ...lookup, position: { ...position, bindingId: undefined } }))
+      .toEqual({ ...data, obsoleteRequestId: id(4) });
+    const other = { ...account, platform: 'tiktok', bindingId: id(10) };
+    const replaced = { ...sameBrand, accounts: [{ ...account, bindingId: id(9) }, other] };
+    expect(await read(replaced).caller.stageReceipts(lookup)).toEqual({ ...data, obsoleteRequestId: id(4) });
+    for (const snapshot of [null, { ...view, businessId: id(9) }, { ...view, enabled: false }, { ...view, goals: [] },
+      { ...sameBrand, accounts: [{ ...account, reason: 'draft' }, other] }, { ...sameBrand, accounts: [other] }]) {
+      expect(await read(snapshot).caller.stageReceipts(lookup)).toEqual(data);
+    }
+    for (const patch of [{ bindingId: id(9) }, { expectedVersion: 3 }, { expectedRevision: 1 }, { platform: 'tiktok' as const }]) {
+      expect(await read(view).caller.stageReceipts({ ...lookup, position: { ...position, ...patch } })).toEqual(data);
+    }
+    const saved = { ...data, stage: { ...stage, revision: 3 }, receipts: [{ requestId: id(4), stageId: stage.id,
+      revision: 3, goals: [{ id: goal.id, platform: goal.platform, version: 1 }] }] };
+    for (const snapshot of [null, view]) {
+      const received = fixture({ position: snapshot, reply: { data: saved, error: null } });
+      expect(await received.caller.stageReceipts(lookup)).toEqual(saved);
+    }
   });
   it('allows expired owners to read, binds the actor and checks returned scope', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });

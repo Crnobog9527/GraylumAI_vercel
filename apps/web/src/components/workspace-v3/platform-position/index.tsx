@@ -7,7 +7,7 @@ import type { PositionChange, PositionCommand, PositionView } from '@repo/api/sr
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import { firstOpenWeek } from '@repo/api/src/shared/growth';
-import { hasCandidate, migrate, recover } from '../goal-canvas/pending';
+import { hasCandidate, migrate, obsolete, outcome, receiptQuery, recover, remember as rememberGoal } from '../goal-canvas/pending';
 import { Add, limit, modes, platform, Profile, ReportText, Strategy } from './editor';
 import s from './position.module.css';
 
@@ -121,7 +121,16 @@ function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Res
     if (!facts.stage || firstOpenWeek(facts.stage.startsOn, facts.today) > 4) return false;
     const scope = { actor: owner.id, businessId, stage: facts.stage };
     migrate(scope);
-    return recover(scope).some(r => r.stage.expectedRevision >= facts.stage!.revision);
+    const stage = facts.stage;
+    const unresolved = () => recover(scope).filter(r => r.stage.expectedRevision >= stage.revision);
+    for (const request of unresolved()) {
+      const input = receiptQuery(stage.id, request, facts.bindings);
+      if (!input.position || request.stage.expectedRevision !== stage.revision) return true;
+      const page = await client.stageReceipts.query(input);
+      if (!active.current || page.stage.id !== stage.id || outcome(page, request) !== obsolete) return true;
+      rememberGoal(scope, request, true);
+    }
+    return unresolved().length > 0;
   }
   const preview = (change: PositionChange) => void run(async () => {
     if (await pendingGoal()) return notify('有一笔目标调整待核对，请先回到当前阶段查看结果。');
