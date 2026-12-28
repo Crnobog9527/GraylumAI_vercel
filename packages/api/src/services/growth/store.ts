@@ -335,3 +335,13 @@ export async function changeCanvas(db: Db, actor: string, input: CanvasCommand) 
     (!('revision' in saved) || saved.revision !== input.targetRevision + 1)) throw refused(call, error);
   return saved;
 }
+
+/** Schedule v1 stays separate from the existing growth v1 payloads. */
+export async function scheduleCall<T>(db: Db, actorId: string, call:
+  'growth_schedule_read' | 'growth_schedule_preview' | 'growth_schedule_save' | 'growth_schedule_receipt',
+  input: object, output: z.ZodType<T>) {
+  const { data, error } = await db.rpc(call, { a: actorId, p: input });
+  const parsed = error ? null : output.safeParse(data);
+  if (!parsed?.success) throw refused(call, error);
+  return parsed.data;
+}

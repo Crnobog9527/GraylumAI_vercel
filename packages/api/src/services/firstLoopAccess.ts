@@ -39,3 +39,7 @@ export async function simulationAllowed(admin: SupabaseClient, actor: string) {
 export function positionsOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'local';
 }
+
+export function scheduleDraftsOn(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_SCHEDULE_DRAFTS === '1' && positionsOn(env);
+}

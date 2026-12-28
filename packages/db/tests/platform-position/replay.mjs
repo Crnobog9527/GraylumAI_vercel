@@ -13,6 +13,8 @@ function replay(names) {
 }
 
 export const positionAndWorkSql = () => replay(['platform_position', 'work_audiences', 'work_versions'])
-  + '\n' + read('packages/db/migrations/0599_plan_changes.sql') + '\n' + read('packages/db/migrations/0600_day_tasks.sql');
+  + '\n' + read('packages/db/migrations/0599_plan_changes.sql') + '\n' + read('packages/db/migrations/0600_day_tasks.sql')
+  + '\n' + read('packages/db/migrations/0602_schedule_drafts.sql');
 // Restoring the opening grant also replays 0581, which contains an older turn_open.
-export const afterReportPricing = () => replay(['work_versions']) + '\n' + read('packages/db/migrations/0599_plan_changes.sql') + '\n' + read('packages/db/migrations/0600_day_tasks.sql');
+export const afterReportPricing = () => replay(['work_versions']) + '\n' + read('packages/db/migrations/0599_plan_changes.sql') + '\n' + read('packages/db/migrations/0600_day_tasks.sql')
+  + '\n' + read('packages/db/migrations/0602_schedule_drafts.sql');

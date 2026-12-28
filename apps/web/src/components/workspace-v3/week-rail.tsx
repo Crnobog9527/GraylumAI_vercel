@@ -1,11 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { monthDay, displayDate } from './display-date';
-import { Check, ChevronRight } from 'lucide-react';
+import { Check, ChevronRight, PencilLine } from 'lucide-react';
 import { addDays, assertWeeks, goalGap, goalProgress, platformActual, PLATFORM_METRIC, stageDay, STAGE_DAYS } from '@repo/api/src/shared/growth';
 import { deliveryRows, planSlots, priorityRow, slotName } from './delivery/plan';
 import { phases, type LoopPageProps } from './loop-page';
 import { PLATFORMS } from './platforms';
 import { formatNumber } from './summary-totals';
+import { DraftWindow } from './schedule/calendar';
 import s from './week-rail.module.css';
 
 type Input = Pick<LoopPageProps, 'facts' | 'view'>;
@@ -113,17 +114,22 @@ export function WeekRail(props: LoopPageProps) {
     {stage && <section aria-label="这周的安排">
       <header><b>这周</b><small>发了 {week.filter(slot => slot.published).length} / {week.length} 条
         {simulations > 0 && ` · 已模拟 ${simulations} 条`}</small></header>
+      <DraftWindow businessId={props.facts.businessId} days={days.map(d => d.date)} scope={props.view.platform}>{drafts =>
       <div className={s.days}>{days.map(({ date, items }) => {
         const done = items.length > 0 && items.every(slot => slot.done);
         const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';
-        const status = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
+        const count = drafts.filter(d => d.day === date).length;
+        const plan = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
+        const status = count ? (items.length ? plan + ' · ' : '') + count + ' 份草案' : plan;
         return <button key={date} type="button" aria-label={displayDate(date) + ' · ' + status} title={monthDay(date) + status}
           aria-current={date === today ? 'date' : undefined}
           onClick={() => open('schedule', items.length === 1 ? items[0].id : null, undefined, date)}>
           <small>{'日一二三四五六'[new Date(date).getUTCDay()]}</small>
-          <i data-state={state}>{done ? <Check size={13} /> : items.length > 1 ? items.length : ''}</i>
+          <i data-state={count && !items.length ? 'planned' : state}>
+            {done ? <Check size={13} /> : items.length > 1 ? items.length : count ? <PencilLine size={12} /> : ''}
+          </i>
         </button>;
-      })}</div>
+      })}</div>}</DraftWindow>
     </section>}
   </div>;
 }

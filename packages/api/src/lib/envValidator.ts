@@ -186,6 +186,9 @@ const envSchema = z.object({
 
   // 平台注入和测试专用
   CI: optionalString,
+  // Calendar drafts require both local test switches. Neither grants access on its own.
+  NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),
+  WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),
   SIM_KEEP_COMPILED: optionalString, // 仅模拟浏览器测试的开发服务器使用（apps/web/next.config.ts），生产不设置
   NEXT_RUNTIME: optionalString,
   VERCEL: optionalString,
