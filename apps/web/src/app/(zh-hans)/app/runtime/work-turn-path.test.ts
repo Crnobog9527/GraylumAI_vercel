@@ -33,8 +33,12 @@ describe('a work item on the turn path', () => {
     expect([saveStatus('brief'), saveStatus('script'), saveStatus('storyboard'), saveStatus('editing')]).toEqual(['draft', 'final', 'final', 'final']);
   });
   it('says why a storyboard or editing save was refused for want of its source', () => {
+    for (const kind of ['storyboard', 'editing'] as const)
+      expect(saveRefusal('OPC_CONTENT_INVALID', kind)).toContain('按这两个标题重新整理');
+    expect(saveRefusal('OPC_CONTENT_INVALID', 'script')).not.toContain('剪辑建议');
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'storyboard')).toContain('先把口播稿存好');
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'editing')).toContain('先把分镜存好');
+    expect(saveRefusal('OPC_CONTENT_SOURCE', 'editing')).toContain('同一条回复下的「存为分镜」');
     expect(saveRefusal('OPC_VERSION_CONFLICT', 'script')).toContain('再点一次');
   });
 });

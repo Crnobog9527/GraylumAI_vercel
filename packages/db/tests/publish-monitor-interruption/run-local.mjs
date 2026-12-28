@@ -98,7 +98,8 @@ try{
  assert.deepEqual([ended.status,ended.skip_reason],['skipped','RUNTIME_INTERRUPTED'],'the third attempt ends the period');
  assert.ok(first.id!==second.id);
  const notice=(await rpc(c,'publish_monitor_reviews',retry.actor)).find(r=>r.id===retry.review.id).notice;
- assert.match(notice,/生成中断，已用积分按实际结算/);
+ assert.equal(await one('SELECT charged_credits v FROM turns WHERE id=$1',[ended.turn_id]),0);
+ assert.equal(notice,'本周复盘生成中断，未扣积分。');
  report.checks.push('an interruption is retried up to three attempts with new request ids, the known cost of each taken off one cap');
 
  // An interruption the turn recovery job already closed is retried when the scheduler only observes it.

@@ -14,7 +14,7 @@ function replay(names) {
 
 // Restore the current goal entry and erasure guards after the earlier definitions.
 export const reviewGuards = () => replay(['growth_review_guards']);
-const afterWorkVersions = () => replay(['plan_changes', 'day_tasks', 'schedule_drafts', 'stage_transition']) + '\n' + reviewGuards();
+const afterWorkVersions = () => replay(['plan_changes', 'day_tasks', 'schedule_drafts', 'stage_transition', 'topic_reply_and_review_notice']) + '\n' + reviewGuards();
 export const positionAndWorkSql = () => replay(['platform_position', 'work_audiences', 'work_versions']) + '\n' + afterWorkVersions();
 // Restoring the opening grant also replays 0581, which contains an older turn_open.
 export const afterReportPricing = () => replay(['work_versions']) + '\n' + afterWorkVersions();
