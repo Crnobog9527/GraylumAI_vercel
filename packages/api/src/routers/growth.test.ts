@@ -93,9 +93,13 @@ describe('growth router', () => {
 
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
-      'growth.decideReview', 'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
-      'growth.publications', 'growth.recordPublication', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
-      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts', 'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.workCopy']);
+      'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
+      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
+      'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
+      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
+      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots', 'growth.settleTry',
+      'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
+      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
     mocks.member.mockResolvedValue({ level: 'free' });
@@ -299,5 +303,35 @@ describe('read-only stage history', () => {
     const list = fixture({ reply: { data: { ...data, rows: [stage], nextCursor: null }, error: null } });
     expect((await list.caller.stageList({ businessId: id(2), cursor: id(6) })).rows).toEqual([stage]);
     expect(list.growthCalls()[0].args).toEqual({ a: id(1), b: id(2), p_cursor: id(6) });
+  });
+});
+
+describe('platform work versions remain closed', () => {
+  it('rejects ordinary reads, basis changes and cancellations before the RPC', async () => {
+    const f = fixture();
+    const key = { businessId: id(2), workItemId: id(4) };
+    const input = { ...write, ...key, scope: 'shared' as const, confirmed: true as const, manifestRevision: 1, previewHash: 'a'.repeat(64) };
+    const cancel = { ...write, ...key, publicationId: id(7), revision: 2 };
+    await expect(f.caller.previewLegacyWork(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.confirmLegacyWork({ ...key, confirmed: true, requestId: id(7), previewHash: input.previewHash }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.platformHistory({ ...key, targetId: id(5), version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.basisDetail({ ...key, targetId: null, previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const work = { businessId: key.businessId, primary: 'x' as const, forms: { x: 'article' as const }, title: '标题' };
+    await expect(f.caller.canvas(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.canvasPreview(work)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.createCanvas({ work, requestId: id(5), previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetReceipt({ ...key, publicationId: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.targetAttempts({ ...key, prior: id(5) })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeCanvas({ ...key, requestId: id(5), op: 'shared', manifestRevision: 1, fields: { title: '测试' },
+      previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.preparation(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.changeWorkBasis(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.requestCancellation(cancel)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const event of ['published', 'failed', 'unknown', 'cancelled']) {
+      await expect(f.caller.requestCancellation({ ...cancel, event } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    await expect(f.caller.changeWorkBasis({ ...input, confirmed: false } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(f.growthCalls()).toEqual([]);
   });
 });

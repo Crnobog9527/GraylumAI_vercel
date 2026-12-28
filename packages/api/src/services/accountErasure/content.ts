@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
+import { GROWTH_PLATFORMS } from '../../shared/growth/platforms';
 import { scheduleErasureManifestSync } from './offdbManifest';
 import { logger } from '../../lib/logger';
 import { currentRequestTiming } from '../turn/provider/timing';
@@ -23,8 +24,20 @@ export const contentConfirmation = contentTarget.extend({
 type Database = { rpc(name: string, args: Record<string, unknown>): PromiseLike<{
   data: unknown; error: { code?: string; message?: string } | null;
 }> };
+const workImpact = z.object({
+  id: z.string().uuid(), workItemId: z.string().uuid(), workTitle: z.string().min(1).optional(), platform: z.enum(GROWTH_PLATFORMS),
+}).strict();
 const previewResult = contentTarget.extend({
-  affectedSources: z.array(z.object({ kind: z.enum(['account', 'work_item', 'reference', 'content']), id: z.string().uuid() }).strict()),
+  affectedSources: z.array(z.union([
+    z.object({ kind: z.enum(['account', 'work_item', 'reference', 'content']), id: z.string().uuid() }).strict(),
+    workImpact.extend({ kind: z.literal('platform_version'), version: z.number().int().positive(), published: z.boolean() }),
+    workImpact.extend({ kind: z.enum(['retained_rewrite', 'retained_basis', 'retained_revision']), version: z.number().int().positive() }),
+    z.object({
+      kind: z.literal('shared_version'), id: z.string().uuid(), workItemId: z.string().uuid(), workTitle: z.string().min(1).optional(),
+      part: z.enum(['brief', 'copy', 'script']), version: z.number().int().positive(),
+    }).strict(),
+    workImpact.extend({ kind: z.literal('trial'), revision: z.number().int().positive() }),
+  ])),
   alreadyDeleted: z.boolean(), affectedExecutions: z.number().int().nonnegative(),
   preservedSavedVersions: z.number().int().nonnegative(), previewHash: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();

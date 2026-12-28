@@ -27,6 +27,10 @@ BEGIN
  END IF;
  SELECT * INTO sl FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid AND business_id=b FOR UPDATE;
  IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=w AND (o.slot_id IS DISTINCT FROM sl.id
+  OR EXISTS(SELECT FROM growth_tries tr WHERE tr.target_slot_id=sl.id AND tr.state='accepted' AND NOT EXISTS(
+   SELECT FROM growth_work_targets t WHERE t.work_item_id=w AND t.platform=tr.platform AND t.active))))
+ THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  IF sl.state='taken' AND sl.work_item_id=w THEN NULL;
  ELSE
   IF sl.state='taken' THEN PERFORM growth_refuse('GROWTH_SLOT_TAKEN'); END IF;

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { positionAndWorkSql } from '../platform-position/replay.mjs';
 import { read } from '../runtime-view-perf/local-db.mjs';
 
 export const growthMigration = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))
@@ -13,8 +14,7 @@ export const growthSql = () => read(growthMigration()) + '\n' + read('packages/d
   + '\n' + read('packages/db/migrations/0588_work_copy_versions.sql')
   + '\n' + read('packages/db/migrations/0590_first_loop_writes.sql')
   // 0579 revokes every growth_* grant. Always finish with the current binding gates and grants.
-  + '\n' + read('packages/db/migrations/' + readdirSync(resolve(import.meta.dirname, '../../migrations'))
-    .find(file => /^\d{4}_platform_position\.sql$/.test(file)));
+  + '\n' + positionAndWorkSql();
 export const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'x'];
 export const ENTRY = ['growth_position_preview(uuid,jsonb)', 'growth_position_confirm(uuid,jsonb)',
   'growth_position_receipt(uuid,uuid,uuid)', 'growth_summary(uuid,uuid,date,boolean)', 'growth_simulate_script(uuid,jsonb)',

@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import pg from 'pg';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { afterReportPricing } from '../platform-position/replay.mjs';
 
 const migration = readdirSync(new URL('../../migrations/', import.meta.url)).find(name => name.endsWith('_bot_guard_ip_limit.sql'));
 assert.ok(migration, 'the BOT-GUARD ip-limit migration exists');
@@ -44,6 +45,7 @@ try {
   for (let i = 0; i < 2; i++) {
     await c.query(read(`packages/db/migrations/${migration}`));
     for (const sql of later) await c.query(sql);
+    await c.query(afterReportPricing());
     assert.deepEqual(await v(catalogSql), applied);
   }
   report.checks.push('applying the migration again (twice) leaves the catalog unchanged');

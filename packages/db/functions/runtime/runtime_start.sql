@@ -25,6 +25,15 @@ BEGIN
   RETURN jsonb_build_object('sessionId',s.id,'scope',s.scope);
  END IF;
  sc:=p_payload->'scope';
+ IF sc->>'kind'='work_item' AND sc?'audience' THEN
+  IF current_setting('graylum.work_session',true) IS DISTINCT FROM p_request_id::text OR p_payload-'scope'<>'{}'
+   THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
+  SELECT x.sid INTO STRICT d FROM growth_session_basis(p_actor_id,sc) x;
+  INSERT INTO runtime_sessions(id,actor_id,scope,start_request_id,start_payload)
+   VALUES(d,p_actor_id,sc,p_request_id,p_payload) RETURNING * INTO s;
+  IF NOT coalesce(bill2_scope_allowed(p_actor_id,sc),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED'; END IF;
+  RETURN jsonb_build_object('sessionId',s.id,'scope',s.scope);
+ END IF;
  IF sc=jsonb_build_object('kind','positioning_draft') THEN
   d:=bill2_create_draft(p_actor_id);sc:=sc||jsonb_build_object('draftId',d);
  END IF;

@@ -1,5 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platformBasisResult, sharedBasisResult,
+  legacyPreview, type LegacyConfirm, platformHistory, type PlatformHistoryKey,
+  type WorkBasisCommand, type cancelAttempt, type workBasisKey } from '../../shared/growth/workBasis';
+import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
+  type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
 import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
 import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
@@ -165,4 +170,143 @@ export async function positionReceipt(db: Db, actor: string, input: z.output<typ
   const result = positionResult.safeParse(data);
   if (error || !result.success || result.data.requestId !== input.requestId) throw refused('growth_position_receipt', error);
   return result.data;
+}
+
+export async function readPreparation(db: Db, actor: string, input: z.output<typeof workBasisKey>) {
+  const call = 'growth_target_preparation';
+  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, w: input.workItemId });
+  const result = preparation.safeParse(data);
+  if (error || !result.success || result.data.workItemId !== input.workItemId ||
+    result.data.targets.some(t => t.confirmation && t.confirmation.businessId !== input.businessId)) throw refused(call, error);
+  return result.data;
+}
+
+export async function updateWorkBasis(db: Db, actor: string, input: WorkBasisCommand) {
+  const { scope, ...payload } = input;
+  const call = { shared: 'growth_shared_basis', target: 'growth_platform_save', reopen: 'growth_reopen_session' }[scope];
+  const { businessId, workItemId, manifestRevision, requestId } = input;
+  const p = input.scope === 'reopen' ? { businessId, workItemId, manifestRevision, requestId, deletedSessionId: input.deletedSessionId }
+    : scope === 'shared' ? payload : { ...payload, action: 'rebase' };
+  const { data, error } = await db.rpc(call, { a: actor, p });
+  const result = (scope === 'target' ? platformBasisResult : sharedBasisResult).safeParse(data);
+  if (error || !result.success || result.data.manifestRevision !== input.manifestRevision + 1) throw refused(call, error);
+  return result.data;
+}
+
+export async function requestCancellation(db: Db, actor: string, input: z.output<typeof cancelAttempt>) {
+  const call = 'growth_request_cancel';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  const result = cancelledRequest.safeParse(data);
+  if (error || !result.success || result.data.publicationId !== input.publicationId ||
+    result.data.revision !== input.revision + 1) throw refused(call, error);
+  return result.data;
+}
+
+export async function readBasisDetail(db: Db, actor: string, input: BasisDetailKey) {
+  const call = 'growth_basis_detail';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  const result = basisDetail.safeParse(data);
+  if (error || !result.success || result.data.workItemId !== input.workItemId || result.data.targetId !== input.targetId ||
+    result.data.previewHash !== input.previewHash) throw refused(call, error);
+  return result.data;
+}
+
+export async function readPlatformHistory(db: Db, actor: string, input: PlatformHistoryKey) {
+  const call = 'growth_platform_history';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  const result = platformHistory.safeParse(data);
+  if (error || !result.success || result.data.workItemId !== input.workItemId ||
+    result.data.targetId !== input.targetId || result.data.version !== input.version) throw refused(call, error);
+  return result.data;
+}
+
+export async function previewLegacyWork(db: Db, actor: string, input: z.output<typeof workBasisKey>) {
+  const call = 'growth_legacy_preview';
+  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, w: input.workItemId });
+  if (error?.message === 'GROWTH_VERSION_CONFLICT') {
+    // A conflict alone does not prove that this actor may enter the mapped work.
+    await readPreparation(db, actor, input);
+    return { businessId: input.businessId, workItemId: input.workItemId, mapped: true as const };
+  }
+  const result = legacyPreview.safeParse(data);
+  if (error || !result.success || result.data.workItemId !== input.workItemId ||
+    result.data.businessId !== input.businessId) throw refused(call, error);
+  return result.data;
+}
+
+export async function confirmLegacyWork(db: Db, actor: string, input: LegacyConfirm) {
+  const call = 'growth_map_direct';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  if (error || data?.workItemId !== input.workItemId) throw refused(call, error);
+  return { workItemId: input.workItemId };
+}
+
+export async function readCanvas(db: Db, actor: string, input: z.output<typeof workBasisKey>) {
+  const call = 'growth_work_canvas';
+  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, w: input.workItemId });
+  const view = workCanvas.safeParse(data);
+  if (error || !view.success || view.data.businessId !== input.businessId || view.data.workItemId !== input.workItemId) {
+    throw refused(call, error);
+  }
+  return view.data;
+}
+
+export async function targetAttempts(db: Db, actor: string, input: z.output<typeof attemptKey>) {
+  const call = 'growth_attempts';
+  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, w: input.workItemId, prior: input.prior });
+  const page = attemptPage.safeParse(data);
+  if (error || !page.success) throw refused(call, error);
+  return page.data;
+}
+
+export async function readTargetReceipt(db: Db, actor: string, input: z.output<typeof receiptKey>) {
+  const call = 'growth_target_receipt';
+  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, pid: input.publicationId });
+  const receipt = fullReceipt.safeParse(data);
+  if (error || !receipt.success || receipt.data.workItemId !== input.workItemId || receipt.data.publicationId !== input.publicationId) {
+    throw refused(call, error);
+  }
+  return receipt.data;
+}
+
+export async function previewCanvas(db: Db, actor: string, input: WorkStart) {
+  const call = 'growth_work_preview';
+  const { data, error } = await db.rpc(call, { a: actor, p: input });
+  const view = startPreview.safeParse(data);
+  if (error || !view.success || view.data.businessId !== input.businessId || view.data.slotId !== (input.slotId ?? null) ||
+    view.data.primary !== input.primary || view.data.title !== input.title || view.data.targets.length !== Object.keys(input.forms).length ||
+    view.data.targets.some(t => t.form !== input.forms[t.platform])) throw refused(call, error);
+  return view.data;
+}
+
+export async function createCanvas(db: Db, actor: string, input: z.output<typeof startCanvas>) {
+  const call = 'growth_work_create';
+  const { work, previewHash, requestId } = input;
+  const { data, error } = await db.rpc(call, { a: actor, p: { ...work, previewHash, requestId } });
+  const saved = createdWork.safeParse(data);
+  if (error || !saved.success) throw refused(call, error);
+  return saved.data;
+}
+
+export async function changeCanvas(db: Db, actor: string, input: CanvasCommand) {
+  const { op, ...payload } = input;
+  const call = {
+    target: 'growth_target_change', save: 'growth_platform_save', promote: 'growth_share_save', shared: 'growth_edit_shared',
+    sync: 'growth_sync_versions', confirm: 'growth_confirm_target', derive: 'growth_derive_work',
+  }[op];
+  const p = input.op === 'confirm' ? {
+    businessId: input.businessId, workItemId: input.workItemId, requestId: input.requestId, manifestRevision: input.manifestRevision,
+    targetId: input.targetId, targetRevision: input.targetRevision, selectedId: input.selectedId, batch: input.batch, kind: input.kind,
+  } : payload;
+  const { data, error } = await db.rpc(call, { a: actor, p });
+  const result = canvasResults[op].safeParse(data);
+  if (error || !result.success) throw refused(call, error);
+  const saved = result.data;
+  if (input.op === 'sync' && (!('versions' in saved) || saved.versions.length !== input.targets.length ||
+    !input.targets.every(t => saved.versions.some(v => t.targetId === v.targetId && v.revision === t.targetRevision + 1)))) {
+    throw refused(call, error);
+  }
+  if ((input.op === 'save' || input.op === 'target') &&
+    (!('revision' in saved) || saved.revision !== input.targetRevision + 1)) throw refused(call, error);
+  return saved;
 }

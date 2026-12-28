@@ -12,6 +12,10 @@ DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid;
  sl growth_plan_slots; ac opc_accounts; draft uuid; src uuid; n bigint; plan jsonb; made jsonb;
  plat text:=p->>'platform'; title text:=btrim(p->>'title'); w uuid;
 BEGIN
+ IF p?'forms' OR p?'previewHash' THEN
+  -- Refuse a newer command on the old RPC rather than silently discarding its account choices.
+  PERFORM growth_refuse('GROWTH_INPUT_INVALID');
+ END IF;
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
   PERFORM growth_position_lock(a,b);
   managed:=true;

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { closeAccount } from '../erasure-b2a/cases.mjs';
-import { fixtureSql, laterRedefinitions } from './fixtures.mjs';
+import { positionAndWorkSql } from '../platform-position/replay.mjs';
+import { fixtureSql } from './fixtures.mjs';
 
 const migrationPath = 'packages/db/migrations/0347_publish_monitor_account_add.sql';
 const db = await localDb(), c = db.client;
@@ -32,7 +33,7 @@ try {
   const catalogSql = fingerprint.slice(0, fingerprint.indexOf('-- FINAL')) + 'SELECT jsonb_object_agg(k,d ORDER BY k) v FROM grouped;';
   const before = await v(catalogSql);
   await c.query(read(migrationPath));
-  await c.query(read(laterRedefinitions('0347').find(p => p.endsWith('_platform_position.sql'))));
+  await c.query(positionAndWorkSql());
   assert.deepEqual(await v(catalogSql), before);
   report.checks.push('0347 and its account binding successor reapplication preserves the complete catalog');
 

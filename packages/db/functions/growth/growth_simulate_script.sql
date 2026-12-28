@@ -11,6 +11,8 @@ AS $function$
 DECLARE done jsonb; b uuid:=(p->>'businessId')::uuid; w uuid:=(p->>'workItemId')::uuid;
  sid uuid; topic text; opened jsonb; closed jsonb; saved jsonb; template text; config jsonb; tid bigint;
 BEGIN
+ IF EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=a AND o.work_item_id=w)
+  THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
  PERFORM 1 FROM opc_items i JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a
   WHERE i.work_item_id=w FOR NO KEY UPDATE OF i;
  IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
