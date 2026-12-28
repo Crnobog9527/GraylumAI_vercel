@@ -11,8 +11,11 @@ AS $function$
 DECLARE w uuid:=(p->>'workItemId')::uuid; b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; done jsonb;
  o growth_work_origins; trial growth_tries; plat text; g growth_goals; t growth_work_targets; refs uuid[]:='{}';
 BEGIN
- IF p-ARRAY['businessId','requestId','workItemId','manifestRevision','slotId','slotRevision','planRevision','targets','trial']<>'{}'
+ IF p-ARRAY['businessId','requestId','workItemId','manifestRevision','slotId','slotRevision','planRevision','targets','trial','reminderRevision','keepWork']<>'{}'
   OR jsonb_typeof(p->'targets') IS DISTINCT FROM 'object' OR NOT p?'trial' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ IF (p?'keepWork')<>(p?'reminderRevision') OR (p?'keepWork' AND
+   (jsonb_typeof(p->'keepWork')<>'boolean' OR jsonb_typeof(p->'reminderRevision')<>'number'
+    OR (p->>'reminderRevision')!~'^[1-9][0-9]{0,14}$')) THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  done:=growth_work_begin(a,p,'plan_direct');
  IF done IS NOT NULL THEN
   IF NOT EXISTS(SELECT FROM growth_plan_slots ps WHERE ps.actor_id=a AND ps.business_id=b AND ps.work_item_id=w
@@ -25,6 +28,7 @@ BEGIN
   WHERE ps.actor_id=a AND ps.business_id=b AND ps.id=(p->>'slotId')::uuid AND ps.state='open'
    AND ps.revision=(p->>'slotRevision')::int AND st.plan_revision=(p->>'planRevision')::int FOR UPDATE OF ps;
  IF NOT FOUND OR EXISTS(SELECT FROM growth_plan_slots WHERE work_item_id=w) THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ PERFORM growth_plan_snapshot(a,b,NULL,'{}',w);
  IF NOT (o.platform=ANY(sl.platforms)) OR NOT ((p->'targets')?&sl.platforms) OR (p->'targets')-sl.platforms<>'{}'
   THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  FOREACH plat IN ARRAY sl.platforms LOOP
@@ -45,7 +49,9 @@ BEGIN
   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  UPDATE growth_plan_slots SET state='taken',work_item_id=w,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id;
  UPDATE growth_tries SET target_work_item_id=w,target_slot_id=sl.id,revision=revision+1,updated_at=clock_timestamp() WHERE id=trial.id;
+ PERFORM growth_plan_absorb(a,b,w,sl.id,coalesce((p->>'reminderRevision')::bigint,1),coalesce((p->>'keepWork')::boolean,false));
+ SELECT * INTO STRICT sl FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid;
  UPDATE growth_work_origins SET revision=revision+1 WHERE work_item_id=w;
- RETURN growth_work_finish(a,p,'plan_direct',jsonb_build_object('slotId',sl.id,'revision',sl.revision+1,'workItemId',w),
+ RETURN growth_work_finish(a,p,'plan_direct',jsonb_build_object('slotId',sl.id,'revision',sl.revision,'workItemId',w),
   refs||ARRAY[sl.id,o.brand_version_id]);
 END $function$;

@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.growth_work_deleted()
 AS $function$
 DECLARE b uuid; r record; pubs uuid[];
 BEGIN
+ -- growth_position_erasure first scrubs history while the slot and trial IDs still exist.
+ -- content_erasure_confirm removes the UI row. Its parent no longer permits updates here.
  PERFORM growth_position_erasure(NEW.actor_id,ARRAY[NEW.id],ARRAY[]::uuid[]);
  SELECT ac.business_id INTO b FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE i.work_item_id=NEW.id;
  IF b IS NULL THEN RETURN NULL; END IF;
@@ -31,8 +33,8 @@ BEGIN
  -- The next step itself is gone: the change was never tried there and can be planned again.
  UPDATE growth_tries SET state='withdrawn',revision=revision+1,updated_at=clock_timestamp()
   WHERE state='accepted' AND (target_work_item_id=NEW.id OR target_slot_id IN (SELECT id FROM growth_plan_slots WHERE work_item_id=NEW.id));
- UPDATE growth_tries SET target_work_item_id=NULL WHERE target_work_item_id=NEW.id;
- UPDATE growth_plan_slots SET state='removed',work_item_id=NULL,title=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE work_item_id=NEW.id;
+ UPDATE growth_tries SET target_work_item_id=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE target_work_item_id=NEW.id;
+ UPDATE growth_plan_slots SET state='removed',work_item_id=NULL,title=NULL,direction=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE work_item_id=NEW.id;
  DELETE FROM growth_publications WHERE id=ANY(pubs);
  RETURN NULL;
 END $function$;

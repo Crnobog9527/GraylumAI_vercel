@@ -23,7 +23,7 @@ BEGIN
    FROM public.social_connections c WHERE c.business_id=b AND c.actor_id=a AND c.role='own'
     AND c.status<>'deleting' AND c.platform IN ('instagram','tiktok','youtube','x')
   ), slots AS (
-   SELECT * FROM public.growth_plan_slots WHERE actor_id=a AND business_id=b
+   SELECT * FROM public.growth_plan_slots WHERE actor_id=a AND business_id=b AND NOT undone_add
   ), publications AS (
    SELECT g.id,g.platform,g.work_item_id,g.post_id,g.state,g.simulated,g.revision,g.source,
     -- Unknown is not an actual. Bound it by the job's intended send time. If the

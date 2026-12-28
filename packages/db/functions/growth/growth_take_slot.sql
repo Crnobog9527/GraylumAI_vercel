@@ -10,11 +10,15 @@ CREATE OR REPLACE FUNCTION public.growth_take_slot(a uuid, p jsonb)
 AS $function$
 DECLARE done jsonb; b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; w uuid;
 BEGIN
+ IF p ?| ARRAY['keepWork','reminderRevision','targets','trial'] THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  PERFORM 1 FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE ac.actor_id=a
   AND ac.business_id=b AND i.work_item_id=(p->>'workItemId')::uuid FOR NO KEY UPDATE OF i;
  IF EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN PERFORM growth_position_lock(a,b); END IF;
  done:=growth_begin(a,p,'take_slot');
- IF done IS NOT NULL THEN RETURN done; END IF;
+ IF done IS NOT NULL THEN
+  PERFORM growth_copy_access(a,b,(done->>'workItemId')::uuid);
+  RETURN done;
+ END IF;
  w:=growth_work(a,b,(p->>'workItemId')::uuid);
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
   PERFORM report_membership_check(a);
@@ -41,6 +45,9 @@ BEGIN
   -- The same rule as when advice is accepted: the reviewed work itself, or one already out there, cannot be the next step.
   IF EXISTS(SELECT 1 FROM growth_tries t JOIN growth_publications g ON g.work_item_id=w AND g.platform=t.platform AND g.state IN ('published','unknown')
     WHERE t.target_slot_id=sl.id AND t.state='accepted') THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
+  IF growth_plan_locked(a,w) THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
+  IF EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND reminder_on IS NOT NULL)
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
   UPDATE growth_plan_slots SET state='taken',work_item_id=w,revision=revision+1,updated_at=clock_timestamp() WHERE id=sl.id RETURNING * INTO sl;
   -- The change planned for this step goes with the work that takes it, and the other way round.
   UPDATE growth_tries SET target_work_item_id=w,target_slot_id=sl.id,revision=revision+1,updated_at=clock_timestamp()

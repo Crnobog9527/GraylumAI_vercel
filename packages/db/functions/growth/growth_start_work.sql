@@ -12,7 +12,7 @@ DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid;
  sl growth_plan_slots; ac opc_accounts; draft uuid; src uuid; n bigint; plan jsonb; made jsonb;
  plat text:=p->>'platform'; title text:=btrim(p->>'title'); w uuid;
 BEGIN
- IF p?'forms' OR p?'previewHash' THEN
+ IF p ?| ARRAY['forms','previewHash','reminderRevision','keepWork','targets','trial'] THEN
   -- Refuse a newer command on the old RPC rather than silently discarding its account choices.
   PERFORM growth_refuse('GROWTH_INPUT_INVALID');
  END IF;
@@ -32,6 +32,8 @@ BEGIN
  SELECT * INTO sl FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid AND business_id=b AND actor_id=a FOR UPDATE;
  IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  IF sl.state<>'open' OR sl.revision IS DISTINCT FROM (p->>'expectedRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ IF managed AND EXISTS(SELECT FROM growth_tries WHERE target_slot_id=sl.id AND state='accepted' AND platform<>plat)
+ THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  IF plat IS NULL OR plat<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
  IF title IS NULL OR char_length(title) NOT BETWEEN 1 AND 160 THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  SELECT o.current_source_version_id,d.draft_id INTO src,draft FROM opc_businesses o

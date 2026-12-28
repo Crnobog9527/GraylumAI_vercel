@@ -8,6 +8,8 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ -- Capture links before any cascades or automatic trial withdrawals.
+ PERFORM growth_plan_erase(a,growth_plan_sources(a,projects,versions));
  -- Simulations have no external job. A deleted secondary account must not leave an orphaned pending lock.
  DELETE FROM growth_publications g USING growth_target_snapshots s
   WHERE g.actor_id=a AND g.simulated AND g.id=s.publication_id AND s.actor_id=a AND
