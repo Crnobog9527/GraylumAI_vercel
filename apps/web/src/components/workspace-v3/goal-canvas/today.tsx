@@ -4,27 +4,29 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AlertCircle, ArrowUpRight, Check, RotateCw } from 'lucide-react';
 import {
-  dayCommand, dayList, dayReceipt, routeProgress, type DayCommand, type DayList, type DayTask,
+  dayCommand, readDayList, dayReceipt, routeProgress, type DayCommand, type DayList, type DayTask,
 } from '@repo/api/src/shared/growth/dayTasks';
 import type { PlatformScope } from '../workspace-types';
+import { PlatformIcon } from '../platform-icon';
 import { displayDate, monthDay } from '../display-date';
 import s from './today.module.css';
 
 const platform = { instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok', x: 'X' };
 const action = { start: '接手选题', final: '定稿', schedule: '确认排期', publish: '核对发布', review: '做复盘' };
 const state = {
+  time_pending: '已发布，时间待核',
   open: '待处理', failed: '发布失败', paused: '改版暂停', unknown: '结果待查', await_review: '已发待复盘', done: '已完成',
 };
 const reason = {
-  no_date: '没有设置提醒', imminent: '即将到期', steps: '剩余步骤较多', soon: '三天内到期', later: '距提醒日超过三天',
+  no_date: '没有设置提醒', imminent: '即将提醒', steps: '剩余步骤较多', soon: '三天内提醒', later: '距提醒日超过三天',
 };
 const levels = ['P0', 'P1', 'P2'] as const;
 function explain(item: DayTask, today: string) {
   if (item.reason !== 'imminent' || !item.dueOn) return reason[item.reason];
-  return item.dueOn < today ? '已过提醒日' : item.dueOn === today ? '今天到期' : '明天到期';
+  return item.dueOn < today ? '已过提醒日' : item.dueOn === today ? '今天提醒' : '明天提醒';
 }
 type Api = {
-  read: () => Promise<unknown>;
+  read: (offset: number) => Promise<unknown>;
   apply: (request: DayCommand) => Promise<unknown>;
   receipt: (requestId: string) => Promise<unknown>;
 };
@@ -47,6 +49,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(true);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [stale, setStale] = useState(false);
   const [message, setMessage] = useState('');
   const request = useRef<string | null>(null);
   const lock = useRef(false);
@@ -62,7 +65,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
     setUnconfirmed(false);
     const service = api;
     const load = async () => {
-      const list = dayList.parse(await service.read());
+      const list = await readDayList(offset => service.read(offset));
       if (list.businessId !== businessId || list.global[0] !== list.selected[0]) throw new Error('scope');
       return list;
     };
@@ -73,9 +76,13 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
         else sessionStorage.removeItem(key);
       } catch { /* Keep the original request in this view when storage is unavailable. */ }
     };
+    let snapshot: DayList | undefined;
+    let writing = false;
     try {
       const before = edit && data ? data : await load();
       if (!mounted.current) return;
+      snapshot = before;
+      setStale(false);
       if (viewLatest) {
         remember(null);
         setMessage('已重新读取清单。上次操作结果未知，请以最新记录为准。');
@@ -95,13 +102,21 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
           setMessage('还没查到这次操作的结果，请稍后再核对。');
           return;
         }
-        dayReceipt.parse(result);
+        const recovered = dayReceipt.parse(result);
         remember(null);
-      } else {
+        if (recovered.day === before.day) {
+          const latest = await load();
+          if (mounted.current) setData(latest);
+          return;
+        }
+      }
+      // A receipt from yesterday settles that request only. Initialise today's list separately.
+      {
         const basis = { businessId, requestId: crypto.randomUUID(), day: before.day, zone: before.zone };
         const payload = dayCommand.parse(edit
           ? { ...basis, op: 'priority', taskKey: edit.item.taskKey, revision: edit.item.revision, level: edit.level }
           : { ...basis, op: 'sync' });
+        writing = true;
         remember(payload.requestId);
         const receipt = dayReceipt.parse(await service.apply(payload));
         if (!mounted.current) return;
@@ -117,8 +132,13 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
         || error.message === 'REPORT_MEMBERSHIP_REQUIRED'
       );
       if (refused) remember(null);
-      setData(undefined);
-      setMessage(request.current ? '这次操作的结果还没确认，请先核对。' : '任务已变化或暂时无法读取，请刷新。');
+      // Keep a readable snapshot if sync failed. Never reuse it on a denied read or revoked source.
+      const keep = writing && snapshot && (request.current || (error instanceof Error &&
+        ['GROWTH_VERSION_CONFLICT', 'REPORT_MEMBERSHIP_REQUIRED'].includes(error.message)));
+      setStale(!!keep);
+      setData(keep ? snapshot : undefined);
+      setMessage(request.current ? '这次操作的结果还没确认，请先核对。'
+        : keep ? '暂时无法同步，当前清单只读，请刷新。' : '任务已变化或暂时无法读取，请刷新。');
     } finally {
       lock.current = false;
       if (mounted.current) setBusy(false);
@@ -143,7 +163,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
   return <section className={s.today} aria-label="今日任务" aria-busy={busy}>
     <header>
       <h3>今日任务</h3>
-      {data && <small>{displayDate(data.day)} · {data.zone}</small>}
+      {data && <small>{displayDate(data.day)} · {data.zone === 'Asia/Shanghai' ? '上海时间' : data.zone}</small>}
       <button className={s.refresh} onClick={() => void update()} disabled={busy}>
         <RotateCw size={14} />{busy ? '读取中' : request.current && !readOnly ? '核对结果' : '刷新'}
       </button>
@@ -152,13 +172,13 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
     {unconfirmed && <button onClick={() => void update(undefined, true)}>返回查看最新清单</button>}
     {data && <>
       <div className={s.summary}>
-        <span>全部平台 <b>{data.global[1]} / {data.global[0]}</b></span>
+        <span>全部平台已完成 <b>{data.global[1]} / {data.global[0]}</b></span>
         {scope !== 'all' && <span>{platform[scope]} <b>{done} / {real.length}</b></span>}
-        {sims.length > 0 && <span>模拟 <b>{sims.filter(t => t.status === 'done').length} / {sims.length}</b></span>}
+        {sims.length > 0 && <span>模拟已完成 <b>{sims.filter(t => t.status === 'done').length} / {sims.length}</b></span>}
       </div>
-      {progress && <p className={s.route}>阶段路线 · {progress.denominator} 项
+      {progress && <p className={s.route}>全部平台阶段路线 · {progress.denominator} 项
         <progress max="100" value={progress.percent} aria-label="阶段路线" />{progress.percent}%</p>}
-      {!rows.length && <p>{readOnly && !data.recorded ? '今天还没有任务记录。' : '今天没有待办。'}</p>}
+      {!rows.length && <p>{!data.recorded ? '今天还没有任务记录。' : '今天没有待办。'}</p>}
       <ol>{shown.map(t => {
         const warning = t.status === 'failed' || t.status === 'paused';
         const finished = t.status === 'done';
@@ -168,11 +188,11 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
             <div className={s.meta}>
               {warning ? <AlertCircle size={14} /> : finished && <Check size={14} />}
               <strong>{state[t.status]}</strong>
-              {t.simulated && <span>模拟</span>}
-              {t.platforms.map(p => platform[p]).join(' · ')}
+              {t.simulated && <span className={s.sim}>模拟</span>}
+              {t.platforms.map(p => <span key={p}><PlatformIcon platform={p} size={13} />{platform[p]}</span>)}
             </div>
             <h4>{title}</h4>
-            <small>{finished ? action[t.node] + ' · ' + new Intl.DateTimeFormat('zh-CN', {
+            <small data-urgent={!finished && (t.manual ?? t.auto) === 'P0'}>{finished ? action[t.node] + ' · ' + new Intl.DateTimeFormat('zh-CN', {
               timeZone: data.zone, hour: '2-digit', minute: '2-digit',
             }).format(new Date(t.occurredAt!)) : <>
               {t.dueOn && monthDay(t.dueOn) + ' · '}自动 {t.auto} · {explain(t, data.day)}
@@ -180,7 +200,7 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
             </>}</small>
           </div>
           <div className={s.actions}>
-            {!finished && (readOnly ? <small>{t.manual ?? t.auto}</small> :
+            {!finished && (readOnly || stale ? <small>{t.manual ? '手动 ' + t.manual : '自动 ' + t.auto}</small> :
               <select aria-label={title + '优先级'} disabled={busy || !!request.current} value={t.manual ?? ''}
                 onChange={e => {
                   const level = levels.find(l => l === e.target.value) ?? null;
@@ -189,15 +209,15 @@ function TodayList({ actorId, businessId, scope, readOnly, api, open, route }: P
                 <option value="">{t.manual ? '恢复自动' : '自动 ' + t.auto}</option>
                 {levels.map(l => <option key={l} value={l}>手动 {l}</option>)}
               </select>)}
-            <button disabled={busy} onClick={() => open(t)}>
-              {finished ? '查看记录' : t.status === 'unknown' ? '查回结果' : warning ? '查看原因' : action[t.node]}
+            <button disabled={busy || stale || (!!request.current && !readOnly)} onClick={() => open(t)}>
+              {finished || t.status === 'time_pending' ? '查看记录' : t.status === 'unknown' ? '查回结果' : warning ? '查看原因' : action[t.node]}
               <ArrowUpRight size={14} />
             </button>
           </div>
         </li>;
       })}</ol>
       {rows.length > 3 && <button className={s.more} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? '收起' : '查看全部 ' + rows.length + ' 项'}
+        {expanded ? '收起' : '查看全部 ' + rows.length + ' 项' + (sims.length ? '（含模拟 ' + sims.length + ' 项）' : '')}
       </button>}
     </>}
   </section>;

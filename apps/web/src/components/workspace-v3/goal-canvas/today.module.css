@@ -41,9 +41,12 @@
 .info { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
 .info h4 { font-size: 15px; font-weight: 600; }
 .meta strong { font-weight: 600; margin-right: 4px; color: #50504b; }
-.meta span { color: #55407c; background: #ebe6f4; padding: 1px 5px; border-radius: 4px; }
+.meta span { display: inline-flex; align-items: center; gap: 4px; }
+.today [role=status] { background: #fff5dc; color: #704413; border-radius: 8px; padding: 10px; }
+.info small[data-urgent=true] { color: #944323; }
+.meta .sim { color: #7c550e; background: white; border: 1px dashed #bd944d; padding: 1px 5px; border-radius: 4px; }
 li[data-alert=true] { background: #fff3eb; }
 li[data-alert=true] :is(strong, svg, button) { color: #984020; }
-li[data-finished=true] :is(strong, svg) { color: #326b4b; }
+li[data-finished=true] .meta :is(strong, svg) { color: #326b4b; }
 .actions { display: grid; justify-items: end; flex-shrink: 0; gap: 5px; }
 .more { justify-self: center; }

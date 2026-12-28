@@ -21,18 +21,27 @@ const fixture = `
     ['done','publish','用一块泥做一只碗',['instagram'],'P2'],
   ].map(([status,node,label,platforms,auto],i)=>({
     taskKey:'key/'+i,slotId:uuid(10+i),workId:node==='start'?null:uuid(20+i),stageId:uuid(3),
-    publicationId:['publish','review'].includes(node)?uuid(30+i):null,revision:1,manual:null,
+    publicationId:['publish','review'].includes(node)?uuid(30+i):null,revision:1,manual:i===0&&location.search.includes('readonly')?'P2':null,
     dueOn:auto==='P2'?null:auto==='P0'?'2026-12-29':'2026-12-31',reason:auto==='P2'?'no_date':auto==='P0'?'imminent':'soon',
     remaining:2,node,platforms,status,label,auto,simulated:i===6,occurredAt:status==='done'?'2026-12-28T02:15:00Z':null,
   }));
+  const recover=location.search.includes('recover');
+  if (recover) sessionStorage.setItem('today/'+actorId+'/'+businessId,uuid(88));
+  if (location.search.includes('timing')) tasks[3].status='time_pending';
   const rank=t=>['failed','paused'].includes(t.status)?0:t.status==='done'?2:1;
   const api = {
-    read: async()=>({businessId,day:'2026-12-28',zone:'Asia/Shanghai',recorded:true,
+    read: async()=>recover&&!demo.synced ?
+      {snapshot:'a'.repeat(64),nextOffset:null,businessId,day:'2026-12-28',zone:'Asia/Shanghai',recorded:false,global:[0,0],selected:[0,0],simulated:[0,0],tasks:[]} :
+      ({snapshot:'a'.repeat(64),nextOffset:null,businessId,day:'2026-12-28',zone:'Asia/Shanghai',recorded:true,
       global:[6,1],selected:[6,1],simulated:[1,1],tasks:[...tasks].sort((x,y)=>
         rank(x)-rank(y)||(x.manual??x.auto).localeCompare(y.manual??y.auto)||x.taskKey.localeCompare(y.taskKey))}),
     apply: async p=>{
       demo.writes.push(p);
-      if (p.op==='sync') return {op:p.op,day:p.day};
+      if (p.op==='sync') {
+        if(location.search.includes('refused')) throw Error('GROWTH_VERSION_CONFLICT');
+        demo.synced=true;
+        return {op:p.op,day:p.day};
+      }
       const t=tasks.find(x=>x.taskKey===p.taskKey);
       if (demo.conflict || t.revision!==p.revision) throw Error('GROWTH_VERSION_CONFLICT');
       t.manual=p.level;
@@ -40,7 +49,7 @@ const fixture = `
       if (demo.lost) {demo.pending={id:p.requestId,result};throw Error('offline')}
       return result;
     },
-    receipt: async id=>{demo.reads.push(id);return demo.pending?.id===id?demo.pending.result:null},
+    receipt: async id=>{demo.reads.push(id);if(recover)return {op:'sync',day:'2026-12-27'};return demo.pending?.id===id?demo.pending.result:null},
   };
   function Demo() {
     const [scope,setScope]=state('all');
@@ -53,10 +62,10 @@ const fixture = `
       item && el('dialog',{ref:d=>{if(d&&!d.open)d.showModal()},onClose:()=>open(null),
         style:{margin:'auto',borderRadius:14,padding:28,maxWidth:440}},
         el('h3',null,item.label),el('p',{style:{margin:'12px 0'}},
-          ({unknown:'发布结果仍待查，请勿重复发布。',failed:'平台未发布成功。',paused:'已排期的版本和当前稿不同。',
+          ({time_pending:'平台已确认发布，尚未取得发布时间。',unknown:'发布结果仍待查，请勿重复发布。',failed:'平台未发布成功。',paused:'已排期的版本和当前稿不同。',
             done:'已保存完成记录。',open:'等待接手选题。',await_review:'已发布，等待复盘。'})[item.status]),
         el('small',null,'隔离预览 · ',item.platforms.join(' / '),' · ',item.publicationId||item.slotId),
-        el('button',{style:{display:'block',marginTop:18,cursor:'pointer'},onClick:()=>open(null)},'返回清单')));
+        el('button',{style:{display:'block',marginTop:18,cursor:'pointer'},onClick:event=>event.currentTarget.closest('dialog').close()},'返回清单')));
   }
   document.getElementById('root').hidden=true;
   document.body.style.background='#f7f7f5';
@@ -89,8 +98,8 @@ it('keeps warnings first, restores auto priority, drills into one receipt and fi
   try {
     const rows = main.locator('li');
     const failed = rows.filter({ hasText: '发布失败' });
-    await ui(main).toContainText('全部平台 1 / 6');
-    await ui(main).toContainText('模拟 1 / 1');
+    await ui(main).toContainText('全部平台已完成 1 / 6');
+    await ui(main).toContainText('模拟已完成 1 / 1');
     await ui(main).toContainText('75%');
     await failed.locator('select').selectOption('P2');
     await ui(failed.locator('select')).toHaveValue('P2');
@@ -99,18 +108,19 @@ it('keeps warnings first, restores auto priority, drills into one receipt and fi
     await ui(failed).toContainText('自动 P1');
     await failed.locator('select').selectOption('');
     await ui(failed.locator('select')).toHaveValue('');
-    await click('查看全部 7 项');
+    await click('查看全部 7 项（含模拟 1 项）');
     await ui(rows).toHaveCount(7);
     await click('查回结果');
     await ui(page.getByRole('dialog')).toContainText('窑炉里的颜色变化');
     await ui(page.getByRole('dialog')).toContainText('000000000033');
-    await click('返回清单');
+    await page.getByRole('button', { name: '返回清单' }).press('Enter');
+    await ui(main.getByRole('button', { name: '查回结果' })).toBeFocused();
     await click('YouTube');
     await ui(main).toContainText('YouTube 1 / 4');
     await click('Instagram');
     await ui(main).toContainText('Instagram 0 / 3');
     await click('全部');
-    await ui(main).toContainText('全部平台 1 / 6');
+    await ui(main).toContainText('全部平台已完成 1 / 6');
     await click('收起');
     await ui(rows).toHaveCount(3);
     expect(await page.evaluate('window.todayDemo.writes.map(x=>x.level??null)')).toEqual([null, 'P2', null]);
@@ -155,9 +165,33 @@ it('only reads on a read-only visit and refresh', async () => {
   const { main, page, click, close, errors } = await preview('?readonly');
   try {
     await ui(main.locator('select')).toHaveCount(0);
+    await ui(main.locator('li').filter({ hasText: '发布失败' })).toContainText('手动 P2');
+    await ui(main).toContainText('明天提醒');
+    await ui(main).not.toContainText('到期');
     await click('刷新');
-    await click('查看全部 7 项');
+    await click('查看全部 7 项（含模拟 1 项）');
     expect(await page.evaluate('window.todayDemo.writes')).toEqual([]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+it('syncs the new day after recovering a previous day and keeps readable warnings when sync is refused', async () => {
+  const recovered = await preview('?recover');
+  try {
+    expect(await recovered.page.evaluate('window.todayDemo.reads.length')).toBe(1);
+    expect(await recovered.page.evaluate('window.todayDemo.writes.map(p=>p.day)')).toEqual(['2026-12-28']);
+    await ui(recovered.main).toContainText('全部平台已完成 1 / 6');
+  } finally { await recovered.close(); }
+  const refused = await preview('?refused');
+  try {
+    await ui(refused.main).toContainText('发布失败');
+    await ui(refused.main).toContainText('当前清单只读');
+    await ui(refused.main.locator('select')).toHaveCount(0);
+  } finally { await refused.close(); }
+  const timing = await preview('?timing');
+  try {
+    await timing.click('查看全部 7 项（含模拟 1 项）');
+    await ui(timing.main).toContainText('已发布，时间待核');
+    await ui(timing.main).not.toContainText('查回结果');
+  } finally { await timing.close(); }
+}, 20000);

@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS public.growth_day_tasks (
  reason text NOT NULL CHECK(reason IN ('no_date','imminent','steps','soon','later')),
  manual_level text CHECK(manual_level IN ('P0','P1','P2')),
  revision bigint NOT NULL DEFAULT 1 CHECK(revision>0), included_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- status text NOT NULL CHECK(status IN ('open','failed','paused','unknown','await_review','done','withdrawn','replaced')),
+ status text NOT NULL CHECK(status IN ('open','failed','paused','unknown','time_pending','await_review','done','withdrawn','replaced')),
  event_id uuid, event_version bigint, occurred_at timestamptz,
  CHECK(CASE WHEN status='done' THEN event_id IS NOT NULL AND event_version IS NOT NULL AND event_version>0
   AND occurred_at IS NOT NULL AND occurred_at>=day_start AND occurred_at<day_end
@@ -41,7 +41,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.growth_day_scope(a uuid,b uuid,at_time timestamptz)
 RETURNS TABLE(sid uuid,tz text,day date) LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
-DECLARE cfg jsonb;
+DECLARE cfg jsonb; last_day public.growth_day_tasks;
 BEGIN
  BEGIN
   SELECT value::jsonb INTO cfg FROM public.system_settings WHERE key='workspace_v3';
@@ -62,6 +62,14 @@ BEGIN
  ) x ORDER BY CASE WHEN x.t BETWEEN x.starts_on AND x.starts_on+27 THEN 0 WHEN x.t<x.starts_on THEN 1 ELSE 2 END,
    CASE WHEN x.t<x.starts_on THEN x.number ELSE -x.number END LIMIT 1;
  tz:=coalesce(tz,'UTC'); day:=(at_time AT TIME ZONE tz)::date;
+ -- A new stage may switch zones mid-day. Do not split an already opened day or reuse its date.
+ SELECT * INTO last_day FROM public.growth_day_tasks t WHERE t.actor_id=a AND t.business_id=b
+   AND t.day_start<=at_time ORDER BY t.local_day DESC LIMIT 1;
+ IF FOUND THEN
+  IF at_time<last_day.day_end THEN tz:=last_day.zone; day:=last_day.local_day;
+  ELSIF day<=last_day.local_day THEN day:=last_day.local_day+1;
+  END IF;
+ END IF;
  RETURN NEXT;
 END $$;
 

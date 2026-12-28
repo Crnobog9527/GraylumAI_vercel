@@ -8,7 +8,7 @@ import {brand} from '../platform-position/delivery.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
 registerHooks({resolve:(name,ctx,next)=>next(name==='./platforms' && ctx.parentURL?.endsWith('/growth/dayTasks.ts') ? name+'.ts' : name,ctx)});
-const {dayCommand,dayList,dayReceipt}=await import('../../../api/src/shared/growth/dayTasks.ts');
+const {dayCommand,readDayList,dayReceipt}=await import('../../../api/src/shared/growth/dayTasks.ts');
 const db=await localDb();
 const c=db.client;
 const q=(s,args=[])=>c.query(s,args);
@@ -21,7 +21,7 @@ try {
   await q(read('packages/db/tests/erasure-b2a/fixture.sql'));
   await q(read('packages/db/tests/content-erasure/fixture.sql')
     .replace("gen_random_uuid(),'{}',repeat('b'",`gen_random_uuid(),'{"files":[{"path":"report.md"}]}',repeat('b'`));
-  const {actor:a,business:businessId,first,yt}=await brand(c);
+  const {actor:a,business:businessId,first,yt,draft}=await brand(c);
   const b=businessId;
   await q("update profiles set membership_level='gold' where id=$1",[a]);
   await q("select set_config('request.jwt.claim.sub',$1,false)",[a]);
@@ -41,7 +41,7 @@ try {
   for(const n of [1,2,3,4]) changes.push({op:'add',slotId:id(),slot:{
     plannedOn:await date(n),platforms:n===1?['instagram','youtube']:[n===2?'instagram':'youtube'],title:'Private topic',direction:null}});
   await write('save_slots',{stageId,expectedPlanRevision:0,changes});
-  const list=async(platform=null,history=null)=>dayList.parse(await rpc(c,'growth_day_read',a,b,platform,history));
+  const list=async(platform=null,history=null)=>readDayList(offset=>rpc(c,'growth_day_read',a,b,platform,history,offset));
   const request=(op='sync')=>({businessId,day,zone:'UTC',op,requestId:id()});
   const sync=(p=request(),conn=c)=>call('day_apply',p,conn);
   const priority=(t,level)=>({...request('priority'),taskKey:t.taskKey,revision:t.revision,level});
@@ -60,14 +60,49 @@ try {
   await sync(init);
   const initial=await list();
   assert.deepEqual(initial.global,[4,0]);
-  assert.deepEqual(initial.tasks.map(t=>t.auto),['P0','P1','P1','P2']);
+  assert.deepEqual(initial.tasks.map(t=>t.auto),['P0','P0','P1','P2']);
   assert.deepEqual((await list('instagram')).selected,[2,0]);
   assert.deepEqual((await list('youtube')).selected,[3,0]);
+  const single=initial.tasks.find(t=>t.slotId===changes[1].slotId);
+  assert.equal(single.remaining,5);
+  assert.equal(single.reason,'steps');
+  await q('begin');
+  await q("update growth_stages set time_zone='America/Los_Angeles' where id=$1",[stageId]);
+  assert.equal((await list()).zone,'UTC');
+  await sync();
+  await sync(priority(single,'P2'));
+  assert.equal((await list()).tasks.find(t=>t.taskKey===single.taskKey).manual,'P2');
+  const next=await one("select day::text,tz from growth_day_scope($1,$2,(select max(day_end) from growth_day_tasks))",[a,b]);
+  assert.equal(next.day,await date(1));
+  assert.equal(next.tz,'America/Los_Angeles');
+  await q('rollback');
+  await q('begin');
+  const add={action:'add',platform:'threads',account:'th'};
+  await write('position_confirm',{change:add,previewHash:(await readPos(add)).previewHash});
+  const account=await one("select * from opc_accounts where actor_id=$1 and business_id=$2 and platform='threads'",[a,b]);
+  const legacy=await rpc(c,'opc_save_plan',a,draft,id(),0,first.versionId,JSON.stringify([{
+    id:id(),title:'Old',brief:'x',day,platform:'threads',account:account.account_key,contentType:'image_text'}]));
+  await rpc(c,'opc_handoff_b1',a,draft,id(),legacy.planId,JSON.stringify([{
+    platform:'threads',account:account.account_key,expectedRevision:account.revision}]));
+  await sync();
+  assert.deepEqual((await list()).global,[4,0]);
+  await q('rollback');
   assert.equal(initial.tasks[0].label,'Private topic');
   assert.equal(await value("select bool_or(to_jsonb(t)::text like '%Private topic%') from growth_day_tasks t"),false);
   assert.deepEqual(await sync(init),{day,op:'sync'});
   await sync();
   assert.deepEqual(await list(),initial);
+  await q('begin');
+  await q(`insert into growth_plan_slots(id,actor_id,business_id,stage_id,platforms,planned_on,title)
+    select gen_random_uuid(),$1,$2,$3,array['youtube'],$4,repeat('题',200) from generate_series(1,196)`,[a,b,stageId,day]);
+  await sync();
+  const page=await rpc(c,'growth_day_read',a,b,null,null);
+  assert.equal(page.nextOffset,80);
+  assert.deepEqual(page.global,[200,0]);
+  assert.equal((await list()).tasks.length,200);
+  await sync(priority(page.tasks[0],'P2'));
+  await assert.rejects(readDayList(offset=>offset?rpc(c,'growth_day_read',a,b,null,null,offset):page),/VERSION_CONFLICT/);
+  await q('rollback');
   const start=async(i,platform)=>write('start_work',{platform,bindingId:goals.find(g=>g.platform===platform).bindingId,
     slotId:changes[i].slotId,expectedRevision:1,title:'New work'});
   const {workItemId:w}=await start(0,'youtube');
@@ -162,6 +197,11 @@ try {
     (select count(*) from social_connections where actor_id=$1))`,[a]);
   const manuscript=async(version,status='final')=>value(`insert into opc_content_versions(actor_id,work_item_id,kind,version,status,body,request_id)
     values($1,$2,'script',$3,$4,'private manuscript',gen_random_uuid()) returning id`,[a,w,version,status]);
+  await q('begin');
+  const solo=await start(2,'youtube');
+  await sync();
+  assert.equal((await find('final',solo.workItemId)).remaining,4);
+  await q('rollback');
   const body=await manuscript(1);
   const copy=await write('save_copy',{workItemId:w,expectedVersion:0,title:'Private copy'});
   await setting(false);
@@ -186,11 +226,45 @@ try {
   await sync();
   const prep=await find('schedule',w);
   assert.equal(prep.status,'open');
+  assert.equal(prep.remaining,3);
+  // Keep yesterday's open tasks, then deliver evidence after the last read.
+  await q('begin');
+  const previous=await date(-1);
+  const delayed=await makeJob();
+  await q("update social_publish_jobs set state='scheduled',provider_post_id='delayed' where id=$1",[delayed.jobId]);
+  await q("update social_publish_jobs set state='unknown' where id=$1",[delayed.jobId]);
+  await q(`insert into social_posts(actor_id,connection_id,source,platform_post_id,provider_publish_id,posted_at)
+    values($1,$2,'postforme','delayed','delayed',date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'-interval '12 hours')`,[a,connection]);
+  await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',day_end=day_end-interval '1 day',
+    occurred_at=occurred_at-interval '1 day'`);
+  await q("update social_publish_jobs set schedule_confirmed_at=now()-interval '1 day' where id=$1",[delayed.jobId]);
+  await sync();
+  const yesterday=await list(null,previous);
+  assert.equal(yesterday.tasks.filter(t=>t.publicationId===delayed.pub && t.status==='done').length,2);
+  assert.ok(!yesterday.tasks.some(t=>t.taskKey===prep.taskKey));
+  await q("update social_posts set posted_at=posted_at-interval '17 seconds' where provider_publish_id='delayed'");
+  await manuscript(2,'draft');
+  await q("update growth_plan_slots set state='skipped' where id=$1",[changes[1].slotId]);
+  await q("update growth_plan_slots set platforms=array['youtube','instagram'] where id=$1",[changes[2].slotId]);
+  await sync();
+  const corrected=await list(null,previous);
+  assert.deepEqual(corrected.global,yesterday.global);
+  const time=x=>Date.parse(x.tasks.find(t=>t.publicationId===delayed.pub && t.node==='publish').occurredAt);
+  assert.equal(time(yesterday)-time(corrected),17000);
+  assert.equal((await list(null,await date(-2))).recorded,false);
+  await q('rollback');
   const {jobId,pub}=await makeJob();
   await q("update social_publish_jobs set state='scheduled',provider_post_id='day_post' where id=$1",[jobId]);
   await sync();
   assert.equal((await find('schedule',pub)).status,'done');
   assert.equal(await value('select status from growth_day_tasks where task_key=$1',[prep.taskKey]),'replaced');
+  assert.equal((await find('publish',pub)).remaining,2);
+  await q('begin');
+  await q("update social_publish_jobs set state='completed',results=$2 where id=$1",[jobId,JSON.stringify({[connection]:{status:'published'}})]);
+  await sync();
+  assert.equal((await find('publish',pub)).status,'time_pending');
+  assert.equal((await find('review',pub)).remaining,1);
+  await q('rollback');
   const secondBody=await manuscript(2);
   await sync();
   const paused=await find('publish',pub);
@@ -201,10 +275,20 @@ try {
   await sync();
   await sync(priority(await find('publish',pub),'P2'));
   assert.equal((await list()).tasks[0].status,'failed');
+  await q('begin');
+  const info=await readPos({action:'read'});
+  const {step,field,schema}=info.fields[1];
+  const renew={action:'brand',sourceId:info.brandId,include:[],reviewed:true,overrides:{fields:[{step,field,schema,value:'New direction'}]}};
+  await write('position_confirm',{change:renew,previewHash:(await readPos(renew)).previewHash});
+  await sync();
+  assert.equal((await find('publish',pub)).status,'failed');
+  await q('rollback');
   const unknown=await makeJob();
   await q("update social_publish_jobs set state='unknown',provider_post_id='late_post' where id=$1",[unknown.jobId]);
   await sync();
   assert.equal((await find('publish',unknown.pub)).status,'unknown');
+  assert.equal(await find('publish',pub),undefined);
+  assert.equal(await value("select status from growth_day_tasks where publication_id=$1 and node='publish'",[pub]),'replaced');
   await q('begin');
   await q(`update growth_day_tasks set local_day=local_day-1,day_start=day_start-interval '1 day',day_end=day_end-interval '1 day'
     where publication_id=$1`,[unknown.pub]);
@@ -227,6 +311,10 @@ try {
   const review=await find('review',published);
   assert.equal(review.status,'await_review');
   assert.equal((await find('publish',published)).status,'done');
+  assert.equal((await find('publish',pub)).status,'failed'); // different manuscript batch
+  await write('record_publication',{...manual,publishedAt:await value('select clock_timestamp()::text'),contentVersionId:body});
+  await sync();
+  assert.equal(await find('publish',pub),undefined);
   await write('decide_review',{publicationId:published,decision:'rejected',variable:'title',change:'调整标题',metric:'views',basis:{}});
   const before=await ledger();
   await sync();

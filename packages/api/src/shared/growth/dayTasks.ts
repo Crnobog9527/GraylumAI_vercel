@@ -11,20 +11,25 @@ const priority = z.enum(['P0', 'P1', 'P2']);
 const count = z.int().nonnegative();
 const totals = z.tuple([count, count]).refine(([total, done]) => done <= total);
 const task = z.strictObject({
-  taskKey: key, label: z.string().max(200).nullable(),
+  taskKey: key, label: z.string().refine(text => Array.from(text).length <= 200).nullable(),
   node: z.enum(['start', 'final', 'schedule', 'publish', 'review']),
   platforms: z.array(z.enum(GROWTH_PLATFORMS)).min(1).max(4).refine(p => new Set(p).size === p.length),
   revision, slotId: id.nullable(), workId: id.nullable(), publicationId: id.nullable(), stageId: id.nullable(),
   dueOn: day.nullable(), auto: priority, manual: priority.nullable(),
   reason: z.enum(['imminent', 'soon', 'steps', 'later', 'no_date']), remaining: z.int().positive(),
-  status: z.enum(['open', 'failed', 'paused', 'unknown', 'await_review', 'done']),
+  status: z.enum(['open', 'failed', 'paused', 'unknown', 'time_pending', 'await_review', 'done']),
   simulated: z.boolean(), occurredAt: z.iso.datetime({ offset: true }).nullable(),
 }).refine(t => (t.status === 'done') === !!t.occurredAt && (t.node === 'start' ? !!t.slotId : !!t.workId)
   && (!['publish', 'review'].includes(t.node) || !!t.publicationId));
 
-export const dayList = z.strictObject({
+const listScope = {
   businessId: id, day, zone, recorded: z.boolean(), global: totals, selected: totals, simulated: totals,
-  tasks: z.array(task).max(600),
+};
+const dayPage = z.strictObject({
+  ...listScope, tasks: z.array(task).max(80), snapshot: z.string().regex(/^[a-f0-9]{64}$/), nextOffset: count.nullable(),
+});
+export const dayList = z.strictObject({
+  ...listScope, tasks: z.array(task),
 }).refine(data => {
   if (new Set(data.tasks.map(t => t.taskKey)).size !== data.tasks.length) return false;
   return [false, true].every(simulated => {
@@ -53,4 +58,20 @@ export function routeProgress(steps: ReadonlyArray<{ done: number; total: number
   if (!active.length) return null;
   const ratio = active.reduce((sum, s) => sum + Math.min(1, Math.max(0, s.done / s.total)), 0) / active.length;
   return { percent: Math.floor(100 * ratio), denominator: active.length };
+}
+
+// Each RPC is bounded. Refuse a mixed list if a write or a revocation changed its membership or order between pages.
+export async function readDayList(read: (offset: number) => Promise<unknown>): Promise<DayList> {
+  const { snapshot, nextOffset, tasks, ...header } = dayPage.parse(await read(0));
+  let offset = nextOffset;
+  const total = header.selected[0] + header.simulated[0];
+  while (offset !== null) {
+    if (offset !== tasks.length || offset >= total || offset % 80 || offset === 0) throw new Error('GROWTH_INPUT_INVALID');
+    const page = dayPage.parse(await read(offset));
+    if (page.snapshot !== snapshot || page.day !== header.day || page.businessId !== header.businessId || page.zone !== header.zone
+      || (page.nextOffset !== null && page.nextOffset <= offset)) throw new Error('GROWTH_VERSION_CONFLICT');
+    tasks.push(...page.tasks);
+    offset = page.nextOffset;
+  }
+  return dayList.parse({ ...header, tasks });
 }
