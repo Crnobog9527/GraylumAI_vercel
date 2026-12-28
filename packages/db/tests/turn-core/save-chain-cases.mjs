@@ -28,6 +28,46 @@ export async function saveChainCases(t){
  const latest=async(w,kind)=>Number(await one('select coalesce(max(version),0) v from opc_content_versions where work_item_id=$1 and kind=$2',[w.item,kind]));
  const sourceOf=id=>one('select source_content_id v from opc_content_versions where id=$1',[id]);
 
+ // Combined replies save two distinct sections, even across a continuation. Never fall back to an older storyboard.
+ {
+  const w=await workspace();
+  const script=await save(w,{kind:'script',id:await reply(w,{text:'SCRIPT'}),expected:await latest(w,'script')});
+  const workSources=[{kind:'script',contentId:script.id}];
+  for(const [name,storyHeading,editHeading,advice='cut '+name] of [
+   ['first','## 分镜','## 剪辑建议'],['second','### 分镜','### 剪辑建议'],
+   ['bold','**分镜**','**剪辑建议**'],['table','## 分镜表','## 剪辑建议'],
+   ['A\n### 分镜表\nB','## 分镜','## 剪辑建议'],
+   ['A\n**分镜表**\nB','## 分镜','## 剪辑建议'],
+   ['A\n**分镜表**：\nB','## 分镜','## 剪辑建议'],
+   ['A','## 分镜','## 剪辑建议','cut\n**分镜**\nC'],
+   ['A\n#### 分镜表\nB','### 分镜','### 剪辑建议'],
+   ['colon','**分镜：**','**剪辑建议：**']
+  ]){
+   const first=await reply(w,{text:storyHeading+'\n'+name+'\n\n'+editHeading.slice(0,-2),cut:true,extra:{workSources}});
+   const last=await reply(w,{text:editHeading.slice(-2)+'\n'+advice,extra:{continueOf:Number(first)}});
+   const op={kind:'editing',id:last,expected:await latest(w,'editing'),request:randomUUID()};
+   await assert.rejects(save(w,op),/OPC_CONTENT_SOURCE/);
+   const story=await save(w,{kind:'storyboard',id:first,expected:await latest(w,'storyboard')});
+   assert.equal(story.body,name);
+   assert.equal(await sourceOf(story.id),script.id);
+   const edit=await save(w,op);
+   assert.equal(edit.body,advice);
+   assert.equal(await sourceOf(edit.id),story.id);
+   assert.deepEqual(await save(w,op),edit);
+   workSources[1]={kind:'storyboard',contentId:story.id};
+  }
+  const partial=await reply(w,{text:'## 分镜\nready\n## 剪辑建议',cut:true,extra:{workSources}});
+  const story=await save(w,{kind:'storyboard',id:partial,expected:await latest(w,'storyboard')});
+  assert.equal(story.body,'ready');
+  await assert.rejects(save(w,{kind:'editing',id:partial,expected:await latest(w,'editing')}),/OPC_CONTENT_INVALID/);
+  const tail=await reply(w,{text:'\nfinish',extra:{continueOf:Number(partial)}});
+  const edit=await save(w,{kind:'editing',id:tail,expected:await latest(w,'editing')});
+  assert.equal(await sourceOf(edit.id),story.id);
+  for(const text of ['## 剪辑建议\nB\n## 分镜\nA','## 分镜\nA\n## 剪辑建议\nB\n## 剪辑建议\nC']){
+   const id=await reply(w,{text,extra:{workSources}});
+   await assert.rejects(save(w,{kind:'editing',id,expected:await latest(w,'editing')}),/OPC_CONTENT_INVALID/);
+  }
+ }
  // Cut, continued, cut again, continued again: saved from any part, the storyboard is the whole text in order, from the script the
  // first part was given; a refused continuation in between and a later ordinary reply are not part of it.
  {

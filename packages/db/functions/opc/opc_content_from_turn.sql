@@ -10,6 +10,9 @@ CREATE OR REPLACE FUNCTION public.opc_content_from_turn(p_actor_id uuid, p_work_
 AS $function$
 DECLARE scoped growth_work_origins; approved growth_platform_versions; i opc_items;s runtime_sessions;t turns;c opc_content_versions;n bigint;source opc_content_versions;body text;frozen uuid;
   head turns;step turns;chain bigint[];k integer;
+  sections text[]; story_body text;
+  story_heading constant text:='(?n)^[[:blank:]]*(?:#{1,6}[[:blank:]]+(?:\*\*)?|\*\*)分镜(?:表|脚本)?[：:]?(?:\*\*)?[：:]?[[:blank:]]*\r?$';
+  edit_heading constant text:='(?n)^[[:blank:]]*(?:#{1,6}[[:blank:]]+(?:\*\*)?|\*\*)剪辑建议[：:]?(?:\*\*)?[：:]?[[:blank:]]*\r?$';
 BEGIN
  SELECT * INTO scoped FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id;
  IF FOUND THEN
@@ -65,6 +68,25 @@ BEGIN
   -- save needs is the frozen source. The single workSource of a turn that chose a derived method is read as before.
   frozen:=coalesce((SELECT (e->>'contentId')::uuid FROM jsonb_array_elements(CASE WHEN jsonb_typeof(head.policy->'workSources')='array' THEN head.policy->'workSources' ELSE '[]'::jsonb END) e
    WHERE e->>'kind'=CASE p_kind WHEN 'storyboard' THEN 'script' ELSE 'storyboard' END LIMIT 1),frozen);
+  -- Parse standalone section headings only after joining continuations. Never infer intent from the user message.
+  IF head.policy ? 'workSources' AND body ~ story_heading AND body ~ edit_heading THEN
+    -- A storyboard can itself contain a "分镜表" subheading. Keep it and any storyboard references in the advice.
+    sections:=regexp_split_to_array(body,edit_heading);
+    IF cardinality(sections)<>2 OR sections[1] !~ story_heading THEN RAISE EXCEPTION 'OPC_CONTENT_INVALID'; END IF;
+    story_body:=btrim(substr(sections[1],regexp_instr(sections[1],story_heading,1,1,1)),E' \n\t\r');
+    body:=CASE p_kind WHEN 'storyboard' THEN story_body ELSE btrim(sections[2],E' \n\t\r') END;
+    IF story_body='' OR body='' THEN
+     RAISE EXCEPTION 'OPC_CONTENT_INVALID';
+    END IF;
+    IF p_kind='editing' THEN
+     -- No fallback to a storyboard from before this reply. Replaying a request keeps its original version.
+     SELECT v.id INTO frozen FROM opc_content_versions v
+      WHERE v.actor_id=p_actor_id AND v.work_item_id=p_work_item_id AND v.kind='storyboard'
+       AND v.turn_id=ANY(chain) AND v.body=story_body AND v.erased_at IS NULL
+      ORDER BY (v.id=(SELECT e.source_content_id FROM opc_content_versions e
+       WHERE e.actor_id=p_actor_id AND e.request_id=p_request_id AND e.kind='editing')) DESC, v.version DESC LIMIT 1;
+    END IF;
+  END IF;
   IF p_source_content_id IS NULL THEN p_source_content_id:=frozen;
   ELSIF p_source_content_id IS DISTINCT FROM frozen THEN RAISE EXCEPTION 'OPC_CONTENT_SOURCE';
   END IF;
