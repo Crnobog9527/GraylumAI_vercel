@@ -58,8 +58,8 @@ async function setup(account: { credits?: number; typicalUsd?: string } = {}) {
   await db.query('insert into profiles(id,credits) values($1,$2)', [actor, credits]);
   await db.query(`insert into credit_transactions(user_id,amount,type,ledger_type,reason_code,source_type,idempotency_key,balance_before,balance_after)
     values($1,$3::int,'addition','grant','opening_grant','system',$2,0,$3::int)`, [actor, 'opening_grant:' + actor, credits]);
-  await db.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2,$3,$4,'{}')",
-    [session, actor, JSON.stringify({ kind: 'positioning_draft', probe: randomUUID() }), randomUUID()]);
+  await db.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2," +
+    "jsonb_build_object('kind','positioning_draft','draftId',bill2_create_draft($2)),$3,'{}')", [session,actor,randomUUID()]);
   const { pricing } = pricingConfig(MODEL, ROUTE, '0.000003', '0.000015');
   (pricing.endpoints[0]!.base as Record<string, string>).input_cache_write = '0.00000375';
   const config = { pricing, reasoning: { route: ROUTE, purposes: { interactive: { mode: 'off', wire: 'reasoning_effort' } },
@@ -92,11 +92,12 @@ async function setup(account: { credits?: number; typicalUsd?: string } = {}) {
   return { actor, session };
 }
 
-function countingAdmin() {
+function countingAdmin(failAdmission = false) {
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
     if (path.startsWith('/rest/v1/')) calls.push(path.slice('/rest/v1/'.length));
+    if (failAdmission && path.endsWith('/rpc/library_turn_read')) return Response.json({ message: 'unavailable' }, { status: 503 });
     return fetch(input, init);
   };
   return { admin: createClient(process.env.V3_LOCAL_REST!, process.env.V3_LOCAL_SERVICE_JWT!, { auth: { persistSession: false },
@@ -130,15 +131,17 @@ const suppliers = (parallel: VendorCalls['parallel']): VendorCalls => ({ paralle
 const allowGate: PositioningClassifier = async ({ onCost }) => { onCost?.(0.00003); return 'allow'; };
 const admit = async () => ({ ok: true as const });
 type NewWork = Parameters<typeof runChatTurn>[0]['newWork'];
-async function turn(f: { actor: string; session: string }, transport: typeof fetch, vendors: VendorCalls, library = false,
+async function turn(f: { actor: string; session: string; attachment?: string; failAdmission?: boolean },
+  transport: typeof fetch, vendors: VendorCalls, library = false,
   newWork: NewWork = { message: admit, calls: admit }, text = 'How should a coffee shop position itself?', resumeOf?: number,
   workspace?: ChatToolDeps['workspace'], images?: ChatToolDeps['images']) {
-  const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
+  const { admin, calls } = countingAdmin(f.failAdmission), events: TurnEvent[] = [];
   const deps = { admin, clients: turnClients(admin), slots, transport, gate: { classify: allowGate }, newWork,
     tools: { readKey: async () => 'SYNTHETIC_VENDOR_KEY', vendors, library, ...(workspace ? { workspace } : {}), ...(images ? { images } : {}) } };
   const ids = { actorId: f.actor, sessionId: f.session, requestId: randomUUID() };
+  const chosen = f.attachment ? { references: [{ kind: 'library_document', documentId: f.attachment, version: 1 }] } : undefined;
   await withCatalogRequest(() => resumeOf ? runResumedTurn(deps, { ...ids, resumeOf }, e => events.push(e))
-    : runChatTurn(deps, { ...ids, text }, e => events.push(e)));
+    : runChatTurn(deps, { ...ids, text, chosen }, e => events.push(e)));
   return { events, calls };
 }
 /** N = ceil(q x sum(n x m)) over the receipts the user pays for: ok rows except the positioning check (q 100, m 6 here). */
@@ -297,7 +300,7 @@ it('RUNTIME: CORE-PATH-V2 V2-6: read_source reads the user\'s own library once, 
   // No tool row: the decision check and the two model calls only.
   expect((await rows(f.actor)).map(r => r.call_kind)).toEqual(['decision', 'model', 'model']);
   const own = out.calls.filter(c => c.startsWith('rpc/turn_') || c === 'rpc/library_turn_read');
-  expect(own).toEqual(['rpc/turn_open', 'rpc/turn_call_begin', 'rpc/turn_call_record',
+  expect(own).toEqual(['rpc/library_turn_read', 'rpc/turn_open', 'rpc/turn_call_begin', 'rpc/turn_call_record',
     'rpc/turn_call_begin', 'rpc/turn_call_identity', 'rpc/turn_call_record', 'rpc/library_turn_read',
     'rpc/turn_call_begin', 'rpc/turn_call_identity', 'rpc/turn_call_record', 'rpc/turn_close']);
   // Another account never reads this library: not by search, not by listing, not with this document's reference.
@@ -423,6 +426,47 @@ it('RUNTIME: CORE-PATH-V2 V2-6: a balance that opens the turn but not the contin
   // The search is recorded with its cost; nothing was sent for the continuation.
   expect((await rows(f.actor)).map(r => [r.call_kind, r.status])).toEqual([['decision', 'ok'], ['model', 'ok'], ['tool', 'ok']]);
   expect((await db.query('select credits from profiles where id=$1', [f.actor])).rows[0].credits).toBe(0);
+});
+
+async function pauseWithAttachment() {
+  const f = await setup({ credits: 7, typicalUsd: '0.001' }), attachment = randomUUID(), bodies: string[] = [];
+  const parallel = vi.fn(async () => searchResult());
+  await db.query(`insert into library_documents(id,actor_id,request_id,kind,format,purpose,filename,status,original_bytes,text_bytes)
+    values($1,$2,gen_random_uuid(),'document','md','reference','before.md','ready',10,10)`, [attachment, f.actor]);
+  const request = { ...f, attachment };
+  const paused = await turn(request, searchingModel(bodies), suppliers(parallel), true);
+  expect(paused.events.at(-1)).toMatchObject({ code: 'TURN_PAUSED_FOR_CREDITS' });
+  const { id } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
+  await db.query('update profiles set credits=100 where id=$1', [f.actor]);
+  return { f, request, id, bodies, parallel };
+}
+
+it('RUNTIME: failed attachment verification preserves the pause and balance until a successful retry', async () => {
+  const { f, id, bodies, parallel } = await pauseWithAttachment();
+  const failed = await turn({ ...f, failAdmission: true }, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
+  expect(failed.events).toEqual([{ type: 'error', code: 'TURN_TOOLS_UNAVAILABLE' }]);
+  expect(bodies).toHaveLength(1);
+  expect((await db.query('select t.state,p.credits from turns t join profiles p on p.id=t.actor_id where t.actor_id=$1', [f.actor])).rows)
+    .toEqual([{ state: 'paused', credits: 100 }]);
+  const retried = await turn(f, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
+  expect(retried.events.at(-1)).toMatchObject({ type: 'result' });
+  expect(bodies[1]).toContain('The user attached doc-1');
+  expect(parallel).toHaveBeenCalledTimes(1);
+  expect(bodies).toHaveLength(2);
+});
+
+it('RUNTIME: deleted attachment blocks a new turn but never traps an existing credit pause', async () => {
+  const { f, request, id, bodies, parallel } = await pauseWithAttachment();
+  await db.query("update library_documents set deleted_at=now(),status='deleting' where id=$1", [request.attachment]);
+  const resumed = await turn(f, searchingModel(bodies), suppliers(parallel), true, undefined, undefined, id);
+  expect(resumed.events.at(-1), JSON.stringify(resumed.events)).toMatchObject({ type: 'result' });
+  expect(bodies[1]).toContain('previous attachments are unavailable');
+  expect(resumed.calls.filter(name => name === 'rpc/library_turn_read')).toHaveLength(1);
+  const again = await turn(request, searchingModel(bodies), suppliers(parallel), true);
+  expect(again.events).toEqual([{ type: 'error', code: 'TURN_REFERENCES_UNAVAILABLE' }]);
+  expect(again.calls).not.toContain('rpc/turn_open');
+  expect(parallel).toHaveBeenCalledTimes(1);
+  expect(bodies).toHaveLength(2);
 });
 
 it('RUNTIME: CORE-PATH-V2 V2-10: a resume continues from the receipts: no model call or search again, the work charged once', async () => {

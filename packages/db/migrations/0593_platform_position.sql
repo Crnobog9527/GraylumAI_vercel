@@ -4,6 +4,7 @@
 -- writes in the host and retain receipt lookup. Never reset a published pointer.
 -- Before enablement compare the read-only inventory with a verified backup.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.opc_account_strategy_drafts
  ADD COLUMN IF NOT EXISTS ownership text NOT NULL DEFAULT 'unresolved'
  CHECK(ownership IN ('revision','delivery','unresolved')),

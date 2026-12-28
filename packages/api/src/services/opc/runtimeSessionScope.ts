@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
+import { workSessionScope } from './workSessionScope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { throwIfContentErased } from '../accountErasure/content';
 
@@ -8,9 +9,9 @@ const uuid = z.string().uuid();
 /** What a conversation page needs to open its workspace (CORE-PATH-V2): the scope, and whether it is an older conversation. */
 const sessionScope = z.object({
   sessionId: uuid,
-  scope: z.discriminatedUnion('kind', [
+  scope: z.union([
     z.object({ kind: z.literal('positioning_draft'), chatAccountName: z.string().optional(), chatAccountId: uuid.optional(), topicDraftId: uuid.optional() }),
-    z.object({ kind: z.literal('work_item'), projectId: uuid, workItemId: uuid }),
+    workSessionScope,
   ]),
   /** The conversation came from the removed execution model and has no turns: the page shows it as unsupported. */
   legacy: z.boolean(),
