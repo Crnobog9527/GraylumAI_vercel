@@ -33,6 +33,7 @@ BEGIN
   END IF;
 
  PERFORM growth_plan_erase(p_profile_id,NULL);
+ DELETE FROM growth_schedule_drafts WHERE actor_id=p_profile_id;
  DELETE FROM growth_target_snapshots WHERE actor_id=p_profile_id;
  DELETE FROM growth_day_tasks WHERE actor_id=p_profile_id;
  DELETE FROM growth_requests WHERE actor_id=p_profile_id AND command IN ('day_sync','day_priority');

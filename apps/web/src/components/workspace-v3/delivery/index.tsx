@@ -2,6 +2,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, TriangleAlert, X } from 'lucide-react';
 import type { LoopPageProps } from '../loop-page';
 import { directionColor } from '../positioning/month-grid';
@@ -13,6 +14,8 @@ import { displayDate, monthDay } from '../display-date';
 import { PublishPanel } from './publish';
 import { Review } from './review';
 import s from './delivery.module.css';
+import { DraftButton, DraftCard, DraftDialog, DraftWindow, draftHour, type DraftEvent } from '../schedule/calendar';
+import { calendarEnabled } from '../schedule/time';
 
 export function DeliveryCanvas(props: LoopPageProps) {
   const { view, facts, slotId } = props;
@@ -53,7 +56,7 @@ function Schedule(props: LoopPageProps) {
   const { facts, slotId, open, view, scheduleDate } = props;
   const slots = planSlots(facts, view.platform);
   const directions = [...new Set(planSlots(facts, 'all').flatMap(row => row.direction ? [row.direction] : []))];
-  const [picked, pick] = useState(slotId);
+  const [picked, pick] = useState(calendarEnabled && scheduleDate ? null : slotId);
   const [initialPlatform, setInitialPlatform] = useState<PlatformId>();
   const choose = (id: string, platform?: PlatformId) => {
     setInitialPlatform(platform);
@@ -61,6 +64,10 @@ function Schedule(props: LoopPageProps) {
   };
   const slot = slots.find(row => row.id === picked);
   const [day, setDay] = useState(slot?.plannedOn ?? scheduleDate ?? facts.today);
+  // Keep the editor alive when a refetch moves or removes its calendar cell.
+  const [draft, editDraft] = useState<DraftEvent | null>(null);
+  const picker = useRef<HTMLButtonElement>(null);
+  const grid = useRef<HTMLElement>(null);
   const [weekly, setWeekly] = useState(false);
   const dates = calendar(day, weekly);
   const period = weekly ? '周' : '个月';
@@ -71,12 +78,20 @@ function Schedule(props: LoopPageProps) {
   return <>
     {slot && <WorkDialog key={slot.id} {...props} slot={slot} initialPlatform={initialPlatform} close={() => pick(null)} />}
     {picked && !slot && <p role="status">这条安排已更改或不在当前平台，重新选一条吧。</p>}
-    {empty && <p role="status">{monthDay(day)}没有安排</p>}
-    {!slots.length && <div className={s.row}>
+    {draft && createPortal(<DraftDialog businessId={facts.businessId} day={draft.day} workItemId={draft.workItemId}
+      readOnly={props.readOnly} close={saved => {
+        editDraft(null);
+        // A save can move the card after the dialog closes. The picker stays mounted.
+        const card = saved ? null : grid.current?.querySelector<HTMLButtonElement>('[data-draft-target="' + CSS.escape(draft.targetId) + '"]');
+        (card ?? picker.current)?.focus();
+      }} />, document.body)}
+    <DraftWindow businessId={facts.businessId} days={dates} scope={view.platform}>{drafts => <>
+    {empty && !drafts.some(d => d.day === day) && <p role="status">{monthDay(day)}没有安排</p>}
+    {!slots.length && !drafts.length && <div className={s.row}>
       <p>这个平台还没有发布计划。</p>
       <button type="button" onClick={() => open('goals')}>去目标页</button>
     </div>}
-    <section className={s.calendar} aria-label="发布排期表">
+    <section ref={grid} className={s.calendar} aria-label="发布排期表">
       <header className={s.toolbar}>
         <h2>{weekly ? monthDay(dates[0]!) + ' – ' + monthDay(dates[6]!) : day.slice(0, 4) + '年' + Number(day.slice(5, 7)) + '月'}</h2>
         <button className={s.arrow} type="button" aria-label={'上一' + period} onClick={() => setDay(shift(day, weekly, -1))}>
@@ -84,6 +99,7 @@ function Schedule(props: LoopPageProps) {
         <button className={s.arrow} type="button" aria-label={'下一' + period} onClick={() => setDay(shift(day, weekly, 1))}>
           <ChevronRight size={16} /></button>
         <button type="button" onClick={() => setDay(facts.today)}>今天</button>
+        <DraftButton picker={picker} businessId={facts.businessId} day={day} label={monthDay(day) + ' · 选作品'} readOnly={props.readOnly} />
         <div className={s.legend} aria-label="内容方向">
           {Array.from(new Set(slots.map(row => row.direction))).map(direction => {
             const color = directionColor(direction, directions);
@@ -94,6 +110,7 @@ function Schedule(props: LoopPageProps) {
         </div>
         <div className={s.legend} aria-label="发布状态">
           <span><i className={s.planned} />计划</span>
+          {calendarEnabled && <span><i className={s.draft} />草案</span>}
           <span><i><Check size={12} /></i>已发布</span>
           <span><i className={s.planned}><Check size={12} /></i>模拟</span>
           <span className={s.warning}><TriangleAlert size={14} />要处理</span>
@@ -114,6 +131,11 @@ function Schedule(props: LoopPageProps) {
           {dates.map(date => <div key={date} className={s.day} data-out={!weekly && date.slice(0, 7) !== day.slice(0, 7)}
             data-selected={date === scheduleDate} aria-current={date === facts.today ? 'date' : undefined}>
             {!weekly && <time dateTime={date}>{date.endsWith('-01') ? monthDay(date) : Number(date.slice(8))}</time>}
+            {calendarEnabled && hour === null && <DraftButton day={date} businessId={facts.businessId}
+              label={'＋ ' + monthDay(date)} readOnly={props.readOnly} />}
+            {drafts.filter(d => d.day === date && draftHour(d.time, weekly) === hour).map(d =>
+              <DraftCard key={d.targetId} event={d} open={editDraft}
+                label={['草案', d.time, PLATFORMS[d.platform].name, d.title, d.conflicts.length ? '时间待核' : ''].filter(Boolean).join(' · ')} />)}
             {entries.filter(entry => entry.date === date && entry.hour === hour).map(({ slot: row, targets, clock }) => {
                 const status = priorityRow(targets)?.status ?? '计划';
                 const done = status === '模拟成功' || status === '已发布';
@@ -147,6 +169,7 @@ function Schedule(props: LoopPageProps) {
           <small>{priorityRow(targets)?.status}</small>
         </button>)}
     </div>
+    </>}</DraftWindow>
     <small>计划日期只作提醒，不会自动发布。按{zone === 'Asia/Shanghai' ? '上海时间' : zone}显示。</small>
   </>;
 }

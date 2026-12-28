@@ -10,7 +10,10 @@ import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readBasisDet
   requestCancellation, updateWorkBasis } from '../services/growth/store';
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
-import { positionsOn } from '../services/firstLoopAccess';
+import { scheduleCall } from '../services/growth/store';
+import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
+  scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
+import { positionsOn, scheduleDraftsOn } from '../services/firstLoopAccess';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -62,6 +65,9 @@ const positionMember = memberProcedure.use(({ next }) => {
 });
 // These two finalize existing work with its pinned inputs. Neither accepts account edits.
 const existingDraft = (action: string) => action === 'review' || action === 'workflow';
+function requireCalendar() {
+  if (!scheduleDraftsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
 // Keep the integration closed until the compatibility release and the database grants have been verified.
 function requireWorkVersions() {
   const enabled = false;
@@ -119,6 +125,22 @@ export const growthRouter = router({
   requestCancellation: growthProcedure.input(cancelAttempt).mutation(({ ctx, input }) => {
     requireWorkVersions();
     return guarded(requestCancellation(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  scheduleRead: growthProcedure.input(scheduleWindow).query(({ ctx, input }) => {
+    requireCalendar();
+    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_read', input, scheduleResult));
+  }),
+  schedulePreview: memberProcedure.input(schedulePreview).mutation(({ ctx, input }) => {
+    requireCalendar();
+    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_preview', input, scheduleReview));
+  }),
+  scheduleSave: memberProcedure.input(scheduleSave).mutation(({ ctx, input }) => {
+    requireCalendar();
+    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_save', input, scheduleReceipt));
+  }),
+  scheduleReceipt: growthProcedure.input(scheduleLookup).query(({ ctx, input }) => {
+    requireCalendar();
+    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_receipt', input, scheduleReceipt.nullable()));
   }),
   positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
     if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
