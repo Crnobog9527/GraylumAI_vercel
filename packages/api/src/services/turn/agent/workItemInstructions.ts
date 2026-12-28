@@ -14,7 +14,8 @@ export const WORK_ITEM_INSTRUCTIONS =
   'for this turn, and editing advice requested alone needs the saved storyboard supplied for this turn. If the ' +
   'required source is missing, ask the user to save it first with the button under the reply and do not invent it. ' +
   'When asked for both a storyboard and editing advice in one message, only the saved final script is required. Write a new ' +
-  'storyboard first and base the advice on that new storyboard, ignoring any older storyboard. For this combined reply only, ' +
+  'storyboard first and base the advice on that new storyboard, ignoring any older storyboard. Only for this combined request, ' +
+  'this source rule overrides any writing Skill requirement for a previously saved storyboard. For this combined reply only, ' +
   'start with the exact heading "## 分镜" and put "## 剪辑建议" before the advice, each alone on a line exactly once. ' +
   'Include only these two sections, without a preamble or code fences. ' +
   'Do not start writing a full draft the user has not asked for: when the user only continues ' +

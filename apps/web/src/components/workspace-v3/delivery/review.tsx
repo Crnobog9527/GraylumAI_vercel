@@ -7,10 +7,11 @@ import { type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
+import { type ReviewResult, evidence, PublicationMetrics, PublicationResult, reachLabel } from './publication-result';
 import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { coverNote, metricName, parts, suggestionsByPart, watch, type Part } from './plan';
-import { decision, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { decision, latestLive, liveReviewEnabled, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { Receipt } from './publish';
 import { findWork } from '../writing/model';
 import { displayDate } from '../display-date';
@@ -19,29 +20,59 @@ import s from './delivery.module.css';
 
 type Step = 'card' | 'pick' | 'preview';
 export function Review(props: LoopPageProps) {
-  const { facts, slotId, view, open } = props;
+  return liveReviewEnabled(props.facts) ? <ReviewQuery {...props} /> : <ReviewPage {...props} />;
+}
+
+function ReviewQuery(props: LoopPageProps) {
+  const { facts, slotId, view } = props;
+  const utils = trpc.useUtils();
+  const sources = reviewSources(facts, view.platform).filter(x => !x.pub.simulated);
+  const ids = sources.map(x => x.pub.id);
+  // DeliveryCanvas keys this view by brand, platform and slot. Unrelated publications must not
+  // replace an open dialog's query and unmount its pending decision or retry command.
+  const [initialIds] = useState(ids);
+  const selected = sources.filter(x => x.source.id === slotId);
+  const publicationIds = selected.length && selected.every(x => initialIds.includes(x.pub.id)) ? initialIds : ids;
+  const { data, isError, isFetchedAfterMount, refetch } = trpc.growth.reviewResults.useQuery({
+    businessId: facts.businessId, publicationIds,
+  }, { enabled: publicationIds.length > 0, retry: false, refetchOnMount: 'always',
+    refetchOnWindowFocus: false, refetchOnReconnect: false });
+  const retry = () => {
+    void utils.growth.summary.invalidate({ businessId: facts.businessId });
+    void refetch();
+  };
+  return <ReviewPage {...props} results={isFetchedAfterMount && !isError ? data ?? [] : []}
+    retryResults={retry} pending={!isFetchedAfterMount && !isError} />;
+}
+
+function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => void }) {
+  const { facts, slotId, view, open, results } = props;
+  const resultFor = (pub: GrowthPublication) => results?.find(row =>
+    row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
   const accounts = view.brand.platforms;
   const scope = view.platform === 'all' && accounts.length === 1 ? accounts[0]!.platform : view.platform;
-  const sources = reviewSources(facts, scope);
+  const sources = reviewSources(facts, scope, !!results);
   const scopeLabel = scope === 'all' ? '全平台' : PLATFORMS[scope].name;
   const slots = planSlots(facts, scope);
   const works = slots.filter(row => row.workItemId);
   const selected = works.find(row => row.id === slotId);
-  const active = sources.find(row => row.source.id === slotId);
+  const matches = sources.filter(row => row.source.id === slotId);
+  const active = matches.length === 1 ? matches[0] : undefined;
+  const result = active && resultFor(active.pub);
   const prior = active && priorDecision(facts, active.pub);
   const rows = works.flatMap(source => source.platforms.filter(p => scope === 'all' || p === scope)
     .map(platform => {
       const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
-      const live = records.find(pub => !pub.simulated && pub.state === 'published');
+      const live = latestLive(records);
       const practice = records.find(pub => pub.simulated && pub.state === 'published');
       const status = live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
         : records.some(pub => pub.state === 'pending' || pub.state === 'unknown') ? '结果待核' : '未发布';
-      const posts = live ? view.brand.works.find(w => w.id === source.workItemId)?.publications
+      const posts = live && !results ? view.brand.works.find(w => w.id === source.workItemId)?.publications
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
-      return { source, platform, status, practice, live, posts };
+      return { source, platform, status, practice, live, posts, current: live && resultFor(live) };
     }));
   const [lockedKey, lock] = useState<string>();
-  const key = [slotId, active?.pub.id, prior?.id, prior?.revision, prior?.state].join(':');
+  const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
   // A refreshed decision can replace the dialog contents before the old request settles.
   const saving = lockedKey === key;
   const setSaving = (busy: boolean) => lock(current => busy ? key : current === key ? undefined : current);
@@ -55,10 +86,11 @@ export function Review(props: LoopPageProps) {
     <section className={r.works}>
       <h3>每条作品</h3>
       {!rows.length && <p>当前计划还没有作品。</p>}
-      {rows.map(({ source, platform, status, practice, live, posts }) => <div className={r.item} key={source.id + platform}>
+      {rows.map(({ source, platform, status, practice, live, posts, current }) => <div className={r.item} key={source.id + platform}>
         <div><strong>{slotName(source)}</strong><small>{PLATFORMS[platform].name} · 计划 {displayDate(source.plannedOn)} · {status}</small></div>
         {live && practice && <small>另有一次模拟</small>}
-        {live && <strong>{posts?.length && posts.every(post => post.reach !== null)
+        {live && results && <strong>{current ? reachLabel(current) : props.pending ? '读取中…' : '暂时无法读取'}</strong>}
+        {live && !results && <strong>{posts?.length && posts.every(post => post.reach !== null)
           ? posts.reduce((sum, post) => sum + (post.reach ?? 0), 0).toLocaleString('zh-CN') + (platform === 'x' ? ' 次展示' : ' 次播放')
           : '暂无数据'}</strong>}
         {practice || live ? <button type="button" data-review-slot={source.id}
@@ -79,18 +111,26 @@ export function Review(props: LoopPageProps) {
         </span>
         {props.retryNames && <button type="button" className={s.retry} onClick={props.retryNames}>重新读取</button>}
       </div>
-      {liveRows.map(({ platform, posts }) => <section className={s.result} key={platform}>
+      {matches.length > 1 && <div className={s.row}>{matches.map(({ pub }) =>
+        <button key={pub.id} type="button" onClick={() => open('review', slotId, pub.platform)}>
+          查看 {PLATFORMS[pub.platform].name} 复盘
+        </button>)}</div>}
+      {active && !active.pub.simulated && (result
+        ? <PublicationResult row={result} pub={active.pub} title={slotName(active.source)} zone={facts.stage?.timeZone} asOf={facts.asOf} />
+        : props.pending ? <p role="status">正在读取这条作品…</p>
+        : <p role="alert">暂时无法核对这次发布。<button type="button" onClick={props.retryResults}>重新读取数据</button></p>)}
+      {!results && liveRows.map(({ platform, posts }) => <section className={s.result} key={platform}>
         <small>{PLATFORMS[platform].name} · 已发布</small>
         {posts?.length ? posts.map((post, i) => <strong key={i}>
           {post.publishedOn ? displayDate(post.publishedOn) : '日期待核'} · {post.reach === null ? '暂无数据'
             : post.reach.toLocaleString('zh-CN') + (platform === 'x' ? ' 次展示' : ' 次播放')}
         </strong>) : <p>暂无单条数据。</p>}
       </section>)}
-      {!selected ? <p>关闭后可在平台复盘里查看其他作品。</p> : !active && !liveRows.length && <div className={s.row}>
+      {!selected ? <p>关闭后可在平台复盘里查看其他作品。</p> : !matches.length && !liveRows.length && <div className={s.row}>
         <p>还没有发布成功的记录。</p>
         <button type="button" onClick={() => open('schedule', slotId)}>去发布排期</button>
       </div>}
-      {active && <>
+      {active?.pub.simulated && <>
         <section className={s.result}>
           <small>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</small>
           <strong>这条只做了模拟发布</strong>
@@ -99,8 +139,9 @@ export function Review(props: LoopPageProps) {
         </section>
       </>}
       </>}
-      {active && <Suggestion key={key} step={step} go={next => show({ key, step: next })}
+      {active && (active.pub.simulated || result) && <Suggestion result={result} key={key} step={step} go={next => show({ key, step: next })}
         {...props} pub={active.pub} source={active.source} prior={prior} saving={saving} setSaving={setSaving} />}
+      {result && step === 'card' && <PublicationMetrics row={result} />}
     </ReviewDialog>
   </>;
 }
@@ -155,12 +196,12 @@ function ReviewDialog({ step, page, saving, title, children }: {
 type SaveLock = { setSaving: (saving: boolean) => void };
 const namedTarget = (slot: Slot) => 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
 
-function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
+function Suggestion({ step, go, result, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
   step: Step; go: (step: Step) => void;
-  pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
+  result?: ReviewResult; pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
 }) {
-  const [part, setPart] = useState<Part>('opening');
-  const [draft, pick] = useState<Part>('opening');
+  const [part, setPart] = useState<Part>(result?.suggestion ?? 'opening');
+  const [draft, pick] = useState<Part>(result?.suggestion ?? 'opening');
   const [reconsider, setReconsider] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const adopt = useRef<HTMLButtonElement>(null);
@@ -189,11 +230,11 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
   const destinationName = destination ? slotName(destination) : '暂无可用安排';
   const basis = <>
     <h3><Sparkles aria-hidden="true" size={16} />下一条，我建议只试一处</h3>
-    <strong>{label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
+    <strong>{result && label ? '可以试试改' + label : label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
     <div className={s.comparison}>
       <div>
         <FileText size={16} aria-hidden="true" />
-        <div><small>从这条看出来的</small><b title={sourceName}>{sourceName}</b></div>
+        <div><small>{result ? '这条作品' : '从这条看出来的'}</small><b title={sourceName}>{sourceName}</b></div>
       </div>
       <ChevronRight size={16} aria-hidden="true" />
       <div>
@@ -203,7 +244,7 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
     </div>
     <dl className={s.evidence}>
       <div><dt>怎么做</dt><dd>{advice}{variable === 'cover' && <><br />{coverNote}</>}</dd></div>
-      <div><dt>依据</dt><dd>练习建议，没有真实数据，也没有观看成片。</dd></div>
+      <div><dt>依据</dt><dd>{result ? evidence(result) : '练习建议，没有真实数据，也没有观看成片。'}</dd></div>
       <div><dt>看哪个数</dt><dd>观察{metricName(metric)}</dd></div>
     </dl>
   </>;
@@ -292,10 +333,10 @@ function Suggestion({ step, go, pub, source, facts, open, prior, readOnly, savin
   const changed = preview && (target?.id !== preview.slot.id || target.revision !== preview.slot.revision
     || target.workItemId !== preview.slot.workItemId || target.plannedOn !== preview.slot.plannedOn);
   if (step === 'pick' && candidates.length) return <div className={s.stack}>
-    <p className={s.origin}>来自《{sourceName}》的模拟发布，没有真实数据</p>
+    <p className={s.origin}>来自《{sourceName}》{result ? ' · 只试一处，方便下次比较' : '的模拟发布，没有真实数据'}</p>
     {parts(pub.platform).map(key => <label className={s.choice} key={key}>
       <input type="radio" name="part" checked={draft === key} onChange={() => pick(key)} />
-      <span><small>{suggestionsByPart[key][0]}{key === 'opening' && ' · 建议'}</small>
+      <span><small>{suggestionsByPart[key][0]}{key === (result?.suggestion ?? 'opening') && ' · 建议'}</small>
         <strong>{suggestionsByPart[key][1]}</strong>
         <small>看哪个数：{metricName(watch(pub.platform, key))}</small>
       </span>

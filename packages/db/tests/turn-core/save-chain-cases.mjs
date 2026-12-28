@@ -33,9 +33,12 @@ export async function saveChainCases(t){
   const w=await workspace();
   const script=await save(w,{kind:'script',id:await reply(w,{text:'SCRIPT'}),expected:await latest(w,'script')});
   const workSources=[{kind:'script',contentId:script.id}];
-  for(const name of ['first','second']){
-   const first=await reply(w,{text:'## 分镜\n'+name+'\n\n## 剪辑',cut:true,extra:{workSources}});
-   const last=await reply(w,{text:'建议\ncut '+name,extra:{continueOf:Number(first)}});
+  for(const [name,storyHeading,editHeading] of [
+   ['first','## 分镜','## 剪辑建议'],['second','### 分镜','### 剪辑建议'],
+   ['bold','**分镜**','**剪辑建议**'],['table','## 分镜表','## 剪辑建议']
+  ]){
+   const first=await reply(w,{text:storyHeading+'\n'+name+'\n\n'+editHeading.slice(0,-2),cut:true,extra:{workSources}});
+   const last=await reply(w,{text:editHeading.slice(-2)+'\ncut '+name,extra:{continueOf:Number(first)}});
    const op={kind:'editing',id:last,expected:await latest(w,'editing'),request:randomUUID()};
    await assert.rejects(save(w,op),/OPC_CONTENT_SOURCE/);
    const story=await save(w,{kind:'storyboard',id:first,expected:await latest(w,'storyboard')});
@@ -46,6 +49,17 @@ export async function saveChainCases(t){
    assert.equal(await sourceOf(edit.id),story.id);
    assert.deepEqual(await save(w,op),edit);
    workSources[1]={kind:'storyboard',contentId:story.id};
+  }
+  const partial=await reply(w,{text:'## 分镜\nready\n## 剪辑建议',cut:true,extra:{workSources}});
+  const story=await save(w,{kind:'storyboard',id:partial,expected:await latest(w,'storyboard')});
+  assert.equal(story.body,'ready');
+  await assert.rejects(save(w,{kind:'editing',id:partial,expected:await latest(w,'editing')}),/OPC_CONTENT_INVALID/);
+  const tail=await reply(w,{text:'\nfinish',extra:{continueOf:Number(partial)}});
+  const edit=await save(w,{kind:'editing',id:tail,expected:await latest(w,'editing')});
+  assert.equal(await sourceOf(edit.id),story.id);
+  for(const text of ['## 剪辑建议\nB\n## 分镜\nA','## 分镜\nA\n## 剪辑建议\nB\n## 剪辑建议\nC']){
+   const id=await reply(w,{text,extra:{workSources}});
+   await assert.rejects(save(w,{kind:'editing',id,expected:await latest(w,'editing')}),/OPC_CONTENT_INVALID/);
   }
  }
  // Cut, continued, cut again, continued again: saved from any part, the storyboard is the whole text in order, from the script the
