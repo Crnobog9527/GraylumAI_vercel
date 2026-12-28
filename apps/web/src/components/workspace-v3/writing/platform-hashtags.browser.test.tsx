@@ -18,6 +18,12 @@ beforeAll(async () => {
     }));
     const original = { title: 'Coffee Latte', body:'Espresso roast',
       description:mode === 'long' ? '茶'.repeat(2193) : '抹茶  拿铁\\n＃ＣＯＦＦＥＥ', assets:[], manual:[], outdated:[] };
+    if (mode === 'dessert') Object.assign(original, {
+      title:'提拉米苏 舒芙蕾', description:'比星巴克便宜', body:'甜点'
+    });
+    if (mode === 'family') Object.assign(original, {
+      title:'宝宝 辅食', description:'妈妈 早餐', body:'奶奶'
+    });
     if (mode === 'five') original.description = '#one #two #three #four ＃five';
     if (mode === 'basque') Object.assign(original, {
       title:'在家做巴斯克蛋糕的三个方法', description:'新手也能一次成功', body:'今天教你做巴斯克蛋糕。'
@@ -241,6 +247,8 @@ it('defaults to available topics without padding to three or exceeding five exis
       ['english', ['#brew', '#coffee', '#beans']],
       ['question', ['#蛋糕']],
       ['basque', ['#巴斯克', '#蛋糕', '#新手']],
+      ['dessert', ['#提拉米苏', '#舒芙蕾', '#星巴克']],
+      ['family', ['#宝宝', '#辅食', '#妈妈']],
       ['five', []],
     ] as const) {
       await page.goto(ORIGIN + '/' + mode);
@@ -256,3 +264,15 @@ it('defaults to available topics without padding to three or exceeding five exis
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 25000);
+
+it.each([
+  ['提拉米苏 教程', ['#提拉米苏', '#教程']],
+  ['舒芙蕾 教程', ['#舒芙蕾', '#教程']],
+  ['比星巴克便宜', ['#星巴克', '#便宜']],
+  ['宝宝 辅食', ['#宝宝', '#辅食']],
+  ['妈妈 早餐', ['#妈妈', '#早餐']],
+  ['奶奶', ['#奶奶']],
+] as const)('keeps short names and reduplicated words intact in %s', (title, expected) => {
+  const text = {title, description:'', body:''};
+  expect(hashtagIdeas('instagram', text).map(item => item.tag)).toEqual(expected);
+});

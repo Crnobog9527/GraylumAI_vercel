@@ -19,22 +19,24 @@ const skip = new Set([
   'then than but not into about just get want make think easier better start here there some home fresh',
 ].join(' ').split(' '));
 
-const singleStops = '的了着过也在有是一二三四五六七八九十个这那我你他她它和或与把被就都能会要做教用让从到来去很不更最吗呢吧啊';
+const singleStops = '比的了着过也在有是一二三四五六七八九十个这那我你他她它和或与把被就都能会要做教用让从到来去很不更最吗呢吧啊';
 const existingTags = (text: string) => Array.from(key(text).matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu), m => m[1]);
 
 function* words(segmenter: Intl.Segmenter, plain: string) {
   // ICU can split a name into a word and a single Han character, or a compound into individual characters.
   let pending = '';
+  let singleRun = false;
   for (const {segment, isWordLike} of segmenter.segment(plain)) {
     const single = /^\p{Script=Han}$/u.test(segment);
     const usable = isWordLike && !skip.has(key(segment)) && !(single && singleStops.includes(segment));
-    if (single && usable && (/^\p{Script=Han}$/u.test(pending) ||
+    if (single && usable && !pending.endsWith(segment) && ((singleRun && pending.length < 4) ||
       (/^\p{Script=Han}{2}$/u.test(pending) && '克斯尔特亚式感风'.includes(segment)))) {
       pending += segment;
       continue;
     }
     if (pending) yield pending;
     pending = usable ? segment : '';
+    singleRun = single && !!pending;
   }
   if (pending) yield pending;
 }
@@ -55,7 +57,7 @@ export function hashtagIdeas(platform: Supported, text: TextFields) {
     let added = 0;
     for (const segment of words(segmenter, plain)) {
       const word = key(segment);
-      if (!/^\p{L}[\p{L}\p{M}\p{N}_]{1,29}$/u.test(segment) || /^(.)\1+$/u.test(word) || skip.has(word) || seen.has(word)) continue;
+      if (!/^\p{L}[\p{L}\p{M}\p{N}_]{1,29}$/u.test(segment) || skip.has(word) || seen.has(word)) continue;
       seen.add(word);
       suggestions.push({ tag: '#' + segment, source });
       if (++added === 2 || suggestions.length === 5) break;
