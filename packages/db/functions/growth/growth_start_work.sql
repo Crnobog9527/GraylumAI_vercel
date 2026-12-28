@@ -8,10 +8,21 @@ CREATE OR REPLACE FUNCTION public.growth_start_work(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'start_work'); b uuid:=(p->>'businessId')::uuid;
+DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid;
  sl growth_plan_slots; ac opc_accounts; draft uuid; src uuid; n bigint; plan jsonb; made jsonb;
  plat text:=p->>'platform'; title text:=btrim(p->>'title'); w uuid;
 BEGIN
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
+  PERFORM growth_position_lock(a,b);
+  managed:=true;
+ ELSE
+  PERFORM publish_monitor_actor(a);
+  PERFORM pg_advisory_xact_lock(hashtextextended(a::text,107));
+  SELECT strategy_version IS NOT NULL INTO managed FROM opc_businesses WHERE id=b AND actor_id=a;
+  IF managed THEN PERFORM growth_position_lock(a,b); END IF;
+ END IF;
+ done:=growth_begin(a,p,'start_work');
+ IF managed AND done IS NULL THEN PERFORM report_membership_check(a); END IF;
  IF done IS NOT NULL THEN RETURN done; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(a::text,107));
  SELECT * INTO sl FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid AND business_id=b AND actor_id=a FOR UPDATE;
@@ -34,13 +45,21 @@ BEGIN
  IF ac.project_id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  -- The brand goal is still tied to the brand's approved version. A platform can
  -- have its own newer final revision, but only on the same bound strategy.
- IF ac.source_version_id IS DISTINCT FROM src THEN
-  SELECT d.draft_id INTO draft FROM opc_account_strategy_drafts link
+ IF managed THEN
+  IF NOT growth_position_valid(a,b,ac.project_id,(p->>'bindingId')::uuid) OR p->>'bindingId' IS DISTINCT FROM
+    (SELECT g.binding_id::text FROM growth_goals g WHERE g.stage_id=sl.stage_id AND g.platform=plat ORDER BY g.version DESC LIMIT 1)
+   THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  SELECT d.draft_id INTO draft FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id
+   JOIN opc_draft_businesses m USING(draft_id) WHERE v.id=ac.source_version_id AND d.actor_id=a AND m.business_id=b;
+  src:=ac.source_version_id;
+ ELSIF p?'bindingId' THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED');
+ ELSIF ac.source_version_id IS DISTINCT FROM src THEN
+  SELECT d.draft_id INTO draft FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') link
    JOIN opc_drafts d ON d.draft_id=link.draft_id AND d.actor_id=a
    JOIN artifact_versions v ON v.project_id=d.project_id AND v.id=ac.source_version_id
    JOIN opc_draft_businesses db ON db.draft_id=d.draft_id AND db.business_id=b
    WHERE link.account_project_id=ac.project_id AND link.actor_id=a AND link.current AND (link.root_source_version_id=src
-    OR EXISTS(SELECT 1 FROM opc_account_strategy_drafts h JOIN opc_drafts hd ON hd.draft_id=h.draft_id AND hd.actor_id=a
+    OR EXISTS(SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') h JOIN opc_drafts hd ON hd.draft_id=h.draft_id AND hd.actor_id=a
      JOIN artifact_versions bv ON bv.project_id=hd.project_id AND bv.id=src WHERE h.account_project_id=ac.project_id AND h.actor_id=a));
   IF draft IS NULL OR opc_source_allowed(a,ac.source_version_id) IS NOT TRUE THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   src:=ac.source_version_id;

@@ -9,8 +9,16 @@ CREATE OR REPLACE FUNCTION public.growth_done(a uuid, p jsonb, p_command text, p
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
- DELETE FROM growth_requests WHERE actor_id=a AND created_at<clock_timestamp()-interval '30 days';
+ DELETE FROM growth_requests WHERE actor_id=a AND NOT durable AND created_at<clock_timestamp()-interval '30 days';
  INSERT INTO growth_requests(actor_id,request_id,business_id,command,input_hash,result)
  VALUES(a,(p->>'requestId')::uuid,(p->>'businessId')::uuid,p_command,encode(sha256(convert_to(p::text,'utf8')),'hex'),p_result);
+ IF p_command IN ('start_work','accept_goals') AND EXISTS(SELECT FROM opc_businesses WHERE id=(p->>'businessId')::uuid AND strategy_version=1) THEN
+  UPDATE growth_requests SET durable=true,object_ids=ARRAY(
+    SELECT unnest(ARRAY[l.account_project_id,l.brand_version_id,l.effective_version_id]) FROM growth_strategy_bindings l
+    WHERE l.actor_id=a AND l.business_id=(p->>'businessId')::uuid AND (l.id::text=p->>'bindingId' OR EXISTS(
+     SELECT FROM jsonb_array_elements(p->'goals') g WHERE g->>'bindingId'=l.id::text))
+    UNION SELECT (p_result->>'workItemId')::uuid WHERE p_result?'workItemId')
+  WHERE actor_id=a AND request_id=(p->>'requestId')::uuid;
+ END IF;
  RETURN p_result;
 END $function$;

@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { z } from 'zod';
+import { reportStrategy, storedReportData } from '../report/strategy';
+import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { logger } from '../../lib/logger';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
@@ -14,7 +16,9 @@ import { GROWTH_ERRORS, growthSummary, publicationsPage, type GrowthError, type 
  * versions and repeated requests are decided inside those functions; this file only names them and turns refusals into stable codes.
  */
 export class GrowthRefused extends Error {
-  constructor(readonly code: GrowthError) { super(code); this.name = 'GrowthRefused'; }
+  constructor(readonly code: GrowthError, readonly revisionRefusal?: 'REPORT_REVISION_STALE' | 'REPORT_REVISION_DECIDED') {
+    super(code); this.name = 'GrowthRefused';
+  }
 }
 
 type Db = Pick<SupabaseClient, 'rpc'>;
@@ -53,6 +57,13 @@ const KNOWN: ReadonlySet<string> = new Set(GROWTH_ERRORS);
 /** Only the function's name and the database's error code are logged: messages may carry ids or text. */
 function refused(call: string, error: { message?: string; code?: string } | null): GrowthRefused {
   if (error?.message && KNOWN.has(error.message)) return new GrowthRefused(error.message as GrowthError);
+  if (error?.message === 'REPORT_MEMBERSHIP_REQUIRED') return new GrowthRefused('GROWTH_MEMBERSHIP_REQUIRED');
+  if (error?.message === 'REPORT_REVISION_DECIDED' || error?.message === 'REPORT_REVISION_STALE')
+    return new GrowthRefused('GROWTH_VERSION_CONFLICT', error.message);
+  if (['REPORT_POSITION_PREVIEW_REQUIRED', 'CONTENT_ERASED',
+    'REPORT_SOURCE_CONFLICT', 'REPORT_VERSION_CONFLICT', 'REPORT_ALREADY_FINALIZED', 'PUBLISH_MONITOR_ACCOUNT_CONFLICT']
+    .includes(error?.message ?? '')) return new GrowthRefused('GROWTH_VERSION_CONFLICT');
+  if (error?.message === 'OPC_VERSION_CONFLICT' || error?.message === 'REPORT_ACCOUNT_CONFLICT') return new GrowthRefused('GROWTH_VERSION_CONFLICT');
   if (error?.message === 'PUBLISH_MONITOR_ACCOUNT_CLOSED') return new GrowthRefused('GROWTH_OFF');
   logger.error('api', 'growth_call_failed', { call, errorCode: error?.code?.slice(0, 20) ?? null });
   return new GrowthRefused('GROWTH_UNAVAILABLE');
@@ -105,4 +116,36 @@ export async function readSimulationReceipt(db: Db, actorId: string, input: z.ou
   const parsed = error ? null : simulationReceiptResult.safeParse(data);
   if (!parsed?.success) throw refused('growth_simulation_receipt', error);
   return parsed.data;
+}
+
+export async function positionPreview(db: Db, actor: string, input: z.output<typeof positionInput>) {
+  const { data, error } = await db.rpc('growth_position_preview', { a: actor, p: input });
+  const view = positionView.safeParse(data);
+  if (error || !view.success || view.data.businessId !== input.businessId) throw refused('growth_position_preview', error);
+  return view.data;
+}
+
+export async function positionWrite(db: Db, actor: string, input: PositionCommand) {
+  let checkedReport;
+  if (input.change.action === 'publish') {
+    const { executionId, bodyHash } = input.change;
+    const { data: doc, error } = await db.rpc('report_document', {
+      p_actor_id: actor, p_execution_id: executionId, p_action: 'read',
+    });
+    if (error || !doc) throw refused('report_document', error);
+    if (!doc.finalized && doc.bodyHash === bodyHash)
+      checkedReport = storedReportData(await reportStrategy(db, actor, executionId, doc), bodyHash);
+  }
+  const { data, error } = await db.rpc('growth_position_confirm', { a: actor, p: checkedReport ? { ...input, checkedReport } : input });
+  const result = positionResult.safeParse(data);
+  if (error || !result.success || result.data.requestId !== input.requestId) throw refused('growth_position_confirm', error);
+  return result.data;
+}
+
+export async function positionReceipt(db: Db, actor: string, input: z.output<typeof positionLookup>) {
+  const { data, error } = await db.rpc('growth_position_receipt', { a: actor, b: input.businessId, req: input.requestId });
+  if (data === null && !error) return null;
+  const result = positionResult.safeParse(data);
+  if (error || !result.success || result.data.requestId !== input.requestId) throw refused('growth_position_receipt', error);
+  return result.data;
 }

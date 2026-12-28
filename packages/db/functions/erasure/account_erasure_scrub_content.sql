@@ -32,6 +32,8 @@ BEGIN
     RETURN jsonb_build_object('retry', true, 'reason', 'transactions_pending');
   END IF;
 
+  DELETE FROM growth_account_profile_versions WHERE actor_id=p_profile_id;
+  DELETE FROM growth_strategy_bindings WHERE actor_id=p_profile_id;
   CREATE TEMP TABLE IF NOT EXISTS erasure_scope(kind text, id uuid) ON COMMIT DROP;
   TRUNCATE TABLE pg_temp.erasure_scope;
   INSERT INTO pg_temp.erasure_scope SELECT 'project', id FROM artifact_projects WHERE actor_id = p_profile_id;

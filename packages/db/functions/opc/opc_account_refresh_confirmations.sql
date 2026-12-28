@@ -11,20 +11,20 @@ AS $function$
 DECLARE binding opc_account_strategy_drafts;r artifact_rounds;source_r artifact_rounds;p artifact_projects;account_row opc_accounts;
  step jsonb;st jsonb;k text;pass integer;canonical text;
 BEGIN
- SELECT b.* INTO binding FROM opc_account_strategy_drafts b JOIN opc_drafts d ON d.draft_id=b.draft_id
+ SELECT b.* INTO binding FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b JOIN opc_drafts d ON d.draft_id=b.draft_id
   WHERE d.project_id=project AND d.round_id=round AND b.actor_id=actor;
  IF binding.draft_id IS NULL THEN RETURN;END IF;
  PERFORM bill2_actor(actor);
  -- Match the established account -> project lock order, including publication.
  SELECT * INTO account_row FROM opc_accounts WHERE project_id=binding.account_project_id AND actor_id=actor FOR UPDATE;
- SELECT b.* INTO binding FROM opc_account_strategy_drafts b WHERE b.draft_id=binding.draft_id FOR UPDATE;
+ SELECT b.* INTO binding FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b WHERE b.draft_id=binding.draft_id FOR UPDATE;
  IF NOT binding.current OR account_row.project_id IS NULL OR account_row.source_version_id IS DISTINCT FROM binding.base_source_version_id OR account_row.revision IS DISTINCT FROM binding.base_account_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
  SELECT * INTO p FROM artifact_projects WHERE id=project AND actor_id=actor FOR UPDATE;
  IF p.id IS NULL OR NOT bill2_scope_allowed(actor,jsonb_build_object('kind','positioning_draft','draftId',binding.draft_id))
   OR NOT artifact_evidence_allowed(project,'[]') THEN RAISE EXCEPTION 'OPC_SOURCE_DENIED';END IF;
  SELECT * INTO r FROM artifact_rounds WHERE id=round AND project_id=project;
  IF r.state<>'draft' THEN RETURN;END IF;
- SELECT src.* INTO source_r FROM artifact_versions v JOIN artifact_rounds src ON src.id=v.round_id WHERE v.id=binding.base_source_version_id;
+ SELECT src.* INTO source_r FROM artifact_versions v JOIN artifact_rounds src ON src.id=v.round_id WHERE v.id=coalesce(binding.adaptation_basis_version_id,binding.base_source_version_id);
  FOR pass IN 1..jsonb_array_length(r.workflow->'steps') LOOP
   FOR step IN SELECT x FROM jsonb_array_elements(r.workflow->'steps') x LOOP
    k:=step->>'id';SELECT * INTO r FROM artifact_rounds WHERE id=round AND project_id=project;st:=r.steps->k;
@@ -40,7 +40,7 @@ BEGIN
      AND NOT EXISTS(SELECT 1 FROM artifact_requests h WHERE h.project_id=project AND h.round_id=round AND h.payload->>'stepId'=k AND h.action IN ('save','confirm'))
      AND (st->>'version')::int=1+coalesce((SELECT max((h.response->>'version')::int) FROM artifact_requests h WHERE h.project_id=project AND h.round_id=round AND h.action='opc_information' AND h.payload->>'stepId'=k),0)
      AND EXISTS(SELECT 1 FROM artifact_requests h WHERE h.project_id=project AND h.round_id=round
-      AND h.action='opc_account_inherit' AND h.payload->>'sourceVersionId'=binding.base_source_version_id::text
+      AND h.action='opc_account_inherit' AND h.payload->>'sourceVersionId'=coalesce(binding.adaptation_basis_version_id,binding.base_source_version_id)::text
       AND st->'evidenceIds'=jsonb_build_array(h.response->>'evidenceId'))),false) THEN
     -- For a changed step, require the immutable explicit information write and
     -- its immediately following canonical save, never a guessed summary or a

@@ -7,19 +7,21 @@ import {erase} from '../content-erasure/cases.mjs';
 const hash=body=>createHash('sha256').update(body).digest('hex');
 const original='## One\nOriginal confirmed facts.\n## Two\nKnown limitations.';
 const edited='## One\nR5_MANUAL_PRIVATE_BODY\n## Two\nManually retained limitations.';
-export async function seed(db,completeness='complete',evidenceCount=0,reportExtra={},existing=null) {
+export async function seed(db,completeness='complete',evidenceCount=0,reportExtra={},existing=null,fields=[]) {
  const base=existing?.base??await fixture(db);
  const f=existing??(await db.query('SELECT d7_test.artifacts($1) v',[base.actor])).rows[0].v;
  const project=randomUUID(),round=randomUUID(),confirmation=randomUUID(),execution=randomUUID();  // execution: the report turn's request id
  const draft=await rpc(db,'bill2_create_draft',f.actor);
  const session=randomUUID();
  const workflow={id:'r5-fixture',version:1,kind:'document',steps:[{id:'s',title:'Facts',dependsOn:[],
-  resources:[],minLength:1,maxLength:20000,requiresEvidence:false,requiredCapabilities:[],information:[]}],
+  resources:fields.length?['report.md']:[],minLength:1,maxLength:20000,requiresEvidence:false,requiredCapabilities:[],
+  information:fields.map(({value,...schema})=>schema)}],
   report:{id:'report',version:1,title:'Positioning',sections:[{title:'Facts',stepId:'s'}]},
   planResources:['report.md'],reportGeneration:{resources:['report.md'],sections:['One','Two'],maxCharacters:12000,...reportExtra}};
  const sourceIds=Array.from({length:evidenceCount},()=>randomUUID()).sort();
  const steps={s:{body:'CONFIRMED_FIELDS_UNCHANGED',version:1,reviewVersion:0,valid:true,
-  confirmationId:confirmation,evidenceIds:sourceIds,provenanceIds:sourceIds,information:{}}};
+  confirmationId:confirmation,evidenceIds:sourceIds,provenanceIds:sourceIds,
+  information:Object.fromEntries(fields.map(f=>[f.id,{value:f.value,status:'confirmed',nature:'decision'}]))}};
  await db.query('INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,account) VALUES($1,$2,$3,$4,$5)',
   [project,f.actor,f.module,f.skill,'r5-'+project]);
  for(const id of sourceIds) {

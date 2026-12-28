@@ -35,3 +35,7 @@ export async function simulationAllowed(admin: SupabaseClient, actor: string) {
   const { level } = await readMembershipEntitlements(admin, actor);
   return level === 'pro' || level === 'gold';
 }
+
+export function positionsOn(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'local';
+}

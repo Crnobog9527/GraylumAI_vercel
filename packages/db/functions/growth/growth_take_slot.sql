@@ -8,10 +8,23 @@ CREATE OR REPLACE FUNCTION public.growth_take_slot(a uuid, p jsonb)
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE done jsonb:=growth_begin(a,p,'take_slot'); b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; w uuid;
+DECLARE done jsonb; b uuid:=(p->>'businessId')::uuid; sl growth_plan_slots; w uuid;
 BEGIN
+ PERFORM 1 FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id WHERE ac.actor_id=a
+  AND ac.business_id=b AND i.work_item_id=(p->>'workItemId')::uuid FOR NO KEY UPDATE OF i;
+ IF EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN PERFORM growth_position_lock(a,b); END IF;
+ done:=growth_begin(a,p,'take_slot');
  IF done IS NOT NULL THEN RETURN done; END IF;
  w:=growth_work(a,b,(p->>'workItemId')::uuid);
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
+  PERFORM report_membership_check(a);
+  IF NOT EXISTS(SELECT FROM opc_items i JOIN growth_strategy_bindings l ON l.account_project_id=i.account_project_id
+   JOIN growth_plan_slots slot ON slot.id=(p->>'slotId')::uuid AND slot.business_id=b
+   WHERE i.work_item_id=w AND i.source_version_id=l.effective_version_id AND l.platform=ANY(slot.platforms)
+    AND l.id=(SELECT g.binding_id FROM growth_goals g WHERE g.stage_id=slot.stage_id AND g.platform=l.platform ORDER BY g.version DESC LIMIT 1)
+    AND growth_position_valid(a,b,i.account_project_id,l.id))
+  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ END IF;
  SELECT * INTO sl FROM growth_plan_slots WHERE id=(p->>'slotId')::uuid AND business_id=b FOR UPDATE;
  IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  IF sl.state='taken' AND sl.work_item_id=w THEN NULL;

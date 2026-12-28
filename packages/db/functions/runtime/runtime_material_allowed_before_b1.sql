@@ -50,7 +50,7 @@ BEGIN
    WHERE d.actor_id=p_actor_id AND d.session_id=m.session_id AND business.id::text=context->>'businessId';
   IF binding IS NULL THEN RAISE EXCEPTION 'RUNTIME_MATERIAL_UNAVAILABLE';END IF;
   IF context->'source'<>'null'::jsonb THEN
-   IF EXISTS(SELECT 1 FROM opc_drafts d JOIN opc_account_strategy_drafts a ON a.draft_id=d.draft_id AND a.actor_id=p_actor_id
+   IF EXISTS(SELECT 1 FROM opc_drafts d JOIN (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a ON a.draft_id=d.draft_id AND a.actor_id=p_actor_id
     WHERE d.session_id=m.session_id AND d.actor_id=p_actor_id) THEN RAISE EXCEPTION 'RUNTIME_MATERIAL_UNAVAILABLE';END IF;
    IF jsonb_typeof(context->'source') IS DISTINCT FROM 'object'
     OR (context->'source')-ARRAY['versionId','profile']<>'{}'::jsonb
@@ -64,7 +64,7 @@ BEGIN
     JOIN artifact_projects source_project ON source_project.id=v.project_id AND source_project.actor_id=p_actor_id
     JOIN opc_draft_businesses db ON db.draft_id=source_d.draft_id AND db.business_id=binding
     WHERE v.id::text=context->'source'->>'versionId'
-     AND NOT EXISTS(SELECT 1 FROM opc_account_strategy_drafts a WHERE a.draft_id=source_d.draft_id) FOR SHARE OF source_draft,source_project;
+     AND NOT EXISTS(SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') a WHERE a.draft_id=source_d.draft_id) FOR SHARE OF source_draft,source_project;
    PERFORM module.id FROM artifact_versions v JOIN artifact_projects p ON p.id=v.project_id
     JOIN artifact_rounds r ON r.id=v.round_id JOIN modules module ON module.id=p.module_id
     JOIN skills skill ON skill.id=p.skill_id JOIN skill_revisions revision ON revision.id=r.revision_id AND revision.skill_id=skill.id

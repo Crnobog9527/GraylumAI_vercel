@@ -1,4 +1,5 @@
 "use client";
+import { WorkflowPublish } from "./workflow-publish";
 import { type AgentTurnEvent, type AgentTurnOutcome } from "@repo/api/src/shared/agentTurn";
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useMemo, use, useEffect, useRef, useState, type ReactNode } from "react";
@@ -809,17 +810,16 @@ function PositioningDraftContent({draftId}:{draftId:string}){
           核对修改：{nextReviewStep.title}
         </Button>
       </div>}
-      {!reportPublishes(snap.workflow) && <Button disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest ||
-        hasUnconfirmedRequired || (d.accountRevision ? Boolean(nextReviewStep) : steps.some((step) => !snap.steps[step.id].valid)) ||
-        snap.state !== "draft"}
-        onClick={() => run(async () => {
-          const versions = snap.steps as Record<string, { version: number; reviewVersion: number }>;
-          await change.mutateAsync({ action: "publish", projectId: d.projectId, roundId: d.roundId, requestId: crypto.randomUUID(),
-            expectedSteps: Object.fromEntries(Object.entries(versions).map(([k, v]) => [k, { version: v.version, reviewVersion: v.reviewVersion }])) });
-          // Publishing the confirmed positioning only ends the step-by-step confirmation. It never authorizes a generation: the next
-          // step is the explicit "现在生成第一周选题吗？" ask.
+      {!reportPublishes(snap.workflow) && <WorkflowPublish businessId={d.positionBusinessId} draftId={draftId} roundId={d.roundId}
+        steps={snap.steps}
+        disabled={busy || hasUnsavedInformation || hasPendingConfirmation || hasPendingStepRequest ||
+          hasUnconfirmedRequired || (d.accountRevision ? Boolean(nextReviewStep) : steps.some(step => !snap.steps[step.id].valid)) ||
+          snap.state !== "draft"}
+        onSaved={() => setConsentOpen(true)}
+        publish={expectedSteps => run(async () => {
+          await change.mutateAsync({ action: "publish", projectId: d.projectId, roundId: d.roundId, requestId: crypto.randomUUID(), expectedSteps });
           setConsentOpen(true);
-        })}>确认正式定位</Button>}
+        })} />}
       {/* Owner 2026-12-20: published, the footer holds only the entry's 查看完整报告; 定稿 never remounts the entry. */}
       {read.data?.sessionId && <ReportEntry draftId={draftId} moduleId={read.data.moduleId}
         sessionId={read.data.sessionId} published={snap.state === "published"} compact={snap.state === "published"}

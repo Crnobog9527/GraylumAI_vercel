@@ -14,7 +14,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM artifact_projects WHERE id=p_project_id AND actor_id=p_actor_id AND erased_at IS NOT NULL)
  THEN RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501'; END IF;
 
- IF EXISTS(SELECT 1 FROM opc_account_strategy_drafts b JOIN opc_drafts d ON d.draft_id=b.draft_id WHERE d.project_id=p_project_id)
+ IF EXISTS(SELECT 1 FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') b JOIN opc_drafts d ON d.draft_id=b.draft_id WHERE d.project_id=p_project_id)
   AND NOT artifact_evidence_allowed(p_project_id,'[]') THEN RAISE EXCEPTION 'OPC_SOURCE_DENIED' USING ERRCODE='42501';END IF;
  IF p_action='resolve' AND EXISTS(SELECT 1 FROM artifact_projects WHERE id=p_project_id AND work_kind='result') THEN RAISE EXCEPTION 'artifact result is immutable' USING ERRCODE='42501';END IF;
  result:=artifact_query_before_opc(p_actor_id,p_action,p_project_id,p_round_id);

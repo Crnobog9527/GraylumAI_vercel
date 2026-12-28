@@ -12,6 +12,7 @@ DECLARE a opc_accounts;binding opc_account_strategy_drafts;d opc_drafts;r artifa
  saved opc_library_requests;payload jsonb;result jsonb;step_edit record;field_edit record;
  step jsonb;field jsonb;current_values jsonb;next_values jsonb;prior jsonb;new_value text;
 BEGIN
+ PERFORM growth_position_fence(p_actor_id,NULL,NULL,p_account_project_id);
  -- D7 account strategy boundary
  PERFORM 1 FROM artifact_projects WHERE id=p_account_project_id AND actor_id=p_actor_id FOR SHARE;
  IF EXISTS(SELECT 1 FROM artifact_projects WHERE id=p_account_project_id AND actor_id=p_actor_id
@@ -30,7 +31,7 @@ BEGIN
  SELECT * INTO a FROM opc_accounts WHERE project_id=p_account_project_id AND actor_id=p_actor_id FOR UPDATE;
  IF a.project_id IS NULL OR NOT opc_source_allowed(p_actor_id,a.source_version_id) THEN RAISE EXCEPTION 'OPC_DENIED';END IF;
  IF a.source_version_id IS DISTINCT FROM p_expected_source_version_id THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
- SELECT * INTO binding FROM opc_account_strategy_drafts WHERE account_project_id=a.project_id AND current;
+ SELECT * INTO binding FROM opc_account_strategy_drafts WHERE ownership='revision' AND account_project_id=a.project_id AND current;
  IF binding.draft_id IS NOT NULL THEN
   SELECT * INTO d FROM opc_drafts WHERE draft_id=binding.draft_id;
   SELECT * INTO r FROM artifact_rounds WHERE id=d.round_id;

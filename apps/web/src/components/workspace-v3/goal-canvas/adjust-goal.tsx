@@ -9,6 +9,7 @@ import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
 import { adjustment, changed, formatGoal, recover, remember, resolution, sum, type Goal, type Request } from './adjustment';
+import { needsReconfirmation } from '../platform-position/goals';
 import { fresh } from './positioning';
 import s from './goals.module.css';
 
@@ -53,7 +54,7 @@ export function AdjustGoal({ facts, scope, readOnly, positioning }: Props) {
   if (!stage) return null;
   const targets = facts.goals.filter(goal => (scope === 'all' || goal.platform === scope) && sum(goal.weeks) > 0);
   const ended = firstOpenWeek(stage.startsOn, facts.today) > 4;
-  const editable = targets.filter(goal => version && goal.positioningVersionId === version);
+  const editable = targets.filter(goal => version && !needsReconfirmation(facts, goal, version));
   const start = (goal: Goal, button: HTMLButtonElement) => {
     trigger.current = button;
     notify('');
@@ -112,7 +113,7 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
   const next = command?.goals[0].weeks;
   const candidate = adjustment(facts, goal, total, version);
   const current = facts.goals.find(row => row.platform === goal.platform);
-  const blocked = readOnly ? expired : !version ? unavailable : version !== goal.positioningVersionId ? stale : '';
+  const blocked = readOnly ? expired : !version ? unavailable : needsReconfirmation(facts, goal, version) ? stale : '';
   const showPosition = !readOnly && (blocked === stale || !version || error === stale);
   const saving = busy && !!pending && !!preview && !error;
   const week = facts.stage && stageWeek(facts.stage.startsOn, facts.today);
@@ -155,8 +156,9 @@ function Editor({ facts, goal, version, readOnly, pending, lock, finish, close, 
         return setError(stale);
       }
       const difference = changed(latest, request, preview?.today ?? facts.today);
-      if (pending && latest.stage?.number === request.stage.number &&
-          latest.goals.find(row => row.platform === goal.platform)?.positioningVersionId !== goal.positioningVersionId)
+      if (!goal.positioningVersionId || needsReconfirmation(latest, goal, goal.positioningVersionId) ||
+          (pending && latest.stage?.number === request.stage.number &&
+            latest.goals.find(row => row.platform === goal.platform)?.positioningVersionId !== goal.positioningVersionId))
         return setError(stale);
       if (difference && !pending) {
         utils.growth.summary.setData({ businessId }, latest);

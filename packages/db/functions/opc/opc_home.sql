@@ -22,7 +22,7 @@ BEGIN
  INTO accounts
  FROM opc_businesses b
  JOIN opc_accounts a ON a.business_id=b.id AND a.actor_id=p_actor_id AND a.erased_at IS NULL
- LEFT JOIN LATERAL (SELECT s.draft_id FROM opc_account_strategy_drafts s
+ LEFT JOIN LATERAL (SELECT s.draft_id FROM (SELECT * FROM opc_account_strategy_drafts WHERE ownership='revision') s
   WHERE s.account_project_id=a.project_id AND s.actor_id=p_actor_id AND s.current LIMIT 1) binding ON true
  WHERE b.actor_id=p_actor_id;
  drafts:=opc_query(p_actor_id);
