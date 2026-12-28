@@ -122,12 +122,15 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
   const goals = coach.goal?.platforms.filter(row => platform === 'all' || row.platform === platform) ?? [];
   const day = stage && stageDay(stage.startsOn, facts.today);
   const planned = !!facts.stage?.planRevision;
+  const later = facts.positionAvailable && stage && stage.number > 1;
   const verified = facts.lessons.filter(row => lessonGrade(row) === 'usable' &&
     (platform === 'all' || !row.platform || row.platform === platform)).length;
   const progress = progressPercent(goals);
   const streak = updateStreak(facts, platform);
   const chapter = phases[selected]!;
   const message = !stage ? '从当前账号的定位出发，定下前四周的目标。' :
+    later && !goals.length ? '本阶段没有为这个平台设目标，可切换到全部平台查看。' :
+    later && !planned ? '目标已经确认。点「看整个月」为这四周加新选题。' :
     !planned ? '目标已经确认。再看看第一条选题和每周的安排。' :
     !goals.length ? '这个平台还没有目标。' : !stage.week ? '在排期里查看这一段的全部作品。' :
     coach.plan.late ? '有作品过了计划日。先看看排期，再决定接着做哪一条。' :
@@ -138,17 +141,19 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start' });
   };
-  if (history) return <History actor={actor} businessId={facts.businessId} back={() => { setHistory(false); setFocus(null); }} />;
+  const finishing = facts.positionAvailable && day !== null && day > 28;
+  if (history) return <History actor={actor} businessId={facts.businessId} transitions={facts.positionAvailable}
+    readOnly={page.readOnly} back={() => { setHistory(false); setFocus(null); }} />;
   return <section className={s.coach} aria-label="AI 教练" ref={revealPlan} tabIndex={-1}>
     <header className={s.hero}>
       <span className={s.avatar}><img src="/graylum-logo.png" width="26" height="26" alt="" /></span>
-      <div><h2>AI 教练 {day !== null && stage?.week && <small>第 {day} 天</small>}</h2><p>{message}</p></div>
+      <div><h2>AI 教练 {day !== null && stage?.week && <small>第 {day} 天</small>}</h2><p>{finishing ? '这四周结束了，先看小结，再决定下一阶段怎么做。' : message}</p></div>
       {stage && <dl>
         <div><dt>已发</dt><dd>{coach.published.atLeast && '≥ '}{coach.published.works} 条</dd></div>
         <div><dt>验证过的做法</dt><dd>{verified} 条</dd></div>
         <div><dt>连着更新</dt><dd>{streak === null ? '暂无数据' : streak + ' 周'}</dd></div>
       </dl>}
-      {actor && <button className={s.link} onClick={() => setHistory(true)}>阶段回看</button>}
+      {actor && <button className={s.link} onClick={() => setHistory(true)}>{finishing ? '查看阶段小结' : '阶段回看'}</button>}
     </header>
     <ol className={s.map} aria-label="阶段路线">
       {phases.map(([when, title], index) => {
@@ -166,7 +171,7 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
       })}
     </ol>
     {selected !== current && <button className={s.link} onClick={() => setFocus(null)}>返回当前阶段</button>}
-    <Section key={focus ?? "current"}>{selected === 0 || (selected === current && !planned) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> :
+    <Section key={focus ?? "current"}>{selected === 0 || (selected === current && !planned && !later && !finishing) ? (page.readOnly ? <p>订阅后可继续制定计划。</p> :
       <Positioning facts={facts} canSwitch={page.view.canSwitch} />) :
       <div className={s.columns}>
         <section className={s.chapter}>

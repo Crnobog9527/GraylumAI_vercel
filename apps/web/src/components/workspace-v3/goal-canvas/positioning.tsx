@@ -77,7 +77,7 @@ export function CurrentReport({ drafts, version, children, missing }: ReportProp
 }
 
 function Report({ draftId, report, local, busy, facts }: Match & Pick<LoopPageProps, 'facts'>) {
-  const canPlan = !facts.stage?.planRevision;
+  const canPlan = !facts.stage?.planRevision && !(facts.positionAvailable && facts.stage && facts.stage.number > 1);
   const version = report.id;
   const reconfirm = version && facts.stage && facts.goals.some(g => needsReconfirmation(facts, g, version))
     ? <Reconfirm key={facts.stage.id + ':' + facts.stage.revision} facts={facts} version={version} busy={busy} /> : null;

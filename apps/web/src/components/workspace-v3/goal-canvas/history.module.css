@@ -24,3 +24,24 @@
 @media (min-width: 901px) {
   .layout nav { position: sticky; top: 12px; align-self: start; max-height: 70vh; overflow-y: auto; }
 }
+
+.recap, .box, .platform { display: grid; gap: 12px; min-width: 0; }
+.recap, .box { padding: 16px; background: #faf8f3; border-radius: 14px; line-height: 1.6; }
+.box .recap { padding: 0; }
+.platform { padding: 14px; background: white; border: 1px solid #e6dfd2; border-radius: 12px; }
+.platform legend { font-weight: 600; padding: 0 5px; }
+.actions, .box label { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.actions { gap: 16px; }
+.box input { accent-color: #765128; }
+.box input:is([type=date], [type=number], [type=text]) {
+  background: #fff;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #ccc5b8;
+  max-width: 100%;
+}
+.box input[type=text] { flex: 1; min-width: 120px; }
+.primary { background: #272622; color: #fff; border-radius: 10px; font-weight: 600; padding: 10px 16px; justify-self: start; }
+.primary:hover { background: #504733; }
+.primary:disabled { opacity: .5; }
+.box [role=alert] { color: #953e1d; }

@@ -8,6 +8,7 @@ export * from './publications';
 export * from './lessons';
 export * from './contract';
 export * from './history';
+export * from './transition';
 export * from './actuals';
 export * from './coachFacts';
 export * from './position';
