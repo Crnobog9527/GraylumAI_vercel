@@ -13,7 +13,9 @@ BEGIN
  IF v.id IS NULL OR v.revoked_at IS NOT NULL THEN RETURN false; END IF;
  IF sid IS NULL THEN RETURN v.selection_mode='legacy'; END IF;
  SELECT * INTO ctx FROM library_turn_scope(v.actor_id,sid);
- IF NOT FOUND OR EXISTS(SELECT FROM runtime_sessions s WHERE s.id=sid AND s.work_mapping_closed)
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF v.selection_mode='legacy' THEN RETURN ctx.mode IN ('free','legacy'); END IF;
+ IF EXISTS(SELECT FROM runtime_sessions s WHERE s.id=sid AND s.work_mapping_closed)
    THEN RETURN false; END IF;
  RETURN public.voice_scope_allowed(v,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform);
 END $function$;

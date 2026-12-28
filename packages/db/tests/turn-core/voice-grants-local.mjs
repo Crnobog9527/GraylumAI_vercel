@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {Client} from 'pg';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {brand,hash} from '../platform-position/delivery.mjs';
+import {legacyVoiceCases} from './voice-legacy.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
 const db=await localDb(), c=db.client;
@@ -36,6 +37,7 @@ try {
   const doc=(await one("select voice_test.doc($1,'article') id",a)).id;
   await c.query(`insert into library_item_scopes(actor_id,source_kind,source_id,document_id,business_id,source_version,source_purpose,access_mode)
     values($1,'document',$2,$2,$3,1,'authored','shared')`,[a,doc,businessId]);
+  await legacyVoiceCases({c,one,rollback,a,businessId,ig});
   const v=randomUUID(), both={[ig]:'instagram',[yt]:'youtube'}, onlyB={[yt]:'youtube'};
   await c.query(`insert into voice_profile_versions(id,actor_id,request_id,version,status,profile,confirmed_at,
     selection_mode,origin_business_id,sample_access,allow_shared)
@@ -52,7 +54,7 @@ try {
     assert.equal((await tomb(s)).voiceSourceRevoked,!want,s.scope.audience+':'+s.scope.platform);
   };
   for(const role of ['anon','authenticated','service_role']){
-    for(const name of ['turn_base_tombstones','voice_scope_allowed','voice_turn_visible']){
+    for(const name of ['turn_base_tombstones','voice_turn_selected','voice_scope_allowed','voice_turn_visible']){
       assert.equal((await one(`select has_function_privilege($1,p.oid,'execute') allowed from pg_proc p
         where p.pronamespace='public'::regnamespace and p.proname=$2`,role,name)).allowed,false);
     }
@@ -194,6 +196,15 @@ try {
     const resume=()=>rpc(c,'turn_resume_read',a,A.id,id);
     assert.equal((await resume()).calls[0].body,raw);
 
+    // The bound version decides, even if the current pointer no longer identifies it.
+    await c.query('savepoint before_change');
+    await c.query('update voice_profiles set enabled=false where actor_id=$1',[a]);
+    await assert.rejects(resume(),/TURN_RESUME_DENIED/);
+    await c.query('rollback to before_change');
+    await c.query('select voice_delete_versions($1,array[$2::uuid])',[a,v]);
+    assert.equal((await resume()).calls[0].body,raw,'deleted versions retain the original replay rule');
+    await c.query('rollback to before_change');
+
     // A later segment can be unvoiced but its replay still includes the first segment's body.
     await c.query('savepoint first_pause');
     const continued={...base,workMaterial:A.stamp,gCredits:15,uModelCredits:10,limits:{...base.limits,model:2}};
@@ -215,6 +226,15 @@ try {
     assert.equal((await rpc(c,'turn_recover',a,id,'expire')).closeKind,'expired');
     assert.equal(await bodies(id),0);
     assert.equal(await balance(),initial);
+  });
+  await rollback(async()=>{
+    const id=await open(A);
+    await begin(id);
+    await c.query('select voice_delete_versions($1,array[$2::uuid])',[a,v]);
+    assert.equal((await record(id)).voiceSourceRevoked,true);
+    assert.equal((await close(id)).closeKind,'erased');
+    assert.equal(await bodies(id),1,'deletion retains the original chat receipt behaviour');
+    assert.equal(await balance(),initial-6);
   });
   console.log('PASS late receipt, resume refusal and expiration cleanup');
 

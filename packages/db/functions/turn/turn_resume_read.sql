@@ -26,7 +26,9 @@ BEGIN
         SELECT t.policy AS policy, t.resume_of AS previous
         UNION ALL
         SELECT x.policy, x.resume_of FROM chain c JOIN turns x ON x.actor_id=p_actor_id AND x.id=c.previous)
+      -- A removed version cannot be classified. Only a surviving selected binding adds a refusal.
       SELECT FROM chain WHERE policy?'voiceVersionId'
+        AND (public.voice_turn_selected(p_actor_id,policy)).id IS NOT NULL
         AND (public.turn_tombstones(p_actor_id,p_session_id,policy)->>'voiceSourceRevoked')::boolean)
       THEN RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000'; END IF;
   END IF;

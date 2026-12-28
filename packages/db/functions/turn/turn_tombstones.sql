@@ -8,13 +8,13 @@ CREATE OR REPLACE FUNCTION public.turn_tombstones(p_actor_id uuid, p_session_id 
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE tomb jsonb;
+DECLARE tomb jsonb; v voice_profile_versions;
 BEGIN
   tomb:=public.turn_base_tombstones(p_actor_id,p_session_id,p_policy);
-  IF p_policy?'voiceVersionId' AND NOT (p_policy?'voice') AND NOT (tomb->>'voiceSourceRevoked')::boolean THEN
-    IF NOT EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.actor_id=p.actor_id
-      WHERE p.actor_id=p_actor_id AND v.status='confirmed' AND v.revoked_at IS NULL
-        AND public.voice_turn_visible(v,p_session_id,p_policy->'workMaterial')) THEN
+  IF p_policy?'voiceVersionId' AND NOT (tomb->>'voiceSourceRevoked')::boolean THEN
+    v:=public.voice_turn_selected(p_actor_id,p_policy);
+    IF v.id IS NOT NULL AND (v.status IS DISTINCT FROM 'confirmed' OR v.revoked_at IS NOT NULL
+      OR public.voice_turn_visible(v,p_session_id,p_policy->'workMaterial') IS NOT TRUE) THEN
       RETURN tomb || '{"voiceSourceRevoked":true}'::jsonb;
     END IF;
   END IF;

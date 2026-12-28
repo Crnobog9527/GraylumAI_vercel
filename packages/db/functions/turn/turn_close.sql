@@ -69,7 +69,8 @@ BEGIN
   -- Only chat binds a writing voice. Other kinds keep their original checks, including voice generation.
   IF t.kind = 'chat' THEN
     tomb := public.turn_tombstones(p_actor_id, t.session_id, t.policy);
-    IF t.policy ? 'voiceVersionId' AND (tomb->>'voiceSourceRevoked')::boolean THEN
+    IF t.policy ? 'voiceVersionId' AND (tomb->>'voiceSourceRevoked')::boolean
+      AND (public.voice_turn_selected(p_actor_id,t.policy)).id IS NOT NULL THEN
       -- The actor's turn is locked above, in the same order as receipt recording.
       DELETE FROM turn_call_raw WHERE turn_id=t.id;
     END IF;

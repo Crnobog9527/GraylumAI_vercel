@@ -1,7 +1,7 @@
 -- 4c: recheck a writing voice at the existing turn checkpoints. No new client fields or grants.
 -- Compatible with current callers and open turns. Re-running replaces the same definitions.
 -- Roll back by restoring voice_visible, turn_tombstones, turn_resume_read, turn_call_record and
--- turn_close from the preceding build, then dropping the three private helpers. No data backfill.
+-- turn_close from the preceding build, then dropping the four private helpers. No data backfill.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -35,7 +35,9 @@ BEGIN
  IF v.id IS NULL OR v.revoked_at IS NOT NULL THEN RETURN false; END IF;
  IF sid IS NULL THEN RETURN v.selection_mode='legacy'; END IF;
  SELECT * INTO ctx FROM library_turn_scope(v.actor_id,sid);
- IF NOT FOUND OR EXISTS(SELECT FROM runtime_sessions s WHERE s.id=sid AND s.work_mapping_closed)
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF v.selection_mode='legacy' THEN RETURN ctx.mode IN ('free','legacy'); END IF;
+ IF EXISTS(SELECT FROM runtime_sessions s WHERE s.id=sid AND s.work_mapping_closed)
    THEN RETURN false; END IF;
  RETURN public.voice_scope_allowed(v,ctx.mode,ctx.business_id,ctx.account_id,ctx.platform);
 END $function$;
@@ -110,16 +112,26 @@ AS $function$
       AND v.enabled AND v.confirmed_version_id::text = p_policy->>'voiceVersionId') END)
 $function$;
 
+-- Classify the original binding, never the current pointer. Deleted rows have no trustworthy
+-- mode: preserve voice_delete_versions and the pre-4c receipt, close and resume behaviour.
+CREATE OR REPLACE FUNCTION public.voice_turn_selected(p_actor_id uuid, p_policy jsonb)
+ RETURNS voice_profile_versions LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp'
+AS $function$
+ SELECT v FROM voice_profile_versions v
+ WHERE v.actor_id=p_actor_id AND v.selection_mode='selected' AND NOT (p_policy?'voice')
+   AND v.id=CASE WHEN pg_input_is_valid(p_policy->>'voiceVersionId','uuid') THEN (p_policy->>'voiceVersionId')::uuid END
+$function$;
+
 CREATE OR REPLACE FUNCTION public.turn_tombstones(p_actor_id uuid, p_session_id uuid, p_policy jsonb)
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE tomb jsonb;
+DECLARE tomb jsonb; v voice_profile_versions;
 BEGIN
   tomb:=public.turn_base_tombstones(p_actor_id,p_session_id,p_policy);
-  IF p_policy?'voiceVersionId' AND NOT (p_policy?'voice') AND NOT (tomb->>'voiceSourceRevoked')::boolean THEN
-    IF NOT EXISTS(SELECT FROM voice_profiles p JOIN voice_profile_versions v ON v.id=p.confirmed_version_id AND v.actor_id=p.actor_id
-      WHERE p.actor_id=p_actor_id AND v.status='confirmed' AND v.revoked_at IS NULL
-        AND public.voice_turn_visible(v,p_session_id,p_policy->'workMaterial')) THEN
+  IF p_policy?'voiceVersionId' AND NOT (tomb->>'voiceSourceRevoked')::boolean THEN
+    v:=public.voice_turn_selected(p_actor_id,p_policy);
+    IF v.id IS NOT NULL AND (v.status IS DISTINCT FROM 'confirmed' OR v.revoked_at IS NOT NULL
+      OR public.voice_turn_visible(v,p_session_id,p_policy->'workMaterial') IS NOT TRUE) THEN
       RETURN tomb || '{"voiceSourceRevoked":true}'::jsonb;
     END IF;
   END IF;
@@ -127,6 +139,7 @@ BEGIN
 END $function$;
 
 REVOKE ALL ON FUNCTION public.turn_base_tombstones(uuid,uuid,jsonb),
+  public.voice_turn_selected(uuid,jsonb),
   public.voice_turn_visible(voice_profile_versions,uuid,jsonb),
   public.voice_scope_allowed(voice_profile_versions,text,uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -154,7 +167,9 @@ BEGIN
         SELECT t.policy AS policy, t.resume_of AS previous
         UNION ALL
         SELECT x.policy, x.resume_of FROM chain c JOIN turns x ON x.actor_id=p_actor_id AND x.id=c.previous)
+      -- A removed version cannot be classified. Only a surviving selected binding adds a refusal.
       SELECT FROM chain WHERE policy?'voiceVersionId'
+        AND (public.voice_turn_selected(p_actor_id,policy)).id IS NOT NULL
         AND (public.turn_tombstones(p_actor_id,p_session_id,policy)->>'voiceSourceRevoked')::boolean)
       THEN RAISE EXCEPTION 'TURN_RESUME_DENIED' USING ERRCODE='55000'; END IF;
   END IF;
@@ -244,8 +259,9 @@ BEGIN
     -- A voice generation's answer quotes the user's own documents: once its version is deleted (voiceSourceRevoked) a receipt that
     -- arrives later is not stored either (V2-12 B7; voice_delete_versions removes what was stored before).
     IF p_raw IS NOT NULL AND NOT (tomb->>'sessionTombstoned')::boolean AND NOT (tomb->>'accountErasing')::boolean
-      AND NOT (tomb->>'voiceSourceRevoked')::boolean
-      AND NOT (t.policy ? 'voiceVersionId' AND t.close_kind IS NOT DISTINCT FROM 'erased') THEN
+      AND NOT (t.policy ? 'voice' AND (tomb->>'voiceSourceRevoked')::boolean)
+      AND NOT (t.policy ? 'voiceVersionId' AND ((tomb->>'voiceSourceRevoked')::boolean OR t.close_kind IS NOT DISTINCT FROM 'erased')
+        AND (public.voice_turn_selected(p_actor_id,t.policy)).id IS NOT NULL) THEN
       INSERT INTO turn_call_raw (turn_id, seq, body) VALUES (p_turn_id, p_seq, p_raw);
     END IF;
   ELSIF c.status <> p_status OR c.payload_hash IS DISTINCT FROM p_payload_hash THEN
@@ -360,7 +376,8 @@ BEGIN
   -- Only chat binds a writing voice. Other kinds keep their original checks, including voice generation.
   IF t.kind = 'chat' THEN
     tomb := public.turn_tombstones(p_actor_id, t.session_id, t.policy);
-    IF t.policy ? 'voiceVersionId' AND (tomb->>'voiceSourceRevoked')::boolean THEN
+    IF t.policy ? 'voiceVersionId' AND (tomb->>'voiceSourceRevoked')::boolean
+      AND (public.voice_turn_selected(p_actor_id,t.policy)).id IS NOT NULL THEN
       -- The actor's turn is locked above, in the same order as receipt recording.
       DELETE FROM turn_call_raw WHERE turn_id=t.id;
     END IF;
