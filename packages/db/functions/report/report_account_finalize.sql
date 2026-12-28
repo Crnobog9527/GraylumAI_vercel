@@ -31,7 +31,7 @@ BEGIN
  IF did IS NULL OR opc_draft_readonly(p_actor_id,did) THEN RAISE EXCEPTION 'REPORT_SOURCE_CONFLICT'; END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',did));
  SELECT b.id INTO business FROM opc_draft_businesses m JOIN opc_businesses b ON b.id=m.business_id
- WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR UPDATE OF b,m;
+ WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR NO KEY UPDATE OF b FOR UPDATE OF m;
  IF business IS NULL THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.draft_id=did AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  IF EXISTS(SELECT FROM opc_businesses WHERE id=business AND strategy_version=1)

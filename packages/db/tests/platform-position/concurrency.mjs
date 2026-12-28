@@ -5,23 +5,57 @@ import {Client} from 'pg';
 import {read} from '../runtime-view-perf/local-db.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 import {brand,original} from './delivery.mjs';
+import {make,finishLegacy} from './recovery.mjs';
 
-async function renameDuringEdit(db,peer) {
-  const f=await brand(db),{round}=await f.revise();
+async function duringEdit(db,f,operate) {
+  const {round}=await f.revise();
   const st=(await db.query('select steps from artifact_rounds where id=$1',[round])).rows[0].steps.s;
-  // Pause a legacy edit after its first business KEY SHARE. The rename must not
+  // Pause a legacy edit after its first business KEY SHARE. The peer must not
   // wait for that lock while holding the profile/session locks needed by the edit.
   await db.query('begin');
   try {
     await rpc(db,'opc_assert_business_writable',f.actor,{draftId:f.draft});
-    const renamed=await rpc(peer,'opc_account_ui_change',f.actor,randomUUID(),f.yt,1,'新名称');
-    assert.equal(renamed.displayName,'新名称');
+    await operate();
     const values={...st.information,extra:{...st.information.extra,value:'新方向'}};
     const edit=await rpc(db,'opc_information',f.actor,f.draft,'s',randomUUID(),st.version,JSON.stringify(values));
     assert.equal(edit.values.extra.value,'新方向');
     await db.query('commit');
   } catch (err) { await db.query('rollback'); throw err; }
+}
+
+async function concurrentEdits(db,peer) {
+  const f=await brand(db);
+  await duringEdit(db,f,async()=>{
+    const renamed=await rpc(peer,'opc_account_ui_change',f.actor,randomUUID(),f.yt,1,'新名称');
+    assert.equal(renamed.displayName,'新名称');
+  });
   console.log('PASS legacy rename during positioning edit');
+
+  // Helpers close over their connection. Keep all account writes on the peer.
+  const legacy=await make(peer);
+  const {draftId}=await rpc(peer,'opc_account_strategy_begin',legacy.actor,legacy.ig,randomUUID());
+  const [draft]=(await peer.query('select * from opc_drafts where draft_id=$1',[draftId])).rows;
+  await duringEdit(db,legacy,async()=>{
+    const saved=await finishLegacy(peer,legacy,draftId,draft);
+    assert.equal(saved.destinationId,legacy.ig);
+    assert.ok(saved.versionId);
+  });
+  console.log('PASS legacy account finalize during positioning edit');
+
+  for(const mode of ['independent','adapt']) {
+    const account=await make(peer);
+    await account.apply({action:'enable'});
+    const {step,field,schema}=(await account.read()).fields[0];
+    await duringEdit(db,account,async()=>{
+      const saved=await account.apply({action:'bind',mode,accountId:account.ig,reviewed:true,
+        overrides:{fields:[{step,field,schema,value:'账号新定位'}]}});
+      assert.equal(saved.applied,1);
+    });
+    const current=(await account.read()).accounts.find(x=>x.id===account.ig);
+    assert.equal(current.mode,mode);
+    assert.equal(current.fields[0].value,'账号新定位');
+    console.log('PASS',mode,'during positioning edit');
+  }
 }
 
 export async function concurrency(db) {
@@ -35,7 +69,7 @@ export async function concurrency(db) {
   };
   try {
     await peer.query("set statement_timeout='10s'");
-    await renameDuringEdit(db,peer);
+    await concurrentEdits(db,peer);
     await db.query('create schema if not exists turn_test;'+read('packages/db/tests/turn-core/report-fixture.sql'));
     const a=randomUUID(),request=randomUUID(),turn=randomUUID();
     await db.query('insert into profiles(id,credits) values($1,1000)',[a]);

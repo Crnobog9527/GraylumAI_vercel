@@ -1,0 +1,165 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+'use client';
+
+import { useRef, useState } from 'react';
+import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
+import { trpc } from '@/trpc/client';
+import { PLATFORMS } from '../platforms';
+import type { Slot } from '../delivery/plan';
+import type { LoopPageProps } from '../loop-page';
+import { forms, formats, modes, type CanvasIO, type Form, type Platform } from './platform-data';
+import { PlatformCanvas } from './platform-canvas';
+import { LegacyWork } from './legacy-work';
+import { WorkCanvas } from './work-canvas';
+import w from './writing.module.css';
+import s from './platform.module.css';
+
+// A separate server gate rejects every new operation even if a stale client exposes this path.
+export const platformCanvasEnabled = false;
+const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
+
+function useCanvasIO(): CanvasIO {
+  const utils = trpc.useUtils().growth;
+  const change = trpc.growth.changeCanvas.useMutation({ retry: false });
+  const save = trpc.growth.changeWorkBasis.useMutation({ retry: false });
+  const cancel = trpc.growth.requestCancellation.useMutation({ retry: false });
+  const create = trpc.growth.createCanvas.useMutation({ retry: false });
+  return {
+    load: key => utils.canvas.fetch(key, fresh),
+    history: input => utils.platformHistory.fetch(input, fresh),
+    compare: input => utils.basisDetail.fetch(input, fresh),
+    attempts: input => utils.targetAttempts.fetch(input, fresh),
+    receipt: input => utils.targetReceipt.fetch(input, fresh),
+    preview: input => utils.canvasPreview.fetch(input, fresh),
+    save: input => save.mutateAsync(input),
+    create: input => create.mutateAsync(input),
+    change: input => change.mutateAsync(input),
+    cancel: input => cancel.mutateAsync(input),
+  };
+}
+
+export function StartPlatforms({ io, slot, businessId, primary, opened, back }: {
+  io: CanvasIO; slot: Slot; businessId: string; primary?: Platform | null; opened: (workItemId: string) => void; back: () => void;
+}) {
+  const [title, setTitle] = useState(slot.title || slot.direction || '');
+  const [main, setMain] = useState<Platform | ''>(slot.platforms.length === 1 ? slot.platforms[0]
+    : primary && slot.platforms.includes(primary) ? primary : '');
+  const [selection, select] = useState<WorkStart['forms']>(() =>
+    Object.fromEntries(slot.platforms.map(p => [p, forms[p][0]])));
+  const [preview, show] = useState<StartPreview>();
+  const [issue, error] = useState('');
+  const shortTitle = useRef<HTMLInputElement>(null);
+  const basis = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<Parameters<CanvasIO['create']>[0] | null>(null);
+  const sending = useRef(false);
+  async function proceed() {
+    if (sending.current || !main) return;
+    sending.current = true;
+    setBusy(true);
+    error('');
+    const work = { businessId, title: title.trim(), primary: main, forms: selection, slotId: slot.id };
+    try {
+      if (preview) {
+        pending.current ??= { work, previewHash: preview.previewHash, requestId: crypto.randomUUID() };
+        const result = await io.create(pending.current);
+        opened(result.workItemId);
+      } else {
+        show(await io.preview(work));
+        requestAnimationFrame(() => basis.current?.focus());
+      }
+    } catch (e) {
+      if (pending.current && !(e instanceof Error && /^GROWTH_(?!UNAVAILABLE)/.test(e.message))) {
+        error('尚未确认结果，请核对原请求。');
+      } else {
+        pending.current = null;
+        show(undefined);
+        error(e instanceof Error && e.message === 'GROWTH_VERSION_CONFLICT'
+          ? '计划已更新或已在另一处开作。请返回目录，查看最新安排。'
+          : '无法按当前选择开作，请核对平台主次、定位、目标和计划。');
+      }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  return <section className={[w.frame, s.shell, s.start].join(' ')}>
+    <header className={w.header}>
+      <h2>核对平台与形式</h2>
+      <button disabled={busy || !!pending.current} onClick={back}>返回选题目录</button>
+    </header>
+    <div className={w.details + ' ' + w.dock}>
+      <p>原题　{preview?.originalTitle || slot.title || '待填写'}</p>
+      <fieldset disabled={busy || !!preview} className={s.list}>
+        <label>作品短标题<input ref={shortTitle} value={title} onChange={e => setTitle(e.target.value)}/></label>
+        <small>{title.trim().length} / 160 字，完整原题保留。选定后主账号不随筛选改变。</small>
+        {title.trim().length > 160 && <p role="alert">请缩短作品标题，原题不会改变。</p>}
+        <label>主账号<select disabled={!!primary || slot.platforms.length === 1} value={main} onChange={e => setMain(e.target.value as Platform)}>
+          <option value="">选择主账号</option>
+          {slot.platforms.map(p => <option key={p} value={p}>{PLATFORMS[p].name}</option>)}
+        </select></label>
+        {slot.platforms.map(p => <label key={p}>{PLATFORMS[p].name}
+          <select value={selection[p]} onChange={e => select({ ...selection, [p]: e.target.value as Form })}>
+            {forms[p].map(f => <option key={f} value={f}>{formats[f]}</option>)}
+          </select></label>)}
+      </fieldset>
+      {preview && <div ref={basis} tabIndex={-1} className={w.note}>
+        <p>计划日期　{preview.plannedOn}</p>
+        {preview.direction && <p>内容方向　{preview.direction}</p>}
+        {preview.targets.map(t => <p key={t.platform}>{PLATFORMS[t.platform].name} · {formats[t.form]} · {modes[t.mode]}</p>)}
+      </div>}
+      {issue && <p role="alert">{issue}</p>}
+      <div className={s.buttons}>
+        {preview && !pending.current && <button disabled={busy} onClick={() => {
+          show(undefined);
+          requestAnimationFrame(() => shortTitle.current?.focus());
+        }}>返回修改</button>}
+        <button className={w.next} disabled={busy || !main || !title.trim() || title.trim().length > 160} onClick={proceed}>
+          {pending.current ? '核对原请求' : preview ? '确认开作' : '核对开作依据'}</button>
+      </div>
+    </div>
+  </section>;
+}
+
+type Props = LoopPageProps & { slot: Slot };
+export function PlatformWorkspace(props: Props) {
+  const { slot, open, facts, readOnly } = props;
+  const io = useCanvasIO();
+  const utils = trpc.useUtils();
+  const [work, setWork] = useState('');
+  const businessId = facts.businessId;
+  const choose = (id: string) => {
+    setWork(id);
+    void utils.growth.summary.invalidate();
+  };
+  if (work) return <LoadCanvas key={work} {...{ io, workItemId: work, businessId, readOnly: !!readOnly }}
+    open={setWork} back={() => work !== slot.workItemId && slot.workItemId ? setWork(slot.workItemId) : open('works')}/>;
+  if (slot.workItemId) return <Existing {...props} workItemId={slot.workItemId} io={io} opened={choose}/>;
+  return <StartPlatforms io={io} businessId={businessId} slot={slot} primary={slot.platforms.find(p => p === facts.primaryPlatform)}
+    opened={choose} back={() => { void utils.growth.summary.invalidate(); open('topics'); }}/>;
+}
+
+function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id: string) => void }) {
+  const { facts, io, workItemId, opened, readOnly, open } = props;
+  const key = { businessId: facts.businessId, workItemId };
+  const check = trpc.growth.previewLegacyWork.useQuery(key, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
+  const confirm = trpc.growth.confirmLegacyWork.useMutation({ retry: false });
+  const utils = trpc.useUtils();
+  if (check.isError) return <button onClick={() => check.refetch()}>重新读取作品状态</button>;
+  if (!check.data || !check.isFetchedAfterMount) return <p role="status">正在核对作品…</p>;
+  if ('mapped' in check.data) return <LoadCanvas {...key} io={io} readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
+  return <>
+    {!check.data.reason && !readOnly && <LegacyWork preview={check.data} readOnly={false} openWork={opened}
+      confirm={input => confirm.mutateAsync(input)} reload={() => utils.growth.previewLegacyWork.fetch(key, fresh)}/>}
+    <WorkCanvas {...props}/>
+  </>;
+}
+
+function LoadCanvas({ io, businessId, workItemId, ...props }: {
+  io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void; open: (id: string) => void;
+}) {
+  const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
+  if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;
+  if (!query.data || !query.isFetchedAfterMount) return <p role="status">正在读取画布…</p>;
+  return <PlatformCanvas {...props} io={io} initial={query.data}/>;
+}

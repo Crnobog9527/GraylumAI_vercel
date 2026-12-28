@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { ReactNode } from 'react';
 import { addDays, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
@@ -27,7 +28,9 @@ export function planIntro(slots: PlanRow[]) {
   return (planDirections(slots).length === 1 ? '前两周试选题' : '前两周试方向') + '，第 3 周试开头，第 4 周试节奏。';
 }
 
-export function MonthGrid({ startsOn, slots, compact, directionCount }: { startsOn: string; slots: PlanRow[]; compact?: boolean; directionCount?: number }) {
+export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directionCount, action }: {
+  startsOn: string; slots: T[]; compact?: boolean; directionCount?: number; action?: (slot: T) => ReactNode;
+}) {
   const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
   const directions = planDirections(ordered);
   const single = (directionCount ?? directions.length) === 1;
@@ -62,6 +65,7 @@ export function MonthGrid({ startsOn, slots, compact, directionCount }: { starts
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
             <span>{slot.direction ? i === 0 || ordered.find(r => r.direction === slot.direction) === slot
               ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
+            {action?.(slot)}
             </>}
           </li>;
         })}</ol>

@@ -4,6 +4,7 @@
 -- writes in the host and retain receipt lookup. Never reset a published pointer.
 -- Before enablement compare the read-only inventory with a verified backup.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.opc_account_strategy_drafts
  ADD COLUMN IF NOT EXISTS ownership text NOT NULL DEFAULT 'unresolved'
  CHECK(ownership IN ('revision','delivery','unresolved')),
@@ -1053,7 +1054,7 @@ BEGIN
  IF NOT binding.current THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
  IF a.project_id IS NULL OR a.source_version_id IS DISTINCT FROM binding.base_source_version_id OR
   a.revision IS DISTINCT FROM binding.base_account_revision THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
- SELECT * INTO b FROM opc_businesses WHERE id=a.business_id AND actor_id=p_actor_id FOR UPDATE;
+ SELECT * INTO b FROM opc_businesses WHERE id=a.business_id AND actor_id=p_actor_id FOR NO KEY UPDATE;
  IF b.id IS NULL THEN RAISE EXCEPTION 'OPC_BUSINESS_DENIED';END IF;
  PERFORM opc_account_refresh_confirmations(p_actor_id,p_project_id,p_round_id);
  result:=artifact_transition_before_account_strategy(p_actor_id,p_module_id,p_skill_id,p_action,p_project_id,p_round_id,p_request_id,p_payload);
@@ -1190,7 +1191,7 @@ BEGIN
  IF did IS NULL OR opc_draft_readonly(p_actor_id,did) THEN RAISE EXCEPTION 'REPORT_SOURCE_CONFLICT'; END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('draftId',did));
  SELECT b.id INTO business FROM opc_draft_businesses m JOIN opc_businesses b ON b.id=m.business_id
- WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR UPDATE OF b,m;
+ WHERE m.draft_id=did AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL FOR NO KEY UPDATE OF b FOR UPDATE OF m;
  IF business IS NULL THEN RAISE EXCEPTION 'REPORT_ACCOUNT_CONFLICT'; END IF;
  IF EXISTS(SELECT FROM opc_account_strategy_drafts x WHERE x.actor_id=p_actor_id AND x.draft_id=did AND x.ownership='unresolved') THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT'; END IF;
  IF EXISTS(SELECT FROM opc_businesses WHERE id=business AND strategy_version=1)

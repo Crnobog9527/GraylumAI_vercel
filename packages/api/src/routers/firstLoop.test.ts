@@ -135,3 +135,23 @@ it('only permits a new manual brand with the reserved registration', async () =>
   await expect(newDraft({})).rejects.toThrow('OPC_AUTH_REQUIRED');
   expect(start).not.toHaveBeenCalled();
 });
+
+it('does not expose report history, original text or the practice review through a shared link or free account', async () => {
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  setting.mockResolvedValue({ data: allowed, error: null });
+  paid.mockResolvedValue({ level: 'free' });
+  const target = { businessId: id, draftId: id, roundId: id };
+  await expect(caller(false).fusionReview.report(target)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  const review = caller().fusionReview;
+  await expect(review.history({ businessId: id })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(review.report(target)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(review.simulate({ ...target, versionId: id, acceptedCredits: 1, maxRounds: 1 }))
+    .rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(review.preview({ ...target, reviewId: 'a'.repeat(64), choices: [
+    { section: '人群', use: 'revised' }, { section: '计划', use: 'original' },
+  ] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  paid.mockResolvedValue({ level: 'gold', allowFusionReview: true });
+  await expect(review.report({ ...target, shareId: id } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+  await expect(review.report(target)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});

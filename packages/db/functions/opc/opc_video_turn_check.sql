@@ -11,6 +11,8 @@ AS $function$
 DECLARE i opc_items;s runtime_sessions;t turns;script opc_content_versions;m runtime_scope_material;
  ancestor opc_content_versions;current_id uuid;seen uuid[]:='{}';admitted boolean:=false;
 BEGIN
+ IF EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id)
+  THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
  PERFORM bill2_actor(p_actor_id);
  SELECT wi.* INTO i FROM opc_items wi JOIN artifact_projects p ON p.id=wi.work_item_id
   WHERE wi.work_item_id=p_work_item_id AND p.actor_id=p_actor_id AND opc_source_allowed(p_actor_id,wi.source_version_id);

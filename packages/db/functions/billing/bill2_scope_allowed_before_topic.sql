@@ -9,6 +9,15 @@ CREATE OR REPLACE FUNCTION public.bill2_scope_allowed_before_topic(a uuid, s jso
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ IF s->>'kind'='work_item' THEN
+  IF s?'audience' THEN
+   RETURN EXISTS(SELECT FROM growth_session_basis(a,s) x JOIN runtime_sessions rs ON rs.id=x.sid AND rs.actor_id=a
+    WHERE rs.scope=s AND rs.content_deleted_at IS NULL AND rs.erased_at IS NULL);
+  END IF;
+  IF s-ARRAY['kind','projectId','workItemId']<>'{}' OR
+   EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=a AND o.work_item_id::text=s->>'workItemId')
+   THEN RETURN false; END IF;
+ END IF;
  RETURN (
  SELECT bill2_scope_allowed_before_opc(a,s) OR (s->>'kind'='work_item' AND NOT(s?'draftId') AND EXISTS(
  SELECT 1 FROM opc_items i JOIN artifact_projects w ON w.id=i.work_item_id JOIN opc_accounts ac ON ac.project_id=i.account_project_id

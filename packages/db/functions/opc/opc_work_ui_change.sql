@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.opc_work_ui_change(p_actor_id uuid, p_request_
 AS $function$
 DECLARE saved opc_library_requests;payload jsonb;state opc_work_ui;result jsonb;item opc_items;ed opc_item_edits;s runtime_sessions;n bigint;
 BEGIN
+ IF p_action='rename' AND EXISTS(SELECT FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id)
+  THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
  -- 0324 archived business guard
  IF true THEN PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('workItemId',p_work_item_id)); END IF;
 

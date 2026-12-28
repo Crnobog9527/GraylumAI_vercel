@@ -8,16 +8,27 @@ CREATE OR REPLACE FUNCTION public.opc_content_from_turn(p_actor_id uuid, p_work_
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE i opc_items;s runtime_sessions;t turns;c opc_content_versions;n bigint;source opc_content_versions;body text;frozen uuid;
+DECLARE scoped growth_work_origins; approved growth_platform_versions; i opc_items;s runtime_sessions;t turns;c opc_content_versions;n bigint;source opc_content_versions;body text;frozen uuid;
   head turns;step turns;chain bigint[];k integer;
 BEGIN
+ SELECT * INTO scoped FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id;
+ IF FOUND THEN
+  IF p_request_id IS NULL OR current_setting('graylum.shared_save',true) IS DISTINCT FROM p_request_id::text
+   OR p_kind IS DISTINCT FROM (CASE WHEN scoped.form='video' THEN 'script' ELSE 'brief' END)
+   THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING' USING ERRCODE='42501'; END IF;
+  IF p_kind<>'script' OR NOT EXISTS(SELECT FROM turns tr WHERE tr.actor_id=p_actor_id
+    AND tr.id=p_turn_id AND tr.session_id=scoped.shared_session_id AND tr.delivered AND tr.charged_credits=0
+    AND tr.reserved_credits=0 AND tr.policy->>'brandId'=coalesce(scoped.working_brand_id,scoped.brand_version_id)::text AND tr.policy->>'simulation'='shared-script-v1')
+    THEN RAISE EXCEPTION 'OPC_CONTENT_BINDING'; END IF;
+ END IF;
  PERFORM opc_assert_business_writable(p_actor_id,jsonb_build_object('workItemId',p_work_item_id));
  IF EXISTS(SELECT 1 FROM opc_content_versions WHERE actor_id=p_actor_id AND request_id=p_request_id AND kind=p_kind AND erased_at IS NOT NULL) THEN RAISE EXCEPTION 'CONTENT_ERASED' USING ERRCODE='42501'; END IF;
  PERFORM bill2_actor(p_actor_id);
  SELECT wi.* INTO i FROM opc_items wi JOIN artifact_projects p ON p.id=wi.work_item_id WHERE wi.work_item_id=p_work_item_id AND p.actor_id=p_actor_id;
  -- The session first, then the turn (turn_open's order): a delete that marked this conversation is seen below, one that waits
  -- sees the version committed and cleans it (opc_work_result_turn).
- SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','work_item','projectId',i.account_project_id,'workItemId',i.work_item_id) FOR SHARE;
+ SELECT * INTO s FROM runtime_sessions WHERE actor_id=p_actor_id AND scope=jsonb_build_object('kind','work_item','projectId',i.account_project_id,'workItemId',i.work_item_id)||CASE WHEN scoped.work_item_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('audience','shared') END
+   AND (scoped.work_item_id IS NULL OR id=scoped.shared_session_id) FOR SHARE;
  SELECT * INTO t FROM turns WHERE actor_id=p_actor_id AND id=p_turn_id AND session_id=s.id FOR UPDATE;
  IF i.work_item_id IS NULL OR t.id IS NULL OR t.kind<>'chat' OR t.close_kind IS DISTINCT FROM 'completed'
    OR NOT opc_content_turn_available(p_actor_id,p_turn_id) THEN RAISE EXCEPTION 'OPC_CONTENT_DENIED';END IF;
@@ -67,8 +78,9 @@ BEGIN
   SELECT coalesce(max(version),0) INTO n FROM opc_content_versions WHERE work_item_id=p_work_item_id AND kind=p_kind;
   IF n<>p_expected_version THEN RAISE EXCEPTION 'OPC_VERSION_CONFLICT';END IF;
   IF p_source_content_id IS NOT NULL THEN SELECT * INTO source FROM opc_content_versions WHERE id=p_source_content_id AND work_item_id=p_work_item_id;IF source.id IS NULL THEN RAISE EXCEPTION 'OPC_CONTENT_SOURCE';END IF;END IF;
-  INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,body,source_content_id,turn_actor_id,turn_id,request_id)
-   VALUES(p_actor_id,p_work_item_id,p_kind,n+1,p_status,body,p_source_content_id,p_actor_id,p_turn_id,p_request_id) RETURNING * INTO c;
+  INSERT INTO opc_content_versions(actor_id,work_item_id,kind,version,status,body,source_content_id,turn_actor_id,turn_id,request_id,shared_brand_id,shared_simulated)
+   VALUES(p_actor_id,p_work_item_id,p_kind,n+1,p_status,body,p_source_content_id,p_actor_id,p_turn_id,p_request_id,coalesce(scoped.working_brand_id,scoped.brand_version_id),
+     CASE WHEN scoped.work_item_id IS NOT NULL THEN true END) RETURNING * INTO c;
  END IF;
  RETURN jsonb_build_object('id',c.id,'kind',c.kind,'version',c.version,'status',c.status,'body',c.body);
 END $function$;

@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { legacyWorkScope } from './workSessionScope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isEmailVerified } from '../../lib/auth';
 import { isSqlStagingRefusal } from '../turn/agent/contentSource';
@@ -10,7 +11,7 @@ const uuid = z.string().uuid();
 /** Where a conversation lives: the positioning list, or one work item of a project. */
 const startScope = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('positioning_draft'), chatAccount: uuid.optional() }).strict(),
-  z.object({ kind: z.literal('work_item'), projectId: uuid, workItemId: uuid }).strict(),
+  legacyWorkScope,
 ]);
 
 /**

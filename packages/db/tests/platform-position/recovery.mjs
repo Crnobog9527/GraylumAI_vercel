@@ -7,7 +7,7 @@ import {seed} from '../report-finalization/cases.mjs';
 import {insertReportTurn} from '../report-finalization/turn-seed.mjs';
 import {brand,hash,original} from './delivery.mjs';
 
-async function make(db) {
+export async function make(db) {
   const f=await brand(db),{actor:a,business:businessId}=f;
   await db.query("update profiles set membership_level='gold' where id=$1",[a]);
   const read=(change={action:'read'})=>rpc(db,'growth_position_preview',a,{businessId,change});
@@ -42,7 +42,7 @@ async function recovery(db,kind) {
   assert.equal(account.sourceId,brandId);
   assert.equal(account.bio,'');
 }
-async function finishLegacy(db,f,draftId,d) {
+export async function finishLegacy(db,f,draftId,d) {
   const {actor,ig}=f;
   const source=await rpc(db,'report_source',actor,d.session_id,d.project_id,d.round_id);
   const execution=randomUUID();

@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronLeft } from 'lucide-react';
+import { ReportHistory } from './report-review';
 import { PlatformSwitch } from './platform-switch';
 import { canGoBackHere, workspaceHistory } from './workspace-history';
 import { WorkspaceLink } from './workspace-link';
@@ -14,8 +15,8 @@ import styles from './workspace-v3.module.css';
  * The account's top row: back, which platform, and its five pages. The account's name is here only
  * on screens without the left column, and changes the account there.
  */
-export function AccountHeader({ view, origin, sample, writing, onOpenTab, onScope }: {
-  view: WorkspaceView; origin: unknown; sample: boolean; writing: boolean;
+export function AccountHeader({ view, origin, sample, paid, writing, onOpenTab, onScope }: {
+  view: WorkspaceView; origin: unknown; sample: boolean; paid?: boolean; writing: boolean;
   onOpenTab: (tab: WorkspaceTab) => void; onScope: (scope: PlatformScope) => void;
 }) {
   const router = useRouter();
@@ -43,6 +44,7 @@ export function AccountHeader({ view, origin, sample, writing, onOpenTab, onScop
             onOpen={() => onOpenTab(id)}>{pageName(id, platform, platforms)}</WorkspaceLink>
         ))}
       </nav>
+      {!sample && paid && tab === 'goals' && <ReportHistory key={brand.id} businessId={brand.id} />}
       {sample && <span className={styles.headerEnd}><span className={styles.sample}>示例数据</span></span>}
     </div>
   );

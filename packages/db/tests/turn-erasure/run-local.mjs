@@ -26,8 +26,8 @@ async function account(credits=1000){
  return {actor,session};
 }
 async function newSession(a,id=randomUUID()){
- await c.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2,$3,$4,'{}')",
-  [id,a.actor,JSON.stringify({kind:'positioning_draft',probe:randomUUID()}),randomUUID()]);
+ await c.query("insert into runtime_sessions(id,actor_id,scope,start_request_id,start_payload) values($1,$2," +
+    "jsonb_build_object('kind','positioning_draft','draftId',bill2_create_draft($2)),$3,'{}')", [id,a.actor,randomUUID()]);
  return id;
 }
 const open=(a,{session=a.session,pol=policy(),client=c}={})=>
@@ -439,6 +439,9 @@ try{
   const other=await account(1000);
   assert.deepEqual(await one('select library_turn_read($1,$2,$3,$4::jsonb) v',[other.actor,other.session,'doc-1/segment-1',refs]),
    {kind:'unavailable',reason:'source_deleted',ref:'doc-1'},'another account never reads it');
+  await c.query("update profiles set status='deleted',is_deleted='true' where id=$1",[other.actor]);
+  assert.match(await refusal(open(other)),/TURN_ACCOUNT_DENIED/);
+  assert.equal(await one('select count(*)::int v from turns where actor_id=$1',[other.actor]),0);
   assert.ok(t);
   report.checks.push('library deletion on the turn path: no turn table holds document text; after library_delete the document is refused (doc, segment), not found by search, not listed; another account never reads it');
  }

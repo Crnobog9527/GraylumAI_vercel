@@ -3,11 +3,11 @@
 
 import { displayDate, monthDay } from '../display-date';
 import { useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { coachFacts, lessonGrade, stageDay, type CoachFacts } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
-import { directionColor, MonthGrid } from '../positioning/month-grid';
-import month from '../positioning/month-grid.module.css';
+import { directionColor } from '../positioning/month-grid';
+import { PlanMonth } from './plan-month';
 import { planSlots } from '../delivery/plan';
 import { MonthTotals } from '../goals-page';
 import { phases, type LoopPageProps } from '../loop-page';
@@ -16,6 +16,7 @@ import { WeekRail, weekAgenda } from '../week-rail';
 import workspace from '../workspace-v3.module.css';
 import { fresh, Positioning } from './positioning';
 import { TaskProgress, updateStreak } from './tasks';
+import { History } from './history';
 import { AdjustGoal } from './adjust-goal';
 import { GoalProgress } from './progress';
 import s from './goals.module.css';
@@ -44,7 +45,6 @@ function targetLabel(goals: Goals, week?: number) {
 
 function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
   const { open, facts } = page;
-  const dialog = useRef<HTMLDialogElement>(null);
   const { days } = weekAgenda(page);
   const week = days.flatMap(day => day.items);
   const sent = week.filter(slot => slot.published).length;
@@ -59,11 +59,7 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
     <section className={s.week}>
       <header>
         <h3>{week.length ? (target ? '这周要拿到 ' + target + '，就做这 ' : '这周做这 ') + week.length + ' 条' : '这周还没排作品'}</h3>
-        <button className={s.link} onClick={() => dialog.current?.showModal()}>看整个月</button>
-        {facts.stage && <dialog className={month.dialog} ref={dialog} aria-label="四周计划">
-          <header>四周计划<button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={17} /></button></header>
-          <MonthGrid startsOn={facts.stage.startsOn} slots={planSlots(facts, page.view.platform)} />
-        </dialog>}
+        {facts.stage && <PlanMonth key={page.view.platform} page={page} />}
       </header>
       <div className={s.slots}>{week.map(slot => {
         const done = slot.published || slot.simulated;
@@ -104,13 +100,14 @@ function progressPercent(goals: Goals) {
   return Math.floor(100 * Math.min(...ratios));
 }
 
-function Coach({ page }: { page: LoopPageProps }) {
+function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
   const { facts, view: { platform } } = page;
   const coach = coachFacts(facts, platform);
   const stage = coach.stage;
   const current = Math.min(stage?.number ?? 0, phases.length - 1);
   const startedWithoutPlan = useRef(!facts.stage?.planRevision);
   const [focus, setFocus] = useState<number | null>(null);
+  const [history, setHistory] = useState(false);
   const selected = focus ?? current;
   const goals = coach.goal?.platforms.filter(row => platform === 'all' || row.platform === platform) ?? [];
   const day = stage && stageDay(stage.startsOn, facts.today);
@@ -131,6 +128,7 @@ function Coach({ page }: { page: LoopPageProps }) {
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start' });
   };
+  if (history) return <History actor={actor} businessId={facts.businessId} back={() => { setHistory(false); setFocus(null); }} />;
   return <section className={s.coach} aria-label="AI 教练" ref={revealPlan} tabIndex={-1}>
     <header className={s.hero}>
       <span className={s.avatar}><img src="/graylum-logo.png" width="26" height="26" alt="" /></span>
@@ -140,6 +138,7 @@ function Coach({ page }: { page: LoopPageProps }) {
         <div><dt>验证过的做法</dt><dd>{verified} 条</dd></div>
         <div><dt>连着更新</dt><dd>{streak === null ? '暂无数据' : streak + ' 周'}</dd></div>
       </dl>}
+      {actor && <button className={s.link} onClick={() => setHistory(true)}>阶段回看</button>}
     </header>
     <ol className={s.map} aria-label="阶段路线">
       {phases.map(([when, title], index) => {
@@ -167,7 +166,8 @@ function Coach({ page }: { page: LoopPageProps }) {
             <h3>{chapter[1]}</h3>
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>
-          {selected === current && <AdjustGoal facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
+          {selected === current && actor &&
+            <AdjustGoal actor={actor} facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
           {selected === current && <GoalProgress facts={facts} scope={platform} />}
           {selected === current && !goals.length && <p>这个平台还没有目标。</p>}
         </section>
@@ -181,6 +181,11 @@ function Coach({ page }: { page: LoopPageProps }) {
 
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
+  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const [verified, setVerified] = useState({ brand: brand.id, actor: '' });
+  const current = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
+  const actor = current || (profile.isError && verified.brand === brand.id && profile.data?.id === verified.actor ? verified.actor : '');
+  if (verified.actor !== actor || verified.brand !== brand.id) setVerified({ brand: brand.id, actor });
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
   if (facts.businessId !== brand.id) return null;
   const paid = !membership.isError && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
@@ -189,10 +194,13 @@ export function GoalCanvas(props: LoopPageProps) {
       {paid && <WeekRail {...props} />}
       <PlatformCards brand={brand} asOf={brand.asOf} scope={platform} onPick={props.onPick} />
     </div>
+    {profile.isError && <p className={s.profileWarning} role="alert">暂时无法核对个人资料。
+      <button className={s.link} onClick={() => void profile.refetch()}>重新读取资料</button></p>}
     {membership.isError ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
-        paid || facts.stage ? <Coach key={brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
+        paid || facts.stage ?
+          <Coach actor={actor} key={actor + brand.id} page={{ ...props, readOnly: !paid || props.readOnly }} /> : <p>订阅后可查看带练目标和计划。</p>}
     <div className={workspace.compactOnly}><MonthTotals brand={brand} asOf={brand.asOf} scope={platform} /></div>
   </>;
 }

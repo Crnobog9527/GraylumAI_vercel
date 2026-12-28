@@ -13,7 +13,7 @@ BEGIN
  PERFORM bill2_actor(p_actor_id);
  SELECT * INTO s FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
  IF s.id IS NULL OR NOT coalesce(bill2_scope_allowed(p_actor_id,s.scope),false) THEN RAISE EXCEPTION 'RUNTIME_SCOPE_DENIED';END IF;
- IF s.scope->>'kind' IS DISTINCT FROM 'work_item' THEN RETURN jsonb_build_object('status','none');END IF;
+ IF s.scope?'audience' OR s.scope->>'kind' IS DISTINCT FROM 'work_item' THEN RETURN jsonb_build_object('status','none');END IF;
  picked:=opc_content_source_pick(p_actor_id,(s.scope->>'workItemId')::uuid,p_kind,NULL,false);
  IF picked->>'status'<>'ready' THEN RETURN picked;END IF;
  RETURN jsonb_build_object('status','ready','contentId',picked->'contentId','kind',picked->'kind','bytes',picked->'bytes');

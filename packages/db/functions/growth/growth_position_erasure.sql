@@ -8,6 +8,11 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
+ -- Simulations have no external job. A deleted secondary account must not leave an orphaned pending lock.
+ DELETE FROM growth_publications g USING growth_target_snapshots s
+  WHERE g.actor_id=a AND g.simulated AND g.id=s.publication_id AND s.actor_id=a AND
+   (s.account_project_id=ANY(projects) OR s.work_item_id=ANY(projects));
+ DELETE FROM growth_work_origins WHERE actor_id=a AND work_item_id=ANY(projects);
  UPDATE growth_account_profile_versions SET bio='',sources=sources-'bio'||
   jsonb_build_object('bio',jsonb_build_object('kind','inherited','ref',account_project_id,'at',created_at))
  WHERE actor_id=a AND sources#>>'{bio,kind}'='simulated' AND (sources#>>'{bio,ref}')::uuid=ANY(versions);

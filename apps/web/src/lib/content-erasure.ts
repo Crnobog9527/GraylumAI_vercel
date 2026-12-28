@@ -1,14 +1,22 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { GrowthPlatform } from '@repo/api/src/shared/growth';
+import { platformName } from '@/components/publish-monitor/labels';
 import { getErrorMessageText } from '@/lib/safe-error-message';
 
 /** The four targets the D7 backend (#766) supports. Do not add kinds here without a backend change. */
 export type ContentErasureKind = 'answer' | 'session' | 'artifact' | 'content';
 export type ContentErasureTarget = { kind: ContentErasureKind; id: string };
+type RetainedSource = { kind: 'account' | 'work_item' | 'reference' | 'content'; id: string };
+type WorkImpact = { id: string; workItemId: string; workTitle?: string; platform: GrowthPlatform };
+type VersionImpact = WorkImpact & { kind: 'platform_version'; version: number; published: boolean };
+type RewriteImpact = WorkImpact & { kind: 'retained_rewrite' | 'retained_basis' | 'retained_revision'; version: number };
+type SharedImpact = { kind: 'shared_version'; id: string; workItemId: string; workTitle?: string; part: 'brief' | 'script' | 'copy'; version: number };
+type TrialImpact = WorkImpact & { kind: 'trial'; revision: number };
 export type ContentErasurePreview = ContentErasureTarget & {
   alreadyDeleted: boolean;
   affectedExecutions: number;
   preservedSavedVersions: number;
-  affectedSources: Array<{ kind: 'account' | 'work_item' | 'reference' | 'content'; id: string }>;
+  affectedSources: Array<RetainedSource | VersionImpact | TrialImpact | RewriteImpact | SharedImpact>;
   previewHash: string;
 };
 export type ContentErasureResult = ContentErasureTarget & {
@@ -33,7 +41,7 @@ const REMOVED: Record<ContentErasureKind, string> = {
   content: '这份稿件的全部版本（自动保存、定稿和历史版本）会被永久删除，不只是当前这一版。',
 };
 
-const SOURCE_LABEL: Record<ContentErasurePreview['affectedSources'][number]['kind'], string> = {
+const SOURCE_LABEL: Record<RetainedSource['kind'], string> = {
   account: '个账号定位',
   work_item: '条选题工作',
   reference: '项引用',
@@ -47,8 +55,54 @@ const SOURCE_LABEL: Record<ContentErasurePreview['affectedSources'][number]['kin
 export function buildContentErasureLines(preview: ContentErasurePreview): ErasureLine[] {
   const lines: ErasureLine[] = [{ tone: 'warn', text: REMOVED[preview.kind] }];
   const counts = new Map<string, number>();
+  const titles = new Map<number, string>();
+  const works = new Map<string, number>();
+  const shared = new Map<string, { work: number; part: SharedImpact['part']; versions: number[] }>();
+  const platforms = new Map<string, { work: number; platform: GrowthPlatform; versions: VersionImpact[];
+    kept: number[]; carried: number[]; revised: number[]; withdraw: boolean }>();
   for (const source of preview.affectedSources) {
+    if ('workItemId' in source) {
+      const work = works.get(source.workItemId) ?? works.size + 1;
+      works.set(source.workItemId, work);
+      if (source.workTitle) titles.set(work, source.workTitle);
+      if (source.kind === 'shared_version') {
+        const key = `${work}-${source.part}`;
+        const impact = shared.get(key) ?? { work, part: source.part, versions: [] };
+        impact.versions.push(source.version);
+        shared.set(key, impact);
+        continue;
+      }
+      const key = `${work}-${source.platform}`;
+      const impact = platforms.get(key) ?? { work, platform: source.platform, versions: [], kept: [], carried: [], revised: [], withdraw: false };
+      if (source.kind === 'trial') impact.withdraw = true;
+      else if (source.kind === 'retained_rewrite') impact.kept.push(source.version);
+      else if (source.kind === 'retained_basis') impact.carried.push(source.version);
+      else if (source.kind === 'retained_revision') impact.revised.push(source.version);
+      else if (source.kind === 'platform_version') impact.versions.push(source);
+      platforms.set(key, impact);
+      continue;
+    }
     counts.set(source.kind, (counts.get(source.kind) ?? 0) + 1);
+  }
+  const prefix = (work: number) => works.size < 2 ? '' : titles.has(work) ? `《${titles.get(work)}》 · ` : `作品 ${work} · `;
+  const list = (items: number[]) => items.sort((a, b) => a - b).join('、');
+  for (const { work, part, versions } of shared.values()) {
+    const label = { brief: '正文', script: '脚本', copy: '标题和简介' }[part];
+    const name = prefix(work) + '共用' + label;
+    lines.push({ tone: 'warn', text: `${name}第 ${list(versions)} 版将被永久删除。` });
+  }
+  for (const { work, platform, versions, kept, carried, revised, withdraw } of platforms.values()) {
+    const name = prefix(work) + platformName(platform);
+    if (versions.length) {
+      versions.sort((a, b) => a.version - b.version);
+      const published = versions.filter(v => v.published).map(v => v.version);
+      const detail = published.length ? `其中第 ${published.join('、')} 版已模拟发布。` : '';
+      lines.push({ tone: 'warn', text: `${name} 第 ${versions.map(v => v.version).join('、')} 版将被永久删除。${detail}` });
+    }
+    if (kept.length) lines.push({ tone: 'info', text: `保留 · ${name} 第 ${list(kept)} 版由这份稿改写。` });
+    if (carried.length) lines.push({ tone: 'info', text: `保留 · ${name} 第 ${list(carried)} 版仍有相同文字。` });
+    if (revised.length) lines.push({ tone: 'info', text: `保留 · ${name} 第 ${list(revised)} 版由换定位前的稿件续写。` });
+    if (withdraw) lines.push({ tone: 'warn', text: `${name} 的已采纳试验将撤回。` });
   }
   if (counts.size > 0) {
     const parts = (Object.keys(SOURCE_LABEL) as Array<keyof typeof SOURCE_LABEL>)
