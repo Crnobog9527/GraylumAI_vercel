@@ -57,6 +57,14 @@ describe('admitCatalogVoice', () => {
     expect(calls.map(([name]) => name)).not.toContain('voice_examples_read');
     expect(await readVoiceExamples(db, id(5), voice!.examples!, '写一条关于做饭的小红书')).toEqual([{documentId: id(41), filename: 'x.md', text: '练完腿走路都打颤。'}]);
     expect(calls.find(([name]) => name === 'voice_examples_read')?.[1]).toEqual({a: id(5), vid: id(9), ids: [id(41)]});
+    calls.length = 0;
+    const scoped = await admitCatalogVoice(db, id(5), catalog, true, id(7));
+    await readVoiceExamples(db, id(5), scoped!.examples!, '写一条关于做饭的小红书', id(7));
+    expect(calls).toEqual([
+      ['voice_profile_current', {a: id(5), sid: id(7)}],
+      ['voice_profile_read', {a: id(5), vid: id(9), sid: id(7)}],
+      ['voice_examples_read', {a: id(5), vid: id(9), ids: [id(41)], sid: id(7)}],
+    ]);
     const off = await admitCatalogVoice(db, id(5), catalog, false);
     expect(off?.frozen.guide).toBe('voice-v3');
     expect(off?.examples).toBeUndefined();

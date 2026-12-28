@@ -116,10 +116,19 @@ describe('a free chat\'s tools from the route\'s dependencies (CORE-PATH-V2 V2-6
   it('the catalog voice goes to the per-user segment with its version, never the shared one', async () => {
     const voice = vi.fn(async () => ({ text: '\nWriting voice', versionId: 'v1' }));
     const setup = await prepare({ skills, voice });
-    expect(voice).toHaveBeenCalledWith(actorId, catalog, true);
+    expect(voice).toHaveBeenCalledWith(actorId, catalog, true, sessionId);
     expect(setup.userInstructions).toBe('\nWriting voice');
     expect(setup.voiceVersionId).toBe('v1');
     expect(setup.sharedInstructions(false)).not.toContain('Writing voice');
+  });
+
+  it('a node can opt out without loading the profile, examples or changing subsequent turns', async () => {
+    const voice = vi.fn(async () => ({ text: 'Voice', versionId: 'v1' }));
+    const skipped = await prepare({ skills, voice, skipVoice: true });
+    expect(voice).not.toHaveBeenCalled();
+    expect(skipped.voiceVersionId).toBeUndefined();
+    expect(skipped.userInstructions).not.toContain('Voice');
+    expect((await prepare({ skills, voice })).voiceVersionId).toBe('v1');
   });
 
   // VOICE-2 PR-2: only a load of a flagged Skill reads and adds the examples; the switch off is passed to the voice read.
@@ -145,7 +154,7 @@ describe('a free chat\'s tools from the route\'s dependencies (CORE-PATH-V2 V2-6
     expect(built.voiceShown!()).toEqual(['练完腿走路都打颤。']);
     expect(setup.userInstructions).not.toContain('练完腿');
     await prepare({ skills: async () => ({ catalog: own, prepared }), voice }, { voice_examples: false });
-    expect(voice).toHaveBeenLastCalledWith(actorId, own, false);
+    expect(voice).toHaveBeenLastCalledWith(actorId, own, false, sessionId);
   });
 
   it('a voice that cannot be read leaves the turn without it; no catalog means no voice read', async () => {

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // CORE-PATH-V2 V2-12 B7 (kind=voice): "学习我的文风" on the turn core. No conversation, metered by usage, paid only when a usable profile
 // was saved, void when its version is deleted, refunded in full on every other end.
+import { selectedCases } from './voice-selection.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -24,6 +25,7 @@ export async function voiceCases(t){
  const status=id=>one('select status v from voice_profile_versions where id=$1',[id]);
  const raws=turn=>one('select count(*)::int v from turn_call_raw where turn_id=$1',[turn]);
 
+ await selectedCases(t, { profile, openVoice, closeVoice, call });
  // 1. Opens without a conversation, freezes like any metered turn, answers whether the version is still generating.
  {
   const a=await account(1000),id=await version(a),o=await openVoice(a,id);
