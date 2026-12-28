@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { writeFileSync } from 'node:fs';
 import { chromium, expect as browserExpect, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
@@ -17,6 +18,27 @@ const fixture = `
   const readSummary = trpc.growth.summary.useQuery;
   const args = new URLSearchParams(location.search);
   const youtube = args.has('youtube');
+  const scenario = args.get('scenario');
+  const channel = scenario === 'x' ? 'x' : 'instagram';
+  let extra = false, revision = 1;
+  trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
+    if (!scenario) return answer(null);
+    const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
+    if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
+    window.reviewIds = publicationIds;
+    const absent = scenario === 'absent', last = scenario === 'last';
+    const single = scenario === 'one', missing = scenario === 'missing', x = scenario === 'x';
+    const original = { id: '${id(6)}', revision: scenario === 'stale' ? 2 : 1, platform: channel, manual: false,
+      reach: absent ? null : last ? 120 : 1077, comments: absent ? null : 3,
+      shares: missing || absent ? null : 3, interactions: missing || absent ? null : 56,
+      rate: missing || absent ? null : 56 / (last ? 120 : 1077), includesSaves: !x, day7: absent ? null : last ? 100 : 970,
+      samples: absent ? 0 : single ? 1 : 6,
+      place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
+      attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } };
+    const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
+      interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
+    return { refetch: async () => log.push('refetch'), ...answer(both ? [latest, original] : [original]) };
+  } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
   const nextWork = args.has('nextWork') ? { ...item, workItemId: '${id(11)}', title: '第二件作品' } : null;
@@ -24,8 +46,8 @@ const fixture = `
   if (args.has('expired')) trpc.user.getEntitlements.useQuery = () => answer({ level: 'free' });
   const reviewing = args.get('tab') === 'review' || args.has('receipt');
   const attempt = { id: '${id(8)}', publicationId: '${id(6)}', targetSlotId: '${id(7)}', revision: 4,
-    platform: youtube ? 'youtube' : 'instagram', state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
-  const platforms = args.has('multi') ? ['instagram', 'tiktok'] : youtube || args.has('wrongKind') ? ['youtube'] : ['instagram'];
+    platform: youtube ? 'youtube' : channel, state: 'accepted', variable: 'opening', change: '先给观众看结果', metric: 'views', sourceDeleted: false };
+  const platforms = scenario ? [channel] : args.has('multi') ? ['instagram', 'tiktok'] : youtube || args.has('wrongKind') ? ['youtube'] : ['instagram'];
   if (args.has('wrongKind')) {
     item.contentType = 'image_text';
     item.content[0].kind = 'brief';
@@ -36,21 +58,24 @@ const fixture = `
   trpc.growth.summary.useQuery = input => {
     const [, setVersion] = useSummaryState(0);
     refresh = () => setVersion(v => v + 1);
+    window.publishAnother = () => { extra = true; refresh(); };
     const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
-    return answer({ ...readSummary(input).data, asOf: '2026-12-26T12:00:00Z', tries,
+    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries,
       ...(args.has('fromGoals') ? {
         stage: { id: 'stage', number: 1, startsOn: '2026-12-25', revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
         goals: [{ platform: 'instagram', weeks: [100,200,300,400], positioningVersionId: 'v1' }],
       } : {}),
-      publications: reviewing || failed ? platforms.map(platform => ({
+      publications: reviewing || failed ? [...platforms.map(platform => ({
         id: platform === 'tiktok' ? '${id(9)}' : '${id(6)}', workItemId, platform,
-        publishedAt: args.has('clock') ? '2026-12-26T23:47:00Z' : null,
+        revision, publishedAt: scenario ? '2026-11-18T10:00:00Z' : args.has('clock') ? '2026-12-26T23:47:00Z' : null,
         state: failed ? 'failed' : platform === 'instagram' && args.get('state') || 'published', simulated: !args.has('real')
-      })) : [],
+      })), ...(extra ? [{ id: '${id(30)}', workItemId: '${id(31)}', revision: 1, platform: channel,
+        state: 'published', simulated: false, publishedAt: '2026-12-25T10:00:00Z' }] : [])] : [],
       slots: [
+        ...(extra ? [{ id: '${id(32)}', workItemId: '${id(31)}', revision: 1, title: '刚发出的作品', state: 'taken', plannedOn: '2026-12-25', platforms: [channel] }] : []),
         ...(alternate ? [{ id: '${id(14)}', workItemId: alternate.workItemId, revision: 1, title: '第三件作品', state: 'taken', plannedOn: '2026-12-28', platforms: ['instagram'] }] : []),
-        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : ['instagram'] },
+        { id: '${id(7)}', workItemId: nextWork?.workItemId ?? null, revision: moved ? 2 : 1, title: '周日手作', state: nextWork ? 'taken' : 'open', plannedOn: moved ? '2026-12-28' : '2026-12-27', platforms: youtube ? ['youtube'] : [channel] },
         { id: '${id(5)}', workItemId, revision: 1, title: '周末手作', direction: '做杯子', state: 'taken', plannedOn: '2026-12-26', platforms },
       ]
     });
@@ -95,7 +120,7 @@ const fixture = `
         if (alternate && input.workItemId === nextWork.workItemId) await new Promise(resolve => window.finishFirst = resolve);
         return { copy: null };
       } },
-      summary: { invalidate: async () => { log.push('check'); refresh(); } }
+      summary: { invalidate: async () => { log.push('check'); if (scenario === 'stale') revision = 2; refresh(); } }
     }
   });
 `;
@@ -104,6 +129,7 @@ let browser: Browser;
 let html: string;
 beforeAll(async () => {
   html = await buildWorkspacePage(fixture);
+  if (process.env.WORKSPACE_V3_SHOTS) writeFileSync(process.env.WORKSPACE_V3_SHOTS + '/review.html', html);
   browser = await chromium.launch({ headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); });
@@ -697,3 +723,127 @@ it('restores focus to the matching review button when opened from the goals canv
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 12000);
+
+it.each(['full','missing','one','x'])('reviews a live-shaped %s publication across months on synthetic data', async scenario => {
+  const platform = scenario === 'x' ? 'x' : 'instagram';
+  const width = scenario === 'x' ? 375 : 1440;
+  const summary = { source: 'live', brands: [{ ...brand, platforms: [{ ...brand.platforms[0], platform }] }] };
+  const { page, errors, close } = await openTab(browser, html, { width, summary });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=' + platform + '&real&commit&scenario=' + scenario;
+    await page.goto(url);
+    await browserExpect(page.getByText('1,077 次' + (platform === 'x' ? '展示' : '播放'), { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '查看单条复盘' }).click();
+    const dialog = page.getByRole('dialog');
+    await browserExpect(dialog).toContainText('11月18日');
+    await browserExpect(dialog).toContainText('资料库');
+    await browserExpect(dialog).not.toContainText(/模拟发布|练习建议|已看成片/);
+    if (scenario === 'one') {
+      await browserExpect(dialog).toContainText('再发几条才能比较');
+      await browserExpect(dialog).not.toContainText(/排第|这条采纳过的建议/);
+    } else {
+      await browserExpect(dialog).toContainText('6 条里排第 1');
+      await browserExpect(dialog).toContainText('这条采纳过的建议');
+      await browserExpect(dialog).toContainText('是否照做还未核实。同一做法已采纳 2 条');
+    }
+    const numbers = dialog.locator('dl').last().locator('dd');
+    expect(await numbers.allTextContents()).toEqual(scenario === 'missing'
+      ? ['1,077','暂无数据','暂无数据','暂无数据'] : ['1,077','56','5.2%','3']);
+    if (platform === 'x') {
+      await browserExpect(dialog).not.toContainText('播放');
+      await browserExpect(dialog).toContainText('不含收藏');
+    }
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= innerHeight)).toBe(true);
+    if (process.env.WORKSPACE_V3_SHOTS) {
+      await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-' + scenario + '.png' });
+    }
+    if (width === 375 && process.env.WORKSPACE_V3_SHOTS) {
+      await numbers.last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-x-details.png' });
+    }
+    await dialog.getByRole('button', { name: '换一处试' }).click();
+    if (platform === 'x') await browserExpect(dialog).not.toContainText('封面');
+    await dialog.getByRole('radio', { name: /结尾/ }).check();
+    await dialog.getByRole('button', { name: '就试这一处' }).click();
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    expect(await page.evaluate('window.deliveryLog')).toEqual([]);
+    await dialog.getByRole('button', { name: '确认采纳' }).click();
+    await browserExpect(dialog).toContainText('已采纳 · 待验证');
+    expect(await page.evaluate('window.deliveryLog[0]')).toMatchObject({ publicationId: id(6), variable: 'ending', metric: 'comments' });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('preserves the preview and identical retry when an unrelated publication arrives', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&slot=' + id(5));
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    await click('换一处试');
+    await dialog.getByRole('radio', { name: /结尾/ }).check();
+    await click('就试这一处');
+    await click('下一条就试它');
+    await page.evaluate('window.publishAnother()');
+    await browserExpect(page.getByText('刚发出的作品', { exact: true }).first()).toBeAttached();
+    await browserExpect(dialog).toContainText('观察评论数');
+    expect(await page.evaluate('window.reviewIds')).toEqual([id(6)]);
+    await click('确认采纳');
+    await browserExpect(dialog).toContainText('未收到明确回复');
+    await click('重试同一决定');
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[0]).toMatchObject({ variable: 'ending', publicationId: id(6) });
+    expect(saves[1]).toEqual(saves[0]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it.each(['stale','last','absent'])('handles %s publication results without a misleading success indicator', async scenario => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&slot=' + id(5) + '&scenario=' + scenario);
+    const dialog = page.getByRole('dialog');
+    if (scenario === 'stale') {
+      await dialog.getByRole('button', { name: '重新读取数据' }).click();
+      await browserExpect(dialog).toContainText('1,077 次播放');
+      expect(await page.evaluate('window.deliveryLog')).toEqual(['check','refetch']);
+    } else {
+      const top = dialog.locator('[data-first="false"]');
+      await browserExpect(top).toContainText(scenario === 'absent' ? '暂无数据' : '排第 6');
+      await browserExpect(dialog).toContainText(scenario === 'absent' ? '这条的观察指标暂无数据' : '这条现在 3 条评论');
+      await browserExpect(top.locator('strong').last()).toHaveCSS('border-top-width', scenario === 'absent' ? '0px' : '7px');
+      if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/review-' + scenario + '.png' });
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('returns from a preview to both publications without adopting or mixing their results', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full');
+    const review = (slot: number) => page.getByRole('button', { name: '查看单条复盘', exact: true })
+      .and(page.locator('[data-review-slot="' + id(slot) + '"]'));
+    const dialog = page.getByRole('dialog');
+    await review(5).click();
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    await page.evaluate('window.publishAnother()');
+    await browserExpect(review(32)).toBeAttached();
+    await browserExpect(dialog.getByRole('button', { name: '确认采纳' })).toBeEnabled();
+    await dialog.getByRole('button', { name: '关闭单条复盘' }).click();
+    await browserExpect(review(5)).toBeFocused();
+    await browserExpect(review(5).locator('..')).toContainText('1,077 次播放');
+    await browserExpect(review(32).locator('..')).toContainText('246 次播放');
+    await review(32).click();
+    await browserExpect(dialog).toContainText('刚发出的作品');
+    await browserExpect(dialog).toContainText('246');
+    await browserExpect(dialog).not.toContainText('1,077');
+    expect(await page.evaluate('window.deliveryLog')).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

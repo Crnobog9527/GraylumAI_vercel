@@ -32,12 +32,25 @@ export function planSlots(facts: Pick<GrowthSummary, 'slots'>, scope: PlatformSc
 
 export const slotName = (slot: Slot) => slot.title || slot.direction || '待定选题';
 
-export function reviewSources(facts: GrowthSummary, scope: PlatformScope) {
+// The router adds this capability only for the isolated, allowlisted local workspace.
+export const liveReviewEnabled = (facts: GrowthSummary) => 'reviewAvailable' in facts && facts.reviewAvailable === true;
+
+export function latestLive(records: GrowthPublication[]) {
+  return records.filter(p => !p.simulated && p.state === 'published').sort((a,b) =>
+    Date.parse(b.publishedAt ?? '') - Date.parse(a.publishedAt ?? '') || b.id.localeCompare(a.id))[0];
+}
+
+export function reviewSources(facts: GrowthSummary, scope: PlatformScope, includeLive = true) {
   const slots = planSlots(facts, scope);
-  return facts.publications.flatMap(pub => {
-    if (!pub.simulated || pub.state !== 'published' || (scope !== 'all' && scope !== pub.platform)) return [];
+  const seen = new Set<string>();
+  const records = facts.publications.filter(p => p.state === 'published' && (includeLive || p.simulated));
+  return records.flatMap(pub => {
+    const key = pub.workItemId + pub.platform;
+    if (seen.has(key) || (scope !== 'all' && scope !== pub.platform)) return [];
+    seen.add(key);
     const source = slots.find(slot => slot.state === 'taken' && slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
-    return source ? [{ source, pub }] : [];
+    const live = latestLive(records.filter(p => p.workItemId === pub.workItemId && p.platform === pub.platform));
+    return source ? [{ source, pub: live ?? pub }] : [];
   });
 }
 
@@ -47,7 +60,8 @@ export function priorDecision(facts: GrowthSummary, pub: GrowthPublication) {
 }
 
 export function nextSlots(facts: GrowthSummary, pub: GrowthPublication) {
-  if (!pub.simulated || pub.state !== 'published') return [];
+  if (pub.state !== 'published' || !facts.publications.some(p => p.id === pub.id && p.simulated === pub.simulated
+    && p.state === 'published' && p.workItemId === pub.workItemId && p.platform === pub.platform)) return [];
   const source = facts.slots.find(slot => slot.state === 'taken' && slot.workItemId === pub.workItemId && slot.platforms.includes(pub.platform));
   if (!source) return [];
   return planSlots(facts, pub.platform).filter(slot => slot.plannedOn >= source.plannedOn
@@ -80,7 +94,8 @@ export function watch(platform: GrowthPublication['platform'], part: Part) {
 export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string,
   versions?: { contentVersionId: string | null; copyVersionId: string | null }, variable: Part = 'opening') {
   if (!parts(pub.platform).includes(variable) || priorDecision(facts, pub)?.state === 'accepted') throw new Error('PLAN_CHANGED');
-  if (!reviewSources(facts, pub.platform).some(row => row.pub.id === pub.id && row.pub.workItemId === pub.workItemId)
+  if (!reviewSources(facts, pub.platform, !pub.simulated).some(row => row.pub.id === pub.id
+    && row.pub.workItemId === pub.workItemId && row.pub.simulated === pub.simulated && row.pub.revision === pub.revision)
     || (target?.workItemId && !versions)
     || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision && slot.workItemId === target.workItemId))) {
     throw new Error('PLAN_CHANGED');

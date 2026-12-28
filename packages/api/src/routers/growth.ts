@@ -14,6 +14,7 @@ import { scheduleCall } from '../services/growth/store';
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
 import { positionsOn, scheduleDraftsOn } from '../services/firstLoopAccess';
+import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -181,8 +182,11 @@ export const growthRouter = router({
   summary: growthProcedure.input(growthSummaryInput)
     .query(async ({ ctx, input }) => {
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
-      return positionsOn() ? { ...facts, positionAvailable: true } : facts;
+      const summary = positionsOn() ? { ...facts, positionAvailable: true } : facts;
+      return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;
     }),
+  reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
+    firstLoopHost() === 'local' ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)

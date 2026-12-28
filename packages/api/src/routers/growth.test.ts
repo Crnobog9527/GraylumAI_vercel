@@ -98,7 +98,7 @@ describe('growth router', () => {
       'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
       'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
-      'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
+      'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
       'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
       'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt',
@@ -250,6 +250,29 @@ describe('first loop writes', () => {
     await f.caller.startWork(start);
     await expect(f.caller.simulatePublication({ ...send, text: 'unsaved' } as typeof send)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_start_work', args: { a: id(1), p: start } }]);
+  });
+  it('limits single publication results to listed users in the isolated local runner', async () => {
+    const key = { businessId: id(2), publicationIds: [id(3)] };
+    const f = fixture({ reply: { data: [], error: null } });
+    try {
+      vi.stubEnv('VERCEL', '1');
+      expect(await f.caller.reviewResults(key)).toBeNull();
+      expect(await fixture().caller.summary({ businessId: id(2) })).not.toHaveProperty('reviewAvailable');
+      expect(f.growthCalls()).toEqual([]);
+      vi.stubEnv('VERCEL', '');
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('SIM_KEEP_COMPILED', '1');
+      for (const host of ['SIM_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SUPABASE_URL']) vi.stubEnv(host, 'http://127.0.0.1:3600');
+      for (const mode of ['PRODUCTION', 'STAGING']) {
+        vi.stubEnv(`V3_RUNTIME_${mode}_PROJECT_ID`, '');
+        vi.stubEnv(`V3_RUNTIME_${mode}_DATABASE_HOST`, '');
+      }
+      await expect(fixture({ listed: false }).caller.reviewResults(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.reviewResults({ ...key, actor: id(4) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(await fixture().caller.summary({ businessId: id(2) })).toMatchObject({ reviewAvailable: true });
+      expect(await f.caller.reviewResults(key)).toEqual([]);
+      expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_review_results', args: { a: id(1), b: id(2), p_ids: [id(3)] } }]);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('requires a verified test environment and issues only a simulated receipt', async () => {
     const f = fixture();
