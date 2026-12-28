@@ -304,7 +304,8 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
    onDeleteArtifact={()=>startErasure('artifact',item.workItemId,item.title+' · 稿件与成果')}/>;
  }
 
- return <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
+ return <FreeChatContext.Provider value={!!credits.freeV2}>
+ <div className={styles.workspace} data-area={area} data-tabs={phoneTab?'':undefined}>
   <GlobalHeader area={area} onOpenNav={()=>setMobileNav(true)} dataReview={publishMonitor.data?.ownData===true}
     end={<LanguageSwitch idleAfter={idleMenuReady ? (area === 'chat' ? 'conversation' : 'content') : undefined}/>}/>
   {noticeOpen&&<AnnouncementBar notice={notice} returnParam={returnParam} onClose={closeNotice}/>}
@@ -392,7 +393,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
    {!phoneTab&&<div className={phoneBar?`${styles.mobileBar} ${styles.mobileBarOwn}`:styles.mobileBar}><Link prefetch={false} href="/app/chats"
     aria-label={phoneBar?'返回对话列表':undefined}><ChevronLeft size={24} aria-hidden="true"/>{!phoneBar&&'对话'}</Link>{phoneBar}</div>}
     <GoldToolsContext.Provider value={gold}>
-      <FreeChatContext.Provider value={!!credits.freeV2}>{children}</FreeChatContext.Provider>
+      {children}
     </GoldToolsContext.Provider>
    </section>
    {right&&rightOpen&&<aside className={styles.right} aria-label="当前成果"><div className={styles.rightToggle}><button aria-label="收起成果面板" onClick={()=>{if(window.matchMedia('(max-width:639px)').matches)setMobileRight(false);else onToggleRight?.();}}><PanelRightClose size={18}/></button></div>{right}</aside>}
@@ -428,5 +429,5 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   onClose={finished=>{const target=erasing.target;setErasing(null);if(finished)leaveErased(target);}}/>}
   {goldTools.dialogs}
   {phoneTab&&<PhoneTabs on={phoneTab}/>}
- </div>;
+ </div></FreeChatContext.Provider>;
 }

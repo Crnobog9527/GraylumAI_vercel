@@ -1,5 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useCreditNotice } from '@/components/chat/use-credit-notice';
 import type { ReactNode } from 'react';
 import { DisplayHeading } from '@/components/chat-display/display-heading';
 import { formatBytes } from '@/lib/library-documents/format';
@@ -20,6 +21,7 @@ export type MyVoiceViewProps = { state: VoiceState; preferred: string[]; busy: b
 
 /** 资料库「我的文风」(VOICE, Master Plan 5.3). No estimated charge is shown (Owner rule): only that it is billed by use. */
 export function MyVoiceView(props: MyVoiceViewProps) {
+  const creditNotice = useCreditNotice();
   const { state, busy } = props;
   const latest = state.latest;
   const running = props.generating || latest?.status === 'generating';
@@ -53,7 +55,7 @@ export function MyVoiceView(props: MyVoiceViewProps) {
       {...(props.onSetLabel ? { onSetLabel: (doc, type, topics) => props.onSetLabel!(latest.id, doc, type, topics) } : {})} />}
     {!running && (latest?.status === 'stale' || latest?.status === 'failed') && <section className={styles.panel}>
       <p className={styles.warn} role="status">
-        {latest.status === 'stale' ? voiceErrorMessage('VOICE_STALE') : voiceErrorMessage(latest.failure)}</p>
+        {latest.status === 'stale' ? voiceErrorMessage('VOICE_STALE') : creditNotice(voiceErrorMessage(latest.failure))}</p>
       <div className={styles.actions}><button type="button" disabled={busy} onClick={() => props.onDelete(latest.id)}>知道了</button></div>
     </section>}
     {state.confirmed && <VoiceProfileCard key={state.confirmed.id + ':' + state.confirmed.version} version={state.confirmed}

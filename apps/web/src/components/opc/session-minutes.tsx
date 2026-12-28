@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
+import { useCreditNotice } from '@/components/chat/use-credit-notice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
@@ -109,6 +110,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'nu
 
 /** The right panel's part: what is being written now, the newest minutes, and the older ones. */
 export function SessionMinutesPanel({ minutes, title, children }: { minutes: SessionMinutes; title: string; children?: React.ReactNode }) {
+  const creditNotice = useCreditNotice();
   const done = minutes.items.filter(item => item.available && item.body);
   const [latest, ...older] = done;
   // When a minutes turn starts, the panel comes into view: in a topic window it sits under the editor, out of sight
@@ -121,7 +123,7 @@ export function SessionMinutesPanel({ minutes, title, children }: { minutes: Ses
     <p className="text-xs text-[var(--text-tertiary)]">点了才整理，按实际用量扣积分；纪要不会写进对话。可以复制或导出 Markdown。</p>
     {minutes.running && minutes.fromChat && <p role="status" className="text-xs text-[var(--text-secondary)]">
       已按你在聊天里的要求开始整理纪要；这次整理单独按实际用量扣积分。</p>}
-    {minutes.notice && <p role="status" className="text-xs text-[var(--text-warning,#b45309)]">{minutes.notice}</p>}
+    {minutes.notice && <p role="status" className="text-xs text-[var(--text-warning,#b45309)]">{creditNotice(minutes.notice)}</p>}
     {minutes.running && <div aria-live="polite" className="rounded-xl border border-dashed border-[var(--border-primary)] p-3">
       {minutes.live ? <MessageMarkdown text={minutes.live} streaming/>
         : <p className="text-xs text-[var(--text-secondary)]">正在整理…</p>}</div>}
