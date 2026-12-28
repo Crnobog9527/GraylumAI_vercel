@@ -44,7 +44,7 @@ export function AccountHeader({ view, origin, sample, paid, writing, onOpenTab, 
             onOpen={() => onOpenTab(id)}>{pageName(id, platform, platforms)}</WorkspaceLink>
         ))}
       </nav>
-      {!sample && paid && tab === 'goals' && <ReportHistory key={brand.id} businessId={brand.id} />}
+      {!sample && paid && tab === 'goals' && <ReportHistory key={brand.id + platform} businessId={brand.id} />}
       {sample && <span className={styles.headerEnd}><span className={styles.sample}>示例数据</span></span>}
     </div>
   );

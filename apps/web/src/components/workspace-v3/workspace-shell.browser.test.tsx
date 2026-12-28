@@ -25,11 +25,20 @@ const back = (page: Page) => page.getByRole('button', { name: /^返回/ });
 const SAMPLE_WORDS = /示例数据|阿宁|小禾|@sample/;
 
 describe('who sees it', () => {
-  it.each<[string, Access]>([['not listed', { enabled: false }], ['the check failed', 'failed']])('%s: the 404 and no sample content', async (_n, access) => {
-    const tab = await openTab(browser, html, { access });
+  it('shows 404 and no sample content for an unlisted account', async () => {
+    const tab = await openTab(browser, html, { access: { enabled: false } });
     await tab.page.goto(URL_);
     await browserExpect(tab.page.locator('#stopped')).toHaveText('NOT_FOUND');
     expect(await tab.page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await tab.close();
+  });
+  it('offers a retry without exposing the summary when the first permission check fails', async () => {
+    const tab = await openTab(browser, html, { access: 'failed' });
+    await tab.page.goto(URL_);
+    await browserExpect(tab.page.getByRole('alert')).toContainText('无法核对访问权限');
+    expect(await tab.page.locator('body').innerText()).not.toMatch(SAMPLE_WORDS);
+    await tab.page.getByRole('button', { name: '重试' }).click();
+    await browserExpect(tabs(tab.page)).toBeVisible();
     await tab.close();
   });
   it('shows only the empty frame while the answer is on its way', async () => {

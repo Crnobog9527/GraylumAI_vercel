@@ -12,7 +12,7 @@ const WorkspaceData = dynamic(() => import('./workspace-data').then(module => mo
   { ssr: false, loading: () => <SignedInShell /> });
 
 /**
- * WORKSPACE-V3 (unfinished): /app/workspace is the ordinary 404 for everyone the server does not list, and on an unverified first visit.
+ * WORKSPACE-V3 (unfinished): /app/workspace is the ordinary 404 for everyone the server does not list.
  * Until it answers, only the empty frame every signed-in page starts with is shown.
  */
 export function WorkspaceGate() {
@@ -20,16 +20,16 @@ export function WorkspaceGate() {
     ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
   if (access.isPending || !access.isFetchedAfterMount) return <WorkspaceRead admitted={false} />;
-  if (access.data?.enabled !== true) notFound();
   if (access.isError) {
     const status = statusOf(access.error);
-    if (status === 401 || status === 403) notFound();
+    if (status === 401 || status === 403 || status === 404) notFound();
     return <main className="grid justify-items-center gap-3 p-8">
       <p role="alert">暂时无法核对访问权限，请稍后重试。</p>
       <button type="button" className="min-h-11 underline" disabled={access.isFetching}
         onClick={() => void access.refetch()}>{access.isFetching ? '正在核对…' : '重试'}</button>
     </main>;
   }
+  if (access.data?.enabled !== true) notFound();
   return <WorkspaceRead admitted />;
 }
 

@@ -11,7 +11,7 @@ import type { PlatformScope } from '../workspace-types';
 import actions from '../positioning/plan-dialog.module.css';
 import { adjustment, changed, formatGoal, resolution, sum, type Goal, type Request } from './adjustment';
 import { needsReconfirmation } from '../platform-position/goals';
-import { fresh } from './positioning';
+import { useGoalReads } from '../account-reads';
 import s from './goals.module.css';
 
 type Props = { facts: GrowthSummary; scope: PlatformScope; readOnly?: boolean; positioning: () => void };
@@ -29,7 +29,7 @@ export function AdjustGoal(props: Props & { actor: string }) {
 
 function Current({ facts, scope, readOnly, positioning, actor }: Props & { actor: string }) {
   const { businessId, stage } = facts;
-  const brands = trpc.opc.businesses.useQuery(undefined, { ...fresh, enabled: !readOnly });
+  const { brands } = useGoalReads();
   const brand = brands.data?.find(row => row.businessId === businessId && !row.isArchived);
   const version = !brands.isError && brands.isFetchedAfterMount && brand?.drafts.length ? brand.currentSourceVersionId : null;
   const [identity] = useState<Scope>(() => ({ actor, businessId, stage: stage! }));
