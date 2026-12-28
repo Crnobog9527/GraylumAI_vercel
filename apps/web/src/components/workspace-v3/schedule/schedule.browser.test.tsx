@@ -26,7 +26,24 @@ const responses = `
     oldOverrides:{}, oldSchedule:empty,oldSource:{title,description:'薄荷'},source:{title,description:'薄荷'},
     missing:i?['time']:['slides','time'],conflicts:[]
   }));
-  const query = ({workItemId:w,from,to}) => ({
+  const sim = location.search.includes('simulate=1');
+  const result = id => JSON.parse(sessionStorage.getItem('receipt:'+id)||'null');
+  const simulationRows = () => rows().map(r=>{
+    const receipt=result(r.targetId);
+    const ready=r.platform!=='instagram'||!location.search.includes('missing=1');
+    const wall={ day:today, time:r.platform==='x'?'11:20':'10:35',offset:-300 };
+    return {...r,version:2,revision:1,batch:1,active:!receipt,locked:!!receipt,oldSchedule:wall,schedule:wall,
+      oldOverrides:{title:'薄荷换盆'},overrides:{title:'薄荷换盆'},missing:ready?[]:['slides'],
+      simulation:{receipt,preview:!receipt&&ready?{draftId:r.platform,selectedId:'source',targetRevision:2,
+        body:'等盆土稍干再浇水',assets:r.platform==='x'?0:2,form:r.platform==='x'?'article':'image_text'}:null}};
+  });
+  const query = ({workItemId:w,from,to}) => sim ? ({
+    today,zone:stage.timeZone,works:[{workItemId,title}],next:null,rows:w?simulationRows():[],canSimulate:!location.search.includes('readOnly=1'),
+    events:simulationRows().filter(()=>today>=from&&today<to).map(r=>({
+      targetId:r.targetId,title,workItemId,platform:r.platform,...r.oldSchedule,conflicts:[],
+      status:r.simulation.receipt?.state,publicationId:r.simulation.receipt?.publicationId
+    }))
+  }) : ({
     today,zone:stage.timeZone,works:[{workItemId,title}],next:null,rows:w ? rows():[],
     events:rows().filter(r=>r.active && r.oldSchedule.day>=from && r.oldSchedule.day<to).map(r=>({
       targetId:r.targetId,title,workItemId,platform:r.platform,...r.oldSchedule,conflicts:[]
@@ -64,7 +81,26 @@ const responses = `
     if(location.search.includes('lost'))throw Error('offline');
     return {workItemId};
   });
-  trpc.useUtils=()=>({growth:{scheduleRead:{invalidate:async()=>watchers.forEach(fn=>fn(n=>n+1))},
+  trpc.growth.scheduleConfirm=mutation(async p=>{
+    const log=JSON.parse(sessionStorage.sent||'[]');
+    sessionStorage.sent=JSON.stringify([...log,p]);
+    const r=simulationRows().find(r=>r.targetId===p.targetId);
+    const publicationId='sim-'+p.targetId;
+    const receipt={publicationId,workItemId,platform:p.targetId,targetId:p.targetId,batch:1,
+      kind:'schedule',state:'pending',lockReason:'pending',title:r.overrides.title,description:r.source.description,
+      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,assets:[]};
+    sessionStorage.setItem('saved:'+p.requestId,JSON.stringify(receipt));
+    if (p.targetId==='x') throw Error('offline');
+    sessionStorage.setItem('receipt:'+p.targetId,JSON.stringify(receipt));
+    return {publicationId};
+  });
+  trpc.useUtils=()=>({growth:{scheduleResult:{fetch: async p=>{
+    sessionStorage.checked=p.requestId;
+    const saved=sessionStorage.getItem('saved:'+p.requestId);
+    if(!saved)return null;
+    sessionStorage.setItem('receipt:'+p.targetId,saved);
+    return JSON.parse(saved);
+  }},scheduleRead:{invalidate:async()=>watchers.forEach(fn=>fn(n=>n+1))},
     scheduleReceipt:{fetch:async p=>{
       if(location.search.includes('revoked'))throw Error('GROWTH_NOT_FOUND');
       return p.requestId===sessionStorage.result?{workItemId}:null;
@@ -242,6 +278,49 @@ it('normalizes padded inherited text and keeps keyboard focus when saving to a d
     await check(dialog).toHaveCount(0);
     await check(page.getByRole('button',{name:/11月7日 · 选作品/})).toBeFocused();
     expect(await page.evaluate(()=>JSON.parse(sessionStorage.rows)[0].oldSchedule.day)).toBe('2032-11-08');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+
+it('confirms only selected ready drafts, recovers just the lost response after reload', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary, width:1280, height:860 });
+  try {
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=works&slot=' + slotId + '&simulate=1';
+    const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
+    const dialog = page.getByRole('dialog');
+    const open = async () => { await click('日历草案'); await click('核对模拟排期'); };
+    await page.goto(url + '&missing=1');
+    await open();
+    await check(dialog).toContainText('请核对图片');
+    await check(dialog.getByRole('checkbox')).toHaveCount(1);
+    await check(dialog.getByRole('button',{name:'确认模拟排期（0）'})).toBeDisabled();
+    await page.goto(url);
+    await open();
+    await check(dialog).toContainText('不会真实发布');
+    await check(dialog).toContainText('薄荷换盆');
+    await dialog.getByLabel('模拟排期 Instagram').check();
+    await check(dialog.getByRole('button',{name:'确认模拟排期（1）'})).toBeEnabled();
+    await dialog.getByLabel('模拟排期 X').check();
+    expect(await page.evaluate(()=>sessionStorage.sent)).toBeUndefined();
+    await click('确认模拟排期（2）');
+    await check(dialog).toContainText('模拟已排');
+    await check(dialog).toContainText('确认结果待核');
+    const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].requestId).not.toEqual(sent[1].requestId);
+    await page.reload();
+    await open();
+    await check(dialog.getByRole('checkbox')).toHaveCount(0);
+    await page.goto(url + '&readOnly=1');
+    await open();
+    await check(dialog.getByRole('button',{name:/确认模拟排期/})).toHaveCount(0);
+    await click('按原请求查回 X');
+    await check(dialog.getByText(/模拟已排 · 第 1 批/)).toHaveCount(2);
+    expect(await page.evaluate(()=>sessionStorage.checked)).toBe(sent.find((p:{targetId:string})=>p.targetId==='x').requestId);
+    expect(await page.evaluate(()=>JSON.parse(sessionStorage.sent))).toEqual(sent);
+    await page.goto(url.replace('tab=works','tab=schedule'));
+    await check(page.getByRole('button',{name:/模拟已排 · 11:20 · X/}).first()).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

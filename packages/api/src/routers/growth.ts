@@ -10,6 +10,7 @@ import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readBasisDet
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
 import { scheduleCall } from '../services/growth/store';
+import { scheduleConfirm, scheduleRecovery, scheduleAcknowledgement, scheduleOutcome } from '../shared/growth/schedule';
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
 import { positionsOn, scheduleDraftsOn } from '../services/firstLoopAccess';
@@ -125,9 +126,26 @@ export const growthRouter = router({
     requireWorkVersions();
     return guarded(requestCancellation(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  scheduleRead: growthProcedure.input(scheduleWindow).query(({ ctx, input }) => {
+  scheduleRead: growthProcedure.input(scheduleWindow).query(async ({ ctx, input }) => {
     requireCalendar();
-    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_read', input, scheduleResult));
+    const result = await guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_read', input, scheduleResult));
+    return input.simulation ? { ...result, canSimulate: process.env.WORKSPACE_SCHEDULE_SIMULATION === '1' } : result;
+  }),
+  scheduleConfirm: memberProcedure.input(scheduleConfirm).mutation(({ ctx, input }) => {
+    requireCalendar();
+    if (process.env.WORKSPACE_SCHEDULE_SIMULATION !== '1') throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+    const { confirmed, ...proposal } = input;
+    if (!confirmed) throw toTrpc(new GrowthRefused('GROWTH_INPUT_INVALID'));
+    return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_confirm_target',
+      { ...proposal, kind: 'schedule' }, scheduleAcknowledgement));
+  }),
+  scheduleResult: growthProcedure.input(scheduleRecovery).query(async ({ ctx, input }) => {
+    requireCalendar();
+    const result = await guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_result', input, scheduleOutcome));
+    if (result && (result.workItemId !== input.workItemId || result.targetId !== input.targetId)) {
+      throw toTrpc(new GrowthRefused('GROWTH_UNAVAILABLE'));
+    }
+    return result;
   }),
   schedulePreview: memberProcedure.input(schedulePreview).mutation(({ ctx, input }) => {
     requireCalendar();

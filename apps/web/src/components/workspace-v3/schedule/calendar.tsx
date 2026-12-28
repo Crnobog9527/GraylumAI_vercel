@@ -12,6 +12,7 @@ import type { PlatformScope } from '../workspace-types';
 import { PlatformIcon } from '../platform-icon';
 import { monthDay } from '../display-date';
 import { DraftEditor } from './editor';
+import { simulationLabels } from './simulation';
 import { calendarEnabled } from './time';
 import css from './schedule.module.css';
 
@@ -24,7 +25,7 @@ export function DraftWindow(props: Browse) {
 }
 function WindowQuery({ businessId, days, scope, children }: Browse) {
   const { data, isError, error, refetch } = trpc.growth.scheduleRead.useQuery({
-    businessId, from: days[0]!, to: addDays(days[days.length - 1]!, 1),
+    businessId, simulation: true, from: days[0]!, to: addDays(days[days.length - 1]!, 1),
   }, fresh);
   return <>
     {isError && <small role="alert">草案待查 <button onClick={() => refetch()}>重试</button></small>}
@@ -38,7 +39,7 @@ export function DraftCard({ label, event, open }: { label: string; event: DraftE
   return <button type="button" className={css.launch} title={label} aria-label={label} data-draft-target={event.targetId}
     onClick={() => open(event)}>
     <span className={css.caption}><PlatformIcon platform={event.platform} size={12} />
-      草案 {event.time}{!!event.conflicts.length && ' ⚠'}</span>
+      {event.status ? simulationLabels[event.status] : '草案'} {event.time}{!!event.conflicts.length && ' ⚠'}</span>
     <span className={css.title}>{event.title}</span>
   </button>;
 }
@@ -65,7 +66,7 @@ export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Ba
   const [work, setWork] = useState(workItemId);
   const [pages, setPages] = useState<string[]>([]);
   const query = trpc.growth.scheduleRead.useQuery({
-    businessId, workItemId: work, from: day, to: addDays(day, 1), after: pages.at(-1),
+    businessId, simulation: true, workItemId: work, from: day, to: addDays(day, 1), after: pages.at(-1),
   }, fresh);
   const data = query.data;
   const title = data?.works.find(w => w.workItemId === work)?.title ?? data?.events.find(e => e.workItemId === work)?.title;
@@ -96,7 +97,7 @@ export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Ba
         </> : !data.rows.length ? <p>当前作品没有可准备的平台。</p> : <>
           {!workItemId && <button className={css.back} onClick={() => setWork(undefined)}>返回作品列表</button>}
           {query.isError && <p role="alert">暂时无法刷新，输入已保留。<button onClick={refresh}>重试</button></p>}
-          <DraftEditor key={work} {...{ businessId, day, data, close: () => dismiss(true), readOnly, refresh }} workItemId={work} />
+          <DraftEditor key={work} {...{ businessId, day, data, close: () => dismiss(true), readOnly, refresh, unavailable: query.isError }} workItemId={work} />
         </>}
     </div>
   </dialog>;

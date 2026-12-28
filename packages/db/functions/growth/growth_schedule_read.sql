@@ -12,7 +12,7 @@ AS $function$
 DECLARE b uuid; z text; lo date; hi date; w uuid; picked uuid[]; works jsonb; events jsonb; rows_out jsonb;
 BEGIN
  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR octet_length(p::text)>200000
-  OR p-ARRAY['businessId','from','to','workItemId','after']<>'{}'
+  OR p-ARRAY['businessId','from','to','workItemId','after','simulation']<>'{}'
   OR coalesce(p->>'from','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' OR coalesce(p->>'to','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  b:=(p->>'businessId')::uuid; w:=(p->>'workItemId')::uuid;
@@ -36,9 +36,23 @@ BEGIN
     OR (d.instant IS NULL AND d.local_day>=lo AND d.local_day<hi))
   AND growth_schedule_visible(a,b,d.work_item_id) AND growth_session_read_source(a,t.target_session_id) IS NOT NULL
   AND NOT EXISTS(SELECT FROM growth_target_snapshots s WHERE s.target_id=t.id AND s.batch>=d.batch);
+ IF p->'simulation'='true' THEN
+  SELECT events||coalesce(jsonb_agg(jsonb_build_object('workItemId',s.work_item_id,'targetId',s.target_id,
+   'title',ap.work_title,'platform',s.platform,'day',(s.scheduled_at AT TIME ZONE z)::date,
+   'time',to_char(s.scheduled_at AT TIME ZONE z,'HH24:MI'),'conflicts','[]'::jsonb,'publicationId',s.publication_id,
+   'status',CASE WHEN g.state='published' THEN 'published' WHEN g.cancel_requested_at IS NOT NULL THEN 'cancelling'
+     ELSE g.state END) ORDER BY s.scheduled_at,s.id),'[]') INTO events
+  FROM growth_target_snapshots s JOIN growth_publications g ON g.id=s.publication_id AND g.simulated
+   JOIN growth_work_targets t ON t.id=s.target_id AND t.active
+   JOIN artifact_projects ap ON ap.id=s.work_item_id
+  WHERE s.actor_id=a AND s.business_id=b AND s.kind='schedule' AND g.state IN ('pending','unknown','published')
+   AND s.scheduled_at>=lo::timestamp AT TIME ZONE z AND s.scheduled_at<hi::timestamp AT TIME ZONE z
+   AND growth_schedule_visible(a,b,s.work_item_id) AND growth_session_read_source(a,t.target_session_id) IS NOT NULL;
+ END IF;
  IF w IS NOT NULL THEN
   IF NOT growth_schedule_visible(a,b,w) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
-  SELECT jsonb_agg(growth_schedule_row(t,z,NULL)-'basis' ORDER BY t.platform) INTO rows_out
+  SELECT jsonb_agg(CASE WHEN p->'simulation'='true' THEN growth_schedule_inspect(t,z)
+   ELSE growth_schedule_row(t,z,NULL)-'basis' END ORDER BY t.platform) INTO rows_out
    FROM growth_work_targets t WHERE t.actor_id=a AND t.business_id=b AND t.work_item_id=w AND t.active
     AND growth_session_read_source(a,t.target_session_id) IS NOT NULL;
   IF rows_out IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;

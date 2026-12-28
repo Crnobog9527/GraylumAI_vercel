@@ -15,6 +15,7 @@ import { PublishPanel } from './publish';
 import { Review } from './review';
 import s from './delivery.module.css';
 import { DraftButton, DraftCard, DraftDialog, DraftWindow, draftHour, type DraftEvent } from '../schedule/calendar';
+import { simulationLabels } from '../schedule/simulation';
 import { calendarEnabled } from '../schedule/time';
 
 export function DeliveryCanvas(props: LoopPageProps) {
@@ -134,8 +135,9 @@ function Schedule(props: LoopPageProps) {
             {calendarEnabled && hour === null && <DraftButton day={date} businessId={facts.businessId}
               label={'＋ ' + monthDay(date)} readOnly={props.readOnly} />}
             {drafts.filter(d => d.day === date && draftHour(d.time, weekly) === hour).map(d =>
-              <DraftCard key={d.targetId} event={d} open={editDraft}
-                label={['草案', d.time, PLATFORMS[d.platform].name, d.title, d.conflicts.length ? '时间待核' : ''].filter(Boolean).join(' · ')} />)}
+              <DraftCard key={d.publicationId ?? d.targetId} event={d} open={editDraft}
+                label={[d.status ? simulationLabels[d.status] : '草案', d.time, PLATFORMS[d.platform].name, d.title,
+                  d.conflicts.length ? '时间待核' : ''].filter(Boolean).join(' · ')} />)}
             {entries.filter(entry => entry.date === date && entry.hour === hour).map(({ slot: row, targets, clock }) => {
                 const status = priorityRow(targets)?.status ?? '计划';
                 const done = status === '模拟成功' || status === '已发布';

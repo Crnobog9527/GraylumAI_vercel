@@ -118,9 +118,12 @@ export function WeekRail(props: LoopPageProps) {
       <div className={s.days}>{days.map(({ date, items }) => {
         const done = items.length > 0 && items.every(slot => slot.done);
         const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';
-        const count = drafts.filter(d => d.day === date).length;
+        const events = drafts.filter(d => d.day === date);
+        const count = events.length;
+        const simulations = events.filter(e => e.status).length;
         const plan = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
-        const status = count ? (items.length ? plan + ' · ' : '') + count + ' 份草案' : plan;
+        const status = [items.length || !count ? plan : '', count > simulations && (count - simulations) + ' 份草案',
+          simulations > 0 && simulations + ' 条模拟排期'].filter(Boolean).join(' · ');
         return <button key={date} type="button" aria-label={displayDate(date) + ' · ' + status} title={monthDay(date) + status}
           aria-current={date === today ? 'date' : undefined}
           onClick={() => open('schedule', items.length === 1 ? items[0].id : null, undefined, date)}>

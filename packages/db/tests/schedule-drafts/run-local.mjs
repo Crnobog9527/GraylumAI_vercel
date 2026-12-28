@@ -29,7 +29,7 @@ export async function run(db,address) {
   const count=async()=>Number((await one('select count(*) n from growth_schedule_drafts')).n);
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
-    for(const op of ['save','preview','read','receipt'])await assert.rejects(call(op,window),/permission denied/);
+    for(const op of ['save','preview','read','receipt','result'])await assert.rejects(call(op,window),/permission denied/);
     await assert.rejects(db.query('select * from growth_schedule_drafts'),/permission denied/);
     await db.query('reset role');
   }
@@ -94,6 +94,74 @@ export async function run(db,address) {
   const discard=r=>({...item(r,null),action:'discard'});
   const single=(change,view=current)=>make(view,[change]);
   const all=await prepare(make(current,[item(x),item(row(current,'tiktok'))]));
+  const inspect=()=>call('read',{...window,simulation:true});
+  const command=async platform=>{
+    const r=row(await inspect(),platform);
+    const draftId=r.simulation.preview.draftId;
+    return f.conf(w,platform,{kind:'schedule',schedule:{draftId,revision:r.revision,token:r.token}});
+  };
+  const lookup=({businessId,workItemId,targetId,requestId},actor=a)=>call('result',{businessId,workItemId,targetId,requestId},db,actor);
+  const confirmX=await command('x');
+  const confirmIg=await command('instagram');
+  await scenario('independent receipts, erasure, original request and frozen copy',async()=>{
+    assert.equal(await lookup(confirmX),null);
+    const view=await inspect();
+    assert.equal(row(view,'youtube').simulation.preview,null);
+    assert.equal(row(view,'instagram').simulation.preview.assets,2);
+    await refused(()=>f.fire({...confirmX,schedule:{...confirmX.schedule,revision:5}}),conflict);
+    await refused(()=>f.fire({...confirmX,schedule:{...confirmX.schedule,mediaReady:true}}),conflict);
+    await refused(()=>f.fire({...confirmX,kind:'submit',schedule:undefined}),conflict);
+    const result=await f.fire(confirmX);
+    const pid=result.publicationId;
+    await db.query("update growth_requests set created_at=now()-interval '35 days' where request_id=$1",[confirmX.requestId]);
+    assert.deepEqual(await f.fire(confirmX),result);
+    await refused(()=>f.fire({...confirmX,batch:3}),/GROWTH_REQUEST_REUSED/);
+    await refused(()=>f.fire({...confirmX,requestId:randomUUID()}),conflict);
+    await refused(()=>lookup(confirmX,randomUUID()),/GROWTH_NOT_FOUND/);
+    await refused(()=>lookup({...confirmX,businessId:randomUUID()}),/GROWTH_NOT_FOUND/);
+    assert.equal(await lookup({...confirmX,targetId:confirmIg.targetId}),null);
+    const receipt=await lookup(confirmX);
+    assert.equal(receipt.publicationId,pid);
+    assert.deepEqual([receipt.state,receipt.title,receipt.description,receipt.body],['pending','手写','','X 正文']);
+    assert.equal(Date.parse(receipt.scheduledAt),Date.parse('2032-11-01T10:30Z'));
+    assert.equal((await load()).events.length,1);
+    assert.equal((await inspect()).events.find(e=>e.publicationId===pid).status,'pending');
+    assert.equal(row(await inspect(),'x').simulation.preview,null);
+    await save(single(item(row(current,'instagram'),at(),{title:'不同标题'})));
+    await refused(()=>f.fire(confirmIg),conflict);
+    assert.deepEqual(await lookup(confirmX),receipt);
+    assert.equal(await lookup(confirmIg),null);
+    const ig=await command('instagram');
+    await f.fire(ig);
+    assert.deepEqual((await lookup(ig)).assets,[first,second]);
+    assert.equal((await lookup(ig)).title,'不同标题');
+    const counts=await snapshot();
+    for(const k of ['ledger','jobs','posts','connections','trials']) assert.equal(counts[k],totals[k]);
+    assert.equal(Number(counts.publications),Number(totals.publications)+2);
+    await f.resolve(w,pid,'cancel');
+    assert.equal((await lookup(confirmX)).lockReason,'cancelling');
+    await f.resolve(w,pid,'unknown');
+    assert.equal(row(await inspect(),'x').locked,true);
+    await f.resolve(w,pid,'published');
+    await refused(()=>f.resolve(w,pid,'cancelled'),conflict);
+    assert.equal((await lookup(confirmX)).state,'published');
+    await db.query('insert into opc_work_ui(actor_id,work_item_id) values($1,$2) on conflict do nothing',[a,w]);
+    await db.query('update opc_work_ui set deleted=true where actor_id=$1 and work_item_id=$2',[a,w]);
+    await refused(()=>lookup(confirmX),/GROWTH_NOT_FOUND/);
+    assert.equal(await count(),0);
+  });
+  for(const outcome of ['failed','cancelled']) await scenario('release after '+outcome,async()=>{
+    const {publicationId:pid}=await f.fire(confirmX);
+    if(outcome==='cancelled') await f.resolve(w,pid,'cancel');
+    await f.resolve(w,pid,outcome);
+    const r=row(await inspect(),'x');
+    assert.equal(r.locked,false);
+    assert.equal(r.active,false);
+    assert.deepEqual(r.overrides,{});
+    await save(single(item(r,at(),{title:'新一批'})));
+    assert.equal((await lookup(confirmX)).title,'手写');
+    assert.equal((await lookup(confirmX)).state,outcome);
+  });
   await scenario('unknown fields and invalid combinations rejected',async()=>{
     for(const input of [item(x,at('2031-02-29')),item(x,at(undefined,'24:00')),item(x,at(undefined,'10:30',null)),
       item(x,at(),{title:'a'.repeat(161)}),item(x,at(),{description:' '}),item(x,at(),{body:'替代脚本'}),
@@ -192,7 +260,16 @@ export async function run(db,address) {
     await save(req);
     assert.deepEqual(row(await load(),'x').conflicts,['draft']);
     assert.deepEqual(row(await load(),'instagram').conflicts,[]);
-    await f.fire(await f.conf(w,'x',{kind:'schedule',schedule:{local:'2032-11-01T10:30',zone:'UTC',utc:'2032-11-01T10:30:00Z'}}));
+    const direct=await f.conf(w,'x',{kind:'schedule',schedule:{local:'2032-11-01T10:30',zone:'UTC',utc:'2032-11-01T10:30:00Z'}});
+    await refused(()=>f.fire(direct),conflict);
+    await refused(()=>f.fire(confirmX),conflict);
+    await save(single(discard(x)));
+    await refused(()=>f.fire(direct),conflict);
+    const fresh=await load(other);
+    await save(make(fresh,[discard(row(fresh,'x'))],other));
+    await f.fire(direct);
+    const cleared=await load(other);
+    await save(make(cleared,[item(row(cleared,'x'))],other));
     assert.deepEqual(row(await load(other),'x').conflicts,['snapshot']);
     assert.ok(row(await load(),'x').locked);
     await refused(()=>call('save',all),conflict);
@@ -204,9 +281,11 @@ export async function run(db,address) {
       values($1,$2,$3,repeat('a',64),$4,'unknown','2032-11-01 10:30Z') returning id`,
        a,b,randomUUID(),JSON.stringify([{platform:'x',connectionId:id}]));
     assert.deepEqual(row(await load(),'x').conflicts,['unknown']);
+    await refused(()=>f.fire(confirmX),conflict);
     await db.query(`insert into social_connections(id,actor_id,business_id,account_project_id,role,source,platform,status)
       values($1,$2,$3,$4,'own','manual','x','connected')`,[id,a,b,f.x]);
     assert.deepEqual(row(await load(),'x').conflicts,['job']);
+    await refused(()=>f.fire(confirmX),conflict);
     await save(single(discard(x)));
     assert.equal((await one('select state from social_publish_jobs where id=$1',job.id)).state,'unknown');
     await db.query("update social_publish_jobs set state='released' where id=$1",[job.id]);
@@ -370,6 +449,21 @@ export async function run(db,address) {
     assert.match(results.find(r=>r.status==='rejected').reason.message,conflict);
     assert.equal(row(await load(),'tiktok').revision,1);
     console.log('PASS two connections, one winner');
+    const raced=await command('x');
+    const contenders=await Promise.allSettled([f.fire(raced),f.fire({...raced,requestId:randomUUID()},secondDb)]);
+    assert.equal(contenders.filter(outcome=>outcome.status==='fulfilled').length,1);
+    assert.match(contenders.find(outcome=>outcome.status==='rejected').reason.message,conflict);
+    const direct=async()=>{
+      const id=await f.create('x',{x:'article'});
+      await act(id,'x','edit',{title:'并发',body:'同账号排期'});
+      await act(id,'x','final');
+      return f.conf(id,'x',{kind:'schedule',schedule:{zone:'UTC',local:'2033-01-01T10:00',utc:'2033-01-01T10:00:00Z'}});
+    };
+    const left=await direct(),right=await direct();
+    const racedAccount=await Promise.allSettled([f.fire(left),f.fire(right,secondDb)]);
+    assert.equal(racedAccount.filter(r=>r.status==='fulfilled').length,1);
+    assert.match(racedAccount.find(r=>r.status==='rejected').reason.message,conflict);
+    console.log('PASS same account, two works racing for one instant');
     const raceWork=await f.create('x',{x:'article'});
     const blank=await load(raceWork);
     const saveFirst=await prepare(make(blank,[item(row(blank,'x'),at(),{title:'仅限此作品'})],raceWork));
