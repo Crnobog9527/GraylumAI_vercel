@@ -14,7 +14,7 @@ AS $function$
 
 -- R9 account proof
 
-DECLARE entry record; n bigint; total bigint:=(SELECT count(*) FROM growth_plan_changes WHERE actor_id=p_profile_id)
+DECLARE entry record; n bigint; total bigint:=(SELECT count(*) FROM growth_day_tasks WHERE actor_id=p_profile_id)+(SELECT count(*) FROM growth_plan_changes WHERE actor_id=p_profile_id)
   +(SELECT count(*) FROM opc_work_ui WHERE actor_id=p_profile_id AND reminder_on IS NOT NULL)
   +(SELECT count(*) FROM growth_target_snapshots WHERE actor_id=p_profile_id)
   +(SELECT count(*) FROM growth_platform_versions WHERE actor_id=p_profile_id)

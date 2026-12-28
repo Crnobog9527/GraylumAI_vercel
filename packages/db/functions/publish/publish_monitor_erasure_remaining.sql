@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.publish_monitor_erasure_remaining(a uuid)
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT (SELECT count(*) FROM growth_plan_changes WHERE actor_id=a)
+ SELECT (SELECT count(*) FROM growth_plan_changes WHERE actor_id=a)+(SELECT count(*) FROM growth_day_tasks WHERE actor_id=a)
   +(SELECT count(*) FROM growth_target_snapshots WHERE actor_id=a)
   +(SELECT count(*) FROM growth_platform_versions WHERE actor_id=a)
   +(SELECT count(*) FROM growth_work_origins WHERE actor_id=a)
