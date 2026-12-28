@@ -28,6 +28,26 @@ export async function saveChainCases(t){
  const latest=async(w,kind)=>Number(await one('select coalesce(max(version),0) v from opc_content_versions where work_item_id=$1 and kind=$2',[w.item,kind]));
  const sourceOf=id=>one('select source_content_id v from opc_content_versions where id=$1',[id]);
 
+ // Combined replies save two distinct sections, even across a continuation. Never fall back to an older storyboard.
+ {
+  const w=await workspace();
+  const script=await save(w,{kind:'script',id:await reply(w,{text:'SCRIPT'}),expected:await latest(w,'script')});
+  const workSources=[{kind:'script',contentId:script.id}];
+  for(const name of ['first','second']){
+   const first=await reply(w,{text:'## 分镜\n'+name+'\n\n## 剪辑',cut:true,extra:{workSources}});
+   const last=await reply(w,{text:'建议\ncut '+name,extra:{continueOf:Number(first)}});
+   const op={kind:'editing',id:last,expected:await latest(w,'editing'),request:randomUUID()};
+   await assert.rejects(save(w,op),/OPC_CONTENT_SOURCE/);
+   const story=await save(w,{kind:'storyboard',id:first,expected:await latest(w,'storyboard')});
+   assert.equal(story.body,name);
+   assert.equal(await sourceOf(story.id),script.id);
+   const edit=await save(w,op);
+   assert.equal(edit.body,'cut '+name);
+   assert.equal(await sourceOf(edit.id),story.id);
+   assert.deepEqual(await save(w,op),edit);
+   workSources[1]={kind:'storyboard',contentId:story.id};
+  }
+ }
  // Cut, continued, cut again, continued again: saved from any part, the storyboard is the whole text in order, from the script the
  // first part was given; a refused continuation in between and a later ordinary reply are not part of it.
  {

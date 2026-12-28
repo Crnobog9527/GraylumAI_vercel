@@ -28,6 +28,7 @@ BEGIN
     WHEN r.status='claimed' AND t.close_kind='completed' AND t.delivered AND t.settlement='pending' THEN pfx.v||'复盘已生成，费用正在核对。'
     WHEN r.skip_reason='BALANCE_LOW' THEN '余额不足，未复盘'
     WHEN r.skip_reason='RUNTIME_INTERRUPTED' THEN CASE
+     WHEN t.settlement='done' AND NOT t.delivered AND t.charged_credits=0 THEN pfx.v||'复盘生成中断，未扣积分。'
      WHEN t.id IS NULL OR t.settlement='done' THEN pfx.v||'复盘生成中断，已用积分按实际结算，未用部分已退回。'
      ELSE pfx.v||'复盘生成中断，费用正在核对；核对后退回未用部分。' END
     WHEN r.skip_reason='RUNTIME_ENDED' THEN CASE WHEN r.cadence='weekly' THEN '本周复盘生成未完成，这一周已结束，下周会正常安排。'

@@ -35,6 +35,7 @@ describe('a work item on the turn path', () => {
   it('says why a storyboard or editing save was refused for want of its source', () => {
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'storyboard')).toContain('先把口播稿存好');
     expect(saveRefusal('OPC_CONTENT_SOURCE', 'editing')).toContain('先把分镜存好');
+    expect(saveRefusal('OPC_CONTENT_SOURCE', 'editing')).toContain('同一条回复下的「存为分镜」');
     expect(saveRefusal('OPC_VERSION_CONFLICT', 'script')).toContain('再点一次');
   });
 });

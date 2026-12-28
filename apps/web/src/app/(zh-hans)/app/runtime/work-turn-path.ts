@@ -40,7 +40,7 @@ export const SAVE_REJECTIONS = new Set([
 export function saveRefusal(code: string, kind: SaveKind): string {
   if (code === 'OPC_CONTENT_SOURCE')
     return kind === 'editing'
-      ? '写这条回复时还没有已保存的分镜，不能存为剪辑建议。请先把分镜存好，再让我基于它写剪辑建议。'
+      ? '如果这条回复同时包含分镜和剪辑建议，请先点同一条回复下的「存为分镜」，再存剪辑建议。若只写了建议，请先把分镜存好，再让我基于它写剪辑建议。'
       : '写这条回复时还没有已定稿的口播稿，不能存为分镜。请先把口播稿存好，再让我基于它出分镜。';
   if (code === 'OPC_CONTENT_INVALID') return '这条回复是空的或超过 2 万字，不能保存。';
   if (code === 'OPC_VERSION_CONFLICT' || code === 'OPC_REQUEST_CONFLICT') return '这类内容刚刚有了新版本，已读取最新内容，请再点一次保存。';

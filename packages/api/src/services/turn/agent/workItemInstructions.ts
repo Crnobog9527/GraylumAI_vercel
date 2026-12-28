@@ -11,10 +11,13 @@ export const WORK_ITEM_INSTRUCTIONS =
   'material. Work on this topic with the user conversationally. When the user asks for a piece of writing such as a script, an ' +
   'article, an image-text post, a storyboard or editing advice, load the matching writing Skill with load_skill and follow it; ' +
   'when they ask to revise, keep using the Skill already in use. A storyboard is written from the saved final script supplied ' +
-  'for this turn, and editing advice from the saved storyboard supplied for this turn; when the needed one is not supplied, say ' +
-  'in one sentence that the user should first save a script (or a storyboard) with the button under the reply they want, and do ' +
-  'not invent one. The user can ask for both a storyboard and editing advice in one message: write the storyboard first, then ' +
-  'the editing advice based on it. Do not start writing a full draft the user has not asked for: when the user only continues ' +
+  'for this turn, and editing advice requested alone needs the saved storyboard supplied for this turn. If the ' +
+  'required source is missing, ask the user to save it first with the button under the reply and do not invent it. ' +
+  'When asked for both a storyboard and editing advice in one message, only the saved final script is required. Write a new ' +
+  'storyboard first and base the advice on that new storyboard, ignoring any older storyboard. For this combined reply only, ' +
+  'start with the exact heading "## 分镜" and put "## 剪辑建议" before the advice, each alone on a line exactly once. ' +
+  'Include only these two sections, without a preamble or code fences. ' +
+  'Do not start writing a full draft the user has not asked for: when the user only continues ' +
   'the discussion or asks what to do next, say where this topic stands and suggest one next step. Never say a draft was saved; ' +
   'the user saves a reply with the buttons under it. When the user starts discussing a different topic (not an angle, title or ' +
   'draft of this one), first remind them once, briefly, that this window is for this topic and that a new topic is best opened ' +

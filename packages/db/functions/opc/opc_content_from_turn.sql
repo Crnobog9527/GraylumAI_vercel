@@ -10,6 +10,7 @@ CREATE OR REPLACE FUNCTION public.opc_content_from_turn(p_actor_id uuid, p_work_
 AS $function$
 DECLARE scoped growth_work_origins; approved growth_platform_versions; i opc_items;s runtime_sessions;t turns;c opc_content_versions;n bigint;source opc_content_versions;body text;frozen uuid;
   head turns;step turns;chain bigint[];k integer;
+  sections text[]; story_body text;
 BEGIN
  SELECT * INTO scoped FROM growth_work_origins o WHERE o.actor_id=p_actor_id AND o.work_item_id=p_work_item_id;
  IF FOUND THEN
@@ -65,6 +66,27 @@ BEGIN
   -- save needs is the frozen source. The single workSource of a turn that chose a derived method is read as before.
   frozen:=coalesce((SELECT (e->>'contentId')::uuid FROM jsonb_array_elements(CASE WHEN jsonb_typeof(head.policy->'workSources')='array' THEN head.policy->'workSources' ELSE '[]'::jsonb END) e
    WHERE e->>'kind'=CASE p_kind WHEN 'storyboard' THEN 'script' ELSE 'storyboard' END LIMIT 1),frozen);
+  -- The topic window emits two exact Markdown headings for a combined reply. Split only after stitching continuations.
+  IF head.policy ? 'workSources' THEN
+   sections:=regexp_split_to_array(body,'(?n)^[[:blank:]]*##[[:blank:]]+分镜[[:blank:]]*\r?$');
+   IF cardinality(sections)>1 AND body ~ '(?n)^[[:blank:]]*##[[:blank:]]+剪辑建议[[:blank:]]*\r?$' THEN
+    IF cardinality(sections)<>2 THEN RAISE EXCEPTION 'OPC_CONTENT_INVALID'; END IF;
+    sections:=regexp_split_to_array(sections[2],'(?n)^[[:blank:]]*##[[:blank:]]+剪辑建议[[:blank:]]*\r?$');
+    story_body:=btrim(sections[1],E' \n\t\r');
+    body:=btrim(sections[CASE p_kind WHEN 'storyboard' THEN 1 ELSE 2 END],E' \n\t\r');
+    IF cardinality(sections)<>2 OR story_body='' OR btrim(sections[2],E' \n\t\r')='' THEN
+     RAISE EXCEPTION 'OPC_CONTENT_INVALID';
+    END IF;
+    IF p_kind='editing' THEN
+     -- No fallback to a storyboard from before this reply. Replaying a request keeps its original version.
+     SELECT v.id INTO frozen FROM opc_content_versions v
+      WHERE v.actor_id=p_actor_id AND v.work_item_id=p_work_item_id AND v.kind='storyboard'
+       AND v.turn_id=ANY(chain) AND v.body=story_body AND v.erased_at IS NULL
+      ORDER BY (v.id=(SELECT e.source_content_id FROM opc_content_versions e
+       WHERE e.actor_id=p_actor_id AND e.request_id=p_request_id AND e.kind='editing')) DESC, v.version DESC LIMIT 1;
+    END IF;
+   END IF;
+  END IF;
   IF p_source_content_id IS NULL THEN p_source_content_id:=frozen;
   ELSIF p_source_content_id IS DISTINCT FROM frozen THEN RAISE EXCEPTION 'OPC_CONTENT_SOURCE';
   END IF;
