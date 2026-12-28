@@ -128,6 +128,8 @@ it.each([1440,1280])('swaps dates in a single save and preserves both platform s
     await click(page, '先不改');
     await exchange(page);
     await page.keyboard.press('Escape');
+    await ui(button(page,'继续编辑')).toBeFocused();
+    await click(page,'放弃修改');
     await ui(month(page)).not.toBeVisible();
     expect(await requests(page)).toEqual([]);
     await click(page,'看整个月');
@@ -284,6 +286,8 @@ it.each(['lost','offline'])('retains the unconfirmed %s request across platform 
     await click(page,'确认调整');
     await ui(month(page)).toContainText('还没查到');
     await click(page,'关闭');
+    await ui(page.getByRole('alertdialog')).toHaveCount(0);
+    await ui(month(page)).not.toBeVisible();
     await page.getByRole('group',{name:'看哪个平台'}).getByRole('button',{name:'Instagram'}).click();
     await click(page,'看整个月');
     await ui(button(page,'加题')).toHaveCount(0,{timeout:1000});
@@ -305,6 +309,10 @@ it.each(['preflight','saving'])('keeps the dialog open on delayed Escape during 
     if (phase === 'preflight') await page.evaluate('window.scenario.hold=true');
     await click(page,'确认调整');
     await page.waitForFunction('!!window.scenario.resume');
+    await ui(button(page, '关闭')).toBeDisabled();
+    await page.mouse.click(8, 8);
+    await ui(month(page)).toBeVisible();
+    await ui(page.getByRole('alertdialog')).toHaveCount(0);
     // Chromium resets focus outside the modal after disabling the submit button.
     await page.waitForTimeout(500);
     for (const tab of [false, true]) {
@@ -356,5 +364,70 @@ it.each(['focus','midnight'])('keeps typed text after a %s conflict without repl
     await click(page,'加题');
     await ui(page.getByLabel('题目',{exact:true})).toHaveValue(title,{timeout:1000});
     expect(await requests(page)).toHaveLength(mode === 'focus' ? 0 : 1);
+  } finally { await close(); }
+});
+
+it.each(['add', 'rename', 'move', 'preview'])('protects %s on close, Escape and backdrop without writing', async mode => {
+  const { page, close, errors } = await workspace('', mode === 'preview' ? 1280 : 1440);
+  try {
+    const leave = page.getByRole('alertdialog', { name: '有未保存的修改' });
+    const title = page.getByLabel('题目', { exact: true });
+    const date = page.getByLabel('提醒日', { exact: true });
+    if (mode === 'add' || mode === 'preview') await click(page, '加题');
+    else await edit(page, '上釉试色');
+    if (mode === 'move') await date.selectOption('2027-01-21');
+    else await title.fill('新题目');
+    if (mode === 'preview') await click(page, '预览调整');
+
+    for (const action of ['close', 'escape', 'backdrop']) {
+      if (action === 'close') await click(page, '关闭');
+      if (action === 'escape') await page.keyboard.press('Escape');
+      if (action === 'backdrop') await page.mouse.click(8, 8);
+      await ui(leave).toBeVisible();
+      await ui(button(page, '继续编辑')).toBeFocused();
+      if (action === 'close') {
+        await shot(page, 'leave-' + mode);
+        await page.keyboard.press('Enter');
+      } else if (action === 'escape') await page.keyboard.press('Escape');
+      else await click(page, '继续编辑');
+      await ui(leave).not.toBeVisible();
+      await ui(month(page)).toBeVisible();
+      if (mode === 'move') await ui(date).toHaveValue('2027-01-21');
+      else if (mode === 'preview') await ui(month(page)).toContainText('新题目');
+      else await ui(title).toHaveValue('新题目');
+    }
+    await click(page, '关闭');
+    await click(page, '放弃修改');
+    await ui(button(page, '看整个月')).toBeFocused();
+    await click(page, '看整个月');
+    await ui(row(page, '上釉试色')).toContainText('12月29日');
+    await ui(month(page)).not.toContainText('新题目');
+    expect(await requests(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 12000);
+
+it('closes unchanged and reverted forms directly, including the default day of an overdue slot', async () => {
+  const { page, close } = await workspace();
+  try {
+    await click(page, '加题');
+    await click(page, '关闭');
+    await ui(month(page)).not.toBeVisible();
+    await click(page, '看整个月');
+    await edit(page, '错过的拉坯课');
+    await page.keyboard.press('Escape');
+    await ui(month(page)).not.toBeVisible();
+    await click(page, '看整个月');
+    await edit(page, '上釉试色');
+    const title = page.getByLabel('题目', { exact: true });
+    await title.fill('改过');
+    await title.fill('上釉试色');
+    const date = page.getByLabel('提醒日', { exact: true });
+    await date.selectOption('2027-01-21');
+    await date.selectOption('2026-12-29');
+    await page.mouse.click(8, 8);
+    await ui(month(page)).not.toBeVisible();
+    await ui(page.getByRole('alertdialog')).toHaveCount(0);
+    expect(await requests(page)).toEqual([]);
   } finally { await close(); }
 });
