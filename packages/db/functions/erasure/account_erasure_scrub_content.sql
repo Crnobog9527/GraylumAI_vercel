@@ -34,6 +34,8 @@ BEGIN
 
  PERFORM growth_plan_erase(p_profile_id,NULL);
  DELETE FROM growth_target_snapshots WHERE actor_id=p_profile_id;
+ DELETE FROM growth_day_tasks WHERE actor_id=p_profile_id;
+ DELETE FROM growth_requests WHERE actor_id=p_profile_id AND command IN ('day_sync','day_priority');
   UPDATE growth_work_targets SET selected_id=NULL WHERE actor_id=p_profile_id AND selected_id IS NOT NULL;
   DELETE FROM growth_platform_versions WHERE actor_id=p_profile_id;
   DELETE FROM growth_work_origins WHERE actor_id=p_profile_id;
