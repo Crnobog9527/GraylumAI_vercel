@@ -18,6 +18,7 @@ try {
   const sql=read('packages/db/migrations/0600_day_tasks.sql');
   await q(sql);
   await q(sql);
+  await q(read('packages/db/migrations/0610_day_workspace.sql'));
   await q(read('packages/db/tests/erasure-b2a/fixture.sql'));
   await q(read('packages/db/tests/content-erasure/fixture.sql')
     .replace("gen_random_uuid(),'{}',repeat('b'",`gen_random_uuid(),'{"files":[{"path":"report.md"}]}',repeat('b'`));
