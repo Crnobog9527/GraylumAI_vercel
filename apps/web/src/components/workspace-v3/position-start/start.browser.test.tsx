@@ -11,6 +11,7 @@ const client = `
   const brand = {businessId, name:'手工作坊', drafts: [{draftId,sessionId,roundId}]};
   const readers = new Set();
   let rows = window.testSummary?.brands?.length ? [brand] : [];
+  if (location.search === '?multiple') brand.drafts.unshift({draftId:'history',sessionId:'old',roundId:'old'});
   let actor = 'u1';
   const subscribe = fn => { readers.add(fn); return () => readers.delete(fn); };
   const signal = () => readers.forEach(fn => fn());
@@ -167,6 +168,43 @@ it('restores only the same actor’s unsaved input after tab changes and a faile
     await page.getByRole('button', { name: '暂存草稿' }).click();
     await ui(page.getByRole('status')).toContainText('资料已保存');
     expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps the chosen draft when confirmation finishes across tabs, scoped to the current actor', async () => {
+  const summary = { source: 'live', brands: [{ id: 'brand', name: '手工作坊', asOf: '2026-12-26', platforms: [], works: [] }] };
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.route('**/api/turn/**', route => route.fulfill({ json: { report: null } }));
+    await page.goto(url + '?multiple');
+    const record = page.getByLabel('选择定位记录');
+    const navigation = page.getByRole('navigation', { name: '账号页面' });
+    const roundTrip = async () => {
+      await navigation.getByRole('link', { name: '选题' }).click();
+      await ui(record).toHaveCount(0);
+      await navigation.getByRole('link', { name: '目标' }).click();
+      await ui(record).toHaveValue('draft');
+    };
+    await ui(record).toHaveValue('history');
+    await record.selectOption('draft');
+    await page.getByLabel('目标受众').fill('手工爱好者');
+    await page.evaluate('window.holdConfirm = true');
+    await page.getByRole('button', { name: '确认这一步' }).click();
+    await page.waitForFunction('!!window.finishConfirm');
+    await roundTrip();
+    await ui(record).toBeDisabled();
+    await page.evaluate('window.finishConfirm()');
+    await ui(record).toBeEnabled();
+    await ui(record).toHaveValue('draft');
+    await ui(page.getByText(/已确认 1 \/ 1 步/)).toBeVisible();
+    await roundTrip();
+    await ui(page.getByLabel('目标受众')).toHaveValue('手工爱好者');
+    expect(await page.evaluate('window.positionWrites.map(x => x.draftId)')).toEqual(['draft']);
+    await page.evaluate("window.switchPositionActor('u2')");
+    await ui(record).toHaveValue('history');
+    await page.evaluate("window.switchPositionActor('u1')");
+    await ui(record).toHaveValue('draft');
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
