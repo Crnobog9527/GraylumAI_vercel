@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useDelayedRefresh, useGoalReads } from '../account-reads';
+import { WorkLibrary } from '../directory-reads';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmedPlan } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { trpc } from '@/trpc/client';
 import { supportsSimulatedPlan, type localPosition } from '../position-start/simulation';
@@ -17,19 +19,28 @@ const topicPrefix = (topic: string, limit: number) => topic.slice(0, limit).repl
 export function LocalPlan({ draftId, version, position, busy, canPlan, hasGoal, reconfirm }: {
   draftId: string; version: string; position: LocalPosition; busy: boolean; canPlan: boolean; hasGoal: boolean; reconfirm: ReactNode;
 }) {
-  const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 } as const;
-  const grant = trpc.firstLoop.access.useQuery(undefined, fresh);
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, fresh);
+  const { grant } = useGoalReads();
+  const library = useContext(WorkLibrary)!;
+  const libraryDelayed = useDelayedRefresh(library);
   const attach = trpc.opc.attachDraftAccount.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const [issue, setIssue] = useState('');
   const lock = useRef(false);
-  if (grant.isError || library.isError) return <button onClick={() => { void grant.refetch(); void library.refetch(); }}>重新核对账号</button>;
-  if (!grant.isFetchedAfterMount || !library.isFetchedAfterMount) return <p>正在查找定稿的账号…</p>;
-  if (!grant.data?.localSimulation || !grant.data.actor) return null;
   const brands: { businessId: string; name: string; sourceVersionId: string | null;
     accounts: { account: string; platform: string }[] }[] = library.data?.businesses ?? [];
   const brand = brands.find(b => b.sourceVersionId === version);
+  // The business list can advance to a new report before the library is refreshed.
+  const [checked, setChecked] = useState('');
+  const missing = !brand && library.isFetchedAfterMount && !library.isError && checked !== version;
+  useEffect(() => {
+    if (!missing || library.isFetching) return;
+    setChecked(version);
+    void library.refetch();
+  }, [library, missing, version]);
+  if (grant.isError || (library.isError && !libraryDelayed))
+    return <button onClick={() => { void grant.refetch(); void library.refetch(); }}>重新核对账号</button>;
+  if (!grant.isFetchedAfterMount || !library.isFetchedAfterMount || missing || (!brand && library.isFetching)) return <p>正在查找定稿的账号…</p>;
+  if (!grant.data?.localSimulation || !grant.data.actor) return null;
   if (!brand) return <p>定稿已变化，请刷新核对。</p>;
   const accounts = brand.accounts.filter(a => a.platform === 'youtube');
   const create = async () => {
