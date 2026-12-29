@@ -25,7 +25,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-async function open(blank: boolean) {
+async function open(blank: boolean, plan = true, together = false) {
   const tab = await openTab(browser, html);
   const results: Record<string, unknown> = {
     'workspaceV3.access': { enabled: true },
@@ -37,7 +37,7 @@ async function open(blank: boolean) {
     'firstLoop.access': { actor: 'new', localSimulation: false },
     'opc.businesses': blank ? [] : [{ businessId, currentSourceVersionId: 'v1', drafts: [{ draftId: 'd' }] }],
     'opc.catalog': [{ id: 'manual' }],
-    'growth.summary': { businessId, today, stage: { id: 's', number: 1, planRevision: 1, startsOn: today },
+    'growth.summary': { businessId, today, stage: plan ? { id: 's', number: 1, planRevision: 1, startsOn: today } : null,
       goals: [{ id: 'g', platform: 'instagram', version: 1, weeks: [100, 200, 300, 400], positioningVersionId: 'v1' }],
       days: [], slots: [], lessons: [], tries: [], publications: [], connections: [], undated: [], waiting: [] },
     'opc.library': { businesses: [] },
@@ -49,7 +49,10 @@ async function open(blank: boolean) {
     const url = new URL(route.request().url());
     const paths = decodeURIComponent(url.pathname.split('/api/trpc/')[1]).split(',');
     batches.push(paths);
-    if (paths.includes('opc.library') || paths.includes('opc.read')) await directory.promise;
+    if (together && batches.flat().includes('growth.summary') && batches.flat().includes('opc.read')) directory.resolve();
+    if (paths.includes('opc.library') || paths.includes('opc.read') || (together && paths.includes('growth.summary'))) {
+      await directory.promise;
+    }
     const data = paths.map(path => ({ result: { data: results[path] } }));
     await route.fulfill({ json: url.searchParams.has('batch') ? data : data[0] });
   });
@@ -80,14 +83,18 @@ it('uses the current first-loop grant only once when an empty account opens posi
   } finally { await close(); }
 }, 20000);
 
-for (const tab of ['topics', 'works']) it('shares a fast first report with the direct ' + tab + ' page', async () => {
-  const { page, batches, release, close, errors } = await open(false);
-  try {
-    release();
-    await page.goto(ORIGIN + '/app/workspace?tab=' + tab);
-    await ui(page.getByLabel('账号资料和定位')).toBeVisible();
-    await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
-    expect(batches.flat().filter(path => path === 'opc.read')).toHaveLength(1);
-    expect(errors).toEqual([]);
-  } finally { await close(); }
-}, 15000);
+for (const tab of ['topics', 'works', 'goals']) it('shares the first report when opening ' + tab, async () => {
+  // Open the default goals page before a plan exists, when it also needs the published report.
+  const goals = tab === 'goals';
+  for (const together of [false, true, true, true]) {
+    const { page, batches, release, close, errors } = await open(false, !goals, together);
+    try {
+      if (!together) release();
+      await page.goto(ORIGIN + '/app/workspace' + (goals ? '' : '?tab=' + tab));
+      await ui(page.getByLabel(goals ? '定位画布' : '账号资料和定位')).toBeVisible();
+      await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      expect(batches.flat().filter(path => path === 'opc.read')).toHaveLength(1);
+      expect(errors).toEqual([]);
+    } finally { release(); await close(); }
+  }
+}, 30000);

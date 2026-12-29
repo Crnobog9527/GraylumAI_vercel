@@ -26,6 +26,7 @@ type Library = ReturnType<typeof useWorkLibrary>;
 export const WorkLibrary = createContext<Library | null>(null);
 
 // Store only which observers have completed in this account. The data itself stays in Query.
+const Preloading = createContext<Set<string> | null>(null);
 const Verified = createContext<ReadonlySet<string> | null>(null);
 export const draftKey = (draftId: string, version: string) => JSON.stringify([draftId, version]);
 export const useVerifiedRead = (id: string) => useContext(Verified)?.has(id) ?? false;
@@ -33,12 +34,25 @@ export const useVerifiedRead = (id: string) => useContext(Verified)?.has(id) ?? 
 // Only the observer mounted for this account can vouch for a read. Remounting a
 // directory must not retry a known missing draft before showing a later match.
 export function useReportDraft(draftId: string, version: string, preload = false) {
-  const checked = useVerifiedRead(draftKey(draftId, version));
+  const id = draftKey(draftId, version);
+  const preloading = useContext(Preloading);
+  useLayoutEffect(() => {
+    if (!preload || !preloading) return;
+    preloading.add(id);
+    return () => { preloading.delete(id); };
+  }, [id, preload, preloading]);
+  const checked = useVerifiedRead(id);
   const verified = !preload && checked;
-  const knownMissing = useVerifiedRead('missing:' + draftKey(draftId, version));
+  const knownMissing = useVerifiedRead('missing:' + id);
   const warm = verified || (!preload && knownMissing);
   const read = trpc.opc.read.useQuery({ draftId }, {
-    trpc: directoryRequest, retry: false, gcTime: 0, refetchOnMount: !warm && 'always', retryOnMount: !warm, refetchOnWindowFocus: 'always',
+    trpc: directoryRequest, retry: false, gcTime: 0, retryOnMount: !warm, refetchOnWindowFocus: 'always',
+    // A successful fetch can finish before WarmDraft commits its verified marker.
+    // Share that observer's request, but keep waiting for its verification below.
+    refetchOnMount: query => {
+      if (warm || (!preload && preloading?.has(id) && query.state.status === 'success')) return false;
+      return 'always';
+    },
   });
   const delayed = useDelayedRefresh(read);
   const notFound = read.isError && read.error?.data?.code === 'NOT_FOUND';
@@ -117,6 +131,7 @@ export function DirectoryReads({ facts, view, visit, children }: {
   const brand = brands.isFetchedAfterMount && !brands.isError
     ? brands.data?.find(b => b.businessId === businessId && !b.isArchived) : undefined;
   const version = brand?.currentSourceVersionId;
+  const [preloading] = useState(() => new Set<string>());
   const [verified, setVerified] = useState<ReadonlySet<string>>(new Set());
   const ready = useCallback((id: string) => {
     setVerified(ids => ids.has(id) ? ids : new Set([...ids, id]));
@@ -129,12 +144,12 @@ export function DirectoryReads({ facts, view, visit, children }: {
   // Leave an open review's pinned publication list and retry command alone.
   const ids = facts && liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
     ? reviewSources(facts, view.platform).filter(x => !x.pub.simulated).map(x => x.pub.id) : [];
-  return <Verified.Provider value={verified}><RememberReview.Provider value={ready}>
+  return <Preloading.Provider value={preloading}><Verified.Provider value={verified}><RememberReview.Provider value={ready}>
     {brand && !version && !brand.drafts.length && facts && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
     {brand && (version ? paid : facts && !facts.stage) && brand.drafts.length > 0 &&
       <WarmDraft first key={draftKey(brand.drafts[0].draftId, version ?? '')}
         drafts={version ? brand.drafts : brand.drafts.slice(0, 1)} version={version ?? ''} visit={visit} ready={ready} />}
     {!!ids.length && <WarmReview key={reviewKey(ids)} businessId={businessId} publicationIds={ids} visit={visit} />}
     {children}
-  </RememberReview.Provider></Verified.Provider>;
+  </RememberReview.Provider></Verified.Provider></Preloading.Provider>;
 }

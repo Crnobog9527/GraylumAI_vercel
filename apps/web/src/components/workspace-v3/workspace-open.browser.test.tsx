@@ -135,3 +135,21 @@ it('offers retry and a way home on membership failure without exposing the cache
     await ui(page.locator('body')).toContainText('私有账号');
   } finally { await close(); }
 }, 15000);
+
+it('retries a failed preload instead of using the previous visit’s cached report', async () => {
+  const { page, errors, close } = await openTab(browser, html);
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=' + id + '&tab=topics');
+    await page.waitForFunction("!!window.release['growth.summary']");
+    await page.evaluate(releaseAccount + "; window.finish('user.getEntitlements')");
+    await page.waitForFunction("!!window.reject['opc.read']");
+    await page.evaluate("window.reject['opc.read'](); window.finish('opc.read.next')");
+    await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    await page.evaluate("window.finish('growth.summary')");
+    await page.waitForFunction("window.calls.filter(n=>n==='opc.read').length === 2", null, { timeout: 5000 });
+    await ui(page.getByLabel('账号资料和定位')).toHaveCount(0);
+    await page.evaluate("window.finish('opc.read')");
+    await ui(page.getByLabel('账号资料和定位')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
