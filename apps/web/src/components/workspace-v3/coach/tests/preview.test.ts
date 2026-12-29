@@ -281,3 +281,11 @@ it('changes the selected platform in chat and protects a later manual correction
   await ui(field(p,'平台')).toContainText('X');
   await p.context().close();
 },30000);
+
+it('uses workflow length limits including Unicode characters and excluding whitespace only for the minimum', async () => {
+  const { lengthProblem } = await import('../model');
+  const draft = { snapshot:{ workflow:{ steps:[{id:'about',minLength:3,maxLength:5}] } } } as Parameters<typeof lengthProblem>[0];
+  expect(lengthProblem(draft,'about','😀  甲')).toContain('补充 1');
+  expect(lengthProblem(draft,'about','😀  甲乙')).toBe('');
+  expect(lengthProblem(draft,'about','😀   甲乙')).toContain('精简 1');
+});

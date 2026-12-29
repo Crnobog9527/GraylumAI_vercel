@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OPENING_INPUT, openingRequestId } from '@repo/api/src/shared/opcQuestions';
 import { editedValue, fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
+import { statusOf } from '@/trpc/read-retry';
 import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
 import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
@@ -102,7 +103,8 @@ export function useInterview(id: Identity, io: CoachIO) {
       if (alive.current) {
         retryAllowed(false);
         const code = (error as { data?: { code?: string } })?.data?.code;
-        if ((error instanceof Error && error.message === 'denied') || ['FORBIDDEN','UNAUTHORIZED','NOT_FOUND'].includes(code ?? '')) {
+        if ((error instanceof Error && error.message === 'denied')
+          || [401, 403, 404, 410].includes(statusOf(error) ?? 0) || ['FORBIDDEN','UNAUTHORIZED','NOT_FOUND'].includes(code ?? '')) {
           setData(undefined);
           show(undefined);
           change(undefined);
@@ -201,26 +203,26 @@ export function useInterview(id: Identity, io: CoachIO) {
   }
 
   async function deliver(item: Pending, draft: Draft, stepId: string) {
-      const { text: line, requestId, answer, version } = item;
-      show({ text: line, reply: '', phase: waiting });
-      const input = line || OPENING_INPUT;
-      const scope = { draftId, businessId, projectId, roundId, version };
-      const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
-        text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
-        item.turnId = turnId;
-        sessionStorage.setItem(key + ':pending', JSON.stringify(item));
-      }, (reply, notes) => show({ text: line, reply, phase: notes ? '正在更新笔记…' : waiting }));
-      if (!alive.current) return;
-      show(previous => previous && { ...previous, phase: checking });
-      const end = result.state === 'finished' ? result.last : undefined;
-      const failure = result.state === 'refused' && result.status < 500 && result.status !== 408 ? result.code
-        : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
-      const next = await restore(failure);
-      if (next && end?.type === 'result') {
-        const capture = end.kindResult as { result?: string; discarded?: unknown[] } | undefined;
-        if (!['applied', 'suggested'].includes(capture?.result ?? '') || capture?.discarded?.length)
-          warn('回复已返回，笔记可能没有更新完整。请核对缺项，也可以手动填写。');
-      }
+    const { text: line, requestId, answer, version } = item;
+    show({ text: line, reply: '', phase: waiting });
+    const input = line || OPENING_INPUT;
+    const scope = { draftId, businessId, projectId, roundId, version };
+    const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
+      text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
+      item.turnId = turnId;
+      sessionStorage.setItem(key + ':pending', JSON.stringify(item));
+    }, (reply, notes) => show({ text: line, reply, phase: notes ? '正在更新笔记…' : waiting }));
+    if (!alive.current) return;
+    show(previous => previous && { ...previous, phase: checking });
+    const end = result.state === 'finished' ? result.last : undefined;
+    const failure = result.state === 'refused' && result.status < 500 && result.status !== 408 ? result.code
+      : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
+    const next = await restore(failure);
+    if (next && end?.type === 'result') {
+      const capture = end.kindResult as { result?: string; discarded?: unknown[] } | undefined;
+      if (!['applied', 'suggested'].includes(capture?.result ?? '') || capture?.discarded?.length)
+        warn('回复已返回，笔记可能没有更新完整。请核对缺项，也可以手动填写。');
+    }
   }
 
   const save = () => perform('正在保存笔记…', async ({ draft, stepId }) => {

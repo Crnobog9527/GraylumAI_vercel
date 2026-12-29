@@ -11,15 +11,16 @@ async function call(url, data) {
   if (!response.ok) throw new Error('conflict');
   return response.json();
 }
+let schema;
 const read = async () => {
   const draft = await call('/read');
+  schema = draft.information.about.schema;
   return {...draft,stepConfirmation:{ about:stepConfirmation(draft.information.about,draft.snapshot.steps.about.valid) }};
 };
 const io = { access: target => call('/access',target), start: input => call('/start',input), read, request,
   save:input=>call('/save',input), resolve:input=>call('/resolve',input),
   confirm: async input => {
-    const draft = await read();
-    const result = await call('/confirm',{...input,body:stepBody(draft.information.about.schema,input.values)});
+    const result = await call('/confirm',{...input,body:stepBody(schema,input.values)});
     const latest = result.draft;
     return {ok:true, draft:{...latest,stepConfirmation:{ about:stepConfirmation(latest.information.about,true) }} };
   },
