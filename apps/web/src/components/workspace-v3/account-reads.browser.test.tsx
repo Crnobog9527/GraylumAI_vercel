@@ -46,7 +46,9 @@ it('starts independent goal reads together and waits for fresh grants, actor and
     await expect.poll(calls).toHaveLength(5);
     const change = page.getByRole('button', { name: '调整 Instagram 目标' });
     await page.evaluate('window.release.summary()');
-    await ui(page.getByText('正在核对会员资格…')).toBeVisible();
+    await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    await ui(page.getByTestId('signed-in-shell')).toBeVisible();
+    await ui(page.locator('[data-workspace-v3]')).toHaveCount(0);
     await ui(page.getByText('看整个月')).toHaveCount(0);
     await page.evaluate('window.release.getEntitlements()');
     await ui(page.getByText('看整个月')).toBeVisible();
@@ -136,9 +138,10 @@ it('warms both directories and shows verified data while the background reads ar
     const tabs = page.getByRole('navigation', { name: '账号页面' });
     const main = page.getByRole('main');
     const release = () => page.evaluate('Object.values(window.release).forEach(fn => fn())');
-    await page.waitForFunction('window.calls.length === 5');
-    await release();
+    await page.waitForFunction("window.calls.length === 6 && window.calls.includes('library')");
+    await page.evaluate("for (const key of ['getEntitlements','getUserProfile','businesses','access']) window.release[key]()");
     await page.waitForFunction("window.calls.includes('read') && window.calls.includes('library')", null, { timeout: 2500 });
+    await page.evaluate('window.release.summary()');
     await tabs.getByText('作品', { exact: true }).click();
     await ui(main).not.toContainText('其他账号的内容');
     await release();
@@ -168,7 +171,10 @@ it('keeps a later matching report after a missing draft and hides it immediately
     trpc.opc.read = { useQuery: ({draftId}, opts) => useQuery({
       ...opts, queryKey:['draft',draftId], queryFn: async () => {
         window.drafts.push(draftId);
-        if (draftId === 'missing') throw { data: {code:'NOT_FOUND'} };
+        if (draftId === 'missing') {
+          await new Promise(resolve => { window.finishMissing = resolve; });
+          throw { data: {code:'NOT_FOUND'} };
+        }
         if (window.deny) throw { data: {code:'FORBIDDEN'} };
         return {draftId,snapshot:{state:'published'},report:{id:'v1',available:true,
           report:{generatedReport:{data:{data:{positioning:{statement:'已核对的定位'}}}}}}};
@@ -185,11 +191,16 @@ it('keeps a later matching report after a missing draft and hides it immediately
     await page.waitForFunction('window.drafts.length === 2');
     const main = page.getByRole('main');
     const tabs = page.getByRole('navigation', { name: '账号页面' });
-    for (const name of ['选题', '作品', '选题']) {
+    await tabs.getByText('选题', { exact: true }).click();
+    await ui(main).toContainText('正在读取定位');
+    await ui(main).not.toContainText('已核对的定位');
+    await page.evaluate('window.finishMissing()');
+    await ui(main).toContainText('已核对的定位');
+    for (const name of ['作品', '选题']) {
       await tabs.getByText(name, { exact: true }).click();
       await ui(main).toContainText('已核对的定位');
     }
-    expect(await page.evaluate('window.drafts')).toEqual(['missing', 'd']);
+    expect(await page.evaluate('[...window.drafts].sort()')).toEqual(['d', 'missing']);
     await page.evaluate('window.refuse()');
     await ui(main).toContainText('暂时读不到定位');
     await ui(main).not.toContainText('已核对的定位');

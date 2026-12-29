@@ -24,7 +24,8 @@ export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
     condition: op => trpcLinkKind(op.path) === 'single',
     true: httpLink(single),
     false: splitLink({
-      condition: op => trpcLinkKind(op.path) === 'slow',
+      // Workspace preloads can take longer than the plan. Keep other pages' batching unchanged.
+      condition: op => trpcLinkKind(op.path) === 'slow' || op.context.workspaceDirectory === true,
       true: httpBatchLink(batch),
       false: httpBatchLink(batch),
     }),

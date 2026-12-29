@@ -11,6 +11,7 @@ import { planProgress, updateStreak } from './tasks';
 const { entitlement, read } = vi.hoisted(() => ({ entitlement: vi.fn(), read: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: {
   user: { getUserProfile: { useQuery: () => ({ isFetchedAfterMount: true, data: { id: 'owner' } }) }, getEntitlements: { useQuery: entitlement } },
+  credits: { getBalance: { useQuery: () => ({ isLoading: true }) } },
   firstLoop: { access: { useQuery: () => ({ data: null }) } },
   workspaceV3: { access: { useQuery: () => ({ isFetchedAfterMount: true, data: { enabled: true } }) } },
   opc: {
@@ -22,7 +23,7 @@ vi.mock('@/trpc/client', () => ({ trpc: {
 } }));
 
 function GoalCanvas(page: LoopPageProps) {
-  return <AccountReads.Provider value={useAccountReads()}><Canvas {...page} /></AccountReads.Provider>;
+  return <AccountReads.Provider value={useAccountReads(true)}><Canvas {...page} /></AccountReads.Provider>;
 }
 
 const today = '2026-12-27';
