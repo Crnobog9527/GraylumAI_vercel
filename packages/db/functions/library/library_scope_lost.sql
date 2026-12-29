@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.library_scope_lost()
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE target_key text;
+DECLARE target_key text; moving_import uuid;
 BEGIN
  IF TG_TABLE_NAME='opc_businesses' THEN
   PERFORM library_detach_scope(OLD.actor_id,OLD.id,NULL);
@@ -17,19 +17,28 @@ BEGIN
     AND payload->>'businessId'=OLD.id::text;
   RETURN OLD;
  ELSIF TG_TABLE_NAME='library_documents' THEN
-  UPDATE library_item_scopes SET detached=true,business_id=NULL,access_mode='private',targets='{}',
-   direction_id=NULL,direction_version_id=NULL,favorite=false,tags='{}',archived_at=NULL,
-   revision=revision+1,access_revision=access_revision+1,updated_at=clock_timestamp()
-  WHERE actor_id=OLD.actor_id AND document_id=OLD.id AND NOT detached;
+  -- Purpose edits invalidate stale previews but do not withdraw a grant or the current voice.
+  UPDATE library_item_scopes SET source_purpose=NEW.purpose,revision=revision+1,
+   access_revision=access_revision+1,updated_at=clock_timestamp()
+  WHERE actor_id=OLD.actor_id AND document_id=OLD.id AND source_purpose=OLD.purpose;
   RETURN NULL;
  ELSIF TG_TABLE_NAME='opc_accounts' THEN target_key:=OLD.project_id::text;
  ELSE
-  IF OLD.role<>'own' OR OLD.status<>'connected' THEN RETURN NULL; END IF;
+  IF OLD.role<>'own' OR OLD.status NOT IN ('connected','reauth_required','quarantined') THEN RETURN NULL; END IF;
+  -- A same-brand remapping is reversible for imported posts. Their source connection is
+  -- revalidated on every read. Never retarget their existing account allowlist.
+  IF TG_OP='UPDATE' AND NEW.account_project_id IS DISTINCT FROM OLD.account_project_id
+    AND NEW.role='own' AND NEW.status IN ('connected','reauth_required','quarantined') AND NEW.consent_read
+    AND NEW.business_id=OLD.business_id AND NEW.platform=OLD.platform
+    AND NEW.provider_account_id IS NOT DISTINCT FROM OLD.provider_account_id
+  THEN moving_import:=OLD.id; END IF;
   target_key:=OLD.account_project_id::text;
  END IF;
  UPDATE library_item_scopes SET targets=targets-target_key,
    access_mode=CASE WHEN targets-target_key='{}' THEN 'private' ELSE 'targets' END,
    revision=revision+1,access_revision=access_revision+1,updated_at=clock_timestamp()
-  WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id AND access_mode='targets' AND targets?target_key;
+  WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id AND access_mode='targets' AND targets?target_key
+   AND (moving_import IS NULL OR NOT EXISTS(SELECT FROM library_document_imports i
+     WHERE i.actor_id=OLD.actor_id AND i.document_id=library_item_scopes.document_id AND i.connection_id=moving_import));
  RETURN NULL;
 END $function$;

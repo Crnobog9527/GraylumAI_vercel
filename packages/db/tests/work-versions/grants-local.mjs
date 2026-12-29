@@ -40,6 +40,8 @@ try {
   await db.query('delete from opc_businesses where actor_id=$1 and id=$2',[a,spare]);
   assert.equal(await one('select id from opc_businesses where id=$1',spare),undefined);
   assert.equal((await scope(contested.id)).detached,true);
+  const ownerRead = async did => assert.equal((await service('library_document_read',a,did)).id,did);
+  await ownerRead(contested.id);
   console.log('PASS concurrent revisions and business removal');
   const article = await seed('document');
   const manage = () => rpc(db,'library_grant_page',a,{});
@@ -49,12 +51,34 @@ try {
   assert.equal((await manage()).items.find(i => i.id===article).businessId,b);
   await grant({...change,requestId:id(),mode:'archive',revision:1});
   assert.equal((await manage()).items.find(i => i.id===article).archived,true);
-  await assert.rejects(service('library_document_read',a,article), /LIBRARY_NOT_FOUND/);
+  await ownerRead(article);
   await grant({...change,requestId:id(),revision:2});
   await service('library_purpose',a,article,'reference');
+  assert.equal((await scope(article)).detached,false);
+  assert.equal((await manage()).items.find(i => i.id===article).reference,true);
+  assert.equal((await one("select id from library_readable_documents($1,'free',null,null,null,$2)",a,article)).id,article);
+  assert.equal(await one('select id from voice_samples($1,$2) where id=$3',a,b,article),undefined);
   await service('library_purpose',a,article,'authored');
-  assert.equal((await scope(article)).detached,true);
+  assert.equal((await scope(article)).access_mode,'shared');
+  await ownerRead(article);
   console.log('PASS explicit article scope, archive, restore, purpose change');
+  const privateId = await seed('image');
+  await grant({...change,id:privateId,requestId:id(),mode:'private'});
+  await ownerRead(privateId);
+  const {ig} = f;
+  const connection = await one(`insert into social_connections(actor_id,business_id,account_project_id,platform,role,status,consent_read,provider_account_id,source)
+    values($1,$2,$3,'instagram','own','connected',true,'grant_test_ig','postforme') returning id`,a,b,ig);
+  const targetId = await seed('image');
+  await grant({...change,id:targetId,requestId:id(),mode:'targets',targets:{[ig]:'instagram'}});
+  const previous = await scope(targetId);
+  for(const status of ['reauth_required','connected','reauth_required']){
+    await db.query('update social_connections set status=$2 where id=$1',[connection.id,status]);
+    assert.deepEqual(await scope(targetId),previous);
+  }
+  await db.query('delete from social_connections where id=$1',[connection.id]);
+  assert.equal((await scope(targetId)).access_mode,'private');
+  assert.deepEqual((await scope(targetId)).targets,{});
+  console.log('PASS private owner read, temporary reauthorization and disconnection');
   for (const [platform, form, kind] of [['instagram','image_text','image'], ['youtube','video','video']]) {
     const workItemId = await f.create(platform, { [platform]: form });
     if (kind === 'video') await f.act(workItemId, platform, 'simulate');
@@ -98,9 +122,10 @@ try {
     assert.deepEqual(await snapshot(),before);
     assert.equal((await f.receipt(publicationId)).contentUnavailable,true);
     assert.equal((await scope(ids[0])).detached,true);
-    await assert.rejects(service('library_document_read',a,ids[0]), /LIBRARY_NOT_FOUND/);
+    await ownerRead(ids[0]);
     await db.query('set role service_role');
     try { await rpc(db,'library_delete',a,ids[0]); } finally { await db.query('reset role'); }
+    await assert.rejects(service('library_document_read',a,ids[0]), /LIBRARY_NOT_FOUND/);
     await assert.rejects(lookup(p), /GROWTH_NOT_FOUND/);
     await assert.rejects(lookup(detach), /GROWTH_NOT_FOUND/);
     assert.equal(await scope(ids[0]),undefined);

@@ -9,9 +9,7 @@ CREATE OR REPLACE FUNCTION public.library_purpose(a uuid, did uuid, p text)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 BEGIN
- PERFORM library_actor(a);
- PERFORM 1 FROM library_documents WHERE actor_id=a AND id=did AND status='ready' AND deleted_at IS NULL FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
+ PERFORM library_document_read(a,did);
  IF p IS NULL OR p NOT IN ('authored','reference') THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;
  UPDATE library_documents SET purpose=p WHERE id=did;
 END $function$;

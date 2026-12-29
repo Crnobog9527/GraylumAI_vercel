@@ -30,42 +30,6 @@ BEGIN
  RETURN jsonb_build_object('status','deleting');
 END $function$;
 
-CREATE OR REPLACE FUNCTION public.library_document_read(a uuid, did uuid, require_ready boolean DEFAULT true)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE d library_documents; r library_upload_reservations;
-BEGIN
- PERFORM library_actor(a);
- SELECT * INTO d FROM library_documents WHERE id=did AND actor_id=a FOR SHARE;
- IF d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status IN ('deleting','failed')
-  OR (require_ready AND d.status<>'ready') THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
- -- Owner downloads are rechecked before and after signing. Do not issue fresh links after withdrawal.
- IF EXISTS(SELECT FROM library_item_scopes x LEFT JOIN opc_businesses b ON b.actor_id=a AND b.id=x.business_id
-  WHERE x.actor_id=a AND x.document_id=did AND (x.detached OR x.archived_at IS NOT NULL OR b.id IS NULL
-   OR b.archived_at IS NOT NULL OR b.erased_at IS NOT NULL OR x.source_version<>d.content_version
-   OR x.source_purpose IS DISTINCT FROM d.purpose OR (d.kind IN ('image','video') AND x.access_mode='private')))
-  THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
- SELECT * INTO r FROM library_upload_reservations WHERE document_id=did;
- RETURN to_jsonb(d)||jsonb_build_object('path',r.original_path,'guardUntil',r.original_guard_until,'textPath',r.text_path,'textGuardUntil',r.text_guard_until);
-END $function$;
-
-CREATE OR REPLACE FUNCTION public.library_purpose(a uuid, did uuid, p text)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-BEGIN
- PERFORM library_actor(a);
- PERFORM 1 FROM library_documents WHERE actor_id=a AND id=did AND status='ready' AND deleted_at IS NULL FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
- IF p IS NULL OR p NOT IN ('authored','reference') THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;
- UPDATE library_documents SET purpose=p WHERE id=did;
-END $function$;
-
 CREATE OR REPLACE FUNCTION public.library_detach_scope(a uuid, b uuid, did uuid)
 RETURNS void LANGUAGE sql SET search_path=public,pg_temp AS $$
  UPDATE library_item_scopes SET detached=true,business_id=NULL,access_mode='private',targets='{}',
@@ -76,7 +40,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.library_scope_lost()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE target_key text;
+DECLARE target_key text; moving_import uuid;
 BEGIN
  IF TG_TABLE_NAME='opc_businesses' THEN
   PERFORM library_detach_scope(OLD.actor_id,OLD.id,NULL);
@@ -85,24 +49,33 @@ BEGIN
     AND payload->>'businessId'=OLD.id::text;
   RETURN OLD;
  ELSIF TG_TABLE_NAME='library_documents' THEN
-  UPDATE library_item_scopes SET detached=true,business_id=NULL,access_mode='private',targets='{}',
-   direction_id=NULL,direction_version_id=NULL,favorite=false,tags='{}',archived_at=NULL,
-   revision=revision+1,access_revision=access_revision+1,updated_at=clock_timestamp()
-  WHERE actor_id=OLD.actor_id AND document_id=OLD.id AND NOT detached;
+  -- Purpose edits invalidate stale previews but do not withdraw a grant or the current voice.
+  UPDATE library_item_scopes SET source_purpose=NEW.purpose,revision=revision+1,
+   access_revision=access_revision+1,updated_at=clock_timestamp()
+  WHERE actor_id=OLD.actor_id AND document_id=OLD.id AND source_purpose=OLD.purpose;
   RETURN NULL;
  ELSIF TG_TABLE_NAME='opc_accounts' THEN target_key:=OLD.project_id::text;
  ELSE
-  IF OLD.role<>'own' OR OLD.status<>'connected' THEN RETURN NULL; END IF;
+  IF OLD.role<>'own' OR OLD.status NOT IN ('connected','reauth_required','quarantined') THEN RETURN NULL; END IF;
+  -- A same-brand remapping is reversible for imported posts. Their source connection is
+  -- revalidated on every read. Never retarget their existing account allowlist.
+  IF TG_OP='UPDATE' AND NEW.account_project_id IS DISTINCT FROM OLD.account_project_id
+    AND NEW.role='own' AND NEW.status IN ('connected','reauth_required','quarantined') AND NEW.consent_read
+    AND NEW.business_id=OLD.business_id AND NEW.platform=OLD.platform
+    AND NEW.provider_account_id IS NOT DISTINCT FROM OLD.provider_account_id
+  THEN moving_import:=OLD.id; END IF;
   target_key:=OLD.account_project_id::text;
  END IF;
  UPDATE library_item_scopes SET targets=targets-target_key,
    access_mode=CASE WHEN targets-target_key='{}' THEN 'private' ELSE 'targets' END,
    revision=revision+1,access_revision=access_revision+1,updated_at=clock_timestamp()
-  WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id AND access_mode='targets' AND targets?target_key;
+  WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id AND access_mode='targets' AND targets?target_key
+   AND (moving_import IS NULL OR NOT EXISTS(SELECT FROM library_document_imports i
+     WHERE i.actor_id=OLD.actor_id AND i.document_id=library_item_scopes.document_id AND i.connection_id=moving_import));
  RETURN NULL;
 END $$;
-CREATE OR REPLACE TRIGGER library_scope_document AFTER UPDATE OF purpose,content_version ON public.library_documents
- FOR EACH ROW WHEN (NEW.status='ready' AND (NEW.purpose IS DISTINCT FROM OLD.purpose OR NEW.content_version<>OLD.content_version))
+CREATE OR REPLACE TRIGGER library_scope_document AFTER UPDATE OF purpose ON public.library_documents
+ FOR EACH ROW WHEN (NEW.status='ready' AND NEW.purpose IN ('authored','reference') AND NEW.purpose IS DISTINCT FROM OLD.purpose)
  EXECUTE FUNCTION public.library_scope_lost();
 CREATE OR REPLACE TRIGGER library_scope_business AFTER UPDATE OF erased_at ON public.opc_businesses
  FOR EACH ROW WHEN (OLD.erased_at IS NULL AND NEW.erased_at IS NOT NULL) EXECUTE FUNCTION public.library_scope_lost();
@@ -115,7 +88,7 @@ CREATE OR REPLACE TRIGGER library_scope_account AFTER UPDATE ON public.opc_accou
 CREATE OR REPLACE TRIGGER library_scope_account_delete AFTER DELETE ON public.opc_accounts
  FOR EACH ROW EXECUTE FUNCTION public.library_scope_lost();
 CREATE OR REPLACE TRIGGER library_scope_disconnect AFTER UPDATE ON public.social_connections
- FOR EACH ROW WHEN (NEW.status IS DISTINCT FROM OLD.status OR NEW.role IS DISTINCT FROM OLD.role
+ FOR EACH ROW WHEN (NEW.status IN ('deleting','disconnected') OR NEW.role IS DISTINCT FROM OLD.role
   OR OLD.account_project_id IS DISTINCT FROM NEW.account_project_id OR OLD.business_id IS DISTINCT FROM NEW.business_id
   OR OLD.provider_account_id IS DISTINCT FROM NEW.provider_account_id OR OLD.platform IS DISTINCT FROM NEW.platform
   OR (OLD.consent_read AND NOT NEW.consent_read)) EXECUTE FUNCTION public.library_scope_lost();
@@ -141,7 +114,8 @@ DECLARE d library_documents; x library_item_scopes; did uuid:=(p->>'id')::uuid;
  b uuid:=(p->>'businessId')::uuid; mode text:=p->>'mode'; grants jsonb:=p->'targets'; rev bigint;
 BEGIN
  SELECT * INTO d FROM library_documents WHERE actor_id=a AND id=did AND deleted_at IS NULL AND status='ready' FOR UPDATE;
- IF NOT FOUND OR d.kind NOT IN ('video','image','document') OR d.purpose IS DISTINCT FROM 'authored'
+ IF NOT FOUND OR d.kind NOT IN ('video','image','document') OR (d.purpose IS DISTINCT FROM 'authored'
+   AND (claim OR mode NOT IN ('archive','detach')))
   OR EXISTS(SELECT FROM library_document_imports WHERE actor_id=a AND document_id=did)
  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT * INTO x FROM library_item_scopes WHERE actor_id=a AND document_id=did FOR UPDATE;
@@ -253,7 +227,7 @@ BEGIN
    ORDER BY ob.id),'[]') INTO brands FROM opc_businesses ob WHERE ob.actor_id=a AND ob.archived_at IS NULL
     AND ob.erased_at IS NULL AND (NOT media OR ob.id=b);
  SELECT coalesce(jsonb_agg(to_jsonb(doc) ORDER BY doc.id),'[]') INTO rows_data FROM (
-  SELECT d.id,d.filename,d.kind,d.content_version AS version,coalesce(x.revision,0) AS revision,
+  SELECT d.id,d.filename,d.kind,d.purpose='reference' AS reference,d.content_version AS version,coalesce(x.revision,0) AS revision,
     coalesce(x.access_revision,0) AS "accessRevision",x.business_id AS "businessId",
     x.archived_at IS NOT NULL AS archived, coalesce(x.access_mode,'private') AS mode,coalesce(x.targets,'{}') AS targets,
     CASE WHEN NOT media THEN
@@ -263,7 +237,8 @@ BEGIN
      (SELECT count(*) FROM voice_profile_versions v WHERE v.actor_id=a AND v.revoked_at IS NULL
       AND v.sample_access?d.id::text) END AS voices
    FROM library_documents d LEFT JOIN library_item_scopes x ON x.actor_id=a AND x.document_id=d.id
-   WHERE d.actor_id=a AND d.status='ready' AND d.deleted_at IS NULL AND d.purpose='authored'
+   WHERE d.actor_id=a AND d.status='ready' AND d.deleted_at IS NULL
+    AND (d.purpose='authored' OR (NOT media AND d.purpose='reference' AND x.business_id IS NOT NULL))
     AND d.kind IN ('image','video','document') AND (cursor_id IS NULL OR d.id>cursor_id)
     AND NOT EXISTS(SELECT FROM library_document_imports i WHERE i.actor_id=a AND i.document_id=d.id)
     AND x.direction_id IS NULL AND (NOT media OR x.archived_at IS NULL)

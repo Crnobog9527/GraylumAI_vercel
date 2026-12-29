@@ -11,7 +11,8 @@ DECLARE d library_documents; x library_item_scopes; did uuid:=(p->>'id')::uuid;
  b uuid:=(p->>'businessId')::uuid; mode text:=p->>'mode'; grants jsonb:=p->'targets'; rev bigint;
 BEGIN
  SELECT * INTO d FROM library_documents WHERE actor_id=a AND id=did AND deleted_at IS NULL AND status='ready' FOR UPDATE;
- IF NOT FOUND OR d.kind NOT IN ('video','image','document') OR d.purpose IS DISTINCT FROM 'authored'
+ IF NOT FOUND OR d.kind NOT IN ('video','image','document') OR (d.purpose IS DISTINCT FROM 'authored'
+   AND (claim OR mode NOT IN ('archive','detach')))
   OR EXISTS(SELECT FROM library_document_imports WHERE actor_id=a AND document_id=did)
  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT * INTO x FROM library_item_scopes WHERE actor_id=a AND document_id=did FOR UPDATE;

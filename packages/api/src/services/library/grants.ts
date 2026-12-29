@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
+import { logger } from '../../lib/logger';
 import { GROWTH_ERRORS } from '../../shared/growth/contract';
 import { canvasResults } from '../../shared/growth/workCanvas';
 import { grantPage, type MediaEdit, type ScopeEdit } from '../../shared/libraryGrants';
@@ -29,7 +30,13 @@ export function grants(db: SupabaseClient, actor: string) {
     }
     const {data,error} = await db.rpc(name, { a:actor, ...args });
     if (error) {
-      const message = GROWTH_ERRORS.find(c => c === error.message);
+      let message = GROWTH_ERRORS.find(c => c === error.message);
+      if (error.message === 'REPORT_MEMBERSHIP_REQUIRED') message = 'GROWTH_MEMBERSHIP_REQUIRED';
+      if (error.message === 'PUBLISH_MONITOR_ACCOUNT_CLOSED') message = 'GROWTH_OFF';
+      if (['OPC_VERSION_CONFLICT','CONTENT_ERASED','REPORT_ACCOUNT_CONFLICT','REPORT_SOURCE_CONFLICT','REPORT_VERSION_CONFLICT',
+        'PUBLISH_MONITOR_ACCOUNT_CONFLICT','REPORT_REVISION_STALE','REPORT_REVISION_DECIDED'].includes(error.message) ||
+          ['55P03','40001','40P01'].includes(error.code)) message = 'GROWTH_VERSION_CONFLICT';
+      if (!message) logger.error('api','growth_call_failed',{call:name,errorCode:error.code?.slice(0,20) ?? null});
       throw new TRPCError({ code:message ? 'CONFLICT' : 'INTERNAL_SERVER_ERROR', message:message ?? 'GROWTH_UNAVAILABLE' });
     }
     const parsed = schema.safeParse(data);

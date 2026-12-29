@@ -56,6 +56,7 @@ export function MediaPicker({ data, target, io, assets, update }: {
     {page && !destination && <p>平台账号已变化，请刷新后重新选择。</p>}
     {destination && page && <>
       <small>选择未归属的{kind}后，保存时需确认归到{destination}。</small>
+      <small>想在其他平台使用同一份素材，请在「我的文档」的授权管理里勾选对应账号。</small>
       {!page.items.length && <p>暂无可用的{kind}，可先保存草稿。</p>}
       <div className={s.buttons}>{page.items.map(item => {
         const name = item.filename || kind + ' ' + item.id.slice(0,6);

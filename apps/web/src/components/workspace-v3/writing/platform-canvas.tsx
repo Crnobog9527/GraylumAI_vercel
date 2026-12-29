@@ -203,9 +203,11 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
         if (submitConflict) void schedule.refetch();
         notify(saved ? '保存成功，暂时无法读取新版本。请刷新。' : submitConflict
           ? '本次未提交，稿件或日历草案可能已更新。请刷新画布后核对。'
+          : code === 'GROWTH_VERSION_CONFLICT' && task?.command?.op==='save' && task.command.assets?.length
+          ? '稿件或素材授权已变化。请刷新，移除失效素材后重新选择。手写内容保留在本页。'
           : code === 'GROWTH_VERSION_CONFLICT'
           ? '另一处已更新，本次没有保存。刷新后请重新核对，手写内容保留在本页。'
-          : code === 'GROWTH_MEDIA_REQUIRED' ? '素材已变化，请刷新后重新选择。' : '无法继续，请刷新并核对权限、来源和版本。');
+          : code === 'GROWTH_MEDIA_REQUIRED' ? '素材已变化，请刷新，移除失效素材后重新选择。' : '无法继续，请刷新并核对权限、来源和版本。');
       }
     } finally {
       sending.current = false;

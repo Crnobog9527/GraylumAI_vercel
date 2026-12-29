@@ -53,3 +53,9 @@ it('does not pass through unexpected fields or database messages',async () => {
   rpc.mockResolvedValueOnce({error:{message:'secret'}});
   await expect(api.edit(edit)).rejects.toThrow('GROWTH_UNAVAILABLE');
 });
+
+it.each([['REPORT_MEMBERSHIP_REQUIRED','GROWTH_MEMBERSHIP_REQUIRED'],['OPC_VERSION_CONFLICT','GROWTH_VERSION_CONFLICT'],
+  ['PUBLISH_MONITOR_ACCOUNT_CLOSED','GROWTH_OFF']])('reports definite refusals without ambiguous retry (%s)',async (message,expected)=>{
+  rpc.mockResolvedValueOnce({error:{message}});
+  await expect(api.edit(edit)).rejects.toThrow(expected);
+});

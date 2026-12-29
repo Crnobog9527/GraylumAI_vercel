@@ -73,14 +73,16 @@ function GrantRow({ item, brands, reload }: {item:GrantItem; brands:GrantPage['b
         tell('资料或权限已变化，请刷新后核对。');
       } else {
         keep(edit);
-        tell('结果待核对。重试时先查原请求。');
+        tell('还没确认是否保存成功。重试时会先核对上一次的结果。');
       }
     } finally { wait(false); }
   }
   return <details className={s.segmentNav}>
     <summary>{item.archived && '已归档 · '}{name} · {current?.name ?? (item.businessId ? '原品牌不可用' : '未归属')}</summary>
     <p>{impact}</p>
+    {item.reference && <p>这份资料已改为参考资料，不用于学习文风。改回自写后可调整范围。</p>}
     <fieldset disabled={busy || !!pending}>
+      <fieldset disabled={item.reference}>
       <label>归属品牌 <select value={businessId} onChange={e => { choose(e.target.value); select({}); setMode('private'); }}>
         <option value="">选择品牌</option>
         {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -100,6 +102,7 @@ function GrantRow({ item, brands, reload }: {item:GrantItem; brands:GrantPage['b
         (!item.archived && item.businessId === businessId && item.mode === mode && (mode !== 'targets' ||
           JSON.stringify(Object.keys(targets).sort()) === JSON.stringify(Object.keys(item.targets).sort())))}
         onClick={() => void submit()}>{item.archived ? '恢复并确认授权' : '确认授权'}</button>
+      </fieldset>
       {item.businessId && !item.archived && <button onClick={() => void submit('archive')}>归档</button>}
       {item.businessId && <button onClick={() => void submit('detach')}>撤回授权</button>}
     </fieldset>

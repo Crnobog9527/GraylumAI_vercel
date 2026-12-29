@@ -7,7 +7,7 @@ const count = z.int().nonnegative();
 const version = z.int().positive();
 const targets = z.record(id, z.string().min(1).max(32));
 const item = z.strictObject({
-  id, archived:z.boolean(), filename: z.string().nullable(), kind: z.enum(['image','video','document']),
+  id, reference:z.boolean(), archived:z.boolean(), filename: z.string().nullable(), kind: z.enum(['image','video','document']),
   version, revision: count, accessRevision: count, businessId: id.nullable(),
   mode: z.enum(['private','targets','shared']), targets, drafts: count.nullable(), voices: count.nullable(),
 });

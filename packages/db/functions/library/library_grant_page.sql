@@ -29,7 +29,7 @@ BEGIN
    ORDER BY ob.id),'[]') INTO brands FROM opc_businesses ob WHERE ob.actor_id=a AND ob.archived_at IS NULL
     AND ob.erased_at IS NULL AND (NOT media OR ob.id=b);
  SELECT coalesce(jsonb_agg(to_jsonb(doc) ORDER BY doc.id),'[]') INTO rows_data FROM (
-  SELECT d.id,d.filename,d.kind,d.content_version AS version,coalesce(x.revision,0) AS revision,
+  SELECT d.id,d.filename,d.kind,d.purpose='reference' AS reference,d.content_version AS version,coalesce(x.revision,0) AS revision,
     coalesce(x.access_revision,0) AS "accessRevision",x.business_id AS "businessId",
     x.archived_at IS NOT NULL AS archived, coalesce(x.access_mode,'private') AS mode,coalesce(x.targets,'{}') AS targets,
     CASE WHEN NOT media THEN
@@ -39,7 +39,8 @@ BEGIN
      (SELECT count(*) FROM voice_profile_versions v WHERE v.actor_id=a AND v.revoked_at IS NULL
       AND v.sample_access?d.id::text) END AS voices
    FROM library_documents d LEFT JOIN library_item_scopes x ON x.actor_id=a AND x.document_id=d.id
-   WHERE d.actor_id=a AND d.status='ready' AND d.deleted_at IS NULL AND d.purpose='authored'
+   WHERE d.actor_id=a AND d.status='ready' AND d.deleted_at IS NULL
+    AND (d.purpose='authored' OR (NOT media AND d.purpose='reference' AND x.business_id IS NOT NULL))
     AND d.kind IN ('image','video','document') AND (cursor_id IS NULL OR d.id>cursor_id)
     AND NOT EXISTS(SELECT FROM library_document_imports i WHERE i.actor_id=a AND i.document_id=d.id)
     AND x.direction_id IS NULL AND (NOT media OR x.archived_at IS NULL)
