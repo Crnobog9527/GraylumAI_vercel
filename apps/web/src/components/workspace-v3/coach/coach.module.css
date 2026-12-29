@@ -28,3 +28,5 @@
   .panel button, .links summary { min-height: 42px; }
   .log { max-height: 44dvh; }
 }
+.research { min-width: 0; overflow-x: auto; overflow-wrap: anywhere; padding-block: 12px; }
+.research > p { font-size: 13px; color: #656565; margin-block: 6px; }

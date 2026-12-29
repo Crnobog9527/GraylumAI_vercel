@@ -19,6 +19,8 @@ const uuid = z.string().uuid();
 export const coachScope = z.object({ draftId: uuid, businessId: uuid, projectId: uuid, roundId: uuid,
   version: z.int().nonnegative() }).strict();
 type Scope = z.infer<typeof coachScope>;
+// Derived from the verified registration only. Neither flag is a request field.
+export type AdmittedCoach = Scope & { phase?: 'diagnosis' | 'strategy'; upstream?: string[] };
 const config = z.object({ actor: uuid, moduleId: uuid, enabled: z.boolean() }).strict();
 
 // Only in the disposable stack. Keep the actor reservation when enabled=false:
@@ -41,14 +43,26 @@ export function coachEnabled() {
 const workflow = z.object({ id: z.string(), steps: z.array(z.object({
   id: z.string().min(1), dependsOn: z.array(z.string()), information: z.array(z.object({ id: z.string() })),
 })) });
-export function interviewStep(raw: unknown) {
+export function coachSteps(raw: unknown) {
   const parsed = workflow.safeParse(raw);
   if (!parsed.success || parsed.data.id === simulationRegistration || !isPositioningWorkflow(raw)) return null;
-  const roots = parsed.data.steps.filter(step => !step.dependsOn.length);
-  const first = roots[0];
-  if (roots.length !== 1 || !first || first.information.length !== fields.length
+  const { steps } = parsed.data;
+  const first = steps.find(step => !step.dependsOn.length);
+  if (!first || first.information.length !== fields.length
     || !fields.every(id => first.information.some(field => field.id === id))) return null;
-  return first.id;
+  // Keep the one-step local interview fixture. Never guess from a title or array position.
+  if (steps.length === 1) return [first.id];
+  const diagnosis = steps.find(s => s.information.some(f => f.id === 'benchmark_findings'));
+  const strategy = steps.find(s => s.information.some(f => f.id === 'positioning'));
+  if (steps.length !== 3 || !diagnosis || !strategy || new Set([first.id, diagnosis.id, strategy.id]).size !== 3
+    || diagnosis.dependsOn.length !== 1 || diagnosis.dependsOn[0] !== first.id
+    || strategy.dependsOn.length !== 1 || strategy.dependsOn[0] !== diagnosis.id
+    || !(raw as { reportGeneration?: unknown }).reportGeneration) return null;
+  return [first.id, diagnosis.id, strategy.id];
+}
+
+export function interviewStep(raw: unknown) {
+  return coachSteps(raw)?.[0] ?? null;
 }
 
 export async function coachAccess(admin: SupabaseClient, user: SupabaseClient, actor: string,
@@ -56,20 +70,24 @@ export async function coachAccess(admin: SupabaseClient, user: SupabaseClient, a
   const pilot = await reservedCoach(admin, actor);
   if (!pilot?.enabled || !coachEnabled() || pilot.moduleId === simulationModule || !await simulationAllowed(admin, actor)) return null;
   const { moduleId } = pilot;
-  const steps = new Map<string, string>();
+  const steps = new Map<string, string[]>();
+  const minimum = new Map<string, number>();
   const rows = await workbenchService(user, admin, actor).catalog(moduleId, raw => {
     if (Array.isArray(raw)) for (const row of raw) {
-      const id = interviewStep(row.workflow);
-      if (id) steps.set(row.id, id);
+      const id = coachSteps(row.workflow);
+      if (id) {
+        steps.set(row.id, id);
+        minimum.set(row.id, Math.max(3, row.workflow.reportGeneration?.minQualifiedBenchmarks ?? 3));
+      }
     }
   });
   const eligible = rows.filter(row => row.moduleId === moduleId && row.id !== simulationRegistration && steps.has(row.id));
   if (eligible.length !== 1) return null;
   const row = eligible[0]!;
-  const stepId = steps.get(row.id)!;
+  const stepIds = steps.get(row.id)!;
   if (!await mentorSkillAvailable(admin, row)) return null;
   const active = (await listBusinesses(admin, actor)).filter(b => !b.isArchived);
-  const entry = { actor, moduleId, registration: row.id, stepId };
+  const entry = { actor, moduleId, registration: row.id, minimum: minimum.get(row.id)!, stepIds, stepId: stepIds[0]! };
   // The pilot starts in a blank profile, never imports a business or rewrites a manual draft.
   if (!target) return active.length ? null : { ...entry, bound: null };
   const business = active.find(b => b.businessId === target.businessId && !b.currentSourceVersionId);
@@ -83,15 +101,23 @@ export async function coachAccess(admin: SupabaseClient, user: SupabaseClient, a
     || draft.sessionId !== binding.sessionId || draft.roundId !== binding.roundId || snap?.state !== 'draft'
     || snap.roundId !== binding.roundId || snap.projectId !== binding.projectId || snap.revisionId !== row.revisionId
     || snap.packageHash !== row.packageHash || snap.skillId !== row.skillId || snap.workflow?.id !== row.workflow.id
-    || !snap.steps?.[stepId] || !draft.stepConfirmation?.[stepId]) return null;
+    || stepIds.some(id => !snap.steps?.[id] || !draft.information?.[id] || !draft.stepConfirmation?.[id]
+      || draft.stepConfirmation[id].stepConfirmed !== snap.steps[id].valid)) return null;
+  if (stepIds.length === 3 && (!snap.workflow.reportGeneration || snap.workflow.steps.length !== 3
+    || stepIds.some((id, i) => {
+      const step = snap.workflow.steps.find((s: { id: string }) => s.id === id);
+      return !step || step.dependsOn.length !== (i ? 1 : 0) || (i && step.dependsOn[0] !== stepIds[i - 1]);
+    }))) return null;
+  const stepId = stepIds.find(id => !snap.steps[id].valid) ?? stepIds[stepIds.length - 1]!;
   const version: number = snap.steps[stepId].version;
-  const openQuestions = FIXED_QUESTIONS.filter(q => fields.includes(q.fieldId) && q.id !== 'benchmarks'
+  const schema = draft.information[stepId].schema;
+  const openQuestions = FIXED_QUESTIONS.filter(q => schema.some((f: { id: string }) => f.id === q.fieldId) && q.id !== 'benchmarks'
     && !draft.information[stepId]?.values?.[q.fieldId]?.value).flatMap(q => Object.values(q.question));
-  return { ...entry, bound: { ...binding, openQuestions, businessId: target.businessId, version, confirmed: snap.steps[stepId].valid === true } };
+  return { ...entry, stepId, bound: { ...binding, openQuestions, businessId: target.businessId, version, confirmed: snap.steps[stepId].valid === true } };
 }
 
 export async function admitCoach(admin: SupabaseClient, user: SupabaseClient, actor: string,
-  input: { coach?: Scope; moduleId: string; sessionId: string; stepId: string; requestId: string; text: string }) {
+  input: { coach?: Scope; moduleId: string; sessionId: string; stepId: string; requestId: string; text: string }): Promise<AdmittedCoach | null> {
   const scope = input.coach;
   if (!scope || (input.text.startsWith('HOST_') && !isOpeningInput(input.text))) return null;
   const access = await coachAccess(admin, user, actor, scope);
@@ -100,11 +126,24 @@ export async function admitCoach(admin: SupabaseClient, user: SupabaseClient, ac
     || input.sessionId !== b.sessionId || b.projectId !== scope.projectId || b.roundId !== scope.roundId
     || b.version !== scope.version) return null;
   if (isOpeningInput(input.text) && input.requestId !== openingRequestId(b.draftId, b.roundId, access.stepId, 'coach')) return null;
-  return scope;
+  const index = access.stepIds.indexOf(input.stepId);
+  return index > 0 ? { ...scope, phase: index === 1 ? 'diagnosis' : 'strategy', upstream: access.stepIds.slice(0, index) } : scope;
 }
 
-export function currentCoach(ctx: MentorContext, stepId: string, scope: Scope) {
+export async function admitCoachReport(admin: SupabaseClient, user: SupabaseClient, actor: string,
+  input: { coach?: Scope; moduleId: string; sessionId: string; projectId: string; roundId: string }) {
+  const scope = input.coach;
+  if (!scope || input.projectId !== scope.projectId || input.roundId !== scope.roundId) return false;
+  const access = await coachAccess(admin, user, actor, scope);
+  const b = access?.bound;
+  return !!b && b.confirmed && access.stepIds.length === 3 && access.stepId === access.stepIds[2]
+    && input.moduleId === access.moduleId && input.sessionId === b.sessionId && b.projectId === input.projectId
+    && b.roundId === input.roundId && b.version === scope.version;
+}
+
+export function currentCoach(ctx: MentorContext, stepId: string, scope: AdmittedCoach) {
   const step = ctx.work.steps[stepId];
   return ctx.mode === 'mentor' && ctx.draftId === scope.draftId && ctx.roundId === scope.roundId
-    && ctx.projectId === scope.projectId && step?.version === scope.version && !step.valid;
+    && ctx.projectId === scope.projectId && step?.version === scope.version && !step.valid
+    && (!scope.upstream || scope.upstream.every(id => ctx.work.steps[id]?.valid));
 }

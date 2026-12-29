@@ -23,6 +23,7 @@ import { ReportAccountDialog } from "./report-account-dialog";
 
 type Props = {
   actions?: HTMLElement | null;
+  onWorkspaceSaved?: () => void;
   executionId: string;
   /** The generated text from `reportStatus`, shown until the document is read. */
   fallbackBody: string;
@@ -44,7 +45,8 @@ const REREAD = new Set(["REPORT_ACCOUNT_CONFLICT", "PUBLISH_MONITOR_PLATFORM_HAS
  * The finished report (R5): read the current version, edit it as a manual version, and 定稿 it into the
  * official positioning version. Nothing here calls a model or charges; the server checks every step.
  */
-export function ReportDocumentPanel({ actions, executionId, fallbackBody, generatedComplete, busy, onTopics, onFinalized, onUnsaved }: Props) {
+export function ReportDocumentPanel({ actions, onWorkspaceSaved, executionId, fallbackBody, generatedComplete, busy, onTopics, onFinalized,
+  onUnsaved }: Props) {
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
@@ -121,7 +123,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
 
   const notices: ChatNotice[] = [];
   if (doc.finalized) notices.push({ id: "report-finalized", tone: "success", text: finalizedNotice(doc.version),
-    ...(doc.next ? { actions: [{ label: REPORT_DOC_TEXT.topics, onClick: onTopics, disabled: busy }] } : {}) });
+    ...(doc.next && !onWorkspaceSaved ? { actions: [{ label: REPORT_DOC_TEXT.topics, onClick: onTopics, disabled: busy }] } : {}) });
   if (doc.manuallyEdited) notices.push({ id: "report-edited", tone: "status", text: `${REPORT_DOC_TEXT.edited}。${REPORT_DOC_TEXT.editedScope}` });
   // The generated report was complete; only the edited text can make it not finalizable.
   if (!doc.finalized && !doc.candidate && generatedComplete && draft === null)
@@ -140,7 +142,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
           {REPORT_DOC_TEXT.edit}</Button>
         {doc.choices?.positionBusinessId ? <PlatformPosition key={doc.bodyHash} businessId={doc.choices.positionBusinessId}
           report={{action: 'publish', executionId, bodyHash: doc.bodyHash, revision: doc.revision, include: []}}
-          disabled={busy || working || !doc.candidate} /> :
+          onSaved={onWorkspaceSaved} disabled={busy || working || !doc.candidate} /> :
         <Button disabled={busy || working || !canFinalize(doc, false)}
           onClick={() => { setProblem(null); setAsking({ revision: doc.revision, bodyHash: doc.bodyHash }); }}>
           {REPORT_DOC_TEXT.finalize}</Button>}
@@ -163,7 +165,7 @@ export function ReportDocumentPanel({ actions, executionId, fallbackBody, genera
       onCancel={() => setAsking(null)} onRetry={() => void read.refetch()} onConfirm={submitFinalize}
       data={doc.strategy?.data?.data} seed={executionId}/>}
     <ChatNoticeList className="mt-4" notices={notices} />
-    {doc.finalized && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
+    {doc.finalized && !onWorkspaceSaved && <ExpertConsultCard className="mt-4" href={expertConsultPath("report")} />}
     {!doc.finalized && (actions ? createPortal(controls, actions) : controls)}
   </>;
 }

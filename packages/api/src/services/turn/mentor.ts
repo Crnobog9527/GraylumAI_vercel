@@ -97,7 +97,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   if (images === 'invalid' || (images && (opening || summary))) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   let catalog;
   try { catalog = await mentorCatalog(admin, { actorId: input.actorId, moduleId: input.moduleId, organize,
-    research: !input.coach && !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
+    research: (!input.coach || !!input.coach.phase) && !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
   catch (error) { return emit({ type: 'error', code: error instanceof MentorCatalogError ? error.code : 'TURN_QUOTE_UNAVAILABLE' }); }
   markStage('catalog');
   const { mentor, organizer, research } = catalog;
@@ -269,7 +269,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
     // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
     // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
-    const eligible = !input.coach && !extending && canDraftProfile(host);
+    const eligible = (!input.coach || input.coach.phase === 'strategy') && !extending && canDraftProfile(host);
     const writer = eligible ? catalog.writer : undefined;
     const toolBytes = extending ? skillFileToolBytes()
       : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);

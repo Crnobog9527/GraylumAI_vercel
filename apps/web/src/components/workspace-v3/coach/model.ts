@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { upstreamVersions } from '@/hooks/use-step-confirmation';
 import type { StepConfirmation } from '../../../../../../packages/api/src/shared/opcStepConfirmation';
 import type { ResolveInput } from '@/hooks/use-capture-resolve';
 import { stepConfirmationValues, stepProgress, visibleStep, type StepInformation, type FieldValue } from '@/components/opc/capture-state';
@@ -6,18 +7,19 @@ import { stepConfirmationValues, stepProgress, visibleStep, type StepInformation
 export type Target = { draftId: string; businessId: string };
 export type Identity = Target & { actor: string; sessionId: string; roundId: string; projectId: string };
 export type Gate = {
-  actor: string; moduleId: string; stepId: string; registration: string;
+  actor: string; moduleId: string; stepId: string; stepIds?: string[]; registration: string;
   bound: (Omit<Identity, 'actor'> & { version: number; confirmed: boolean; openQuestions: string[] }) | null;
 };
 type State = { version: number; reviewVersion: number; valid: boolean; body?: string | null };
 export type Draft = Omit<Identity, 'actor' | 'businessId'> & {
   positionBusinessId?: string; moduleId: string; mode: string; conversationDeleted?: boolean; accountRevision?: unknown;
-  snapshot: { state: string; workflow?: { steps: { id: string; minLength?: number; maxLength?: number }[] }; steps: Record<string, State> };
+  snapshot: { state: string;
+    workflow?: { steps: { id: string; title: string; dependsOn?: string[]; minLength?: number; maxLength?: number }[] }; steps: Record<string, State> };
   information: Record<string, StepInformation>; stepConfirmation: Record<string, StepConfirmation>;
 };
 type Save = { draftId: string; stepId: string; requestId: string; expectedVersion: number; values: Record<string, FieldValue> };
 export type Confirm = (input: Save & Pick<Draft, 'projectId' | 'sessionId' | 'roundId' | 'moduleId'> & {
-  expectedReviewVersion: number; baseline: Save['values']; updates: Record<string, string>; upstream: Record<string, never>;
+  expectedReviewVersion: number; baseline: Save['values']; updates: Record<string, string>; upstream: Record<string, number>;
 }) => Promise<{ ok: false; reason?: string } | { ok: true; draft?: Draft }>;
 export type CoachIO = {
   access: (target?: Target) => Promise<Gate | null>;
@@ -67,6 +69,7 @@ export function confirmation(draft: Draft, stepId: string, requestId: string) {
   if (!ready) throw new Error('changed');
   const { draftId, projectId, sessionId, roundId, moduleId } = draft;
   const { version, reviewVersion } = draft.snapshot.steps[stepId]!;
-  return { draftId, projectId, sessionId, roundId, moduleId, stepId, requestId, values, upstream: {},
+  return { draftId, projectId, sessionId, roundId, moduleId, stepId, requestId, values,
+    upstream: upstreamVersions(draft.snapshot.workflow?.steps ?? [], stepId, draft.snapshot.steps),
     baseline: info.values ?? {}, updates: shown.updates, expectedVersion: version, expectedReviewVersion: reviewVersion };
 }

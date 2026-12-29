@@ -106,7 +106,8 @@ function Pilot({ actor, target, created, children }: {
   if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
     return <p>这份访谈已不可用。</p>;
   const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
-  return <MentorDraft confirm={confirmation.mutateAsync} identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
+  return <MentorDraft minimum={gate.minimum} stepIds={gate.stepIds} initial={gate.stepId} confirm={confirmation.mutateAsync}
+    identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
 }
 
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {

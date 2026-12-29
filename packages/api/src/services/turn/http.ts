@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { admitCoach, coachScope, reservedCoach } from '../coachAccess';
+import { admitCoachReport, type AdmittedCoach, admitCoach, coachScope, reservedCoach } from '../coachAccess';
 import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -50,7 +50,7 @@ export const turnRequest = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('minutes'), ...common }).strict(),
   // V2-10: continue a turn paused for credits. What the user asked was saved at the pause, so any device can send this.
   z.object({ kind: z.literal('resume'), ...common, resumeOf: z.number().int().positive() }).strict(),
-  reportTurnRequest,
+  reportTurnRequest.extend({ coach: coachScope.optional() }),
   planTurnRequest,
   // V2-7b: as the old compare request. Everything else is read and checked on the server (compare.ts).
   z.object({ kind: z.literal('compare'), ...common, question: z.string().trim().min(1).max(20_000),
@@ -128,8 +128,12 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
   if (limited) return json(429, 'TURN_RATE_LIMITED');
   const pilot = await swallow('coach_config_failed', reservedCoach(deps.chat.admin, actorId), false as const);
   if (pilot === false) return json(503, 'TURN_CONFIGURATION');
-  let coach: z.infer<typeof coachScope> | null = null;
-  if (pilot || (input.kind === 'mentor' && input.coach)) {
+  let coach: AdmittedCoach | null = null;
+  if (input.kind === 'report' && (pilot || input.coach)) {
+    if (!pilot?.enabled || !input.coach || !await swallow('coach_report_denied',
+      admitCoachReport(deps.chat.admin, deps.userClient(request), actorId, input), false))
+      return json(403, 'TURN_MENTOR_DENIED');
+  } else if (pilot || (input.kind === 'mentor' && input.coach)) {
     if (!pilot?.enabled || input.kind !== 'mentor' || !input.coach || input.images || input.researchRefreshId
       || input.continueOf || !input.organizeAfter)
       return json(403, 'TURN_MENTOR_DENIED');

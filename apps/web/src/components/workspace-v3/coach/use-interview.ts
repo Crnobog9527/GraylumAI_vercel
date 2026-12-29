@@ -14,7 +14,8 @@ const unavailable = '暂时不能核对这份定位，请检查连接和账号�
 const checking = '正在核对保存结果…';
 const waiting = '教练在回复…';
 function notice(code: string) {
-  if (code.includes('LINK')) return '本步不能查询账号。原话已保留，请自行修改链接后再发。';
+  if (code.includes('LINK')) return '这条带链接的消息未能发出，未查询账号。原话已保留，请稍后再试。';
+  if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。已保留原话，请稍后再试。';
   if (code.includes('LOSS') || code.includes('LIMIT')) return '本次已到限，未确认保存，请稍后再试。';
   if (code.includes('CREDIT')) return '积分不足，未确认保存。';
   if (code.includes('ANSWER')) return '这张提问卡已失效，请核对最新对话。';
@@ -25,9 +26,9 @@ const parse = <T,>(key: string): T | undefined => {
   return value ? JSON.parse(value) : undefined;
 };
 
-export function useInterview(id: Identity, io: CoachIO) {
+export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
-  const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId].join(':');
+  const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
   const [data, setData] = useState<Loaded>();
   const [problem, warn] = useState('');
   const [busy, status] = useState('');
@@ -58,16 +59,18 @@ export function useInterview(id: Identity, io: CoachIO) {
   const read = useCallback(async (): Promise<Loaded> => {
     const gate = await io.access({ businessId, draftId });
     if (!gate?.bound || gate.actor !== actor || gate.bound.sessionId !== sessionId) throw new Error('denied');
-    const { stepId } = gate;
+    const stepId = selected ?? gate.stepId;
+    if (selected && !gate.stepIds?.includes(selected)) throw new Error('denied');
     const log = await conversation(sessionId, roundId, stepId, io.request);
     const draft = await io.read(draftId);
     if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
       || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
     if (!matches({ actor, businessId, draftId, sessionId, roundId, projectId }, gate, draft)) throw new Error('changed');
-    if (log.card && (!gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
+    if (stepId !== gate.stepId && !draft.snapshot.steps[stepId]?.valid) throw new Error('changed');
+    if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
     return { draft, stepId, log };
-  }, [io, actor, businessId, draftId, sessionId, roundId, projectId]);
+  }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected]);
 
   const restore = useCallback(async (failure?: string) => {
     try {
@@ -180,7 +183,7 @@ export function useInterview(id: Identity, io: CoachIO) {
     if (input.length > 8000) return warn('请把回复缩短到 8000 字以内。');
     if (!opening && input.startsWith('HOST_')) return warn('请用自己的话回复。');
     if (input === '继续') return warn(data && review(data.draft, data.stepId).ready
-      ? '七项资料已齐，请核对笔记后确认。' : '请在笔记里补齐缺项并核对建议。');
+      ? (selected ? '资料已齐，请核对笔记后确认。' : '七项资料已齐，请核对笔记后确认。') : '请在笔记里补齐缺项并核对建议。');
     void perform(waiting, async ({ draft, stepId, log }) => {
       const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : crypto.randomUUID();
       const line = opening ? '' : input;

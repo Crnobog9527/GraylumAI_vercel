@@ -63,7 +63,9 @@ export function Dialogue({ session }: { session: Session }) {
   }, [messages.length, live]);
   return <div className={s.dialog}>
     <div id="coach-dialogue" className={s.log} role="log" aria-label="访谈记录" ref={scroll} tabIndex={0}>
-      {!messages.length && !live && <p>从你做账号最想解决的事聊起。随时可以在笔记里纠正我。</p>}
+      {!messages.length && !live && <p>{session.data?.draft.snapshot.workflow?.steps.find(s => s.id === stepId)?.dependsOn?.length
+        ? '接着前面的笔记聊。点击下方按钮开始，回看和修改笔记不扣积分。'
+        : '从你做账号最想解决的事聊起。随时可以在笔记里纠正我。'}</p>}
       {messages.map(m => <div key={m.seq} className={s.exchange}>
         {m.text && <p className={s.mine}>{m.text}</p>}
         <p>{m.seq === card?.sourceSeq && !done && !ready && m.message.endsWith(card.value.question)
@@ -83,7 +85,7 @@ export function Dialogue({ session }: { session: Session }) {
   </div>;
 }
 
-function Composer({ session }: { session: Session }) {
+export function Composer({ session, phase = 1, needsEvidence }: { session: Session; phase?: number; needsEvidence?: boolean }) {
   const { done, edit, data, text, write, disabled, live, busy, problem, blocked, sync, open, send } = session;
   const started = data!.log.messages.length > 0 || !!live || blocked;
   const frozen = disabled || !!edit;
@@ -96,9 +98,11 @@ function Composer({ session }: { session: Session }) {
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
-      : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>开始对话 · 消耗积分</button>
+      : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
+        : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>
       : <>
-        {ready && <div role="status" className={s.update}>七项已齐，请核对笔记。
+        {ready && needsEvidence && <a href="#coach-sources">还要核对对标来源，去查看</a>}
+        {ready && !needsEvidence && <div role="status" className={s.update}>{phase === 1 ? '七项' : '本步资料'}已齐，请核对笔记。
           <a href="#coach-confirm">{session.canConfirm ? '去核对并确认' : '查看笔记 · 暂不能确认'}</a>
         </div>}
         <textarea id="coach-reply" value={text} rows={3} maxLength={8000} aria-label="给教练的回复"

@@ -16,7 +16,8 @@ const prompts = [
 const summaries = ['从目标、内容和人群开始', '主攻哪个平台，可以学谁', '做什么，怎么开始', '先看摘要，再读全文', '定稿后安排第一个月'];
 
 type Props = {
-  interview?: 'active' | 'confirmed'; current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
+  interview?: 'active' | 'confirmed';
+  current: number; nodes: (ReactNode | ((active: boolean) => ReactNode))[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
   simulation?: boolean; planPending?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
 };
 
@@ -66,7 +67,7 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
               {label}{step === active && <span>{interview === 'confirmed' ? '已确认' : step <= done ? '回看' : '进行中'}</span>}
               <ChevronDown size={15} aria-hidden="true" />
             </button> : <div className={s.nodeTitle}>{label}</div>}
-            {body && <div hidden={!open} className={s.nodeBody}>{body}</div>}
+            {body && <div hidden={!open} className={s.nodeBody}>{typeof body === 'function' ? body(active === step) : body}</div>}
           </div>
         </div>;
       })}
@@ -74,8 +75,8 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
     <aside className={s.dock} aria-label="定位教练">
       <header><i><Sparkles size={14} /></i><b>AI 教练</b><small>{active} / 5</small></header>
       <div className={s.dockBody}>
-        <small>{simulation ? '模拟报告，内容不是真实分析' : interview === 'confirmed' ? '第一步已确认' : interview ? '了解你' : '填写指引'}</small>
-        {active === 1 && coach ? coach : <p className={s.bubble}>{prompt}</p>}
+        <small>{simulation ? '模拟报告，内容不是真实分析' : interview === 'confirmed' ? '第一步已确认' : interview ? titles[active - 1] : '填写指引'}</small>
+        {(interview ? active === current : active === 1) && coach ? coach : <p className={s.bubble}>{prompt}</p>}
         {(preview ? lookingBack : active !== current) && <button type="button"
           className={lookingBack ? s.primary : s.modify}
           onClick={() => select(preview ? reached : null)}>返回当前步骤</button>}

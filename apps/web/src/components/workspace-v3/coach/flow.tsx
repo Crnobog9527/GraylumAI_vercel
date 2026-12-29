@@ -1,0 +1,103 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+'use client';
+
+import { useEffect, useState } from 'react';
+import { trpc } from '@/trpc/client';
+import { ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/research/research-session';
+import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
+  toSessionCards, type StoredCard } from '@/components/research/research-session-model';
+import { PositionCanvas } from '../position-start/canvas';
+import { Composer, Dialogue } from './interview';
+import { Notes } from './notes';
+import { CoachReport } from './report';
+import { useInterview, type Session } from './use-interview';
+import type { CoachIO, Identity, Draft } from './model';
+import s from './coach.module.css';
+
+type Props = { id: Identity; io: CoachIO; stepIds: string[]; minimum: number };
+
+export function CoachFlow({ initial, ...props }: Props & { initial: string }) {
+  const [step, select] = useState(initial);
+  return <Phase key={step} {...props} step={step} select={select} />;
+}
+
+function Summary({ draft, step }: { draft: Draft; step: string }) {
+  const info = draft.information[step]!;
+  return <div className={s.panel}>{info.schema.map(f =>
+    <p key={f.id}><b>{f.title}</b> · {info.values?.[f.id]?.value || '未填写'}</p>)}</div>;
+}
+
+function Phase({ id, io, stepIds, step, minimum, select }: Props & { step: string; select: (step: string) => void }) {
+  const session = useInterview(id, io, step);
+  const { data, done, busy, unsaved, blocked } = session;
+  const index = stepIds.indexOf(step);
+  const next = stepIds[index + 1];
+  const status = trpc.research.shortfall.useQuery({ sessionId: id.sessionId },
+    { enabled: !!data && index > 0 && !done, staleTime: 0, retry: false });
+  const result = status.data;
+  const enough = result && (result.qualified >= minimum || (result.qualified > 0 && result.rounds >= 2
+    && result.card?.choice === 'generate' && result.card.required >= minimum));
+  const verified = index === 0 || (status.isFetchedAfterMount && !status.isError && !status.isFetching && !!enough);
+  const settled = done && !busy && !unsaved && !blocked;
+  useEffect(() => {
+    if (settled && next) select(next);
+  }, [settled, next, select]);
+  if (!data) return <div className={s.panel} role="status">{session.problem || '正在核对访谈记录…'}
+    {session.problem && <button type="button" onClick={session.sync}>重新读取</button>}</div>;
+  const { draft } = data;
+  const ready = done && !unsaved && !next && stepIds.every(id => draft.stepConfirmation[id]?.stepConfirmed && draft.snapshot.steps[id]?.valid);
+  const past = stepIds.slice(0, ready ? 3 : index).map(key => <Summary key={key} step={key} draft={draft} />);
+  if (ready) return <PositionCanvas current={4} nodes={[...past, active =>
+    <CoachReport key="report" id={id} draft={draft} step={step} active={active && !busy && !blocked} />]} />;
+  const current = index + 1;
+  return <PositionCanvas current={current} interview="active" nodes={[...past,
+    active => <div key={step}>
+      {index > 0 && <p className={s.update} role="status">上一步已确认，笔记已保存。</p>}
+      {index === 0 || done ? <Notes session={session} /> :
+        <Research compact={index === 2} verified={verified} session={session} minimum={minimum} active={active} />}
+    </div>]} coach={<Dialogue session={session} />}
+    actions={active => active !== current ? null : done
+      ? <div className={s.panel}>{unsaved ? <button onClick={() => session.modify()}>已复制修改，继续</button> :
+        blocked ? <button onClick={session.sync}>只查结果</button> : '正在核对下一步…'}</div>
+      : <Composer session={session} phase={current} needsEvidence={!verified} />} />;
+}
+
+function Research({ session, minimum, active, verified, compact }: {
+  session: Session; minimum: number; active: boolean; verified: boolean; compact: boolean;
+}) {
+  const { draft, log } = session.data!;
+  const input = { sessionId: draft.sessionId };
+  const status = trpc.research.shortfall.useQuery(input, { staleTime: 0, retry: false });
+  const round = trpc.research.unfinishedRound.useQuery(input, { staleTime: 0, retry: false });
+  const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
+  const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
+  const confirmed = cards.isFetchedAfterMount && !cards.isError && last ? researchConfirmedInput(last) : '';
+  const [selection, suggest] = useState('');
+  const suggestion = selection || (confirmed && !log.messages.some(m => m.text === confirmed) && !verified ? confirmed : '');
+  const disabled = !active || session.disabled || !!session.edit;
+  const result = status.data;
+  const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
+  return <>
+    <section id="coach-sources" className={s.research} aria-label="对标来源">
+      <h3>平台对标</h3>
+      <p>贴账号主页链接，或告诉教练想参考哪个方向。发送可能查询公开资料并消耗积分。只按查到的记录计数。</p>
+      {status.isError ? <p role="alert">暂时读不到对标记录。<button onClick={() => void status.refetch()}>重新核对</button></p>
+        : result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
+          {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
+      <ResearchSessionPanel {...input} tablePlaced disabled={disabled} settledTurns={log.messages.length}
+        onSend={text => suggest(text)} />
+      {compact && verified
+        ? <details><summary>回看对标数据与来源</summary><ResearchSessionBenchmarks {...input} disabled /></details>
+        : <ResearchSessionBenchmarks {...input} disabled />}
+      <div className={s.panel}>
+        {suggestion && <p>{suggestion}</p>}
+        {suggestion && <button type="button" disabled={disabled} onClick={() => {
+          session.send(suggestion, undefined, 'ask'); suggest('');
+        }}>将选择发给教练 · 消耗积分</button>}
+        {continuation && <button type="button" disabled={disabled || round.isFetching}
+          onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}
+      </div>
+    </section>
+    <Notes session={session} confirmBlocked={!verified || !active} />
+  </>;
+}
