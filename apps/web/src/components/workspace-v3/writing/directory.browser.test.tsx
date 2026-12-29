@@ -9,9 +9,10 @@ const brand = { id: 'garden', name: '阳台花园', asOf: '2026-12-26', works: [
 const summary = { source: 'live', brands: [brand] };
 let browser: Browser;
 let html: string;
+let preview: string;
 
 beforeAll(async () => {
-  html = await buildWorkspacePage(`
+  const client = `
     const saved = trpc.growth.summary.useQuery;
     const slot = (id, title, direction, plannedOn, workItemId = null) => ({ id, title, direction, plannedOn,
       state:workItemId?'taken':'open', workItemId, platforms:['instagram'] });
@@ -23,7 +24,7 @@ beforeAll(async () => {
       goals:[{platform:'instagram', positioningVersionId:'active', weeks:[1,2,3,4]}],
       publications:[{id:'pub', simulated:true, state:'published', workItemId:'a', platform:'instagram'},
         ...(location.search.includes('mixed') ? [{id:'real',simulated:false,state:'published',workItemId:'a',platform:'instagram'}] : [])],
-      slots:[slot('open',null,'分盆','2026-12-27'),slot('plan',topic.slice(0,120)||'薄荷养护',direction||'浇水','2026-12-28'),
+      slots:[slot('open',location.search.includes('named')?'花盆选择':null,'分盆','2026-12-27'),slot('plan',topic.slice(0,120)||'薄荷养护',direction||'浇水','2026-12-28'),
         ...(empty?[]:[slot('one','荷花选盆',direction||'分盆','2026-12-19','a'),slot('two','清晨浇水','浇水','2026-12-26','b')])],
     });
     trpc.opc.businesses.useQuery = () => answer([{businessId:'garden', currentSourceVersionId:'active', drafts:[{draftId:'d'}]}]);
@@ -39,7 +40,10 @@ beforeAll(async () => {
     ]}]}]})};
     trpc.growth.simulationReceipt={useQuery:()=>answer({contentVersion:2,copyVersion:1})};
     trpc.growth.decideReview={useMutation:()=>({})};
-  `);
+    if (location.search.includes('readonly')) trpc.user.getEntitlements.useQuery = () => answer({level:'free'});
+  `;
+  html = await buildWorkspacePage(client);
+  preview = await buildWorkspacePage(client, undefined, false, true);
   browser = await chromium.launch();
 },60000);
 afterAll(async()=>{await browser?.close();});
@@ -151,3 +155,87 @@ it('R7 counts a mixed work once in each relevant filter and once overall', async
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+const topicsUrl = ORIGIN + '/app/workspace?business=garden&platform=all&tab=topics';
+it('counts unplanned ideas even with a fully named plan, without exposing the preview', async () => {
+  const {page, errors, close} = await openTab(browser, html, {summary});
+  try {
+    await page.goto(topicsUrl+'&named&preview=1');
+    await ui(page.getByRole('button',{name:/^等你定\s*1$/})).toHaveAttribute('aria-pressed','true');
+    await ui(page.getByText('和策划聊选题')).toHaveCount(0);
+    await ui(page.getByText('再出一批')).toHaveCount(0);
+    await page.getByRole('button',{name:'小盆栽'}).click();
+    await ui(page.getByRole('dialog')).toContainText('光照');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it.each([360,1440])('keeps the batch, notes, edits and trial picks separate at %i', async width => {
+  const { page, errors, close } = await openTab(browser,preview,{summary,width});
+  try {
+    page.setDefaultTimeout(3500);
+    await page.goto(topicsUrl);
+    const main = page.getByRole('main');
+    const button = (name: string) => main.getByRole('button',{name,exact:true});
+    const shot = async (name: string) => {
+      if (process.env.WORKSPACE_V3_SHOTS) await page.screenshot({path:process.env.WORKSPACE_V3_SHOTS+'/'+name+'-'+width+'.png'});
+    };
+    await button('加减内容方向').click();
+    await ui(page.getByRole('dialog')).toContainText('分盆、浇水');
+    await page.keyboard.press('Escape');
+    await shot('planner-start');
+    await button('再出一批').click();
+    await ui(main).toContainText('新增 2 条模拟选题');
+    await button('再补一条').first().click();
+    await ui(main).toContainText('新增 3 条模拟选题');
+    await shot('planner-directory');
+    await button('和策划聊选题').click();
+    const dock = page.getByRole('complementary',{name:'选题策划'});
+    const draft = dock.getByRole('textbox',{name:'讨论草稿'});
+    await draft.fill('整批想法');
+    const idea = (title:string) => main.getByRole('button',{name:new RegExp('^2\\.\\d+.*'+title)});
+    await shot('planner-batch');
+    await idea('薄荷养护').click();
+    await ui(draft).toHaveValue('');
+    await ui(dock).toContainText('薄荷养护');
+    await draft.fill('雨后不浇水');
+    await button('记下').click();
+    await draft.fill('待补充的笔记');
+    const branch = main.getByRole('region',{name:'选题分支 2',exact:true});
+    await branch.getByLabel('给谁看').fill('北方花友');
+    await shot('planner-branch');
+    await branch.getByLabel('计划发布日').fill('2026-12-30');
+    await button('就做这条').click();
+    await ui(main).toContainText('试选了 1 条');
+    await idea('小盆栽').click();
+    await ui(dock).not.toContainText('雨后不浇水');
+    await ui(draft).toHaveValue('');
+    await ui(dock).toContainText('小盆栽');
+    await button('聊整批').click();
+    await ui(draft).toHaveValue('整批想法');
+    await main.getByLabel('切换选题').selectOption({label:'2. 薄荷养护'});
+    await ui(draft).toHaveValue('待补充的笔记');
+    await ui(dock).toContainText('雨后不浇水');
+    await ui(branch.getByLabel('计划发布日')).toHaveValue('2026-12-30');
+    await ui(branch.getByLabel('给谁看')).toHaveValue('北方花友');
+    await button('先不定了').click();
+    await button('返回选题').click();
+    await main.getByRole('article').filter({hasText:'小盆栽'}).getByText('聊这条').click();
+    await ui(dock).toContainText('小盆栽');
+    await main.getByRole('button',{name:'再出一批',exact:true}).first().click();
+    await ui(dock).toContainText('分盆');
+    await ui(draft).toHaveValue('');
+    expect(await main.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},30000);
+
+it('keeps paid ideas and preview tools out of read-only accounts', async () => {
+  const {page,errors,close} = await openTab(browser,preview,{summary});
+  try {
+    await page.goto(topicsUrl+'&readonly');
+    await ui(page.getByRole('main')).toContainText('查看计划');
+    await ui(page.getByRole('main')).not.toContainText(/和策划聊选题|聊这条|小盆栽|再出一批|加减内容方向|花园里有四季/);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
