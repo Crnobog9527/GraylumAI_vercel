@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useGoalReads } from '../account-reads';
+import { WorkLibrary } from '../directory-reads';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 import { ConfirmedPlan } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { trpc } from '@/trpc/client';
 import { supportsSimulatedPlan, type localPosition } from '../position-start/simulation';
@@ -17,9 +19,8 @@ const topicPrefix = (topic: string, limit: number) => topic.slice(0, limit).repl
 export function LocalPlan({ draftId, version, position, busy, canPlan, hasGoal, reconfirm }: {
   draftId: string; version: string; position: LocalPosition; busy: boolean; canPlan: boolean; hasGoal: boolean; reconfirm: ReactNode;
 }) {
-  const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 } as const;
-  const grant = trpc.firstLoop.access.useQuery(undefined, fresh);
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, fresh);
+  const { grant } = useGoalReads();
+  const library = useContext(WorkLibrary)!;
   const attach = trpc.opc.attachDraftAccount.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const [issue, setIssue] = useState('');

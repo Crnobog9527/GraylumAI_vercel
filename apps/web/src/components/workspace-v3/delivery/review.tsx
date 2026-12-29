@@ -12,7 +12,7 @@ import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { coverNote, metricName, parts, suggestionsByPart, watch, type Part } from './plan';
 import { decision, latestLive, liveReviewEnabled, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
-import { reviewKey, useVerifiedRead } from '../directory-reads';
+import { useReviewResults } from '../directory-reads';
 import { Receipt } from './publish';
 import { findWork } from '../writing/model';
 import { displayDate } from '../display-date';
@@ -34,11 +34,8 @@ function ReviewQuery(props: LoopPageProps) {
   const [initialIds] = useState(ids);
   const selected = sources.filter(x => x.source.id === slotId);
   const publicationIds = selected.length && selected.every(x => initialIds.includes(x.pub.id)) ? initialIds : ids;
-  const warm = useVerifiedRead(reviewKey(publicationIds)) && !slotId;
-  const { data, isError, isFetchedAfterMount, refetch } = trpc.growth.reviewResults.useQuery({
-    businessId: facts.businessId, publicationIds,
-  }, { enabled: publicationIds.length > 0, retry: false, refetchOnMount: !warm && 'always',
-    refetchOnWindowFocus: false, refetchOnReconnect: false });
+  const { query, warm } = useReviewResults(facts.businessId, publicationIds, !!slotId);
+  const { data, isError, isFetchedAfterMount, refetch } = query;
   const retry = () => {
     void utils.growth.summary.invalidate({ businessId: facts.businessId });
     void refetch();

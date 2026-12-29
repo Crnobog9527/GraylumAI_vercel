@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
-import { useReportDraft, useVerifiedRead } from '../directory-reads';
+import { useReportDraft } from '../directory-reads';
 import { useGoalReads } from '../account-reads';
 import { PlatformPosition } from '../platform-position';
 import { needsReconfirmation } from '../platform-position/goals';
@@ -44,8 +44,7 @@ function SimulationReport({ show }: { show: () => ReactNode }) {
 // Read only this brand's records, stopping at the first verified published match.
 export function CurrentReport({ drafts, version, children, missing }: ReportProps): ReactNode {
   const [{ draftId }, ...rest] = drafts;
-  const verified = useVerifiedRead(draftId);
-  const { read, done, match: draft, notFound } = useReportDraft(draftId, version, verified);
+  const { read, done, match: draft, notFound } = useReportDraft(draftId, version);
   if (!done) return <p role="status">正在读取定位…</p>;
   const report = draft?.report;
   if (draft && report) {

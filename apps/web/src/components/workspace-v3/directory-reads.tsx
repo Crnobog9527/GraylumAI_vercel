@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { trpc } from '@/trpc/client';
-import { useGoalReads, useNavigationRefresh } from './account-reads';
+import { temporaryFailure, useDelayedRefresh, useGoalReads, useNavigationRefresh } from './account-reads';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
 import { liveReviewEnabled, reviewSources } from './delivery/plan';
 import { useWorkspaceHistory } from './workspace-history';
@@ -11,18 +11,12 @@ export function useWorkLibrary(enabled: boolean, editing: boolean) {
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
     enabled, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
-  // A canvas change can update the title without changing the plan. Refresh on leaving
-  // the editor unless a save already refreshed the library while it was open.
-  const opened = useRef<number | null>(null);
+  // Focus and direct entry can both refresh the library before the final save.
+  const wasEditing = useRef(editing);
   useEffect(() => {
-    if (editing && library.dataUpdatedAt) opened.current ??= library.dataUpdatedAt;
-    else {
-      if (enabled && opened.current !== null && opened.current === library.dataUpdatedAt) {
-        void library.refetch({ cancelRefetch: false });
-      }
-      opened.current = null;
-    }
-  }, [editing, enabled, library]);
+    if (wasEditing.current && !editing && library.isEnabled) void library.refetch();
+    wasEditing.current = editing;
+  }, [editing, library]);
   return library;
 }
 type Library = ReturnType<typeof useWorkLibrary>;
@@ -30,14 +24,20 @@ export const WorkLibrary = createContext<Library | null>(null);
 
 // Store only which observers have completed in this account. The data itself stays in Query.
 const Verified = createContext<ReadonlySet<string> | null>(null);
+export const draftKey = (draftId: string, version: string) => JSON.stringify([draftId, version]);
 export const useVerifiedRead = (id: string) => useContext(Verified)?.has(id) ?? false;
 
 // Only the observer mounted for this account can vouch for a read. Remounting a
 // directory must not retry a known missing draft before showing a later match.
-export function useReportDraft(draftId: string, version: string, verified: boolean) {
+export function useReportDraft(draftId: string, version: string, preload = false) {
+  const checked = useVerifiedRead(draftKey(draftId, version));
+  const verified = !preload && checked;
+  const knownMissing = useVerifiedRead('missing:' + draftKey(draftId, version));
+  const warm = verified || (!preload && knownMissing);
   const read = trpc.opc.read.useQuery({ draftId }, {
-    retry: false, gcTime: 0, refetchOnMount: !verified && 'always', retryOnMount: !verified, refetchOnWindowFocus: 'always',
+    retry: false, gcTime: 0, refetchOnMount: !warm && 'always', retryOnMount: !warm, refetchOnWindowFocus: 'always',
   });
+  const delayed = useDelayedRefresh(read);
   const notFound = read.isError && read.error?.data?.code === 'NOT_FOUND';
   // Keep a confirmed missing draft mounted while rechecking it on focus. A transient
   // error must never expose the account recovery action during a retry.
@@ -45,11 +45,12 @@ export function useReportDraft(draftId: string, version: string, verified: boole
   useEffect(() => {
     if (!read.isPending) setMissingId(notFound ? draftId : '');
   }, [draftId, notFound, read.isPending]);
-  const done = (verified || read.isFetchedAfterMount) && (!read.isPending || missingId === draftId);
+  const done = warm || (read.isFetchedAfterMount && (!read.isPending || missingId === draftId));
   const draft = read.data;
-  const match = done && !read.isError && draft?.draftId === draftId && draft.snapshot.state === 'published'
+  const usable = !read.isError || delayed || (verified && temporaryFailure(read.error));
+  const match = done && usable && draft?.draftId === draftId && draft.snapshot.state === 'published'
     && draft.report?.available && draft.report.id === version ? draft : undefined;
-  return { read, done, match, notFound };
+  return { read, done, match, notFound, delayed };
 }
 
 type WarmProps = { visit: string; ready: (id: string) => () => void };
@@ -57,26 +58,47 @@ function WarmDraft({ visit, ready, drafts, version }: WarmProps & {
   drafts: { draftId: string }[]; version: string;
 }) {
   const [{ draftId }, ...rest] = drafts;
-  const { read, done, match } = useReportDraft(draftId, version, false);
+  const id = draftKey(draftId, version);
+  const { read, done, match, notFound, delayed } = useReportDraft(draftId, version, true);
   useNavigationRefresh(visit, [read]);
   useLayoutEffect(() => {
-    if (done) return ready(draftId);
-  }, [done, draftId, ready]);
+    if (done && (!read.isError || notFound || delayed)) return ready(notFound ? 'missing:' + id : id);
+  }, [done, id, ready, read.isError, notFound, delayed]);
   if (!done || !rest.length || match) return null;
   return <WarmDraft key={rest[0].draftId} visit={visit} ready={ready} drafts={rest} version={version} />;
 }
 
-export const reviewKey = (ids: string[]) => 'review:' + ids.join(',');
+const reviewKey = (ids: string[]) => 'review:' + ids.join(',');
+const RememberReview = createContext<WarmProps['ready'] | null>(null);
 
-function WarmReview({ businessId, publicationIds, visit, ready }: WarmProps & { businessId: string; publicationIds: string[] }) {
-  const query = trpc.growth.reviewResults.useQuery({ businessId, publicationIds }, {
-    retry: false, refetchOnMount: 'always', refetchOnWindowFocus: false, refetchOnReconnect: false,
-  });
-  useNavigationRefresh(visit, [query]);
+export function useReviewResults(businessId: string, publicationIds: string[], pinned = false) {
   const id = reviewKey(publicationIds);
+  const ready = useContext(RememberReview);
+  const warm = useVerifiedRead(id) && !pinned;
+  const query = trpc.growth.reviewResults.useQuery({ businessId, publicationIds }, {
+    enabled: !!publicationIds.length, retry: false, staleTime: 30_000, refetchOnMount: warm ? true : 'always',
+    refetchOnWindowFocus: false, refetchOnReconnect: false,
+  });
+  // A successful dialog read can also satisfy the exact list it closes onto.
+  // Keep this marker until the account unmounts, even across platform changes.
   useLayoutEffect(() => {
-    if (query.isFetchedAfterMount && !query.isError) return ready(id);
+    if (query.isFetchedAfterMount && !query.isError) ready?.(id);
   }, [query.isFetchedAfterMount, query.isError, id, ready]);
+  return { query, warm: warm && query.data !== undefined };
+}
+
+function WarmReview({ businessId, publicationIds, visit }: { businessId: string; publicationIds: string[]; visit: string }) {
+  const { query } = useReviewResults(businessId, publicationIds);
+  useNavigationRefresh(visit, [query]);
+  return null;
+}
+
+function WarmCatalog({ visit, ready }: WarmProps) {
+  const query = trpc.opc.catalog.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false });
+  useNavigationRefresh(visit, [query]);
+  useLayoutEffect(() => {
+    if (query.isFetchedAfterMount && !query.isError) return ready('catalog');
+  }, [query.isFetchedAfterMount, query.isError, ready]);
   return null;
 }
 
@@ -86,13 +108,13 @@ export function DirectoryReads({ facts, view, visit, children }: {
   const { search } = useWorkspaceHistory();
   const { businessId } = facts;
   const { brands, membership } = useGoalReads();
-  const paid = !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '');
-  const brand = paid && brands.isFetchedAfterMount && !brands.isError
+  const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const brand = brands.isFetchedAfterMount && !brands.isError
     ? brands.data?.find(b => b.businessId === businessId && !b.isArchived) : undefined;
   const version = brand?.currentSourceVersionId;
   const [verified, setVerified] = useState<ReadonlySet<string>>(new Set());
   const ready = useCallback((id: string) => {
-    setVerified(ids => new Set([...ids, id]));
+    setVerified(ids => ids.has(id) ? ids : new Set([...ids, id]));
     return () => setVerified(ids => {
       const next = new Set(ids);
       next.delete(id);
@@ -100,12 +122,14 @@ export function DirectoryReads({ facts, view, visit, children }: {
     });
   }, []);
   // Leave an open review's pinned publication list and retry command alone.
-  const ids = liveReviewEnabled(facts) && !membership.isError && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
+  const ids = liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
     ? reviewSources(facts, view.platform).filter(x => !x.pub.simulated).map(x => x.pub.id) : [];
-  return <Verified.Provider value={verified}>
-    {version && brand.drafts.length > 0 &&
-      <WarmDraft key={brand.drafts[0].draftId} drafts={brand.drafts} version={version} visit={visit} ready={ready} />}
-    {!!ids.length && <WarmReview key={reviewKey(ids)} businessId={businessId} publicationIds={ids} visit={visit} ready={ready} />}
+  return <Verified.Provider value={verified}><RememberReview.Provider value={ready}>
+    {brand && !version && !brand.drafts.length && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
+    {brand && (version ? paid : !facts.stage) && brand.drafts.length > 0 &&
+      <WarmDraft key={draftKey(brand.drafts[0].draftId, version ?? '')}
+        drafts={version ? brand.drafts : brand.drafts.slice(0, 1)} version={version ?? ''} visit={visit} ready={ready} />}
+    {!!ids.length && <WarmReview key={reviewKey(ids)} businessId={businessId} publicationIds={ids} visit={visit} />}
     {children}
-  </Verified.Provider>;
+  </RememberReview.Provider></Verified.Provider>;
 }
