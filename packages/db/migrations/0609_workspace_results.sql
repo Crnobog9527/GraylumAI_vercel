@@ -8,18 +8,26 @@ SET LOCAL lock_timeout = '5s';
 -- must still belong to this actor and brand and be readable now.
 CREATE OR REPLACE FUNCTION public.growth_work_source(a uuid, b uuid, w uuid)
  RETURNS jsonb
- LANGUAGE sql STABLE
+ LANGUAGE plpgsql STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT jsonb_build_object('title',pr.work_title,'action',o.derivation,'workItemId',pr.id)
- FROM growth_work_origins o
- JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a AND biz.archived_at IS NULL AND biz.erased_at IS NULL
- JOIN artifact_projects pr ON pr.id=o.parent_work_id AND pr.actor_id=a
- JOIN growth_platform_versions v ON v.id=o.parent_version_id AND v.work_item_id=pr.id AND v.actor_id=a AND v.business_id=b
- WHERE o.work_item_id=w AND o.actor_id=a AND o.business_id=b AND publish_monitor_actor_open(a)
-  AND growth_schedule_visible(a,b,w) AND growth_schedule_visible(a,b,pr.id)
-  AND growth_platform_allowed(a,v.id)
-$function$;
+DECLARE parent uuid; version_id uuid; action text; title text;
+BEGIN
+ SELECT o.parent_work_id,o.parent_version_id,o.derivation INTO parent,version_id,action
+ FROM growth_work_origins o WHERE o.work_item_id=w AND o.actor_id=a AND o.business_id=b;
+ IF parent IS NULL THEN RETURN NULL; END IF;
+ IF NOT publish_monitor_actor_open(a) OR NOT EXISTS(SELECT FROM opc_businesses
+  WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL) THEN RETURN NULL; END IF;
+
+ -- Finish the primary-key lookup before invoking the expensive version permission check.
+ SELECT pr.work_title INTO title FROM growth_platform_versions v
+ JOIN artifact_projects pr ON pr.id=v.work_item_id AND pr.actor_id=a
+ WHERE v.id=version_id AND v.work_item_id=parent AND v.actor_id=a AND v.business_id=b;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF growth_schedule_visible(a,b,w) AND growth_schedule_visible(a,b,parent) AND growth_platform_allowed(a,version_id)
+ THEN RETURN jsonb_build_object('title',title,'action',action,'workItemId',parent); END IF;
+ RETURN NULL;
+END $function$;
 
 CREATE OR REPLACE FUNCTION public.growth_work_summary(a uuid, b uuid, p_from date, p_schedule boolean)
  RETURNS jsonb
@@ -29,17 +37,41 @@ AS $function$
 DECLARE result jsonb; works jsonb;
 BEGIN
  result:=CASE WHEN p_schedule THEN growth_schedule_summary(a,b,p_from) ELSE growth_summary(a,b,p_from,true) END;
+ -- Both summary paths already require an open actor. Check the live brand once for the directory.
+ IF NOT EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL)
+ THEN RETURN result||'{"independentWorks":[]}'::jsonb; END IF;
+
+ WITH candidates AS MATERIALIZED (
+  SELECT o.work_item_id,o.created_at,o.derivation,o.parent_work_id,o.parent_version_id
+  FROM growth_work_origins o
+  WHERE o.actor_id=a AND o.business_id=b AND o.slot_id IS NULL
+   AND NOT EXISTS(SELECT FROM growth_plan_slots l WHERE l.business_id=b AND l.work_item_id=o.work_item_id)
+ ), work_ids AS MATERIALIZED (
+  SELECT work_item_id AS id FROM candidates UNION SELECT parent_work_id FROM candidates WHERE parent_work_id IS NOT NULL
+ ), visible AS MATERIALIZED (
+  SELECT i.id,pr.work_title FROM work_ids i JOIN artifact_projects pr ON pr.id=i.id AND pr.actor_id=a
+  WHERE growth_schedule_visible(a,b,i.id)
+ ), refs AS MATERIALIZED (
+  SELECT DISTINCT c.parent_work_id,c.parent_version_id FROM candidates c JOIN visible child ON child.id=c.work_item_id
+  WHERE c.parent_work_id IS NOT NULL
+ ), matched AS MATERIALIZED (
+  -- Keep the permission predicate outside the version scan, including on generic plans.
+  SELECT p.id,p.work_title,v.id AS version_id FROM refs r JOIN visible p ON p.id=r.parent_work_id
+  CROSS JOIN LATERAL (
+   SELECT pv.id FROM growth_platform_versions pv WHERE pv.id=r.parent_version_id
+    AND pv.work_item_id=p.id AND pv.actor_id=a AND pv.business_id=b LIMIT 1
+  ) v
+ ), allowed AS MATERIALIZED (
+  SELECT * FROM matched m WHERE growth_platform_allowed(a,m.version_id)
+ )
  SELECT coalesce(jsonb_agg(jsonb_build_object('workItemId',o.work_item_id,'title',pr.work_title,
   'createdOn',(o.created_at AT TIME ZONE coalesce(result#>>'{stage,timeZone}','UTC'))::date,
-  'source',growth_work_source(a,b,o.work_item_id),
+  'source',CASE WHEN src.id IS NOT NULL THEN jsonb_build_object('title',src.work_title,'action',o.derivation,'workItemId',src.id) END,
   'platforms',ARRAY(SELECT t.platform FROM growth_work_targets t WHERE t.actor_id=a AND t.business_id=b
     AND t.work_item_id=o.work_item_id AND t.active ORDER BY t.platform))
   ORDER BY o.created_at DESC,o.work_item_id),'[]') INTO works
- FROM growth_work_origins o
- JOIN artifact_projects pr ON pr.id=o.work_item_id AND pr.actor_id=a
- JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a AND biz.archived_at IS NULL AND biz.erased_at IS NULL
- WHERE o.actor_id=a AND o.business_id=b AND o.slot_id IS NULL AND growth_schedule_visible(a,b,o.work_item_id)
-  AND NOT EXISTS(SELECT FROM growth_plan_slots l WHERE l.business_id=b AND l.work_item_id=o.work_item_id);
+ FROM candidates o JOIN visible pr ON pr.id=o.work_item_id
+ LEFT JOIN allowed src ON src.id=o.parent_work_id AND src.version_id=o.parent_version_id;
  RETURN result||jsonb_build_object('independentWorks',works);
 END $function$;
 
@@ -132,7 +164,8 @@ BEGIN
    'targetRevision',coalesce(t.revision,0),'mode',l.mode,'allowed',same_brand AND NOT growth_target_locked(w,l.platform)
     AND (g.id IS NULL OR (g.binding_id IS NOT DISTINCT FROM l.id AND g.weeks<>ARRAY[0,0,0,0]))));
  END LOOP;
- RETURN args||jsonb_build_object('source',growth_work_source(a,b,w),'view',prep,'originalTitle',o.original_title,
+ RETURN args||jsonb_build_object('source',CASE WHEN o.parent_work_id IS NOT NULL THEN growth_work_source(a,b,w) END,
+  'view',prep,'originalTitle',o.original_title,
   'title',(SELECT work_title FROM artifact_projects WHERE id=w),'primary',o.platform,'form',o.form,'direction',o.direction,
   'shared',shared,'reopenShared',CASE WHEN reopen THEN o.shared_session_id END,'details',details,'choices',choices,
   'receipts',growth_attempts(a,b,w));

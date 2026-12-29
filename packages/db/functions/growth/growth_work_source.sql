@@ -4,16 +4,24 @@
 -- growth_work_source(uuid,uuid,uuid)
 CREATE OR REPLACE FUNCTION public.growth_work_source(a uuid, b uuid, w uuid)
  RETURNS jsonb
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
- SELECT jsonb_build_object('title',pr.work_title,'action',o.derivation,'workItemId',pr.id)
- FROM growth_work_origins o
- JOIN opc_businesses biz ON biz.id=b AND biz.actor_id=a AND biz.archived_at IS NULL AND biz.erased_at IS NULL
- JOIN artifact_projects pr ON pr.id=o.parent_work_id AND pr.actor_id=a
- JOIN growth_platform_versions v ON v.id=o.parent_version_id AND v.work_item_id=pr.id AND v.actor_id=a AND v.business_id=b
- WHERE o.work_item_id=w AND o.actor_id=a AND o.business_id=b AND publish_monitor_actor_open(a)
-  AND growth_schedule_visible(a,b,w) AND growth_schedule_visible(a,b,pr.id)
-  AND growth_platform_allowed(a,v.id)
-$function$;
+DECLARE parent uuid; version_id uuid; action text; title text;
+BEGIN
+ SELECT o.parent_work_id,o.parent_version_id,o.derivation INTO parent,version_id,action
+ FROM growth_work_origins o WHERE o.work_item_id=w AND o.actor_id=a AND o.business_id=b;
+ IF parent IS NULL THEN RETURN NULL; END IF;
+ IF NOT publish_monitor_actor_open(a) OR NOT EXISTS(SELECT FROM opc_businesses
+  WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL) THEN RETURN NULL; END IF;
+
+ -- Finish the primary-key lookup before invoking the expensive version permission check.
+ SELECT pr.work_title INTO title FROM growth_platform_versions v
+ JOIN artifact_projects pr ON pr.id=v.work_item_id AND pr.actor_id=a
+ WHERE v.id=version_id AND v.work_item_id=parent AND v.actor_id=a AND v.business_id=b;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF growth_schedule_visible(a,b,w) AND growth_schedule_visible(a,b,parent) AND growth_platform_allowed(a,version_id)
+ THEN RETURN jsonb_build_object('title',title,'action',action,'workItemId',parent); END IF;
+ RETURN NULL;
+END $function$;
