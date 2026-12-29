@@ -205,6 +205,20 @@ try {
     [['instagram','done'],['x','done']]);
   }
  });
+ await scope('permanent deletion keeps the other works readable and blocks late edits',async()=>{
+  const other=await f.create('x',{x:'article'});
+  await sync();
+  await erase(c,{actor:a},'artifact',item);
+  await redacted();await checkGone(item);
+  await sync();
+  const rows=(await list()).tasks;
+  assert.ok(rows.some(row=>row.workId===other));
+  assert.ok(!rows.some(row=>row.workId===item));
+  assert.ok((await rpc(c,'growth_work_summary',a,b,null,false)).independentWorks.some(r=>r.workItemId===other));
+  await q('savepoint late');
+  await assert.rejects(sync({op:'priority',level:'P2',revision:t.revision,taskKey:t.taskKey}),/NOT_FOUND/);
+  await q('rollback to late');
+ });
  await scope('soft delete',async()=>{await rpc(c,'opc_work_ui_change',a,id(),item,1,'delete',null);await redacted();await sync();await checkGone(item)});
  await scope('secondary account',async()=>{
  await f.act(item,'instagram','edit',{body:'sim'},{assets:[await f.media(item,'instagram'),await f.media(item,'instagram',2)]});
@@ -220,12 +234,20 @@ try {
  assert.deepEqual(left.platforms,['tiktok']);assert.equal(left.manual_level,null);
  await sync();await checkGone(f.ig);assert.ok((await list()).tasks.some(r=>r.workId===item));
  });
- await scope('brand source',async()=>{await erase(c,{actor:a},'artifact',f.project);await redacted();await checkGone(item)});
+ await scope('brand source',async()=>{await erase(c,{actor:a},'artifact',f.project);await redacted();await checkGone(item);
+  assert.equal((await q('select 1 from growth_day_tasks where actor_id=$1 and business_id=$2',[a,b])).rowCount,0);
+  assert.equal((await q("select 1 from growth_requests where actor_id=$1 and business_id=$2 and command in ('day_sync','day_priority')",[a,b])).rowCount,0);
+  await q('savepoint unavailable');
+  await assert.rejects(list(),/GROWTH_NOT_FOUND/);
+  await q('rollback to unavailable');
+ });
  await closeAccount(c,{actor:a});
+ await assert.rejects(list(),/GROWTH_NOT_FOUND/);
  for(const action of ['content','turns','runtime']) await rpc(c,'account_erasure_scrub_'+action,a);
  await checkGone(item);
  assert.equal(Number(await rpc(c,'account_erasure_body_remaining',a)),0);
  for(let i=0;i<12;i++)await q('select account_erasure_local_cleanup($1,true)',[a]);
  for(const table of ['growth_day_tasks','growth_requests'])assert.equal((await q('select 1 from '+table+' where actor_id=$1',[a])).rowCount,0);
+ await assert.rejects(list(),/GROWTH_NOT_FOUND|GROWTH_OFF/);
  console.log('PASS account closure and zero body/requests/tasks');
 }finally{await db.close()}

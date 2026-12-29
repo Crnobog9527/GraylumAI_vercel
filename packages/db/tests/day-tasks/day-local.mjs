@@ -388,6 +388,17 @@ try {
   await sync();
   const review=await find('review',published);
   assert.equal(review.status,'await_review');
+  await q('begin');
+  const prior=priority(review,'P0');
+  await sync(prior);
+  await rpc(c,'publish_monitor_disconnect',a,connection);
+  assert.equal(await find('review',published),undefined);
+  await sync();
+  assert.equal(await find('publish',published),undefined);
+  assert.ok((await list()).global[0]>0);
+  assert.equal(await value('select deleted from growth_requests where request_id=$1',[prior.requestId]),true);
+  await assert.rejects(receipt(prior.requestId),/NOT_FOUND/);
+  await q('rollback');
   assert.equal((await find('publish',published)).status,'done');
   assert.equal(await find('publish',pub),undefined); // edited manuscript supersedes the failed attempt
   await write('record_publication',{...manual,publishedAt:await value('select clock_timestamp()::text'),contentVersionId:body});
@@ -406,7 +417,7 @@ try {
   await assert.rejects(sync(edit),/NOT_FOUND/);
   await q('rollback');
   await rpc(c,'opc_work_ui_change',a,id(),w,1,'delete',null);
-  await rpc(c,'growth_day_erase',a,b,[w]);
+  assert.equal(await find('final',w),undefined);
   await sync();
   await assert.rejects(receipt(edit.requestId),/NOT_FOUND/);
   await assert.rejects(sync(edit),/NOT_FOUND/);
