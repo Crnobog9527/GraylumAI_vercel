@@ -25,6 +25,42 @@ try {
  const redacted=async()=>assert.equal((await one('select deleted from growth_requests where actor_id=$1 and request_id=$2',a,req)).deleted,true);
  const checkGone=async(ref)=>assert.equal((await q('select 1 from growth_day_tasks where actor_id=$1 and $2=any(refs)',[a,ref])).rowCount,0);
  const scope=async(name,fn)=>{await q('begin');try{await fn();await q('set constraints all immediate');console.log('PASS',name)}finally{await q('rollback')}};
+ await scope('only actionable publications get review tasks, keyed by publication',async()=>{
+  const work=await f.create('x',{x:'article'});
+  await f.act(work,'x','edit',{body:'同一作品的不同发布'});
+  await f.act(work,'x','final');
+  const {publicationId:canvas}=await f.fire(await f.conf(work,'x'));
+  await f.resolve(work,canvas,'published');
+  await sync();
+  const rows=async()=>(await list()).tasks.filter(t=>t.workId===work);
+  const reviews=async()=>(await rows()).filter(t=>t.node==='review');
+  assert.ok((await rows()).some(t=>t.publicationId===canvas&&t.node==='publish'&&t.simulated));
+  assert.deepEqual(await reviews(),[]);
+  const account=(await f.get(work,'x')).account_project_id;
+  const conn=(await one(`insert into social_connections(actor_id,business_id,account_project_id,role,source,platform,
+   provider_account_id,status,consent_read,consent_publish,provider_can_publish)
+   values($1,$2,$3,'own','postforme','x','qa_x','connected',true,true,true) returning id`,a,b,account)).id;
+  const publish=async(at,connection)=>(await one(`insert into growth_publications(actor_id,business_id,work_item_id,
+   platform,connection_id,source,simulated,state,published_at)
+   values($1,$2,$3,'x',$4,'manual',$4::uuid is null,'published',$5) returning id`,a,b,work,connection,day+at)).id;
+  const early=await publish('T00:01:00Z',conn),late=await publish('T00:02:00Z',conn),legacy=await publish('T00:03:00Z',null);
+  const check=async(done)=>{
+   await sync();
+   const tasks=await reviews();
+   assert.deepEqual(tasks.map(t=>t.publicationId).sort(),[early,late,legacy].sort());
+   for(const task of tasks){
+    assert.equal(task.status,done.includes(task.publicationId)?'done':'await_review');
+    assert.equal(task.simulated,task.publicationId===legacy);
+   }
+  };
+  const decide=async publicationId=>f.write('decide_review',{publicationId,
+   expectedPublicationRevision:(await one('select revision from growth_publications where id=$1',publicationId)).revision,
+   variable:'opening',change:'开头先说观众能得到什么',metric:'views',lessonId:null,decision:'rejected',
+   basis:{watchedVideo:false,comparedPosts:0,asOf:new Date().toISOString(),facts:[]},target:null});
+  await check([]);
+  await decide(early);await check([early]);
+  await decide(legacy);await check([early,legacy]);
+ });
  await scope('direct work counts only active accounts',async()=>{
   const work=await f.create('x',{x:'article',instagram:'image_text'});
   const platforms=async()=>{

@@ -18,11 +18,13 @@ const client = `
     days:[], daysFrom:day, lessons:[], dayActorId:'u1', reviewAvailable:true,
     stage:{ id:'${id(8)}',revision:1,planRevision:1,number:1,startsOn:day,timeZone:'UTC' },
     slots:[{ id:slotId, title:'拉坯', plannedOn:day, state:'taken', direction:'陶艺', revision:1, platforms:['instagram'], workItemId }] };
+  if (sessionStorage.long) facts.slots.push({...facts.slots[0],id:'${id(9)}',title:'下一个',state:'open',workItemId:null});
   const decisions = window.decisions = [];
   let refresh;
   trpc.growth.summary.useQuery=()=>{
     const [tick,set]=useSummaryState(1);
     refresh=()=>set(n=>n+1);
+    window.refreshFacts=()=>{facts.asOf=day+'T16:01:00Z';refresh();};
     return {...answer({...facts,tries:[...tries],publications:sessionStorage.long ? [latest,...Array.from({length:199},(_,i)=>({...other,id:'old-'+i}))] : [...publications]}),dataUpdatedAt:tick};
   };
   trpc.opc.library.useQuery=()=>answer({businesses:[{businessId,accounts:[{items:[{workItemId,title:'拉坯'}]}]}]});
@@ -123,7 +125,13 @@ it('resolves an earlier publication past the first 200 records for the same bran
     await page.addInitScript(() => { sessionStorage.long = '1'; });
     await page.goto(base);
     await page.locator('li').filter({ hasText: '早上那条' }).getByText('做复盘').click();
-    await ui(page.getByRole('dialog')).toContainText('123累计播放');
+    const dialog = page.getByRole('dialog');
+    await ui(dialog).toContainText('123累计播放');
+    await dialog.getByText('换一处试').click();
+    const choice = dialog.getByRole('radio').nth(1);
+    await choice.check();
+    await page.evaluate('window.refreshFacts()');
+    await ui(choice).toBeChecked();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

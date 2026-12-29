@@ -25,7 +25,7 @@ export function DeliveryCanvas(props: LoopPageProps) {
   if (view.brand.id !== facts.businessId) return null;
   if (slotId && publicationId && facts.publications.length >= 200 && !facts.publications.some(p => p.id === publicationId)) {
     const cursor = facts.publications.at(-1)!.id;
-    return <OlderPublication key={[facts.businessId, publicationId, cursor, facts.asOf].join(':')}
+    return <OlderPublication key={[facts.businessId, publicationId, cursor].join(':')}
       {...props} publicationId={publicationId} cursor={cursor} />;
   }
   return <DeliveryDetail {...props} />;
@@ -53,7 +53,7 @@ function OlderPublication(props: LoopPageProps & { publicationId: string; cursor
     }
     void find().catch(() => null).then(row => { if (!stopped) setFound(row); });
     return () => { stopped = true; };
-  }, [businessId, cursor, publicationId]);
+  }, [businessId, cursor, publicationId, facts.asOf]);
   if (found === undefined) return <p role="status">正在核对早期发布记录…</p>;
   return <DeliveryDetail {...props} facts={found ? { ...facts, publications: [...facts.publications, found] } : facts} />;
 }
