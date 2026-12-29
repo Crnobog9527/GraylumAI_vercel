@@ -10,6 +10,12 @@ import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft,
 type RetryChoice = { text: string; requestId: string };
 type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
+function noteSaved({ draft, stepId }: Loaded, edit: Edit) {
+  const saved = draft.information[stepId]?.values?.[edit.field];
+  return draft.snapshot.steps[stepId]?.version === edit.version + 1 && saved?.value === edit.text.trim()
+    && (saved.status === 'deferred') === edit.defer;
+}
+
 type Live = { text: string; reply: string; phase: string };
 const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
@@ -94,6 +100,12 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     try {
       const next = await read();
       if (!alive.current) return;
+      // A reload can interrupt the save response after the change has already been written.
+      const submitted = parse<Edit & { submitted?: string }>(key + ':edit');
+      if (submitted && submitted.submitted === submitted.requestId && noteSaved(next, submitted)) {
+        sessionStorage.removeItem(key + ':edit');
+        change(undefined);
+      }
       setData(next);
       const p = pending.current;
       const state = recovery(next.log, p);
@@ -278,14 +290,11 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (!Object.hasOwn(values, edit.field)) return;
     const updated = editedValue(values[edit.field]!, edit.text.trim());
     values[edit.field] = edit.defer ? { ...updated, status: 'deferred' } : updated;
+    sessionStorage.setItem(key + ':edit', JSON.stringify({ ...edit, submitted: edit.requestId }));
     await io.save({ draftId, stepId, expectedVersion: edit.version, requestId: edit.requestId, values });
     const next = await restore();
     if (!next) return;
-    const saved = next.draft.information[stepId]?.values?.[edit.field];
-    if (next.draft.snapshot.steps[stepId]?.version !== edit.version + 1 || saved?.value !== edit.text.trim())
-      return warn('未核对到刚才的修改，请对照最新笔记。');
-    modify();
-    warn('修改已保存。');
+    warn(noteSaved(next, edit) ? '修改已保存。' : '未核对到刚才的修改，请对照最新笔记。');
   });
 
   function resolve(field: string, suggestion: CaptureSuggestion, action: 'accept' | 'ignore' | 'dismiss', source?: string) {

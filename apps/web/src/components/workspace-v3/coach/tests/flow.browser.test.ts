@@ -173,6 +173,7 @@ const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,ini
   const path=u.pathname.split('.').pop();
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
   const result=api(path,JSON.parse(init.body||u.searchParams.get('input')||'null'));
+  if(path==='information'&&params.has('notelag'))await new Promise(r=>setTimeout(r,1500));
   if(params.has('finallost')&&['positionPublish','reportFinalize'].includes(path))throw Error('lost response');
   return json({result:{data:result}});
 }})]});
@@ -553,3 +554,20 @@ for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit n
     expect(posts.at(-1).requestId).not.toBe(posts.at(-2).requestId);
   }finally{await close()}
 },25000);
+
+it('recognizes a saved note on reload before its acknowledgment arrives',async()=>{
+  const {page:p,close}=await start(390,'?notelag');
+  try{
+    await button(p,/建立访谈草稿/).click();
+    await button(p,/开始对话/).click();
+    await button(p,/^修改$/).first().click();
+    await p.getByRole('textbox',{name:'目标',exact:true}).fill('周末多三份订单');
+    await button(p,/^保存笔记$/).click();
+    await p.waitForFunction(()=>JSON.parse(sessionStorage.fixture).edits[0]===1);
+    await p.reload();
+    await ui(p.getByText('周末多三份订单',{exact:true})).toBeVisible();
+    await ui(button(p,/核对无误/)).toBeEnabled();
+    await ui(button(p,/取消修改/)).toHaveCount(0);
+    expect((await state(p)).edits[0]).toBe(1);
+  }finally{await close()}
+},20000);
