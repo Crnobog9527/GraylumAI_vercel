@@ -3,7 +3,7 @@
 工作区入口已接入，默认关闭。仅支持本机隔离模拟，不能将本机试验开关用作正式准入。
 
 - 空白账号先读 `firstLoop.coachAccess()`。只给合格主体展示 `MentorStart`，传入当前 actor 和建稿后重读业务列表的 created 回调。服务端从唯一匹配的已发布登记取 registration。建稿调用 `opc.start`，不发送开场。
-- 回访从本人的业务列表取 actor、businessId、draftId、projectId、roundId、sessionId，传给 `MentorDraft` 的 identity。confirm 由外层提供，类型见 model.ts。当前分支暂不能确认。接入一次确认接口时只提交第一步，核对返回的草稿后停止。请勿在确认回调内启动其他步骤。
+- 回访从本人的业务列表取 actor、businessId、draftId、projectId、roundId、sessionId，传给 `MentorDraft` 的 identity。confirm 由外层提供，类型见 model.ts。工作区已接入 `opc.confirmStep`，仅提交第一步，不自动重试。核对返回的草稿后停止，响应丢失时回读最新确认状态。请勿在确认回调内启动其他步骤。
 - 新入口以 `firstLoop.coachAccess({ businessId, draftId })` 复核快照和权限。保留原人工录入、模拟登记和既有草稿的独立入口。访谈主体的回合由服务端限制，缺失范围或跨会话请求均拒绝。
 - 实际画布复用 PositionCanvas。对话、输入和笔记共用一个 useInterview。历史协议依赖集中在 turn-client.ts。只有主动开场、回复、点选或主动追问会发送回合。断线仅自动查询。权威回读未找到原请求且无活动回合、未取得回合号时，可手动用原内容和编号重试。草稿输入在当前标签页内按账号、业务和轮次隔离。
 

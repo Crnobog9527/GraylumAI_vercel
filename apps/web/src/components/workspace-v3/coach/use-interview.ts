@@ -163,7 +163,9 @@ export function useInterview(id: Identity, io: CoachIO) {
     warn('');
     try { await work(data); }
     catch {
-      if (await restore()) warn('未能核对操作结果。请查看最新笔记，输入仍保留。');
+      const latest = await restore();
+      if (latest && !latest.draft.stepConfirmation[latest.stepId]?.stepConfirmed)
+        warn('未能核对操作结果。请查看最新笔记，输入仍保留。');
     } finally { lock.current = false; status(''); }
   };
 

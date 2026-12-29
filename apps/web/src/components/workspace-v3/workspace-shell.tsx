@@ -24,7 +24,6 @@ import { BottomTabs } from './bottom-tabs';
 import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
-import { PositionEdits } from './position-start/edits';
 import { EmptyPositionStart, PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { WritingCanvas } from './writing';
@@ -268,7 +267,7 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
     scheduleDate: params.get('date') }) : WORKSPACE_PATH;
   const Account = summary.source === 'live' ? LiveAccount : AccountArea;
   return (
-    <AccountLinks.Provider value={links}><PositionEdits><div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
+    <AccountLinks.Provider value={links}><div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
       <TopBar chatHref={chatHref} libraryHref={libraryHref} />
       {view
         ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
@@ -278,6 +277,6 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
       <GlobalMenu chatHref={chatHref} libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
         workspaceHref({ businessId: id, tab: view.tab, platform: 'all' }), { businessId: view.brand.id, tab: view.tab, platform: view.platform })} />}
-    </div></PositionEdits></AccountLinks.Provider>
+    </div></AccountLinks.Provider>
   );
 }

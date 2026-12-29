@@ -289,3 +289,32 @@ it('uses workflow length limits including Unicode characters and excluding white
   expect(lengthProblem(draft,'about','😀  甲乙')).toBe('');
   expect(lengthProblem(draft,'about','😀   甲乙')).toContain('精简 1');
 });
+
+it('only warns about a lost confirmation when the authoritative read still shows an unconfirmed step', async () => {
+  const p = await start(390);
+  await send(p, bakery + ' 家长 暂时没有对标');
+  await idle(p);
+  await button(p,/YouTube/).click();
+  await idle(p);
+  await field(p,'赛道与内容').getByRole('button',{name:'我来写'}).click();
+  await p.getByRole('textbox',{name:'赛道与内容'}).fill('生日蛋糕装饰过程');
+  await button(p,/保存笔记/).click();
+  await ui(field(p,'赛道与内容')).toContainText('我改的');
+  const confirm = button(p,/核对无误/);
+  const warning = p.getByText(/未能核对操作结果/);
+  const ids: string[] = [];
+  await p.route('**/confirm', async route => {
+    ids.push(route.request().postDataJSON().requestId);
+    if (ids.length === 2) await route.fetch();
+    await route.abort();
+  });
+  await confirm.click();
+  await ui(warning.first()).toBeVisible();
+  await ui(confirm).toBeEnabled();
+  await confirm.click();
+  await ui(p.getByText('已确认这一步，笔记已保存。')).toBeVisible();
+  await ui(warning).toHaveCount(0);
+  expect(ids).toEqual([ids[0],ids[0]]);
+  expect((await stats()).confirms).toBe(1);
+  await p.context().close();
+},30000);
