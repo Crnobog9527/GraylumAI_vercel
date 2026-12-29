@@ -59,3 +59,10 @@ it('rejects invalid state and preserves only known error codes',async ()=>{
   rpc.mockResolvedValueOnce({error:{message:'db detail'}});
   await expect(api.apply(command)).rejects.toThrow('VOICE_UNAVAILABLE');
 });
+
+it.each([null,false,true])('first preview normalizes only null replaces (%s)', async replaces=>{
+  rpc.mockResolvedValueOnce({data:{material:[{documentId:item.documentId,filename:'甲',truncated:false}],
+    shared:true,targets:{},replaces,skipped:[]}});
+  const plan = await api.preview(selection);
+  expect(plan.replaces).toBe(replaces===true);
+});

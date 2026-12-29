@@ -256,6 +256,8 @@ it('我的文风只提交当前品牌勾选的文章，断线查回原请求，�
     const version = {...confirmed,...grant,businessId:'b1',mode:'selected',sources:[{filename:'拉坯',documentId:'d1'}]};
     const writes:object[] = [];
     let phase = 'start';
+    await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(true),selectionEnabled:true}}})}));
     await page.route('**/api/trpc/voice.selection*',async route=>{
       const procedure = new URL(route.request().url()).pathname.split('.').at(-1);
       const p = route.request().method()==='POST' ? route.request().postDataJSON() : {};
@@ -291,3 +293,37 @@ it('我的文风只提交当前品牌勾选的文章，断线查回原请求，�
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 },45000);
+
+it.each(['slow','error','missing'])('旧文风页不等待选文功能，开关关闭或旧服务缺少入口时不额外请求 (%s)', async mode => {
+  const {page,start,errors} = await open('voice');
+  let calls = 0;
+  let release = () => undefined as void;
+  const blocked = new Promise<void>(resolve=>{release=resolve;});
+  try {
+    await page.route('**/api/trpc/voice.selection*',async route=>{
+      calls++;
+      if (mode==='slow') await blocked;
+      return route.fulfill({status:mode==='missing'?404:500,body:'{}'});
+    });
+    if (mode!=='missing') await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(false),selectionEnabled:false}}})}));
+    await start();
+    await ui(page.getByRole('heading',{name:'当前使用的文风画像'})).toBeVisible({timeout:3000});
+    expect(calls).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { release(); await page.close(); }
+},15000);
+
+it('开关开启后仍可先确认旧版生成的草稿',async ()=>{
+  const {page,start,errors,server} = await open('voice');
+  try {
+    await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(true),selectionEnabled:true,latest:{...confirmed,status:'draft',confirmedAt:null}}}})}));
+    await start();
+    await ui(page.getByRole('heading',{name:'新的文风画像'})).toBeVisible();
+    await ui(page.getByRole('button',{name:'确认使用'})).toBeEnabled();
+    await ui(page.getByRole('button',{name:'不用这一版'})).toBeEnabled();
+    expect(server.writes).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},15000);

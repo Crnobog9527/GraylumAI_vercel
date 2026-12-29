@@ -26,7 +26,8 @@ export const selectionInput = z.union([
 ]);
 const grant = {shared:z.boolean(),targets:z.record(id,z.string())};
 const source = {documentId:id,filename};
-const preview = z.object({...grant,replaces:z.boolean(),
+// No voice_profiles row yet means the user has no current profile to replace.
+const preview = z.object({...grant,replaces:z.boolean().nullable().transform(value=>value ?? false),
   material:z.array(z.object({...source,truncated:z.boolean()})),
   skipped:z.array(z.object({...source,reason:z.enum(['limit','empty'])})),
 });

@@ -44,6 +44,10 @@ export function VoiceWorkspace({children,onOpenDocuments}:{children:ReactNode;on
   if (query.isError) return <button onClick={()=>void query.refetch()}>文风读取失败，重试</button>;
   if (!query.data.active) return children;
   const state = query.data.state;
+  if (state?.latest?.mode==='legacy' && state.latest.status==='draft') return <>
+    <p className={styles.note}>旧版文风草稿待确认，请重新打开我的文风处理。</p>
+    {children}
+  </>;
   if (!state) return <section className={styles.panel}>
     <h2>按选定文章学文风</h2>
     <p>首次使用需要建立个人会话，用来核对文章的授权。不会发送消息或扣积分。</p>
@@ -58,8 +62,7 @@ export function VoiceWorkspace({children,onOpenDocuments}:{children:ReactNode;on
       <button disabled={query.isFetching} onClick={()=>void query.refetch()}>{query.isFetching ? '读取中…' : '重新读取授权'}</button>
     </div>
     <SelectedVoice scopeKey="personal" state={{...state,
-      history:state.history.filter(v=>v.mode==='selected'),
-      latest:state.latest?.mode==='legacy' && state.latest.status==='draft' ? {...state.latest,status:'stale'} : state.latest}}
+      history:state.history.filter(v=>v.mode==='selected')}}
       accountNames={Object.assign({},...state.brands.map(b=>b.accounts))}
       preview={(chosen,businessId)=>client.selectionPreview.mutate({chosen,businessId})}
       submit={(action,revision)=>save({...action,revision,requestId:crypto.randomUUID()})}

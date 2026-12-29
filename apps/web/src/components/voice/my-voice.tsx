@@ -16,10 +16,6 @@ const REQUEST_KEY = 'voice-generate-request';
 const POLL_MS = 5000;
 
 export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
-  return <VoiceWorkspace onOpenDocuments={onOpenDocuments}><LegacyVoice onOpenDocuments={onOpenDocuments}/></VoiceWorkspace>;
-}
-
-function LegacyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
   const creditNotice = useCreditNotice();
   const [polling, setPolling] = useState(false);
   const query = trpc.voice.state.useQuery(undefined, { refetchOnMount: 'always', refetchInterval: polling ? POLL_MS : false });
@@ -85,7 +81,7 @@ function LegacyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
   if (query.isPending) return <div className={styles.root}><PageSkeleton compact rows={3} label="我的文风读取中" /></div>;
   if (!state) return <div className={styles.root}><p className={styles.warn}>{creditNotice(voiceErrorMessage(query.error))}</p>
     <button type="button" onClick={() => void query.refetch()}>重试</button></div>;
-  return <MyVoiceView state={state} preferred={preferred ?? []} busy={busy} generating={generate.isPending}
+  const legacy = <MyVoiceView state={state} preferred={preferred ?? []} busy={busy} generating={generate.isPending}
     onTogglePreferred={id => setPreferred(current => (current ?? []).includes(id)
       ? (current ?? []).filter(value => value !== id) : [...(current ?? []), id])}
     onGenerate={() => void onGenerate()}
@@ -102,4 +98,11 @@ function LegacyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
       return saved; }}
     importPanel={<ImportPosts onImported={() => { setPreferred(null); void query.refetch(); }} />}
     onOpenDocuments={onOpenDocuments} />;
+  // Keep the original single read when the local feature is off, including older servers.
+  if (!query.data?.selectionEnabled) return legacy;
+  if (state.latest?.status === 'draft' || state.latest?.status === 'generating') return <>
+    <p className={styles.note}>上次生成的文风还没处理完。先确认使用或放弃草稿，再按文章学习。</p>
+    {legacy}
+  </>;
+  return <VoiceWorkspace onOpenDocuments={onOpenDocuments}>{legacy}</VoiceWorkspace>;
 }
