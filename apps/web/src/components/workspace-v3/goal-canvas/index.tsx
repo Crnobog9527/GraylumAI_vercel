@@ -73,7 +73,9 @@ function ThisWeek({ page, coach }: { page: LoopPageProps; coach: CoachFacts }) {
           onClick={() => open(slot.issue || slot.scheduled ? 'schedule' : done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
           <small>{displayDate(slot.plannedOn)}</small>
           <b>{slot.issue ? <>{slot.issue} · {slot.issue === '结果待核' ? '去核对' : '去处理'}</>
-            : slot.scheduled ? '模拟已排' : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
+            : slot.scheduled && !slot.published ? '模拟已排'
+            : done ? <><Check size={13} />{slot.published ? '已发布' : '已模拟'}</> : slot.workItemId ? '创作中' : '定选题'}</b>
+          {slot.published && slot.scheduled && <small>另有模拟排期</small>}
           <span>{slot.title || slot.direction || '待复盘后确定方向'}</span>
           {slot.title && slot.direction && <small>{slot.direction}</small>}
         </button>;

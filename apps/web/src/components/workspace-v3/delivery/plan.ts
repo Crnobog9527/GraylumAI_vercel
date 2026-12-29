@@ -115,14 +115,15 @@ export function deliveryRows(facts: Pick<GrowthSummary, 'publications'>, slot: S
   return slot.platforms.filter(p => scope === 'all' || p === scope).map(platform => {
     const records = slot.workItemId
       ? facts.publications.filter(p => p.workItemId === slot.workItemId && p.platform === platform) : [];
+    const live = records.find(p => p.state === 'published' && !p.simulated);
     const receipt = records.find(p => p.state === 'pending' || p.state === 'unknown')
-      ?? records.find(p => p.state === 'published' && !p.simulated)
+      ?? live
       ?? records.find(p => p.state === 'published')
       ?? records.find(p => p.state === 'failed');
     const status = receipt?.state === 'pending' && receipt.simulated && receipt.simulationScheduled ? '模拟已排'
       : receipt?.state === 'published' ? receipt.simulated ? '模拟成功' : '已发布'
       : receipt?.state === 'failed' ? '上次没成功' : receipt ? '结果待核' : '计划';
-    return { platform, receipt, status } as const;
+    return { platform, receipt, status, hasLive: !!live } as const;
   });
 }
 
