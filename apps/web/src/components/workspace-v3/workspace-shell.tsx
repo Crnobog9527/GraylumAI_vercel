@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { independentRows } from './writing/directory-model';
 import { withWorkNames } from './writing/model';
 import Link from 'next/link';
@@ -13,7 +13,9 @@ import { AccountAvatar } from '@/components/profile/AccountAvatar';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
-import { AccountReads, useAccountReads } from './account-reads';
+import { statusOf } from '@/trpc/read-retry';
+import { AccountReads, useAccountReads, useDelayedRefresh, useNavigationRefresh } from './account-reads';
+import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
 import { AccountHeader } from './account-header';
 import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
@@ -83,55 +85,59 @@ function Sidebar({ children }: { children?: React.ReactNode }) {
   </div>;
 }
 
-function usePlan(businessId: string) {
+function usePlan(businessId: string, editing: boolean, localPlan: boolean) {
   const query = trpc.growth.summary.useQuery({ businessId }, {
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
-    && query.data.slots.some(slot => !!slot.workItemId);
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    enabled: !!hasWorks, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
-  });
-  // A failed refetch can also mark the query fetched after mount. Trust retained
-  // data only after a successful read in this keyed account view.
-  const [verified, setVerified] = useState(false);
-  if (!verified && hasWorks && library.isFetchedAfterMount && !library.isError && library.data) setVerified(true);
+    && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
+  const library = useWorkLibrary(!!hasWorks || localPlan, editing);
+  const delayed = useDelayedRefresh(library);
+  const verified = library.isFetchedAfterMount && (!library.isError || delayed);
   const failed = hasWorks && !verified && library.isError;
   const names = !hasWorks ? undefined : verified && library.data ? library.data
     : failed ? '作品名暂不可用' : '正在读取作品名…';
   const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
-  return { query, facts, retryNames: failed ? () => void library.refetch() : undefined };
+  return { query, facts, library, retryNames: failed ? () => void library.refetch() : undefined };
 }
 
 function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
   const businessId = view.brand.id;
-  const { query, facts, retryNames } = usePlan(businessId);
   const { search } = useWorkspaceHistory();
-  // Only the first goals visit can use the reads started alongside the plan.
-  // Leaving it permanently retires that visit, even when returning to the same URL.
-  const visit = view.tab === 'goals' ? JSON.stringify([view.platform, new URLSearchParams(search).get('slot')]) : null;
-  const [initial, setInitial] = useState(visit);
-  if (initial && initial !== visit) setInitial(null);
-  const preload = !!initial && initial === visit;
-  const reads = useAccountReads(preload);
-  const { membership } = reads;
-  const [verified, setVerified] = useState(false);
-  if (!verified && membership.isFetchedAfterMount && !membership.isError && membership.data) setVerified(true);
-  const memberError = membership.isError
-    ? <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p> : null;
-  if (memberError && !verified) return <main className={styles.pane}>{memberError}</main>;
+  const editing = view.tab === 'works' && !!new URLSearchParams(search).get('slot');
+  const reads = useAccountReads();
+  const { membership, profile, brands, grant, memberDelayed } = reads;
+  const localPlan = grant.isFetchedAfterMount && !grant.isError && grant.data?.localSimulation
+    && membership.isFetchedAfterMount && !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '')
+    && brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived && b.currentSourceVersionId);
+  const { query, facts, library, retryNames } = usePlan(businessId, editing, !!localPlan);
+  const planDelayed = useDelayedRefresh(query);
+  const visit = view.tab + ':' + view.platform;
+  useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
+  if (membership.isError) return <main className={styles.pane}><p role="alert">
+    {statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN'
+      ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
+    <button onClick={() => void membership.refetch()}>重试</button></p></main>;
   if (!membership.isFetchedAfterMount) return <main className={styles.pane} role="status">正在核对会员资格…</main>;
-  if (query.isError || (query.data && query.data.businessId !== businessId)) {
+  if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
   if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
-  const paid = !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '');
-  const area = <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} memberError={memberError} />;
-  return <AccountReads.Provider value={preload ? reads : null}>
-    {facts.dayActorId && (paid || facts.stage) ?
-      <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
-        businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area}
+  const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const notice = <>
+    {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
+    {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
+  </>;
+  const area = <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;
+  return <AccountReads.Provider value={reads}>
+    <WorkLibrary.Provider value={library}>
+      <DirectoryReads facts={facts} view={view} visit={visit}>
+        {facts.dayActorId && (paid || facts.stage) ?
+          <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
+            businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area}
+      </DirectoryReads>
+    </WorkLibrary.Provider>
   </AccountReads.Provider>;
 }
 
@@ -147,23 +153,10 @@ function DayWorkspace({ children, ...props }: {
   }}>{children}</DayProvider>;
 }
 
-// Only the canvas remounts on navigation. ReportHistory checks its own grant on later visits.
-function GoalVisit({ children }: { children: React.ReactNode }) {
-  const reads = useAccountReads(true, false);
-  const { membership } = reads;
-  if (membership.isError) return <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>;
-  if (!membership.isFetchedAfterMount) return <p role="status">正在核对会员资格…</p>;
-  return <AccountReads.Provider value={reads}>{children}</AccountReads.Provider>;
-}
-
 function LoopPage(props: LoopPageProps) {
-  const initial = useContext(AccountReads);
   switch (props.view.tab) {
-    case 'goals': {
-      const canvas = props.readOnly && !props.facts.stage
-        ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
-      return initial ? canvas : <GoalVisit>{canvas}</GoalVisit>;
-    }
+    case 'goals': return props.readOnly && !props.facts.stage
+      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
     case 'topics':
     case 'works': return <WritingCanvas {...props} />;
     case 'schedule':
@@ -176,8 +169,8 @@ function LoopPage(props: LoopPageProps) {
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
-  memberError?: React.ReactNode;
+function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
+  notice?: React.ReactNode;
   view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
 }) {
   const { search } = useWorkspaceHistory();
@@ -251,7 +244,8 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}
-          {memberError ?? (loop && <LoopPage {...loop} />)}
+          {notice}
+          {loop && <LoopPage {...loop} />}
           {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}
         </main>
         <BottomTabs view={view} onOpenTab={openTab} />

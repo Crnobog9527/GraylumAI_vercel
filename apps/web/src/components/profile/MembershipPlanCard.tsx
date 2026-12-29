@@ -5,7 +5,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatUsd } from '@/components/paywall/paywallPlans';
 import { GOLD_FIRST_MONTH_USD, GOLD_FOUNDER_YEAR_USD } from '@/components/paywall/methodCheckout';
-import type { PlanAction } from './methodPlanAction';
+import type { MethodMembershipRow, PlanAction } from './methodPlanAction';
 
 export interface PlanConfig {
   id: string;
@@ -26,11 +26,12 @@ function Amount({ value }: { value: string; highlight?: boolean }) {
 
 /** One plan on the membership page; the button opens the card checkout dialog (or is hidden while it is closed). */
 export function MembershipPlanCard({ plan, billingCycle, action, taxNote, firstMonth, founderSeats,
-  founderRenewal = false, oneTime = false, onSelect }: {
+  legacyMember, founderRenewal = false, oneTime = false, onSelect }: {
   plan: PlanConfig;
   billingCycle: 'monthly' | 'yearly';
   /** null while card checkout is closed: no purchase entry is shown. */
   action: PlanAction | null;
+  legacyMember?: MethodMembershipRow | null;
   taxNote: string | null;
   firstMonth: boolean;
   /** Real founder seats left for this card (Gold yearly only), 0 when none. */
@@ -42,6 +43,13 @@ export function MembershipPlanCard({ plan, billingCycle, action, taxNote, firstM
 }) {
   const highlight = Boolean(plan.recommended || plan.highlight);
   const price = Number(billingCycle === 'monthly' ? plan.price.monthly : plan.price.yearly);
+  // The billing toggle only changes offers. The member's existing subscription keeps its own cycle.
+  const wallet = action?.kind === 'wallet_renewal';
+  const contract = legacyMember && action?.kind !== 'founder_renewal' ? {
+    amount: wallet ? legacyMember.renewalPrice?.[billingCycle] : legacyMember.contractPriceUsd,
+    cycle: wallet ? billingCycle : legacyMember.billing_cycle,
+    label: wallet ? '原方案续买价' : legacyMember.auto_renew ? '你的续费价' : '原方案价（不自动续费）',
+  } : null;
   return (
     <div data-testid={`profile-membership-plan-${plan.level}`} data-plan-id={plan.id} data-plan-level={plan.level}
       data-highlight-tone={highlight ? 'warm' : 'default'} className="relative rounded-xl p-5 transition-colors duration-200"
@@ -59,7 +67,18 @@ export function MembershipPlanCard({ plan, billingCycle, action, taxNote, firstM
       </h4>
 
       <div className="mb-4 grid justify-items-center gap-1 text-center">
-        {price === 0 ? (
+        {contract ? (
+          <>
+            <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>{contract.label}</span>
+            {contract.amount && contract.amount > 0 ? (
+              <div className="flex items-baseline justify-center gap-1">
+                <Amount value={formatUsd(contract.amount)} />
+                <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>{contract.cycle === 'yearly' ? '/年' : '/月'}</span>
+              </div>
+            ) : <span>价格待核实</span>}
+            <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>仅限原方案，新购按现价</span>
+          </>
+        ) : price === 0 ? (
           <span className="text-3xl font-bold" style={{ color: 'var(--text-primary)' }}>免费</span>
         ) : billingCycle === 'yearly' && (founderSeats > 0 || founderRenewal) ? (
           <>

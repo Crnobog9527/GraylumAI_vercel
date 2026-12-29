@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { AccountReads } from '../account-reads';
+import { draftKey, useVerifiedRead } from '../directory-reads';
+import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { reportBodyText } from '@repo/api/src/shared/reportData';
 import type { ReportDocument } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document';
 import { trpc } from '@/trpc/client';
@@ -26,12 +28,13 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 
 export function Draft(props: Props) {
   const { draftId, sessionId, roundId } = props;
-  const read = trpc.opc.read.useQuery({ draftId }, fresh);
+  const warm = useVerifiedRead(draftKey(draftId, ''));
+  const read = trpc.opc.read.useQuery({ draftId }, { ...fresh, refetchOnMount: !warm && 'always' });
   const draft = read.data as DraftData | undefined;
   const readProblem = read.isError && <p role="alert">暂时无法读取定位草稿。<button onClick={() => void read.refetch()}>重试</button></p>;
   // A dropped connection during simulated publish must not discard the dialog's request ID.
   if (readProblem && (read.error?.data || draft?.snapshot.state !== 'draft' || !isSimPositioning(draft))) return readProblem;
-  if (!read.isFetchedAfterMount) return <p>正在读取定位…</p>;
+  if (!warm && !read.isFetchedAfterMount) return <p>正在读取定位…</p>;
   if (!draft || draft.draftId !== draftId || draft.sessionId !== sessionId || draft.roundId !== roundId ||
     draft.conversationDeleted || draft.accountRevision) return <p>这份记录目前不能继续填写。</p>;
   const refresh = async () => {
@@ -51,7 +54,9 @@ type FormProps = Props & { draft: DraftData; refresh: () => Promise<DraftData | 
 function Current(props: FormProps) {
   const { sessionId, roundId, businessId, draft, setDirty } = props;
   const { server, status, refetch } = useTurnReport(false, sessionId, roundId);
-  const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
+  const account = useContext(AccountReads);
+  const standalone = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, enabled: !account });
+  const membership = account?.membership ?? standalone;
   const utils = trpc.useUtils();
   if (server.kind === 'failed') return <p role="alert">暂时无法核对报告。<button onClick={() => void refetch()}>重新读取</button></p>;
   if (server.kind === 'pending') return <p>正在核对已有报告…</p>;

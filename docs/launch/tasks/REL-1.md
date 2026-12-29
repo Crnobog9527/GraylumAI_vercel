@@ -287,8 +287,8 @@
 1. 确认两个渠道各有唯一旧版测试商户，保留全部旧映射。核对 Pro 月/年 $199/$1,990，Gold $599/$5,990，订阅和一次性各四条。积分包 2,900/9,900 对 Pro 收 $29/$99、Gold 收 $26.10/$89.10。Turbo 10 分钟两档均 $69，分开建编号。共每渠道 14 条，不建优惠券、首月或创始价。
 2. Stripe 指定测试账号 MP_EXPECT_ACCOUNT，按 `node scripts/stripe-mp-sandbox-catalog.mjs` 的 `v2-plan`、`v2-apply`、`v2-plan`、`v2-sql` 顺序操作。只补缺项，第二次检查必须全部存在且无不符项。核对输出 SQL 的商户及金额来源后才能执行。
 3. Waffo 用 `node scripts/pay-stripe-mp/waffo-v2.mjs template` 输出参数模板，在仓库外按每个键填入核对过金额、币种、周期、用途的测试商品编号（PROD_ 后接字母数字）。用 `node scripts/pay-stripe-mp/waffo-v2.mjs sql <测试商户> <私有文件>` 生成映射 SQL 供审核。两份映射 SQL 均只写版本 2，新包不上架，Waffo 新映射随切换启用、恢复时停用，避免旧目录重复计数。它们不会验证 Waffo 实际商品。
-4. 暂停新购，确认没有在途购买或并行改价，先由 Owner 设置正数的每日免费报告份数。核对旧套餐、在售包、倍率、评审团价、开关和备份。执行 `scripts/pay-stripe-mp/enable-v2.sql`，它会检查两套映射、保存原值到 `system_settings.pricing_v2_restore`、切换目录并最后打开开关。不要单跑 prepare_pricing_catalog。核对套餐和积分包、评审团 3,000、文字 5 倍、每美元 100 积分及公开页缓存，再做测试下单。
-5. 需要恢复时暂停新购，在同一测试库执行一次 `scripts/pay-stripe-mp/restore-v1.sql`，不要只关开关。比对第 4 步原值，确认旧积分包重新可买、旧 Pro 月单 $29，新价已成交订单和分钟账仍在。版本 2 映射保留，新包恢复为停用。快照缺失且目录仍为新价时停止，按备份核查，禁止猜测原值。
+4. 暂停新购，确认没有在途购买或并行改价，先由 Owner 设置正数的每日免费报告份数。核对旧套餐、在售包、倍率、评审团价、开关和备份。执行 `scripts/pay-stripe-mp/enable-v2.sql`，它会检查两套映射、保存原值到 `system_settings.pricing_v2_restore`、切换目录并最后打开开关。不要单跑 prepare_pricing_catalog。SQL 执行成功后，在后台将站点名按原值保存一次，触发 `refreshPublicSite`。以未登录状态逐页核对首页、`/pricing`、`/faq`、`/features` 和对比页的价格及权益均已切到新价。核对套餐和积分包、评审团 3,000、文字 5 倍、每美元 100 积分，再做测试下单。
+5. 需要恢复时暂停新购，在同一测试库执行一次 `scripts/pay-stripe-mp/restore-v1.sql`，不要只关开关。恢复 SQL 执行成功后，在后台再次将站点名按原值保存一次，触发 `refreshPublicSite`。以未登录状态逐页核对首页、`/pricing`、`/faq`、`/features` 和对比页的价格及权益均已恢复。比对第 4 步原值，确认旧积分包重新可买、旧 Pro 月单 $29，新价已成交订单和分钟账仍在。版本 2 映射保留，新包恢复为停用。快照缺失且目录仍为新价时停止，按备份核查，禁止猜测原值。
 
 ### 3.7 公开开放
 

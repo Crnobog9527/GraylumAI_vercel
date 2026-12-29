@@ -51,6 +51,38 @@ function fixture(counts: Array<number | null> = [40, 3, 2], route: unknown = nul
   return { db: { from, rpc } as unknown as SupabaseClient, queries, rpc };
 }
 describe('method membership read projection', () => {
+  it.each([
+    ['stripe', 'standard', '32.50', null, 32.5],
+    ['stripe', 'gold_first30', '69.00', null, 69],
+    ['stripe', 'founder', '496.00', null, 496],
+    ['waffo', 'gold_first30', '49.00', '69.00', 69],
+    ['stripe', 'standard', null, null, null],
+  ])('projects the original %s %s contract price, excluding tax and first-month discounts', async (channel, offer, price, recurring, expected) => {
+    const order = { id: 'order', subscription_id: 'sub', auto_renew: true, payment_channel: channel, payment_method: 'card',
+      billing_cycle: offer === 'founder' ? 'yearly' : 'monthly', offer_kind: offer, pricingVersion: null,
+      entitlement_end: '2099-01-01T00:00:00Z', snapshotPrice: price, recurringPrice: recurring };
+    const f = fixture(undefined, null, [order], [{ id: 'sub', status: 'active', cancel_at_period_end: 'false' }]);
+    const [row] = (await readMethodMembership(f.db, 'actor', Date.now(), staging)).memberships;
+    expect(row).toMatchObject({ contractPriceUsd: expected });
+    expect(row).not.toHaveProperty('recurringPrice');
+    expect(row).not.toHaveProperty('snapshotPrice');
+  });
+  it.each([
+    ['monthly', 'card', 3000, 480, { monthly: 3480, extraMonths: 0 }],
+    ['yearly', 'card_cn', 48245, 0, { monthly: 4020, extraMonths: 5 }],
+    ['yearly', 'wechat_pay', 41760, 0, { monthly: 3480, extraMonths: 0 }],
+    ['monthly', 'alipay', 8970, 0, { monthly: 8970, extraMonths: 0 }],
+    ['monthly', 'card', null, 0, null],
+  ] as const)('projects actual monthly grants from the %s %s order snapshot', async (cycle, method, credits, bonus, expected) => {
+    const order = { id: 'order', subscription_id: 'sub', auto_renew: method.startsWith('card'),
+      purchase_membership_level: method === 'alipay' ? 'gold' : 'pro', payment_channel: 'stripe', payment_method: method,
+      billing_cycle: cycle, pricingVersion: null, entitlement_end: '2099-01-01T00:00:00Z', snapshotCredits: credits, snapshotBonus: bonus };
+    const f = fixture(undefined, null, [order], [{ id: 'sub', status: 'active', cancel_at_period_end: 'false' }]);
+    const [row] = (await readMethodMembership(f.db, 'actor', Date.now(), staging)).memberships;
+    expect(row).toMatchObject({ contractCredits: expected });
+    expect(row).not.toHaveProperty('snapshotCredits');
+    expect(row).not.toHaveProperty('snapshotBonus');
+  });
   it('allows the owner to cancel after grace without granting expired access', async () => {
     const f = fixture(undefined, null, [], [], [], { cancellable: [{ id: 'late', membership_plan_id: 'plan-gold' }] });
     const result = await readMethodMembership(f.db, 'actor', Date.now(), staging);
@@ -112,13 +144,13 @@ describe('method membership read projection', () => {
       founderStatus: { state: 'active', orderId, foundedAt: '2026-01-01T00:00:00Z', periodEnd: '2027-01-01T00:00:00Z',
         deadline: null, endedAt: null, endedReason: null },
       renewalOrder: { item_id: 'plan-gold', subscription_id: '00000000-0000-4000-8000-000000000032',
-        payment_method: method, payment_channel: channel, offer_kind: 'founder' },
+        payment_method: method, payment_channel: channel, offer_kind: 'founder', snapshotCredits: 107640 },
       deadline: '2027-01-08T00:00:00Z',
     });
     const userId = '00000000-0000-4000-8000-000000000099';
     const result = await readMethodMembership(f.db, userId, Date.parse('2026-12-25T00:00:00Z'), staging);
     expect(result.founderRenewal).toEqual(eligible ? { itemId: 'plan-gold', subscriptionId: '00000000-0000-4000-8000-000000000032',
-      eligibleUntil: '2027-01-08T00:00:00.000Z' } : null);
+      eligibleUntil: '2027-01-08T00:00:00.000Z', contractCredits: { monthly: 8970, extraMonths: 0 } } : null);
     expect(f.rpc).toHaveBeenCalledWith('pay_founder_status', { p_user: userId });
     if (eligible) expect(f.rpc).toHaveBeenCalledWith('pay_waffo_founder_deadline', { p_order: orderId });
     else expect(f.rpc).not.toHaveBeenCalledWith('pay_waffo_founder_deadline', { p_order: orderId });

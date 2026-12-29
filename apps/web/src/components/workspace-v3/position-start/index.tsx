@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
+import { useVerifiedRead } from '../directory-reads';
 import { useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
@@ -17,7 +18,8 @@ type StartProps = { businessId?: string; recovery?: never } | { recovery: { canS
 
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
-  const catalog = trpc.opc.catalog.useQuery(undefined, fresh);
+  const warm = useVerifiedRead('catalog') && !!businessId;
+  const catalog = trpc.opc.catalog.useQuery(undefined, { ...fresh, refetchOnMount: !warm && 'always' });
   const start = trpc.opc.start.useMutation({ retry: false });
   const [problem, problemText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   if (!businessId && access.isError) return <button onClick={() => void access.refetch()}>重新核对定位权限</button>;
   if (!businessId && (!access.isFetchedAfterMount || access.isPending)) return <p className={s.checking}>正在核对定位权限…</p>;
   if (!simulation && catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
-  if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
+  if (!simulation && !warm && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
   if (recovery) return <section className={s.recovery} aria-labelledby="position-unavailable">
     <h3 id="position-unavailable">这份定位已不可用，可能已被收回。</h3>
     <p>原来的作品和计划还在原账号里，没有改动。</p>

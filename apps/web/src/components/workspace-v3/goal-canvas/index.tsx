@@ -208,12 +208,13 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
   const { profile, membership } = useGoalReads();
+  const unavailable = membership.isError;
   const [verified, setVerified] = useState({ brand: brand.id, actor: '' });
   const current = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
   const actor = current || (profile.isError && verified.brand === brand.id && profile.data?.id === verified.actor ? verified.actor : '');
   if (verified.actor !== actor || verified.brand !== brand.id) setVerified({ brand: brand.id, actor });
   if (facts.businessId !== brand.id) return null;
-  const paid = !membership.isError && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const paid = !unavailable && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
   return <>
     <div className={workspace.compactOnly}>
       {paid && <WeekRail {...props} />}
@@ -221,7 +222,7 @@ export function GoalCanvas(props: LoopPageProps) {
     </div>
     {profile.isError && <p className={s.profileWarning} role="alert">暂时无法核对个人资料。
       <button className={s.link} onClick={() => void profile.refetch()}>重新读取资料</button></p>}
-    {membership.isError ? <p role="alert">暂时无法核对会员资格。
+    {unavailable ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
         paid || facts.stage ?

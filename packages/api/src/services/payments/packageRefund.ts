@@ -15,7 +15,7 @@ const approvalSchema = z.object({
   idempotencyKey: z.string().optional(), claimedAt: z.string().optional(),
   cash: z.object({ chargeId: z.string(), paymentIntentId: z.string() }),
 });
-type Order = { id: string; user_id: string; payment_channel: string; payment_mode: string;
+type Order = { id: string; user_id: string; subscription_id: string | null; payment_channel: string; payment_mode: string;
   merchant_namespace: string; amount_total: number; currency: string; refund_approval: unknown;
   payment_method: string | null; payment_amount_facts: Array<{ kind?: string; amount?: string; evidence_ref?: string }> | null };
 export type RefundRequest = { orderId: string; ticketId: string; feePermitted: 'confirmed' | 'not_permitted';
@@ -30,7 +30,7 @@ async function rpc(db: Db, name: string, args: Record<string, unknown>) {
 }
 async function loadOrder(db: Pick<Db, 'from'>, orderId: string): Promise<Order> {
   const result = await db.from('payment_orders')
-    .select('id,user_id,payment_channel,payment_mode,merchant_namespace,amount_total,currency,refund_approval,payment_method,'
+    .select('id,user_id,subscription_id,payment_channel,payment_mode,merchant_namespace,amount_total,currency,refund_approval,payment_method,'
       + 'payment_amount_facts')
     .eq('id', orderId).single();
   if (result.error || !result.data) throw new Error('PAY_REFUND_ORDER_UNKNOWN');
@@ -62,11 +62,13 @@ export async function readPackageRefundCash(db: Pick<Db, 'from'>, stripe: Refund
 }
 /** Bind the original recurring invoice to its captured cash before restoring its entitlement. */
 export async function readRecurringRefundCash(db: Pick<Db, 'from'>,
-  stripe: RefundStripe & Pick<Stripe, 'invoicePayments'>, orderId: string, invoice: Stripe.Invoice) {
+  stripe: RefundStripe & Pick<Stripe, 'invoicePayments'>, orderId: string, invoice: Stripe.Invoice,
+  expected: { userId: string; subscriptionId: string; customer: string }) {
   const { order, scope } = await scopedOrder(db, stripe, orderId);
   const invoiceId = await paymentId(db, order);
   const taxMinor = order.payment_method === 'card' ? recordedTax(order, invoiceId) : 0;
-  if (!['card', 'card_cn'].includes(order.payment_method ?? '') || invoice.id !== invoiceId
+  if (order.id !== orderId || order.user_id !== expected.userId || order.subscription_id !== expected.subscriptionId
+    || id(invoice.customer) !== expected.customer || !['card', 'card_cn'].includes(order.payment_method ?? '') || invoice.id !== invoiceId
     || invoice.livemode !== (scope.mode === 'live') || invoice.status !== 'paid'
     || invoice.amount_paid !== order.amount_total + taxMinor || invoice.currency !== order.currency) {
     throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
@@ -78,20 +80,20 @@ export async function readRecurringRefundCash(db: Pick<Db, 'from'>,
     || payment.livemode !== (scope.mode === 'live') || payment.status !== 'paid'
     || id(payment.invoice) !== invoiceId || payment.amount_paid !== invoice.amount_paid
     || payment.currency !== order.currency || !intentId) throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
-  return readCapturedCash(db, stripe, order, scope, intentId, taxMinor);
+  return readCapturedCash(db, stripe, order, scope, intentId, taxMinor, expected.customer);
 }
 async function readCapturedCash(db: Pick<Db, 'from'>, stripe: RefundStripe, order: Order,
-  scope: Awaited<ReturnType<typeof resolveStripeScope>>, intentId: string, taxMinor: number) {
+  scope: Awaited<ReturnType<typeof resolveStripeScope>>, intentId: string, taxMinor: number, customer?: string) {
   const charged = order.amount_total + taxMinor;
   const payment = await stripe.paymentIntents.retrieve(intentId);
   const chargeId = id(payment.latest_charge);
   const live = scope.mode === 'live';
-  if (payment.id !== intentId || payment.livemode !== live || payment.status !== 'succeeded'
+  if (customer && id(payment.customer) !== customer || payment.id !== intentId || payment.livemode !== live || payment.status !== 'succeeded'
     || payment.amount_received !== charged || payment.currency !== order.currency
     || !chargeId) throw new Error('PAY_REFUND_PAYMENT_MISMATCH');
   const charge = await stripe.charges.retrieve(chargeId, { expand: ['balance_transaction'] });
   const balance = charge.balance_transaction;
-  if (charge.id !== chargeId || charge.livemode !== live || !charge.paid || !charge.captured
+  if (customer && id(charge.customer) !== customer || charge.id !== chargeId || charge.livemode !== live || !charge.paid || !charge.captured
     || id(charge.payment_intent) !== intentId || charge.amount !== charged
     || charge.amount_captured !== charged || charge.currency !== order.currency
     || !balance || typeof balance === 'string' || !Number.isSafeInteger(balance.created)) {
