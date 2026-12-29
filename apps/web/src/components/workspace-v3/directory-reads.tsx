@@ -7,9 +7,12 @@ import { liveReviewEnabled, reviewSources } from './delivery/plan';
 import { useWorkspaceHistory } from './workspace-history';
 import type { WorkspaceView } from './workspace-url';
 
+// Use the existing slow batch so an entire directory cannot hold up the first goal.
+const directoryRequest = { context: { workspaceDirectory: true } };
+
 export function useWorkLibrary(editing: boolean) {
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    trpc: directoryRequest, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   // Focus and direct entry can both refresh the library before the final save.
   const wasEditing = useRef(editing);
@@ -35,7 +38,7 @@ export function useReportDraft(draftId: string, version: string, preload = false
   const knownMissing = useVerifiedRead('missing:' + draftKey(draftId, version));
   const warm = verified || (!preload && knownMissing);
   const read = trpc.opc.read.useQuery({ draftId }, {
-    retry: false, gcTime: 0, refetchOnMount: !warm && 'always', retryOnMount: !warm, refetchOnWindowFocus: 'always',
+    trpc: directoryRequest, retry: false, gcTime: 0, refetchOnMount: !warm && 'always', retryOnMount: !warm, refetchOnWindowFocus: 'always',
   });
   const delayed = useDelayedRefresh(read);
   const notFound = read.isError && read.error?.data?.code === 'NOT_FOUND';
