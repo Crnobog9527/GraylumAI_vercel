@@ -50,6 +50,14 @@ const fixture = `
       }},
     }:undefined;
     trpc.useUtils = () => ({client:{library,growth:{
+      targetReceipt:{query:async key => {
+        if (daily && key.publicationId==='old-receipt' && key.workItemId==='old') {
+          return {...key,accountId:'ac',targetId:'t',platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z',contentUnavailable:true};
+        }
+        const row = receipt();
+        if (window.holdReceipt) await new Promise(resolve => { window.releaseReceipt = resolve; });
+        return row;
+      }},
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
         tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
@@ -57,10 +65,10 @@ const fixture = `
     }},growth:{
       summary:{invalidate:async () => update()},
       scheduleRead:{invalidate:async () => update()},
-      targetReceipt:{fetch:async key => daily && key.publicationId==='old-receipt' && key.workItemId==='old'
-        ? {...key,platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z',contentUnavailable:true}
-        : receipt()},
-      canvas:{fetch:async key => canvas(key)},
+      canvas:{fetch:async key => {
+        if (window.holdCanvas) await new Promise(resolve => { window.releaseCanvas = resolve; });
+        return canvas(key);
+      }},
       canvasPreview:{fetch:async work => ({...work,originalTitle:slots()[1].title,previewHash:'hash',targets:[]})}
     }});
     const receipt = () => JSON.parse(sessionStorage.receipt || 'null');
@@ -88,7 +96,7 @@ const fixture = `
       if (command.op === 'save' && command.workItemId === 'new') sessionStorage.body = command.fields.body;
       if (command.op === 'confirm') {
         if (sessionStorage.scenario === 'result') {
-          sessionStorage.receipt = JSON.stringify({platform:'x',publicationId:'pub',revision:1,state:'pending',batch:1,
+          sessionStorage.receipt = JSON.stringify({platform:'x',publicationId:'pub',workItemId:'old',targetId:'x',accountId:'ac',versionId:'v1',revision:1,state:'pending',batch:1,
             kind:'submit',confirmedAt:'2026-12-26',title:'原稿',body:'原文',assets:[]});
           return {publicationId:'pub'};
         }
@@ -102,7 +110,7 @@ const fixture = `
       return command.op === 'derive' ? {workItemId:'new'} : {};
     });
     trpc.growth.previewLegacyWork = query(() => ({mapped:true}));
-    const canvas = ({workItemId}) => ({
+    const initialCanvas = ({workItemId}) => ({
       businessId,workItemId,source:workItemId === 'new' && sessionStorage.child ? source() : null,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
       view:{workItemId,targets:[{platform:'x',targetId:'x',accountId:'ac',form:media || 'article',version:1,state:'draft',
         reason:receipt()?.cancelRequestedAt && receipt()?.state !== 'cancelled' ? 'cancelling'
@@ -112,6 +120,23 @@ const fixture = `
       shared:null,choices:[],details:[{targetId:'x',targetRevision:1,selectedId:'v1',media:[],final:!!sessionStorage.scenario,
         content:{title:'短标题',description:'简介',body:workItemId==='new' ? sessionStorage.body || '新稿' : '原文',assets:[],manual:[],outdated:[]}}]
     });
+    const canvas = key => {
+      const data = initialCanvas(key);
+      const detail = data.details[0];
+      const target = data.view.targets[0];
+      if (window.unavailable) {
+        detail.content = null;
+        detail.canReplaceMedia = window.unavailable === 'media';
+        if (window.unavailable === 'empty') detail.selectedId = target.version = null;
+      }
+      if (window.secondPlatform) {
+        data.view.targets.push({...target,platform:'tiktok',targetId:'t',form:'video'});
+        data.details.push({...detail,targetId:'t'});
+      }
+      if (window.account) target.accountId = window.account;
+      if (window.version) detail.selectedId = window.version;
+      return data;
+    };
     trpc.growth.canvas = query(key => {
       const data = canvas(key);
       if (daily) {
@@ -550,6 +575,111 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
     expect(await page.evaluate('sent.command.assets.map(a=>[a.id,a.order,a.grant??null])'))
       .toEqual(video?[['釉',1,null]]:[['釉',1,null],['泥',2,null]]);
     expect(await page.evaluate('sent.claims.map(c=>c.id)')).toEqual(video?['釉']:['釉','泥']);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 25000);
+
+it.each(['image_text', 'video'])('distinguishes a hidden %s draft from one never written', async form => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(() => { Reflect.set(window, 'unavailable', 'media'); });
+    await page.goto(base + 'works&slot=old&media=' + form);
+    const canvas = page.getByLabel('平台制作画布');
+    const preview = canvas.locator('aside');
+    await ui(preview).toContainText('原稿还在');
+    await ui(preview).not.toContainText('还没有稿件');
+    const documents = canvas.getByRole('link', { name:'资料库 → 我的文档' });
+    await ui(documents).toHaveAttribute('href', '/app/library?tab=documents');
+    await ui(documents).toHaveAttribute('target', '_blank');
+    await ui(canvas).toContainText('改回「自写」');
+    await ui(canvas).toContainText('再刷新画布');
+    await ui(canvas).toContainText('断开账号，仅改用途无法恢复');
+    await ui(canvas).toContainText('撤回授权');
+    await ui(canvas).toContainText('更换或移除素材');
+    const refresh = async (value: string) => {
+      await page.evaluate(next => { Reflect.set(window, 'unavailable', next); }, value);
+      await canvas.getByRole('button', { name:'刷新画布' }).click();
+    };
+    await refresh('');
+    await ui(preview).toContainText('原文');
+    await refresh('source');
+    await ui(preview).toContainText('来源');
+    await ui(preview).not.toContainText('还没有稿件');
+    await ui(canvas).not.toContainText('改回「自写」');
+    await refresh('empty');
+    await ui(preview).toContainText('还没有稿件');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('keeps one lookup across refresh and drops previous receipt content on scope changes', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  const press = (name: string) => page.getByRole('button', { name, exact:true }).click();
+  const panel = page.getByLabel('平台制作画布').locator('aside');
+  try {
+    await page.addInitScript(() => {
+      sessionStorage.receipt = JSON.stringify({
+        workItemId:'old', platform:'x', targetId:'x', accountId:'ac', versionId:'v1', publicationId:'pub',
+        revision:1, state:'pending', batch:1, kind:'submit', confirmedAt:'2026-12-26',
+        title:'薄荷种植记录', body:'窗台上的薄荷长出了新叶。', assets:[],
+      });
+      Object.assign(window, { holdCanvas:true, secondPlatform:true });
+    });
+    await page.goto(base + 'works&slot=old');
+    await press('查看模拟回执');
+    await press('刷新画布');
+    await page.waitForFunction('window.releaseCanvas');
+    await press('查回原结果');
+    await ui(panel).toContainText('画布刷新后将自动查回原结果。');
+    await page.evaluate('window.holdCanvas = false; window.releaseCanvas()');
+    await ui(page.getByText('已读取最新版本。')).toBeVisible();
+    await ui(panel).toContainText('窗台上的薄荷');
+    await page.evaluate('window.holdReceipt = true');
+    await press('查回原结果');
+    await page.waitForFunction('window.releaseReceipt');
+    await page.evaluate(() => {
+      Reflect.set(window, 'holdReceipt', false);
+      const { body, ...rest } = JSON.parse(sessionStorage.receipt);
+      sessionStorage.original = body;
+      sessionStorage.receipt = JSON.stringify({ ...rest, contentUnavailable:true });
+    });
+    await press('刷新画布');
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await page.evaluate('window.releaseReceipt()');
+    await ui(panel).not.toContainText('窗台上的薄荷');
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await page.evaluate(() => {
+      sessionStorage.receipt = JSON.stringify({ ...JSON.parse(sessionStorage.receipt), body:sessionStorage.original, contentUnavailable:false });
+    });
+    await press('刷新画布');
+    await ui(panel).toContainText('窗台上的薄荷');
+    await page.evaluate('window.unavailable = "media"');
+    await press('刷新画布');
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await ui(panel).not.toContainText('窗台上的薄荷');
+    await page.evaluate('window.unavailable = ""');
+    await press('刷新画布');
+    await ui(panel).toContainText('窗台上的薄荷');
+    await press('TikTok · v1');
+    await ui(panel).not.toContainText('窗台上的薄荷');
+    await press('X · v1');
+    await press('查回原结果');
+    await ui(panel).toContainText('窗台上的薄荷');
+    await page.evaluate('window.version = "v2"');
+    await press('刷新画布');
+    await ui(panel).not.toContainText('窗台上的薄荷');
+    await page.evaluate('window.version = "v1"; window.account = "other"');
+    await press('刷新画布');
+    await press('查回原结果');
+    await ui(panel).toContainText('暂时无法查回');
+    await ui(panel).not.toContainText('窗台上的薄荷');
+    await page.evaluate('sessionStorage.work = "new"');
+    await page.goto(base + 'works&slot=first');
+    await ui(page.getByRole('heading', { name:'新作品' })).toBeVisible();
+    await press('查看模拟回执');
+    await press('查回原结果');
+    await ui(panel).toContainText('暂时无法查回');
+    await ui(panel).not.toContainText('窗台上的薄荷');
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 25000);

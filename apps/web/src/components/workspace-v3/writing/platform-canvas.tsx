@@ -85,6 +85,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const reopen = reopenNotice(t);
   const frozen = !!t?.reason || !!t?.basisReview || t?.state === 'position';
   const unavailable = !!d && !!d.selectedId && !d.content;
+  const hiddenDraft = unavailable
+    ? d.canReplaceMedia ? '素材暂不可用，原稿还在。' : video ? '原脚本来源暂不可用。' : '原稿来源暂不可用。'
+    : !t && !shared ? data.reopenShared ? '请先重开共用稿对话。' : '请先核对品牌定位和来源。' : '';
   const needsScript = video && (t ? !value && !d.canReplaceMedia : shared?.needsRoot);
   const disabled = blocked || readOnly || obsolete || frozen || (!t && !shared) || !!needsScript || !!d?.canReplaceMedia;
   const changed = editPatch(draft?.changes ?? {}, value);
@@ -250,7 +253,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const checking = !!t?.confirmation && schedule?.isPending;
   const hasDraft = !!t?.confirmation && !schedule?.isError && schedule?.data?.rows.some(row => row.targetId === t.targetId && row.active);
   const state = t?.reason ? locks[t.reason] : reopen ? '对话已删除' : frozen ? '待核对定位'
-    : d?.content?.outdated.length ? '共用稿已更新'
+    : unavailable ? '暂不可用' : d?.content?.outdated.length ? '共用稿已更新'
     : checking ? '核对日历草案中' : hasDraft ? '有日历草案'
     : t?.confirmation ? '可模拟提交' : d?.final ? '定稿' : value ? '草稿' : '待准备';
   return <section className={w.frame + ' ' + c.editor + ' ' + s.shell} aria-label="平台制作画布">
@@ -304,11 +307,17 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             void perform({ send: async () => { await io.save(input); }, message: '共用稿对话已重开。' });
           }}>确认重开共用稿对话</button>
         </> : <button onClick={() => showTool('平台与版本')}>核对品牌定位和来源</button>}</div>}
-        {unavailable && !frozen && <div className={w.note}>{d.canReplaceMedia
-          ? '原素材权限已变。更换或移除后再取回正文。' : video ? '原脚本来源已不可用，请重新模拟生成。' : '原稿来源已不可用，请重新填写正文。'}
-          {d.canReplaceMedia && <button disabled={blocked || readOnly} onClick={() => execute({ ...command(data),
-            op: 'save', action: d.final ? 'fork' : 'edit', ...ref(d), assets: draft?.assets ?? [], fields: {} },
-          '已另存稿件并更新素材。')}>{draft?.assets?.length ? '确认更换素材' : '移除失效素材并另存'}</button>}
+        {unavailable && !reopen && <div className={w.note}>
+          <strong>{hiddenDraft}</strong>
+          {d.canReplaceMedia ? <>
+            <p>如果只是误改了用途，请到「<a href="/app/library?tab=documents"
+              style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}
+              target="_blank" rel="noopener noreferrer">资料库 → 我的文档</a>」改回「自写」，再刷新画布可恢复原稿。</p>
+            <p>如果已撤回授权或断开账号，仅改用途无法恢复。{!frozen && !readOnly && '也可以更换或移除素材后另存。'}</p>
+            {!frozen && !readOnly && <button disabled={blocked} onClick={() => execute({ ...command(data),
+              op: 'save', action: d.final ? 'fork' : 'edit', ...ref(d), assets: draft?.assets ?? [], fields: {} },
+            '已另存稿件并更新素材。')}>{draft?.assets?.length ? '确认更换素材' : '移除失效素材并另存'}</button>}
+          </> : !frozen && !readOnly && (video ? '请重新模拟生成。' : '请重新填写正文。')}
         </div>}
         {!!d?.content?.outdated.length && !frozen && <p className={w.note}>
           共用稿已换版，请核对{d.content.outdated.map(f => labels[f]).join('、')}。{d.final ? '请先另起新版。' : '请在同步中选择采用或保留。'}</p>}
@@ -317,7 +326,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             { copy: '复制选题', angle: '换角度', split: '拆成新选题' }[data.source.action]}</p>}
           <p>{data.originalTitle}</p>{data.direction && <small>{data.direction}</small>}
         </Node>
-        <Node mode={mode} number={2} summary={text('title') || '标题和简介'} status={reopen ? '等待重开' : text('title') ? '已填写' : '待填写'}>
+        <Node mode={mode} number={2} summary={text('title') || '标题和简介'}
+          status={reopen ? '等待重开' : unavailable ? '暂不可用' : text('title') ? '已填写' : '待填写'}>
           <label>标题<input aria-label="标题" disabled={disabled} maxLength={160} value={text('title')}
             placeholder={reopen ? '重开对话后查看' : data.title}
             onChange={e => update({ title: e.target.value })}/></label>
@@ -346,12 +356,12 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
           }}>按{t ? '平台' : '品牌'}定位模拟生成脚本</button> :
             <label>{video ? '脚本' : '正文'}<textarea aria-label={video ? '脚本' : '正文'} rows={7} disabled={disabled} value={text('body')} maxLength={20000}
               onChange={e => update({ body: e.target.value })}
-              placeholder={reopen ? '请先重开对话' : '写下这版要说的话…'}/></label>}
+              placeholder={reopen ? '请先重开对话' : hiddenDraft || '写下这版要说的话…'}/></label>}
           {t?.form === 'image_text' && <fieldset disabled={blocked || readOnly || frozen || obsolete}>
             <Media picker={picker} detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>}
         </Node>
         {video && <Node mode={mode} number={4} summary="使用已有成片" status="可跳过"/>}
-        {video && t && <Node mode={mode} number={5} summary="成片" status={assets.length ? '已选成片' : '待补成片'}>
+        {video && t && <Node mode={mode} number={5} summary="成片" status={assets.length ? '已选成片' : d.canReplaceMedia ? '暂不可用' : '待补成片'}>
           <fieldset disabled={blocked || readOnly || frozen || obsolete || !!needsScript}>
             <Media picker={picker} detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>
         </Node>}
@@ -373,7 +383,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             <h3>{name}预览<small>{draft ? '含未保存修改' : '已存内容'}{badge}</small></h3>
             {reopen ? <p className={w.note}>{reopen}</p> : <article className={s.text}>
               <b>{text('title') || data.title}</b><p>{text('description')}</p>
-              <p>{text('body') || '还没有稿件'}</p>{assets.map(v => <p key={v.id}>{v.order}. {
+              <p>{text('body') || hiddenDraft || '还没有稿件'}</p>{assets.map(v => <p key={v.id}>{v.order}. {
                 v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材'}</p>)}</article>}
             {!t && shared && <p>正文 · {shared.bodyVersion ?? 0} 版　包装 · {shared.copyVersion ?? 0} 版</p>}
             {!!d?.content?.manual.length && <p>保留手改 · {d.content.manual.map(f => labels[f]).join('、')}</p>}
@@ -390,7 +400,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
           </div>
           {tab === '同步' && (readOnly || blocked || dirty ? <p>只读或有未保存的修改。请保存或放弃后再同步。</p> :
             <Sync key={generation} {...{ data, execute }}/>)}
-          {tab === '回执' && <Receipts key={generation} focus={focus?.panel === 'receipt' ? focus : undefined}
+          {tab === '回执' && <Receipts key={[id, t?.platform, t?.accountId, d?.selectedId, focus?.publicationId].join(':')}
+            generation={generation} refreshing={busy || basisBusy} stale={stale}
+            focus={focus?.panel === 'receipt' && (focus.platform === 'all' || focus.platform === t?.platform) ? focus : undefined}
             readOnly={readOnly || blocked} data={data} io={io} decide={(r, event) => {
             if (blocked) return;
             const input = { ...keyOf(data), requestId: crypto.randomUUID(), publicationId: r.publicationId, revision: r.revision };

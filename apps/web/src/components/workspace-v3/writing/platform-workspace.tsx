@@ -54,7 +54,8 @@ function useCanvasIO(businessId: string): CanvasIO {
     history: input => utils.platformHistory.fetch(input, fresh),
     compare: input => utils.basisDetail.fetch(input, fresh),
     attempts: input => utils.targetAttempts.fetch(input, fresh),
-    receipt: input => utils.targetReceipt.fetch(input, fresh),
+    // A post-refresh lookup must not join a request started before permissions changed.
+    receipt: input => client.growth.targetReceipt.query(input),
     preview: input => utils.canvasPreview.fetch(input, fresh),
     save: input => save.mutateAsync(input),
     create: input => create.mutateAsync(input),
