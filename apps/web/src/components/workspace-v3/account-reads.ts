@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useCreditsBalance } from '@/hooks/use-credits';
 import { statusOf } from '@/trpc/read-retry';
 import { trpc } from '@/trpc/client';
 
@@ -25,7 +26,7 @@ export function useDelayedRefresh(query: {
 
 // Mount alongside the plan, before its loading boundary. The observers belong to
 // this visit only. A previous visit's cached result is not proof of access.
-export function useAccountReads() {
+export function useAccountReads(admitted: boolean) {
   const entitlements = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, refetchInterval: 60_000 });
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
@@ -34,7 +35,9 @@ export function useAccountReads() {
   const memberDelayed = useDelayedRefresh(entitlements);
   // Keep every consumer, including the draft report editor, on the same verified result.
   const membership = memberDelayed ? { ...entitlements, isError: false as const } : entitlements;
-  return { membership, profile, brands, grant, memberDelayed };
+  const checked = membership.isFetchedAfterMount && !membership.isError && !!membership.data;
+  const credits = useCreditsBalance({ requireFresh: true, warn: admitted && checked });
+  return { membership, profile, brands, grant, memberDelayed, checked, credits };
 }
 
 export const AccountReads = createContext<ReturnType<typeof useAccountReads> | null>(null);

@@ -7,9 +7,9 @@ import { liveReviewEnabled, reviewSources } from './delivery/plan';
 import { useWorkspaceHistory } from './workspace-history';
 import type { WorkspaceView } from './workspace-url';
 
-export function useWorkLibrary(enabled: boolean, editing: boolean) {
+export function useWorkLibrary(editing: boolean) {
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    enabled, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   // Focus and direct entry can both refresh the library before the final save.
   const wasEditing = useRef(editing);
@@ -54,8 +54,8 @@ export function useReportDraft(draftId: string, version: string, preload = false
 }
 
 type WarmProps = { visit: string; ready: (id: string) => () => void };
-function WarmDraft({ visit, ready, drafts, version }: WarmProps & {
-  drafts: { draftId: string }[]; version: string;
+function WarmDraft({ visit, ready, drafts, version, first = false, wait = false }: WarmProps & {
+  drafts: { draftId: string }[]; version: string; first?: boolean; wait?: boolean;
 }) {
   const [{ draftId }, ...rest] = drafts;
   const id = draftKey(draftId, version);
@@ -64,8 +64,10 @@ function WarmDraft({ visit, ready, drafts, version }: WarmProps & {
   useLayoutEffect(() => {
     if (done && (!read.isError || notFound || delayed)) return ready(notFound ? 'missing:' + id : id);
   }, [done, id, ready, read.isError, notFound, delayed]);
-  if (!done || !rest.length || match) return null;
-  return <WarmDraft key={rest[0].draftId} visit={visit} ready={ready} drafts={rest} version={version} />;
+  // The list is ordered by id, not by publication. Overlap only the first two
+  // candidates. Never scan further until both have finished without a match.
+  if (wait || (!first && !done) || !rest.length || match) return null;
+  return <WarmDraft key={rest[0].draftId} visit={visit} ready={ready} drafts={rest} version={version} wait={!done} />;
 }
 
 const reviewKey = (ids: string[]) => 'review:' + ids.join(',');
@@ -103,10 +105,10 @@ function WarmCatalog({ visit, ready }: WarmProps) {
 }
 
 export function DirectoryReads({ facts, view, visit, children }: {
-  facts: GrowthSummary; view: WorkspaceView; visit: string; children: ReactNode;
+  facts?: GrowthSummary; view: WorkspaceView; visit: string; children: ReactNode;
 }) {
   const { search } = useWorkspaceHistory();
-  const { businessId } = facts;
+  const businessId = view.brand.id;
   const { brands, membership } = useGoalReads();
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
   const brand = brands.isFetchedAfterMount && !brands.isError
@@ -122,12 +124,12 @@ export function DirectoryReads({ facts, view, visit, children }: {
     });
   }, []);
   // Leave an open review's pinned publication list and retry command alone.
-  const ids = liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
+  const ids = facts && liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
     ? reviewSources(facts, view.platform).filter(x => !x.pub.simulated).map(x => x.pub.id) : [];
   return <Verified.Provider value={verified}><RememberReview.Provider value={ready}>
-    {brand && !version && !brand.drafts.length && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
-    {brand && (version ? paid : !facts.stage) && brand.drafts.length > 0 &&
-      <WarmDraft key={draftKey(brand.drafts[0].draftId, version ?? '')}
+    {brand && !version && !brand.drafts.length && facts && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
+    {brand && (version ? paid : facts && !facts.stage) && brand.drafts.length > 0 &&
+      <WarmDraft first key={draftKey(brand.drafts[0].draftId, version ?? '')}
         drafts={version ? brand.drafts : brand.drafts.slice(0, 1)} version={version ?? ''} visit={visit} ready={ready} />}
     {!!ids.length && <WarmReview key={reviewKey(ids)} businessId={businessId} publicationIds={ids} visit={visit} />}
     {children}

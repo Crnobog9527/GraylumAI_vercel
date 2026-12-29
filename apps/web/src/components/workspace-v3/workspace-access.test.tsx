@@ -9,12 +9,17 @@ const { access, summary } = vi.hoisted(() => ({ access: vi.fn(), summary: vi.fn(
 vi.mock('@/trpc/client', () => ({ trpc: { workspaceV3: { access: { useQuery: access }, summary: { useQuery: summary } } } }));
 vi.mock('next/dynamic', () => ({ default: () => () => <p>workspace</p> }));
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND'); } }));
-vi.mock('@/components/opc/signed-in-shell', () => ({ SignedInShell: () => <p>loading</p> }));
+vi.mock('./account-reads', async importOriginal => ({
+  ...await importOriginal<typeof import('./account-reads')>(),
+  useAccountReads: () => ({ membership: {}, checked: true }),
+}));
+vi.mock('./workspace-loading', () => ({ WorkspaceLoading: () => <p>loading</p> }));
 vi.mock('./workspace-history', () => ({ useWorkspaceHistory: () => ({ search: '' }) }));
 vi.mock('./workspace-shell', () => ({ WorkspaceShell: () => <p>private brand</p> }));
 
 it('does not reuse a cached grant while checking again or after a failed check', () => {
   const cached = { data: { enabled: true }, isFetchedAfterMount: false };
+  summary.mockReturnValue({ isPending: true });
   access.mockReturnValue(cached);
   expect(render(<WorkspaceGate />)).toContain('loading');
   expect(render(<TryWorkspaceLink />)).toBe('');
@@ -31,11 +36,11 @@ it('does not reuse a cached grant while checking again or after a failed check',
 it('hides previous data on a new mount and after an unsuccessful refresh', () => {
   const cached = { data: { source: 'live' }, isFetchedAfterMount: false };
   summary.mockReturnValue(cached);
-  expect(render(<WorkspaceData />)).toContain('loading');
+  expect(render(<WorkspaceData summary={summary()} sample={false} />)).toContain('loading');
   summary.mockReturnValue({ ...cached, isFetchedAfterMount: true, isError: true, error: { data: { httpStatus: 403 } } });
-  expect(() => render(<WorkspaceData />)).toThrow('NOT_FOUND');
+  expect(() => render(<WorkspaceData summary={summary()} sample={false} />)).toThrow('NOT_FOUND');
   summary.mockReturnValue({ ...cached, isFetchedAfterMount: true, isError: true, error: new Error('offline') });
-  const failed = render(<WorkspaceData />);
+  const failed = render(<WorkspaceData summary={summary()} sample={false} />);
   expect(failed).not.toContain('private brand');
   expect(failed).toContain('重试');
   expect(failed).toContain('href="/app"');

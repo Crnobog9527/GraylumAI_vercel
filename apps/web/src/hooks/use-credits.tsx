@@ -153,22 +153,25 @@ export function getWarningBorderColor(level: WarningLevel): string {
 /**
  * 获取积分余额
  */
-export function useCreditsBalance(options?: { enabled?: boolean }) {
+export function useCreditsBalance(options?: { enabled?: boolean; requireFresh?: boolean; warn?: boolean }) {
   const query = trpc.credits.getBalance.useQuery(undefined, {
     enabled: options?.enabled ?? true,
+    ...(options?.requireFresh && { refetchOnMount: 'always' as const }),
     staleTime: 30 * 1000, // 30秒内不重新请求
     refetchOnWindowFocus: true, // 窗口聚焦时刷新
   });
 
+  const checking = options?.requireFresh && !query.isFetchedAfterMount;
   const balanceState = deriveCreditsBalanceState({
-    data: query.data,
+    data: checking ? undefined : query.data,
     error: query.error,
-    isLoading: query.isLoading,
+    isLoading: checking || query.isLoading,
   });
   useEffect(() => {
+    if (options?.warn === false) return;
     const message = lowChatWarning(balanceState, claimWarning);
     if (message) toast.warning(message, { id: 'low-chat-credits' });
-  }, [balanceState]);
+  }, [balanceState, options?.warn]);
   const refreshBalance = useCallback(async (): Promise<CreditsBalanceState> => {
     try {
       const result = await query.refetch();
