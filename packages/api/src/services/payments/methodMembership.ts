@@ -6,7 +6,8 @@ import { methodCheckoutMethods, methodCheckoutReady } from './methodCheckoutGate
 import { refreshStripeTestClockUser } from './stripeTestClock';
 import { readFounderStatus } from '../founder/member';
 
-type PaidMembership = { snapshotPrice?: string | null; recurringPrice?: string | null;
+type PaidMembership = { snapshotCredits?: number | null; snapshotBonus?: number | null;
+  snapshotPrice?: string | null; recurringPrice?: string | null;
   pricingVersion?: number | null; id: string; subscription_id: string; purchase_membership_level: string; payment_method: string;
   payment_channel: string; auto_renew: boolean | null; entitlement_start: string; entitlement_end: string; offer_kind: string;
   billing_cycle: string; provider_payment_method?: string | null };
@@ -14,6 +15,14 @@ type SubscriptionState = { id: string; status: string; cancel_at_period_end: str
   method_cancel_requested_at: string | null; method_cancel_confirmed_at: string | null;
   current_period_end?: string; credit_release_terminated_at?: string | null };
 const GRACE_MS = 24 * 3600 * 1000;
+
+// Match the credit grant (0211): monthly bonus only, annual remainder in the first periods.
+function contractCredits(cycle: string, credits?: number | null, bonus?: number | null) {
+  if (credits == null || !Number.isSafeInteger(credits) || credits < 0) return null;
+  if (cycle === 'yearly') return { monthly: Math.floor(credits / 12), extraMonths: credits % 12 };
+  if (cycle !== 'monthly' || bonus == null || !Number.isSafeInteger(bonus) || bonus < 0) return null;
+  return { monthly: credits + bonus, extraMonths: 0 };
+}
 
 /** Read-only member-page projection. Orders remain the authority for paid access; a pending
  * checkout or provider subscription status alone cannot grant membership. Founder capacity is
@@ -29,6 +38,7 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
       'id', 'subscription_id', 'purchase_membership_level', 'payment_method', 'payment_channel', 'auto_renew',
       'entitlement_start', 'entitlement_end', 'offer_kind', 'billing_cycle', 'provider_payment_method',
       'pricingVersion:purchase_snapshot->pricingVersion', 'snapshotPrice:purchase_snapshot->>price',
+      'snapshotCredits:purchase_snapshot->credits', 'snapshotBonus:purchase_snapshot->bonus_credits',
       'recurringPrice:checkout_request->providerRequest->priceSnapshot->>amount',
     ].join(',')).eq('user_id', userId).eq('payment_mode', mode)
       .eq('item_type', 'membership_plan').eq('qualification_state', 'sold')
@@ -94,12 +104,12 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
   };
   const paid = recent.filter(row => (!clockTimes.has(row.id) || Date.parse(row.entitlement_start) <= asOf(row))
     && (Date.parse(row.entitlement_end) > asOf(row) || inGrace(row)));
-  const memberships = paid.map(({ snapshotPrice, recurringPrice, ...row }) => {
+  const memberships = paid.map(({ snapshotPrice, recurringPrice, snapshotCredits, snapshotBonus, ...row }) => {
     // Stripe keeps the pre-coupon list price. Waffo stores the first charge and the recurring price separately.
     const price = row.payment_channel === 'waffo' && row.offer_kind === 'gold_first30' && row.auto_renew
       ? recurringPrice : snapshotPrice;
     const contractPriceUsd = price && /^\d+(?:\.\d{1,2})?$/.test(price) && Number(price) > 0 ? Number(price) : null;
-    return { ...row, contractPriceUsd,
+    return { ...row, contractPriceUsd, contractCredits: contractCredits(row.billing_cycle, snapshotCredits, snapshotBonus),
       // Legacy one-time renewals use the standard v1 schedule even after a catalog cutover.
       ...(row.pricingVersion === null && !row.auto_renew ? {
         renewalPrice: row.purchase_membership_level === 'gold' ? { monthly: 69, yearly: 621 } : { monthly: 29, yearly: 279 },
@@ -149,19 +159,20 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
   const sold = founderOrders.data.filter(row => row.qualification_state === 'sold').length;
   if (occupied > 50) throw new Error('PAY_WAFFO_FOUNDER_CAPACITY_CONFLICT');
   const checkoutMethods = methodCheckoutMethods(env, routes);
-  let founderRenewal: { itemId: string; subscriptionId: string; eligibleUntil: string } | null = null;
+  let founderRenewal: { itemId: string; subscriptionId: string; eligibleUntil: string; contractCredits: ReturnType<typeof contractCredits> } | null = null;
   // Wallet founders renew manually. Project the already-approved 7-day renewal window on the exact
   // staging deployment; the checkout admission RPC remains the authority when the button is used.
   if (checkoutMethods.length > 0) {
     const status = await readFounderStatus(db, userId);
     if ((status.state === 'active' || status.state === 'grace') && status.orderId) {
-      const source = await db.from('payment_orders').select('item_id,subscription_id,payment_method,payment_channel,offer_kind,auto_renew')
+      const source = await db.from('payment_orders')
+        .select('item_id,subscription_id,payment_method,payment_channel,offer_kind,auto_renew,snapshotCredits:purchase_snapshot->credits')
         .eq('id', status.orderId).eq('user_id', userId).eq('payment_mode', mode)
         .eq('status', 'completed').eq('payment_status', 'paid').eq('qualification_state', 'sold')
         .not('fulfilled_at', 'is', null).maybeSingle();
       if (source.error) throw new Error('PAY_WAFFO_MEMBERSHIP_UNAVAILABLE');
       const order = source.data as { item_id?: unknown; subscription_id?: unknown; payment_method?: unknown;
-        payment_channel?: unknown; offer_kind?: unknown; auto_renew?: unknown } | null;
+        payment_channel?: unknown; offer_kind?: unknown; auto_renew?: unknown; snapshotCredits?: number | null } | null;
       if (order && (order.payment_channel === 'waffo' && (order.auto_renew === false || status.state === 'grace')
         || order.payment_channel === 'stripe' && ['wechat_pay', 'alipay'].includes(String(order.payment_method)))
         && ['founder', 'founder_renewal'].includes(String(order.offer_kind))
@@ -170,7 +181,8 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
         if (deadline.error) throw new Error('PAY_WAFFO_MEMBERSHIP_UNAVAILABLE');
         const eligibleUntil = typeof deadline.data === 'string' ? new Date(deadline.data) : null;
         if (eligibleUntil && Number.isFinite(eligibleUntil.getTime()) && eligibleUntil.getTime() > now) {
-          founderRenewal = { itemId: order.item_id, subscriptionId: order.subscription_id, eligibleUntil: eligibleUntil.toISOString() };
+          founderRenewal = { itemId: order.item_id, subscriptionId: order.subscription_id, eligibleUntil: eligibleUntil.toISOString(),
+            contractCredits: contractCredits('yearly', order.snapshotCredits) };
         }
       }
     }

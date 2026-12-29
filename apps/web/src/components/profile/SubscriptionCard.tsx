@@ -57,6 +57,19 @@ function generateDefaultFeatures(plan: { level: string; credits?: { monthly?: nu
   return features;
 }
 
+// Legacy grants belong to the order. Account history access follows the currently effective tier.
+function legacyFeatures(credits: MethodMembershipRow['contractCredits'], days?: number) {
+  const features: string[] = [];
+  if (credits) {
+    const base = credits.monthly.toLocaleString('zh-CN');
+    features.push(credits.extraMonths
+      ? `前 ${credits.extraMonths} 个月每月 ${(credits.monthly + 1).toLocaleString('zh-CN')} 积分，其余每月 ${base} 积分`
+      : `${base} 积分／月`);
+  }
+  if (days && days > 0) features.push(`${days} 天账号数据`);
+  return features;
+}
+
 // 会员订阅卡片：购买和升级走 payments.methodCheckout（PAY-STRIPE-MP 第 5 步），付款后返回由 syncCheckoutSession 核对。
 export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: { user: MockUser }) {
   const router = useRouter();
@@ -355,9 +368,13 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
           const action = checkout.open ? actionFor(plan.id, billingCycle) : null;
           const planMethods = action?.kind === 'wallet_renewal' && checkout.entry?.purchaseChannel !== 'waffo'
             ? methods.filter(method => method === 'wechat_pay' || method === 'alipay') : methods;
-          return <MembershipPlanCard key={plan.id} plan={plan} billingCycle={billingCycle}
-            legacyMember={v2 && current && current.pricingVersion !== 2 && current.purchase_membership_level === plan.level
-              ? current : null}
+          // Renewals append to the latest paid wallet term. Founders can renew even after that term expires.
+          const source = action?.kind === 'wallet_renewal' ? walletRenewal : current;
+          const legacyMember = v2 && source && source.pricingVersion !== 2 && source.purchase_membership_level === plan.level ? source : null;
+          const legacy = v2 && action?.kind === 'founder_renewal' ? checkout.entry?.founderRenewal : legacyMember;
+          const days = !entitlements.isError && entitlements.data?.level === plan.level ? entitlements.data.ownDataWindowDays : undefined;
+          return <MembershipPlanCard key={plan.id} billingCycle={billingCycle} legacyMember={legacyMember}
+            plan={legacy ? { ...plan, features: legacyFeatures(legacy.contractCredits, days) } : plan}
             action={action} taxNote={checkout.entry?.waffoPrimary ? '税费另计，以结账页为准'
               : planMethods.length > 0 ? methodTaxSummary(planMethods, checkout.entry?.purchaseChannel) : null}
             oneTime={checkout.entry?.purchaseChannel === 'waffo' && !checkout.entry.waffoPrimary}

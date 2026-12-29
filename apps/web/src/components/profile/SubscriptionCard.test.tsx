@@ -61,6 +61,8 @@ const plan = {
   highlight: true,
   checkoutReady: { monthly: true, yearly: true },
 };
+const v2Pro = { ...plan, pricingVersion: 2, price: { monthly: 199, yearly: 1990 },
+  features: ['10000 积分／月', '10 分钟数字人／月，当月清零', '30 天账号数据'] };
 const ROUTES = { version: 7, card: { enabled: true }, card_cn: { enabled: true },
   wechat_pay: { enabled: false, annualVerified: false }, alipay: { enabled: false, annualVerified: false } };
 const ENTRY = { mode: 'test', routes: ROUTES, checkoutReady: true, termsVersion: 'terms-v3', goldFirstMonthEligible: false,
@@ -108,6 +110,52 @@ describe('SubscriptionCard catalog availability', () => {
     }
     componentState.plansQuery = queryState({ data: [plan] });
     expect(renderSubscription()).not.toContain('你的续费价');
+  });
+
+  it.each(['card', 'wechat_pay', 'alipay'])('shows legacy Pro benefits and price together for %s', payment_method => {
+    const row = { subscription_id: 'sub', purchase_membership_level: 'pro', payment_method, payment_channel: 'stripe',
+      billing_cycle: 'monthly', offer_kind: 'standard', entitlement_end: '2099-01-01T00:00:00Z', auto_renew: payment_method === 'card',
+      contractPriceUsd: 29, pricingVersion: null, renewalPrice: { monthly: 29, yearly: 279 }, contractCredits: { monthly: 3480, extraMonths: 0 } };
+    componentState.plansQuery = queryState({ data: [v2Pro] });
+    componentState.entitlementsQuery = queryState({ data: { level: 'pro', ownDataWindowDays: 27 } });
+    componentState.membershipQuery = queryState({ data: { ...ENTRY, memberships: [row], checkoutMethods: [payment_method],
+      routes: { ...ROUTES, [payment_method]: { enabled: true, annualVerified: true } } } });
+    const card = renderSubscription().split('data-testid="profile-membership-plan-pro"')[1].split('</button>')[0].replace(/<[^>]+>/g, '');
+    expect(card).toContain(payment_method === 'card' ? '当前方案' : '提前续买一个月');
+    expect(card).toContain('$29/月');
+    expect(card).toContain('3,480 积分／月');
+    expect(card).toContain('27 天账号数据');
+    expect(card).not.toMatch(/10,?000|数字人|30 天账号数据/);
+  });
+
+  it('shows the yearly grant split without inferring access from another tier or copying the new catalog', () => {
+    componentState.plansQuery = queryState({ data: [v2Pro] });
+    componentState.entitlementsQuery = queryState({ data: { level: 'gold', ownDataWindowDays: 90 } });
+    const render = (contractCredits: unknown) => {
+      componentState.membershipQuery = queryState({ data: { ...ENTRY, memberships: [{ subscription_id: 'sub',
+        purchase_membership_level: 'pro', payment_method: 'card', billing_cycle: 'yearly', offer_kind: 'standard',
+        entitlement_end: '2099-01-01T00:00:00Z', auto_renew: true, pricingVersion: null, contractPriceUsd: 279, contractCredits }] } });
+      return renderSubscription().split('data-testid="profile-membership-plan-pro"')[1].split('</button>')[0].replace(/<[^>]+>/g, '');
+    };
+    const card = render({ monthly: 4020, extraMonths: 5 });
+    expect(card).toContain('$279/年');
+    expect(card).toContain('前 5 个月每月 4,021 积分，其余每月 4,020 积分');
+    expect(card).not.toMatch(/10,?000|数字人|账号数据/);
+    expect(render(null)).not.toMatch(/10,?000|数字人|账号数据/);
+  });
+
+  it('keeps catalog benefits for new members, visitors and the old catalog', () => {
+    const row = { subscription_id: 'sub', purchase_membership_level: 'pro', payment_method: 'card',
+      billing_cycle: 'monthly', entitlement_end: '2099-01-01T00:00:00Z', auto_renew: true, pricingVersion: 2 };
+    componentState.plansQuery = queryState({ data: [v2Pro] });
+    for (const memberships of [[], [row]]) {
+      componentState.entitlementsQuery = queryState({ data: { level: memberships.length ? 'pro' : 'free' } });
+      componentState.membershipQuery = queryState({ data: { ...ENTRY, memberships } });
+      for (const line of v2Pro.features) expect(renderSubscription()).toContain(line);
+    }
+    componentState.plansQuery = queryState({ data: [plan] });
+    componentState.membershipQuery = queryState({ data: { ...ENTRY, memberships: [{ ...row, pricingVersion: null }] } });
+    expect(renderSubscription()).toContain('API plan feature');
   });
 
   it('never substitutes a new catalog price for an unknown contract or promises a stopped renewal', () => {
@@ -617,10 +665,31 @@ describe('membership page in a local browser', () => {
     } finally { await page.close(); }
   }, 30_000);
 
+  it.each(['wechat_pay', 'alipay'])('uses old grants for %s annual renewals, including the founder renewal window', async method => {
+    const plans = [v2Pro, { ...gold, pricingVersion: 2, price: { monthly: 599, yearly: 5990 },
+      features: ['30000 积分／月', '30 分钟数字人／月'] }];
+    const membership = { ...ENTRY, checkoutMethods: [method], routes: { ...ROUTES, [method]: { enabled: true, annualVerified: true } },
+      memberships: [{ ...proMember, payment_method: method, payment_channel: 'stripe', auto_renew: false, pricingVersion: null,
+        renewalPrice: { monthly: 29, yearly: 279 }, contractCredits: { monthly: 3480, extraMonths: 0 } }] };
+    for (const founder of [false, true]) {
+      const { page, errors } = await open({ level: founder ? 'gold' : 'pro', plans, membership: founder ? { ...membership, memberships: [],
+        founderRenewal: { itemId: 'plan-gold', subscriptionId: 'founder-sub', eligibleUntil: '2099-01-08T00:00:00Z',
+          contractCredits: { monthly: 8970, extraMonths: 0 } } } : membership });
+      try {
+        await page.getByRole('radio', { name: '按年' }).click();
+        const card = page.getByTestId(founder ? 'profile-membership-plan-gold' : 'profile-membership-plan-pro');
+        await browserExpect(card).toContainText(founder ? '$496/年' : '$279/年');
+        await browserExpect(card).toContainText(founder ? '8,970 积分／月' : '3,480 积分／月');
+        await browserExpect(card).not.toContainText(/数字人|[13]0,?000 积分/);
+        expect(errors).toEqual([]);
+      } finally { await page.close(); }
+    }
+  }, 30_000);
+
   it('keeps the old Pro renewal fixed while switching the Gold upgrade to yearly', async () => {
-    const plans = [{ ...plan, pricingVersion: 2, price: { monthly: 199, yearly: 1990 } },
+    const plans = [v2Pro,
       { ...gold, pricingVersion: 2, price: { monthly: 599, yearly: 5990 } }];
-    const membership = { ...ENTRY, memberships: [{ ...proMember, pricingVersion: null, contractPriceUsd: 29 }] };
+    const membership = { ...ENTRY, memberships: [{ ...proMember, pricingVersion: null, contractPriceUsd: 29, contractCredits: { monthly: 3480, extraMonths: 0 } }] };
     const { page, errors } = await open({ level: 'pro', plans, membership });
     try {
       const pro = page.getByTestId('profile-membership-plan-pro');
@@ -632,6 +701,8 @@ describe('membership page in a local browser', () => {
       await page.getByRole('radio', { name: '按年' }).click();
       await browserExpect(pro).toContainText('$29/月');
       await browserExpect(pro).not.toContainText('$1,990');
+      await browserExpect(pro).toContainText('3,480 积分／月');
+      await browserExpect(pro).not.toContainText(/10,?000|数字人/);
       await browserExpect(upgrade).toContainText('$5,990');
       await upgrade.getByRole('button', { name: '升级到 Gold' }).click();
       const dialog = page.getByTestId('method-checkout-dialog');
