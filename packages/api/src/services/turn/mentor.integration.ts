@@ -186,7 +186,7 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string; transport: typeof fetch; moduleId?: string;
   organizeAfter?: boolean; newWork?: NewWork; answer?: { sourceSeq: number; optionIndex?: number }; research?: MentorDeps['research'];
   researchRefreshId?: string; afterPrepare?: () => Promise<void>; resumeOf?: number; onClose?: OnClose; continueOf?: number;
-  images?: string[]; requestId?: string }) {
+  images?: string[]; requestId?: string; coach?: import('../coachAccess').AdmittedCoach }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -202,7 +202,7 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
   await withCatalogRequest(() => input.resumeOf ? runResumedTurn(deps, { actorId: f.actor, sessionId: f.session, requestId: randomUUID(),
     resumeOf: input.resumeOf }, e => events.push(e)) : runMentorTurn(deps,
     { actorId: f.actor, sessionId: f.session, requestId: input.requestId ?? randomUUID(), moduleId: input.moduleId ?? f.moduleId, stepId: 'step-0',
-      text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
+      coach: input.coach, text: input.text, organizeAfter: input.organizeAfter ?? true, ...(input.answer ? { answer: input.answer } : {}),
       ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
       ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) },
     e => events.push(e)));
@@ -1301,7 +1301,7 @@ it('RUNTIME: Owner 2026-11-28: a fetched candidate off the confirmed niche is sa
 }, 120000);
 
 // A turn whose discovery round its limit stops (it goes on in the next reply); the coach's prose after the search is `said`.
-async function stoppedRound(said: string) {
+async function stoppedRound(said: string, manual = false) {
   const f = await setup();
   await researchOn();
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
@@ -1329,10 +1329,27 @@ async function stoppedRound(said: string) {
     } } as unknown as VendorCalls };
   const discover = (args: unknown, reply = 'Still searching.') => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', 'benchmark_discover', args) : prose('gen-reply-' + n, reply));
-  const second = await turn(f, { text: 'Go on', transport: discover({ keywordConfirmationId: confirmationId, platforms: ['tiktok'], discoveryId: null },
+  const draft = await opcService(f.user, f.admin, undefined, f.actor).read(f.draftId);
+  const second = await turn(f, { text: 'Go on', coach: manual ? { draftId:f.draftId, projectId:draft.projectId,
+    businessId:randomUUID(), roundId:draft.roundId, version:draft.snapshot.steps['step-0'].version, phase:'diagnosis' } : undefined,
+    transport: discover({ keywordConfirmationId: confirmationId, platforms: ['tiktok'], discoveryId: null },
     said).fn, research: stub });
   return { f, second, discover, stub, calls };
 }
+
+it('RUNTIME: a paused workspace search keeps the answer and replaces the automatic continuation promise', async () => {
+  const { f, second } = await stoppedRound('已经找到两家店。下一条回复会自动接着搜。建议先拍取货过程。',true);
+  expect(second.events.some(e => e.type === 'research_continue')).toBe(true);
+  const shown = second.events.filter(e=>e.type==='text').map(e=>e.delta).join('');
+  const saved = (await db.query("select content from session_messages where session_id=$1 and role='assistant' order by seq desc limit 1",
+    [f.session])).rows[0].content as string;
+  for (const text of [shown, saved]) {
+    expect(text).toContain('已经找到两家店。');
+    expect(text).toContain('建议先拍取货过程。');
+    expect(text).not.toContain('自动接着搜');
+    expect(text).toMatch(/消耗积分|costs credits|消耗積分/);
+  }
+});
 
 it('RUNTIME: CORE-PATH-V2 V2-5c: a discovery round stopped by its limit is continued by the next turn without paying for its searches again', async () => {
   // pay4 2026-11-27 seq 26 (its last two sentences): the coach told the user to reply "继续" although the page goes on by itself.
@@ -1788,13 +1805,15 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
     expect((await f.steps())['step-0'].information.platforms.value).toBe('TikTok');
     const service = opcService(f.user, f.admin, undefined, f.actor);
     const upstream:Record<string, number> = {};
-    for (const stepId of ['step-0','step-1','step-2']) {
-      if (stepId === 'step-1') {
+    let corrected = false;
+    for (const stepId of ['step-0','step-1','step-2','step-0','step-1','step-2']) {
+      if (!corrected && stepId !== 'step-0') {
         await researchOn();
-        const text = '每周只有两小时';
+        const accept = stepId === 'step-2';
+        const text = accept ? '每周仅有一小时' : '每周只有两小时';
         const next = { ...input, stepId, coach:await scope(), text, requestId:randomUUID() };
         const authorized = await check(next);
-        expect(authorized?.upstream).toEqual(['step-0']);
+        expect(authorized?.upstream).toEqual(accept ? ['step-0','step-1'] : ['step-0']);
         patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
         const events:TurnEvent[] = [];
         await withCatalogRequest(() => runMentorTurn({admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),
@@ -1806,7 +1825,16 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
         const change = prior.meta.resources.suggestion;
         expect(change).toMatchObject({value:text});
         await service.captureResolve({ draftId:f.draftId, requestId:randomUUID(), stepId:'step-0', fieldId:'resources',
-          executionId:change.executionId, hash:change.hash, action:'ignore', expectedVersion:latest.snapshot.steps['step-0'].version });
+          executionId:change.executionId, hash:change.hash, action:accept?'accept':'ignore', expectedVersion:latest.snapshot.steps['step-0'].version });
+        if (accept) {
+          const after = await service.read(f.draftId);
+          expect(after.information['step-0'].values.resources.value).toBe(text);
+          expect(after.snapshot.steps['step-1'].valid).toBe(false);
+          expect((await read())?.stepId).toBe('step-0');
+          corrected = true;
+          for (const key of Object.keys(upstream)) delete upstream[key];
+          continue;
+        }
       }
       const bound = await scope();
       const active = { ...input, stepId, coach:bound };

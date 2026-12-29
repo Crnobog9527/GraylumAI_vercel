@@ -42,7 +42,7 @@ import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
 import { BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply';
 import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCheckAccounts, dropsConfirmationReminder, replySentenceFilter,
-  SEARCH_GOES_ON, SEARCH_PAUSED, UNVERIFIED_NOTED } from './confirmationReminder';
+  searchClaim, SEARCH_GOES_ON, SEARCH_PAUSED, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   coachNotes, checkCoachCard, keywordCardHeld, organizerWrote } from './fixedQuestions';
 import { benchmarkInput } from './benchmarkChecklist';
@@ -320,13 +320,13 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 5. The mentor's reply (and its continuation after one Skill file). A choice card ends the turn.
     let text = '', toolCalled = false, cardMessage: string | null | undefined;
     // Asked once already, a sentence asking again for the confirmation card is dropped before it is shown (confirmationReminder.ts);
-    // so is one asking the user to reply "continue" while the search goes on by itself. `shownText` is what the user saw, and
-    // what is saved.
+    // Resume instructions must agree with the client. Save the same text that was streamed.
     const dropping = dropsConfirmationReminder(asked, words);
     // Once a reply of the step asked the user to open the benchmark accounts and check them, it is not asked again (pay4 seq 28-32).
     const checkAsked = askedInStep(opened.history, input.stepId, ctx.roundId, message => anySentence(message, asksUserToCheckAccounts));
     const reminder = replySentenceFilter(() => dropping || continuing || checkAsked,
-      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && (!!input.coach || asksToReplyContinue(sentence)))
+      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && (asksToReplyContinue(sentence)
+        || (!!input.coach && searchClaim(sentence))))
         || (checkAsked && asksUserToCheckAccounts(sentence)));
     let shownText = '';
     saveShown = async (failureCode = REPLY_CUT_FAILURE) => {

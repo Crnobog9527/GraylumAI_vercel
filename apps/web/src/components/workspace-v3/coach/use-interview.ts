@@ -10,6 +10,7 @@ import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft,
 type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
 type Live = { text: string; reply: string; phase: string };
+const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
 const checking = '正在核对保存结果…';
 const waiting = '教练在回复…';
@@ -29,6 +30,7 @@ const parse = <T,>(key: string): T | undefined => {
 export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
   const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
+  const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
   const [problem, warn] = useState('');
   const [busy, status] = useState('');
@@ -58,6 +60,14 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
 
   const read = useCallback(async (): Promise<Loaded> => {
     const gate = await io.access({ businessId, draftId });
+    if (!gate && selected) {
+      const saved = await io.read(draftId).catch(() => undefined);
+      if (saved?.snapshot.state === 'published' && saved.draftId === draftId && saved.sessionId === sessionId
+        && saved.projectId === projectId && saved.roundId === roundId && !saved.conversationDeleted
+        && (!saved.positionBusinessId || saved.positionBusinessId === businessId)) {
+        throw publishedDraft;
+      }
+    }
     if (!gate?.bound || gate.actor !== actor || gate.bound.sessionId !== sessionId) throw new Error('denied');
     const stepId = selected ?? gate.stepId;
     if (selected && !gate.stepIds?.includes(selected)) throw new Error('denied');
@@ -106,6 +116,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       return next;
     } catch (error) {
       if (alive.current) {
+        if (error === publishedDraft) { setPublished(true); return; }
         retryAllowed(false);
         const code = (error as { data?: { code?: string } })?.data?.code;
         if ((error instanceof Error && error.message === 'denied')
@@ -178,7 +189,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     } finally { lock.current = false; status(''); }
   };
 
-  function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' = 'reply') {
+  function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' = 'reply', confirmationId?: string) {
     const input = raw.trim();
     const opening = action === 'open';
     if (edit || !input || pending.current) return;
@@ -189,7 +200,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (input === '继续') return warn(data && review(data.draft, data.stepId).ready
       ? (selected ? '资料已齐，请核对笔记后确认。' : '七项资料已齐，请核对笔记后确认。') : '请在笔记里补齐缺项并核对建议。');
     void perform(waiting, async ({ draft, stepId, log }) => {
-      const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : crypto.randomUUID();
+      const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : confirmationId ?? crypto.randomUUID();
       const line = opening ? '' : input;
       const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
       const item: Pending = { requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
@@ -294,7 +305,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     setData(current => current && { ...current, draft: next });
     sessionStorage.removeItem(slot);
   });
-  return { data, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
+  return { data, published, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
     disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
     blocked: blocked || settling,
     open: () => send(OPENING_INPUT, undefined, 'open') };

@@ -17,7 +17,8 @@ const formatFetchedAt = (value: string) => new Date(value).toLocaleString("zh-CN
  * In a narrow column (a chat) the table scrolls sideways and the account column stays on one line; on a phone each
  * account becomes a stacked block with the column names inline.
  */
-export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisabled = false, fetchedAt, children, note }: {
+export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisabled = false, fetchedAt, children, note, interactiveSources }: {
+  interactiveSources?: boolean;
   rows: BenchmarkRow[];
   now?: Date;
   /** When the newest row was fetched (ISO time), shown in the viewer's own time. */
@@ -61,7 +62,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
                     {row.qualified ? "数据条件达标" : "只作参考"}
                   </span>
                 </span>
-                {row.postsAnalyzed != null && <small>已分析 {row.postsAnalyzed} 条作品</small>}
+                {interactiveSources && row.postsAnalyzed != null && <small>已分析 {row.postsAnalyzed} 条作品</small>}
                 {onRefresh && <RefreshButton account={benchmarkLabel(row, index)} disabled={refreshDisabled} onRefresh={() => onRefresh(row)} />}
               </th>
               {COLUMNS.map(column => {
@@ -72,8 +73,10 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
                   <td key={column.key} data-label={column.label} className={cn(missing && styles.missing)}>
                     <span>{value}</span>
                     {sources.length > 0 && (
-                      <sup className={styles.ref} aria-label={`来源 ${sources.join("、")}`}>{sources.map(number =>
-                        <a key={number} href={`#${prefix}-source-${number}`}>[{number}]</a>)}</sup>
+                      <sup className={styles.ref} aria-label={`来源 ${sources.join("、")}`}>
+                        {interactiveSources ? sources.map(number =>
+                          <a key={number} href={`#${prefix}-source-${number}`}>[{number}]</a>) : `[${sources.join(",")}]`}
+                      </sup>
                     )}
                   </td>
                 );
@@ -86,7 +89,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
       {entries.length > 0 && (
         <ol aria-label="数据来源" className={styles.sources}>
           {entries.map(entry => (
-            <li key={entry.evidenceId} tabIndex={-1} id={`${prefix}-source-${entry.number}`}>
+            <li key={entry.evidenceId} tabIndex={interactiveSources ? -1 : undefined} id={interactiveSources ? `${prefix}-source-${entry.number}` : undefined}>
               [{entry.number}] {entry.account} 的数据来源记录（编号 {entry.evidenceId}）
             </li>
           ))}

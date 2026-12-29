@@ -32,8 +32,8 @@
   .table th{padding-bottom:6px;white-space:normal}
   .accountName{overflow-wrap:anywhere}
   .accountMeta{flex-wrap:wrap}
-  .table td{display:flex;justify-content:space-between;align-items:baseline;gap:6px;white-space:normal}
-  .table td::before{content:attr(data-label);flex-shrink:0;color:#6b6b6b;font-size:12px}
+  .table td{display:flex;justify-content:space-between;gap:12px;white-space:normal}
+  .table td::before{content:attr(data-label);color:#6b6b6b;font-size:12px}
   .table td>span{margin-left:auto;text-align:right}
 }
 .refresh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}
@@ -46,7 +46,9 @@
 
 .ref a { display: inline-block; white-space: nowrap; text-decoration: underline; padding: 3px; }
 @media(max-width:640px){
-  .table .ref { display:flex; flex-wrap:wrap; top:0; margin:0; font-size:12px; line-height:18px; }
+  .table td:has(.ref a) { align-items: baseline; gap: 6px; }
+  .table td:has(.ref a)::before { flex-shrink: 0; }
+  .table .ref:has(a) { display:flex; flex-wrap:wrap; top:0; margin:0; font-size:12px; line-height:18px; }
   .ref a { min-width:24px; text-align:center; }
 }
 .sources li:target, .sources li:focus { background: var(--bg-subtle, #fff2cc); outline: 1px solid currentColor; scroll-margin-block: 20vh; }

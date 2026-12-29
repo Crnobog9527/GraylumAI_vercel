@@ -109,7 +109,8 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
  * This session's benchmark table (plan §1.4) under the conversation, from `research.benchmarks`; nothing until the
  * first account is fetched. Says how many qualified benchmarks the positioning report still needs.
  */
-export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note }: {
+export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note, interactiveSources }: {
+  interactiveSources?: boolean;
   note?: string;
   sessionId: string;
   /** The conversation cannot take a message now (a reply is running, another step is shown). */
@@ -135,7 +136,7 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
   if (rows.length === 0) return table.error ? <p role="alert" className={styles.problem}>对标表没有读到，请刷新页面再试。</p> : null;
   const qualified = rows.filter(row => row.qualified).length;
   return (
-    <BenchmarkTable note={note} rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
+    <BenchmarkTable interactiveSources={interactiveSources} note={note} rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
       onRefresh={onRefresh && (async row => {
         if (lock !== "idle") throw new Error("RESEARCH_REFRESH_BUSY");
         setLock("creating");
@@ -164,7 +165,7 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
 export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
   sessionId: string;
   disabled: boolean;
-  onChosen?: (choice: ShortfallChoice, qualified: number) => void;
+  onChosen?: (choice: ShortfallChoice, qualified: number, id: string) => void;
 }) {
   const utils = trpc.useUtils();
   const shortfall = trpc.research.shortfall.useQuery({ sessionId }, { staleTime: 30_000 });
@@ -176,7 +177,7 @@ export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
       const saved = await choose.mutateAsync({ cardId: card.cardId, choice });
       await utils.research.shortfall.invalidate({ sessionId });
       await utils.runtime.reportPreflight.invalidate({ sessionId });
-      onChosen?.(choice, saved.chosenQualified ?? card.offeredQualified);
+      onChosen?.(choice, saved.chosenQualified ?? card.offeredQualified, saved.confirmationId ?? card.cardId);
     }}/>
   );
 }
@@ -194,7 +195,7 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
   Omit<Parameters<typeof ResearchSessionCards>[0], "onConfirmed"> & {
   tablePlaced?: boolean;
   settledTurns: number;
-  onSend: (text: string, researchRefreshId?: string) => void | Promise<void>;
+  onSend: (text: string, researchRefreshId?: string, confirmationId?: string) => void | Promise<void>;
   /** The host's latest "the discovery round goes on" signal (`useResearchCalls().continuation`). */
   continuation?: ResearchContinuation | null;
   /** The page-level record of what was sent on the user's behalf (`useResearchCalls().panel.autoContinue`). */
@@ -270,9 +271,13 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
       {decision === "limit"
         ? <p className={styles.hint}>已经自动接着搜了 {AUTO_CONTINUE_LIMIT} 次，回复"继续"可以接着搜完这一轮。</p>
         : batch > 0 && Boolean(props.disabled) && <p className={styles.hint} role="status">正在扩大搜索，第 {batch + 1} 批…已经查过的不会重复收费。</p>}
-      <ResearchSessionCards {...props} onConfirmed={confirmation => void onSend(researchConfirmedInput(confirmation))}/>
+      <ResearchSessionCards {...props} onConfirmed={confirmation => {
+        void onSend(researchConfirmedInput(confirmation), undefined, confirmation.confirmationId);
+      }}/>
       <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
-        onChosen={(choice, qualified) => void onSend(shortfallChoiceInput(choice, qualified))}/>
+        onChosen={(choice, qualified, id) => {
+          void onSend(shortfallChoiceInput(choice, qualified), undefined, id);
+        }}/>
       {!tablePlaced && <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}
         onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>}
     </>

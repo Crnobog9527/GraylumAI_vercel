@@ -62,6 +62,11 @@ const REPLY_CONTINUE = /(回|回复|回覆|說|说|发|發|打|输入|輸入|鍵
 export const asksToReplyContinue = (sentence: string) => REPLY_CONTINUE.test(sentence);
 
 /** What the reply says when it was nothing but that request (review of #2062): the search goes on, the user replies nothing. */
+const automatic = /(?:自动|自動|下一[条條次]|我[会會]|正在|还在|還在).{0,20}(?:接着搜|接著搜|继续搜|繼續搜|再搜|接着找|接著找|扩大搜索|擴大搜尋)|(?:自动|自動)(?:继续|繼續)/;
+const automaticEn = /\b(?:automatically|on (?:its|my) own|without (?:you|your)|(?:i|we)(?:'ll| will) (?:keep|continue|resume) (?:looking|searching))\b/i;
+export const searchClaim = (sentence: string) => automatic.test(sentence)
+  || (automaticEn.test(sentence) && /\b(?:continu\w*|search\w*|looking|resume)\b/i.test(sentence));
+
 export const SEARCH_PAUSED: Record<ReplyLocale, string> = {
   'zh-Hans': '还没搜完。点「继续搜索对标账号」会消耗积分。',
   'zh-Hant': '還沒搜尋完。點「繼續搜尋對標帳號」會消耗積分。',

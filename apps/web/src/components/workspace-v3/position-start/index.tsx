@@ -94,7 +94,7 @@ function Pilot({ actor, target, created, children }: {
   children: React.ReactNode;
 }) {
   const confirmation = trpc.opc.confirmStep.useMutation({ retry: false });
-  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
+  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const delayed = useDelayedRefresh(access);
   if (access.isError && !delayed)
     return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;

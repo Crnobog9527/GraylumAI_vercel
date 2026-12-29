@@ -15,6 +15,7 @@ import { trpc } from '@/trpc/client';
 import { AccountReads, useAccountReads } from '@/components/workspace-v3/account-reads';
 import { PositionEdits } from '@/components/workspace-v3/position-start/edits';
 import { EmptyPositionStart } from '@/components/workspace-v3/position-start';
+import workspace from '@/components/workspace-v3/workspace-v3.module.css';
 import { GoalCanvas } from '@/components/workspace-v3/goal-canvas';
 import { stepBody } from '@/components/opc/capture-state';
 import '@/app/globals.css';
@@ -53,8 +54,9 @@ const doc=()=>({executionId:state.report.requestId,body:state.body||body,revisio
   ...(state.finalized?{destinationId:id(9),versionId:version,next:{draftId,sourceVersionId:version}}:{})});
 const api=(path,input)=>{
   const stepId=stepIds[Math.min(state.count,2)];
-  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1?{cardId:id(81),required:3,offeredQualified:1,
-    offeredRounds:2,choice:state.choice||null,chosenQualified:state.choice?1:null}:null};
+  const cycle=state.cycle||0;
+  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1?{cardId:id(81+cycle),required:3,offeredQualified:1,
+    offeredRounds:2,confirmationId:state.choice?id(90+cycle):null,choice:state.choice||null,chosenQualified:state.choice?1:null}:null};
   switch(path){
     case 'getUserProfile':return {id:actor};
     case 'getEntitlements':return {level:'pro'};
@@ -92,10 +94,10 @@ const api=(path,input)=>{
       return {ok:true,draft:next};
     }
     case 'shortfall':return shortfall;
-    case 'chooseShortfall':state.choice=input.choice;save();return {...shortfall.card,choice:input.choice,chosenQualified:1};
-    case 'cards':return {items:!params.has('keywords')||state.filled<2?[]:[{kind:'keywords',cardId:id(44),minSelect:1,maxSelect:3,
-      options:[{id:id(45),text:'生日蛋糕'}],confirmationId:state.keyword?id(46):null,items:state.keyword?['生日蛋糕']:null}]};
-    case 'confirmCard':state.keyword=true;save();return {kind:'keywords',cardId:id(44),confirmationId:id(46),items:['生日蛋糕']};
+    case 'chooseShortfall':state.choice=input.choice;save();return {...shortfall.card,choice:input.choice,confirmationId:id(90+cycle),chosenQualified:1};
+    case 'cards':return {items:!params.has('keywords')||state.filled<2?[]:Array.from({length:cycle+1},(_,i)=>({kind:'keywords',cardId:id(44+i),minSelect:1,maxSelect:3,
+      options:[{id:id(45),text:'生日蛋糕'}],confirmationId:state.keyword||i<cycle?id(46+i):null,items:state.keyword||i<cycle?['生日蛋糕']:null}))};
+    case 'confirmCard':state.keyword=true;save();return {kind:'keywords',cardId:id(44+cycle),confirmationId:id(46+cycle),items:['生日蛋糕']};
     case 'benchmarks':return {items:Array.from({length:state.qualified},(_,i)=>({account:'sample'+i,platform:'youtube',qualified:true,
       displayName:'模拟烘焙店'+(i+1),category:null,postsAnalyzed:24+i,followers:16000+i*1000,medianViews:null,postsPerWeek:null,engagementRate:null,
       lastPublishedAt:'2026-12-27T00:00:00Z',refs:{followers:['sample'+i+'#1'],lastPublishedAt:['sample'+i+'#2']},fetchedAt:'2026-12-28T00:00:00Z'}))};
@@ -117,6 +119,7 @@ const api=(path,input)=>{
       if(input.executionId!==state.report.requestId||input.expectedRevision!==state.revision)throw Error('stale report');
       state.revision++;state.body=input.body;save();return doc();
     case 'reportFinalize':
+      if(params.has('finalfail'))throw Error('unreachable');
       if(input.executionId!==state.report.requestId||input.expectedRevision!==state.revision||input.expectedBodyHash!==doc().bodyHash||input.target.projectId!==id(9))throw Error('wrong target');
       state.finalized=true;state.finals++;save();return doc();
     default:throw Error('unexpected call '+path);
@@ -137,6 +140,9 @@ window.fetch=async (url,init)=>{
     if(i!==state.count)throw Error('wrong step');
     state.filled=Math.max(state.filled,i+1);
     if(i>0&&input.text.includes('两小时'))state.correction=true;
+    if(params.has('repeat')&&!state.cycle&&(input.text==='我选择继续找对标账号'||input.text.startsWith('我确认了这些关键词'))){
+      state.cycle=1;state.choice=null;state.keyword=false;
+    }
     if(input.text==='继续搜索对标账号')state.qualified=params.has('short')?1:3;
     const content=JSON.stringify({format:'agent-turn.v1',roundId,stepId:input.stepId,message:['先核对店铺信息。','请核对平台和对标来源。','先试一条取货视频。'][i],card:null});
     const pair={turnId,requestId:input.requestId};
@@ -156,7 +162,10 @@ window.fetch=async (url,init)=>{
 const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,init)=>{
   const u=new URL(url,location.href);
   if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
-  return json({result:{data:api(u.pathname.split('.').pop(),JSON.parse(init.body||u.searchParams.get('input')||'null'))}});
+  const path=u.pathname.split('.').pop();
+  const result=api(path,JSON.parse(init.body||u.searchParams.get('input')||'null'));
+  if(params.has('finallost')&&['positionPublish','reportFinalize'].includes(path))throw Error('lost response');
+  return json({result:{data:result}});
 }})]});
 const queryClient=new QueryClient();
 function Goals(){
@@ -168,10 +177,10 @@ function Goals(){
 function App(){
   const reads=useAccountReads();
   return h(AccountReads.Provider,{value:reads},h(PositionEdits,null,
-    h('main',{style:{maxWidth:1180,margin:'16px auto',padding:12}},
+    h('main',{style:{containerType:'inline-size',maxWidth:1180,margin:'16px auto',padding:12}},
       h('p',null,'本机模拟 · 虚构对话、对标和积分，不连接外部服务'),
       h('button',{onClick:()=>{for(const key of Object.keys(sessionStorage))if(key==='fixture'||key.startsWith('coach:')||key.startsWith('coach-report:'))sessionStorage.removeItem(key);location.replace('/')}},'新建模拟案例'),
-      params.get('tab')==='goals'?h(Goals):h(EmptyPositionStart))));
+      params.get('tab')==='goals'?h('div',{className:workspace.pane},h(Goals)):h(EmptyPositionStart))));
 }
 createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
 `;
@@ -253,6 +262,12 @@ for(const width of [1280,390]) it('continues three verified steps, asks before a
     await ui(button(p,/^去定选题$/)).toBeVisible();
     const result=await state(p);
     expect(result.facts.slots).toHaveLength(12);
+    const count=p.getByText('0 / 12',{exact:true}).first();
+    await ui(count).toBeVisible();
+    expect(await count.evaluate(e=>e.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+    expect(await p.evaluate(()=>{const pane=document.querySelector('main > div')!;return pane.scrollWidth-pane.clientWidth})).toBe(0);
+    expect(await p.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await shot(p,'adopted-'+width);
     expect(result.finals).toBe(1);
     expect(result.posts.filter((p:{kind:string})=>p.kind==='report')).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -434,5 +449,52 @@ it('requires a brand impact preview before publishing the selected report',async
     await button(p,/确认采用/).click();
     await p.waitForURL(/business=.*002&tab=goals/);
     expect((await state(p)).finals).toBe(1);
+  }finally{await close()}
+},20000);
+
+for(const kind of ['keywords','short']) it('sends identical choices once per confirmation: '+kind,async()=>{
+  const {page:p,close}=await start(390,'?second&repeat&'+kind);
+  try{
+    await button(p,/开始诊断与对标/).click();
+    if(kind==='short')await button(p,/继续搜索对标账号/).click();
+    for(let i=0;i<2;i++){
+      await button(p,kind==='short'?/确认选择/:/确认关键词/).click();
+      await ui(button(p,/将选择发给教练/)).toBeEnabled();
+      await p.reload();
+      await button(p,/将选择发给教练/).click();
+      await ui(p.getByRole('log').getByText(/我确认了这些关键词|我选择继续找对标账号/)).toHaveCount(i+1);
+      await ui(button(p,/将选择发给教练/)).toHaveCount(0);
+      await p.reload();
+    }
+    const {posts}=await state(p);
+    expect(posts.at(-1).text).toBe(posts.at(-2).text);
+    expect(posts.at(-1).requestId).not.toBe(posts.at(-2).requestId);
+    await ui(button(p,/将选择发给教练/)).toHaveCount(0);
+  }finally{await close()}
+},20000);
+
+for(const target of ['finalfail','finallost','finallost&brand']) it('rechecks finalization on reconnect: '+target,async()=>{
+  const {page:p,close}=await start(390,'?report&'+target);
+  try{
+    await button(p,/生成完整报告/).click();
+    await button(p,/确认生成/).click();
+    if(target.includes('brand')){
+      await button(p,/核对换版影响并定稿/).click();
+      await button(p,/查看定稿对各平台的影响/).click();
+      await button(p,/确认采用/).click();
+      await ui(button(p,/核对保存结果/)).toBeVisible();
+    }else{
+      await button(p,/^定稿$/).click();
+      await button(p,/确定定稿/).click();
+      await ui(p.getByText(/结果还没有确认/)).toBeVisible();
+    }
+    await p.evaluate(()=>window.dispatchEvent(new Event('online')));
+    if(target==='finalfail'){
+      await ui(button(p,/^定稿$/)).toBeEnabled();
+      expect((await state(p)).finals).toBe(0);
+    }else{
+      await p.waitForURL(/business=.*002&tab=goals/);
+      expect((await state(p)).finals).toBe(1);
+    }
   }finally{await close()}
 },20000);

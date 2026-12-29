@@ -7,6 +7,7 @@ import { ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/re
 import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
   toSessionCards, type StoredCard } from '@/components/research/research-session-model';
 import { fieldMeta } from '@/components/opc/capture-state';
+import { shortfallChoiceInput } from '@/components/research/shortfall-card';
 import { PositionCanvas } from '../position-start/canvas';
 import { Composer, Dialogue } from './interview';
 import { Notes } from './notes';
@@ -49,6 +50,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
     if (rewind && !busy && !blocked) select(rewind);
     else if (settled && next) select(next);
   }, [rewind, busy, blocked, settled, next, select]);
+  if (session.published) return <GoalHandoff id={id} />;
   if (rewind) return <p role="status">前面的信息已变化，请重新核对。</p>;
   if (!data) return <div className={s.panel} role="status">{session.problem || '正在核对访谈记录…'}
     {session.problem && <button type="button" onClick={session.sync}>重新读取</button>}</div>;
@@ -98,11 +100,17 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const round = trpc.research.unfinishedRound.useQuery(input, { staleTime: 0, retry: false });
   const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
   const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
-  const confirmed = cards.isFetchedAfterMount && !cards.isError && last ? researchConfirmedInput(last) : '';
-  const [selection, suggest] = useState('');
-  const suggestion = [selection, !verified ? confirmed : ''].find(text => text && !log.sent.includes(text));
+  const [selection, suggest] = useState<{ text: string; id: string }>();
+  // A confirmation is unique across steps. Use its UUID as the request id, including after a reload.
+  const shortage = status.isFetchedAfterMount && !status.isError && status.data?.card;
+  const resumed = shortage && shortage.choice === 'continue' && shortage.confirmationId && !log.sent.has(shortage.confirmationId)
+    ? { text: shortfallChoiceInput('continue', shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId } : undefined;
+  const restored = cards.isFetchedAfterMount && !cards.isError && last
+    ? { text: researchConfirmedInput(last), id: last.confirmationId } : undefined;
+  const choice = selection ?? (verified ? undefined : resumed ?? restored);
+  const suggestion = choice && !log.sent.has(choice.id) ? choice : undefined;
   const disabled = !active || session.disabled || !!session.edit;
-  const table = <ResearchSessionBenchmarks {...input} disabled note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
+  const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const result = status.data;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
   return <>
@@ -113,14 +121,14 @@ function Research({ session, minimum, active, verified, compact, verify }: {
         : result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
           {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
       <ResearchSessionPanel {...input} tablePlaced disabled={disabled} settledTurns={log.messages.length}
-        onSend={text => suggest(text)} />
+        onSend={(text, _, id) => { if (id) suggest({ text, id }); }} />
       {compact && verified
         ? <details><summary>回看对标数据与来源</summary>{table}</details>
         : table}
       <div className={s.panel}>
-        {suggestion && <p>{suggestion}</p>}
+        {suggestion && <p>{suggestion.text}</p>}
         {suggestion && <button type="button" disabled={disabled} onClick={() => {
-          session.send(suggestion, undefined, 'ask'); suggest('');
+          session.send(suggestion.text, undefined, 'ask', suggestion.id); suggest(undefined);
         }}>将选择发给教练 · 消耗积分</button>}
         {continuation && <button type="button" disabled={disabled || round.isFetching}
           onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}

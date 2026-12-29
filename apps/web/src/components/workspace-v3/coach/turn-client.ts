@@ -26,7 +26,7 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
   const latest = messages.at(-1);
   const card = latest?.card && latest.seq === view.messages.at(-1)?.seq ? { value: latest.card, sourceSeq: latest.seq } : null;
   const inRound = new Set(turns.filter(t => t.roundId === roundId).map(t => t.executionId));
-  const sent = executions.filter(e => inRound.has(e.executionId) && e.body).map(e => e.input);
+  const sent = new Set(executions.filter(e => inRound.has(e.executionId) && e.body).flatMap(e => e.requestIds ?? []));
   return { messages, card, sent, active: view.activeTurn, last: view.lastTurn };
 }
 
