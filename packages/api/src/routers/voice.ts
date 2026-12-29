@@ -2,6 +2,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
+import { previewInput, selectionInput, selectionService } from '../services/voice/selection';
 import { generateVoiceProfile } from '../services/voice/generation';
 import { confirmInput, enabledInput, generateInput, labelInput, voiceService } from '../services/voice/state';
 import { importCandidatesInput, importPostsInput, voiceImportService } from '../services/voice/importPosts';
@@ -10,9 +11,14 @@ import { importCandidatesInput, importPostsInput, voiceImportService } from '../
 const procedure = protectedProcedure.use(async ({ ctx, next }) => {
   if (!ctx.hasSupabaseAdminPrivileges) throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'VOICE_UNAVAILABLE' });
   return next({ ctx: { ...ctx, voice: voiceService(ctx.supabaseAdmin, ctx.profileId),
+    selection: selectionService(ctx.supabaseAdmin, ctx.profileId),
     voiceImport: voiceImportService(ctx.supabaseAdmin, ctx.profileId) } });
 });
 export const voiceRouter = router({
+  selection: procedure.query(({ctx}) => ctx.selection.read()),
+  selectionPreview: procedure.input(previewInput).mutation(({ctx,input}) => ctx.selection.preview(input)),
+  selectionReceipt: procedure.input(selectionInput).mutation(({ctx,input}) => ctx.selection.lookup(input)),
+  selectionApply: procedure.input(selectionInput).mutation(({ctx,input}) => ctx.selection.apply(input)),
   state: procedure.query(({ ctx }) => ctx.voice.state()),
   generate: procedure.input(generateInput).mutation(({ ctx, input }) =>
     generateVoiceProfile({ admin: ctx.supabaseAdmin, actorId: ctx.profileId }, input.requestId, input.preferred)),

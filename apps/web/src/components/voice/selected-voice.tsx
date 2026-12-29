@@ -5,19 +5,20 @@ import { MAX_PREFERRED, type VoiceProfile, type VoiceVersion } from '@/lib/voice
 import { VoiceProfileCard } from './voice-profile-card';
 import styles from './my-voice.module.css';
 
-// Isolated G4b preview. No production route, storage or model client.
-type Sample = Grant & { id: string; filename: string; contentVersion: number; accessRevision: string };
+// Selection is opt-in and grouped by brand. Only the local preview can simulate a draft.
+type Sample = Grant & { businessId?: string; id: string; filename: string; contentVersion: number; accessRevision: string };
 type Grant = { shared: boolean; targets: Record<string, string> };
-type Version = VoiceVersion & Grant;
+type Version = VoiceVersion & Grant & { businessId?: string | null; mode?: string };
 type Choice = { documentId: string; contentVersion: number; accessRevision: string };
 type Sentence = { original: string; rewrite: string; shorter: string };
 type Preview = Grant & { replaces: boolean; skipped: { documentId: string; filename: string; reason: 'limit' | 'empty' }[];
   material: { documentId: string; filename: string; truncated: boolean }[] };
 type HiddenVersion = Pick<Version, 'id' | 'version'>;
 export type SelectedState = { revision: number; enabled: boolean; needsUpdate: boolean; documents: Sample[];
+  brands?: {id:string;name:string}[];
   confirmed: Version | null; latest: Version | null; history: Version[]; archived?: HiddenVersion[]; revoked?: HiddenVersion[] };
 export type VoiceAction =
-  | { kind: 'generate'; chosen: Choice[] }
+  | { kind: 'generate'; chosen: Choice[]; businessId:string }
   | { kind: 'adopt' | 'edit' | 'restore'; id: string; profile: VoiceProfile }
   | { kind: 'discard' | 'delete'; id: string }
   | { kind: 'enable'; enabled: boolean };
@@ -25,7 +26,7 @@ type Props = {
   scopeKey: string;
   state: SelectedState;
   accountNames: Record<string, string>;
-  preview: (chosen: Choice[]) => Promise<Preview>;
+  preview: (chosen: Choice[], businessId:string) => Promise<Preview>;
   compare: (version: Version) => Sentence;
   submit: (action: VoiceAction, revision: number) => Promise<void>;
 };
@@ -37,6 +38,11 @@ export function SelectedVoice(props: Props) {
 }
 
 function Selection({ state, accountNames, preview, submit, compare }: Props) {
+  const [brand, choose] = useState('');
+  const brands = state.brands ?? [];
+  const businessId = brands.find(b=>b.id===brand)?.id ?? state.documents[0]?.businessId ?? brands[0]?.id ?? '';
+  const documents = state.documents.filter(d=>!d.businessId || d.businessId===businessId);
+  const brandName = (id?:string|null) => brands.find(b=>b.id===id)?.name;
   const [ids, setIds] = useState<string[]>([]);
 
   const [savedPlan, setPlan] = useState<{ key: string; data: Preview }>();
@@ -52,9 +58,9 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
   const draft = state.latest?.status === 'draft' ? state.latest : null;
   const candidate = draft ?? restore;
   const example = candidate && compare(candidate);
-  const choices = state.documents.filter(d => ids.includes(d.id)).map(({ id, contentVersion, accessRevision }) =>
+  const choices = documents.filter(d => ids.includes(d.id)).map(({ id, contentVersion, accessRevision }) =>
     ({ documentId: id, contentVersion, accessRevision }));
-  const planKey = JSON.stringify([state.revision, choices]);
+  const planKey = JSON.stringify([state.revision, businessId, choices]);
   const plan = savedPlan?.key === planKey ? savedPlan.data : undefined;
   const hidden = [
     ...(state.archived ?? []).map(v => ({ ...v, reason: '所属品牌已归档' })),
@@ -64,7 +70,7 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
   const reason = editing ? '先保存或取消当前修改。' : restore ? '先结束历史版本预览。' : draft ? '先处理这份草稿。' : '';
   const scope = (grant: Grant) => grant.shared ? '本品牌共用稿、本品牌各账号' :
     Object.keys(grant.targets).map(id => accountNames[id] ?? grant.targets[id]).join('、');
-  const restricted = state.documents.filter(d => !d.shared && plan?.material.some(m => m.documentId === d.id));
+  const restricted = documents.filter(d => !d.shared && plan?.material.some(m => m.documentId === d.id));
   useEffect(() => {
     if (restore) {
       previewCard.current?.focus({ preventScroll: true });
@@ -83,7 +89,9 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
     } catch (error) {
       const stale = error instanceof Error && /VOICE_(STALE|REVISION_CONFLICT|VERSION_GONE)/.test(error.message);
       if (stale) setPlan(undefined);
-      const message = stale ? '文章、使用范围或版本有变化，请重新核对。' :
+      const message = error instanceof Error && /MEMBERSHIP_REQUIRED/.test(error.message) ? '会员已到期，仍可停用或删除文风。' :
+        error instanceof Error && /VOICE_(GRANT_BUSY|PENDING_RESULT)/.test(error.message) ? '授权或文风正在更新，请重新读取。' :
+        stale ? '文章、使用范围或版本有变化，请重新核对。' :
         action === 'preview' ? '未能核对文章，请重试。' : '未能确认操作结果，请重试。';
       setFailure({ action, message: message + (['edit', 'adopt', 'discard'].includes(action) ? '你填写的内容还在。' : '') });
     } finally { setBusy(false); }
@@ -110,7 +118,9 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
         <label className={styles.switch}><input type="checkbox" checked={state.enabled} disabled={locked || !!candidate}
           onChange={event => void send({ kind: 'enable', enabled: event.target.checked })} />写稿时使用我的文风</label>
       </div>
-      <p className={styles.hint}>本机演示 · 使用示例文章，不扣积分。确认后才会更换当前文风。</p>
+      <p className={styles.hint}>本机模拟生成 · 仅统计所选文章并摘取原句，不扣积分。确认后才会更换当前文风，旧稿不变。</p>
+      {current && <p>当前文风 · {brandName(current.businessId) ?? '原有文风'}</p>}
+      {candidate && <p>预览文风 · {brandName(candidate.businessId) ?? '原有文风'}</p>}
       {reason && <p className={styles.note} role="status">{reason}</p>}
       {!current && <p className={styles.note}>还没有可用的文风。</p>}
       {!state.enabled && current && <p role="status" className={styles.note}>已停用，当前文风和文章仍保留。</p>}
@@ -152,7 +162,7 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
       <VoiceProfileCard version={current} title="当前文风" busy={busy || !!deleting}
         submitError={failure?.action === 'edit' ? failure.message : ''}
         onEditingChange={value => { setEditing(value); setFailure(undefined); }}
-        onConfirm={profile => void send({ kind: 'edit', id: current.id, profile })} />
+        onConfirm={current.mode === 'legacy' ? undefined : profile => void send({ kind: 'edit', id: current.id, profile })} />
       <div className={styles.actions}>
         {deletion(current, '删除当前文风', '写稿不再使用文风，不自动切换到旧版。')}
       </div>
@@ -179,7 +189,10 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
     {!state.latest && !restore && <section className={styles.panel}>
       <h2>选择你写的文章</h2>
       <p className={styles.hint}>只学习勾选的文章，最多 {MAX_PREFERRED} 篇。参考资料和未授权的文章不会出现在这里。</p>
-      <ul className={styles.docs}>{state.documents.map(d => <li key={d.id}><label>
+      {!!brands.length && <label>文章所属品牌 <select disabled={locked} value={businessId} onChange={e=>{
+        choose(e.target.value); setIds([]); setPlan(undefined); setFailure(undefined);
+      }}>{brands.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+      <ul className={styles.docs}>{documents.map(d => <li key={d.id}><label>
         <input type="checkbox" disabled={locked || (!ids.includes(d.id) && ids.length >= MAX_PREFERRED)} checked={ids.includes(d.id)}
           onChange={event => {
             setPlan(undefined);
@@ -187,7 +200,7 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
             setIds(event.target.checked ? [...ids, d.id] : ids.filter(id => id !== d.id));
           }} />
         <span>{d.filename}</span><small>{d.shared ? '本品牌共用' : '限用账号 · ' + scope(d)}</small></label></li>)}</ul>
-      {!state.documents.length && <p className={styles.note}>暂无已授权的自写文章。</p>}
+      {!documents.length && <p className={styles.note}>暂无已授权的自写文章。</p>}
       {plan && <div className={styles.note} role="status">
         <p>将学习 {plan.material.length} 篇</p>
         <p>可用于{scope(plan)}、你的自由对话。</p>
@@ -198,10 +211,10 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
       </div>}
       <div className={styles.actions}>
         {plan ? <>
-          <button className={styles.primary} disabled={locked} onClick={() => void send({ kind: 'generate', chosen: choices })}>生成文风草稿</button>
+          <button className={styles.primary} disabled={locked} onClick={() => void send({ kind: 'generate', chosen: choices, businessId })}>生成文风草稿</button>
           <button disabled={locked} onClick={() => setPlan(undefined)}>返回选择</button>
         </> : <button className={styles.primary} disabled={locked || !choices.length}
-          onClick={() => void run('preview', async () => setPlan({ key: planKey, data: await preview(choices) }))}>
+          onClick={() => void run('preview', async () => setPlan({ key: planKey, data: await preview(choices,businessId) }))}>
           {busy ? '正在核对文章…' : `预览所选文章（${choices.length}）`}</button>}
         {feedback('preview', 'generate')}
       </div>

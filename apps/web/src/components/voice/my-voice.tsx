@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { trpc } from '@/trpc/client';
 import { canClearRequestId, generationJustEnded, voiceErrorCode, voiceErrorMessage, type VoiceProfile, type VoiceState } from '@/lib/voice/format';
+import { VoiceWorkspace } from './voice-workspace';
 import { MyVoiceView } from './my-voice-view';
 import { ImportPosts } from './import-posts';
 import styles from './my-voice.module.css';
@@ -15,6 +16,10 @@ const REQUEST_KEY = 'voice-generate-request';
 const POLL_MS = 5000;
 
 export function MyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
+  return <VoiceWorkspace onOpenDocuments={onOpenDocuments}><LegacyVoice onOpenDocuments={onOpenDocuments}/></VoiceWorkspace>;
+}
+
+function LegacyVoice({ onOpenDocuments }: { onOpenDocuments: () => void }) {
   const creditNotice = useCreditNotice();
   const [polling, setPolling] = useState(false);
   const query = trpc.voice.state.useQuery(undefined, { refetchOnMount: 'always', refetchInterval: polling ? POLL_MS : false });

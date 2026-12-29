@@ -112,7 +112,7 @@ async function open(show: 'voice' | 'accounts' | 'tickets') {
     }
     if (procedure === 'voice.delete') server.voiceDeleted = true;
     if (procedure === 'ticket.closeTicket') server.ticketClosed = true;
-    const data = procedure === 'voice.state' || procedure === 'voice.delete' ? voiceState(server.voiceDeleted)
+    const data = procedure === 'voice.selection' ? { active:false } : procedure === 'voice.state' || procedure === 'voice.delete' ? voiceState(server.voiceDeleted)
       : procedure === 'voice.importSources' ? []
         : procedure === 'ticket.getTickets' ? [{ ...TICKET, status: server.ticketClosed ? 'closed' : 'pending' }]
           : procedure === 'publishMonitor.disconnect' ? { connectionId: 'c', providerCleanup: false }
@@ -243,3 +243,51 @@ it('a ticket list that fails to load says so in a plain sentence, and 重新加�
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 45000);
+
+it('我的文风只提交当前品牌勾选的文章，断线查回原请求，撤权不回退', async () => {
+  const {page,errors,start} = await open('voice');
+  try {
+    await page.addInitScript(() => {
+      if (!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>String(Math.random())});
+    });
+    const grant = {shared:true,targets:{}};
+    const documents = ['开窑','拉坯','别的品牌'].map((filename,i)=>({...grant,filename,id:'d'+i,
+      contentVersion:1,accessRevision:'3',businessId:i===2?'b2':'b1'}));
+    const version = {...confirmed,...grant,businessId:'b1',mode:'selected',sources:[{filename:'拉坯',documentId:'d1'}]};
+    const writes:object[] = [];
+    let phase = 'start';
+    await page.route('**/api/trpc/voice.selection*',async route=>{
+      const procedure = new URL(route.request().url()).pathname.split('.').at(-1);
+      const p = route.request().method()==='POST' ? route.request().postDataJSON() : {};
+      const reply = (data:unknown)=>route.fulfill({contentType:'application/json',body:JSON.stringify({result:{data}})});
+      if (procedure==='selection') return reply({active:true,state:{
+        enabled:true,revision:1,needsUpdate:false,documents,brands:[{id:'b1',name:'陶艺',accounts:{}},{id:'b2',name:'摄影',accounts:{}}],
+        confirmed:phase==='saved'?version:null,latest:phase==='draft'?{...version,status:'draft'}:null,history:[],
+        revoked:phase==='revoked'?[{id:version.id,version:1}]:[],
+      }});
+      writes.push(p);
+      if (procedure==='selectionPreview') return reply({...grant,replaces:false,skipped:[],material:[{documentId:'d1',filename:'拉坯'}]});
+      if (procedure==='selectionReceipt') return reply({saved:true});
+      phase = p.kind==='generate'?'draft':'saved';
+      return phase==='draft'?route.abort():reply({saved:true});
+    });
+    await start();
+    await ui(page.getByText('拉坯',{exact:true})).toBeVisible();
+    await ui(page.getByText('别的品牌',{exact:true})).toHaveCount(0);
+    expect(writes).toEqual([]);
+    await page.getByRole('checkbox',{name:/拉坯/}).click();
+    await page.getByRole('button',{name:/预览所选文章/}).click();
+    await page.getByRole('button',{name:'生成文风草稿'}).click();
+    await ui(page.getByRole('heading',{name:'文风草稿'})).toBeVisible();
+    expect(writes[0]).toEqual({businessId:'b1',chosen:[{documentId:'d1',contentVersion:1,accessRevision:'3'}]});
+    expect(writes[1]).toMatchObject({...writes[0],kind:'generate'});
+    expect(writes[2]).toEqual(writes[1]);
+    await page.getByRole('button',{name:'确认使用'}).click();
+    await ui(page.getByRole('heading',{name:'当前文风'})).toBeVisible();
+    phase='revoked';
+    await page.getByRole('button',{name:'重新读取授权'}).click();
+    await ui(page.getByText(/文章授权已撤回/)).toBeVisible();
+    await ui(page.getByRole('heading',{name:'当前文风'})).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},45000);
