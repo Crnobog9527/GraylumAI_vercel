@@ -51,6 +51,8 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
       if (location.href === href) return;
       if (check()) {
         protectedSearch = undefined;
+        // Window subscribers may already have read the protected address during this popstate.
+        listeners.forEach(listener => listener());
         return;
       }
       // popstate cannot be cancelled. Restore the editor before the shell observes the other URL.

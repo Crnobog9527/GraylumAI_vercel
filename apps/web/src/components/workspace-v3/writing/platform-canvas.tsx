@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
-import { DraftButton } from '../schedule/calendar';
+import { DraftButton, useDraftQuery } from '../schedule/calendar';
+import { calendarEnabled } from '../schedule/time';
 import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
 import { PlatformHashtags } from './platform-hashtags';
@@ -29,10 +30,16 @@ type Props = {
 type Task = { send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
-  return <Editor key={props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
+  const Canvas = calendarEnabled ? CalendarEditor : Editor;
+  return <Canvas key={props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
 }
 
-function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
+function CalendarEditor(props: Props) {
+  const schedule = useDraftQuery({ ...keyOf(props.initial), day: props.day });
+  return <Editor {...props} schedule={schedule}/>;
+}
+
+function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
   const [picked, pick] = useState(initial.view.targets.find(t => t.platform === initial.primary)?.targetId ?? 'shared');
   const [tab, setTab] = useState<typeof tabs[number]>('预览');
@@ -149,6 +156,7 @@ function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
     notify('');
     let saved = false;
     try {
+      if (!task) void schedule?.refetch();
       const result = await task?.send();
       if (!current.current) return;
       saved = !!task;
@@ -180,7 +188,11 @@ function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
       } else {
         setRetry(undefined);
         setStale(true);
-        notify(saved ? '保存成功，暂时无法读取新版本。请刷新。' : code === 'GROWTH_VERSION_CONFLICT'
+        const submitConflict = code === 'GROWTH_VERSION_CONFLICT' && task?.command?.op === 'confirm' && schedule;
+        if (submitConflict) void schedule.refetch();
+        notify(saved ? '保存成功，暂时无法读取新版本。请刷新。' : submitConflict
+          ? '本次未提交，稿件或日历草案可能已更新。请刷新画布后核对。'
+          : code === 'GROWTH_VERSION_CONFLICT'
           ? '另一处已更新，本次没有保存。刷新后请重新核对，手写内容保留在本页。'
           : code === 'GROWTH_MEDIA_REQUIRED' ? '素材已变化，请刷新后重新选择。' : '无法继续，请刷新并核对权限、来源和版本。');
       }
@@ -209,8 +221,12 @@ function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
     (text('body').trim() || (!t && !Object.hasOwn(changed, 'body')));
   const badge = value?.simulated ? ' · 模拟生成' : '';
   const suggestions = titleIdeas(data.title);
+  // Rows belong to this work, including drafts scheduled outside the visible day.
+  const checking = !!t?.confirmation && schedule?.isPending;
+  const hasDraft = !!t?.confirmation && !schedule?.isError && schedule?.data?.rows.some(row => row.targetId === t.targetId && row.active);
   const state = t?.reason ? locks[t.reason] : reopen ? '对话已删除' : frozen ? '待核对定位'
     : d?.content?.outdated.length ? '共用稿已更新'
+    : checking ? '核对日历草案中' : hasDraft ? '有日历草案'
     : t?.confirmation ? '可模拟提交' : d?.final ? '定稿' : value ? '草稿' : '待准备';
   return <section className={w.frame + ' ' + c.editor + ' ' + s.shell} aria-label="平台制作画布">
     <header className={c.top}>
@@ -314,7 +330,9 @@ function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
             <Media detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>
         </Node>}
         {t && <Node mode={mode} number={6} summary="模拟提交" status={state}>
-          <p>{t.reason ? locks[t.reason] : t.confirmation ? '在页脚核对本平台定稿后，可单独模拟提交。' :
+          <p>{t.reason ? locks[t.reason] : checking ? '正在核对日历草案…'
+            : hasDraft ? '这个平台有日历草案，请在草案里确认模拟，或放弃草案后再提交。'
+            : t.confirmation ? '在页脚核对本平台定稿后，可单独模拟提交。' :
             t.form !== 'article' && !assets.length ? '请补齐素材后再确认。' : '先保存并定稿，模拟确认只针对这一个版本。'}</p>
         </Node>}
         {t && <Node mode={mode} number={7} summary="查看模拟结果" status="不计入实绩">
@@ -362,7 +380,7 @@ function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
       {!readOnly && !blocked && d?.content && !draft && !t.basisReview && (!frozen || d.canFork) &&
         <button onClick={() => execute({ ...command(data), op: 'save', ...ref(d), action: 'fork', fields: {} },
           '已另起草稿，原稿与确认不变。')}>{d.final || frozen ? '另起新版' : '另存一版'}</button>}
-      {t && !blocked && !readOnly && !draft && <Submit {...{ data, target: t, detail: d, execute }}/>}
+      {t && !checking && !hasDraft && !blocked && !readOnly && !draft && <Submit {...{ data, target: t, detail: d, execute }}/>}
       {!readOnly && !frozen && !disabled && !draft && d?.content && !d.final && !d.content.outdated.length &&
         <button className={w.next} onClick={() => execute({ ...command(data), ...ref(d), op: 'save', action: 'final', fields: {} },
           '已定稿，尚未提交。')}>确认定稿</button>}

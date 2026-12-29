@@ -60,6 +60,12 @@ export function DraftButton({ label, picker, ...props }: Base & { label: string;
   </>;
 }
 
+export function useDraftQuery({ businessId, workItemId, day }: Base, after?: string) {
+  return trpc.growth.scheduleRead.useQuery({
+    businessId, simulation: true, workItemId, from: day, to: addDays(day, 1), after,
+  }, fresh);
+}
+
 export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Base & { close: (saved?: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // A newly locked work remounts its editor. Keep the receipt dialog open until the user leaves it.
@@ -76,9 +82,7 @@ export function DraftDialog({ businessId, workItemId, day, readOnly, close }: Ba
   };
   const [work, setWork] = useState(workItemId);
   const [pages, setPages] = useState<string[]>([]);
-  const query = trpc.growth.scheduleRead.useQuery({
-    businessId, simulation: true, workItemId: work, from: day, to: addDays(day, 1), after: pages.at(-1),
-  }, fresh);
+  const query = useDraftQuery({ businessId, workItemId: work, day }, pages.at(-1));
   const data = query.data;
   const title = data?.works.find(w => w.workItemId === work)?.title ?? data?.events.find(e => e.workItemId === work)?.title;
   useLayoutEffect(() => {
