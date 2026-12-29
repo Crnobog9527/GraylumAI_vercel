@@ -111,8 +111,7 @@ function Pilot({ actor, target, created, children }: {
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
-  const { edits, confirmations } = usePositionEdits();
-  const [selected, select] = useState('');
+  const { edits, confirmations, selections, selectDraft } = usePositionEdits();
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
   const actor = profile.data?.id;
@@ -141,14 +140,18 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
   })));
   const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
   // Recovery must never silently pick an unrelated unfinished positioning.
-  const selectedDraft = choices.find(row => row.draftId === (selected || resume?.id));
+  const scope = JSON.stringify([actor, businessId]);
+  const selected = recovery ? resume?.id : selections.get(scope);
+  const selectedDraft = choices.find(row => row.draftId === selected);
   const chosen = recovery ? selectedDraft : pending ?? selectedDraft ?? choices[0];
   const created = async (id: string, existing: boolean) => {
     if (existing) setExistingId(id);
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
-    if (key) localStorage.setItem(key, id);
-    select(id);
+    if (key) {
+      localStorage.setItem(key, id);
+      setResume({ key, id });
+    } else selectDraft(scope, id);
   };
   if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;
   const fallback = chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
@@ -162,7 +165,8 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
-      {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
+      {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
+        onChange={e => selectDraft(scope, e.target.value)}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>

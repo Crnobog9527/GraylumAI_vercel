@@ -55,7 +55,7 @@ const fixture = `
       snapshot: { state: s.version ? 'published' : 'draft', steps, workflow }, report: s.version ? {available:true,id:s.version} : null });
     server['firstLoop.access'] = () => ({ actor: 'u', localSimulation: true });
     server['opc.library'] = () => ({ businesses: [{ businessId, sourceVersionId: s.version, accounts: [] }] });
-    trpc.opc.information = trpc.opc.attachDraftAccount = { useMutation: () => ({}) };
+    trpc.opc.confirmStep = trpc.opc.information = trpc.opc.attachDraftAccount = { useMutation: () => ({}) };
     trpc.workbench = { execute: { useMutation: () => ({}) } };
   }
   if (s.account) {
