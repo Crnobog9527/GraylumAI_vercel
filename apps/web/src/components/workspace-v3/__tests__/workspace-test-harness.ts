@@ -81,11 +81,12 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
       if (realClientEntry) return realClientEntry;
       return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';
         import '@/app/globals.css'; import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
+        import AppLayout from '@/app/(zh-hans)/app/layout';
         import { TryWorkspaceLink } from '@/components/workspace-v3/try-workspace-link';
         class Boundary extends Component { state = {}; static getDerivedStateFromError(error) { return { error }; }
           render() { return this.state.error ? createElement('p', { id: 'stopped' }, this.state.error.message) : this.props.children; } }
         createRoot(document.getElementById('root')).render(createElement(Boundary, null,
-          createElement(window.location.pathname === '/app/workspace' ? WorkspaceGate : TryWorkspaceLink)));`;
+          createElement(AppLayout, null, createElement(window.location.pathname === '/app/workspace' ? WorkspaceGate : TryWorkspaceLink))));`;
     } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'WorkspaceV3Test', formats: ['iife'] } },
   });

@@ -55,7 +55,7 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
     if (url.pathname === '/__sim/fault' && req.method === 'POST') {
       let raw = ''; for await (const part of req) raw += part;
       const fault = JSON.parse(raw || '{}');
-      if (!['cut', 'timeout', 'silent', 'malformed', '402', 'tool', 'slow'].includes(fault.mode)) return json(res, 400, { error: 'unknown mode' });
+      if (!['cut', 'timeout', 'silent', 'malformed', '402', 'tool', 'slow', 'scripted'].includes(fault.mode)) return json(res, 400, { error: 'unknown mode' });
       faults.push({ target: 'primary', times: 1, receipt: true, ...fault });
       return json(res, 200, { armed: faults.length });
     }
@@ -144,7 +144,10 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
       return;
     }
     if (fault?.mode === 'slow') await sleep(Number(fault.delayMs) || 2000);
-    const patched = role === 'organizer' && !fault ? organizerPatches(body) : null;
+    // Queue a prose reply or a serialized organizer result independently via /__sim/fault.
+    const scripted = fault?.mode === 'scripted' && typeof fault.content === 'string';
+    if (scripted && fault.delayMs > 0) await sleep(Math.min(fault.delayMs, 30000));
+    const patched = scripted ? fault.content : role === 'organizer' && !fault ? organizerPatches(body) : null;
     if (patched) {
       const prompt = Math.floor(raw.length / 8);
       const usage = { prompt_tokens: prompt, completion_tokens: patched.length, total_tokens: prompt + patched.length, cost: 0 };
