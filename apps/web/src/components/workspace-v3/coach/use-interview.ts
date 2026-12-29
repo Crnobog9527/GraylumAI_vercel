@@ -7,6 +7,7 @@ import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
 import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
 
+type RetryChoice = { text: string; requestId: string };
 type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
 type Live = { text: string; reply: string; phase: string };
@@ -30,6 +31,8 @@ const parse = <T,>(key: string): T | undefined => {
 export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
   const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
+  const retryKey = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, 'choices'].join(':');
+  const [openFailed, allowFirstMessage] = useState(false);
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
   const [problem, warn] = useState('');
@@ -72,6 +75,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     const stepId = selected ?? gate.stepId;
     if (selected && !gate.stepIds?.includes(selected)) throw new Error('denied');
     const log = await conversation(sessionId, roundId, stepId, io.request);
+    for (const [choice, attempt] of Object.entries(parse<Record<string, RetryChoice>>(retryKey) ?? {})) {
+      if (log.sent.has(attempt.requestId)) log.sent.add(choice);
+    }
     const draft = await io.read(draftId);
     if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
       || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
@@ -82,7 +88,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
     return { draft, stepId, log, current: gate.stepId };
-  }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected]);
+  }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected, retryKey]);
 
   const restore = useCallback(async (failure?: string) => {
     try {
@@ -103,6 +109,17 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       }
       if (p) {
         if (state !== 'saved') {
+          // Only a terminal failure frees a choice for a new attempt. An unknown outcome
+          // keeps the original request in :pending and never reaches this branch.
+          if ((failure || state === 'failed') && p.confirmationId && !next.log.sent.has(p.confirmationId)) {
+            const retries = parse<Record<string, RetryChoice>>(retryKey) ?? {};
+            retries[p.confirmationId] = { text: p.text, requestId: crypto.randomUUID() };
+            sessionStorage.setItem(retryKey, JSON.stringify(retries));
+          }
+          if (!p.text) {
+            sessionStorage.setItem(key + ':openingFailed', '1');
+            allowFirstMessage(true);
+          }
           if (p.text && words.current !== p.text) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
@@ -133,7 +150,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         block(true);
       }
     }
-  }, [read, key, write, retryAllowed]);
+  }, [read, key, write, retryAllowed, retryKey]);
 
   const sync = useCallback(async () => {
     if (lock.current) return;
@@ -144,6 +161,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   useEffect(() => {
     alive.current = true;
     try {
+      allowFirstMessage(!!sessionStorage.getItem(key + ':openingFailed'));
       pending.current = parse<Pending>(key + ':pending');
       change(parse<Edit>(key + ':edit'));
       write(sessionStorage.getItem(key + ':text') ?? '');
@@ -200,13 +218,18 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (input === '继续') return warn(data && review(data.draft, data.stepId).ready
       ? (selected ? '资料已齐，请核对笔记后确认。' : '七项资料已齐，请核对笔记后确认。') : '请在笔记里补齐缺项并核对建议。');
     void perform(waiting, async ({ draft, stepId, log }) => {
-      const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : confirmationId ?? crypto.randomUUID();
+      const retries = parse<Record<string, RetryChoice>>(retryKey) ?? {};
+      const choice = confirmationId ?? (action === 'reply' && optionIndex === undefined
+        ? Object.keys(retries).find(id => retries[id]?.text === input && !log.sent.has(id)) : undefined);
+      if (choice && log.sent.has(choice)) return;
+      const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach')
+        : choice ? retries[choice]?.requestId ?? choice : crypto.randomUUID();
       const line = opening ? '' : input;
       const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
-      const item: Pending = { requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
+      const item: Pending = { confirmationId: choice, requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
       sessionStorage.setItem(key + ':pending', JSON.stringify(item));
       pending.current = item;
-      if (action === 'reply' && optionIndex === undefined) write('');
+      if ((action === 'reply' && optionIndex === undefined) || (choice && words.current === input)) write('');
       await deliver(item, draft, stepId);
     });
   }
@@ -305,7 +328,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     setData(current => current && { ...current, draft: next });
     sessionStorage.removeItem(slot);
   });
-  return { data, published, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
+  return { data, published, openFailed, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
     disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
     blocked: blocked || settling,
     open: () => send(OPENING_INPUT, undefined, 'open') };

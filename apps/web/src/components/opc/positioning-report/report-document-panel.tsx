@@ -129,10 +129,10 @@ export function ReportDocumentPanel({ actions, onWorkspaceSaved, executionId, fa
   // The generated report was complete; only the edited text can make it not finalizable.
   if (!doc.finalized && !doc.candidate && generatedComplete && draft === null)
     notices.push({ id: "report-not-final", tone: "warning", text: REPORT_DOC_TEXT.notFinalizable });
-  if (problem && !actions) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
+  if (problem && !(onWorkspaceSaved && actions)) notices.push({ id: "report-doc-problem", tone: "warning", text: problem });
   const platform = doc.choices?.accounts.find(a => a.projectId === doc.choices?.bound)?.platform;
   const controls = <>
-      {problem && actions && <p role="alert">{problem}</p>}
+      {problem && onWorkspaceSaved && actions && <p role="alert">{problem}</p>}
       {draft !== null ? <>
         <Button disabled={busy || working || !canSave(doc, draft.text)} onClick={() => void submitSave()}>{REPORT_DOC_TEXT.save}</Button>
         <Button variant="outline" disabled={working} onClick={() => { setDraft(null); setProblem(null); }}>{REPORT_DOC_TEXT.cancel}</Button>

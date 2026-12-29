@@ -17,12 +17,23 @@ import panel from '../position-start/position.module.css';
 import s from './coach.module.css';
 
 type Props = { id: Identity; draft: Draft; step: string; active: boolean; published: () => void };
+// A refreshed business list drops published drafts from the start picker. Only resume the
+// report opened in this tab, with every id checked against that list and the fresh document.
+export const handoffKey = (actor: string) => 'coach-report:handoff:' + actor;
+export function pendingHandoff(actor: string) {
+  try { return sessionStorage.getItem(handoffKey(actor)); } catch { return null; }
+}
+export const handoffBinding = (id: Identity) => JSON.stringify([id.businessId, id.draftId, id.projectId, id.sessionId, id.roundId]);
+
 const fresh = { refetchOnMount: 'always', retry: false, gcTime: 0 } as const;
 
 export function CoachReport({ id, draft, step, active, published }: Props) {
   const { actor, businessId, draftId, sessionId, roundId, projectId } = id;
   const key = ['coach-report', actor, businessId, draftId, sessionId, roundId];
   const slot = key.join(':');
+  useEffect(() => {
+    sessionStorage.setItem(handoffKey(actor), handoffBinding(id));
+  }, [actor, id]);
   const [pending, remember] = useState(() => sessionStorage.getItem(slot));
   const [asking, ask] = useState<number>();
   const [working, wait] = useState(false);
@@ -167,12 +178,14 @@ export function GoalHandoff({ id }: { id: Identity }) {
     ]).then(([brands, saved, profile]) => {
       if (!current) return;
       const version = brands.find(b => b.businessId === businessId && !b.isArchived && b.drafts.some(d => d.draftId === draftId))?.currentSourceVersionId;
-      if (profile.id !== id.actor || !version || saved.draftId !== draftId || saved.roundId !== id.roundId || saved.snapshot.state !== 'published'
+      if (profile.id !== id.actor || !version || saved.draftId !== draftId || saved.roundId !== id.roundId
+        || saved.projectId !== id.projectId || saved.sessionId !== id.sessionId || saved.conversationDeleted || saved.snapshot.state !== 'published'
         || !saved.report?.available || saved.report.id !== version) throw Error('changed');
+      if (pendingHandoff(id.actor) === handoffBinding(id)) sessionStorage.removeItem(handoffKey(id.actor));
       window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
     }).catch(() => { if (current) fail(true); });
     return () => { current = false; };
-  }, [client, attempt, businessId, draftId, id.actor, id.roundId]);
+  }, [client, attempt, businessId, draftId, id]);
   return <div className={s.panel} role="status">{failed ? <>
     暂时无法确认目标页使用的定位版本。请重新核对。
     <button onClick={() => { fail(false); retry(n => n + 1); }}>核对定稿并进入目标页</button>

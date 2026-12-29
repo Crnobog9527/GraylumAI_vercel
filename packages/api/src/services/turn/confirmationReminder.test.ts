@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
-import { anySentence, asksToReplyContinue, asksUserToCheckAccounts, confirmationReminderFilter, dropConfirmationReminder, dropsConfirmationReminder, replySentenceFilter } from './confirmationReminder';
+import { searchClaim, anySentence, asksToReplyContinue, asksUserToCheckAccounts, confirmationReminderFilter, dropConfirmationReminder, dropsConfirmationReminder, replySentenceFilter } from './confirmationReminder';
 
 // Owner 2026-11-27 pay2 (second run): seq 18 asked for the confirmation card; seq 20 and 22, the coach's own words, asked again
 // although the host had marked the turn confirmationAsked.
@@ -134,4 +134,10 @@ describe('Owner 2026-11-28 (I, pay4 seq 28/30/32): the user is asked once to ope
     expect(anySentence(`有几点要说清楚。\n${SEQ28}`, asksUserToCheckAccounts)).toBe(true);
     expect(anySentence('数据合格的有 4 个账号。', asksUserToCheckAccounts)).toBe(false);
   });
+});
+
+it('keeps independent findings and removes promises of automatic search on a paused coach turn',()=>{
+  for (const sentence of ['搜完会直接告诉你。','你不用回复，搜索会继续。','搜尋會繼續。','I will keep searching.'])
+    expect(searchClaim(sentence)).toBe(true);
+  expect(searchClaim('已经核对过三家店。')).toBe(false);
 });

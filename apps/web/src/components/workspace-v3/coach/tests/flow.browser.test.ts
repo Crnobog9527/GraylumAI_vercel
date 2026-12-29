@@ -135,6 +135,14 @@ window.fetch=async (url,init)=>{
   const input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
+  if(input.kind==='mentor' && (state.failed===input.requestId || (!state.failed &&
+    (params.has('openfail') || ((params.has('cardfail') || params.has('cardlimit')) && input.text.startsWith('我确认了这些关键词')))))){
+    const replay=!!state.failed;
+    state.failed=input.requestId;save();
+    if(params.has('cardlimit'))return new Response(JSON.stringify({code:'TURN_RATE_LIMIT'}),{status:429});
+    return new Response([{type:'opened',turnId},{type:'error',code:replay?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId}]
+      .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
+  }
   if(input.kind==='mentor'){
     const i=stepIds.indexOf(input.stepId);
     if(i!==state.count)throw Error('wrong step');
@@ -163,6 +171,7 @@ const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,ini
   const u=new URL(url,location.href);
   if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
   const path=u.pathname.split('.').pop();
+  if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
   const result=api(path,JSON.parse(init.body||u.searchParams.get('input')||'null'));
   if(params.has('finallost')&&['positionPublish','reportFinalize'].includes(path))throw Error('lost response');
   return json({result:{data:result}});
@@ -342,7 +351,7 @@ it('recovers a confirmed keyword after reload and waits for consent before sendi
 },25000);
 
 it('does not hand an unrelated current version to the goal page',async()=>{
-  const {page:p,close}=await start(1280,'?report&changed');
+  const {page:p,close}=await start(1280,'?report&changed&lag');
   try{
     await button(p,/生成完整报告/).click();
     await button(p,/确认生成/).click();
@@ -350,6 +359,8 @@ it('does not hand an unrelated current version to the goal page',async()=>{
     await button(p,/确定定稿/).click();
     await ui(p.getByText(/暂时无法确认目标页使用的定位版本/)).toBeVisible();
     await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange',{bubbles:true})));
+    await p.reload();
     await button(p,/核对定稿并进入目标页/).click();
     await ui(p.getByText(/暂时无法确认目标页使用的定位版本/)).toBeVisible();
     expect(p.url()).not.toContain('tab=goals');
@@ -438,7 +449,7 @@ it('retains finalization when a running report outlasts interview polling',async
 },25000);
 
 it('requires a brand impact preview before publishing the selected report',async()=>{
-  const {page:p,close}=await start(390,'?report&brand');
+  const {page:p,close}=await start(390,'?report&brand&lag');
   try{
     await button(p,/生成完整报告/).click();
     await button(p,/确认生成/).click();
@@ -473,7 +484,7 @@ for(const kind of ['keywords','short']) it('sends identical choices once per con
   }finally{await close()}
 },20000);
 
-for(const target of ['finalfail','finallost','finallost&brand']) it('rechecks finalization on reconnect: '+target,async()=>{
+for(const target of ['finalfail','finallost','finallost&brand','finallost&lag&switch','finallost&lag&brand&switch']) it('rechecks finalization on reconnect: '+target,async()=>{
   const {page:p,close}=await start(390,'?report&'+target);
   try{
     await button(p,/生成完整报告/).click();
@@ -488,7 +499,20 @@ for(const target of ['finalfail','finallost','finallost&brand']) it('rechecks fi
       await button(p,/确定定稿/).click();
       await ui(p.getByText(/结果还没有确认/)).toBeVisible();
     }
-    await p.evaluate(()=>window.dispatchEvent(new Event('online')));
+    if(target.includes('switch')){
+      await p.evaluate(()=>{
+        for(const value of ['hidden','visible']){
+          Object.defineProperty(document,'visibilityState',{value,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange',{bubbles:true}));
+        }
+        window.dispatchEvent(new Event('focus'));
+      });
+    }else{
+      await p.context().setOffline(true);
+      await p.waitForFunction(()=>!navigator.onLine);
+      await p.context().setOffline(false);
+      await p.waitForFunction(()=>navigator.onLine);
+    }
     if(target==='finalfail'){
       await ui(button(p,/^定稿$/)).toBeEnabled();
       expect((await state(p)).finals).toBe(0);
@@ -498,3 +522,34 @@ for(const target of ['finalfail','finallost','finallost&brand']) it('rechecks fi
     }
   }finally{await close()}
 },20000);
+
+for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit new input after a confirmed failure: '+failure,async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&'+failure);
+  try{
+    await button(p,/开始诊断与对标/).click();
+    const reply=p.getByLabel('给教练的回复');
+    if(failure==='openfail'){
+      await ui(reply).toBeEnabled();
+      await p.reload();
+      await reply.fill('请帮我找本地同行');
+      await button(p,/^发送 ·/).click();
+    }else{
+      await button(p,/确认关键词/).click();
+      const send=button(p,/将选择发给教练/);
+      await send.click();
+      await ui(reply).toHaveValue(/我确认了这些关键词/);
+      await p.reload();
+      await ui(send).toBeEnabled();
+      if(failure==='cardlimit')await button(p,/^发送 ·/).click();
+      else await send.click();
+    }
+    await ui(p.getByRole('log').getByText(/请帮我找本地同行|我确认了这些关键词/)).toBeVisible();
+    await ui(reply).toHaveValue('');
+    await p.reload();
+    await ui(reply).toBeEnabled();
+    await ui(button(p,/将选择发给教练/)).toHaveCount(0);
+    const {posts}=await state(p);
+    expect(posts).toHaveLength(failure==='openfail'?2:3);
+    expect(posts.at(-1).requestId).not.toBe(posts.at(-2).requestId);
+  }finally{await close()}
+},25000);
