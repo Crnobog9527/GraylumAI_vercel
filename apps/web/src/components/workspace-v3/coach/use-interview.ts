@@ -1,10 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OPENING_INPUT, openingRequestId } from '@repo/api/src/shared/opcQuestions';
-import { fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
+import { editedValue, fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
 import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
-import { confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
+import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
 
 type Loaded = { draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
@@ -34,6 +34,9 @@ export function useInterview(id: Identity, io: CoachIO) {
   const [text, compose] = useState('');
   const [edit, change] = useState<Edit>();
   const [blocked, block] = useState(false);
+  const [retryable, setRetry] = useState(false);
+  const retryCheck = useRef(false);
+  const retryAllowed = useCallback((allowed: boolean) => { retryCheck.current = allowed; setRetry(allowed); }, []);
   const lock = useRef(false);
   const alive = useRef(false);
   const pending = useRef<Pending | undefined>(undefined);
@@ -57,6 +60,8 @@ export function useInterview(id: Identity, io: CoachIO) {
     const { stepId } = gate;
     const log = await conversation(sessionId, roundId, stepId, io.request);
     const draft = await io.read(draftId);
+    if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
+      || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
     if (!matches({ actor, businessId, draftId, sessionId, roundId, projectId }, gate, draft)) throw new Error('changed');
     if (log.card && (!gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
@@ -70,12 +75,14 @@ export function useInterview(id: Identity, io: CoachIO) {
       setData(next);
       const p = pending.current;
       const state = recovery(next.log, p);
-      const busy = state === 'running' || state === 'paused' || (state === 'unknown' && !failure);
+      const unknown = state === 'unknown' && !failure && !next.draft.snapshot.steps[next.stepId]?.valid;
+      retryAllowed(unknown && !!p && !p.turnId && next.log.last?.settlement !== 'pending');
+      const busy = state === 'running' || state === 'paused' || unknown;
       block(busy);
       if (busy) {
         if (p) show(previous => previous ?? { text: p.text, reply: '', phase: checking });
         warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
-          : state === 'running' ? '教练还在回复，正在同步…' : '连接中断，尚未查到本次结果。只查询原请求，不会重发。');
+          : state === 'running' ? '教练还在回复，正在同步…' : '连接中断，尚未查到本次结果。不会自动重发。');
         return;
       }
       if (p) {
@@ -91,14 +98,24 @@ export function useInterview(id: Identity, io: CoachIO) {
       } else warn('');
       show(undefined);
       return next;
-    } catch {
+    } catch (error) {
       if (alive.current) {
-        setData(undefined);
-        warn(unavailable);
+        retryAllowed(false);
+        const code = (error as { data?: { code?: string } })?.data?.code;
+        if ((error instanceof Error && error.message === 'denied') || ['FORBIDDEN','UNAUTHORIZED','NOT_FOUND'].includes(code ?? '')) {
+          setData(undefined);
+          show(undefined);
+          change(undefined);
+          write('');
+          pending.current = undefined;
+          sessionStorage.removeItem(key + ':pending');
+          sessionStorage.removeItem(key + ':edit');
+          warn(unavailable);
+        } else warn('暂时读不到最新资料。请重新核对，核对前不能发送或保存。');
         block(true);
       }
     }
-  }, [read, key, write]);
+  }, [read, key, write, retryAllowed]);
 
   const sync = useCallback(async () => {
     if (lock.current) return;
@@ -123,7 +140,7 @@ export function useInterview(id: Identity, io: CoachIO) {
       window.removeEventListener('online', focus);
     };
   }, [key, sync, write]);
-  const polling = blocked && !!data && data.log.active?.state !== 'paused';
+  const polling = blocked && !retryable && !!data && data.log.active?.state !== 'paused';
   useEffect(() => {
     if (!polling) return;
     let count = 0;
@@ -154,17 +171,40 @@ export function useInterview(id: Identity, io: CoachIO) {
     if (edit || !input || pending.current) return;
     if (input.length > 8000) return warn('请把回复缩短到 8000 字以内。');
     if (!opening && input.startsWith('HOST_')) return warn('请用自己的话回复。');
-    if (input === '继续') return warn('请在左侧笔记补齐资料，核对后点击确认。不会自动进入下一步。');
+    if (input === '继续') return warn(data && review(data.draft, data.stepId).ready
+      ? '七项资料已齐，请核对笔记后确认。' : '请在笔记里补齐缺项并核对建议。');
     void perform(waiting, async ({ draft, stepId, log }) => {
       const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : crypto.randomUUID();
       const line = opening ? '' : input;
-      const item: Pending = { requestId, text: line };
+      const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
+      const item: Pending = { requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
       sessionStorage.setItem(key + ':pending', JSON.stringify(item));
       pending.current = item;
       if (action === 'reply' && optionIndex === undefined) write('');
+      await deliver(item, draft, stepId);
+    });
+  }
+
+  async function retry() {
+    if (!retryable || !pending.current || lock.current || !data || settling || done) return;
+    lock.current = true;
+    status(checking);
+    try {
+      // Check again on click. No focus, reload or polling code can call deliver.
+      await restore();
+      const item = pending.current;
+      if (!item || item.turnId || !alive.current || !retryCheck.current) return;
+      retryAllowed(false);
+      status(waiting);
+      await deliver(item, data.draft, data.stepId);
+    } finally { lock.current = false; status(''); }
+  }
+
+  async function deliver(item: Pending, draft: Draft, stepId: string) {
+      const { text: line, requestId, answer, version } = item;
       show({ text: line, reply: '', phase: waiting });
-      const scope = { draftId, businessId, projectId, roundId, version: draft.snapshot.steps[stepId]!.version };
-      const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
+      const input = line || OPENING_INPUT;
+      const scope = { draftId, businessId, projectId, roundId, version };
       const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
         text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
         item.turnId = turnId;
@@ -173,7 +213,7 @@ export function useInterview(id: Identity, io: CoachIO) {
       if (!alive.current) return;
       show(previous => previous && { ...previous, phase: checking });
       const end = result.state === 'finished' ? result.last : undefined;
-      const failure = result.state === 'refused' ? result.code
+      const failure = result.state === 'refused' && result.status < 500 && result.status !== 408 ? result.code
         : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
       const next = await restore(failure);
       if (next && end?.type === 'result') {
@@ -181,14 +221,14 @@ export function useInterview(id: Identity, io: CoachIO) {
         if (!['applied', 'suggested'].includes(capture?.result ?? '') || capture?.discarded?.length)
           warn('回复已返回，笔记可能没有更新完整。请核对缺项，也可以手动填写。');
       }
-    });
   }
 
   const save = () => perform('正在保存笔记…', async ({ draft, stepId }) => {
     if (!edit || edit.version !== draft.snapshot.steps[stepId]?.version || !edit.text.trim() || edit.text.length > 400) return;
     const values = visibleStep(draft.information[stepId]).values;
     if (!Object.hasOwn(values, edit.field)) return;
-    values[edit.field] = { value: edit.text.trim(), nature: 'fact', status: edit.defer ? 'deferred' : 'provisional' };
+    const updated = editedValue(values[edit.field]!, edit.text.trim());
+    values[edit.field] = edit.defer ? { ...updated, status: 'deferred' } : updated;
     await io.save({ draftId, stepId, expectedVersion: edit.version, requestId: edit.requestId, values });
     const next = await restore();
     if (!next) return;
@@ -219,16 +259,27 @@ export function useInterview(id: Identity, io: CoachIO) {
     const requestId = sessionStorage.getItem(slot) || crypto.randomUUID();
     sessionStorage.setItem(slot, requestId);
     const input = confirmation(draft, stepId, requestId);
+    const body = stepBody(draft.information[stepId]!.schema, input.values);
+    const problem = lengthProblem(draft, stepId, body);
+    if (problem) return warn(problem);
+    if (!io.confirm) return;
     const result = await io.confirm(input);
-    const next = await restore();
-    if (!next) return;
-    const state = next.draft.snapshot.steps[stepId];
-    if (!result.ok || !state?.valid || state.body !== stepBody(draft.information[stepId]!.schema, input.values))
-      return warn('没有核对到这次确认。请检查最新内容。');
+    if (!alive.current) return;
+    if (!result.ok) {
+      if (await restore()) warn('资料已变化，请核对最新笔记。');
+      return;
+    }
+    const next = result.draft;
+    const state = next.snapshot.steps[stepId];
+    if (next.draftId !== draftId || next.sessionId !== sessionId || next.roundId !== roundId || next.projectId !== projectId
+      || next.moduleId !== draft.moduleId || next.accountRevision || next.conversationDeleted || next.snapshot.state !== 'draft'
+      || !next.stepConfirmation[stepId]?.stepConfirmed || !state?.valid || state.body !== body) throw new Error('changed');
+    setData(current => current && { ...current, draft: next });
     sessionStorage.removeItem(slot);
   });
   return { data, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
-    disabled, done, live, send, save, resolve, confirm, sync, blocked: blocked || settling,
+    disabled, done, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
+    blocked: blocked || settling,
     open: () => send(OPENING_INPUT, undefined, 'open') };
 }
 export type Session = ReturnType<typeof useInterview>;

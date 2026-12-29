@@ -249,20 +249,20 @@ export function keywordCardHeld(input: { host: HostTurnContext; history: readonl
     ? null : KEYWORDS_BEFORE_KIND;
 }
 
-/** The saved option, never a model's alternative. A later change to an existing choice needs a manual edit.
+/** The saved option, never a model's alternative. Later corrections follow normal capture protection.
  * Keep malformed output invalid so the close can report the failed organizer. */
-export function coachNotes(output: unknown, stepId: string, hasPlatform: boolean,
+export function coachNotes(output: unknown, stepId: string,
   answer?: { card: QuestionCard; optionIndex?: number }) {
   if (!output || typeof output !== 'object' || !('patches' in output) || !Array.isArray(output.patches)) return output;
   const platform = FIXED_QUESTIONS.find(q => q.id === 'platform')!;
   const selection = answer && answer.optionIndex !== undefined && Object.values(platform.question).includes(answer.card.question)
     ? answer.card.options[answer.optionIndex] : undefined;
-  const patches = output.patches.filter(p => p?.stepId === stepId && (p.fieldId !== 'platforms' || (!selection && !hasPlatform)));
-  if (!hasPlatform && selection && coachPlatforms.includes(selection)) {
+  const patches = output.patches.filter(p => p?.stepId === stepId && (p.fieldId !== 'platforms' || !selection));
+  if (selection && coachPlatforms.includes(selection)) {
     patches.push({ stepId, fieldId: 'platforms', value: selection, status: 'provisional', nature: 'decision', basis: 'user_statement' });
   }
   const withdrawals = 'withdrawals' in output && Array.isArray(output.withdrawals)
-    ? { withdrawals: output.withdrawals.filter(w => w?.stepId === stepId && w.fieldId !== 'platforms') } : {};
+    ? { withdrawals: output.withdrawals.filter(w => w?.stepId === stepId && (!selection || w.fieldId !== 'platforms')) } : {};
   return { ...output, patches, ...withdrawals };
 }
 

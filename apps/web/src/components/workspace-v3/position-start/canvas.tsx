@@ -16,11 +16,11 @@ const prompts = [
 const summaries = ['从目标、内容和人群开始', '主攻哪个平台，可以学谁', '做什么，怎么开始', '先看摘要，再读全文', '定稿后安排第一个月'];
 
 type Props = {
-  current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
+  interview?: 'active' | 'confirmed'; current: number; nodes: ReactNode[]; coach?: ReactNode; actions?: ReactNode | ((active: number) => ReactNode);
   simulation?: boolean; planPending?: boolean; results?: (string | null | undefined)[]; complete?: boolean;
 };
 
-export function PositionCanvas({ current, nodes, coach, actions, simulation, planPending, results, complete }: Props) {
+export function PositionCanvas({ interview, current, nodes, coach, actions, simulation, planPending, results, complete }: Props) {
   const [all, expand] = useState(false);
   const [focus, setFocus] = useState<number | null>(null);
   const active = focus && nodes[focus - 1] ? focus : current;
@@ -30,7 +30,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, pla
   const reached = preview ? furthest : current;
   const lookingBack = preview && active < reached;
   const prompt = active === 5 && planPending ? '目标已确认，看看第一个月怎么安排。' : prompts[active - 1];
-  const done = complete ? titles.length : reached - 1;
+  const done = interview === 'confirmed' ? 1 : complete ? titles.length : reached - 1;
   function select(step: number | null) {
     setFocus(step);
     if (preview && step !== null) setFurthest(previous => Math.max(previous, step));
@@ -63,7 +63,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, pla
           <div className={s.node}>
             {body ? <button className={s.nodeTitle} type="button" aria-expanded={open} aria-current={step === active ? 'step' : undefined}
               onClick={() => { select(step); if (step === active && all) expand(false); }}>
-              {label}{step === active && <span>{step <= done ? '回看' : '进行中'}</span>}
+              {label}{step === active && <span>{interview === 'confirmed' ? '已确认' : step <= done ? '回看' : '进行中'}</span>}
               <ChevronDown size={15} aria-hidden="true" />
             </button> : <div className={s.nodeTitle}>{label}</div>}
             {body && <div hidden={!open} className={s.nodeBody}>{body}</div>}
@@ -74,7 +74,7 @@ export function PositionCanvas({ current, nodes, coach, actions, simulation, pla
     <aside className={s.dock} aria-label="定位教练">
       <header><i><Sparkles size={14} /></i><b>AI 教练</b><small>{active} / 5</small></header>
       <div className={s.dockBody}>
-        <small>{simulation ? '模拟报告，内容不是真实分析' : '填写指引'}</small>
+        <small>{simulation ? '模拟报告，内容不是真实分析' : interview === 'confirmed' ? '第一步已确认' : interview ? '了解你' : '填写指引'}</small>
         {active === 1 && coach ? coach : <p className={s.bubble}>{prompt}</p>}
         {(preview ? lookingBack : active !== current) && <button type="button"
           className={lookingBack ? s.primary : s.modify}

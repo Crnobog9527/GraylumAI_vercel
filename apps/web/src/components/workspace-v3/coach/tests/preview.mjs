@@ -79,6 +79,7 @@ function fixture() {
         changes.platforms = text;
         message = '选这个平台是因为顾客会在那里找你吗？';
       }
+      if (text === '改成 TikTok') changes.platforms = 'TikTok';
       if (text.includes('没连账号')) message = '未获取播放量，不能当成零。';
       if (text.includes('两小时')) {
         changes.resources = '每周两小时，不露脸';
@@ -148,7 +149,7 @@ function fixture() {
       delete info.meta[data.fieldId].suggestion;
     } else return end({},404);
     state.version++;
-    return end({ok:true});
+    return end({ok:true,draft});
   };
 }
 
@@ -177,6 +178,6 @@ export async function preview(port = 0) {
   return server;
 }
 if (process.argv[1] === path('preview.mjs')) {
-  const server = await preview(17519);
+  const server = await preview(17611);
   console.log('本机模拟 http://127.0.0.1:' + server.address().port);
 }

@@ -6,12 +6,15 @@ import { readTurnView, turnHistory } from '@/app/(zh-hans)/app/positioning/[draf
 import { runTurn } from '@/lib/turn-stream';
 
 export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
+  let denied = false;
   const view = await readTurnView(sessionId, async (url, init) => {
     const response = await request(url, init);
     // Even a denial on page two invalidates the first page.
+    denied = [401,403,404,410].includes(response.status);
     if (!response.ok) throw new Error('unavailable');
     return response;
   });
+  if (denied) throw new Error('denied');
   if (!view) throw new Error('unavailable');
   const { turns, executions } = turnHistory(view);
   const ids = new Set(turns.filter(t => t.roundId === roundId && t.stepId === stepId).map(t => t.executionId));
@@ -26,12 +29,13 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;
-export type Pending = { requestId: string; text: string; turnId?: number };
+export type Pending = { requestId: string; text: string; turnId?: number; version: number;
+  answer?: { sourceSeq: number; optionIndex?: number } };
 export function recovery(log: Log, pending?: Pending) {
   if (log.active) return log.active.state === 'paused' ? 'paused' : 'running';
   if (!pending) return 'idle';
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
-  if (pending.turnId && pending.turnId === log.last?.turnId && log.last.failureCode) return 'failed';
+  if (pending.turnId && log.last && (log.last.turnId > pending.turnId || (log.last.turnId === pending.turnId && log.last.failureCode))) return 'failed';
   return 'unknown';
 }
 

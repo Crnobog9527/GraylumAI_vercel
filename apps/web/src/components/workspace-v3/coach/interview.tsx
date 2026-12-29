@@ -47,7 +47,7 @@ export function Interview({ id, io }: { id: Identity; io: CoachIO }) {
   const session = useInterview(id, io);
   if (!session.data) return <div className={s.panel} role="status">{session.problem || '正在核对访谈记录…'}
     {session.problem && <button type="button" onClick={session.sync}>重新读取</button>}</div>;
-  return <PositionCanvas current={1} nodes={[<Notes key="notes" session={session} />]}
+  return <PositionCanvas current={1} interview={session.done ? "confirmed" : "active"} nodes={[<Notes key="notes" session={session} />]}
     coach={<Dialogue session={session} />} actions={<Composer session={session} />} />;
 }
 
@@ -87,14 +87,20 @@ function Composer({ session }: { session: Session }) {
   const { done, edit, data, text, write, disabled, live, busy, problem, blocked, sync, open, send } = session;
   const started = data!.log.messages.length > 0 || !!live || blocked;
   const frozen = disabled || !!edit;
+  const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
   return <div className={s.panel}>
     <div role="status" className={s.status}>
       {blocked ? problem : live?.phase || busy || problem}
+      {session.retryable && <button type="button" onClick={session.retry} disabled={!!busy}>
+        用原话重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>开始对话 · 消耗积分</button>
       : <>
+        {ready && <div role="status" className={s.update}>七项已齐，请核对笔记。
+          <a href="#coach-confirm">{session.canConfirm ? '去核对并确认' : '查看笔记 · 暂不能确认'}</a>
+        </div>}
         <textarea id="coach-reply" value={text} rows={3} maxLength={8000} aria-label="给教练的回复"
           placeholder="说说你的想法，也可以纠正教练" onChange={event => write(event.target.value)} />
         {text.length > 8000 && <small>保留了两段输入，请分开发送，每次最多 8000 字。</small>}

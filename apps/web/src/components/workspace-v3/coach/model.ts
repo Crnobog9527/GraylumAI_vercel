@@ -12,20 +12,20 @@ export type Gate = {
 type State = { version: number; reviewVersion: number; valid: boolean; body?: string | null };
 export type Draft = Omit<Identity, 'actor' | 'businessId'> & {
   positionBusinessId?: string; moduleId: string; mode: string; conversationDeleted?: boolean; accountRevision?: unknown;
-  snapshot: { state: string; steps: Record<string, State> };
+  snapshot: { state: string; workflow?: { steps: { id: string; minLength?: number; maxLength?: number }[] }; steps: Record<string, State> };
   information: Record<string, StepInformation>; stepConfirmation: Record<string, StepConfirmation>;
 };
 type Save = { draftId: string; stepId: string; requestId: string; expectedVersion: number; values: Record<string, FieldValue> };
 export type Confirm = (input: Save & Pick<Draft, 'projectId' | 'sessionId' | 'roundId' | 'moduleId'> & {
   expectedReviewVersion: number; baseline: Save['values']; updates: Record<string, string>; upstream: Record<string, never>;
-}) => Promise<{ ok: boolean }>;
+}) => Promise<{ ok: false } | { ok: true; draft: Draft }>;
 export type CoachIO = {
   access: (target?: Target) => Promise<Gate | null>;
   start: (input: { requestId: string; registration: string; mode: 'mentor'; businessId: null }) => Promise<Target>;
   read: (draftId: string) => Promise<Draft>;
   save: (input: Save) => Promise<unknown>;
   resolve: (input: ResolveInput) => Promise<unknown>;
-  confirm: Confirm;
+  confirm?: Confirm;
   request: typeof fetch;
 };
 
@@ -49,6 +49,17 @@ export function review(draft: Draft, stepId: string) {
   const ready = signal.stepReady && signal.requiredComplete && !signal.stepConfirmed && progress.ready
     && !progress.updates && !problems.length;
   return { info, signal, progress, shown, values, problems, ready };
+}
+
+export function lengthProblem(draft: Draft, stepId: string, body: string) {
+  const step = draft.snapshot.workflow?.steps.find(s => s.id === stepId);
+  const length = Array.from(body.replace(/\s/g, '')).length;
+  if (step?.minLength != null && length < step.minLength)
+    return '资料太短，请至少再补充 ' + (step.minLength - length) + ' 个字。';
+  const full = Array.from(body).length;
+  if (step?.maxLength != null && full > step.maxLength)
+    return '资料太长，请至少精简 ' + (full - step.maxLength) + ' 个字符。';
+  return '';
 }
 
 export function confirmation(draft: Draft, stepId: string, requestId: string) {

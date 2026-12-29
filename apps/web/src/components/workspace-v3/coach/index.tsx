@@ -6,7 +6,7 @@ import { trpc } from '@/trpc/client';
 import type { CoachIO, Confirm, Identity, Target } from './model';
 import { CoachStart, Interview } from './interview';
 
-function useCoach(confirm: Confirm): CoachIO {
+function useCoach(confirm?: Confirm): CoachIO {
   const { client } = trpc.useUtils();
   return useMemo(() => ({
     access: target => client.firstLoop.coachAccess.query(target),
@@ -19,12 +19,12 @@ function useCoach(confirm: Confirm): CoachIO {
 }
 
 export function MentorStart({ actor, created }: { actor: string; created: (target: Target) => Promise<void> }) {
-  const io = useCoach(unavailable);
+  const io = useCoach();
   return <CoachStart actor={actor} key={actor} io={io} created={created} />;
 }
-const unavailable = async () => ({ ok: false });
 
-export function MentorDraft({ identity, confirm }: { identity: Identity; confirm: Confirm }) {
+
+export function MentorDraft({ identity, confirm }: { identity: Identity; confirm?: Confirm }) {
   const io = useCoach(confirm);
   return <Interview key={JSON.stringify(identity)} id={identity} io={io} />;
 }

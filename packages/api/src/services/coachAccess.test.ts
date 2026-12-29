@@ -103,7 +103,10 @@ it('workspace options replace only the platform question and saved answers win o
   expect(() => mentorAnsweredCard(history,stepId,{sourceSeq:1},1)).toThrow();
   expect(() => mentorAnsweredCard(history,stepId,{sourceSeq:2,optionIndex:4},1)).toThrow();
   const output = {patches:[{stepId,fieldId:'platforms',value:'X'},{stepId:'later',fieldId:'goal',value:'x'}]};
-  expect(coachNotes(output,stepId,false,answer)).toMatchObject({patches:[{value:'YouTube'}]});
-  expect(coachNotes(output,stepId,true)).toMatchObject({patches:[]});
-  expect(coachNotes(null,stepId,false,answer)).toBeNull();
+  expect(coachNotes(output,stepId,answer)).toMatchObject({patches:[{value:'YouTube'}]});
+  expect(coachNotes(output,stepId)).toMatchObject({patches:[{value:'X'}]});
+  const withdrawals = [{stepId,fieldId:'platforms'}];
+  expect(coachNotes({...output,withdrawals},stepId)).toMatchObject({withdrawals});
+  expect(coachNotes({...output,withdrawals},stepId,answer)).toMatchObject({withdrawals:[]});
+  expect(coachNotes(null,stepId,answer)).toBeNull();
 });

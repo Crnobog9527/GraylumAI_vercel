@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useEffect, useRef } from 'react';
 import { fieldMeta, fieldOrigin, fieldState } from '@/components/opc/capture-state';
 import { review } from './model';
 import type { Edit, Session } from './use-interview';
@@ -16,6 +17,12 @@ export function Notes({ session }: { session: Session }) {
   const start = (field: string, text: string, defer = false) =>
     modify({ field, text, version, defer, requestId: crypto.randomUUID() });
   const locked = disabled || !!edit;
+  const receipt = useRef<HTMLParagraphElement>(null);
+  const wasDone = useRef(done);
+  useEffect(() => {
+    if (done && !wasDone.current) receipt.current?.scrollIntoView({ block: 'center' });
+    wasDone.current = done;
+  }, [done]);
   return <section className={s.panel} id="coach-notes" aria-label="我的笔记">
     <div className={s.row}><b>我的笔记</b><small>{info.schema.length - missing.length} / {info.schema.length} 项</small></div>
     {!done && <a className={s.back} href="#coach-dialogue">回到对话</a>}
@@ -65,8 +72,11 @@ export function Notes({ session }: { session: Session }) {
       </article>;
     })}
     {!live && <div role="status">{busy || session.problem}</div>}
-    {ready && !edit && !live && !session.blocked && <button type="button" disabled={disabled} className={s.primary}
-      onClick={confirm}>核对无误，确认这一步</button>}
+    {done && <p ref={receipt} role="status" className={s.update}>已确认这一步，笔记已保存。</p>}
+    {ready && !edit && !live && !session.blocked && <div id="coach-confirm" className={s.update}>
+      {session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
+      onClick={confirm}>核对无误，确认这一步</button>
+        : <p>七项已齐。确认服务尚未接入，暂不能确认。</p>}</div>}
   </section>;
 }
 
@@ -76,8 +86,8 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
   const update = (next: Partial<Edit>) => modify({ ...edit, ...next, requestId: crypto.randomUUID() });
   return <div className={s.editor}>
     {stale && <p role="alert">其他窗口改过笔记。上面是最新内容，下面保留了你的输入。</p>}
-    <textarea aria-label={title} rows={3} value={edit.text} disabled={disabled} onChange={e => update({ text: e.target.value })} />
-    <label><input type="checkbox" disabled={disabled} checked={edit.defer} onChange={e => update({ defer: e.target.checked })} />
+    <textarea aria-label={title} rows={3} value={edit.text} disabled={session.busy === '正在保存笔记…'} onChange={e => update({ text: e.target.value })} />
+    <label><input type="checkbox" disabled={disabled} checked={edit.defer} disabled={session.busy === '正在保存笔记…'} onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
     <small>{edit.text.length} / 400 字 · 保存不会发送消息或扣积分</small>
     <div className={s.links}>

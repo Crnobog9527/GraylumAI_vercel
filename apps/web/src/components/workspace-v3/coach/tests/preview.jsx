@@ -19,7 +19,9 @@ const io = { access: target => call('/access',target), start: input => call('/st
   save:input=>call('/save',input), resolve:input=>call('/resolve',input),
   confirm: async input => {
     const draft = await read();
-    return call('/confirm',{...input,body:stepBody(draft.information.about.schema,input.values)});
+    const result = await call('/confirm',{...input,body:stepBody(draft.information.about.schema,input.values)});
+    const latest = result.draft;
+    return {ok:true, draft:{...latest,stepConfirmation:{ about:stepConfirmation(latest.information.about,true) }} };
   },
 };
 async function mount() {

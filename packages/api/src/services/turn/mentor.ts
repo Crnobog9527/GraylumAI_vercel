@@ -423,7 +423,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       }
       organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words,
         state.information, warning => { copyWarning = warning; });
-      if (input.coach) organized = coachNotes(organized, input.stepId, !!state.information[input.stepId]?.values?.platforms?.value, answered);
+      if (input.coach) organized = coachNotes(organized, input.stepId, answered);
       if (copyWarning) {
         const message = turn.message + '\n\n' + copyWarning;
         turn = { ...turn, message, body: agentTurnBody(message, null), card: null };

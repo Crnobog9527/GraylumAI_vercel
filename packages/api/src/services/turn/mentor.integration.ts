@@ -1699,3 +1699,89 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
     clearCatalogCache();
   }
 });
+
+it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answer', async () => {
+  const { coachAccess, admitCoach } = await import('../coachAccess');
+  const { listBusinesses } = await import('../opc/businessArchive');
+  const ids = ['goal','track','audience','platforms','benchmarks','resources','assets'];
+  const f = await setup({ fields: ids.map(id => ({ id, title: id })) });
+  const [business] = await listBusinesses(f.admin, f.actor);
+  const who = { draftId: f.draftId, businessId: business!.businessId };
+  const url = process.env.V3_LOCAL_REST!;
+  const configs = { NODE_ENV:'development', SIM_ORIGIN:'http://127.0.0.1:5011', SIM_KEEP_COMPILED:'1',
+    NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:url, V3_RUNTIME_LOCAL_ENDPOINT:url,
+    TURN_DATABASE_HOST:new URL(url).host };
+  for (const [k,v] of Object.entries(configs)) vi.stubEnv(k,v);
+  await db.query("update profiles set membership_level='pro' where id=$1",[f.actor]);
+  await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({version:1, enabled:true, userIds:[f.actor]})]);
+  const setPilot = (enabled:boolean) => db.query("insert into system_settings(key,value) values('workspace_coach_local',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({enabled,actor:f.actor,moduleId:f.moduleId})]);
+  await setPilot(true);
+  try {
+    const read = () => withCatalogRequest(() => coachAccess(f.admin, f.user, f.actor, who));
+    const access = await read();
+    expect(access?.bound?.sessionId).toBe(f.session);
+    const scope = async () => {
+      const b = (await read())!.bound!;
+      return { ...who, projectId:b.projectId, roundId:b.roundId, version:b.version };
+    };
+    expect(access?.bound?.openQuestions).toContain('你打算先在哪个平台做？');
+    const coach = await scope();
+    const input = { coach, text:'杭州', sessionId:f.session, requestId:randomUUID(), moduleId:f.moduleId, stepId:'step-0' };
+    const check = (i:typeof input) => withCatalogRequest(() => admitCoach(f.admin,f.user,f.actor,i));
+    expect(await check(input)).toEqual(coach);
+    expect(await check({...input, sessionId: randomUUID()})).toBeNull();
+    let patches: object[] = [];
+    const mock = transport((body,n) => body.model === ORGANIZER
+      ? organized('gen-org-'+n, JSON.stringify({inputKind:'answer',patches,notes:[]}))
+      : prose('gen-reply-'+n,'你打算先在哪个平台做？'));
+    async function send(text:string,answer?: {sourceSeq:number;optionIndex:number}) {
+      const events:TurnEvent[] = [];
+      const coach = await scope();
+      await withCatalogRequest(() => runMentorTurn({admin:f.admin, clients:turnClients(f.admin), slots, transport:mock.fn,
+        newWork:{message:admit,calls:admit}}, {...input,requestId:randomUUID(),actorId:f.actor,organizeAfter:true,coach,text,answer},
+        e => events.push(e)));
+      return events;
+    }
+    const { handleTurnRequest } = await import('./http');
+    const { openingRequestId } = await import('../../shared/opcQuestions');
+    const opening = {...input, kind:'mentor', organizeAfter:true, text:'HOST_OPEN_CURRENT_QUESTION',
+      requestId:openingRequestId(f.draftId,coach.roundId,'step-0','coach')};
+    const post = (body:object) => withCatalogRequest(async () => {
+      const response=await handleTurnRequest(new Request('http://127.0.0.1:5012/api/turn',{method:'POST',body:JSON.stringify(body)}),{
+        authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
+        databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
+        screen:async()=>({blocked:false}),handReview:()=>{},
+        chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,newWork:{message:admit,calls:admit}} as never,
+      });
+      return {status:response.status,result:await response.text()};
+    });
+    const first=await post(opening);
+    expect(first.result).toContain('"type":"result"');
+    expect(first.result).not.toContain('YouTube');
+    const count = mock.bodies.length;
+    expect((await post({...opening,coach:undefined})).status).toBe(403);
+    await post(opening);
+    expect(mock.bodies).toHaveLength(count);
+    const events = await send('做烘焙');
+    expect(events).toContainEqual(expect.objectContaining({type:'step',id:'notes'}));
+    const result = events.at(-1)!;
+    expect(result.type,JSON.stringify(events)).toBe('result');
+    if (result.type !== 'result') throw Error('result');
+    expect(JSON.parse(result.body).card.options).toEqual(['Instagram','TikTok','YouTube','X']);
+    const seq = (await db.query("select max(seq) as seq from session_messages where session_id=$1",[f.session])).rows[0].seq;
+    const answer = {sourceSeq:Number(seq), optionIndex:2};
+    expect((await send('YouTube',answer)).at(-1)?.type).toBe('result');
+    expect((await f.steps())['step-0'].information.platforms.value).toBe('YouTube');
+    expect((await read())?.bound?.openQuestions).not.toContain('你打算先在哪个平台做？');
+    const n = mock.bodies.length;
+    expect((await send('X',answer)).at(-1)?.type).toBe('error');
+    expect(mock.bodies.length).toBe(n);
+    patches = [{stepId:'step-0',fieldId:'platforms',value:'TikTok',nature:'decision',status:'provisional',basis:'user_statement'}];
+    expect((await send('改成 TikTok')).at(-1)?.type).toBe('result');
+    expect((await f.steps())['step-0'].information.platforms.value).toBe('TikTok');
+    await setPilot(false);
+    expect(await read()).toBeNull();
+  } finally { vi.unstubAllEnvs(); }
+});
