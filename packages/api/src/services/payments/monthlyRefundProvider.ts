@@ -101,34 +101,52 @@ export async function readMonthlyProvider(stripe: MonthlyStripe, intent: Monthly
     && item.price.recurring.interval_count === 1
     && item.quantity === 1 && new Date(item.current_period_end * 1000).toISOString() === new Date(t.periodEnd).toISOString());
   const customer = objectId(sub.customer)!;
-  const [invoices, invoiceItems, ownership] = await Promise.all([
-    all(cursor => stripe.invoices.list({ customer, limit: 100, starting_after: cursor })),
-    all(cursor => stripe.invoiceItems.list({ customer, pending: true, limit: 100, starting_after: cursor })),
+  const source = t.priorPro;
+  // The approved source order and subscription refs bind the upgrade, not a shared Checkout customer.
+  const prior = source?.autoRenew && source.providerSubscriptionId
+    ? await stripe.subscriptions.retrieve(source.providerSubscriptionId) : null;
+  const priorCustomer = objectId(prior?.customer);
+  evidence(!source?.autoRenew || priorCustomer);
+  const customers = [...new Set([customer, priorCustomer ?? customer])];
+  const [histories, ownership] = await Promise.all([
+    Promise.all(customers.map(async owner => {
+      const [invoices, pending] = await Promise.all([
+        all(cursor => stripe.invoices.list({ customer: owner, limit: 100, starting_after: cursor })),
+        all(cursor => stripe.invoiceItems.list({ customer: owner, pending: true, limit: 100, starting_after: cursor })),
+      ]);
+      return { owner, invoices, pending };
+    })),
     renewalOwnership(stripe, intent, sub),
   ]);
-  let priorValid = !t.priorPro;
-  if (t.priorPro?.autoRenew) {
-    evidence(t.priorPro.providerSubscriptionId);
-    const prior = await stripe.subscriptions.retrieve(t.priorPro.providerSubscriptionId);
+  const invoices = histories.flatMap(history => history.invoices);
+  const consistent = new Set(invoices.map(row => row.id)).size === invoices.length
+    && histories.every(({ owner, invoices, pending }) => !pending.length && invoices.every(row =>
+      (!prior || objectId(row.customer) === owner)
+      && (row.id !== t.invoiceId || owner === customer)
+      && (!prior || objectId(row.parent?.subscription_details?.subscription) !== prior.id || owner === priorCustomer)));
+  let priorValid = !source;
+  if (source?.autoRenew) {
+    evidence(prior && priorCustomer);
     const priorItem = prior.items.data[0];
-    const priorInvoice = invoices.filter(row => row.id === t.priorPro!.invoiceId);
-    priorValid = prior.id !== sub.id && prior.id === t.priorPro.providerSubscriptionId && prior.livemode === live
-      && objectId(prior.customer) === customer && prior.items.has_more === false && prior.items.data.length === 1
+    const priorInvoice = invoices.filter(row => row.id === source.invoiceId);
+    priorValid = prior.id !== sub.id && prior.id === source.providerSubscriptionId && prior.livemode === live
+      && prior.items.has_more === false && prior.items.data.length === 1
       && Boolean(priorItem) && new Date(priorItem.current_period_end * 1000).toISOString()
-        === new Date(t.priorPro.periodEnd).toISOString()
+        === new Date(source.periodEnd).toISOString()
       && (prior.status === 'active' && prior.cancel_at_period_end || prior.status === 'canceled')
       && prior.schedule === null && prior.pending_update === null
       && priorInvoice.length === 1 && priorInvoice[0].status === 'paid' && priorInvoice[0].livemode === live
       && objectId(priorInvoice[0].parent?.subscription_details?.subscription) === prior.id;
     if (priorValid) {
       evidence(db);
-      const cash = await readRecurringRefundCash(db, stripe, t.priorPro.orderId, priorInvoice[0]);
+      const cash = await readRecurringRefundCash(db, stripe, source.orderId, priorInvoice[0],
+        { userId: t.userId, subscriptionId: source.subscriptionId, customer: priorCustomer });
       priorValid = cash.currency === t.currency && Date.parse(cash.paidAt) < Date.parse(t.paidAt);
     }
-  } else if (t.priorPro) {
-    evidence(db && t.priorPro.providerSubscriptionId === null);
-    const cash = await readPackageRefundCash(db, stripe, t.priorPro.orderId);
-    priorValid = cash.paymentIntentId === t.priorPro.invoiceId && cash.currency === t.currency
+  } else if (source) {
+    evidence(db && source.providerSubscriptionId === null);
+    const cash = await readPackageRefundCash(db, stripe, source.orderId);
+    priorValid = cash.paymentIntentId === source.invoiceId && cash.currency === t.currency
       && Date.parse(cash.paidAt) < Date.parse(t.paidAt);
   }
   // Owner 2026-10-24 (A): the same rule as the quote; every invoice is still re-read here before any money moves.
@@ -140,9 +158,9 @@ export async function readMonthlyProvider(stripe: MonthlyStripe, intent: Monthly
     && objectId(original[0].parent?.subscription_details?.subscription) === sub.id;
   const clear = originalValid && priorValid && invoices.every(row => row.livemode === live
     && (row.id === t.invoiceId || row.status === 'void' || row.status === 'uncollectible' || abandoned.has(row.id)
-      || t.priorPro?.autoRenew && row.status === 'paid'
-        && objectId(row.parent?.subscription_details?.subscription) === t.priorPro.providerSubscriptionId))
-    && invoiceItems.length === 0 && sub.schedule === null && sub.pending_update === null
+      || source?.autoRenew && row.status === 'paid'
+        && objectId(row.parent?.subscription_details?.subscription) === source.providerSubscriptionId))
+    && consistent && sub.schedule === null && sub.pending_update === null
     && sub.pause_collection === null && sub.pending_setup_intent == null
     && sub.pending_invoice_item_interval == null && await disputeAllowsRefund(db, stripe, scope, t.orderId, charge)
     && charge.amount_refunded <= t.netMinor && sub.collection_method === 'charge_automatically'

@@ -24,7 +24,7 @@ function priorFixture(taxMinor = 0) {
   const prior = { ...structuredClone(f.sub), id: 'sub_prior', cancel_at_period_end: true };
   f.intent.terms.priorPro = { orderId: 'prior-order', subscriptionId: 'prior-sub',
     providerSubscriptionId: prior.id, invoiceId: 'in_prior', autoRenew: true, periodEnd: f.intent.terms.periodEnd };
-  const priorInvoice = { ...structuredClone(f.invoice), id: 'in_prior', amount_paid: 6900 + taxMinor,
+  const priorInvoice = { ...structuredClone(f.invoice), id: 'in_prior', customer: prior.customer, amount_paid: 6900 + taxMinor,
     parent: { type: 'subscription_details', subscription_details: { subscription: prior.id } } };
   const priorCharge = { ...structuredClone(f.charge), id: 'ch_prior', payment_intent: 'pi_prior',
     amount: 6900 + taxMinor, amount_captured: 6900 + taxMinor,
@@ -33,7 +33,7 @@ function priorFixture(taxMinor = 0) {
     invoice: priorInvoice.id, amount_paid: 6900 + taxMinor, currency: 'usd',
     payment: { type: 'payment_intent', payment_intent: 'pi_prior' } };
   const priorRefunds: Array<{ id: string; status: string }> = [];
-  const order = { id: 'prior-order', payment_channel: 'stripe', payment_mode: 'test',
+  const order = { id: 'prior-order', user_id: f.intent.terms.userId, subscription_id: 'prior-sub', payment_channel: 'stripe', payment_mode: 'test',
     merchant_namespace: 'acct_fixture', amount_total: 6900, currency: 'usd', payment_method: taxMinor ? 'card' : 'card_cn',
     payment_amount_facts: [{ kind: 'tax', amount: String(taxMinor / 100), evidence_ref: 'in_prior' }] };
   const from = () => {
@@ -42,13 +42,14 @@ function priorFixture(taxMinor = 0) {
     return query;
   };
   const db = { from } as unknown as Pick<SupabaseClient, 'from'>;
+  f.invoice.customer = f.sub.customer;
   const rows = [f.invoice, priorInvoice];
   f.stripe.subscriptions.retrieve = vi.fn(async (id: string) => id === prior.id ? prior : f.sub) as unknown as MonthlyStripe['subscriptions']['retrieve'];
   f.stripe.invoices.list = vi.fn(async () => ({ data: rows, has_more: false })) as unknown as MonthlyStripe['invoices']['list'];
   f.stripe.invoicePayments.list = vi.fn(async () => ({ data: [priorPayment], has_more: false })) as unknown as MonthlyStripe['invoicePayments']['list'];
   const retrieveIntent = f.stripe.paymentIntents.retrieve;
   f.stripe.paymentIntents.retrieve = vi.fn(async (id: string) => id === 'pi_prior'
-    ? { id, livemode: false, status: 'succeeded', amount_received: 6900 + taxMinor, currency: 'usd', latest_charge: priorCharge.id }
+    ? { id, customer: prior.customer, livemode: false, status: 'succeeded', amount_received: 6900 + taxMinor, currency: 'usd', latest_charge: priorCharge.id }
     : retrieveIntent(id)) as unknown as MonthlyStripe['paymentIntents']['retrieve'];
   const retrieveCharge = f.stripe.charges.retrieve;
   f.stripe.charges.retrieve = vi.fn(async (id: string) => id === priorCharge.id ? priorCharge : retrieveCharge(id)) as unknown as MonthlyStripe['charges']['retrieve'];
@@ -82,6 +83,45 @@ describe('monthly original-channel evidence reader', () => {
     f.rows.push({ ...f.invoice, id: 'in_unrelated' });
     expect((await readMonthlyProvider(f.stripe, f.intent, f.db)).subscription.preflight).toBe('conflict');
     expect(f.writes).toEqual([]);
+  });
+  function split() {
+    const f = priorFixture();
+    f.prior.customer = f.priorCharge.customer = f.rows[1].customer = 'cus_old';
+    const pending = new Set<string>();
+    f.stripe.invoices.list = vi.fn(async ({ customer, starting_after }) => {
+      const data = f.rows.filter(row => row.customer === customer);
+      const index = starting_after ? data.findIndex(row => row.id === starting_after) + 1 : 0;
+      return { data: data.slice(index, index + 1), has_more: data.length > index + 1 };
+    }) as unknown as MonthlyStripe['invoices']['list'];
+    f.stripe.invoiceItems.list = vi.fn(async ({ customer }) => ({
+      data: pending.has(customer) ? [{ id: 'ii_pending' }] : [], has_more: false,
+    })) as unknown as MonthlyStripe['invoiceItems']['list'];
+    return { ...f, pending };
+  }
+  it('reads both customers and accepts the bound Pro history after renewal', async () => {
+    const f = split();
+    f.rows.push({ ...f.rows[1], id: 'in_older' });
+    expect((await readMonthlyProvider(f.stripe, f.intent, f.db)).subscription.preflight).toBe('clear');
+    expect(f.stripe.invoices.list).toHaveBeenCalledTimes(3);
+    expect(f.stripe.invoiceItems.list).toHaveBeenCalledTimes(2);
+  });
+  it.each([0, 1])('blocks other paid subscriptions, unsettled invoices and pending items on customer %i', async index => {
+    for (const status of ['paid', 'open', 'draft', 'pending'] as const) {
+      const f = split();
+      if (status === 'pending') f.pending.add(String(f.rows[index].customer));
+      else f.rows.push({ ...f.rows[index], id: 'in_other', status, parent: null });
+      expect((await readMonthlyProvider(f.stripe, f.intent, f.db)).subscription.preflight).toBe('conflict');
+      expect(f.writes).toEqual([]);
+    }
+  });
+  it.each(['user', 'subscription', 'charge', 'refund', 'dispute'])('rejects mismatched prior %s across customers', async field => {
+    const f = split();
+    if (field === 'user') f.order.user_id = 'another';
+    if (field === 'subscription') f.order.subscription_id = 'other';
+    if (field === 'charge') f.priorCharge.customer = f.sub.customer;
+    if (field === 'refund') f.priorRefunds.push({ id: 're_external', status: 'succeeded' });
+    if (field === 'dispute') f.priorCharge.disputed = true;
+    await expect(readMonthlyProvider(f.stripe, f.intent, f.db)).rejects.toThrow();
   });
   it('checks the prior Managed Payments invoice and captured cash against its original recorded tax', async () => {
     const f = priorFixture(1380);
