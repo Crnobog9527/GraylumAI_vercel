@@ -13,7 +13,6 @@ import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
 import { useGoalReads, useDelayedRefresh } from './account-reads';
 import { Plan } from './plan-reads';
-import { WorkspaceLoading } from './workspace-loading';
 import { AccountHeader } from './account-header';
 import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
@@ -84,7 +83,9 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
-  if (!query.isFetchedAfterMount || !facts) return <WorkspaceLoading label="正在读取目标和计划…" />;
+  if (!query.isFetchedAfterMount || !facts) {
+    return <main className={styles.pane}><p role="status">正在读取目标和计划…</p></main>;
+  }
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
   const notice = <>
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}

@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import Link from 'next/link';
+import light from '@/components/design/light-tokens.module.css';
 import styles from './workspace-v3.module.css';
 
 export function WorkspaceLoading({ label = '正在读取工作区…' }: { label?: string }) {
@@ -19,6 +21,18 @@ export function WorkspaceLoading({ label = '正在读取工作区…' }: { label
           </div>
         </div>
       </div>
+    </div>
+  </main>;
+}
+
+export function WorkspaceFailure({ message, fetching, retry }: {
+  message: string; fetching?: boolean; retry: () => void;
+}) {
+  return <main className={`${light.light} ${styles.failed}`}>
+    <p role="alert">{message}</p>
+    <div>
+      <button type="button" disabled={fetching} onClick={retry}>{fetching ? '正在读取…' : '重试'}</button>
+      <Link prefetch={false} href="/app">回首页</Link>
     </div>
   </main>;
 }

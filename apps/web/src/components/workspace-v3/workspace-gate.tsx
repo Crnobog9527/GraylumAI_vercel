@@ -1,9 +1,9 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import dynamic from 'next/dynamic';
+import type { WorkspaceData } from './workspace-data';
 import { notFound } from 'next/navigation';
 import { useEffect, useState, type ComponentProps } from 'react';
-import { WorkspaceLoading } from './workspace-loading';
+import { WorkspaceFailure, WorkspaceLoading } from './workspace-loading';
 import { AccountReads, useAccountReads } from './account-reads';
 import { PlanReads } from './plan-reads';
 import { PositionEdits } from './position-start/edits';
@@ -13,16 +13,11 @@ import { trpc } from '@/trpc/client';
 import { READ_RETRY, statusOf } from '@/trpc/read-retry';
 import { useWorkspaceHistory } from './workspace-history';
 
-const loadWorkspace = () => import('./workspace-data').then(module => module.WorkspaceData);
-const WorkspaceData = dynamic(loadWorkspace, { ssr: false, loading: () => <WorkspaceLoading /> });
-
 /**
  * WORKSPACE-V3 (unfinished): /app/workspace is the ordinary 404 for everyone the server does not list.
  * Until it answers, only the empty frame every signed-in page starts with is shown.
  */
 export function WorkspaceGate() {
-  // Download only. The dynamic component still mounts behind both fresh checks.
-  useEffect(() => { void loadWorkspace().catch(() => {}); }, []);
   const access = trpc.workspaceV3.access.useQuery(undefined, {
     ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
@@ -74,14 +69,24 @@ function Visit({ admitted, sample, search, requested }: {
 function Account({ admitted, current, sample, summary, businessId, view }: ComponentProps<typeof WorkspaceData> & {
   admitted: boolean; current: boolean; businessId?: string; view?: WorkspaceView;
 }) {
+  // Fetch the module alongside admission. Mount it directly once loaded so
+  // Suspense cannot delay the shell while the first report finishes warming.
+  const [workspace, setWorkspace] = useState<typeof import('./workspace-data') | null>();
+  useEffect(() => {
+    void import('./workspace-data').then(setWorkspace, () => setWorkspace(null));
+  }, []);
   const reads = useAccountReads(admitted && current);
   const { membership, checked } = reads;
-  if (admitted && membership.isError) return <main className="p-6"><p role="alert">
-    {statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN'
-      ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
-    <button onClick={() => void membership.refetch()}>重试</button></p></main>;
+  if (admitted && membership.isError) {
+    const denied = statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN';
+    return <WorkspaceFailure message={denied ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
+      fetching={membership.isFetching} retry={() => void membership.refetch()} />;
+  }
   const ready = admitted && checked;
-  const content = ready ? <WorkspaceData summary={summary} sample={sample} /> : <WorkspaceLoading />;
+  if (ready && workspace === null) {
+    return <WorkspaceFailure message="工作区未能加载，请再试一次。" retry={() => window.location.reload()} />;
+  }
+  const content = ready && workspace ? <workspace.WorkspaceData summary={summary} sample={sample} /> : <WorkspaceLoading />;
   return <AccountReads.Provider value={reads}>
     {businessId ? <PlanReads businessId={businessId} view={view} admitted={ready && current}>
       {content}

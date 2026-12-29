@@ -79,3 +79,15 @@ it('uses the current first-loop grant only once when an empty account opens posi
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+for (const tab of ['topics', 'works']) it('shares a fast first report with the direct ' + tab + ' page', async () => {
+  const { page, batches, release, close, errors } = await open(false);
+  try {
+    release();
+    await page.goto(ORIGIN + '/app/workspace?tab=' + tab);
+    await ui(page.getByLabel('账号资料和定位')).toBeVisible();
+    await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    expect(batches.flat().filter(path => path === 'opc.read')).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

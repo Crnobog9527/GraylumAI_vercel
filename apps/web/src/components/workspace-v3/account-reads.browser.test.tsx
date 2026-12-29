@@ -46,6 +46,7 @@ it('starts independent goal reads together and waits for fresh grants, actor and
     await expect.poll(calls).toHaveLength(5);
     const change = page.getByRole('button', { name: '调整 Instagram 目标' });
     await page.evaluate('window.release.summary()');
+    await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
     await ui(page.getByTestId('signed-in-shell')).toBeVisible();
     await ui(page.locator('[data-workspace-v3]')).toHaveCount(0);
     await ui(page.getByText('看整个月')).toHaveCount(0);
