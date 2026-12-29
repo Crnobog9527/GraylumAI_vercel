@@ -18,7 +18,7 @@ export type Draft = Omit<Identity, 'actor' | 'businessId'> & {
 type Save = { draftId: string; stepId: string; requestId: string; expectedVersion: number; values: Record<string, FieldValue> };
 export type Confirm = (input: Save & Pick<Draft, 'projectId' | 'sessionId' | 'roundId' | 'moduleId'> & {
   expectedReviewVersion: number; baseline: Save['values']; updates: Record<string, string>; upstream: Record<string, never>;
-}) => Promise<{ ok: false } | { ok: true; draft: Draft }>;
+}) => Promise<{ ok: false; reason?: string } | { ok: true; draft?: Draft }>;
 export type CoachIO = {
   access: (target?: Target) => Promise<Gate | null>;
   start: (input: { requestId: string; registration: string; mode: 'mentor'; businessId: null }) => Promise<Target>;

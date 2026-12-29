@@ -267,7 +267,7 @@ export function useInterview(id: Identity, io: CoachIO) {
     if (!io.confirm) return;
     const result = await io.confirm(input);
     if (!alive.current) return;
-    if (!result.ok) {
+    if (!result.ok || !result.draft) {
       if (await restore()) warn('资料已变化，请核对最新笔记。');
       return;
     }
