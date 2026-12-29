@@ -194,3 +194,7 @@ export const cacheBuild = (): string => { try { return process.env.NEXT_PUBLIC_C
 export function calendarDraftsEnabled() {
   return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS === '1';
 }
+
+export function topicPreviewEnabled() {
+  return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TOPIC_PREVIEW === '1';
+}
