@@ -52,6 +52,10 @@ export function scheduleSimulationOn(env: Record<string, string | undefined> = p
   return scheduleDraftsOn(env) && env.WORKSPACE_SCHEDULE_SIMULATION === '1';
 }
 
+export function planChangesOn(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_PLAN_CHANGES === '1' && positionsOn(env);
+}
+
 export function dayTasksOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_DAY_TASKS === '1' && positionsOn(env);
 }
