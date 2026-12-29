@@ -12,7 +12,7 @@ import type { Origin } from './workspace-pages';
  */
 const SHEETS = ['menu', 'brands', 'platforms'] as const;
 export type WorkspaceSheet = (typeof SHEETS)[number];
-type Entry = { from?: unknown; sheet?: unknown };
+type Entry = { depth?: number; from?: unknown; sheet?: unknown };
 const KEY = 'workspaceV3';
 
 let closing = false;
@@ -40,7 +40,7 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
     const href = location.href;
     const state = history.state;
     const navigation = (window as { navigation?: { currentEntry?: { index: number } } }).navigation;
-    const index = navigation?.currentEntry?.index;
+    const index = navigation?.currentEntry?.index ?? readEntry().depth;
     const check = () => !pending && window.confirm('本页有未保存的修改。确定放弃并离开？');
     canLeave = check;
     const unload = (event: BeforeUnloadEvent) => {
@@ -57,7 +57,7 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
       }
       // popstate cannot be cancelled. Restore the editor before the shell observes the other URL.
       event.stopImmediatePropagation();
-      const destination = navigation?.currentEntry?.index;
+      const destination = navigation?.currentEntry?.index ?? readEntry().depth;
       if (index !== undefined && destination !== undefined && index !== destination) history.go(index - destination);
       else history.pushState(state, '', href);
     };
@@ -103,7 +103,13 @@ function write(method: 'pushState' | 'replaceState', href: string, entry: Entry)
     if (canLeave && !canLeave()) return;
     protectedSearch = undefined;
   }
-  window.history[method]({ [KEY]: entry }, '', href);
+  // Browsers without the Navigation API still need the direction of a cancelled traversal.
+  const previous = readEntry();
+  const depth = previous.depth ?? 0;
+  if (previous.depth === undefined && method === 'pushState') {
+    history.replaceState({ ...history.state, [KEY]: { ...previous, depth } }, '', location.href);
+  }
+  window.history[method]({ [KEY]: { ...entry, depth: depth + Number(method === 'pushState') } }, '', href);
   listeners.forEach(listener => listener());
 }
 

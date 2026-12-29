@@ -1,8 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {globSync} from 'node:fs';
 import {Client} from 'pg';
-import {localDb,read} from '../runtime-view-perf/local-db.mjs';
+import {localDb,read,root as repoRoot} from '../runtime-view-perf/local-db.mjs';
 import {rpc,closeAccount} from '../erasure-b2a/cases.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {conversationDeletion,replayRaces} from '../work-audiences/replays.mjs';
@@ -569,7 +570,12 @@ export async function run(db) {
   }finally{await db.query('rollback');}
   console.log('G04: restricted conversation retains only owned simulated attempt metadata, cancellation and cursor');
 
-  await event(pid,1,'unknown');
+  const unknown={businessId,workItemId:w,publicationId:pid,revision:1,event:'unknown',requestId:randomUUID()};
+  for(const [actor,body] of [[randomUUID(),unknown],[a,{...unknown,businessId:randomUUID()}],[a,{...unknown,workItemId:randomUUID()}]])
+    await assert.rejects(rpc(db,'growth_resolve_target',actor,body),/GROWTH_NOT_FOUND/);
+  const outcome=await rpc(db,'growth_resolve_target',a,unknown);
+  assert.deepEqual(await rpc(db,'growth_resolve_target',a,unknown),outcome);
+  await assert.rejects(event(pid,1,'failed'),/GROWTH_VERSION_CONFLICT/);
   assert.equal((await stateOf('x')).reason,'unknown');
   await assert.rejects(xSave('fork'),/GROWTH_TARGET_PUBLISHED/);
   await event(pid,2,'cancel');
@@ -597,6 +603,24 @@ export async function run(db) {
   console.log('G04: pending, unknown, cancel requested, cancelled, failed, published and stale results');
   const published=await receipt(last);
   const parentTarget=await get('x');
+  const directory=(actor=a,b=businessId)=>rpc(db,'growth_work_summary',actor,b,null,true);
+  const beforeMigration=await directory();
+  const [migration]=globSync('packages/db/migrations/*_workspace_results.sql',{cwd:repoRoot});
+  await db.query(read(migration));
+  const afterMigration=await directory();
+  assert.deepEqual(afterMigration.independentWorks,beforeMigration.independentWorks);
+  assert.deepEqual(afterMigration.slots,beforeMigration.slots);
+  assert.equal(afterMigration.calendarReady,true);
+  assert.ok(!(await rpc(db,'growth_summary',a,businessId,null,true)).independentWorks);
+  for(const role of ['anon','authenticated','service_role']){
+    const {n}=await one(`select count(*)::int n from pg_proc where proname in
+      ('growth_work_summary','growth_work_source','growth_schedule_summary','growth_work_canvas','growth_resolve_target')
+      and has_function_privilege($1,oid,'execute')`,role);
+    assert.equal(n,0);
+  }
+  await assert.rejects(directory(randomUUID()),/GROWTH_NOT_FOUND/);
+  await assert.rejects(directory(a,randomUUID()),/GROWTH_NOT_FOUND/);
+  let retainedCommand;
   const derive=payload=>rpc(db,'growth_derive_work',a,payload);
   await db.query('begin');
   try {
@@ -611,10 +635,28 @@ export async function run(db) {
       await db.query('rollback to invalid');
       await assert.rejects(derive({...cmd,versionId:source}),/GROWTH_NOT_FOUND/);
       await db.query('rollback to invalid');
+      retainedCommand=cmd;
       const result=await derive(cmd);
       assert.deepEqual(await derive(cmd),result);
       const id=result.workItemId;
       assert.notEqual(id,w);
+      const listed=async()=>(await directory()).independentWorks.filter(v=>v.workItemId===id);
+      const [row]=await listed();
+      assert.equal((await listed()).length,1);
+      assert.equal(row.source.action,action);
+      assert.equal(row.source.workItemId,w);
+      assert.equal(row.source.title,(await one('select work_title from artifact_projects where id=$1',w)).work_title);
+      assert.deepEqual(row.platforms,['youtube']);
+      assert.deepEqual((await rpc(db,'growth_work_canvas',a,businessId,id)).source,row.source);
+      for(const [actor,b] of [[randomUUID(),businessId],[a,randomUUID()]])
+        assert.equal(await rpc(db,'growth_work_source',actor,b,id),null);
+      await db.query('savepoint hide_source');
+      await db.query('update artifact_projects set content_deleted_at=now() where id=$1',[w]);
+      assert.equal((await listed())[0].source,null);
+      assert.equal((await rpc(db,'growth_work_canvas',a,businessId,id)).source,null);
+      await db.query('update artifact_projects set content_deleted_at=now() where id=$1',[id]);
+      assert.deepEqual(await listed(),[]);
+      await db.query('rollback to hide_source');
       const ref=await one('select parent_work_id,parent_version_id,derivation,slot_id,try_id from growth_work_origins where work_item_id=$1',id);
       assert.deepEqual(ref,{parent_work_id:w,parent_version_id:published.versionId,derivation:action,slot_id:null,try_id:null});
       for(const table of ['growth_platform_versions','growth_target_snapshots','growth_publications','opc_content_versions','growth_plan_slots'])
@@ -629,6 +671,8 @@ export async function run(db) {
     assert.equal((await stateOf('x')).reason,'published');
     console.log('G03: copy, angle and split keep only approved source pointer, never transfer roots, confirmations, slots or trials');
   } finally {await db.query('rollback');}
+  const retained=(await derive(retainedCommand)).workItemId;
+  assert.ok((await directory()).independentWorks.some(row=>row.workItemId===retained && row.source.workItemId===w));
   await assert.rejects(review(last,{kind:'work',id:reviewSource.workItemId}),/GROWTH_NOT_FOUND/);
   await xSave('fork',{body:'另起一版'});
   assert.equal((await stateOf('x')).state,'draft');
@@ -664,7 +708,10 @@ export async function run(db) {
     assert.deepEqual((await one('select content from runtime_scope_material where session_id=$1',row.id)).content,row.content);
   }
   await assert.rejects(open(command),/GROWTH_NOT_FOUND/);
+  assert.ok((await directory()).independentWorks.some(row=>row.workItemId===retained));
   await closeAccount(db,{actor:a});
+  await assert.rejects(directory(),/GROWTH_NOT_FOUND/);
+  assert.equal(await rpc(db,'growth_work_source',a,businessId,retained),null);
   for(const action of ['content','turns','runtime']) await rpc(db,'account_erasure_scrub_'+action,a);
   for(const table of ['growth_platform_versions','growth_target_snapshots','growth_work_targets'])
     assert.equal((await db.query('select 1 from '+table+' where actor_id=$1',[a])).rowCount,0);

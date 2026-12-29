@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import type { CanvasData, TargetReceipt } from '@repo/api/src/shared/growth';
 import { PLATFORMS } from '../platforms';
-import { command, keyOf, type Asset, type CanvasIO, type Detail, type Execute, type Target } from './platform-data';
+import { command, keyOf, type Asset, type Outcome, type CanvasIO, type Detail, type Execute, type Target } from './platform-data';
 import w from './writing.module.css';
 import s from './platform.module.css';
 
@@ -39,8 +39,8 @@ export function Media({ detail, target, assets, update }: {
 
 const states = { pending: '等待结果', published: '模拟成功', failed: '明确失败', cancelled: '已取消', unknown: '结果待查' };
 
-export function Receipts({ data, io, cancel, readOnly }: {
-  data: CanvasData; io: CanvasIO; readOnly: boolean; cancel: (r: TargetReceipt) => void }) {
+export function Receipts({ data, io, decide, readOnly }: {
+  data: CanvasData; io: CanvasIO; readOnly: boolean; decide: (r: TargetReceipt, event?: Outcome) => void }) {
   const [page, setPage] = useState(data.receipts);
   const [current, show] = useState<TargetReceipt>();
   const [error, setError] = useState(false);
@@ -73,8 +73,15 @@ export function Receipts({ data, io, cancel, readOnly }: {
             <b>{current.title}</b><p>{current.description}</p><p>{current.body}</p>
             <small>确认时附带 {current.assets.length} 份素材</small>
           </article> : <p>原稿来源不可用，仅显示结果。</p>}
+          {!readOnly && pending && <fieldset disabled={busy} className={s.buttons}>
+            <legend>仅本机模拟结果 · 不会真实发布</legend>
+            <button onClick={() => decide(current, 'published')}>模拟成功</button>
+            <button onClick={() => decide(current, 'failed')}>模拟失败</button>
+            {current.state === 'pending' && <button onClick={() => decide(current, 'unknown')}>模拟结果未知</button>}
+            {current.cancelRequestedAt && <button onClick={() => decide(current, 'cancelled')}>模拟取消成功</button>}
+          </fieldset>}
           {!readOnly && pending && !current.cancelRequestedAt && <details><summary>申请取消模拟</summary>
-            <p>取消结果明确前，版本仍锁定。</p><button onClick={() => cancel(current)}>确认申请取消</button>
+            <p>取消结果明确前，版本仍锁定。</p><button onClick={() => decide(current)}>确认申请取消</button>
           </details>}
         </>}
       </div>;

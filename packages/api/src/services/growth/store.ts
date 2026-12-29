@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platformBasisResult, sharedBasisResult,
   legacyPreview, type LegacyConfirm, platformHistory, type PlatformHistoryKey,
-  type WorkBasisCommand, type cancelAttempt, type workBasisKey } from '../../shared/growth/workBasis';
+  type WorkBasisCommand, type cancelAttempt, type resolveAttempt, type workBasisKey } from '../../shared/growth/workBasis';
 import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
   type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
 import type { z } from 'zod';
@@ -11,7 +11,7 @@ import { positionView, positionResult, type PositionCommand, type positionInput,
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { transitionResult, type TransitionCommand } from '../../shared/growth/transition';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
-import { scheduleDraftsOn } from '../firstLoopAccess';
+import { scheduleDraftsOn, workVersionsOn } from '../firstLoopAccess';
 import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
@@ -125,11 +125,14 @@ export async function readStageReceipts(db: Db, actor: string, input: z.output<t
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = scheduleDraftsOn()
+  const { data, error } = workVersionsOn()
+    ? await db.rpc('growth_work_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null, p_schedule: scheduleDraftsOn() })
+    : scheduleDraftsOn()
     ? await db.rpc('growth_schedule_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null })
     : await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
   if (!parsed?.success) throw refused('growth_summary', error);
+  if (!workVersionsOn()) delete parsed.data.independentWorks;
   return parsed.data;
 }
 
@@ -222,8 +225,8 @@ export async function updateWorkBasis(db: Db, actor: string, input: WorkBasisCom
   return result.data;
 }
 
-export async function requestCancellation(db: Db, actor: string, input: z.output<typeof cancelAttempt>) {
-  const call = 'growth_request_cancel';
+export async function updateAttempt(db: Db, actor: string, input: z.output<typeof cancelAttempt | typeof resolveAttempt>) {
+  const call = 'event' in input ? 'growth_resolve_target' : 'growth_request_cancel';
   const { data, error } = await db.rpc(call, { a: actor, p: input });
   const result = cancelledRequest.safeParse(data);
   if (error || !result.success || result.data.publicationId !== input.publicationId ||

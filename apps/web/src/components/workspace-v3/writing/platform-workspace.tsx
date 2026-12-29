@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
+import { useWorkspaceHistory, workspaceHistory } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
 import type { Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
@@ -14,15 +15,18 @@ import { WorkCanvas } from './work-canvas';
 import w from './writing.module.css';
 import s from './platform.module.css';
 
-// A separate server gate rejects every new operation even if a stale client exposes this path.
-export const platformCanvasEnabled = false;
 const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
 
-function useCanvasIO(): CanvasIO {
+function useCanvasIO(businessId: string): CanvasIO {
   const utils = trpc.useUtils().growth;
   const change = trpc.growth.changeCanvas.useMutation({ retry: false });
   const save = trpc.growth.changeWorkBasis.useMutation({ retry: false });
-  const cancel = trpc.growth.requestCancellation.useMutation({ retry: false });
+  const refreshResults = () => {
+    void utils.summary.invalidate({ businessId });
+    void utils.scheduleRead.invalidate({ businessId });
+  };
+  const resolve = trpc.growth.resolveAttempt.useMutation({ retry: false, onSuccess: refreshResults });
+  const cancel = trpc.growth.requestCancellation.useMutation({ retry: false, onSuccess: refreshResults });
   const create = trpc.growth.createCanvas.useMutation({ retry: false });
   return {
     load: key => utils.canvas.fetch(key, fresh),
@@ -33,7 +37,14 @@ function useCanvasIO(): CanvasIO {
     preview: input => utils.canvasPreview.fetch(input, fresh),
     save: input => save.mutateAsync(input),
     create: input => create.mutateAsync(input),
-    change: input => change.mutateAsync(input),
+    change: async input => {
+      const result = await change.mutateAsync(input);
+      // The new work must also be listed if the user skips the shortcut and goes straight to the directory.
+      if (input.op === 'derive') await utils.summary.invalidate({ businessId });
+      if (input.op === 'target' || input.op === 'confirm') refreshResults();
+      return result;
+    },
+    resolve: input => resolve.mutateAsync(input),
     cancel: input => cancel.mutateAsync(input),
   };
 }
@@ -132,17 +143,21 @@ export function StartPlatforms({ io, slot, businessId, primary, opened, back, mi
 type Props = LoopPageProps & { slot: Slot };
 export function PlatformWorkspace(props: Props) {
   const { slot, open, facts, readOnly } = props;
-  const io = useCanvasIO();
+  const io = useCanvasIO(facts.businessId);
   const utils = trpc.useUtils();
-  const [work, setWork] = useState<{ id: string; source?: string }>();
+  const [mapped, setMapped] = useState(false);
+  const { from } = useWorkspaceHistory();
   const businessId = facts.businessId;
-  const choose = (id: string, source?: string) => {
-    setWork({ id, source });
+  const choose = (id: string) => {
+    if (id !== slot.workItemId) return open('works', 'work-' + id, 'all');
+    setMapped(true);
     void utils.growth.summary.invalidate({ businessId });
   };
-  if (work) return <LoadCanvas key={work.id} day={work.id === slot.workItemId ? slot.plannedOn : facts.today}
-    io={io} workItemId={work.id} businessId={businessId} readOnly={!!readOnly} source={work.source}
-    open={choose} back={() => work.id !== slot.workItemId && slot.workItemId ? setWork(undefined) : open('works')}/>;
+  if (slot.workItemId && (mapped || slot.id.startsWith('work-'))) {
+    const fromWork = from && typeof from === 'object' && 'fromWork' in from && from.fromWork;
+    return <LoadCanvas day={facts.today} io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
+      open={choose} back={() => fromWork ? workspaceHistory.back() : open('works')}/>;
+  }
   if (slot.workItemId) return <Existing {...props} workItemId={slot.workItemId} io={io} opened={choose}/>;
   return <StartPlatforms io={io} businessId={businessId} slot={slot} primary={slot.platforms.find(p => p === facts.primaryPlatform)}
     missing={slot.platforms.filter(p => !facts.goals.some(g => g.platform === p && g.weeks.some(n => n > 0)))}
@@ -155,7 +170,7 @@ export function PlatformWorkspace(props: Props) {
     }} back={() => { void utils.growth.summary.invalidate(); open('topics'); }}/>;
 }
 
-function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id: string, source?: string) => void }) {
+function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id: string) => void }) {
   const { facts, io, workItemId, opened, readOnly, open } = props;
   const key = { businessId: facts.businessId, workItemId };
   const check = trpc.growth.previewLegacyWork.useQuery(key, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
@@ -173,7 +188,7 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
 
 function LoadCanvas({ io, businessId, workItemId, ...props }: {
   day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
-  source?: string; open: (id: string, source: string) => void;
+  open: (id: string) => void;
 }) {
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
   if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;

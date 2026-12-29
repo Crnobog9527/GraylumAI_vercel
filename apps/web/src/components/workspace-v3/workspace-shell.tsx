@@ -1,6 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { independentRows } from './writing/directory-model';
 import { withWorkNames } from './writing/model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -164,7 +165,9 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
   const params = new URLSearchParams(search);
   const selected = params.get('slot');
   const scheduleDate = tab === 'schedule' ? calendarDate(params.get('date')) : null;
-  const slot = facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
+  const direct = tab === 'works' && facts && selected?.startsWith('work-')
+    ? independentRows(facts, platform).find(row => row.id === selected) : undefined;
+  const slot = direct ?? facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
     && (platform === 'all' || slot.platforms.includes(platform)));
   // A stale review link still needs a way back to this platform's list.
   const slotId = tab === 'review' ? selected || null : slot?.id ?? null;
@@ -183,7 +186,9 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
       reviewTrigger.current = '[data-review-slot="' + CSS.escape(target) + '"]' + kind;
     } else reviewTrigger.current = null;
     const href = workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform, scheduleDate: date });
-    workspaceHistory.open(href + (target ? '&slot=' + encodeURIComponent(target) : ''), { businessId: brand.id, tab, platform });
+    workspaceHistory.open(href + (target ? '&slot=' + encodeURIComponent(target) : ''), {
+      businessId: brand.id, tab, platform, ...(tab === 'works' && slot?.workItemId ? { fromWork: true } : {}),
+    });
   };
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>

@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.growth_schedule_summary(a uuid, b uuid, p_from
 AS $function$
 DECLARE result jsonb:=growth_summary(a,b,p_from,true);
 BEGIN
+ result:=result||jsonb_build_object('calendarReady',EXISTS(SELECT FROM opc_businesses
+  WHERE id=b AND actor_id=a AND strategy_version=1 AND archived_at IS NULL AND erased_at IS NULL));
  RETURN jsonb_set(result,'{publications}',(
   SELECT coalesce(jsonb_agg(CASE WHEN s.id IS NOT NULL THEN item || '{"simulationScheduled":true}'::jsonb
    ELSE item END ORDER BY n),'[]')

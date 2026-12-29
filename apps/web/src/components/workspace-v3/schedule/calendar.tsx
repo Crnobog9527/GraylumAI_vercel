@@ -17,11 +17,11 @@ import { calendarEnabled } from './time';
 import css from './schedule.module.css';
 
 type Base = { businessId: string; day: string; workItemId?: string; readOnly?: boolean };
-type Browse = { businessId: string; days: string[]; scope: PlatformScope; children: (events: ScheduleData['events']) => ReactNode };
+type Browse = { ready?: boolean; businessId: string; days: string[]; scope: PlatformScope; children: (events: ScheduleData['events']) => ReactNode };
 const fresh = { gcTime: 0, retry: false, refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
 export function DraftWindow(props: Browse) {
-  return calendarEnabled ? <WindowQuery {...props} /> : props.children([]);
+  return calendarEnabled && props.ready !== false ? <WindowQuery {...props} /> : props.children([]);
 }
 function WindowQuery({ businessId, days, scope, children }: Browse) {
   const { data, isError, error, refetch } = trpc.growth.scheduleRead.useQuery({
