@@ -6,7 +6,8 @@ import { methodCheckoutMethods, methodCheckoutReady } from './methodCheckoutGate
 import { refreshStripeTestClockUser } from './stripeTestClock';
 import { readFounderStatus } from '../founder/member';
 
-type PaidMembership = { pricingVersion?: number | null; id: string; subscription_id: string; purchase_membership_level: string; payment_method: string;
+type PaidMembership = { snapshotPrice?: string | null; recurringPrice?: string | null;
+  pricingVersion?: number | null; id: string; subscription_id: string; purchase_membership_level: string; payment_method: string;
   payment_channel: string; auto_renew: boolean | null; entitlement_start: string; entitlement_end: string; offer_kind: string;
   billing_cycle: string; provider_payment_method?: string | null };
 type SubscriptionState = { id: string; status: string; cancel_at_period_end: string | boolean | null;
@@ -27,7 +28,8 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
     db.from('payment_orders').select([
       'id', 'subscription_id', 'purchase_membership_level', 'payment_method', 'payment_channel', 'auto_renew',
       'entitlement_start', 'entitlement_end', 'offer_kind', 'billing_cycle', 'provider_payment_method',
-      'pricingVersion:purchase_snapshot->pricingVersion',
+      'pricingVersion:purchase_snapshot->pricingVersion', 'snapshotPrice:purchase_snapshot->>price',
+      'recurringPrice:checkout_request->providerRequest->priceSnapshot->>amount',
     ].join(',')).eq('user_id', userId).eq('payment_mode', mode)
       .eq('item_type', 'membership_plan').eq('qualification_state', 'sold')
       .eq('payment_status', 'paid').eq('status', 'completed').not('fulfilled_at', 'is', null)
@@ -92,14 +94,20 @@ export async function readMethodMembership(db: SupabaseClient, userId: string, n
   };
   const paid = recent.filter(row => (!clockTimes.has(row.id) || Date.parse(row.entitlement_start) <= asOf(row))
     && (Date.parse(row.entitlement_end) > asOf(row) || inGrace(row)));
-  const memberships = paid.map(row => ({ ...row,
-    // Legacy one-time renewals use the standard v1 schedule even after a catalog cutover.
-    ...(row.pricingVersion === null && !row.auto_renew ? {
-      renewalPrice: row.purchase_membership_level === 'gold' ? { monthly: 69, yearly: 621 } : { monthly: 29, yearly: 279 },
-    } : {}),
-    payment_method: row.provider_payment_method ?? row.payment_method,
-    cancel_at_period_end: stopped(row),
-    auto_renew: row.auto_renew === true && !stopped(row), inGrace: inGrace(row) }));
+  const memberships = paid.map(({ snapshotPrice, recurringPrice, ...row }) => {
+    // Stripe keeps the pre-coupon list price. Waffo stores the first charge and the recurring price separately.
+    const price = row.payment_channel === 'waffo' && row.offer_kind === 'gold_first30' && row.auto_renew
+      ? recurringPrice : snapshotPrice;
+    const contractPriceUsd = price && /^\d+(?:\.\d{1,2})?$/.test(price) && Number(price) > 0 ? Number(price) : null;
+    return { ...row, contractPriceUsd,
+      // Legacy one-time renewals use the standard v1 schedule even after a catalog cutover.
+      ...(row.pricingVersion === null && !row.auto_renew ? {
+        renewalPrice: row.purchase_membership_level === 'gold' ? { monthly: 69, yearly: 621 } : { monthly: 29, yearly: 279 },
+      } : {}),
+      payment_method: row.provider_payment_method ?? row.payment_method,
+      cancel_at_period_end: stopped(row),
+      auto_renew: row.auto_renew === true && !stopped(row), inGrace: inGrace(row) };
+  });
   // External refunds remain manual (Owner 10-14, reaffirmed 10-21): explain the existing admission
   // block; never cancel a provider subscription or relax duplicate-purchase checks from this read.
   const refundHold = memberships.length ? null : refundedOrders.data.find(row => {

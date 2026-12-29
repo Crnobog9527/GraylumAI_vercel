@@ -51,6 +51,22 @@ function fixture(counts: Array<number | null> = [40, 3, 2], route: unknown = nul
   return { db: { from, rpc } as unknown as SupabaseClient, queries, rpc };
 }
 describe('method membership read projection', () => {
+  it.each([
+    ['stripe', 'standard', '32.50', null, 32.5],
+    ['stripe', 'gold_first30', '69.00', null, 69],
+    ['stripe', 'founder', '496.00', null, 496],
+    ['waffo', 'gold_first30', '49.00', '69.00', 69],
+    ['stripe', 'standard', null, null, null],
+  ])('projects the original %s %s contract price, excluding tax and first-month discounts', async (channel, offer, price, recurring, expected) => {
+    const order = { id: 'order', subscription_id: 'sub', auto_renew: true, payment_channel: channel, payment_method: 'card',
+      billing_cycle: offer === 'founder' ? 'yearly' : 'monthly', offer_kind: offer, pricingVersion: null,
+      entitlement_end: '2099-01-01T00:00:00Z', snapshotPrice: price, recurringPrice: recurring };
+    const f = fixture(undefined, null, [order], [{ id: 'sub', status: 'active', cancel_at_period_end: 'false' }]);
+    const [row] = (await readMethodMembership(f.db, 'actor', Date.now(), staging)).memberships;
+    expect(row).toMatchObject({ contractPriceUsd: expected });
+    expect(row).not.toHaveProperty('recurringPrice');
+    expect(row).not.toHaveProperty('snapshotPrice');
+  });
   it('allows the owner to cancel after grace without granting expired access', async () => {
     const f = fixture(undefined, null, [], [], [], { cancellable: [{ id: 'late', membership_plan_id: 'plan-gold' }] });
     const result = await readMethodMembership(f.db, 'actor', Date.now(), staging);

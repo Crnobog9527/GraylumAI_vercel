@@ -356,6 +356,8 @@ export const SubscriptionCard = memo(function SubscriptionCard({ user: _user }: 
           const planMethods = action?.kind === 'wallet_renewal' && checkout.entry?.purchaseChannel !== 'waffo'
             ? methods.filter(method => method === 'wechat_pay' || method === 'alipay') : methods;
           return <MembershipPlanCard key={plan.id} plan={plan} billingCycle={billingCycle}
+            legacyMember={v2 && current && current.pricingVersion !== 2 && current.purchase_membership_level === plan.level
+              ? current : null}
             action={action} taxNote={checkout.entry?.waffoPrimary ? '税费另计，以结账页为准'
               : planMethods.length > 0 ? methodTaxSummary(planMethods, checkout.entry?.purchaseChannel) : null}
             oneTime={checkout.entry?.purchaseChannel === 'waffo' && !checkout.entry.waffoPrimary}

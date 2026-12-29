@@ -160,7 +160,10 @@ export async function testOrders(c) {
        assert.deepEqual(await balance(),{credits:credits+2900,seconds});
        const result={id:'re_'+id,intentId:intent.id,orderId:id,paymentIntentId:payment,chargeId:cash.chargeId,currency:'usd',
           amount:6900,mode:'test',merchant:'fixture',status:gold?'succeeded':'failed'};
-       await run('select pay_common_package_refund_result($1,$2,$3)',[id,intent.id,result]);
+       // Both refund.updated and charge.refunded can report this same result.
+       for (let delivery=0;delivery<2;delivery++) {
+         await run('select pay_common_package_refund_result($1,$2,$3)',[id,intent.id,result]);
+       }
        assert.deepEqual(await balance(),{credits:credits+2900,seconds:seconds+(gold?0:600)});
      }
      if(!gold && channel==='stripe'){
