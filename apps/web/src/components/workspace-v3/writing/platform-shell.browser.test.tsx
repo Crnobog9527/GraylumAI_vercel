@@ -36,7 +36,20 @@ const fixture = `
       update = () => set(facts());
       return answer(value);
     };
-    trpc.useUtils = () => ({client:{growth:{
+    const media = new URLSearchParams(location.search).get('media');
+    const library = media ? {
+      grantPage:{query:async () => ({
+        items:['泥','釉'].map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
+        brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:false,
+      })},
+      mediaEdit:{mutate:async input=>{window.sent=input; throw Error('offline')}},
+      grantReceipt:{query:async input=>{
+        if(input.requestId!==window.sent.command.requestId)throw Error('wrong receipt');
+        window.checked=true;
+        return {versionId:'saved',revision:2};
+      }},
+    }:undefined;
+    trpc.useUtils = () => ({client:{library,growth:{
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
         tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
@@ -91,7 +104,7 @@ const fixture = `
     trpc.growth.previewLegacyWork = query(() => ({mapped:true}));
     const canvas = ({workItemId}) => ({
       businessId,workItemId,source:workItemId === 'new' && sessionStorage.child ? source() : null,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
-      view:{workItemId,targets:[{platform:'x',targetId:'x',form:'article',version:1,state:'draft',
+      view:{workItemId,targets:[{platform:'x',targetId:'x',accountId:'ac',form:media || 'article',version:1,state:'draft',
         reason:receipt()?.cancelRequestedAt && receipt()?.state !== 'cancelled' ? 'cancelling'
           : ['pending','unknown','published'].includes(receipt()?.state) ? receipt().state : null,
         confirmation:sessionStorage.scenario && !receipt() ? {targetId:'x',selectedId:'v1',targetRevision:1,batch:1} : null}],manifestRevision:1},
@@ -512,3 +525,31 @@ it.each([false, true])('selects the simulated task on an added target (outside l
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+it.each(['image_text','video'])('orders %s and saves explicit claims once after a dropped response', async form => {
+  const {page,errors,close} = await openTab(browser,html,{summary});
+  page.setDefaultTimeout(4500);
+  try {
+    await page.goto(base+'works&slot=old&media='+form);
+    const video = form === 'video';
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    await button(video?'选成片':'选图片').click();
+    await button('选择 泥 · 未归属').click();
+    await button((video?'替换为':'选择')+' 釉 · 未归属').click();
+    if (!video) await button('上移').click();
+    const save = button('保存平台稿');
+    page.once('dialog',prompt=>prompt.dismiss());
+    await save.click();
+    expect(await page.evaluate('window.sent')).toBeUndefined();
+    let question = '';
+    page.once('dialog',prompt=>{ question=prompt.message(); void prompt.accept(); });
+    await save.click();
+    await page.waitForFunction('window.checked');
+    expect(question).toContain('花园');
+    expect(question).toContain('小花');
+    expect(await page.evaluate('sent.command.assets.map(a=>[a.id,a.order,a.grant??null])'))
+      .toEqual(video?[['釉',1,null]]:[['釉',1,null],['泥',2,null]]);
+    expect(await page.evaluate('sent.claims.map(c=>c.id)')).toEqual(video?['釉']:['釉','泥']);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 25000);

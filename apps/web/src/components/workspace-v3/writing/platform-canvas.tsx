@@ -14,6 +14,7 @@ import { Node } from './canvas-parts';
 import { titleIdeas } from './model';
 import { reopenNotice, WorkBasis } from './work-basis';
 import { Platforms, Promote, Sync } from './platform-sync';
+import { MediaPicker, prepareMedia } from './platform-media';
 import { Derive, Media, Receipts, Submit } from './platform-tools';
 import { command, keyOf, ref, editPatch, formats, labels, type Asset, type CanvasIO, type Field, type TextFields } from './platform-data';
 import c from './canvas.module.css';
@@ -78,7 +79,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const draft = drafts[id];
   const obsolete = !!draft && draft.basis !== basis;
   const text = (field: Field) => draft?.changes[field] ?? value?.[field] ?? '';
-  const assets = draft?.assets ?? d?.content?.assets ?? [];
+  const assets: Asset[] = draft?.assets ?? d?.content?.assets ?? [];
   const video = (t?.form ?? data.form) === 'video';
   const blocked = busy || stale || !!retry || basisBusy;
   const reopen = reopenNotice(t);
@@ -214,7 +215,17 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   function execute(input: CanvasCommand, message: string, hashtags = false) {
     if (blocked || readOnly) return;
     const clear = ['save', 'shared'].includes(input.op) && draft ? id : undefined;
-    void perform({ command: input, send: () => io.change(input), message, clear, hashtags });
+    const media = input.op === 'save' && prepareMedia(input);
+    if (input.op === 'save' && media === false) return;
+    const cmd = media ? media.command : input;
+    let attempted = false;
+    const send = () => {
+      if (!media || !media.claims.length || !io.media) return io.change(cmd);
+      const retry = attempted;
+      attempted = true;
+      return io.media.save(media, retry);
+    };
+    void perform({ command: cmd, send, message, clear, hashtags });
   }
   function save() {
     if (!t && shared) execute({ ...command(data), op: 'shared', fields: changed, previewHash: shared.previewHash },
@@ -229,6 +240,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   }
   const canSave = draft && (!!draft.assets || Object.keys(changed).length > 0) && !disabled && (text('title').trim() || !Object.hasOwn(changed, 'title')) &&
     (text('body').trim() || (!t && !Object.hasOwn(changed, 'body')));
+  const picker = io.media && t && <MediaPicker key={id + basis} data={data} target={t} io={io.media}
+    assets={assets} update={next => update({}, next)} />;
   const badge = value?.simulated ? ' · 模拟生成' : '';
   const suggestions = titleIdeas(data.title);
   // Rows belong to this work, including drafts scheduled outside the visible day.
@@ -333,12 +346,12 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
               onChange={e => update({ body: e.target.value })}
               placeholder={reopen ? '请先重开对话' : '写下这版要说的话…'}/></label>}
           {t?.form === 'image_text' && <fieldset disabled={blocked || readOnly || frozen || obsolete}>
-            <Media detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>}
+            <Media picker={picker} detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>}
         </Node>
         {video && <Node mode={mode} number={4} summary="使用已有成片" status="可跳过"/>}
         {video && t && <Node mode={mode} number={5} summary="成片" status={assets.length ? '已选成片' : '待补成片'}>
           <fieldset disabled={blocked || readOnly || frozen || obsolete || !!needsScript}>
-            <Media detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>
+            <Media picker={picker} detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>
         </Node>}
         {t && <Node mode={mode} number={6} summary="模拟提交" status={state}>
           <p>{t.reason ? locks[t.reason] : checking ? '正在核对日历草案…'
@@ -359,7 +372,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             {reopen ? <p className={w.note}>{reopen}</p> : <article className={s.text}>
               <b>{text('title') || data.title}</b><p>{text('description')}</p>
               <p>{text('body') || '还没有稿件'}</p>{assets.map(v => <p key={v.id}>{v.order}. {
-                d.media.find(m => m.asset.id === v.id)?.name || '素材'}</p>)}</article>}
+                v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材'}</p>)}</article>}
             {!t && shared && <p>正文 · {shared.bodyVersion ?? 0} 版　包装 · {shared.copyVersion ?? 0} 版</p>}
             {!!d?.content?.manual.length && <p>保留手改 · {d.content.manual.map(f => labels[f]).join('、')}</p>}
             {d?.content && !draft && !readOnly && !blocked && <div key={generation + id} className={s.list}>

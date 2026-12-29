@@ -20,7 +20,8 @@ const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
 
 function useCanvasIO(businessId: string): CanvasIO {
   const tasks = useContext(DayContext);
-  const utils = trpc.useUtils().growth;
+  const {growth:utils,client} = trpc.useUtils();
+  const library = client?.library;
   const change = trpc.growth.changeCanvas.useMutation({ retry: false });
   const save = trpc.growth.changeWorkBasis.useMutation({ retry: false });
   const refreshResults = () => {
@@ -31,6 +32,24 @@ function useCanvasIO(businessId: string): CanvasIO {
   const cancel = trpc.growth.requestCancellation.useMutation({ retry: false, onSuccess: refreshResults });
   const create = trpc.growth.createCanvas.useMutation({ retry: false });
   return {
+    media: library && {
+      page: key => library.grantPage.query(key),
+      save: async (input,retry) => {
+        const {requestId} = input.command;
+        if (retry) {
+          const prior = await library.grantReceipt.query({requestId});
+          if (prior && 'versionId' in prior) return prior;
+        }
+        try {
+          return await library.mediaEdit.mutate(input);
+        } catch (error) {
+          if (error instanceof Error && /^GROWTH_(?!UNAVAILABLE)/.test(error.message)) throw error;
+          const result = await library.grantReceipt.query({requestId});
+          if (result && 'versionId' in result) return result;
+          throw error;
+        }
+      },
+    },
     load: key => utils.canvas.fetch(key, fresh),
     history: input => utils.platformHistory.fetch(input, fresh),
     compare: input => utils.basisDetail.fetch(input, fresh),

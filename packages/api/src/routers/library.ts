@@ -2,6 +2,8 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
+import { grantList, grantLookup, mediaEdit, scopeEdit } from '../shared/libraryGrants';
+import { grants, grantsOn } from '../services/library/grants';
 import { beginInput } from '../services/library/content';
 import { pdfBeginInput, pdfCompleteInput } from '../services/library/pdfContent';
 import { wordBeginInput, wordCompleteInput } from '../services/library/wordContent';
@@ -14,7 +16,13 @@ const procedure = protectedProcedure.use(async ({ ctx, next }) => {
   return next({ ctx: { ...ctx, library: libraryService(ctx.supabaseAdmin, ctx.profileId) } });
 });
 const document = z.object({ documentId: z.string().uuid() }).strict();
+const scoped = procedure.use(({ctx, next}) => next({ctx:{...ctx, grants:grants(ctx.supabaseAdmin,ctx.profileId)}}));
 export const libraryRouter = router({
+  grantsOn: procedure.query(({ctx}) => grantsOn(ctx.supabaseAdmin,ctx.profileId)),
+  grantPage: scoped.input(grantList).query(({ctx,input}) => ctx.grants.list(input)),
+  grantReceipt: scoped.input(grantLookup).query(({ctx,input}) => ctx.grants.lookup(input.requestId)),
+  grantEdit: scoped.input(scopeEdit).mutation(({ctx,input}) => ctx.grants.edit(input)),
+  mediaEdit: scoped.input(mediaEdit).mutation(({ctx,input}) => ctx.grants.save(input)),
   beginPdfUpload: procedure.input(pdfBeginInput).mutation(({ ctx, input }) => ctx.library.beginPdf(input)),
   beginPdfTextUpload: procedure.input(document).mutation(({ ctx, input }) => ctx.library.beginPdfText(input.documentId)),
   completePdfUpload: procedure.input(pdfCompleteInput).mutation(({ ctx, input }) => ctx.library.completePdf(input)),

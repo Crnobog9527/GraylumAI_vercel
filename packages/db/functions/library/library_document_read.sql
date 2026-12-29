@@ -14,6 +14,12 @@ BEGIN
  SELECT * INTO d FROM library_documents WHERE id=did AND actor_id=a FOR SHARE;
  IF d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status IN ('deleting','failed')
   OR (require_ready AND d.status<>'ready') THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
+ -- Owner downloads are rechecked before and after signing. Do not issue fresh links after withdrawal.
+ IF EXISTS(SELECT FROM library_item_scopes x LEFT JOIN opc_businesses b ON b.actor_id=a AND b.id=x.business_id
+  WHERE x.actor_id=a AND x.document_id=did AND (x.detached OR x.archived_at IS NOT NULL OR b.id IS NULL
+   OR b.archived_at IS NOT NULL OR b.erased_at IS NOT NULL OR x.source_version<>d.content_version
+   OR x.source_purpose IS DISTINCT FROM d.purpose OR (d.kind IN ('image','video') AND x.access_mode='private')))
+  THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  SELECT * INTO r FROM library_upload_reservations WHERE document_id=did;
  RETURN to_jsonb(d)||jsonb_build_object('path',r.original_path,'guardUntil',r.original_guard_until,'textPath',r.text_path,'textGuardUntil',r.text_guard_until);
 END $function$;

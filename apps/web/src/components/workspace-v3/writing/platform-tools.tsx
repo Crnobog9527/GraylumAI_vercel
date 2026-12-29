@@ -6,12 +6,13 @@ import { command, keyOf, type Asset, type Outcome, type CanvasIO, type Detail, t
 import w from './writing.module.css';
 import s from './platform.module.css';
 
-export function Media({ detail, target, assets, update }: {
-  detail: Detail; target: Target; assets: Asset[]; update: (next: Asset[]) => void;
+export function Media({ detail, target, assets, update, picker }: {
+  picker?: React.ReactNode; detail: Detail; target: Target; assets: Asset[]; update: (next: Asset[]) => void;
 }) {
   const video = target.form === 'video';
   const ordered = (items: Asset[]) => update(items.map((v, i) => ({ ...v, order: i + 1 })));
   const assetName = (item: Asset) => {
+    if (item.label) return item.label + (item.grant ? ' · 保存时授权' : '');
     const index = detail.media.findIndex(m => m.asset.id === item.id);
     const name = detail.media[index]?.name;
     if (!name) return (video ? '成片' : '图片') + ' ' + (index + 1);
@@ -30,10 +31,10 @@ export function Media({ detail, target, assets, update }: {
       }}>上移</button>}
       <button onClick={() => ordered(assets.filter(a => a.id !== v.id))}>移除</button>
     </div>)}
-    {detail.media.length ? <div className={s.buttons}>
+    {picker ?? (detail.media.length ? <div className={s.buttons}>
       {detail.media.map(({ asset }) => <button key={asset.id} disabled={assets.length >= 20 || assets.some(a => a.id === asset.id)}
         onClick={() => ordered(video ? [asset] : [...assets, asset])}>{video && assets.length ? '替换为' : '选择'} {assetName(asset)}</button>)}
-    </div> : <small>暂无已授权的{video ? '成片' : '图片'}。可以先存草稿。</small>}
+    </div> : <small>暂无已授权的{video ? '成片' : '图片'}。可以先存草稿。</small>)}
   </div>;
 }
 

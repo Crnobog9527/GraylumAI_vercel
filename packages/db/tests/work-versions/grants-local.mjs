@@ -1,0 +1,109 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import assert from 'node:assert/strict';
+import { randomUUID as id } from 'node:crypto';
+import { localDb, read } from '../runtime-view-perf/local-db.mjs';
+import { rpc } from '../erasure-b2a/cases.mjs';
+import { v2 } from './recovery-fixture.mjs';
+
+const env = await localDb();
+const db = env.client;
+try {
+  await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
+  await db.query(read('packages/db/tests/content-erasure/fixture.sql')
+    .replace("gen_random_uuid(),'{}',repeat('b'",`gen_random_uuid(),'{"files":[{"path":"report.md"}]}',repeat('b'`));
+  const f = await v2(db);
+  const { a, b, one } = f;
+  async function service(name,...args) {
+    await db.query('set role service_role');
+    try { return await rpc(db,name,...args); }
+    finally { await db.query('reset role').catch(error => { if(error.code!=='25P02') throw error; }); }
+  }
+  const grant = p => rpc(db, 'library_grant_write', a, p);
+  const lookup = p => rpc(db, 'library_grant_receipt', a, p.requestId);
+  const scope = did => one('select * from library_item_scopes where actor_id=$1 and document_id=$2', a, did);
+  const seed = async kind => (await one(`insert into library_documents(actor_id,request_id,kind,purpose,status,original_bytes)
+    values($1,$2,$3,'authored','ready',100) returning id`, a, id(), kind)).id;
+  for (const role of ['service_role', 'anon', 'authenticated']) {
+    assert.equal((await one(`select count(*)::int n from pg_proc where proname like 'library_grant_%'
+      and has_function_privilege($1,oid,'execute')`, role)).n, 0);
+  }
+  const spare = (await one("insert into opc_businesses(actor_id,name) values($1,'临时品牌') returning id",a)).id;
+  const contested = {kind:'scope',businessId:spare,requestId:id(),id:await seed('image'),version:1,revision:0,mode:'shared',targets:{}};
+  const peer = new db.constructor({connectionString:'postgres://postgres@'+env.address+'/perf'});
+  await peer.connect();
+  try {
+    const result = await Promise.allSettled([grant(contested),rpc(peer,'library_grant_write',a,{...contested,requestId:id()})]);
+    assert.deepEqual(result.map(r=>r.status).sort(),['fulfilled','rejected']);
+    assert.match(result.find(r=>r.status==='rejected').reason.message,/GROWTH_VERSION_CONFLICT/);
+    assert.equal(Number((await scope(contested.id)).revision),1);
+  } finally { await peer.end(); }
+  await db.query('delete from opc_businesses where actor_id=$1 and id=$2',[a,spare]);
+  assert.equal(await one('select id from opc_businesses where id=$1',spare),undefined);
+  assert.equal((await scope(contested.id)).detached,true);
+  console.log('PASS concurrent revisions and business removal');
+  const article = await seed('document');
+  const manage = () => rpc(db,'library_grant_page',a,{});
+  const change = {kind:'scope',businessId:b,requestId:id(),id:article,version:1,revision:0,mode:'shared',targets:{}};
+  assert.equal((await manage()).items.find(i => i.id===article).businessId,null);
+  await grant(change);
+  assert.equal((await manage()).items.find(i => i.id===article).businessId,b);
+  await grant({...change,requestId:id(),mode:'archive',revision:1});
+  assert.equal((await manage()).items.find(i => i.id===article).archived,true);
+  await assert.rejects(service('library_document_read',a,article), /LIBRARY_NOT_FOUND/);
+  await grant({...change,requestId:id(),revision:2});
+  await service('library_purpose',a,article,'reference');
+  await service('library_purpose',a,article,'authored');
+  assert.equal((await scope(article)).detached,true);
+  console.log('PASS explicit article scope, archive, restore, purpose change');
+  for (const [platform, form, kind] of [['instagram','image_text','image'], ['youtube','video','video']]) {
+    const workItemId = await f.create(platform, { [platform]: form });
+    if (kind === 'video') await f.act(workItemId, platform, 'simulate');
+    const target = await f.get(workItemId, platform);
+    const pageKey = { businessId:b, workItemId, targetId:target.id };
+    const page = () => rpc(db, 'library_grant_page', a, pageKey);
+    const ids = kind === 'video' ? [await seed(kind)] : [await seed(kind), await seed(kind)];
+    const list = await page();
+    assert.equal(list.items.filter(x => ids.includes(x.id) && !x.businessId).length, ids.length);
+    await assert.rejects(rpc(db, 'library_grant_page', id(), pageKey), /GROWTH_NOT_FOUND/);
+    await assert.rejects(rpc(db, 'library_grant_page', a, {...pageKey,businessId:id()}), /GROWTH_NOT_FOUND/);
+    const assets = ids.map((did,i) => ({ id:did, order:i+1, source:'library', version:1, accessRevision:1,
+      accountId:target.account_project_id, platform, usage:kind==='video'?'finished_video':'slide' }));
+    const claims = ids.map(did => ({ id:did, revision:0, version:1 }));
+    const p = { ...await f.cmd(workItemId, platform, 'edit', kind==='image'?{body:'陶艺'}:{}, {assets}), kind:'media', claims };
+    await assert.rejects(grant({...p,assets:[{...assets[0],accountId:id()},...assets.slice(1)]}), /GROWTH_MEDIA_REQUIRED/);
+    await assert.rejects(grant({...p,assets:[{...assets[0],order:2},...assets.slice(1)]}), /GROWTH_MEDIA_REQUIRED/);
+    for (const did of ids) assert.equal(await scope(did), undefined);
+    assert.equal(await lookup(p), null);
+    const saved = await grant(p);
+    assert.deepEqual(await lookup(p), saved);
+    assert.deepEqual(await grant(p), saved);
+    await assert.rejects(grant({...p,fields:{title:'变更'}}), /GROWTH_REQUEST_REUSED/);
+    const detach = {kind:'scope',businessId:b,requestId:id(),id:ids[0],version:1,revision:1,mode:'detach',targets:{}};
+    await assert.rejects(grant({...detach,revision:0}), /GROWTH_VERSION_CONFLICT/);
+    await db.query('begin');
+    try {
+      await grant(detach);
+      const view = await rpc(db,'growth_work_canvas',a,b,workItemId);
+      assert.equal(view.details[0].canReplaceMedia,true);
+      assert.equal(view.details[0].content,null);
+      await assert.rejects(f.act(workItemId,platform,'final'), /GROWTH_MEDIA_REQUIRED|GROWTH_NOT_FOUND/);
+    } finally { await db.query('rollback'); }
+    await f.act(workItemId,platform,'final');
+    const { publicationId } = await f.fire(await f.conf(workItemId,platform));
+    assert.deepEqual((await f.receipt(publicationId)).assets,assets);
+    const snapshot = () => one('select * from growth_target_snapshots where publication_id=$1',publicationId);
+    const before = await snapshot();
+    assert.deepEqual(await grant(detach),{revision:2});
+    assert.deepEqual(await lookup(detach),{revision:2});
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await f.receipt(publicationId)).contentUnavailable,true);
+    assert.equal((await scope(ids[0])).detached,true);
+    await assert.rejects(service('library_document_read',a,ids[0]), /LIBRARY_NOT_FOUND/);
+    await db.query('set role service_role');
+    try { await rpc(db,'library_delete',a,ids[0]); } finally { await db.query('reset role'); }
+    await assert.rejects(lookup(p), /GROWTH_NOT_FOUND/);
+    await assert.rejects(lookup(detach), /GROWTH_NOT_FOUND/);
+    assert.equal(await scope(ids[0]),undefined);
+    console.log('PASS',form,'atomic authorization, replay, draft, submit, revoke, delete');
+  }
+} finally { await env.close(); }
