@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveStripeScope } from './stripeCheckoutPersistence';
 import { findCardOrderForPayment } from './cardPaymentLookup';
+import { recordPackageRefund } from './packageRefund';
 import { reconcileMonthlyRefundForOrder } from './monthlyRefundWebhook';
 import type { MonthlyStripe } from './monthlyRefundProvider';
 import { findStripeReference } from './stripeReferences';
@@ -33,7 +34,7 @@ const ownerRefund = (facts: Pick<RefundAlert, 'orderId' | 'refundId' | 'state'> 
  * refund path, external ones are recorded here. Our approved monthly refund of a card subscription (step 4b-2) is
  * recorded here through the monthly refund flow, since the legacy path cannot map a card order (no stored Stripe ids).
  * Returns false when the payment is not a card or wallet order of these paths (legacy, off-site) or the event also carries
- * another refund of ours (a pack), so the existing path still runs for that one. */
+ * a single pack refund event that the existing approval path handles. */
 export async function handleCardRefund(db: SupabaseClient, stripe: RefundStripe, input: { refundId?: string; chargeId?: string },
   alert: () => void = () => {}) {
   const scope = await resolveStripeScope(stripe as unknown as Stripe);
@@ -47,16 +48,22 @@ export async function handleCardRefund(db: SupabaseClient, stripe: RefundStripe,
   const ours = refunds.filter(refund => refund.metadata?.refundIntentId);
   const chargeId = input.chargeId ?? id(refunds[0]!.charge);
   const paymentIntentId = id(refunds[0]!.payment_intent);
-  if (refunds.some(refund => id(refund.charge) !== chargeId)) throw new Error(PAYMENT_EVIDENCE_CONFLICT);
+  if (refunds.some(refund => id(refund.charge) !== chargeId || id(refund.payment_intent) !== paymentIntentId)) {
+    throw new Error(PAYMENT_EVIDENCE_CONFLICT);
+  }
   const match = await findCardOrderForPayment(db, stripe, scope, { chargeId, paymentIntentId }, { includeWalletMembership: true, includeWalletPacks: true });
   if (match && !match.order.fulfilled_at
     && await closeRefundedTestClockOrder(db, stripe as Stripe, scope, match.order.id)) return true;
-  // Wallet credit packs (WeChat Pay, Alipay) are recorded here like card packs (deep review 2026-11-11 item 5, migration
-  // 0522): an external refund is held for a person to settle and alerted. Our own approved pack refunds (tagged with
-  // refundIntentId) still go back to the package refund reconciliation below.
   let oursHandled = 0;
   for (const refund of match ? ours : []) {
     if (refund.metadata?.orderId !== match!.order.id) throw new Error(PAYMENT_EVIDENCE_CONFLICT);
+    // charge.refunded need not embed refunds. Use the full provider list before falling back to legacy invoice lookup.
+    // The result RPC verifies the approval, charge, payment and amount and is idempotent across event types.
+    if (input.chargeId && match!.kind === 'pack') {
+      await recordPackageRefund(db, stripe, match!.order.id, refund);
+      oursHandled++;
+      continue;
+    }
     const monthly = await reconcileMonthlyRefundForOrder(db, match!.order.id, refund.id, stripe as unknown as MonthlyStripe);
     if (monthly.handled) oursHandled++;
   }
@@ -117,11 +124,17 @@ export async function handleCardRefund(db: SupabaseClient, stripe: RefundStripe,
 /** Every refund of the charge; an incomplete list fails the webhook (Stripe retries) instead of acknowledging it. */
 async function listChargeRefunds(stripe: RefundStripe, chargeId: string) {
   const refunds: Stripe.Refund[] = [];
+  const ids = new Set<string>();
   let after: string | undefined;
   for (let page = 0; page < 10; page++) {
     const rows = await stripe.refunds.list({ charge: chargeId, limit: 100, ...(after ? { starting_after: after } : {}) });
-    refunds.push(...rows.data);
-    if (!rows.has_more || !rows.data.length) return refunds;
+    if (!Array.isArray(rows.data) || !rows.data.length || typeof rows.has_more !== 'boolean') break;
+    for (const row of rows.data) {
+      if (!row.id || ids.has(row.id)) throw new Error('PAY_STRIPE_MP_REFUND_LIST_INCOMPLETE');
+      ids.add(row.id);
+      refunds.push(row);
+    }
+    if (!rows.has_more) return refunds;
     after = rows.data[rows.data.length - 1]!.id;
   }
   throw new Error('PAY_STRIPE_MP_REFUND_LIST_INCOMPLETE');

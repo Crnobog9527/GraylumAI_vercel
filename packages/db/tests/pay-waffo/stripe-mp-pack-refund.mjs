@@ -69,6 +69,17 @@ export async function stripeMpPackRefundCases({admin,service}) {
   await assert.rejects(()=>res({amount:1078}),/RESULT_MISMATCH/,'the refund amount must be the approved one');
   assert.equal((await res({})).rows[0].q.status,'succeeded');
   assert.equal((await admin.query('SELECT status FROM payment_orders WHERE id=$1',[f.o.id])).rows[0].status,'partially_refunded');
+  // A second external refund covers the fee. Replaying both events must keep both references and one clawback.
+  const external='re_external_'+intent.id.replaceAll('-','');
+  for(const duplicate of [false,true]) {
+    assert.equal((await res({})).rows[0].q.status,'succeeded');
+    const {rows}=await service.query("SELECT pay_stripe_mp_record_external_refund($1,'fixture',$2,$3,53,'usd',now()) r",
+      [f.o.id,f.cash.paymentIntentId,external]);
+    assert.equal(rows[0].r.duplicate,duplicate);
+    assert.equal((await admin.query('SELECT credits FROM profiles WHERE id=$1',[f.user])).rows[0].credits,before-990);
+  }
+  const refs=await admin.query("SELECT external_id FROM payment_provider_refs WHERE order_id=$1 AND object_type='refund'",[f.o.id]);
+  assert.deepEqual(refs.rows.map(r=>r.external_id).sort(),[external,`re_${intent.id}`].sort());
   // No fee: the whole charge (pre-tax + tax) comes back, so the order is fully refunded.
   const g=await buyer('d2'.repeat(32));
   const gq=(await quote(g,'not_permitted')).rows[0].q;
@@ -89,6 +100,6 @@ export async function stripeMpPackRefundCases({admin,service}) {
 
   await admin.query("UPDATE system_settings SET value=$1 WHERE key='payment_method_routes'",
     [{...current,card:{enabled:false},card_cn:{enabled:false},version:version+1}]);
-  return ['stripe-mp-pack-refund-net-with-tax','stripe-mp-pack-refund-no-fee','stripe-mp-pack-refund-tax-evidence',
+  return ['stripe-mp-pack-mixed-replay','stripe-mp-pack-refund-net-with-tax','stripe-mp-pack-refund-no-fee','stripe-mp-pack-refund-tax-evidence',
     'stripe-mp-pack-refund-claim-result','stripe-mp-pack-refund-full','stripe-mp-pack-refund-consumption','stripe-mp-pack-refund-admin'];
 }
