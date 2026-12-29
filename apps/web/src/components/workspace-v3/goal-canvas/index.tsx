@@ -201,8 +201,8 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
 
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
-  const { profile, membership, memberDelayed } = useGoalReads();
-  const unavailable = membership.isError && !memberDelayed;
+  const { profile, membership } = useGoalReads();
+  const unavailable = membership.isError;
   const [verified, setVerified] = useState({ brand: brand.id, actor: '' });
   const current = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
   const actor = current || (profile.isError && verified.brand === brand.id && profile.data?.id === verified.actor ? verified.actor : '');

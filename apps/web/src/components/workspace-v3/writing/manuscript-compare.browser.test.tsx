@@ -26,6 +26,15 @@ beforeAll(async () => {
     });
     trpc.firstLoop.access = query(()=>enabled ? { actor:'test',localSimulation:true }:null);
     trpc.user.getEntitlements = query(()=>({level:flags.has('pro')?'pro':enabled?'gold':'free',allowFusionCompare:enabled && !flags.has('denied')}));
+    if (flags.has('recheck')) {
+      const entitlement = trpc.user.getEntitlements.useQuery;
+      trpc.user.getEntitlements.useQuery = () => {
+        const [status, change] = useSummaryState(0);
+        window.checks ??= new Set();
+        window.checks.add(change);
+        return { ...entitlement(), isError: !!status, error: status ? {data:{httpStatus:status}} : null };
+      };
+    }
     const title = '薄荷分盆，先选对花盆';
     const copy = {title,description:'给薄荷新手的分盆指南',version:1};
     trpc.growth.workCopy = query(()=>({copy}));
@@ -256,3 +265,19 @@ it.each([1280, 1440])('shows the change and complete controls without manual scr
     }
   } finally { await f.close(); }
 }, 20000);
+
+it('keeps comparison results on a membership timeout and hides them on refusal', async () => {
+  const f = await open('&recheck');
+  try {
+    await f.click('多版对比');
+    await f.click('查看报价');
+    await f.click('开始模拟对比');
+    const results = f.dialog.locator('article');
+    await ui(results).toHaveCount(3, { timeout: 1200 });
+    await f.page.evaluate('window.checks.forEach(change => change(503))');
+    await ui(f.page.locator('main')).toContainText('会员资格暂时未能更新', { timeout: 1200 });
+    await ui(results).toHaveCount(3, { timeout: 1500 });
+    await f.page.evaluate('window.checks.forEach(change => change(403))');
+    await ui(results).toHaveCount(0);
+  } finally { await f.close(); }
+});

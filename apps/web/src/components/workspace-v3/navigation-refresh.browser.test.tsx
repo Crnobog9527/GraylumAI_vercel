@@ -16,7 +16,7 @@ const fixture = `
   const cfg = JSON.parse(sessionStorage.getItem('cfg') ?? '{}');
   Object.assign(s, cfg);
   const server = {
-    'growth.summary': () => ({ ...plan, today, ...(s.stage ? { stage: { id: 'stage', startsOn: today, endsOn: '2027-01-24', number: 1, revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
+    'growth.summary': () => ({ ...plan, today, asOf: new Date(), ...(s.stage ? { stage: { id: 'stage', startsOn: today, endsOn: '2027-01-24', number: 1, revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
       goals: [{ id: 'instagram', platform: 'instagram', version: 1, weeks: [100,200,300,400], positioningVersionId: 'v1' }],
       slots: [{ id: 's', title: '原计划', workItemId: 'w', platforms: ['instagram'], state: 'taken', plannedOn: today, revision: 1 },
         { id: 't', title: '另一条', workItemId: 'x', platforms: ['tiktok'], state: 'taken', plannedOn: today, revision: 1 },
@@ -57,6 +57,19 @@ const fixture = `
     server['opc.library'] = () => ({ businesses: [{ businessId, sourceVersionId: s.version, accounts: [] }] });
     trpc.opc.information = trpc.opc.attachDraftAccount = { useMutation: () => ({}) };
     trpc.workbench = { execute: { useMutation: () => ({}) } };
+  }
+  if (s.account) {
+    server['opc.library'] = () => ({ businesses: [{ businessId, sourceVersionId: s.version,
+      accounts: [{ account: '练习', platform: 'youtube', items: [] }] }] });
+  }
+  if (s.report) {
+    server['opc.read'] = ({ draftId }) => ({ draftId, sessionId: 's', roundId: 'r', information: {},
+      snapshot: { state: 'draft', steps: {}, workflow: { id: 'real', kind: 'document', steps: [] } }, report: null });
+    server['runtime.reportDocument'] = () => ({ executionId: 'e', revision: 1, body: '## 我的定位\\n原来的报告正文',
+      bodyHash: 'h', manuallyEdited: false, completeness: 'complete', candidate: true, finalized: false,
+      versionId: null, version: null, next: null, strategy: null });
+    trpc.runtime = { reportSave: { useMutation: () => ({}) }, reportFinalize: { useMutation: () => ({}) } };
+    trpc.opc.accountUiChange = { useMutation: () => ({}) };
   }
   client.mount();
   if (s.two) {
@@ -99,6 +112,10 @@ afterAll(() => browser?.close());
 async function start(cfg: object, search = '') {
   const tab = await openTab(browser, html);
   await tab.page.addInitScript(v => sessionStorage.setItem('cfg', JSON.stringify(v)), cfg);
+  await tab.page.route('**/api/turn/report**', r => r.fulfill({ json: { report: {
+    turnId: 1, requestId: 'e', state: 'closed', closeKind: 'completed', delivered: true,
+    chargedCredits: 0, settlement: 'done', fixedCredits: null, body: '## 我的定位',
+  } } }));
   await tab.page.clock.install({ time: new Date('2026-12-28T03:00:00Z') });
   await tab.page.goto(ORIGIN + '/app/workspace' + search);
   const nav = tab.page.getByRole('navigation', { name: '账号页面' });
@@ -251,7 +268,7 @@ it('a refused membership cannot be restored by a subsequent temporary failure', 
   for (const status of [403, 503]) {
     await t.page.evaluate("window.fail['user.getEntitlements'] = " + status + "; window.invalidate('user.getEntitlements')");
     await t.settle();
-    await ui(t.main).toContainText('暂时无法核对会员资格');
+    await ui(t.main).toContainText(status === 403 ? '当前账号没有访问权限' : '暂时无法核对会员资格');
     await ui(t.main).not.toContainText('已核对的定位');
   }
 }, T);
@@ -280,4 +297,55 @@ for (const version of [null, 'v1']) it('switching back to a simulated positionin
   await t.click('目标'); await t.settle();
   await ui(seen).toBeVisible();
   expect(await t.page.evaluate('window.log.length')).toBe(before);
+}, T);
+
+for (const report of [true, false]) it('keeps the open ' + (report ? 'report editor' : 'first month form') + ' on a failed minute check', async () => {
+  const t = await start(report ? { stage: false, version: null, report } : { stage: false, version: 'v1', sim: true, account: true });
+  if (report) await t.main.getByText('目录与完整报告').click();
+  await t.main.getByRole('button', { name: report ? '修改报告' : '查看首月目标和计划' }).click();
+  const box = report ? t.page.getByRole('textbox', { name: '报告正文' }) : t.main.locator('input,textarea').first();
+  const value = report ? '我改了半小时的报告正文' : '4320';
+  await box.fill(value, { timeout: 3000 });
+  for (const status of [503, 0]) {
+    const before = await t.count('user.getEntitlements');
+    await t.page.evaluate("window.fail['user.getEntitlements'] = " + status);
+    await t.page.clock.runFor(61000); await t.settle();
+    expect(await t.count('user.getEntitlements')).toBeGreaterThan(before);
+    await ui(box).toHaveValue(value, { timeout: 1500 });
+  }
+  if (!report) {
+    for (const key of ['opc.library', 'opc.businesses', 'growth.summary']) {
+      await t.page.evaluate("window.fail['" + key + "'] = 503; window.invalidate('" + key + "')");
+      await t.settle();
+      await ui(box).toHaveValue(value, { timeout: 1500 });
+    }
+  }
+  await t.page.evaluate("window.state.level = 'free'; window.invalidate('user.getEntitlements')");
+  await t.settle();
+  await ui(box).toHaveCount(0);
+}, T);
+
+it('rate limiting membership and plan reads does not discard the current topic', async () => {
+  const t = await start({});
+  await t.click('选题');
+  await t.main.getByText('定了没做').first().click();
+  await t.main.getByRole('button', { name: '待写选题' }).click();
+  const box = t.page.getByRole('textbox', { name: '定下选题' });
+  await box.fill('正在写');
+  for (const name of ['growth.summary', 'user.getEntitlements']) {
+    await t.page.evaluate("window.fail['" + name + "'] = 429; window.invalidate('" + name + "')");
+    await t.settle();
+    await ui(box).toHaveValue('正在写', { timeout: 1500 });
+  }
+}, T);
+
+it('refreshes the library on a new simulated positioning version', async () => {
+  const t = await start({ stage: false, version: 'v1', sim: true });
+  const create = t.main.getByText('新建 YouTube 账号');
+  await ui(create).toBeVisible();
+  const before = await t.count('opc.library');
+  await t.page.evaluate("window.state.version = 'v2'; window.invalidate('opc.businesses')");
+  await t.settle();
+  expect(await t.count('opc.library')).toBe(before + 1);
+  await ui(create).toBeVisible({ timeout: 2000 });
 }, T);

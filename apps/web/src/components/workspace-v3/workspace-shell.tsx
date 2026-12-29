@@ -13,6 +13,7 @@ import { AccountAvatar } from '@/components/profile/AccountAvatar';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
+import { statusOf } from '@/trpc/read-retry';
 import { AccountReads, useAccountReads, useDelayedRefresh, useNavigationRefresh } from './account-reads';
 import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
 import { AccountHeader } from './account-header';
@@ -112,8 +113,9 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
   const planDelayed = useDelayedRefresh(query);
   const visit = view.tab + ':' + view.platform;
   useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
-  const unavailable = membership.isError && !memberDelayed;
-  if (unavailable) return <main className={styles.pane}><p role="alert">暂时无法核对会员资格。
+  if (membership.isError) return <main className={styles.pane}><p role="alert">
+    {statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN'
+      ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
     <button onClick={() => void membership.refetch()}>重试</button></p></main>;
   if (!membership.isFetchedAfterMount) return <main className={styles.pane} role="status">正在核对会员资格…</main>;
   if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {

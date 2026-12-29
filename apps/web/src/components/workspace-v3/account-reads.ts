@@ -8,7 +8,7 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 export function temporaryFailure(error: unknown) {
   const code = (error as { data?: { code?: string } } | null)?.data?.code;
   const status = statusOf(error);
-  return (status === undefined || status >= 500) && !['FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED'].includes(code ?? '');
+  return (status === undefined || status === 429 || status >= 500) && !['FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED'].includes(code ?? '');
 }
 
 // Only retain a result seen successfully in this mounted account. A refusal
@@ -26,12 +26,14 @@ export function useDelayedRefresh(query: {
 // Mount alongside the plan, before its loading boundary. The observers belong to
 // this visit only. A previous visit's cached result is not proof of access.
 export function useAccountReads() {
-  const membership = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, refetchInterval: 60_000 });
+  const entitlements = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, refetchInterval: 60_000 });
   const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
   const brands = useDelayedRefresh(list) ? { ...list, isError: false as const } : list;
   const grant = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, staleTime: 0 });
-  const memberDelayed = useDelayedRefresh(membership);
+  const memberDelayed = useDelayedRefresh(entitlements);
+  // Keep every consumer, including the draft report editor, on the same verified result.
+  const membership = memberDelayed ? { ...entitlements, isError: false as const } : entitlements;
   return { membership, profile, brands, grant, memberDelayed };
 }
 
