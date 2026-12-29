@@ -86,8 +86,10 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
   const update = (next: Partial<Edit>) => modify({ ...edit, ...next, requestId: crypto.randomUUID() });
   return <div className={s.editor}>
     {stale && <p role="alert">其他窗口改过笔记。上面是最新内容，下面保留了你的输入。</p>}
-    <textarea aria-label={title} rows={3} value={edit.text} disabled={session.busy === '正在保存笔记…'} onChange={e => update({ text: e.target.value })} />
-    <label><input type="checkbox" disabled={disabled} checked={edit.defer} disabled={session.busy === '正在保存笔记…'} onChange={e => update({ defer: e.target.checked })} />
+    <textarea aria-label={title} rows={3} value={edit.text} disabled={session.busy === '正在保存笔记…'}
+      onChange={e => update({ text: e.target.value })} />
+    <label><input type="checkbox" checked={edit.defer} disabled={session.busy === '正在保存笔记…'}
+      onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
     <small>{edit.text.length} / 400 字 · 保存不会发送消息或扣积分</small>
     <div className={s.links}>

@@ -6,7 +6,7 @@ import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { useVerifiedRead } from '../directory-reads';
 import { MentorStart, MentorDraft } from '../coach';
-import { temporaryFailure, useGoalReads } from '../account-reads';
+import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
@@ -94,7 +94,8 @@ function Pilot({ actor, target, created, children }: {
   children: React.ReactNode;
 }) {
   const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
-  if (access.isError && (!access.data || !temporaryFailure(access.error)))
+  const delayed = useDelayedRefresh(access);
+  if (access.isError && !delayed)
     return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;
   if (!access.isFetchedAfterMount || access.isPending) return <p>正在核对定位入口…</p>;
   const gate = access.data;
@@ -126,10 +127,13 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     const savedId = valid ? id : '';
     setResume(prev => prev?.key === key && prev.id === savedId ? prev : { key, id: savedId });
   }, [key, list.data, list.isError, list.isFetchedAfterMount]);
-  if ((profile.isError && (!actor || !temporaryFailure(profile.error))) || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
+  const delayProfile = useDelayedRefresh(profile);
+  const delayList = useDelayedRefresh(list);
+  if ((profile.isError && !delayProfile) || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
     <button onClick={() => void profile.refetch()}>重试</button></p>;
   if (!profile.isFetchedAfterMount || !actor) return <p>正在核对账号…</p>;
-  if (list.isError && (!list.data || !temporaryFailure(list.error))) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
+  if (list.isError && !delayList) return <p role="alert">暂时无法读取定位记录。
+    <button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
@@ -151,7 +155,7 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
       {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
       businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
         <Create actor={actor} businessId={businessId} created={created} />;
-  const content = process.env.NODE_ENV === 'development' && trpc.firstLoop.coachAccess && (chosen || !businessId)
+  const content = typeof window !== 'undefined' && window.location.hostname === '127.0.0.1' && (chosen || !businessId)
     ? <Pilot key={actor + (chosen?.draftId ?? '')} actor={actor} created={created}
         target={chosen && { draftId: chosen.draftId, businessId: chosen.businessId }}>{fallback}</Pilot>
     : fallback;

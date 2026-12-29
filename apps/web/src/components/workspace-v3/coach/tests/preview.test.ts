@@ -183,3 +183,101 @@ it('keeps simultaneous edits, protects hand edits and resolves a suggestion', as
   expect((await stats()).posts).toBe(2);
   await a.context().close();
 }, 30000);
+
+it('requires an authoritative idle read and explicit identical retry after a dropped POST', async () => {
+  const p = await start(390);
+  const bodies: string[] = [];
+  let offline = true;
+  await p.route('**/api/turn*', async route => {
+    if (route.request().method() === 'POST') {
+      bodies.push(route.request().postData()!);
+      if (bodies.length === 1) return route.abort();
+    } else if (offline) return route.fulfill({status:503});
+    await route.continue();
+  });
+  await send(p,bakery);
+  await ui(button(p,/只查结果/)).toBeVisible();
+  await ui(button(p,/原话重试/)).toHaveCount(0);
+  await input(p).fill('下一句');
+  offline = false;
+  await p.reload();
+  const retry = button(p,/原话重试/);
+  await ui(retry).toBeVisible();
+  await button(p,/只查结果/).click();
+  expect(bodies).toHaveLength(1);
+  await retry.dblclick();
+  await idle(p);
+  await ui(field(p,'已有条件')).toContainText('杭州');
+  expect(bodies).toEqual([bodies[0],bodies[0]]);
+  await ui(input(p)).toHaveValue('下一句');
+  await p.context().close();
+},30000);
+
+it('restores a failed turn superseded by another tab without resending it', async () => {
+  const a = await start(1280);
+  await a.selectOption('#scenario','limit');
+  await a.route('**/api/turn?*', route => route.fulfill({status:503}));
+  await send(a,'原话没有保存');
+  await ui(button(a,/只查结果/)).toBeVisible();
+  const b = await a.context().newPage();
+  await b.goto(url);
+  await send(b,bakery);
+  await idle(b);
+  await a.unroute('**/api/turn?*');
+  await a.reload();
+  await ui(input(a)).toHaveValue('原话没有保存');
+  await ui(button(a,/^发送/)).toBeEnabled();
+  expect((await stats()).posts).toBe(3);
+  await a.context().close();
+},30000);
+
+it('retains the editor through delayed and failed focus checks but clears it on refusal', async () => {
+  const p = await start(1280);
+  await field(p,'平台').getByRole('button',{name:'我来写'}).click();
+  const edit = p.getByRole('textbox',{name:'平台'});
+  await edit.fill('甲');
+  let release!: () => void;
+  const wait = new Promise<void>(r=>{release=r;});
+  await p.route('**/api/turn?*', async route => { await wait; await route.fulfill({status:503}); });
+  const focus = () => p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await focus();
+  await ui(button(p,/保存笔记/)).toBeDisabled();
+  await edit.pressSequentially('乙丙丁');
+  release();
+  await ui(button(p,/只查结果/)).toBeVisible();
+  await edit.pressSequentially('戊');
+  await ui(edit).toHaveValue('甲乙丙丁戊');
+  await ui(button(p,/保存笔记/)).toBeDisabled();
+  await p.unroute('**/api/turn?*');
+  await p.route('**/api/turn?*', route => route.fulfill({status:403}));
+  await focus();
+  await ui(p.getByRole('log')).toHaveCount(0);
+  await ui(edit).toHaveCount(0);
+  await p.unroute('**/api/turn?*');
+  await p.reload();
+  await ui(input(p)).toBeVisible();
+  await ui(edit).toHaveCount(0);
+  await p.context().close();
+},30000);
+
+it('changes the selected platform in chat and protects a later manual correction', async () => {
+  const p = await start(1280);
+  await send(p,'家长');
+  await idle(p);
+  await button(p,/YouTube/).click();
+  await idle(p);
+  await send(p,'改成 TikTok');
+  await idle(p);
+  await ui(field(p,'平台')).toContainText('TikTok');
+  await field(p,'平台').getByRole('button',{name:'修改'}).click();
+  await p.getByRole('textbox',{name:'平台'}).fill('X');
+  await button(p,/保存笔记/).click();
+  await ui(field(p,'平台')).toContainText('我改的');
+  await send(p,'改成 TikTok');
+  await idle(p);
+  await ui(field(p,'平台')).toContainText('待核对的新建议');
+  await button(p,/保留原文/).click();
+  await ui(field(p,'平台')).not.toContainText('TikTok');
+  await ui(field(p,'平台')).toContainText('X');
+  await p.context().close();
+},30000);
