@@ -73,7 +73,8 @@ export const mentorResearchBounds = (research: MentorResearch, modelMultiplier: 
 const highestMultiplier = (policies: readonly ToolCallPolicy[]) =>
   policies.reduce((max, p) => decimal(p.multiplier) > decimal(max) ? p.multiplier : max, policies[0]!.multiplier);
 
-export type BenchmarkToolsInput = { research: MentorResearch; prepared: PreparedResearch; refreshId?: string; deps?: BenchmarkDeps; admin: SupabaseClient;
+export type BenchmarkToolsInput = { manualContinuation?: boolean;
+  research: MentorResearch; prepared: PreparedResearch; refreshId?: string; deps?: BenchmarkDeps; admin: SupabaseClient;
   slots: CounterStore; calls: ToolCallDeps; actorId: string; sessionId: string; requestId: string; text: string; deadline: number;
   emit: (event: ResearchTurnEvent) => void;
   /** The user declined profile links in this conversation (mentorInput.ts profileLinksDeclined). */
@@ -147,7 +148,8 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     },
   };
   const profileCache = sharedProfileCache();
-  const ctx: ResearchToolContext = { scope, executionId: input.requestId, config: frozenResearchConfig(research), store, subcall,
+  const ctx: ResearchToolContext = { manualContinuation: !!input.manualContinuation,
+    scope, executionId: input.requestId, config: frozenResearchConfig(research), store, subcall,
     emit: event => { if (event.type === 'research_call') vendor = event.dataKind === 'web_search' ? 'parallel'
       : event.dataKind === 'web_fetch' ? 'firecrawl' : 'tikhub'; input.emit(event); },
     now: () => new Date(), lookupTime: () => left() >= MIN_SUPPLIER_MS + LOOKUP_MS, ...(profileCache ? { profileCache } : {}),

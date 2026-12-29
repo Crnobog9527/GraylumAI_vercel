@@ -167,3 +167,11 @@ it('binds subsequent mentor and report requests to the current draft, confirmati
   mocks.allowed.mockResolvedValue(false);
   expect(await report()).toBe(false);
 });
+
+it('keeps only corrections to admitted upstream steps and this step',()=>{
+  const patches=['about','diagnosis','strategy'].map(stepId=>({stepId, fieldId:'resources', value:'两小时'}));
+  const withdrawals=patches.map(({stepId,fieldId})=>({stepId,fieldId}));
+  expect(coachNotes({patches,withdrawals},'diagnosis',undefined,['about'])).toEqual({
+    patches:patches.slice(0,2), withdrawals:withdrawals.slice(0,2),
+  });
+});

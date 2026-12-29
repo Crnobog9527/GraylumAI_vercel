@@ -109,7 +109,8 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
  * This session's benchmark table (plan §1.4) under the conversation, from `research.benchmarks`; nothing until the
  * first account is fetched. Says how many qualified benchmarks the positioning report still needs.
  */
-export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh }: {
+export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note }: {
+  note?: string;
   sessionId: string;
   /** The conversation cannot take a message now (a reply is running, another step is shown). */
   disabled?: boolean;
@@ -134,7 +135,7 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
   if (rows.length === 0) return table.error ? <p role="alert" className={styles.problem}>对标表没有读到，请刷新页面再试。</p> : null;
   const qualified = rows.filter(row => row.qualified).length;
   return (
-    <BenchmarkTable rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
+    <BenchmarkTable note={note} rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
       onRefresh={onRefresh && (async row => {
         if (lock !== "idle") throw new Error("RESEARCH_REFRESH_BUSY");
         setLock("creating");

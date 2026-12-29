@@ -62,6 +62,11 @@ const REPLY_CONTINUE = /(回|回复|回覆|說|说|发|發|打|输入|輸入|鍵
 export const asksToReplyContinue = (sentence: string) => REPLY_CONTINUE.test(sentence);
 
 /** What the reply says when it was nothing but that request (review of #2062): the search goes on, the user replies nothing. */
+export const SEARCH_PAUSED: Record<ReplyLocale, string> = {
+  'zh-Hans': '还没搜完。点「继续搜索对标账号」会消耗积分。',
+  'zh-Hant': '還沒搜尋完。點「繼續搜尋對標帳號」會消耗積分。',
+  en: 'Search paused. Continuing the benchmark search costs credits.',
+};
 export const SEARCH_GOES_ON: Record<ReplyLocale, string> = { 'zh-Hans': '还在接着搜，搜完会直接告诉你。',
   'zh-Hant': '還在接著搜，搜完會直接告訴你。', en: "Still searching. I'll tell you as soon as it's done." };
 

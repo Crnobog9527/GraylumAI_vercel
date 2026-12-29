@@ -7,7 +7,7 @@ import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
 import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
 
-type Loaded = { draft: Draft; stepId: string; log: Log };
+type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
 type Live = { text: string; reply: string; phase: string };
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
@@ -66,10 +66,12 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
       || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
     if (!matches({ actor, businessId, draftId, sessionId, roundId, projectId }, gate, draft)) throw new Error('changed');
-    if (stepId !== gate.stepId && !draft.snapshot.steps[stepId]?.valid) throw new Error('changed');
+    if (stepId !== gate.stepId && !draft.snapshot.steps[stepId]?.valid
+      && (!gate.stepIds || gate.stepIds.indexOf(gate.stepId) < 0 || gate.stepIds.indexOf(stepId) < gate.stepIds.indexOf(gate.stepId)))
+      throw new Error('changed');
     if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
-    return { draft, stepId, log };
+    return { draft, stepId, log, current: gate.stepId };
   }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected]);
 
   const restore = useCallback(async (failure?: string) => {
@@ -162,7 +164,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const unsaved = done && edit && (confirmed?.value !== edit.text.trim() || (confirmed.status === 'deferred') !== edit.defer)
     ? edit : undefined;
   const settling = data?.log.last?.settlement === 'pending';
-  const disabled = !!busy || blocked || !data || !!done || settling;
+  const disabled = !!busy || blocked || !data || (!!selected && selected !== data.current) || !!done || settling;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
     if (!data || disabled || lock.current) return;
     lock.current = true;
@@ -182,6 +184,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (edit || !input || pending.current) return;
     if (input.length > 8000) return warn('请把回复缩短到 8000 字以内。');
     if (!opening && input.startsWith('HOST_')) return warn('请用自己的话回复。');
+    if (input === '继续' && selected && data && data.draft.snapshot.workflow?.steps.find(s => s.id === selected)?.dependsOn?.length)
+      return warn('请核对对标来源和笔记中的建议，确认后再进入下一步。');
     if (input === '继续') return warn(data && review(data.draft, data.stepId).ready
       ? (selected ? '资料已齐，请核对笔记后确认。' : '七项资料已齐，请核对笔记后确认。') : '请在笔记里补齐缺项并核对建议。');
     void perform(waiting, async ({ draft, stepId, log }) => {
@@ -250,9 +254,10 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     warn('修改已保存。');
   });
 
-  function resolve(field: string, suggestion: CaptureSuggestion, action: 'accept' | 'ignore' | 'dismiss') {
+  function resolve(field: string, suggestion: CaptureSuggestion, action: 'accept' | 'ignore' | 'dismiss', source?: string) {
     if (edit) return;
-    void perform('正在处理更新…', async ({ stepId, draft }) => {
+    void perform('正在处理更新…', async ({ stepId: selectedStep, draft }) => {
+      const stepId = source ?? selectedStep;
       const message = await resolveCaptureUpdate({ draftId, flush: async () => {}, resolve: io.resolve, refetch: async () => {
         const latest = (await read()).draft;
         if (fieldMeta(latest.information[stepId], field).suggestion && !sameVisibleStep(
@@ -263,7 +268,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     });
   }
 
-  const confirm = () => perform('正在确认这一步…', async ({ draft, stepId }) => {
+  const confirm = (verify?: () => Promise<boolean>) => perform('正在确认这一步…', async ({ draft, stepId }) => {
     if (edit || !review(draft, stepId).ready) return;
     const version = draft.snapshot.steps[stepId]!;
     const slot = key + ':confirm:' + version.version + ':' + version.reviewVersion;
@@ -274,6 +279,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     const problem = lengthProblem(draft, stepId, body);
     if (problem) return warn(problem);
     if (!io.confirm) return;
+    if (verify && !await verify()) return warn('请重新核对对标来源后再确认。');
     const result = await io.confirm(input);
     if (!alive.current) return;
     if (!result.ok || !result.draft) {

@@ -15,7 +15,7 @@ import { trpc } from '@/trpc/client';
 import { AccountReads, useAccountReads } from '@/components/workspace-v3/account-reads';
 import { PositionEdits } from '@/components/workspace-v3/position-start/edits';
 import { EmptyPositionStart } from '@/components/workspace-v3/position-start';
-import { Positioning } from '@/components/workspace-v3/goal-canvas/positioning';
+import { GoalCanvas } from '@/components/workspace-v3/goal-canvas';
 import { stepBody } from '@/components/opc/capture-state';
 import '@/app/globals.css';
 const id=n=>'42000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -32,7 +32,7 @@ const titles=['目标','方向','受众','平台','已有条件','参考','时�
 const labels=Object.fromEntries(fields.flatMap(f=>Object.keys(f)).map((k,i)=>[k,titles[i]]));
 const initial=params.has('report')?3:params.has('second')?1:0;
 const state=JSON.parse(sessionStorage.fixture||'null')||{created:!!initial,count:initial,filled:initial,posts:[],confirms:[],messages:[],
-  qualified:initial===3?3:0,finalized:false,report:null,finals:0};
+  qualified:initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
 const save=()=>sessionStorage.fixture=JSON.stringify(state);
 const data={platforms:[{role:'main',platform:'YouTube'}],topics:[{title:'周末生日蛋糕怎么订',forWhom:'家长',tests:'取货流程'}],
   content:{pillars:['周末预订']},summary:'周末给本地家长做生日蛋糕'};
@@ -40,16 +40,16 @@ const body='## 定位建议\n周末给本地家长做生日蛋糕。\n\n## 执�
 const draft=()=>{
   const map=f=>Object.fromEntries(stepIds.map((s,i)=>[s,f(i)]));
   return {...identity,moduleId,mode:'mentor',positionBusinessId:businessId,
-    information:map(i=>({schema:Object.keys(fields[i]).map(id=>({id,title:labels[id],required:true})),meta:{},
-      values:i>=state.filled?{}:Object.fromEntries(Object.entries(fields[i]).map(([id,value])=>[id,{value,status:'provisional',nature:'fact'}]))})),
+    information:map(i=>({schema:Object.keys(fields[i]).map(id=>({id,title:labels[id],required:true})),meta:i===0&&state.correction?{resources:{suggestion:{value:'每周两小时',status:'provisional',nature:'fact',executionId:id(85),hash:'h'}}}:{ },
+      values:state.edited[i]??(i>=state.filled?{}:Object.fromEntries(Object.entries(fields[i]).map(([id,value])=>[id,{value,status:'provisional',nature:'fact'}])))})),
     stepConfirmation:map(i=>({stepConfirmed:i<state.count,requiredComplete:i<state.filled,stepReady:i<state.filled&&i>=state.count,needsLookFieldIds:[]})),
-    snapshot:{state:state.finalized?'published':'draft',steps:map(i=>({valid:i<state.count,version:i<state.count?2:i<state.filled?1:0,reviewVersion:0})),
+    snapshot:{state:state.finalized?'published':'draft',steps:map(i=>({valid:i<state.count,version:(i<state.count?2:i<state.filled?1:0)+state.edits[i],reviewVersion:0})),
       workflow:{reportGeneration:true,steps:stepIds.map((id,i)=>({id,title:id,dependsOn:i?[stepIds[i-1]]:[]})).reverse()}},
     report:state.finalized?{available:true,id:version,report:{generatedReport:{data:{data}}}}:undefined};
 };
-const facts={businessId,asOf:'2026-12-30T00:00:00Z',today:'2026-12-30',stage:null,goals:[],connections:[],days:[],publications:[],slots:[],lessons:[],tries:[]};
-const doc=()=>({executionId:state.report.requestId,body,revision:1,bodyHash:'b'.repeat(64),candidate:true,finalized:state.finalized,
-  choices:{taken:[],accounts:[{projectId:id(9),name:'周末蛋糕店',platform:'youtube',revision:1,uiRevision:1}]},
+const facts={businessId,asOf:'2026-12-30T00:00:00Z',today:'2026-12-30',stage:null,goals:[],connections:[],waiting:[],undated:[],daysFrom:'2026-12-30',days:[],publications:[],slots:[],lessons:[],tries:[]};
+const doc=()=>({executionId:state.report.requestId,body:state.body||body,revision:state.revision,manuallyEdited:!!state.body,bodyHash:String(state.revision).repeat(64),candidate:true,finalized:state.finalized,
+  choices:{positionBusinessId:params.has('brand')?businessId:null,taken:[],accounts:[{projectId:id(9),name:'周末蛋糕店',platform:'youtube',revision:1,uiRevision:1}]},
   ...(state.finalized?{destinationId:id(9),versionId:version,next:{draftId,sourceVersionId:version}}:{})});
 const api=(path,input)=>{
   const stepId=stepIds[Math.min(state.count,2)];
@@ -60,16 +60,33 @@ const api=(path,input)=>{
     case 'getEntitlements':return {level:'pro'};
     case 'businesses':return state.created?[{businessId,isArchived:false,drafts:[identity],name:'周末蛋糕店',
       currentSourceVersionId:state.finalized?(params.has('changed')?id(99):version):null}]:[];
-    case 'summary':return facts;
+    case 'summary':return state.facts||facts;
+    case 'acceptGoals':
+      state.facts={...facts,goals:input.goals.map(g=>({...g,version:1})),stage:{...input.stage,id:id(42),revision:1,planRevision:0}};
+      save();return {};
+    case 'saveSlots':
+      state.facts.stage.planRevision++;
+      state.facts.slots=input.changes.map(c=>({...c.slot,id:c.slotId,workItemId:null,state:'open',revision:1}));
+      save();return {};
     case 'access':return {enabled:true,actor};
     case 'catalog':return [];
-    case 'coachAccess':return {actor,moduleId,registration:'coach',stepId,stepIds,minimum:3,
+    case 'coachAccess':return state.finalized?null:{actor,moduleId,registration:'coach',stepId,stepIds,minimum:3,
       bound:state.created?{...identity,confirmed:state.count===3,version:draft().snapshot.steps[stepId].version,openQuestions:[]}:null};
     case 'start':state.created=true;save();return identity;
     case 'read':return draft();
+    case 'information':
+      if(input.stepId!==stepId||input.expectedVersion!==draft().snapshot.steps[stepId].version)throw Error('stale');
+      state.edited[state.count]=input.values;state.edits[state.count]++;save();return {};
+    case 'captureResolve':
+      if(input.stepId!=='about'||input.fieldId!=='resources'||!state.correction)throw Error('wrong correction');
+      if(input.action==='accept'){
+        state.edited[0]=draft().information.about.values;
+        state.edited[0].resources.value='每周两小时';state.edits[0]+=2;state.count=0;
+      }
+      state.correction=false;save();return {};
     case 'confirmStep':{
       const prior=draft();
-      if(stepId!==input.stepId||input.expectedVersion!==1||Object.keys(input.upstream).length!==state.count||stepIds.slice(0,state.count).some(k=>input.upstream[k]!==2))throw Error('scope');
+      if(stepId!==input.stepId||input.expectedVersion!==prior.snapshot.steps[stepId].version||Object.keys(input.upstream).length!==state.count||stepIds.slice(0,state.count).some(k=>input.upstream[k]!==prior.snapshot.steps[k].version))throw Error('scope');
       state.count++;state.confirms.push(input.stepId);save();
       const next=draft();next.snapshot.steps[stepId].body=stepBody(prior.information[stepId].schema,input.values);
       return {ok:true,draft:next};
@@ -80,14 +97,27 @@ const api=(path,input)=>{
       options:[{id:id(45),text:'生日蛋糕'}],confirmationId:state.keyword?id(46):null,items:state.keyword?['生日蛋糕']:null}]};
     case 'confirmCard':state.keyword=true;save();return {kind:'keywords',cardId:id(44),confirmationId:id(46),items:['生日蛋糕']};
     case 'benchmarks':return {items:Array.from({length:state.qualified},(_,i)=>({account:'sample'+i,platform:'youtube',qualified:true,
-      displayName:'模拟烘焙店'+(i+1),category:null,followers:16000,medianViews:null,postsPerWeek:null,engagementRate:null,
-      lastPublishedAt:null,refs:{followers:['example#1']},fetchedAt:'2026-12-28T00:00:00Z'}))};
+      displayName:'模拟烘焙店'+(i+1),category:null,postsAnalyzed:24+i,followers:16000+i*1000,medianViews:null,postsPerWeek:null,engagementRate:null,
+      lastPublishedAt:'2026-12-27T00:00:00Z',refs:{followers:['sample'+i+'#1'],lastPublishedAt:['sample'+i+'#2']},fetchedAt:'2026-12-28T00:00:00Z'}))};
     case 'unfinishedRound':return state.count===1&&state.filled===2&&!state.qualified?{discoveryId:id(47),executionId:id(48),replies:1}:null;
     case 'reportAvailable':return {enabled:true,priceCredits:350};
     case 'reportPreflight':return {...shortfall,required:3,canGenerate:state.qualified>=3||state.choice==='generate'};
+    case 'positionPreview':
+    case 'positionPublish':{
+      const {change}=input;
+      if(input.businessId!==businessId||change.action!=='publish'||change.executionId!==state.report.requestId||
+        change.bodyHash!==doc().bodyHash||change.revision!==state.revision)throw Error('wrong source');
+      if(path==='positionPreview')return {businessId,revision:1,enabled:true,accounts:[],fields:[],history:[],goals:[],drafts:[],
+        proposal:{body:doc().body},previewHash:'a'.repeat(64)};
+      if(input.previewHash!=='a'.repeat(64))throw Error('invalid preview');
+      state.finalized=true;state.finals++;save();return {requestId:input.requestId};
+    }
     case 'reportDocument':return doc();
+    case 'reportSave':
+      if(input.executionId!==state.report.requestId||input.expectedRevision!==state.revision)throw Error('stale report');
+      state.revision++;state.body=input.body;save();return doc();
     case 'reportFinalize':
-      if(input.executionId!==state.report.requestId||input.expectedRevision!==1||input.target.projectId!==id(9))throw Error('wrong target');
+      if(input.executionId!==state.report.requestId||input.expectedRevision!==state.revision||input.expectedBodyHash!==doc().bodyHash||input.target.projectId!==id(9))throw Error('wrong target');
       state.finalized=true;state.finals++;save();return doc();
     default:throw Error('unexpected call '+path);
   }
@@ -95,22 +125,26 @@ const api=(path,input)=>{
 const json=data=>new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}});
 window.fetch=async (url,init)=>{
   const address=new URL(url,location.href);
-  if(address.pathname==='/api/turn/report')return json({report:state.report});
+  const writing=state.report&&Date.now()<state.finishAt;
+  if(address.pathname==='/api/turn/report')return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
-  if(!init?.body)return json({activeTurn:null,lastTurn:null,messages:state.messages,calls:[]});
+  if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:null,lastTurn:null,messages:state.messages,calls:[]});
   const input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
   if(input.kind==='mentor'){
     const i=stepIds.indexOf(input.stepId);
     if(i!==state.count)throw Error('wrong step');
-    state.filled=i+1;
+    state.filled=Math.max(state.filled,i+1);
+    if(i>0&&input.text.includes('两小时'))state.correction=true;
     if(input.text==='继续搜索对标账号')state.qualified=params.has('short')?1:3;
     const content=JSON.stringify({format:'agent-turn.v1',roundId,stepId:input.stepId,message:['先核对店铺信息。','请核对平台和对标来源。','先试一条取货视频。'][i],card:null});
     const pair={turnId,requestId:input.requestId};
     state.messages.push({...pair,role:'user',content:input.text,seq:turnId*2-1},{...pair,role:'assistant',content,seq:turnId*2});
   }else{
-    if(input.acceptedCredits!==350||input.coach.draftId!==draftId||input.coach.version!==2||state.count!==3)throw Error('bad report');
+    if(input.acceptedCredits!==350||input.coach.draftId!==draftId||input.coach.version!==draft().snapshot.steps.strategy.version||state.count!==3)throw Error('bad report');
+    if(params.has('refused')&&turnId===1){save();return new Response(JSON.stringify({code:'TURN_CONFIGURATION'}),{status:503})}
+    if(params.has('slow'))state.finishAt=Date.now()+37000;
     state.report={requestId:input.requestId,turnId,state:'closed',delivered:true,settlement:'done',fixedCredits:350,chargedCredits:350,body};
     if(params.has('unresolved')){state.report=null;save();throw Error('unknown')}
     if(params.has('restricted'))Object.assign(state.report,{restricted:true,body:null,diagnosis:{statement:'仅诊断',verdict:'建议尝试',platform:'YouTube',reasons:['适合本地'],sample:'样例'}});
@@ -121,16 +155,23 @@ window.fetch=async (url,init)=>{
 };
 const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,init)=>{
   const u=new URL(url,location.href);
+  if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
   return json({result:{data:api(u.pathname.split('.').pop(),JSON.parse(init.body||u.searchParams.get('input')||'null'))}});
 }})]});
 const queryClient=new QueryClient();
+function Goals(){
+  const summary=trpc.growth.summary.useQuery({businessId});
+  const brand={id:businessId,name:'周末蛋糕店',asOf:facts.today,works:[],
+    platforms:[{platform:'youtube',name:'周末蛋糕店',handle:null,fans:null,weekNewFans:null,readOn:null}]};
+  return summary.data?h(GoalCanvas,{facts:summary.data,view:{brand,platform:'all',canSwitch:false},slotId:null,onPick:()=>{},open:()=>{}}):null;
+}
 function App(){
   const reads=useAccountReads();
   return h(AccountReads.Provider,{value:reads},h(PositionEdits,null,
     h('main',{style:{maxWidth:1180,margin:'16px auto',padding:12}},
       h('p',null,'本机模拟 · 虚构对话、对标和积分，不连接外部服务'),
       h('button',{onClick:()=>{for(const key of Object.keys(sessionStorage))if(key==='fixture'||key.startsWith('coach:')||key.startsWith('coach-report:'))sessionStorage.removeItem(key);location.replace('/')}},'新建模拟案例'),
-      params.get('tab')==='goals'?h(Positioning,{facts}):h(EmptyPositionStart))));
+      params.get('tab')==='goals'?h(Goals):h(EmptyPositionStart))));
 }
 createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
 `;
@@ -171,6 +212,9 @@ for(const width of [1280,390]) it('continues three verified steps, asks before a
     await click(/继续搜索对标账号/);
     await ui(p.getByText(/已核实 3 个/)).toBeVisible();
     expect(await p.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await ui(p.getByText('已分析 26 条作品')).toBeVisible();
+    await p.getByRole('link',{name:'[3]'}).first().click();
+    await ui(p.locator('li:target')).toContainText('模拟烘焙店3');
     await shot(p,'diagnosis-'+width);
     await click(/核对无误/);
     await click(/讨论定位与执行方案/);
@@ -201,7 +245,14 @@ for(const width of [1280,390]) it('continues three verified steps, asks before a
     await click(/查看首月目标和计划/);
     await ui(button(p,/确认目标，预览计划/)).toBeVisible();
     await shot(p,'goal-'+width);
+    await click(/确认目标，预览计划/);
+    await ui(button(p,/就按这个来/)).toBeEnabled();
+    expect((await state(p)).facts.slots).toEqual([]);
+    await shot(p,'plan-'+width);
+    await click(/就按这个来/);
+    await ui(button(p,/^去定选题$/)).toBeVisible();
     const result=await state(p);
+    expect(result.facts.slots).toHaveLength(12);
     expect(result.finals).toBe(1);
     expect(result.posts.filter((p:{kind:string})=>p.kind==='report')).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -265,6 +316,13 @@ it('recovers a confirmed keyword after reload and waits for consent before sendi
     const result=await state(p);
     expect(result.posts).toHaveLength(2);
     expect(result.posts[1].text).toContain('生日蛋糕');
+    await button(p,/继续搜索对标账号/).click();
+    await button(p,/核对无误/).click();
+    await ui(button(p,/讨论定位与执行方案/)).toBeVisible();
+    await ui(button(p,/将选择发给教练/)).toHaveCount(0);
+    await button(p,/讨论定位与执行方案/).click();
+    await ui(button(p,/核对无误/)).toBeEnabled();
+    await ui(button(p,/将选择发给教练/)).toHaveCount(0);
   }finally{await close()}
 },25000);
 
@@ -276,7 +334,105 @@ it('does not hand an unrelated current version to the goal page',async()=>{
     await button(p,/^定稿$/).click();
     await button(p,/确定定稿/).click();
     await ui(p.getByText(/暂时无法确认目标页使用的定位版本/)).toBeVisible();
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await button(p,/核对定稿并进入目标页/).click();
+    await ui(p.getByText(/暂时无法确认目标页使用的定位版本/)).toBeVisible();
     expect(p.url()).not.toContain('tab=goals');
     expect((await state(p)).finals).toBe(1);
   }finally{await close()}
 });
+
+it('retains edits and asks before invalidating earlier confirmations',async()=>{
+  const {page:p,close}=await start(390,'?second');
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/^修改$/).first().click();
+    await p.getByLabel('诊断',{exact:true}).fill('先核对可用时间');
+    await button(p,/保存笔记/).click();
+    await ui(p.getByText('先核对可用时间')).toBeVisible();
+    await p.reload();
+    await ui(p.getByText('先核对可用时间')).toBeVisible();
+    const send=async(text:string)=>{
+      await p.getByLabel('给教练的回复').fill(text);
+      await button(p,/^发送 ·/).click();
+    };
+    await send('继续');
+    await ui(p.getByText(/请核对对标来源和笔记/).first()).toBeVisible();
+    await send('每周只有两小时');
+    await ui(p.getByText(/原文 · 每周三小时/)).toBeVisible();
+    await button(p,/^了解你/).click();
+    await ui(p.getByText(/待核对的新建议「每周两小时」/)).toBeVisible();
+    await button(p,/返回当前步骤/).click();
+    await button(p,/保留原文/).click();
+    await ui(button(p,/保留原文/)).toHaveCount(0);
+    expect((await state(p)).count).toBe(1);
+    await send('现在每周两小时');
+    await p.reload();
+    await button(p,/采用更正/).click();
+    await ui(p.getByText('每周两小时',{exact:true})).toBeVisible();
+    expect((await state(p)).count).toBe(0);
+    await button(p,/核对无误/).click();
+    await ui(p.getByText('先核对可用时间')).toBeVisible();
+    await button(p,/继续搜索对标账号/).click();
+    await button(p,/核对无误/).click();
+    await ui(button(p,/讨论定位与执行方案/)).toBeVisible();
+  }finally{await close()}
+},30000);
+
+it('retries a pre-open refusal with the same request only on confirmation, edits and saves',async()=>{
+  const {page:p,close}=await start(390,'?report&refused');
+  try{
+    await button(p,/生成完整报告/).click();
+    await button(p,/确认生成/).click();
+    await ui(button(p,/只查报告结果/)).toBeVisible();
+    await p.reload();
+    await button(p,/重试同一请求/).click();
+    expect((await state(p)).posts).toHaveLength(1);
+    await button(p,/确认生成/).click();
+    await button(p,/修改报告/).click();
+    const editor=p.getByLabel('报告正文');
+    await ui(editor).toBeVisible();
+    await editor.fill((await editor.inputValue()).replace('本周拍摄','下周拍摄'));
+    await button(p,/保存修改/).click();
+    await ui(editor).toHaveCount(0);
+    await p.reload();
+    await p.getByText('目录与完整报告').click();
+    await ui(p.getByText(/下周拍摄一次/)).toBeVisible();
+    const {posts}=await state(p);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].requestId).toBe(posts[0].requestId);
+    await button(p,/^定稿$/).click();
+    await button(p,/确定定稿/).click();
+    await p.waitForURL(/tab=goals/);
+  }finally{await close()}
+},25000);
+
+it('retains finalization when a running report outlasts interview polling',async()=>{
+  const {page:p,close}=await start(1280,'?report&slow');
+  try{
+    await p.clock.install();
+    await button(p,/生成完整报告/).click();
+    await button(p,/确认生成/).click();
+    await ui(p.getByText(/报告生成中/)).toBeVisible();
+    await p.reload();
+    await ui(p.getByText(/报告生成中/)).toBeVisible();
+    await p.clock.runFor(41000);
+    await ui(button(p,/^定稿$/)).toBeEnabled();
+    expect((await state(p)).posts).toHaveLength(1);
+  }finally{await close()}
+},25000);
+
+it('requires a brand impact preview before publishing the selected report',async()=>{
+  const {page:p,close}=await start(390,'?report&brand');
+  try{
+    await button(p,/生成完整报告/).click();
+    await button(p,/确认生成/).click();
+    await button(p,/核对换版影响并定稿/).click();
+    await button(p,/查看定稿对各平台的影响/).click();
+    await ui(p.getByText(/品牌将新增一版定位/)).toBeVisible();
+    expect((await state(p)).finals).toBe(0);
+    await button(p,/确认采用/).click();
+    await p.waitForURL(/business=.*002&tab=goals/);
+    expect((await state(p)).finals).toBe(1);
+  }finally{await close()}
+},20000);

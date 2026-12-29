@@ -23,6 +23,7 @@ import { ReportAccountDialog } from "./report-account-dialog";
 
 type Props = {
   actions?: HTMLElement | null;
+  onEdit?: () => void;
   onWorkspaceSaved?: () => void;
   executionId: string;
   /** The generated text from `reportStatus`, shown until the document is read. */
@@ -46,7 +47,7 @@ const REREAD = new Set(["REPORT_ACCOUNT_CONFLICT", "PUBLISH_MONITOR_PLATFORM_HAS
  * official positioning version. Nothing here calls a model or charges; the server checks every step.
  */
 export function ReportDocumentPanel({ actions, onWorkspaceSaved, executionId, fallbackBody, generatedComplete, busy, onTopics, onFinalized,
-  onUnsaved }: Props) {
+  onEdit, onUnsaved }: Props) {
   const utils = trpc.useUtils();
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { retry: 1 });
   const save = trpc.runtime.reportSave.useMutation();
@@ -138,7 +139,7 @@ export function ReportDocumentPanel({ actions, onWorkspaceSaved, executionId, fa
         {doc.choices?.positionBusinessId ? <p>这份报告将成为新的品牌定位，请先核对各平台的变化。</p> :
         <p><strong>看着没问题，就定稿</strong>报告会存进资料库里{platform ? `你的 ${platformName(platform)} 账号` : "你选的账号"}。</p>}
         <Button variant="outline" disabled={busy || working}
-          onClick={() => { setProblem(null); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
+          onClick={() => { setProblem(null); onEdit?.(); setDraft({ text: editorText(doc.body), revision: doc.revision }); }}>
           {REPORT_DOC_TEXT.edit}</Button>
         {doc.choices?.positionBusinessId ? <PlatformPosition key={doc.bodyHash} businessId={doc.choices.positionBusinessId}
           report={{action: 'publish', executionId, bodyHash: doc.bodyHash, revision: doc.revision, include: []}}
@@ -152,7 +153,7 @@ export function ReportDocumentPanel({ actions, onWorkspaceSaved, executionId, fa
   return <>
     {draft === null ? <ReportReader className="mt-4" body={doc.body} data={doc.strategy?.data} editedFields={doc.strategy?.textEdited} />
       : <div className="mt-4 space-y-1">
-        <Textarea aria-label="报告正文" rows={18} value={draft.text} disabled={working} className="bg-white text-[#262626]"
+        <Textarea autoFocus={!!onEdit} aria-label="报告正文" rows={18} value={draft.text} disabled={working} className="bg-white text-[#262626]"
           onChange={event => { const text = event.target.value; setDraft(old => old && { ...old, text }); }} />
         <p className="text-xs text-[var(--text-secondary)]" aria-live="polite">
           {length} / {REPORT_MAX_CHARACTERS} 字{length > REPORT_MAX_CHARACTERS ? "，超出上限，删减后才能保存" : ""}</p>

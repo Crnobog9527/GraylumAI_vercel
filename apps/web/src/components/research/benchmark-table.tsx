@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
   benchmarkLabel, CATEGORY_LABELS, cellSourceNumbers, cellText, COLUMNS, numberSources, relevanceLabel, type BenchmarkRow,
@@ -31,6 +31,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
   /** The line under the table; absent = where the data comes from and how a missing figure shows (the product's). */
   note?: string;
 }) {
+  const prefix = useId();
   const { entries, numberOf } = numberSources(rows);
   const qualified = rows.filter(row => row.qualified).length;
   return (
@@ -60,6 +61,7 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
                     {row.qualified ? "数据条件达标" : "只作参考"}
                   </span>
                 </span>
+                {row.postsAnalyzed != null && <small>已分析 {row.postsAnalyzed} 条作品</small>}
                 {onRefresh && <RefreshButton account={benchmarkLabel(row, index)} disabled={refreshDisabled} onRefresh={() => onRefresh(row)} />}
               </th>
               {COLUMNS.map(column => {
@@ -70,7 +72,8 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
                   <td key={column.key} data-label={column.label} className={cn(missing && styles.missing)}>
                     <span>{value}</span>
                     {sources.length > 0 && (
-                      <sup className={styles.ref} aria-label={`来源 ${sources.join("、")}`}>[{sources.join(",")}]</sup>
+                      <sup className={styles.ref} aria-label={`来源 ${sources.join("、")}`}>{sources.map(number =>
+                        <a key={number} href={`#${prefix}-source-${number}`}>[{number}]</a>)}</sup>
                     )}
                   </td>
                 );
@@ -83,7 +86,9 @@ export function BenchmarkTable({ rows, now = new Date(), onRefresh, refreshDisab
       {entries.length > 0 && (
         <ol aria-label="数据来源" className={styles.sources}>
           {entries.map(entry => (
-            <li key={entry.evidenceId}>[{entry.number}] {entry.account} 的数据来源记录（编号 {entry.evidenceId}）</li>
+            <li key={entry.evidenceId} tabIndex={-1} id={`${prefix}-source-${entry.number}`}>
+              [{entry.number}] {entry.account} 的数据来源记录（编号 {entry.evidenceId}）
+            </li>
           ))}
         </ol>
       )}

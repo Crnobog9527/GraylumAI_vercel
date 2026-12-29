@@ -25,7 +25,9 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
   });
   const latest = messages.at(-1);
   const card = latest?.card && latest.seq === view.messages.at(-1)?.seq ? { value: latest.card, sourceSeq: latest.seq } : null;
-  return { messages, card, active: view.activeTurn, last: view.lastTurn };
+  const inRound = new Set(turns.filter(t => t.roundId === roundId).map(t => t.executionId));
+  const sent = executions.filter(e => inRound.has(e.executionId) && e.body).map(e => e.input);
+  return { messages, card, sent, active: view.activeTurn, last: view.lastTurn };
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;

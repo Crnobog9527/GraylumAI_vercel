@@ -11,6 +11,7 @@ import type { RuntimeResearchStore } from './store';
 import type { ProfileCachePort } from './profileCache';
 
 export interface ResearchToolContext {
+  manualContinuation?: boolean;
   scope: AuthorizationScope;
   executionId: string;
   config: ResearchToolsConfig;

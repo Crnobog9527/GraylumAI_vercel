@@ -95,7 +95,7 @@ async function model(id: string, name: string, image = false, prices = { prompt:
   [id, 'Mentor fixture ' + name, name, JSON.stringify(config)]);
 }
 
-async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: string; title: string; elicitation?: 'agent_proposal' }>; image?: boolean } = {}) {
+async function setup(input: { coachFlow?: boolean; benchmarkStep?: boolean; fields?: Array<{ id: string; title: string; elicitation?: 'agent_proposal' }>; image?: boolean } = {}) {
   clearCatalogCache();
   const owner = randomUUID(), mentorId = randomUUID(), organizerId = randomUUID(), moduleId = randomUUID();
   const email = randomUUID() + '@example.test', password = 'Local-' + randomUUID() + '!';
@@ -112,6 +112,11 @@ async function setup(input: { benchmarkStep?: boolean; fields?: Array<{ id: stri
     ? input.fields.map(field => ({ ...field, required: true, profileKey: field.id + '_' + i }))
     : [{ id: i === 0 && input.benchmarkStep ? 'benchmark_findings' : 'goal', title: 'Goal', required: true, profileKey: 'goal_' + i },
       { id: 'other', title: 'Other', required: false }]; });
+  if (input.coachFlow) {
+    flow.steps[1]!.information = [{ id:'benchmark_findings', title:'Benchmarks', required:true }];
+    flow.steps[2]!.information = [{ id:'positioning', title:'Strategy', required:true }];
+    flow.reportGeneration = { resources:['references/step-2.md'], sections:['Strategy'], maxCharacters:12000 };
+  }
   await db.query('insert into skills(id,skill_key,created_by) values($1,$2,$3)', [pack.id, registration, owner]);
   await db.query('insert into modules(id,title,skill_id,model_id,active) values($1,$2,$3,$4,true)', [moduleId, registration, pack.id, mentorId]);
   await publishSkillPackage(admin, owner, pack);
@@ -1701,10 +1706,10 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
 });
 
 it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answer', async () => {
-  const { coachAccess, admitCoach } = await import('../coachAccess');
+  const { coachAccess, admitCoach, admitCoachReport } = await import('../coachAccess');
   const { listBusinesses } = await import('../opc/businessArchive');
   const ids = ['goal','track','audience','platforms','benchmarks','resources','assets'];
-  const f = await setup({ fields: ids.map(id => ({ id, title: id })) });
+  const f = await setup({ coachFlow:true, fields: ids.map(id => ({ id, title: id })) });
   const [business] = await listBusinesses(f.admin, f.actor);
   const who = { draftId: f.draftId, businessId: business!.businessId };
   const url = process.env.V3_LOCAL_REST!;
@@ -1753,7 +1758,7 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
         authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
         databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
         screen:async()=>({blocked:false}),handReview:()=>{},
-        chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,newWork:{message:admit,calls:admit}} as never,
+        chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),newWork:{message:admit,calls:admit}} as never,
       });
       return {status:response.status,result:await response.text()};
     });
@@ -1781,6 +1786,47 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
     patches = [{stepId:'step-0',fieldId:'platforms',value:'TikTok',nature:'decision',status:'provisional',basis:'user_statement'}];
     expect((await send('改成 TikTok')).at(-1)?.type).toBe('result');
     expect((await f.steps())['step-0'].information.platforms.value).toBe('TikTok');
+    const service = opcService(f.user, f.admin, undefined, f.actor);
+    const upstream:Record<string, number> = {};
+    for (const stepId of ['step-0','step-1','step-2']) {
+      if (stepId === 'step-1') {
+        await researchOn();
+        const text = '每周只有两小时';
+        const next = { ...input, stepId, coach:await scope(), text, requestId:randomUUID() };
+        const authorized = await check(next);
+        expect(authorized?.upstream).toEqual(['step-0']);
+        patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
+        const events:TurnEvent[] = [];
+        await withCatalogRequest(() => runMentorTurn({admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),
+          newWork:{message:admit,calls:admit}}, {...next,actorId:f.actor,organizeAfter:true,coach:authorized!}, e=>events.push(e)));
+        expect(events.at(-1)?.type,JSON.stringify(events.at(-1))).toBe('result');
+        const latest = await service.read(f.draftId);
+        const prior = latest.information['step-0'];
+        expect(prior.values.resources.value).not.toBe(text);
+        const change = prior.meta.resources.suggestion;
+        expect(change).toMatchObject({value:text});
+        await service.captureResolve({ draftId:f.draftId, requestId:randomUUID(), stepId:'step-0', fieldId:'resources',
+          executionId:change.executionId, hash:change.hash, action:'ignore', expectedVersion:latest.snapshot.steps['step-0'].version });
+      }
+      const bound = await scope();
+      const active = { ...input, stepId, coach:bound };
+      expect((await check(active))?.version).toBe(bound.version);
+      const report = { ...active, projectId:bound.projectId, roundId:bound.roundId };
+      expect(await withCatalogRequest(() => admitCoachReport(f.admin,f.user,f.actor,report))).toBe(false);
+      const current = await service.read(f.draftId);
+      const info = current.information[stepId];
+      const values = Object.fromEntries(info.schema.map((field:{id:string}) =>
+        [field.id, {status:'confirmed',nature:'fact',value:info.values?.[field.id]?.value || 'Synthetic bakery'}]));
+      const result = await service.confirmStep({draftId:f.draftId, sessionId:f.session, moduleId:f.moduleId, stepId,
+        projectId:bound.projectId,roundId:bound.roundId, requestId:randomUUID(), expectedVersion:bound.version,
+        expectedReviewVersion:current.snapshot.steps[stepId].reviewVersion,baseline:info.values??{},updates:{},values,upstream:{...upstream}});
+      expect(result.ok, result.ok ? stepId : result.reason).toBe(true);
+      upstream[stepId] = (await service.read(f.draftId)).snapshot.steps[stepId].version;
+      expect(await check(active)).toBeNull();
+    }
+    const final = await scope();
+    expect(await withCatalogRequest(() => admitCoachReport(f.admin,f.user,f.actor,
+      { ...input, projectId:final.projectId, roundId:final.roundId, coach:final }))).toBe(true);
     await setPilot(false);
     expect(await read()).toBeNull();
   } finally { vi.unstubAllEnvs(); }

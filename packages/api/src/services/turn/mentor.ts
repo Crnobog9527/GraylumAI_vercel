@@ -42,7 +42,7 @@ import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
 import { BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply';
 import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCheckAccounts, dropsConfirmationReminder, replySentenceFilter,
-  SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
+  SEARCH_GOES_ON, SEARCH_PAUSED, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   coachNotes, checkCoachCard, keywordCardHeld, organizerWrote } from './fixedQuestions';
 import { benchmarkInput } from './benchmarkChecklist';
@@ -299,7 +299,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // The keyword card waits for the question which kind of account to learn from (Owner 2026-11-28, J).
     const keywordsHeld = keywordCardHeld({ host, history: opened.history, roundId: ctx.roundId, mode: ctx.mode });
     // A step summary is offered no question card (as the old path's admission removed it), not only told not to show one.
-    benchmark = researchFits ? turnBenchmarkTools({ research: research!, prepared: flow!, deps: deps.research,
+    benchmark = researchFits ? turnBenchmarkTools({ manualContinuation: !!input.coach, research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
       requestId: input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
@@ -326,7 +326,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // Once a reply of the step asked the user to open the benchmark accounts and check them, it is not asked again (pay4 seq 28-32).
     const checkAsked = askedInStep(opened.history, input.stepId, ctx.roundId, message => anySentence(message, asksUserToCheckAccounts));
     const reminder = replySentenceFilter(() => dropping || continuing || checkAsked,
-      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && asksToReplyContinue(sentence))
+      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && (!!input.coach || asksToReplyContinue(sentence)))
         || (checkAsked && asksUserToCheckAccounts(sentence)));
     let shownText = '';
     saveShown = async (failureCode = REPLY_CUT_FAILURE) => {
@@ -364,12 +364,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const tail = reminder.flush();
     shownText += tail;
     if (tail) emit({ type: 'text', delta: tail });
-    // A reply of a search that goes on, that was nothing but a request to reply "continue", says only that the search goes on
-    // (review of #2062); one that was nothing but a repeated request to check the accounts says what is left unverified (review of
-    // #2063). Never the request kept as the saved reply.
-    if ((continuing || checkAsked) && !shownText.trim() && text.trim()) {
-      shownText = (continuing ? SEARCH_GOES_ON : UNVERIFIED_NOTED)[effectiveReplyLocale(opened.replyLanguage)];
-      emit({ type: 'text', delta: shownText });
+    // Only legacy clients automatically continue. Keep the saved reply consistent with what was streamed.
+    if ((continuing && input.coach) || ((continuing || checkAsked) && !shownText.trim() && text.trim())) {
+      const copy = continuing ? (input.coach ? SEARCH_PAUSED : SEARCH_GOES_ON) : UNVERIFIED_NOTED;
+      const delta = (shownText.trim() ? '\n\n' : '') + copy[effectiveReplyLocale(opened.replyLanguage)];
+      shownText += delta; emit({ type: 'text', delta });
     }
     // A reply that was nothing but the request again keeps it (no empty reply); otherwise what was shown is the reply. Without a
     // tool call the saved body is read from `output` (agentTurnResult), so it is the shown text too (review of #2059: a reload and
@@ -423,7 +422,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       }
       organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words,
         state.information, warning => { copyWarning = warning; });
-      if (input.coach) organized = coachNotes(organized, input.stepId, answered);
+      if (input.coach) organized = coachNotes(organized, input.stepId, answered, input.coach.upstream);
       if (copyWarning) {
         const message = turn.message + '\n\n' + copyWarning;
         turn = { ...turn, message, body: agentTurnBody(message, null), card: null };

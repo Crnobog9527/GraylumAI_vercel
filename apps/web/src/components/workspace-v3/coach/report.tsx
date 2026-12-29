@@ -16,10 +16,10 @@ import type { Draft, Identity } from './model';
 import panel from '../position-start/position.module.css';
 import s from './coach.module.css';
 
-type Props = { id: Identity; draft: Draft; step: string; active: boolean };
+type Props = { id: Identity; draft: Draft; step: string; active: boolean; published: () => void };
 const fresh = { refetchOnMount: 'always', retry: false, gcTime: 0 } as const;
 
-export function CoachReport({ id, draft, step, active }: Props) {
+export function CoachReport({ id, draft, step, active, published }: Props) {
   const { actor, businessId, draftId, sessionId, roundId, projectId } = id;
   const key = ['coach-report', actor, businessId, draftId, sessionId, roundId];
   const slot = key.join(':');
@@ -51,7 +51,7 @@ export function CoachReport({ id, draft, step, active }: Props) {
     }
   }, [current, pending, slot]);
   const offer = current === null || (current?.state === 'closed' && !current.delivered && current.settlement === 'done');
-  const enabled = !!offer && !pending && !working;
+  const enabled = !!offer && !working;
   const available = trpc.runtime.reportAvailable.useQuery(undefined, { ...fresh, enabled });
   const check = trpc.runtime.reportPreflight.useQuery({ sessionId, projectId, roundId }, { ...fresh, enabled });
   const price = available.data?.priceCredits;
@@ -64,7 +64,7 @@ export function CoachReport({ id, draft, step, active }: Props) {
     ask(undefined);
     wait(true);
     notify('');
-    const requestId = crypto.randomUUID();
+    const requestId = pending || crypto.randomUUID();
     try {
       sessionStorage.setItem(slot, requestId);
       remember(requestId);
@@ -87,8 +87,7 @@ export function CoachReport({ id, draft, step, active }: Props) {
   const retry = <button type="button" onClick={() => void report.refetch()}>只查报告结果</button>;
   if (working) return <p role="status">教练正在写报告… 离开后可以回来查看结果。</p>;
   if (current === undefined) return <p role="status">{report.isError ? <>暂时无法核对报告。{retry}</> : '正在核对报告…'}</p>;
-  if (pending && current?.requestId !== pending && !current?.delivered)
-    return <p role="status">尚未查到本次报告结果，不会重复生成。{retry}</p>;
+
   if (status && current) {
     if (current.state !== 'closed' || current.settlement === 'pending')
       return <p role="status">{current.state === 'closed' ? '正在核对报告费用…' : '报告生成中…'}{retry}</p>;
@@ -96,13 +95,14 @@ export function CoachReport({ id, draft, step, active }: Props) {
       const result = await report.refetch();
       return { data: result.isSuccess && result.data ? turnReportStatus(result.data) : null };
     }} />;
-    if (status.candidate && status.body) return <Document key={status.executionId} id={id} active={active}
+    if (status.candidate && status.body) return <Document key={status.executionId} finish={published} active={active}
       executionId={status.executionId} fee={reportFeeText(status.fee)} />;
     if (!offer) return <p>报告暂时无法使用。{retry}</p>;
   }
   const previous = status && reportView(status);
   const facts = check.data;
   return <section className={s.panel}>
+    {pending && <p role="status">尚未查到本次报告结果，不会自动重发。可以只查结果，或核对报价后用原编号重试。{retry}</p>}
     {previous && <p>{previous.kind === 'report' ? previous.notices.join(' ') : '上次报告未完成。'} {reportFeeText(status?.fee)}</p>}
     {notice && <p role="alert">{notice}</p>}
     {available.isError || check.isError ? <button onClick={() => { void available.refetch(); void check.refetch(); }}>重新核对报价与来源</button>
@@ -120,39 +120,19 @@ export function CoachReport({ id, draft, step, active }: Props) {
           <button type="button" className={s.primary} disabled={!canStart} onClick={generate}>确认生成 · {price} 积分</button>
           <button type="button" onClick={() => ask(undefined)}>取消</button>
         </div> : <button type="button" disabled={!canStart} className={s.primary} onClick={() => ask(price)}>
-          {current ? '重新生成' : '生成完整报告'} · {price} 积分</button>}
+          {pending ? '重试同一请求' : current ? '重新生成' : '生成完整报告'} · {price} 积分</button>}
       </>}
   </section>;
 }
 
-function Document({ id, executionId, active, fee }: { id: Identity; executionId: string; active: boolean; fee: string | null }) {
-  const { businessId, draftId } = id;
-  const { client } = trpc.useUtils();
+function Document({ finish, executionId, active, fee }: { finish: () => void; executionId: string; active: boolean; fee: string | null }) {
+
   const member = trpc.user.getEntitlements.useQuery(undefined, fresh);
   const allowed = member.isFetchedAfterMount && !member.isError && ['pro', 'gold'].includes(member.data?.level ?? '');
   const read = trpc.runtime.reportDocument.useQuery({ executionId }, { ...fresh, enabled: allowed });
   const doc = read.data as ReportDocument | undefined;
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const details = useRef<HTMLDetailsElement>(null);
-  const [message, update] = useState('');
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const finish = async () => {
-    update('正在核对定稿和目标页…');
-    try {
-      const [brands, saved, profile] = await Promise.all([
-        client.opc.businesses.query(), client.opc.read.query({ draftId }), client.user.getUserProfile.query(),
-      ]);
-      const version = brands.find(b => b.businessId === businessId && !b.isArchived && b.drafts.some(d => d.draftId === draftId))?.currentSourceVersionId;
-      if (!mounted.current) return;
-      if (profile.id !== id.actor || !version || saved.draftId !== draftId || saved.roundId !== id.roundId || saved.snapshot.state !== 'published'
-        || !saved.report?.available || saved.report.id !== version) throw Error('changed');
-      window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
-    } catch { update('暂时无法确认目标页使用的定位版本。请重新核对。'); }
-  };
   if (member.isError || read.isError) return <button onClick={() => void (member.isError ? member.refetch() : read.refetch())}>重新核对报告</button>;
   if (!member.isFetchedAfterMount) return <p>正在核对会员资格…</p>;
   if (!allowed) return <p>订阅后可查看完整报告。</p>;
@@ -168,10 +148,33 @@ function Document({ id, executionId, active, fee }: { id: Identity; executionId:
       <ol>{lines.filter(line => /^##\s+/.test(line)).map((line, index) => <li key={index}>{line.slice(3)}</li>)}</ol>
       <ReportDocumentPanel executionId={executionId} fallbackBody={doc.body} generatedComplete busy={!active}
         actions={actions} onTopics={finish} onWorkspaceSaved={finish} onFinalized={finish}
-        onUnsaved={value => { if (value && details.current) details.current.open = true; }} />
+        onEdit={() => { if (details.current) details.current.open = true; }} />
     </details>
     <div hidden={!active} ref={setActions} className={s.links} />
-    {message && <p role="status">{message}</p>}
-    {(doc.finalized || message) && <button type="button" onClick={finish}>核对定稿并进入目标页</button>}
+    {active && doc.finalized && <button type="button" onClick={finish}>核对定稿并进入目标页</button>}
   </>;
+}
+
+export function GoalHandoff({ id }: { id: Identity }) {
+  const { businessId, draftId } = id;
+  const { client } = trpc.useUtils();
+  const [attempt, retry] = useState(0);
+  const [failed, fail] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void Promise.all([
+      client.opc.businesses.query(), client.opc.read.query({ draftId }), client.user.getUserProfile.query(),
+    ]).then(([brands, saved, profile]) => {
+      if (!current) return;
+      const version = brands.find(b => b.businessId === businessId && !b.isArchived && b.drafts.some(d => d.draftId === draftId))?.currentSourceVersionId;
+      if (profile.id !== id.actor || !version || saved.draftId !== draftId || saved.roundId !== id.roundId || saved.snapshot.state !== 'published'
+        || !saved.report?.available || saved.report.id !== version) throw Error('changed');
+      window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
+    }).catch(() => { if (current) fail(true); });
+    return () => { current = false; };
+  }, [client, attempt, businessId, draftId, id.actor, id.roundId]);
+  return <div className={s.panel} role="status">{failed ? <>
+    暂时无法确认目标页使用的定位版本。请重新核对。
+    <button onClick={() => { fail(false); retry(n => n + 1); }}>核对定稿并进入目标页</button>
+  </> : '正在核对定稿和目标页…'}</div>;
 }

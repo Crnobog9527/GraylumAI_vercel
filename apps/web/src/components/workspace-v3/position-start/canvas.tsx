@@ -30,7 +30,10 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
   const preview = simulation && current === 2;
   const reached = preview ? furthest : current;
   const lookingBack = preview && active < reached;
-  const prompt = active === 5 && planPending ? '目标已确认，看看第一个月怎么安排。' : prompts[active - 1];
+  const prompt = interview && active < current ? (current === 4 ? '正在回看已确认的笔记。' : '如需更正，返回当前步骤告诉教练，再核对新建议。')
+    : interview && active === 4 ? '先核对诊断和建议。生成完整报告和定稿都需要你确认。'
+    : interview && active === 3 ? '方向适合你现有的时间和条件吗？需要更正时请告诉教练。'
+    : active === 5 && planPending ? '目标已确认，看看第一个月怎么安排。' : prompts[active - 1];
   const done = interview === 'confirmed' ? 1 : complete ? titles.length : reached - 1;
   function select(step: number | null) {
     setFocus(step);

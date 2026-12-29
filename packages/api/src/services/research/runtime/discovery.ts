@@ -443,7 +443,8 @@ export async function discover(ctx: ResearchToolContext, args: ResearchToolArgs<
     // The host shows the card, not the model's text: say so, or the model may deny a card the user can see.
     ...(shown ? { candidateCard: { shown: true, selectable: onCard }, nextStep: CARD_SHOWN_NEXT_STEP }
       : { candidateCard: { shown: false } }),
-    ...(stopped && resumable ? { nextStep: ROUND_UNFINISHED_NEXT_STEP } : {}),
+    ...(stopped && resumable ? { nextStep: ctx.manualContinuation
+      ? '本轮没搜完，不算一轮。搜索已暂停。告诉用户点击「继续搜索对标账号」会消耗积分。不要承诺自动继续。' : ROUND_UNFINISHED_NEXT_STEP } : {}),
     // What this round searched (code-counted): the coach says this, never its own guess at the coverage.
     coverage,
     discoveryId: d.discoveryId, continue: stopped && resumable,

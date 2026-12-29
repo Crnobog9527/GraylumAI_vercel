@@ -7,7 +7,7 @@ import s from './coach.module.css';
 
 const origins = { user: '我改的', capture: '对话记下', proposal: '教练建议', unknown: '待核对' };
 
-export function Notes({ session, confirmBlocked }: { session: Session; confirmBlocked?: boolean }) {
+export function Notes({ session, confirmBlocked, verify }: { session: Session; confirmBlocked?: boolean; verify?: () => Promise<boolean> }) {
   const { edit, disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
   const { draft, log, stepId } = data!;
   const { info, signal, progress, ready, problems } = review(draft, stepId);
@@ -82,7 +82,7 @@ export function Notes({ session, confirmBlocked }: { session: Session; confirmBl
     </div>}
     {ready && !edit && !live && !session.blocked && <div id="coach-confirm" className={s.update}>
       {confirmBlocked ? <p>请先核对对标来源，回到当前步骤后确认。</p> : session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
-      onClick={confirm}>核对无误，确认这一步</button>
+      onClick={() => confirm(verify)}>核对无误，确认这一步</button>
         : <p>七项已齐。确认服务尚未接入，暂不能确认。</p>}</div>}
   </section>;
 }

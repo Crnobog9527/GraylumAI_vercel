@@ -2,7 +2,7 @@
 import { upstreamVersions } from '@/hooks/use-step-confirmation';
 import type { StepConfirmation } from '../../../../../../packages/api/src/shared/opcStepConfirmation';
 import type { ResolveInput } from '@/hooks/use-capture-resolve';
-import { stepConfirmationValues, stepProgress, visibleStep, type StepInformation, type FieldValue } from '@/components/opc/capture-state';
+import { fieldMeta, stepConfirmationValues, stepProgress, visibleStep, type StepInformation, type FieldValue } from '@/components/opc/capture-state';
 
 export type Target = { draftId: string; businessId: string };
 export type Identity = Target & { actor: string; sessionId: string; roundId: string; projectId: string };
@@ -48,9 +48,14 @@ export function review(draft: Draft, stepId: string) {
   const deferred = new Set(info.schema.filter(f => shown.values[f.id]?.status === 'deferred').map(f => f.id));
   const { values, problems } = stepConfirmationValues(info.schema, shown, deferred);
   const signal = draft.stepConfirmation[stepId]!;
-  const ready = signal.stepReady && signal.requiredComplete && !signal.stepConfirmed && progress.ready
+  const corrections = Object.entries(draft.information).flatMap(([key, prior]) =>
+    key === stepId || !draft.snapshot.steps[key]?.valid ? [] : prior.schema.flatMap(field => {
+      const update = fieldMeta(prior, field.id).suggestion;
+      return update ? [{ key, field, original: prior.values?.[field.id]?.value, update }] : [];
+    }));
+  const ready = !corrections.length && signal.stepReady && signal.requiredComplete && !signal.stepConfirmed && progress.ready
     && !progress.updates && !problems.length;
-  return { info, signal, progress, shown, values, problems, ready };
+  return { info, signal, progress, shown, values, problems, ready, corrections };
 }
 
 export function lengthProblem(draft: Draft, stepId: string, body: string) {
