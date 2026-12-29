@@ -38,6 +38,8 @@ export const dayList = z.strictObject({
     return rows.length === total && rows.filter(t => t.status === 'done').length === done;
   }) && data.global[0] >= data.selected[0] && data.global[1] >= data.selected[1];
 });
+export const dayInput = z.strictObject({ businessId: id });
+export const dayLookup = dayInput.extend({ requestId: id });
 const scope = { businessId: id, requestId: id, day, zone };
 export const dayCommand = z.discriminatedUnion('op', [
   z.strictObject({ ...scope, op: z.literal('sync') }),
