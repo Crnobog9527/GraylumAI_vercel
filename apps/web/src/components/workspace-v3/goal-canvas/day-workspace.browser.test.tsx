@@ -36,10 +36,16 @@ const client = `
     dayReceipt:{query:async p=>{
       status.calls.push('receipt');
       if (p.requestId!==sessionStorage.lost || p.businessId!==businessId) throw Error('GROWTH_NOT_FOUND');
+      if (sessionStorage.interrupted) return null;
       return {op:'priority',day,revision:2};
     }},
     dayApply:{mutate:async p=>{
       status.calls.push(p.op);
+      if(p.op==='sync' && sessionStorage.interrupted==='start'){
+        sessionStorage.interrupted='lost';
+        sessionStorage.lost=p.requestId;
+        throw Error('offline');
+      }
       if(p.op==='sync')return {op:p.op,day};
       const task=tasks.find(t=>t.taskKey===p.taskKey);
       if(p.revision!==task.revision)throw Error('GROWTH_VERSION_CONFLICT');
@@ -145,6 +151,21 @@ it('settles a lost priority response by the original request on reload before sy
     await ui(level).toHaveValue('P2');
     await ui(daily.locator('li').first()).toContainText('发布失败');
     expect(await page.evaluate('dayDemo.calls')).toEqual(['receipt','sync']);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('resumes syncing after navigation interrupted a background sync before it reached the server', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1280, summary });
+  try {
+    await page.addInitScript(() => { sessionStorage.interrupted ??= 'start'; });
+    await page.goto(base);
+    const daily = page.getByRole('region', {name:'今日任务'});
+    await ui(daily).toContainText('还没确认');
+    await page.reload();
+    await ui(daily).toHaveAttribute('aria-busy', 'false');
+    expect(await page.evaluate('dayDemo.calls')).toEqual(['receipt','sync']);
+    await ui(daily.getByLabel('窑温过高优先级')).toBeEnabled();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

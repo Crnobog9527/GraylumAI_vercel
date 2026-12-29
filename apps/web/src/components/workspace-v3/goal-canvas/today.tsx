@@ -97,15 +97,18 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
         return;
       }
       if (request.current) {
-        const result = await service.receipt(request.current);
+        // A navigation can abort a background sync before it reaches the server.
+        // Only that operation can safely be replaced by a fresh sync without a receipt.
+        const sync = request.current.startsWith('sync:');
+        const result = await service.receipt(sync ? request.current.slice(5) : request.current);
         if (!mounted.current) return;
-        if (!result) {
+        if (!result && !sync) {
           setData(before);
           setUnconfirmed(true);
           setMessage('还没查到这次操作的结果，请稍后再核对。');
           return;
         }
-        dayReceipt.parse(result);
+        if (result) dayReceipt.parse(result);
         remember(null);
         // The receipt settles the previous command only. Sync new facts, never repeat an edit.
         edit = undefined;
@@ -116,7 +119,7 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
           ? { ...basis, op: 'priority', taskKey: edit.item.taskKey, revision: edit.item.revision, level: edit.level }
           : { ...basis, op: 'sync' });
         writing = true;
-        remember(payload.requestId);
+        remember(payload.op === 'sync' ? 'sync:' + payload.requestId : payload.requestId);
         const receipt = dayReceipt.parse(await service.apply(payload));
         if (!mounted.current) return;
         if (receipt.op !== payload.op || receipt.day !== payload.day) throw new Error('receipt');
