@@ -155,4 +155,37 @@ test('returning from the library keeps the selected draft during and after confi
   await expect(select).toBeEnabled();
   expect(writes).toEqual([second]);
   expect(await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), answer)).toBe(false);
+
+  // Leaving the workspace is safe. Only an explicit logout can discard the other draft.
+  const dialogs: string[] = [];
+  let accept = false;
+  let logouts = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/logout')) logouts++;
+  });
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.type());
+    if (accept) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await select.selectOption({ index: 0 });
+  await field.fill('保留这一份未保存的修改');
+  const profile = page.getByRole('link', { name: '个人中心', exact: true }).first();
+  const logout = page.getByRole('button', { name: '退出登录', exact: true });
+  await profile.click();
+  await expect(logout).toBeVisible();
+  expect(dialogs).toEqual([]);
+  await logout.click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  expect(logouts).toBe(0);
+  expect(dialogs).toEqual(['confirm']);
+  expect((await page.request.get('/api/trpc/opc.businesses')).status()).toBe(200);
+  await page.goBack();
+  await expect(field).toHaveValue('保留这一份未保存的修改');
+  await profile.click();
+  accept = true;
+  await logout.click();
+  await page.waitForURL(url => url.pathname === '/');
+  expect(dialogs).toEqual(['confirm', 'confirm']);
+  expect(logouts).toBe(1);
 });

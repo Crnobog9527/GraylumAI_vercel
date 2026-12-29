@@ -107,3 +107,33 @@ describe('every 退出 of the signed-in pages is this one', () => {
     expect(read('../components/profile/ProfileMobileHub.tsx')).toContain('useProfileLogout');
   });
 });
+
+it('asks before logout, preserves protection after cancellation or failure, and never asks twice', async () => {
+  const { signOutToHome, protectPositionDraft, isSigningOut } = await load();
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location, confirm }));
+  const leave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const release = protectPositionDraft();
+  protectPositionDraft();
+  release();
+  expect(await signOutToHome()).toBe(false);
+  expect(isSigningOut()).toBe(false);
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  expect(leave()).toBe(false);
+  mocks.signOut.mockResolvedValueOnce({ error: new Error('offline') }).mockResolvedValueOnce({ error: null });
+  expect(await signOutToHome()).toBe(false);
+  expect(leave()).toBe(false);
+  expect(await signOutToHome()).toBe(true);
+  expect(leave()).toBe(true);
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(mocks.signOut).toHaveBeenCalledTimes(2);
+});
+
+it('forced session exit releases draft warnings without asking', async () => {
+  const { protectPositionDraft, releasePositionWarnings } = await load();
+  vi.stubGlobal('window', new EventTarget());
+  protectPositionDraft();
+  releasePositionWarnings();
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});

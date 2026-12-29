@@ -14,6 +14,26 @@ import { buildAppHref } from '@/lib/site-config';
  */
 let signingOut = false;
 
+// One registration per editable draft, even when the workspace page itself has unmounted.
+const positionWarnings = new Set<() => void>();
+export function protectPositionDraft() {
+  const warn = (event: BeforeUnloadEvent) => {
+    if (!signingOut) event.preventDefault();
+  };
+  const release = () => {
+    window.removeEventListener('beforeunload', warn);
+    positionWarnings.delete(release);
+  };
+  window.addEventListener('beforeunload', warn);
+  positionWarnings.add(release);
+  return release;
+}
+
+/** A lost session or a completed account erasure cannot be cancelled by a draft. */
+export function releasePositionWarnings() {
+  positionWarnings.forEach(release => release());
+}
+
 /** Whether this page has started signing out and is on its way to the home page. */
 export function isSigningOut(): boolean {
   return signingOut;
@@ -25,9 +45,11 @@ export function isSigningOut(): boolean {
  */
 export async function signOutToHome(): Promise<boolean> {
   if (signingOut) return false;
+  if (positionWarnings.size && !window.confirm('定位草稿还有未保存的内容或未完成的确认。退出后本页输入将丢失，仍要退出登录吗？')) return false;
   signingOut = true;
   try {
-    await createClient().auth.signOut();
+    const { error } = await createClient().auth.signOut();
+    if (error) throw error;
   } catch {
     signingOut = false;
     return false;
