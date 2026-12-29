@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 import { JuryEntry } from "@/components/fusion-review/JuryEntry";
 import { ReportNext } from "./report-next";
 import { PublishedGoals } from "./published-goals";
-import styles from "./report-account.module.css";
+import styles from "@/components/opc/positioning-report/report-account.module.css";
 
 /*
  * T-247 #28 (design 2026-12-17, Owner g-graylum#536/#607): once the positioning is final, the "下一步" card stays in the

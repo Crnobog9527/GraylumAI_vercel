@@ -3,9 +3,9 @@
 import type { ReactNode } from "react";
 import { trpc } from "@/trpc/client";
 import { ACTIVE, reviewHref } from "@/components/fusion-review/review-adapter";
-import styles from "./report-account.module.css";
+import styles from "@/components/opc/positioning-report/report-account.module.css";
 
-export type PublishedReport = { path: string; sourceVersionId: string; draftId: string; executionId: string };
+export type { PublishedReport } from "./report-document";
 
 /** `startJury`: on the positioning page itself the jury is started in place (JuryEntry, which also answers ?jury=1). */
 export function ReportNext({ draftId, sourceVersionId, busy, onTopics, startJury }:
