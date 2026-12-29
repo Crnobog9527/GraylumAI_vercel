@@ -78,6 +78,7 @@ function Breakdown({ row }: { row: Progress }) {
   ];
   return <div className={s.breakdown}>
     <small>{label} · 对{unit}的影响</small>
+    <small>计划算到昨天，发帖数只统计本平台在该阶段读到的真实帖子。</small>
     {parts.map(([name, text, value]) => <div key={name} className={s.delta} data-negative={value < 0}>
       <b>{name}</b><span>{text}</span><strong>{signed(value)}</strong>
       <div aria-hidden><i style={{ width: Math.abs(value) / scale * 50 + '%' }} /></div>

@@ -72,7 +72,7 @@ function Summary({ data }: Pick<Props, 'data'>) {
   const simulated = data.publications.filter(p => p.simulated && p.state === 'published');
   return <div className={h.recap}>
     <h3>第 {data.stage.number} 阶段小结</h3>
-    <p>已读到 {data.posts.length} 条真实帖子。{simulated.length > 0 && <>另有 {simulated.length} 条模拟发布不计入实绩。</>}
+    <p>已读到 {data.posts.length} 条真实帖子。本阶段各平台合计，按帖子逐条统计。{simulated.length > 0 && <>另有 {simulated.length} 条模拟发布不计入实绩。</>}
       {live.length ? '记录了 ' + live.length + ' 次试验，其中 ' + unverified.length + ' 次待验证。' : '还没有可核对的试验。'}</p>
     {unverified.map(t => <small key={t.id}>{PLATFORMS[t.platform].name} · {t.change} ·
       {t.simulatedSource || t.simulatedResult ? ' 只有模拟记录' : ' 暂缺有效结果'}</small>)}

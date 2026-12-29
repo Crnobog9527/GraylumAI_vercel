@@ -56,8 +56,9 @@ export function changed(facts: Facts, request: Request, today: string) {
   const { stage } = facts;
   if (facts.businessId !== request.businessId || !stage || stage.number !== request.stage.number ||
       stage.revision !== request.stage.expectedRevision || stage.startsOn !== request.stage.startsOn ||
-      stage.timeZone !== request.stage.timeZone || actual?.version !== change.expectedVersion ||
-      actual.positioningVersionId !== change.positioningVersionId || actual.bindingId !== change.bindingId)
+      stage.timeZone !== request.stage.timeZone || (actual?.version ?? 0) !== change.expectedVersion ||
+      (actual && (actual.positioningVersionId !== change.positioningVersionId || actual.bindingId !== change.bindingId)) ||
+      (!actual && facts.bindings?.[change.platform] !== change.bindingId))
     return '目标或阶段已更新，请核对最新数字后重新预览。';
   if (facts.today !== today) return '日期已变化，请按新的日期重新预览。';
   return '';

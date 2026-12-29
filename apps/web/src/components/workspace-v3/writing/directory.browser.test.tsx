@@ -21,7 +21,8 @@ beforeAll(async () => {
     const empty = location.search.includes('empty');
     trpc.growth.summary.useQuery = input => answer({...saved(input).data,
       goals:[{platform:'instagram', positioningVersionId:'active', weeks:[1,2,3,4]}],
-      publications:[{id:'pub', simulated:true, state:'published', workItemId:'a', platform:'instagram'}],
+      publications:[{id:'pub', simulated:true, state:'published', workItemId:'a', platform:'instagram'},
+        ...(location.search.includes('mixed') ? [{id:'real',simulated:false,state:'published',workItemId:'a',platform:'instagram'}] : [])],
       slots:[slot('open',null,'分盆','2026-12-27'),slot('plan',topic.slice(0,120)||'薄荷养护',direction||'浇水','2026-12-28'),
         ...(empty?[]:[slot('one','荷花选盆',direction||'分盆','2026-12-19','a'),slot('two','清晨浇水','浇水','2026-12-26','b')])],
     });
@@ -72,6 +73,11 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await ui(main).toContainText('上周');
     await ui(main).toContainText('本周');
     await ui(main).toContainText('模拟发布');
+    await ui(main.getByRole('button',{name:/^已发布\s*0$/})).toBeVisible();
+    await click(/^模拟成功\s*1$/);
+    await ui(main).toContainText('荷花选盆');
+    await ui(main).not.toContainText('清晨浇水');
+    await click(/^全部\s*2$/);
     await ui(main).toContainText('计划 12月26日 周六');
     const all = main.getByRole('button', { name: /^全部\s*2$/ });
     await all.hover();
@@ -130,3 +136,18 @@ it.each([162,400])('keeps a %i-character positioning readable without pushing th
     expect(errors).toEqual([]);
   } finally { await close(); }
 },30000);
+
+it('R7 counts a mixed work once in each relevant filter and once overall', async () => {
+  const { page, errors, close } = await openTab(browser,html,{summary});
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=garden&platform=all&tab=works&mixed');
+    const main = page.getByRole('main');
+    await ui(main.getByRole('button',{name:/^全部\s*2$/})).toBeVisible();
+    for (const name of [/^已发布\s*1$/, /^模拟成功\s*1$/]) {
+      await main.getByRole('button',{name}).click({timeout:3000});
+      await ui(main).toContainText('已发布 · 另有模拟成功');
+      await ui(main).not.toContainText('清晨浇水');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useMemo, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Origin } from './workspace-pages';
 
 /**
@@ -27,9 +27,80 @@ function readEntry(): Entry {
   const entry = state && typeof state === 'object' ? (state as Record<string, unknown>)[KEY] : null;
   return entry && typeof entry === 'object' ? entry : {};
 }
-const snapshot = () => JSON.stringify({ search: window.location.search, ...readEntry() });
+// The address changes before popstate. A concurrent render must not tear down a dirty pane in that gap.
+let protectedSearch: string | undefined;
+const snapshot = () => JSON.stringify({ search: protectedSearch ?? window.location.search, ...readEntry() });
+
+// A single editor is mounted in the keyed workspace pane. Sheet changes keep it mounted.
+let canLeave: (() => boolean) | undefined;
+export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
+  useLayoutEffect(() => {
+    if (!dirty && !pending) return;
+    protectedSearch = location.search;
+    const href = location.href;
+    const state = history.state;
+    const navigation = (window as { navigation?: { currentEntry?: { index: number } } }).navigation;
+    const index = navigation?.currentEntry?.index;
+    const check = () => !pending && window.confirm('本页有未保存的修改。确定放弃并离开？');
+    canLeave = check;
+    const unload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const pop = (event: PopStateEvent) => {
+      if (location.href === href) return;
+      if (check()) {
+        protectedSearch = undefined;
+        return;
+      }
+      // popstate cannot be cancelled. Restore the editor before the shell observes the other URL.
+      event.stopImmediatePropagation();
+      const destination = navigation?.currentEntry?.index;
+      if (index !== undefined && destination !== undefined && index !== destination) history.go(index - destination);
+      else history.pushState(state, '', href);
+    };
+    const link = (event: MouseEvent) => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const a = event.target instanceof Element && event.target.closest('a');
+      // Account tabs already use write(). Global links can also leave the editor on the same path.
+      if (!a || a.target === '_blank' || a.origin !== location.origin || a.hasAttribute('data-workspace-link')) return;
+      if (a.pathname === location.pathname) {
+        if (a.search === location.search) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const { sheet, from } = readEntry();
+        write(sheet ? 'replaceState' : 'pushState', a.href, { from });
+      } else if (!check()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', unload);
+    window.addEventListener('popstate', pop, true);
+    document.addEventListener('click', link, true);
+    return () => {
+      protectedSearch = undefined;
+      canLeave = undefined;
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('popstate', pop, true);
+      document.removeEventListener('click', link, true);
+    };
+  }, [dirty, pending]);
+
+  // Switching to a derived work can replace the editor without changing the address.
+  return (next: () => void) => {
+    if (canLeave && !canLeave()) return;
+    const guard = canLeave;
+    canLeave = undefined;
+    try { next(); } finally { canLeave = guard; }
+  };
+}
 
 function write(method: 'pushState' | 'replaceState', href: string, entry: Entry) {
+  if (!entry.sheet && new URL(href, location.href).href !== location.href) {
+    if (canLeave && !canLeave()) return;
+    protectedSearch = undefined;
+  }
   window.history[method]({ [KEY]: entry }, '', href);
   listeners.forEach(listener => listener());
 }

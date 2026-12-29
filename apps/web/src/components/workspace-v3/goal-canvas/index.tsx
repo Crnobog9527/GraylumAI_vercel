@@ -149,7 +149,9 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
   return <section className={s.coach} aria-label="AI 教练" ref={revealPlan} tabIndex={-1}>
     <header className={s.hero}>
       <span className={s.avatar}><img src="/graylum-logo.png" width="26" height="26" alt="" /></span>
-      <div><h2>AI 教练 {day !== null && stage?.week && <small>第 {day} 天</small>}</h2><p>{finishing ? '这四周结束了，先看小结，再决定下一阶段怎么做。' : message}</p></div>
+      <div><h2>AI 教练 {day !== null && stage?.week && <small>第 {day} 天</small>}</h2><p>{finishing ? '这四周结束了，先看小结，再决定下一阶段怎么做。' : message}</p>
+        {stage && <small>已发只算已登记真实发布的作品，同一作品跨平台只算一次。</small>}
+      </div>
       {stage && <dl>
         <div><dt>已发</dt><dd>{coach.published.atLeast && '≥ '}{coach.published.works} 条</dd></div>
         <div><dt>验证过的做法</dt><dd>{verified} 条</dd></div>
@@ -184,7 +186,8 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
             <p>{selected > current ? '还没到这个阶段' : chapter[2]}</p>
           </div>
           {selected === current && actor &&
-            <AdjustGoal actor={actor} facts={facts} scope={platform} readOnly={page.readOnly} positioning={() => setFocus(0)} />}
+            <AdjustGoal actor={actor} facts={facts} scope={platform} platforms={page.view.brand.platforms.map(p => p.platform)}
+              readOnly={page.readOnly} positioning={() => setFocus(0)} />}
           {selected === current && <GoalProgress facts={facts} scope={platform} />}
           {selected === current && !goals.length && <p>这个平台还没有目标。</p>}
         </section>

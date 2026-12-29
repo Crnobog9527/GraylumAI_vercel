@@ -39,6 +39,7 @@ it('decomposes the gap with two works on one day and retains missed slots', () =
   expect(html(page)).toContain('比计划少 344 次播放');
   expect(html(page)).toContain('每条 128');
   expect(html(page)).toContain('差在条数');
+  expect(html(page)).toContain('只统计本平台在该阶段读到的真实帖子');
   expect(html(page)).toContain('计划 3 条，发了 2 条');
   expect(html(page)).toContain('计划 200，实际 128');
   expect(html(page)).toContain('−200');

@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
+import { DraftButton } from '../schedule/calendar';
+import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
 import { PlatformHashtags } from './platform-hashtags';
 import { CanvasView } from './canvas-view';
@@ -22,7 +24,7 @@ const locks = { historical: '已有发布记录，原稿只读', pending: '等�
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
 type Draft = { basis: string; name: string; changes: Partial<TextFields>; assets?: Asset[] };
 type Props = {
-  io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
+  source?: string; day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string, source: string) => void;
 };
 type Task = { send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
 
@@ -30,7 +32,7 @@ export function PlatformCanvas(props: Props) {
   return <Editor key={props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
 }
 
-function Editor({ initial, io, readOnly, back, open }: Props) {
+function Editor({ source, day, initial, io, readOnly, back, open }: Props) {
   const [data, setData] = useState(initial);
   const [picked, pick] = useState(initial.view.targets.find(t => t.platform === initial.primary)?.targetId ?? 'shared');
   const [tab, setTab] = useState<typeof tabs[number]>('预览');
@@ -53,7 +55,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
   const tools = useRef<HTMLElement>(null);
   const openReview = useRef<(id: string) => void>(null);
   const resultNotice = useRef<HTMLDivElement>(null);
-  const [child, setChild] = useState('');
+  const [child, setChild] = useState<{ id: string; source: string }>();
   const index = data.view.targets.findIndex(t => t.targetId === picked);
   const t = data.view.targets[index];
   const d = data.details[index];
@@ -84,12 +86,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
     current.current = true;
     return () => { current.current = false; };
   }, []);
-  useEffect(() => {
-    if (!dirty && !busy && !retry) return;
-    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty, busy, retry]);
+  const leave = useWorkspaceLeaveGuard(dirty, busy || basisBusy || !!retry);
 
   useEffect(() => {
     if (notice && !busy) resultNotice.current?.focus();
@@ -162,7 +159,10 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
         const edit = { versionId: result.versionId, sourceId: cmd.selectedId };
         setTagEdits(prev => ({ ...prev, [cmd.targetId]: edit }));
       }
-      if (result && 'workItemId' in result) setChild(result.workItemId);
+      if (cmd?.op === 'derive' && result && 'workItemId' in result) {
+        const action = { copy: '复制选题', angle: '换角度', split: '拆成新选题' }[cmd.action];
+        setChild({ id: result.workItemId, source: '来源《' + data.title + '》 · ' + action });
+      }
       if (result && 'publicationId' in result) setTab('回执');
       if (result && 'targetId' in result && task?.command?.op === 'target') {
         pick(task.command.active ? result.targetId : 'shared');
@@ -212,9 +212,6 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
   const state = t?.reason ? locks[t.reason] : reopen ? '对话已删除' : frozen ? '待核对定位'
     : d?.content?.outdated.length ? '共用稿已更新'
     : t?.confirmation ? '可模拟提交' : d?.final ? '定稿' : value ? '草稿' : '待准备';
-  const leave = (next: () => void) => {
-    if (!busy && !basisBusy && !retry && (!dirty || window.confirm('本页有未保存的修改。确定放弃并离开？'))) next();
-  };
   return <section className={w.frame + ' ' + c.editor + ' ' + s.shell} aria-label="平台制作画布">
     <header className={c.top}>
       <button aria-label="返回作品" className={c.back} disabled={busy || basisBusy || !!retry} onClick={() => leave(back)}><ChevronLeft size={18}/></button>
@@ -239,7 +236,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
     </nav>
     {notice && <div ref={resultNotice} tabIndex={-1} className={s.notice} role="status">{notice}
       {retry && <button disabled={busy || basisBusy || !checked} onClick={() => perform(retry)}>核对原请求</button>}
-      {child && <button onClick={() => leave(() => open(child))}>进入新作品</button>}
+      {child && <button onClick={() => leave(() => open(child.id, child.source))}>进入新作品</button>}
     </div>}
     {Object.entries(drafts).map(([key, item]) => {
       const row = data.details.find(r => r.targetId === key);
@@ -275,6 +272,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
         {!!d?.content?.outdated.length && !frozen && <p className={w.note}>
           共用稿已换版，请核对{d.content.outdated.map(f => labels[f]).join('、')}。{d.final ? '请先另起新版。' : '请在同步中选择采用或保留。'}</p>}
         <Node mode={mode} number={1} summary={data.originalTitle} status="已确定" done>
+          {source && <p className={w.note}>{source}</p>}
           <p>{data.originalTitle}</p>{data.direction && <small>{data.direction}</small>}
         </Node>
         <Node mode={mode} number={2} summary={text('title') || '标题和简介'} status={reopen ? '等待重开' : text('title') ? '已填写' : '待填写'}>
@@ -357,6 +355,7 @@ function Editor({ initial, io, readOnly, back, open }: Props) {
       </aside>
     </div>
     <footer className={c.footer}>
+      <DraftButton day={day} businessId={data.businessId} workItemId={data.workItemId} readOnly={readOnly} label="日历草案" />
       <small>{draft ? name + ' 有未保存修改' : state}</small>
       {dirty && !draft && <small>其他位置有未保存的修改，离开前请保存。</small>}
       {draft && <button disabled={blocked} onClick={() => window.confirm('确定放弃本页对' + name + '的修改？') && discard(id)}>放弃修改</button>}

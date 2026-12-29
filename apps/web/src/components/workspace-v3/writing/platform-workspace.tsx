@@ -38,10 +38,12 @@ function useCanvasIO(): CanvasIO {
   };
 }
 
-export function StartPlatforms({ io, slot, businessId, primary, opened, back }: {
+export function StartPlatforms({ io, slot, businessId, primary, opened, back, missing, setGoal }: {
+  missing: Platform[]; setGoal: (p: Platform) => void;
   io: CanvasIO; slot: Slot; businessId: string; primary?: Platform | null; opened: (workItemId: string) => void; back: () => void;
 }) {
-  const [title, setTitle] = useState(slot.title || slot.direction || '');
+  // The API validates UTF-16 length. Never leave half a surrogate pair at the cut.
+  const [title, setTitle] = useState(() => (slot.title || slot.direction || '').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/, ''));
   const [main, setMain] = useState<Platform | ''>(slot.platforms.length === 1 ? slot.platforms[0]
     : primary && slot.platforms.includes(primary) ? primary : '');
   const [selection, select] = useState<WorkStart['forms']>(() =>
@@ -54,7 +56,7 @@ export function StartPlatforms({ io, slot, businessId, primary, opened, back }: 
   const pending = useRef<Parameters<CanvasIO['create']>[0] | null>(null);
   const sending = useRef(false);
   async function proceed() {
-    if (sending.current || !main) return;
+    if (sending.current || !main || (missing.length && !pending.current)) return;
     sending.current = true;
     setBusy(true);
     error('');
@@ -62,8 +64,9 @@ export function StartPlatforms({ io, slot, businessId, primary, opened, back }: 
     try {
       if (preview) {
         pending.current ??= { work, previewHash: preview.previewHash, requestId: crypto.randomUUID() };
+        const origin = location.href;
         const result = await io.create(pending.current);
-        opened(result.workItemId);
+        if (location.href === origin) await opened(result.workItemId);
       } else {
         show(await io.preview(work));
         requestAnimationFrame(() => basis.current?.focus());
@@ -108,13 +111,18 @@ export function StartPlatforms({ io, slot, businessId, primary, opened, back }: 
         {preview.direction && <p>内容方向　{preview.direction}</p>}
         {preview.targets.map(t => <p key={t.platform}>{PLATFORMS[t.platform].name} · {formats[t.form]} · {modes[t.mode]}</p>)}
       </div>}
+      {!!missing.length && !pending.current && <p role="alert">
+        {missing.map(p => PLATFORMS[p].name).join('、')} 未设目标，请先确认本阶段目标。
+        <button onClick={() => setGoal(missing[0])}>去设目标</button>
+      </p>}
       {issue && <p role="alert">{issue}</p>}
       <div className={s.buttons}>
         {preview && !pending.current && <button disabled={busy} onClick={() => {
           show(undefined);
           requestAnimationFrame(() => shortTitle.current?.focus());
         }}>返回修改</button>}
-        <button className={w.next} disabled={busy || !main || !title.trim() || title.trim().length > 160} onClick={proceed}>
+        <button className={w.next} onClick={proceed}
+          disabled={busy || (!!missing.length && !pending.current) || !main || !title.trim() || title.trim().length > 160}>
           {pending.current ? '核对原请求' : preview ? '确认开作' : '核对开作依据'}</button>
       </div>
     </div>
@@ -126,20 +134,28 @@ export function PlatformWorkspace(props: Props) {
   const { slot, open, facts, readOnly } = props;
   const io = useCanvasIO();
   const utils = trpc.useUtils();
-  const [work, setWork] = useState('');
+  const [work, setWork] = useState<{ id: string; source?: string }>();
   const businessId = facts.businessId;
-  const choose = (id: string) => {
-    setWork(id);
-    void utils.growth.summary.invalidate();
+  const choose = (id: string, source?: string) => {
+    setWork({ id, source });
+    void utils.growth.summary.invalidate({ businessId });
   };
-  if (work) return <LoadCanvas key={work} {...{ io, workItemId: work, businessId, readOnly: !!readOnly }}
-    open={setWork} back={() => work !== slot.workItemId && slot.workItemId ? setWork(slot.workItemId) : open('works')}/>;
+  if (work) return <LoadCanvas key={work.id} day={work.id === slot.workItemId ? slot.plannedOn : facts.today}
+    io={io} workItemId={work.id} businessId={businessId} readOnly={!!readOnly} source={work.source}
+    open={choose} back={() => work.id !== slot.workItemId && slot.workItemId ? setWork(undefined) : open('works')}/>;
   if (slot.workItemId) return <Existing {...props} workItemId={slot.workItemId} io={io} opened={choose}/>;
   return <StartPlatforms io={io} businessId={businessId} slot={slot} primary={slot.platforms.find(p => p === facts.primaryPlatform)}
-    opened={choose} back={() => { void utils.growth.summary.invalidate(); open('topics'); }}/>;
+    missing={slot.platforms.filter(p => !facts.goals.some(g => g.platform === p && g.weeks.some(n => n > 0)))}
+    setGoal={p => open('goals', null, p)}
+    opened={async () => {
+      // The refreshed slot is now taken, so this picker unmounts. Navigate via the shell, not its local state.
+      const origin = location.href;
+      await utils.growth.summary.invalidate({ businessId });
+      if (location.href === origin) open('works', slot.id);
+    }} back={() => { void utils.growth.summary.invalidate(); open('topics'); }}/>;
 }
 
-function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id: string) => void }) {
+function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id: string, source?: string) => void }) {
   const { facts, io, workItemId, opened, readOnly, open } = props;
   const key = { businessId: facts.businessId, workItemId };
   const check = trpc.growth.previewLegacyWork.useQuery(key, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
@@ -147,7 +163,7 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
   const utils = trpc.useUtils();
   if (check.isError) return <button onClick={() => check.refetch()}>重新读取作品状态</button>;
   if (!check.data || !check.isFetchedAfterMount) return <p role="status">正在核对作品…</p>;
-  if ('mapped' in check.data) return <LoadCanvas {...key} io={io} readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
+  if ('mapped' in check.data) return <LoadCanvas {...key} day={props.slot.plannedOn} io={io} readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
   return <>
     {!check.data.reason && !readOnly && <LegacyWork preview={check.data} readOnly={false} openWork={opened}
       confirm={input => confirm.mutateAsync(input)} reload={() => utils.growth.previewLegacyWork.fetch(key, fresh)}/>}
@@ -156,7 +172,8 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
 }
 
 function LoadCanvas({ io, businessId, workItemId, ...props }: {
-  io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void; open: (id: string) => void;
+  day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
+  source?: string; open: (id: string, source: string) => void;
 }) {
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
   if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;

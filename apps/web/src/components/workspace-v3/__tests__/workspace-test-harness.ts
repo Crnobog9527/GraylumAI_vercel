@@ -54,7 +54,7 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false): Promise<string> {
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, platformCanvas = false): Promise<string> {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
@@ -67,6 +67,11 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
       if (realClientEntry && id.includes("trpc/client")) return null;
       const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
+    }, transform(code: string, id: string) {
+      // Opt in only inside the test bundle, keeping the shipped client and server gates closed.
+      if (platformCanvas && id.endsWith('/writing/platform-workspace.tsx')) {
+        return code.replace('platformCanvasEnabled = false', 'platformCanvasEnabled = true');
+      }
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
         trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26',
