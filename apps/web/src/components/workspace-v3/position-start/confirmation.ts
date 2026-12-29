@@ -27,7 +27,7 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
   notify: (message: string) => void) {
   const mutation = trpc.opc.confirmStep.useMutation({ retry: false });
   const cache = trpc.useUtils().opc.read;
-  const { confirmations, retain, edits, saved } = usePositionEdits();
+  const { confirmations, retain, edits, saved, remember } = usePositionEdits();
   const pending = confirmations.get(memoryKey);
   const lock = useRef(false);
 
@@ -96,7 +96,10 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
       if (edit) saved(memoryKey, edit.requestId);
       retain(memoryKey);
       notify('这一步已确认。');
-      if (Object.values(next.snapshot.steps).every(item => item.valid)) reportPositioningComplete();
+      if (Object.values(next.snapshot.steps).every(item => item.valid)) {
+        remember(memoryKey, '');
+        reportPositioningComplete();
+      }
       return true;
     } catch {
       retain(memoryKey, { stepId: id, input, running: false });

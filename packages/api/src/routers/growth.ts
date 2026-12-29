@@ -16,7 +16,9 @@ import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
 import { dayInput, dayLookup, dayCommand } from '../shared/growth/dayTasks';
 import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
-import { dayTasksOn, workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+import { planKey, planIntent, planConfirmation, planLookup } from '../shared/growth/planChanges';
+import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
+import { planChangesOn, dayTasksOn, workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -79,7 +81,26 @@ function requireWorkVersions() {
 function requireDayTasks() {
   if (!dayTasksOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
 }
+function requirePlanChanges() {
+  if (!planChangesOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
 export const growthRouter = router({
+  planCalendar: growthProcedure.input(planKey).query(({ ctx, input }) => {
+    requirePlanChanges();
+    return guarded(readPlan(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  planPreview: memberProcedure.input(planIntent).mutation(({ ctx, input }) => {
+    requirePlanChanges();
+    return guarded(previewPlan(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  planConfirm: memberProcedure.input(planConfirmation).mutation(({ ctx, input }) => {
+    requirePlanChanges();
+    return guarded(confirmPlan(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  planReceipt: growthProcedure.input(planLookup).query(({ ctx, input }) => {
+    requirePlanChanges();
+    return guarded(readPlanReceipt(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
   today: growthProcedure.input(dayInput).query(({ ctx, input }) => {
     requireDayTasks();
     return guarded(readToday(ctx.supabaseAdmin, ctx.profileId, input.businessId));
@@ -220,6 +241,7 @@ export const growthRouter = router({
   summary: growthProcedure.input(growthSummaryInput)
     .query(async ({ ctx, input }) => {
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
+      if (planChangesOn() && facts.bindings) facts.planActorId = ctx.profileId;
       if (dayTasksOn() && facts.bindings) facts.dayActorId = ctx.profileId;
       const summary = positionsOn() ? { ...facts, positionAvailable: true } : facts;
       return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;

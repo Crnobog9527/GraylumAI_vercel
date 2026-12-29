@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { admitCoach, coachScope, reservedCoach } from '../coachAccess';
 import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -38,7 +39,7 @@ export const turnRequest = z.discriminatedUnion('kind', [
     continueOf: z.number().int().positive().optional() }).strict(),
   // V2-5: the positioning mentor. moduleId is the draft's module (the turn is quoted for its model; turn_open refuses any other);
   // text is the user's words, or the host's opening marker. 8000 characters, as the old mentor request.
-  z.object({ kind: z.literal('mentor'), ...common, moduleId: z.string().uuid(), stepId: z.string().min(1).max(128),
+  z.object({ kind: z.literal('mentor'), ...common, coach: coachScope.optional(), moduleId: z.string().uuid(), stepId: z.string().min(1).max(128),
     text: z.string().trim().min(1).max(8000), organizeAfter: z.boolean(), answer: mentorAnswer.optional(),
     researchRefreshId: z.string().uuid().optional(),
     // Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts).
@@ -125,6 +126,16 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
   const limited = await swallow('turn_rate_limit_unavailable', deps.rateLimited(actorId), true, { category: 'api' });
   markStage('rateLimit');
   if (limited) return json(429, 'TURN_RATE_LIMITED');
+  const pilot = await swallow('coach_config_failed', reservedCoach(deps.chat.admin, actorId), false as const);
+  if (pilot === false) return json(503, 'TURN_CONFIGURATION');
+  let coach: z.infer<typeof coachScope> | null = null;
+  if (pilot || (input.kind === 'mentor' && input.coach)) {
+    if (!pilot?.enabled || input.kind !== 'mentor' || !input.coach || input.images || input.researchRefreshId
+      || input.continueOf || !input.organizeAfter)
+      return json(403, 'TURN_MENTOR_DENIED');
+    coach = await swallow('coach_access_failed', admitCoach(deps.chat.admin, deps.userClient(request), actorId, input), null);
+    if (!coach) return json(403, 'TURN_MENTOR_DENIED');
+  }
   if (input.kind === 'resume') return stream(emit => runResumedTurn(deps.chat, { actorId, sessionId: input.sessionId,
     requestId: input.requestId, resumeOf: input.resumeOf }, emit));
   if (input.kind === 'report') {
@@ -147,7 +158,7 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
     return stream(emit => runCompareTurn(chat, { actorId, sessionId, requestId: input.requestId, modelIds: input.modelIds,
       parts: () => loadCompareTurnParts({ admin: deps.chat.admin, user: deps.userClient(request), actorId }, { sessionId, question, skill }) }, emit));
   }
-  if (input.kind === 'mentor') return stream(emit => runMentorTurn(chat, { actorId, sessionId: input.sessionId,
+  if (input.kind === 'mentor') return stream(emit => runMentorTurn(chat, { ...(coach ? { coach } : {}), actorId, sessionId: input.sessionId,
     requestId: input.requestId, moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
     ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}),
     ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) }, emit));

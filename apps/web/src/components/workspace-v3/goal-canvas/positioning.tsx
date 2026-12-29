@@ -2,8 +2,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
-import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
+import { ConfirmedPlan, planSource } from '@/components/opc/positioning-report/published-goals';
+import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/components/opc/positioning-report/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { useReportDraft } from '../directory-reads';
 import { useGoalReads } from '../account-reads';

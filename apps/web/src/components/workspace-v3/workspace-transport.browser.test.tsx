@@ -15,11 +15,12 @@ beforeAll(async () => {
     import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
     import { trpc } from '@/trpc/client';
     import { transportLink } from '@/trpc/transport-link';
+    import AppLayout from '@/app/(zh-hans)/app/layout';
     import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
     const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
     const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
     createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
-      h(QueryClientProvider,{client:queryClient},h(WorkspaceGate))));
+      h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(WorkspaceGate)))));
   `);
   browser = await chromium.launch();
 }, 60000);

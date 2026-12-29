@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-import { replies, resetSim, seed, signIn, startFreeChat, watchPage } from './support';
+import { db, replies, resetSim, seed, signIn, startFreeChat, watchPage } from './support';
 
 /**
  * UI-FINISH: after a reload the open conversation and the sidebar list are on screen at once from what this browser saved, with no
@@ -99,4 +99,93 @@ test('before the scripts load, a signed-in page is the empty frame, not a white 
   await expect(page.locator('body')).not.toContainText(seed().users.alice.email);
   await expect(page.locator('body')).not.toContainText(WAITING_WORDS);
   await page.screenshot({ path: test.info().outputPath('before-scripts.png') });
+});
+
+test('returning from the library keeps the selected draft during and after confirmation', async ({ page }) => {
+  const sql = db();
+  const actor = seed().users.bob.id;
+  await sql`update profiles set membership_level='pro' where id=${actor}`;
+  const access = { version: 1, enabled: true, userIds: [actor] };
+  await sql`insert into system_settings(key,value) values('workspace_v3',${sql.json(access)})
+    on conflict(key) do update set value=excluded.value`;
+  await signIn(page, 'bob');
+  const start = async (businessId: string | null) => {
+    const response = await page.request.post('/api/trpc/opc.start', {
+      data: { mode: 'manual', registration: 'sim-positioning', requestId: crypto.randomUUID(), businessId },
+    });
+    expect(response.status()).toBe(200);
+    return (await response.json()).result.data.businessId as string;
+  };
+  await start(await start(null));
+  await page.goto('/app/workspace');
+  const select = page.getByLabel('选择定位记录');
+  const field = page.getByRole('textbox', { name: '目标', exact: true }).first();
+  await expect(select.locator('option')).toHaveCount(2);
+  const [second] = await select.selectOption({ index: 1 });
+  const answer = '增加周末预约，按每周到店人数核对';
+  await field.fill(answer);
+  const roundTrip = async () => {
+    await page.getByRole('navigation', { name: '全局导航' }).getByRole('link', { name: '资料库' }).click();
+    await page.waitForURL(url => url.pathname === '/app/library');
+    await expect(select).toHaveCount(0);
+    await page.goBack();
+    await expect(select).toHaveValue(second);
+    await expect(field).toHaveValue(answer);
+  };
+
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const writes: string[] = [];
+  await page.route('**/api/trpc/opc.confirmStep*', async route => {
+    const input = route.request().postDataJSON();
+    writes.push((input[0] ?? input).draftId);
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: '确认这一步', exact: true }).first().click();
+    await expect.poll(() => writes).toEqual([second]);
+    await roundTrip();
+    await expect(select).toBeDisabled();
+    await expect(page.getByRole('button', { name: '确认中…' })).toBeDisabled();
+  } finally { release(); }
+  await expect(page.getByText(/已确认 1 \/ 3 步/).first()).toBeVisible();
+  await expect(select).toBeEnabled();
+  await roundTrip();
+  await expect(select).toBeEnabled();
+  expect(writes).toEqual([second]);
+  expect(await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), answer)).toBe(false);
+
+  // Leaving the workspace is safe. Only an explicit logout can discard the other draft.
+  const dialogs: string[] = [];
+  let accept = false;
+  let logouts = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/logout')) logouts++;
+  });
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.type());
+    if (accept) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await select.selectOption({ index: 0 });
+  await field.fill('保留这一份未保存的修改');
+  const profile = page.getByRole('link', { name: '个人中心', exact: true }).first();
+  const logout = page.getByRole('button', { name: '退出登录', exact: true });
+  await profile.click();
+  await expect(logout).toBeVisible();
+  expect(dialogs).toEqual([]);
+  await logout.click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  expect(logouts).toBe(0);
+  expect(dialogs).toEqual(['confirm']);
+  expect((await page.request.get('/api/trpc/opc.businesses')).status()).toBe(200);
+  await page.goBack();
+  await expect(field).toHaveValue('保留这一份未保存的修改');
+  await profile.click();
+  accept = true;
+  await logout.click();
+  await page.waitForURL(url => url.pathname === '/');
+  expect(dialogs).toEqual(['confirm', 'confirm']);
+  expect(logouts).toBe(1);
 });

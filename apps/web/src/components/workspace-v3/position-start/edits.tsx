@@ -3,6 +3,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { inferRouterInputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
+import { trpc } from '@/trpc/client';
+import { protectPositionDraft } from '@/lib/sign-out';
+import { temporaryFailure } from '../account-reads';
+import type { DraftData } from './confirmation';
 
 type Identity = { businessId: string; draftId: string; sessionId: string; roundId: string };
 export function editKey(actor: string, { businessId, draftId, sessionId, roundId }: Identity) {
@@ -25,7 +29,7 @@ type Memory = {
 };
 const Context = createContext<Memory | null>(null);
 
-/** One workspace visit, above the tab keys and query error boundaries. No field text is persisted in the browser. */
+/** One application visit, above the tab keys and query error boundaries. No field text is persisted in the browser. */
 export function PositionEdits({ children }: { children: ReactNode }) {
   // The selected draft must outlive tab changes and the request that temporarily pins it.
   const [selections, setSelections] = useState(() => new Map<string, string>());
@@ -53,13 +57,8 @@ export function PositionEdits({ children }: { children: ReactNode }) {
     next.delete(key);
     return next;
   });
-  useEffect(() => {
-    if (!edits.size && !confirmations.size && !originals.size) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [edits.size, confirmations.size, originals.size]);
   return <Context.Provider value={{ selections, selectDraft, edits, change, saved, confirmations, retain, originals, remember }}>
+    {!!(edits.size || confirmations.size || originals.size) && <PositionWarnings />}
     {children}
   </Context.Provider>;
 }
@@ -68,4 +67,40 @@ export function usePositionEdits() {
   const memory = useContext(Context);
   if (!memory) throw new Error('PositionEdits missing');
   return memory;
+}
+
+// Observe only data already loaded by the workspace. Keep it available across routes without starting reads.
+const cached = { enabled: false } as const;
+function refused(query: { isError: boolean; error: unknown }) {
+  return query.isError && !temporaryFailure(query.error);
+}
+
+function PositionWarnings() {
+  const access = trpc.workspaceV3.access.useQuery(undefined, cached);
+  const profile = trpc.user.getUserProfile.useQuery(undefined, cached);
+  const list = trpc.opc.businesses.useQuery(undefined, cached);
+  const { edits, originals, confirmations } = usePositionEdits();
+  const actor = profile.data?.id;
+  if (!actor || !access.data?.enabled || refused(access) || refused(profile) || refused(list)) return null;
+  return list.data?.flatMap(({ businessId, isArchived, drafts }) => isArchived ? [] : drafts.map(draft => {
+    const key = editKey(actor, { ...draft, businessId });
+    const pending = confirmations.has(key) || !!originals.get(key)?.trim();
+    if (!edits.has(key) && !pending) return null;
+    return <DraftWarning key={key} {...draft} edit={edits.get(key)} pending={pending} />;
+  }));
+}
+
+function DraftWarning({ draftId, sessionId, roundId, edit, pending }: Omit<Identity, 'businessId'> & {
+  edit?: Edit; pending: boolean;
+}) {
+  const read = trpc.opc.read.useQuery({ draftId }, cached);
+  const draft = read.data as DraftData | undefined;
+  const values = edit && draft?.information[edit.stepId]?.values;
+  const changed = edit && Object.entries(edit.values).some(([id, field]) => field.value !== (values?.[id]?.value ?? ''));
+  const warn = !refused(read) && draft?.draftId === draftId && draft.sessionId === sessionId && draft.roundId === roundId
+    && draft.snapshot.state === 'draft' && !draft.accountRevision && !draft.conversationDeleted && (pending || changed);
+  useEffect(() => {
+    if (warn) return protectPositionDraft();
+  }, [warn]);
+  return null;
 }

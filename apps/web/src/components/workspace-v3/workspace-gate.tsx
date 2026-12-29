@@ -6,7 +6,6 @@ import { useEffect, useState, type ComponentProps } from 'react';
 import { WorkspaceFailure, WorkspaceLoading } from './workspace-loading';
 import { AccountReads, useAccountReads } from './account-reads';
 import { PlanReads } from './plan-reads';
-import { PositionEdits } from './position-start/edits';
 import { SAMPLE_WORKSPACE } from './sample-data';
 import { viewFromSearch, type WorkspaceView } from './workspace-url';
 import { trpc } from '@/trpc/client';
@@ -60,10 +59,8 @@ function Visit({ admitted, sample, search, requested }: {
   if (account.id !== businessId) {
     setAccount({ id: businessId, visit: account.visit + (account.id ? 1 : 0) });
   }
-  return <PositionEdits>
-    <Account key={account.visit} admitted={admitted} current={!!current} summary={summary} sample={sample}
-      businessId={current?.source === 'sample' ? undefined : businessId} view={view ?? undefined} />
-  </PositionEdits>;
+  return <Account key={account.visit} admitted={admitted} current={!!current} summary={summary} sample={sample}
+    businessId={current?.source === 'sample' ? undefined : businessId} view={view ?? undefined} />;
 }
 
 function Account({ admitted, current, sample, summary, businessId, view }: ComponentProps<typeof WorkspaceData> & {
