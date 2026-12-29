@@ -93,6 +93,10 @@ const fixture = `
       return {workItemId:'new'};
     });
     trpc.growth.changeCanvas = mutation(async command => {
+      if (command.op === 'target' && !command.active && command.platform === 'tiktok') {
+        window.secondPlatform = false;
+        return {targetId:'t'};
+      }
       if (command.op === 'save' && command.workItemId === 'new') sessionStorage.body = command.fields.body;
       if (command.op === 'confirm') {
         if (sessionStorage.scenario === 'result') {
@@ -148,6 +152,7 @@ const fixture = `
           data.receipts.attempts.pop();
           data.receipts.more = true;
         }
+        if (sessionStorage.removed) return data;
         data.view.targets.push({...data.view.targets[0],platform:'tiktok',targetId:'t',form:'video'});
         data.details.push({...data.details[0],targetId:'t'});
       }
@@ -683,3 +688,87 @@ it('keeps one lookup across refresh and drops previous receipt content on scope 
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 25000);
+
+it('reads a failed receipt for an absent platform after removing it from the canvas', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  const press = (name: string) => page.getByRole('button', { name, exact:true }).click();
+  const panel = page.getByLabel('平台制作画布').locator('aside');
+  try {
+    await page.addInitScript(() => {
+      Reflect.set(window, 'secondPlatform', true);
+      sessionStorage.receipt = JSON.stringify({
+        workItemId:'old', platform:'tiktok', targetId:'t', accountId:'ac', versionId:'v1', publicationId:'pub',
+        revision:2, state:'failed', batch:1, kind:'submit', confirmedAt:'2026-12-26',
+        title:'薄荷种植记录', body:'撤下前保存的脚本', assets:[],
+      });
+    });
+    await page.goto(base + 'works&slot=old');
+    await press('TikTok · v1');
+    await press('调整平台');
+    await page.getByText('撤下 TikTok', { exact:true }).click();
+    await press('确认撤下');
+    await ui(page.getByText('已撤下平台，历史仍保留。')).toBeVisible();
+    await ui(page.getByLabel('稿件范围')).not.toContainText('TikTok');
+    await press('回执');
+    await press('查回原结果');
+    await ui(panel).toContainText('TikTok · 第 1 批 · 明确失败');
+    await ui(panel).toContainText('撤下前保存的脚本');
+    await page.evaluate(() => {
+      sessionStorage.receipt = JSON.stringify({ ...JSON.parse(sessionStorage.receipt), platform:'instagram' });
+    });
+    await press('查回原结果');
+    await ui(panel).toContainText('暂时无法查回');
+    await ui(panel).not.toContainText('撤下前保存的脚本');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('allows recording an outcome for an absent platform with unavailable content', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  const panel = page.getByLabel('平台制作画布').locator('aside');
+  try {
+    await page.addInitScript(() => {
+      sessionStorage.receipt = JSON.stringify({
+        workItemId:'old', platform:'tiktok', targetId:'t', accountId:'ac', versionId:'v1', publicationId:'pub',
+        revision:1, state:'pending', batch:1, kind:'submit', confirmedAt:'2026-12-26', contentUnavailable:true,
+      });
+    });
+    await page.goto(base + 'works&slot=old');
+    await ui(page.getByLabel('稿件范围')).not.toContainText('TikTok');
+    await page.getByRole('button', { name:'查看模拟回执' }).click();
+    await panel.getByRole('button', { name:'查回原结果' }).click();
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await ui(panel.getByRole('article')).toHaveCount(0);
+    await panel.getByRole('button', { name:'模拟失败' }).click();
+    await ui(panel).toContainText('TikTok · 第 1 批 · 明确失败');
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await ui(panel.getByRole('button', { name:'模拟失败' })).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.receipt).revision)).toBe(2);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it.each([false, true])('opens the daily receipt for an absent platform without leaking it on switch (older: %s)', async older => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  const panel = page.getByLabel('平台制作画布').locator('aside');
+  try {
+    await page.addInitScript(isOlder => {
+      sessionStorage.removed = '1';
+      if (isOlder) sessionStorage.older = '1';
+    }, older);
+    await page.goto(base + 'topics&slot=first&daily');
+    await page.getByLabel('今天的安排').getByText('核对成片').click();
+    await ui(panel).toContainText('今日任务对应回执');
+    await ui(panel).toContainText('TikTok · 第 1 批');
+    await ui(panel).not.toContainText('TikTok · 第 2 批');
+    const lookup = panel.getByRole('button', { name:'查回原结果' });
+    await ui(lookup).toBeEnabled();
+    if (!older) await lookup.click();
+    await ui(panel).toContainText('原稿来源不可用，仅显示结果。');
+    await page.getByRole('button', { name:'共用稿', exact:true }).click();
+    await ui(panel).not.toContainText('今日任务对应回执');
+    await ui(panel).not.toContainText('原稿来源不可用，仅显示结果。');
+    await ui(panel).toContainText('TikTok · 第 2 批');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

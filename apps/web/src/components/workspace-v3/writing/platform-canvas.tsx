@@ -45,8 +45,9 @@ function CalendarEditor(props: Props) {
 
 function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
-  const [picked, pick] = useState(() => (initial.view.targets.find(t => t.platform === focus?.platform)
-    ?? initial.view.targets.find(t => t.platform === initial.primary))?.targetId ?? 'shared');
+  const [picked, pick] = useState<string>();
+  const scope = picked ?? (initial.view.targets.find(t => t.platform === focus?.platform)
+    ?? initial.view.targets.find(t => t.platform === initial.primary))?.targetId;
   const [tab, setTab] = useState<typeof tabs[number]>(focus?.panel === 'receipt' ? '回执' : '预览');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [tagEdits, setTagEdits] = useState<Record<string, { versionId: string; sourceId: string }>>({});
@@ -68,7 +69,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const openReview = useRef<(id: string) => void>(null);
   const resultNotice = useRef<HTMLDivElement>(null);
   const [child, setChild] = useState<string>();
-  const index = data.view.targets.findIndex(t => t.targetId === picked);
+  const index = data.view.targets.findIndex(t => t.targetId === scope);
   const t = data.view.targets[index];
   const d = data.details[index];
   const id = t?.targetId ?? 'shared';
@@ -402,7 +403,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             <Sync key={generation} {...{ data, execute }}/>)}
           {tab === '回执' && <Receipts key={[id, t?.platform, t?.accountId, d?.selectedId, focus?.publicationId].join(':')}
             generation={generation} refreshing={busy || basisBusy} stale={stale}
-            focus={focus?.panel === 'receipt' && (focus.platform === 'all' || focus.platform === t?.platform) ? focus : undefined}
+            focus={focus?.panel === 'receipt' && (picked === undefined || focus.platform === t?.platform) ? focus : undefined}
             readOnly={readOnly || blocked} data={data} io={io} decide={(r, event) => {
             if (blocked) return;
             const input = { ...keyOf(data), requestId: crypto.randomUUID(), publicationId: r.publicationId, revision: r.revision };

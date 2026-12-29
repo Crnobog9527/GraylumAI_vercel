@@ -86,10 +86,14 @@ function ReceiptPage({ data, io, decide, readOnly, refreshing, focus, requested,
     try {
       if (publicationId) {
         const row = await io.receipt({ ...keyOf(data), publicationId });
+        // Historical receipts outlive their canvas targets. The server decides whether the body is readable.
         const target = data.view.targets.find(t => t.platform === row.platform);
+        const platform = requested?.platform ?? focus?.platform;
         if (row.publicationId !== publicationId || row.workItemId !== data.workItemId ||
-          (requested && requested.platform !== row.platform) || !target ||
-          target.targetId !== row.targetId || target.accountId !== row.accountId) throw Error('RECEIPT_UNAVAILABLE');
+          (platform && platform !== 'all' && platform !== row.platform) ||
+          (target && (target.targetId !== row.targetId || target.accountId !== row.accountId))) {
+          throw Error('RECEIPT_UNAVAILABLE');
+        }
         show(row);
       }
       else setPage(await io.attempts({ ...keyOf(data), prior: page.attempts[page.attempts.length - 1].publicationId }));
