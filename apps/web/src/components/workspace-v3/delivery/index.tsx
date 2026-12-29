@@ -42,7 +42,7 @@ function WorkDialog({ slot, close, initialPlatform, ...props }: LoopPageProps & 
       <button type="button" aria-label="收起作品卡" onClick={close}><X size={18} /></button>
     </header>
     <div className={s.dialogBody}>
-      <small>{slot === props.daySlot ? '计划外任务' : '计划 ' + displayDate(slot.plannedOn)} ·
+      <small>{slot === props.daySlot ? '计划外任务' : '计划 ' + displayDate(slot.plannedOn)}{' · '}
         {slot.direction || '待定方向'} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
       {slot.workItemId
         ? <PublishPanel {...props} initialPlatform={initialPlatform} slot={slot} workItemId={slot.workItemId} />
