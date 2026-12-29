@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { GROWTH_ERRORS, slotsSaveInput, type GrowthSummary, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import { displayDate } from '../display-date';
+import { PlanDialog } from './plan-dialog';
 import { planSlots, type Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
@@ -32,6 +33,14 @@ function outside(event: MouseEvent<HTMLDialogElement>) {
 }
 
 export function PlanMonth({ page }: { page: LoopPageProps }) {
+  const { businessId, stage, planActorId } = page.facts;
+  if (stage && planActorId && !page.readOnly) {
+    return <PlanDialog key={stage.id} actorId={planActorId} businessId={businessId} stageId={stage.id} />;
+  }
+  return <SingleMonth page={page} />;
+}
+
+function SingleMonth({ page }: { page: LoopPageProps }) {
   const { facts, readOnly, view } = page;
   const { stage, businessId } = facts;
   const { brands } = useGoalReads();

@@ -13,11 +13,11 @@ import { PlanEditor } from './plan-editor';
 import { activeGoal, editable, fillGaps, project, reason, title, type Row } from './plan-proposal';
 import s from './plan-review.module.css';
 
-// No live route until the work locks and erasure paths are integrated.
 type Scope = { actorId: string; businessId: string } & ({ stageId: string } | { workId: string; name: string });
 type Props = {
   scope: Scope;
   api: {
+    changed?: () => void;
     read: () => Promise<unknown>;
     review: (input: PlanIntent) => Promise<unknown>;
     confirm: (input: PlanConfirmation) => Promise<unknown>;
@@ -54,6 +54,7 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   const { businessId } = scope;
   const [base, setBase] = useState<PlanCalendar | PlanDirect>();
   const [editor, edit] = useState<Row | 'add'>();
+  const [queued, queue] = useState<PlanChange[]>([]);
   const [prepared, show] = useState<Prepared>();
   const [notice, tell] = useState('');
   const [busy, wait] = useState(false);
@@ -98,6 +99,8 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   async function finish(id: string, result: unknown) {
     if (planReceipt.parse(result).stageId !== stageId) throw conflict();
     setBase(undefined);
+    queue([]);
+    api.changed?.();
     await load();
     forget(id);
     tell(saved);
@@ -119,6 +122,8 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     }
     // Erasure invalidates receipts. Keep the request until a fresh, in-scope read succeeds.
     setBase(undefined);
+    queue([]);
+    api.changed?.();
     await load();
     forget(id);
     tell(unavailable ? '上次提交涉及的内容已不可用，请核对最新安排。' : '尚未收到保存结果，请先核对最新安排。');
@@ -126,6 +131,7 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   function refresh() {
     return run(async () => {
       edit(undefined);
+      queue([]);
       show(undefined);
       const id = sessionStorage.getItem(storageKey);
       if (id) return recover(id);
@@ -153,7 +159,10 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   function batch(changes: PlanChange[], omitted?: string[]) {
     if (!calendar) return;
     const { stageId, planRevision, revision } = calendar;
-    return preview({ businessId, stageId, revision, planRevision, changes }, omitted);
+    const group = [...queued, ...changes];
+    if (group.length > 100) return tell('一次最多调整 100 条。请先确认这一组。');
+    if (new Set(group.map(c => c.slotId)).size !== group.length) return tell('这条已经加入本组，请先移除再调整。');
+    return preview({ businessId, stageId, revision, planRevision, changes: group }, omitted);
   }
   function save({ command }: Prepared) {
     return run(async () => {
@@ -167,13 +176,14 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       catch (e) {
         const code = e instanceof Error ? e.message : '';
         show(undefined);
-        if (code === 'GROWTH_VERSION_CONFLICT' && (editor || direct) && !('undoOf' in command)) {
+        if (code === 'GROWTH_VERSION_CONFLICT' && (editor || direct || queued.length) && !('undoOf' in command)) {
           forget(requestId);
           throw e;
         }
         edit(undefined);
         if (code === 'GROWTH_ALREADY_UNDONE' || GROWTH_ERRORS.some(c => c === code && c !== 'GROWTH_UNAVAILABLE')) {
           forget(requestId);
+          queue([]);
           setBase(undefined);
           throw e;
         }
@@ -187,17 +197,25 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   }
   const view = prepared?.view;
   const label = prepared ? view?.undoOf ? '核对撤销内容' : '核对本次调整' : 'workId' in scope ? '作品提醒' : '四周计划';
-  return <section className={s.plan} aria-busy={busy}>
+  const group = prepared && 'changes' in prepared.command ? prepared.command.changes : null;
+  const editing = !pending && !!(editor || prepared || queued.length);
+  useEffect(() => {
+    if (!editing) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [editing]);
+  return <section className={s.plan} aria-busy={busy} data-editing={editing}>
     <fieldset disabled={busy}>
       <header>
         <h2 ref={panel} tabIndex={-1}>{label}</h2>
-        {!pending && !prepared && !editor && base?.lastChange && (!calendar || calendar.today <= calendar.days[27].day) &&
+        {!pending && !prepared && !editor && !queued.length && base?.lastChange && (!calendar || calendar.today <= calendar.days[27].day) &&
           <button onClick={() => preview({ businessId, undoOf: base.lastChange! })}>撤销上次调整</button>}
         {pending ? <button onClick={refresh}>核对保存结果</button> :
-          !prepared && !editor && !direct && <button onClick={refresh}>刷新</button>}
+          !prepared && !editor && !queued.length && !direct && <button onClick={refresh}>刷新</button>}
       </header>
       <div role="status" data-saved={notice === saved}>{notice || (busy ? '正在核对…' : pending ? unknown : '')}</div>
-      {(editor || direct) && !pending && notice === errors.GROWTH_VERSION_CONFLICT && <p>
+      {(editor || direct || queued.length > 0) && !pending && notice === errors.GROWTH_VERSION_CONFLICT && <p>
         刷新会清空未保存的修改。<button onClick={refresh}>放弃修改并刷新</button>
       </p>}
       {pending && missing && <button onClick={() => run(() => recover(pending, true))}>返回查看最新安排</button>}
@@ -207,6 +225,8 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
           <ReminderDiff name={scope.name} reminder={view.reminder} today={view.today} zone={view.zone} />}
         <footer>
           <button onClick={() => { show(undefined); tell(''); }}>返回</button>
+          {group && !prepared.omitted.length && group.length > queued.length && group.length < 100 &&
+            <button onClick={() => { queue(group); edit(undefined); show(undefined); }}>加入本组，继续调整</button>}
           <button className={s.primary} onClick={() => save(prepared)}>{view.undoOf ? '确认撤销' : '确认调整'}</button>
         </footer>
       </div>}
@@ -214,7 +234,8 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
         {calendar ? editor ?
         <PlanEditor row={editor === 'add' ? undefined : editor} base={calendar} preview={batch}
           cancel={() => { edit(undefined); tell(''); }} /> :
-        <Calendar base={calendar} edit={row => { tell(''); edit(row); }} batch={batch} /> :
+        <Calendar base={calendar} queued={queued} remove={id => queue(queued.filter(c => c.slotId !== id))}
+          edit={row => { tell(''); edit(row); }} batch={batch} /> :
         direct && 'workId' in scope && <DirectReminder key={direct.revision} name={scope.name} direct={direct} preview={preview} />}
       </div>}
     </fieldset>
@@ -241,7 +262,8 @@ function DirectReminder({ name, direct, preview }: {
   </form>;
 }
 
-function Calendar({ base, edit, batch }: {
+function Calendar({ base, edit, batch, queued, remove }: {
+  queued: PlanChange[]; remove: (id: string) => void;
   base: PlanCalendar; edit: (row: Row | 'add') => void; batch: (c: PlanChange[], omitted?: string[]) => void;
 }) {
   const active = base.slots.filter(r => r.state === 'open' || r.state === 'taken');
@@ -249,11 +271,22 @@ function Calendar({ base, edit, batch }: {
   const { choices, omitted } = fillGaps(base);
   const { free, reminders } = project(base);
   const ended = base.today > base.days[27].day;
-  const full = base.slots.length >= 200;
+  const full = base.slots.length + queued.filter(c => c.op === 'add').length >= 200;
+  const included = (row: Row) => queued.some(c => c.slotId === row.slotId);
   return <>
+    {queued.length > 0 && <section>
+      <p>本组有 {queued.length} 条未保存。下方日历仍是原计划。</p>
+      {queued.map(c => <div key={c.slotId} className={s.line}>
+        <span>{'slot' in c ? displayDate(c.slot.plannedOn) + ' · ' + title(c.slot) :
+          (c.op === 'skip' ? '跳过' : '重新安排') + ' · ' + title(base.slots.find(r => r.slotId === c.slotId)!)}</span>
+        <button onClick={() => remove(c.slotId)}>移出本组</button>
+      </div>)}
+      <button className={s.primary} onClick={() => batch([])}>预览整组</button>
+    </section>}
     <div className={s.line}>
       <span>{active.length} 条计划 · {reminders} 条有效提醒 · 余 {free.length} 天空位 · {base.zone}</span>
-      {!ended && choices.length > 0 && <button disabled={choices.length > 100} onClick={() => batch(choices, omitted)}>补排逾期的 {choices.length} 条</button>}
+      {!ended && !queued.length && choices.length > 0 &&
+        <button disabled={choices.length > 100} onClick={() => batch(choices, omitted)}>补排逾期的 {choices.length} 条</button>}
       {!ended && <button disabled={full || !base.goals.some(activeGoal)} className={s.primary} onClick={() => edit('add')}>加题</button>}
     </div>
     {ended && <p>这段计划已经结束。</p>}
@@ -266,12 +299,12 @@ function Calendar({ base, edit, batch }: {
       {editable(r) && r.plannedOn < base.today && <small className={s.overdue}>已逾期</small>}
       {r.reason && <small>{reason[r.reason]}</small>}
       {!r.reminderEnabled && <small>提醒已关</small>}
-      {!ended && (editable(r) || r.reason === 'reminder_only') &&
+      {included(r) ? <small>已加入本组</small> : !ended && (editable(r) || r.reason === 'reminder_only') &&
         <button className={s.link} onClick={() => edit(r)}>{r.state === 'taken' ? '改提醒' : '调整'}</button>}
     </>} />
     {skipped.map(r => <div className={s.line} key={r.slotId}>
       <span>已跳过 · {displayDate(r.plannedOn)} · {title(r)}</span>
-      {!ended && <button onClick={() => batch([{ op: 'reopen', slotId: r.slotId, revision: r.revision }])}>重新安排</button>}
+      {!ended && !included(r) && <button onClick={() => batch([{ op: 'reopen', slotId: r.slotId, revision: r.revision }])}>重新安排</button>}
     </div>)}
   </>;
 }
