@@ -48,8 +48,8 @@ export async function signOutToHome(): Promise<boolean> {
   if (positionWarnings.size && !window.confirm('定位草稿还有未保存的内容或未完成的确认。退出后本页输入将丢失，仍要退出登录吗？')) return false;
   signingOut = true;
   try {
-    const { error } = await createClient().auth.signOut();
-    if (error) throw error;
+    const result = await createClient().auth.signOut();
+    if (result?.error) throw result.error;
   } catch {
     signingOut = false;
     return false;
