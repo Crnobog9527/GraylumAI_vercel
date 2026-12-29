@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { useVerifiedRead } from '../directory-reads';
-import { useGoalReads } from '../account-reads';
+import { MentorStart, MentorDraft } from '../coach';
+import { temporaryFailure, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
@@ -87,6 +88,25 @@ export function PositionStart(props: StartProps) {
   return <Start {...props} reads={useGoalReads()} />;
 }
 
+// Only ask for the isolated pilot locally. The server checks membership, registration and binding again.
+function Pilot({ actor, target, created, children }: {
+  actor: string; target?: { draftId: string; businessId: string }; created: (id: string, existing: boolean) => Promise<void>;
+  children: React.ReactNode;
+}) {
+  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
+  if (access.isError && (!access.data || !temporaryFailure(access.error)))
+    return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;
+  if (!access.isFetchedAfterMount || access.isPending) return <p>正在核对定位入口…</p>;
+  const gate = access.data;
+  if (!gate) return children;
+  if (gate.actor !== actor) return <p>当前账号已变化，请刷新。</p>;
+  if (!target && !gate.bound) return <MentorStart actor={actor} created={({ draftId }) => created(draftId, false)} />;
+  if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
+    return <p>这份访谈已不可用。</p>;
+  const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
+  return <MentorDraft identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
+}
+
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
@@ -106,10 +126,10 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     const savedId = valid ? id : '';
     setResume(prev => prev?.key === key && prev.id === savedId ? prev : { key, id: savedId });
   }, [key, list.data, list.isError, list.isFetchedAfterMount]);
-  if (profile.isError || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
+  if ((profile.isError && (!actor || !temporaryFailure(profile.error))) || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
     <button onClick={() => void profile.refetch()}>重试</button></p>;
   if (!profile.isFetchedAfterMount || !actor) return <p>正在核对账号…</p>;
-  if (list.isError) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
+  if (list.isError && (!list.data || !temporaryFailure(list.error))) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
@@ -127,6 +147,14 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     select(id);
   };
   if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;
+  const fallback = chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
+      {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
+      businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
+        <Create actor={actor} businessId={businessId} created={created} />;
+  const content = process.env.NODE_ENV === 'development' && trpc.firstLoop.coachAccess && (chosen || !businessId)
+    ? <Pilot key={actor + (chosen?.draftId ?? '')} actor={actor} created={created}
+        target={chosen && { draftId: chosen.draftId, businessId: chosen.businessId }}>{fallback}</Pilot>
+    : fallback;
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
@@ -134,9 +162,6 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
-    {chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
-      {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
-      businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
-        <Create actor={actor} businessId={businessId} created={created} />}
+    {content}
   </section>;
 }
