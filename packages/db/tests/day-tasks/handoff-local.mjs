@@ -34,7 +34,7 @@ try {
   await sync();
   const rows=async()=>(await list()).tasks.filter(t=>t.workId===work);
   const reviews=async()=>(await rows()).filter(t=>t.node==='review');
-  assert.ok((await rows()).some(t=>t.publicationId===canvas&&t.node==='publish'&&t.simulated));
+  assert.ok((await rows()).some(t=>t.publicationId===canvas&&t.node==='publish'&&t.simulated&&t.canvasReceipt));
   assert.deepEqual(await reviews(),[]);
   const account=(await f.get(work,'x')).account_project_id;
   const conn=(await one(`insert into social_connections(actor_id,business_id,account_project_id,role,source,platform,
@@ -47,6 +47,9 @@ try {
   const check=async(done)=>{
    await sync();
    const tasks=await reviews();
+   const pubs=(await rows()).filter(t=>t.node==='publish');
+   assert.equal(pubs.find(t=>t.publicationId===legacy)?.canvasReceipt,false);
+   assert.deepEqual(pubs.filter(t=>t.canvasReceipt).map(t=>t.publicationId),[canvas]);
    assert.deepEqual(tasks.map(t=>t.publicationId).sort(),[early,late,legacy].sort());
    for(const task of tasks){
     assert.equal(task.status,done.includes(task.publicationId)?'done':'await_review');

@@ -39,7 +39,7 @@ const fixture = `
     trpc.useUtils = () => ({client:{growth:{
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
         tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
-          simulated:true,status:'unknown',auto:'P1',manual:null}]})},
+          simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
       dayApply:{mutate:async p=>({day:p.day,op:p.op})}
     }},growth:{
       summary:{invalidate:async () => update()},

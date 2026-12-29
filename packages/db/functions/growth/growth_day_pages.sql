@@ -45,7 +45,10 @@ BEGIN
     SELECT jsonb_agg(jsonb_build_object('taskKey',task_key,'label',label,'node',node,'platforms',platforms,'revision',revision,
       'slotId',slot_id,'workId',work_id,'publicationId',publication_id,'stageId',stage_id,
       'dueOn',due_on,'auto',auto_level,'manual',manual_level,'reason',reason,'remaining',remaining,
-      'status',status,'simulated',simulated,'occurredAt',occurred_at)
+      'status',status,'simulated',simulated,'occurredAt',occurred_at,
+      'canvasReceipt',simulated AND node IN ('publish','schedule') AND EXISTS(
+        SELECT FROM public.growth_target_snapshots s WHERE s.actor_id=a AND s.business_id=b
+         AND s.publication_id=ranked.publication_id AND s.work_item_id=ranked.work_id))
       ORDER BY pos)
     FROM ranked WHERE pos>off AND pos<=off+80),'[]')) ORDER BY off) INTO result
  FROM counts CROSS JOIN LATERAL generate_series(coalesce(page_offset,0)::bigint,

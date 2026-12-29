@@ -15,7 +15,7 @@ const client = `
   const publications = [latest, other, old];
   const tries = JSON.parse(sessionStorage.tries || '[]');
   const facts = { businessId, today: day, asOf:day+'T16:00:00Z', goals:[], connections:[], waiting:[], undated:[],
-    days:[], daysFrom:day, lessons:[], dayActorId:'u1', reviewAvailable:true,
+    days:[], daysFrom:day, lessons:[], independentWorks:[], dayActorId:'u1', reviewAvailable:true,
     stage:{ id:'${id(8)}',revision:1,planRevision:1,number:1,startsOn:day,timeZone:'UTC' },
     slots:[{ id:slotId, title:'拉坯', plannedOn:day, state:'taken', direction:'陶艺', revision:1, platforms:['instagram'], workItemId }] };
   if (sessionStorage.long) facts.slots.push({...facts.slots[0],id:'${id(9)}',title:'下一个',state:'open',workItemId:null});
@@ -44,7 +44,7 @@ const client = `
       const done=!!sessionStorage.delivery || tries.some(t=>t.publicationId===p.id);
       return {taskKey:p.id,publicationId:p.id,stageId:facts.stage.id,revision:1,slotId,workId:workItemId,
         platforms:['instagram'],label:i?'下午那条':'早上那条',node:sessionStorage.delivery?'publish':'review',
-        simulated:p.simulated,status:done?'done':'await_review',occurredAt:done?facts.asOf:null,
+        simulated:p.simulated,canvasReceipt:false,status:done?'done':'await_review',occurredAt:done?facts.asOf:null,
         auto:'P1',manual:null,reason:'soon',remaining:1,dueOn:null};
     });
     const count=sim=>{const rows=tasks.filter(t=>t.simulated===sim);return [rows.length,rows.filter(t=>t.status==='done').length]};
@@ -157,6 +157,7 @@ it('keeps the simulated receipt and its review distinct from a later actual publ
     await page.goto(base);
     await page.locator('li').filter({ hasText: '早上那条' }).getByText('查看记录').click();
     const dialog = page.getByRole('dialog');
+    await ui(page).toHaveURL(/tab=schedule/);
     await ui(dialog).toContainText('模拟回执 · 正文第 3 版');
     await dialog.getByText('看复盘').click();
     await ui(dialog).toContainText('模拟回执 · 正文第 3 版');

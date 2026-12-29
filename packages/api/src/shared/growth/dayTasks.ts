@@ -18,7 +18,7 @@ const task = z.strictObject({
   dueOn: day.nullable(), auto: priority, manual: priority.nullable(),
   reason: z.enum(['imminent', 'soon', 'steps', 'later', 'no_date']), remaining: z.int().positive(),
   status: z.enum(['open', 'failed', 'paused', 'unknown', 'time_pending', 'await_review', 'done']),
-  simulated: z.boolean(), occurredAt: z.iso.datetime({ offset: true }).nullable(),
+  simulated: z.boolean(), canvasReceipt: z.boolean().optional(), occurredAt: z.iso.datetime({ offset: true }).nullable(),
 }).refine(t => (t.status === 'done') === !!t.occurredAt && (t.node === 'start' ? !!t.slotId : !!t.workId)
   && (!['publish', 'review'].includes(t.node) || !!t.publicationId));
 

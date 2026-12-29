@@ -171,7 +171,8 @@ export function openDayTask(page: LoopPageProps, task: DayTask) {
   if (task.node === 'start' && !task.workId) return page.open('topics', slot, scope);
   if (task.node === 'review') return page.open('review', slot, scope, null, undefined, task.publicationId ?? '');
   const receipt = task.node === 'publish' || task.node === 'schedule';
-  if (receipt && !(task.simulated && page.facts.independentWorks)) {
+  // A brand with platform drafts can still have older simulated publications.
+  if (receipt && !(task.simulated && task.canvasReceipt && page.facts.independentWorks)) {
     return page.open('schedule', slot, scope, null, undefined, task.publicationId ?? undefined);
   }
   page.open('works', slot, scope, null, receipt ? 'receipt' : 'draft', receipt ? task.publicationId ?? undefined : undefined);
