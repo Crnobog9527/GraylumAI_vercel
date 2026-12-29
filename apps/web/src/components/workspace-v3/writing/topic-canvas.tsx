@@ -33,7 +33,7 @@ function Planner({ idea, branch, edit, select, next, more }: {
   const draft = branch.draft ?? '';
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+    if (log.current && notes.length) log.current.scrollTop = log.current.scrollHeight;
   }, [notes.length]);
   return <aside className={s.dock} aria-label="选题策划">
     <header><Lightbulb size={18} /><b>AI 教练</b><span>选题策划</span>{!idea && <small>整批</small>}</header>
@@ -56,7 +56,7 @@ function Planner({ idea, branch, edit, select, next, more }: {
     }}>
       <textarea rows={2} aria-label="讨论草稿" placeholder={idea ? '比如，给谁看，改成……' : '我想做一条关于……'}
         maxLength={500} value={draft} onChange={e => edit({ draft: e.target.value })} />
-      <div><small>预览 · 不发送，离开页面后清空</small>
+      <div><small>仅本页预览，刷新后清空</small>
         <button disabled={!draft.trim()} className={s.primary}><StickyNote size={14} />记下</button></div>
     </form>
   </aside>;
@@ -70,13 +70,15 @@ function Thread({ idea, index, active, branch, choose, edit }: {
     if (active) card.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }, [active]);
   const opened = active || branch.opened;
+  const day = branch.day ?? idea.slot?.plannedOn;
   return <section className={s.thread} data-active={active} aria-label={'选题分支 ' + index}>
     <button ref={card} className={s.node} aria-pressed={active} onClick={choose}>
       <i>2.{index}</i>
       <span className={s.meta}><span>{idea.source}</span>{idea.direction || '未排期'}
         <small>{branch.picked ? '已试选' : active ? '正在聊' : opened ? '聊过' : ''}</small></span>
       <b>{idea.title}</b>
-      {idea.slot && <small>计划 {displayDate(idea.slot.plannedOn)}</small>}
+      {branch.picked ? <small>试选日期 · {day ? displayDate(day) : '未排期'}</small>
+        : idea.slot && <small>原计划 · {displayDate(idea.slot.plannedOn)}</small>}
       <span className={s.reasons}>
         <span>好处</span><span>{branch.edits?.why ?? (idea.why || '待讨论')}</span>
         <span>给谁看</span><span>{branch.edits?.audience ?? (idea.audience || '待讨论')}</span>
@@ -98,7 +100,7 @@ function Thread({ idea, index, active, branch, choose, edit }: {
       <details className={s.node} open={active}>
         <summary><i>4.{index}</i>定下来 <small>{branch.picked ? '已试选' : '你'}</small></summary>
         <label>计划发布日
-          <input type="date" disabled={!active} value={branch.day ?? idea.slot?.plannedOn ?? ''}
+          <input type="date" disabled={!active} value={day ?? ''}
             onChange={e => edit({ day: e.target.value })} />
         </label>
         {active && <button className={s.primary} onClick={() => edit({ picked: !branch.picked })}>
@@ -121,16 +123,20 @@ export function TopicCanvas({ ideas, selected, select, brief, directions, branch
     if (key) change(key, { ...branches[key], opened: true });
     select(key);
   }
+  const summary = useRef<HTMLElement>(null);
   const top = useRef<HTMLButtonElement>(null);
   useEffect(() => { top.current?.focus(); }, []);
   return <section className={s.canvas} aria-label="讨论选题">
     <div className={s.bar}>
       <button ref={top} onClick={back}><ArrowLeft size={15} />返回选题</button>
       <h2>{hasWorks ? '聊接下来的选题' : '聊第一周的选题'}</h2>
+      <span className={s.count} role="status">共 {ideas.length} 条</span>
       {ideas.length > 0 && <select aria-label="切换选题" value={id} onChange={e => choose(e.target.value)}>
         <option value="">整批 · {ideas.length} 条选题</option>
         {ideas.map((idea, i) => <option key={idea.id} value={idea.id}>{i+1}. {idea.title}</option>)}
       </select>}
+      {picked.length > 0 && <button onClick={() => summary.current?.scrollIntoView({ block: 'nearest' })}>
+        看汇总 {picked.length}</button>}
       <button onClick={more}><Sparkles size={14} />再出一批</button>
     </div>
     <div className={s.board}>
@@ -148,7 +154,7 @@ export function TopicCanvas({ ideas, selected, select, brief, directions, branch
               edit={patch => change(idea.id, { ...branches[idea.id], ...patch, opened: true })} />)}
           </div>
           {!ideas.length && <button className={s.add} onClick={more}>还没有选题，先出一批</button>}
-          <section className={s.node} aria-label="试选汇总">
+          <section ref={summary} className={s.node} aria-label="试选汇总">
             <i>5</i>
             <b>{picked.length ? '试选了 ' + picked.length + ' 条' : '定下来的选题汇到这里'}</b>
             {picked.map(x => <button key={x.id} onClick={() => choose(x.id)}>

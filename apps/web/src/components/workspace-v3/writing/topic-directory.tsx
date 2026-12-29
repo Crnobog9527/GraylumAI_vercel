@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { CalendarDays, ChevronRight, Lightbulb, Plus, Sparkles } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { topicPreviewEnabled } from '@/lib/site-config';
 import { displayDate } from '../display-date';
 import type { LoopPageProps } from '../loop-page';
 import type { Slot } from '../delivery/plan';
@@ -46,12 +47,14 @@ function directory({ page, slots, brief }: Props) {
     // The report has no per-topic pillar or plan date.
     return [{ id: 'report:' + index + ':' + title, title, platforms, source: '定位推荐', direction: '', ...fields(topic) }];
   });
-  const directions = [...new Set([...plans.map(p => p.direction), ...(platforms.length ? brief.pillars : [])])];
+  // Match LocalPlan's UTF-16 limit without splitting a trailing emoji.
+  const pillars = brief.local ? [brief.local.topic.slice(0, 80).replace(/[\uD800-\uDBFF]$/, '').trim()] : brief.pillars;
+  const directions = [...new Set([...plans.map(p => p.direction), ...(platforms.length ? pillars : [])])];
   return { plans, pool, directions, platforms };
 }
 
 export function TopicDirectory({ page, slots, brief }: Props) {
-  const preview = !page.readOnly && process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TOPIC_PREVIEW === '1';
+  const preview = !page.readOnly && topicPreviewEnabled();
   const { plans, pool, directions, platforms } = directory({ page, slots, brief });
   const next = slots.filter(slot => !slot.workItemId);
   const [extra, setExtra] = useState<Idea[]>([]);
@@ -82,15 +85,14 @@ export function TopicDirectory({ page, slots, brief }: Props) {
         angle: '先展示结果，再拆开讲关键步骤', platforms,
       };
     });
-    setExtra([...additions, ...extra]);
+    setExtra([...extra, ...additions]);
     setTab(labels[0]);
-    return additions[0]!.id;
   }
   const columns = [...new Set([...directions, ...extra.map(x => x.direction)])];
   if (preview && focus !== null) return <TopicCanvas ideas={ideas.filter(x => !x.slot?.workItemId)}
     brief={brief} directions={columns} selected={focus} select={select} branches={branches}
     change={(id, branch) => update(old => ({ ...old, [id]: branch }))}
-    more={() => discuss(more())} back={() => select(null)} position={() => show('position')}
+    more={() => more()} back={() => select(null)} position={() => show('position')}
     hasWorks={slots.some(x => x.workItemId)}>{positionDialog()}</TopicCanvas>;
 
   function positionDialog() {
@@ -116,17 +118,24 @@ export function TopicDirectory({ page, slots, brief }: Props) {
   }
   function card(idea: Idea) {
     const { slot, id, title, why, audience } = idea;
+    const reason = slot?.title && !slot.workItemId && !page.readOnly && (why || idea.angle || idea.pain || idea.watch);
     const open = () => {
-      if (slot && (slot.workItemId || page.readOnly || !slot.title)) page.open(slot.workItemId ? 'works' : 'topics', slot.id);
-      else show(id);
+      if (slot && !(preview && reason)) {
+        page.open(slot.workItemId ? 'works' : 'topics', slot.id);
+      } else show(id);
     };
     return <article key={id} className={s.topic}>
-      <div className={s.line}><span className={s.tag}>{idea.source}</span><Platforms ids={idea.platforms} /></div>
+      <div className={s.line}>
+        <span className={s.tag}>{idea.source}</span>
+        <Platforms ids={idea.platforms} />
+        {!preview && reason && <button className={t.reason} onClick={() => show(id)}>推荐理由</button>}
+      </div>
       <button className={s.topicTitle} title={title} onClick={open}>{title}</button>
       {!page.readOnly && !slot?.workItemId && <dl className={s.why}>
         {why && <><dt>好处</dt><dd title={why}>{why}</dd></>}
         <dt>给谁看</dt><dd title={audience}>{audience || '待补充'}</dd>
       </dl>}
+      {slot?.title && !slot.workItemId && idea.angle && <small>切法 · {idea.angle}</small>}
       {(preview || slot) && actions(idea)}
     </article>;
   }
@@ -154,7 +163,7 @@ export function TopicDirectory({ page, slots, brief }: Props) {
           const shown = items.filter(x => state(x) === tab);
           return <section className={s.column} key={direction}>
             <header><i><Lightbulb size={17} /></i><b title={direction}>
-              <span className={s.dot} style={{ background: directionColor(direction, columns).border }} />{direction}</b>
+              <span className={s.dot} style={{ background: directionColor(direction === '方向待定' ? null : direction, columns).border }} />{direction}</b>
               <small>已做 {items.filter(x => x.slot?.workItemId).length} 条</small></header>
             {shown.map(card)}
             {preview && tab === labels[0] ? <button className={t.add} onClick={() => more(direction)}>

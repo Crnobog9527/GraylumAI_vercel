@@ -40,6 +40,24 @@ beforeAll(async () => {
     ]}]}]})};
     trpc.growth.simulationReceipt={useQuery:()=>answer({contentVersion:2,copyVersion:1})};
     trpc.growth.decideReview={useMutation:()=>({})};
+    trpc.growth.startWork = {useMutation:()=>({})};
+    if (location.search.includes('localPlan')) {
+      const rows = [
+        [['goal','目标'],['topic','赛道与内容'],['audience','人群']],
+        [['platform','平台'],['reference','对标']],
+        [['limits','投入与限制'],['resources','已有条件']]
+      ];
+      const information = {};
+      const steps = rows.map((row,i)=>{
+        const id = 'step-'+i;
+        information[id] = {schema:row.map(([id,title])=>({id,title,required:true})),
+          values:Object.fromEntries(row.map(([k])=>[k,{value:k==='topic'?topic:'练习',status:'confirmed'}]))};
+        return {id,title:'资料'};
+      });
+      const workflow = {id:'sim-blank-seven',kind:'document',reportGeneration:false,steps};
+      trpc.firstLoop.access.useQuery = () => answer({actor:'u1',localSimulation:true});
+      trpc.opc.read.useQuery = () => answer({draftId:'d',information,snapshot:{state:'published',workflow},report:{id:'active',available:true}});
+    }
     if (location.search.includes('readonly')) trpc.user.getEntitlements.useQuery = () => answer({level:'free'});
   `;
   html = await buildWorkspacePage(client);
@@ -160,12 +178,21 @@ const topicsUrl = ORIGIN + '/app/workspace?business=garden&platform=all&tab=topi
 it('counts unplanned ideas even with a fully named plan, without exposing the preview', async () => {
   const {page, errors, close} = await openTab(browser, html, {summary});
   try {
+    page.setDefaultTimeout(3000);
     await page.goto(topicsUrl+'&named&preview=1');
     await ui(page.getByRole('button',{name:/^等你定\s*1$/})).toHaveAttribute('aria-pressed','true');
     await ui(page.getByText('和策划聊选题')).toHaveCount(0);
     await ui(page.getByText('再出一批')).toHaveCount(0);
     await page.getByRole('button',{name:'小盆栽'}).click();
     await ui(page.getByRole('dialog')).toContainText('光照');
+    await ui(page.getByRole('dialog')).toBeInViewport({ratio:1});
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:/^定了没做/}).click();
+    await page.getByRole('button',{name:'推荐理由'}).click();
+    await ui(page.getByRole('dialog')).toContainText('浇水频率');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'薄荷养护'}).click();
+    await ui(page.getByRole('textbox',{name:'定下选题'})).toHaveValue('薄荷养护');
     expect(errors).toEqual([]);
   } finally { await close(); }
 },15000);
@@ -192,6 +219,7 @@ it.each([360,1440])('keeps the batch, notes, edits and trial picks separate at %
     await button('和策划聊选题').click();
     const dock = page.getByRole('complementary',{name:'选题策划'});
     const draft = dock.getByRole('textbox',{name:'讨论草稿'});
+    await ui(draft).toBeInViewport({ratio:1});
     await draft.fill('整批想法');
     const idea = (title:string) => main.getByRole('button',{name:new RegExp('^2\\.\\d+.*'+title)});
     await shot('planner-batch');
@@ -207,6 +235,9 @@ it.each([360,1440])('keeps the batch, notes, edits and trial picks separate at %
     await branch.getByLabel('计划发布日').fill('2026-12-30');
     await button('就做这条').click();
     await ui(main).toContainText('试选了 1 条');
+    await ui(idea('薄荷养护')).toContainText('试选日期 · 12月30日');
+    await main.getByRole('button',{name:/看汇总/}).click();
+    await ui(main.getByRole('region',{name:'试选汇总'})).toBeInViewport();
     await idea('小盆栽').click();
     await ui(dock).not.toContainText('雨后不浇水');
     await ui(draft).toHaveValue('');
@@ -223,8 +254,15 @@ it.each([360,1440])('keeps the batch, notes, edits and trial picks separate at %
     await main.getByRole('article').filter({hasText:'小盆栽'}).getByText('聊这条').click();
     await ui(dock).toContainText('小盆栽');
     await main.getByRole('button',{name:'再出一批',exact:true}).first().click();
-    await ui(dock).toContainText('分盆');
+    await ui(dock).toContainText('小盆栽');
+    await ui(main.getByLabel('切换选题')).toHaveValue('report:1:小盆栽');
+    await ui(main.getByRole('region',{name:'选题分支 4',exact:true})).toContainText('第一次尝试');
     await ui(draft).toHaveValue('');
+    await button('聊整批').click();
+    await dock.getByText('再出一批').click();
+    await ui(draft).toHaveValue('整批想法');
+    await ui(main.getByLabel('切换选题')).toHaveValue('');
+    await ui(main.getByRole('region',{name:/^选题分支 /})).toHaveCount(10);
     expect(await main.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -236,6 +274,18 @@ it('keeps paid ideas and preview tools out of read-only accounts', async () => {
     await page.goto(topicsUrl+'&readonly');
     await ui(page.getByRole('main')).toContainText('查看计划');
     await ui(page.getByRole('main')).not.toContainText(/和策划聊选题|聊这条|小盆栽|再出一批|加减内容方向|花园里有四季/);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it('uses the same 80-character direction for the local report and the plan', async () => {
+  const {page,errors,close} = await openTab(browser,html,{summary});
+  try {
+    await page.goto(topicsUrl+'&length=162&localPlan&empty');
+    const directory = page.getByRole('region',{name:'选题目录'});
+    await ui(directory.locator('header')).toHaveCount(2);
+    await ui(page.getByRole('main')).toContainText('模拟');
+    await ui(directory.locator('header').last()).toContainText('记录日常陶杯制作');
     expect(errors).toEqual([]);
   } finally { await close(); }
 },15000);
