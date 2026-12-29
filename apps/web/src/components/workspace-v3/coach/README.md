@@ -17,3 +17,7 @@
 
 自动验证使用 `pnpm --filter web exec vitest run src/components/workspace-v3/coach/tests/preview.test.ts` 和
 `pnpm --filter @repo/api exec vitest run src/services/coachAccess.test.ts`。前者需本地 Playwright Chromium。
+
+## 后续流程验收范围
+
+本机隔离验证以同一访谈的工作流依赖推进诊断、对标和方案。第 4 格单独确认生成与定稿，完成后只进入同一份策略的目标页。模拟回执只用于本机测试，不能作为真实对标或付费验收结果。
