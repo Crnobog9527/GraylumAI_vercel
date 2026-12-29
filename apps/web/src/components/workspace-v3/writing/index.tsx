@@ -104,7 +104,7 @@ export function WritingCanvas(props: LoopPageProps) {
   const works = view.tab === 'works';
   const slots = planSlots(facts, view.platform).filter(slot => !works || slot.workItemId);
   if (works) slots.push(...independentRows(facts, view.platform));
-  const selected = slots.find(slot => slot.id === slotId);
+  const selected = slots.find(slot => slot.id === slotId) ?? props.daySlot;
   if (facts.independentWorks && selected && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
     return <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>;
   }

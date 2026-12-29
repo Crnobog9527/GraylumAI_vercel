@@ -98,7 +98,7 @@ WITH closed_days AS MATERIALIZED (
  JOIN public.growth_platform_versions v ON v.id=t.selected_id AND v.target_id=t.id AND v.simulated AND v.erased_at IS NULL
  WHERE i.targeted
 ), pubs AS MATERIALIZED (
- SELECT i.*,p.id pub,p.created_at,p.platform,p.simulated,p.revision,p.state,p.content_version_id content,coalesce(p.job_id,snap.id) job,
+ SELECT i.*,p.id pub,p.created_at,p.platform,p.simulated,p.revision,p.state,p.simulation_batch,p.content_version_id content,coalesce(p.job_id,snap.id) job,
   coalesce(j.scheduled_at,snap.scheduled_at) scheduled_at,
   coalesce(j.schedule_confirmed_at,CASE WHEN snap.kind='schedule' THEN snap.confirmed_at END) schedule_confirmed_at,j.state job_state,
   -- growth_sync_job can fall back to scheduled_at or dispatch time. Neither proves when the post went live.
@@ -192,5 +192,6 @@ UNION ALL
 SELECT p.prefix||'/review',p.stage,p.slot,p.w,p.pub,ARRAY[p.platform],'review',p.pub,p.revision,
  array_remove(p.links||p.decision,NULL),p.simulated,p.due,1,
  CASE WHEN p.decision IS NULL THEN 'await_review' ELSE 'done' END,p.decision,p.trial_rev,p.decided_at
-FROM pubs p WHERE p.state='published'
+-- Canvas snapshots have receipts but growth_decide_review cannot accept a decision for them.
+FROM pubs p WHERE p.state='published' AND p.simulation_batch IS NULL
 $function$;

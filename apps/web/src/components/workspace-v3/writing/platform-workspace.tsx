@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useRef, useState } from 'react';
+import { DayContext } from '../goal-canvas/today';
+import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
 import { useWorkspaceHistory, workspaceHistory } from '../workspace-history';
@@ -18,6 +19,7 @@ import s from './platform.module.css';
 const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
 
 function useCanvasIO(businessId: string): CanvasIO {
+  const tasks = useContext(DayContext);
   const utils = trpc.useUtils().growth;
   const change = trpc.growth.changeCanvas.useMutation({ retry: false });
   const save = trpc.growth.changeWorkBasis.useMutation({ retry: false });
@@ -42,6 +44,7 @@ function useCanvasIO(businessId: string): CanvasIO {
       // The new work must also be listed if the user skips the shortcut and goes straight to the directory.
       if (input.op === 'derive') await utils.summary.invalidate({ businessId });
       if (input.op === 'target' || input.op === 'confirm') refreshResults();
+      else if (input.op === 'save' && input.action !== 'edit') void tasks?.update();
       return result;
     },
     resolve: input => resolve.mutateAsync(input),
@@ -153,9 +156,9 @@ export function PlatformWorkspace(props: Props) {
     setMapped(true);
     void utils.growth.summary.invalidate({ businessId });
   };
-  if (slot.workItemId && (mapped || slot.id.startsWith('work-'))) {
+  if (slot.workItemId && (mapped || (slot.id.startsWith('work-') && !props.daySlot))) {
     const fromWork = from && typeof from === 'object' && 'fromWork' in from && from.fromWork;
-    return <LoadCanvas day={facts.today} io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
+    return <LoadCanvas focus={taskFocus(props)} day={facts.today} io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
       open={choose} back={() => fromWork ? workspaceHistory.back() : open('works')}/>;
   }
   if (slot.workItemId) return <Existing {...props} workItemId={slot.workItemId} io={io} opened={choose}/>;
@@ -178,7 +181,8 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
   const utils = trpc.useUtils();
   if (check.isError) return <button onClick={() => check.refetch()}>重新读取作品状态</button>;
   if (!check.data || !check.isFetchedAfterMount) return <p role="status">正在核对作品…</p>;
-  if ('mapped' in check.data) return <LoadCanvas {...key} day={props.slot.plannedOn} io={io} readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
+  if ('mapped' in check.data) return <LoadCanvas focus={taskFocus(props)} {...key} day={props.slot.plannedOn} io={io}
+    readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
   return <>
     {!check.data.reason && !readOnly && <LegacyWork preview={check.data} readOnly={false} openWork={opened}
       confirm={input => confirm.mutateAsync(input)} reload={() => utils.growth.previewLegacyWork.fetch(key, fresh)}/>}
@@ -186,8 +190,12 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
   </>;
 }
 
+function taskFocus({ dayView, view, publicationId }: Props) {
+  return dayView && { panel: dayView, platform: view.platform, publicationId };
+}
+
 function LoadCanvas({ io, businessId, workItemId, ...props }: {
-  day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
+  focus?: ReturnType<typeof taskFocus>; day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
   open: (id: string) => void;
 }) {
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });

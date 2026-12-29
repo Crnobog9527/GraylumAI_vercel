@@ -14,7 +14,9 @@ import { scheduleCall } from '../services/growth/store';
 import { scheduleConfirm, scheduleRecovery, scheduleAcknowledgement, scheduleOutcome } from '../shared/growth/schedule';
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
-import { workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+import { dayInput, dayLookup, dayCommand } from '../shared/growth/dayTasks';
+import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
+import { dayTasksOn, workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -74,7 +76,22 @@ function requireCalendar() {
 function requireWorkVersions() {
   if (!workVersionsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
 }
+function requireDayTasks() {
+  if (!dayTasksOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
 export const growthRouter = router({
+  today: growthProcedure.input(dayInput).query(({ ctx, input }) => {
+    requireDayTasks();
+    return guarded(readToday(ctx.supabaseAdmin, ctx.profileId, input.businessId));
+  }),
+  dayApply: memberProcedure.input(dayCommand).mutation(({ ctx, input }) => {
+    requireDayTasks();
+    return guarded(applyDay(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  dayReceipt: growthProcedure.input(dayLookup).query(({ ctx, input }) => {
+    requireDayTasks();
+    return guarded(readDayReceipt(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
   canvas: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
     requireWorkVersions();
     return guarded(readCanvas(ctx.supabaseAdmin, ctx.profileId, input));
@@ -203,6 +220,7 @@ export const growthRouter = router({
   summary: growthProcedure.input(growthSummaryInput)
     .query(async ({ ctx, input }) => {
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
+      if (dayTasksOn() && facts.bindings) facts.dayActorId = ctx.profileId;
       const summary = positionsOn() ? { ...facts, positionAvailable: true } : facts;
       return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;
     }),

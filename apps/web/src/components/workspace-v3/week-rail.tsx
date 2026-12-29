@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useContext } from 'react';
+import { DayContext, dayAction, dayScope, openDayTask } from './goal-canvas/today';
 import { monthDay, displayDate } from './display-date';
 import { Check, ChevronRight, PencilLine } from 'lucide-react';
 import { addDays, assertWeeks, goalGap, goalProgress, platformActual, PLATFORM_METRIC, stageDay, STAGE_DAYS } from '@repo/api/src/shared/growth';
@@ -81,6 +83,7 @@ const timing = (date: string, today: string) => date < today ? monthDay(date) + 
   : date === today ? '今天发' : date === addDays(today, 1) ? '明天发' : monthDay(date) + '发';
 
 export function WeekRail(props: LoopPageProps) {
+  const daily = useContext(DayContext);
   const { facts: { stage, today }, open } = props;
   const { days, elapsed, current, next, overdue, currentDone, currentTotal } = weekAgenda(props);
   const week = days.flatMap(day => day.items);
@@ -102,7 +105,7 @@ export function WeekRail(props: LoopPageProps) {
       </span>)}
       {progress && progress.total > 1 && <small>{progress.met} / {progress.total} 个平台达标</small>}
     </button>
-    <section aria-label="今天的安排">
+    {daily ? <DayRail page={props} model={daily} /> : <section aria-label="今天的安排">
       <header><b>今天</b><small>{currentDone} / {currentTotal}</small></header>
       {overdue.length > 0 && <button type="button" className={s.overdue}
         onClick={() => open('schedule', null, undefined, overdue[0].plannedOn)}>有 {overdue.length} 条过了计划日</button>}
@@ -119,7 +122,7 @@ export function WeekRail(props: LoopPageProps) {
                 : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>
           </button>)}
-    </section>
+    </section>}
     {stage && <section aria-label="这周的安排">
       <header><b>这周</b><small>发了 {week.filter(slot => slot.published).length} / {week.length} 条
         {simulations > 0 && ` · 已模拟 ${simulations} 条`}</small></header>
@@ -144,4 +147,31 @@ export function WeekRail(props: LoopPageProps) {
       })}</div>}</DraftWindow>
     </section>}
   </div>;
+}
+
+function DayRail({ page, model }: { page: LoopPageProps; model: NonNullable<React.ContextType<typeof DayContext>> }) {
+  const { data, busy, stale, pending, message } = model;
+  const scope = page.view.platform;
+  const { rows, real, done, sims } = dayScope(data, scope);
+  return <section aria-label="今天的安排" aria-busy={busy}>
+    <header><b>今天 · {scope === 'all' ? '全部平台' : PLATFORMS[scope].name}</b>
+      {data && <small>{done} / {real.length}</small>}</header>
+    {message && <p>{message}</p>}
+    {busy && !data && <p>读取中…</p>}
+    {data && !rows.length && <p>今天没有待办。</p>}
+    {sims.length > 0 && <p>模拟已完成 {sims.filter(t => t.status === 'done').length} / {sims.length}</p>}
+    {rows.slice(0, 3).map(item => {
+      const issue = item.status === 'failed' ? '发布失败' : item.status === 'paused' ? '改版暂停' : null;
+      const finished = item.status === 'done';
+      return <button type="button" key={item.taskKey} className={s.task} disabled={busy || stale || pending}
+        onClick={() => openDayTask(page, item)}>
+        <i data-state={finished ? item.simulated ? 'simulated' : 'published' : 'planned'}>{finished && <Check size={12} />}</i>
+        <span><b>{item.label || dayAction[item.node]}</b>
+          <small data-issue={!!issue}>{item.simulated && '模拟 · '}{item.platforms.map(p => PLATFORMS[p].name).join('、')} · {
+            issue ?? (dayAction[item.node] + ' · ' + (finished ? '已完成' : item.manual || item.auto))}</small>
+        </span>
+      </button>;
+    })}
+    <button type="button" onClick={() => page.open('goals')}>查看今日任务</button>
+  </section>;
 }
