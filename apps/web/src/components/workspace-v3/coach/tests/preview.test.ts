@@ -290,7 +290,7 @@ it('uses workflow length limits including Unicode characters and excluding white
   expect(lengthProblem(draft,'about','😀   甲乙')).toContain('精简 1');
 });
 
-it('only warns about a lost confirmation when the authoritative read still shows an unconfirmed step', async () => {
+async function readyToConfirm() {
   const p = await start(390);
   await send(p, bakery + ' 家长 暂时没有对标');
   await idle(p);
@@ -300,6 +300,11 @@ it('only warns about a lost confirmation when the authoritative read still shows
   await p.getByRole('textbox',{name:'赛道与内容'}).fill('生日蛋糕装饰过程');
   await button(p,/保存笔记/).click();
   await ui(field(p,'赛道与内容')).toContainText('我改的');
+  return p;
+}
+
+it('only warns about a lost confirmation when the authoritative read still shows an unconfirmed step', async () => {
+  const p = await readyToConfirm();
   const confirm = button(p,/核对无误/);
   const warning = p.getByText(/未能核对操作结果/);
   const ids: string[] = [];
@@ -317,4 +322,32 @@ it('only warns about a lost confirmation when the authoritative read still shows
   expect(ids).toEqual([ids[0],ids[0]]);
   expect((await stats()).confirms).toBe(1);
   await p.context().close();
+},30000);
+
+it('keeps the rejected note visible when another tab confirms before save', async () => {
+  const editor = await readyToConfirm();
+  const other = await editor.context().newPage();
+  await other.goto(url);
+  await field(editor,'赛道与内容').getByRole('button',{name:'修改'}).click();
+  const text = '手作面包出炉过程';
+  await editor.getByRole('textbox',{name:'赛道与内容'}).fill(text);
+  await button(other,/核对无误/).click();
+  const success = '已确认这一步，笔记已保存。';
+  await ui(other.getByText(success)).toBeVisible();
+
+  const rejected = editor.waitForResponse('**/save');
+  await button(editor,/保存笔记/).click();
+  expect((await rejected).status()).toBe(409);
+  await ui(editor.getByText(/第一步已确认。访谈/)).toBeVisible();
+  await ui(editor.getByText(success)).toHaveCount(0);
+  await ui(editor.getByRole('alert')).toContainText('未保存');
+  await ui(field(editor,'赛道与内容')).toContainText('生日蛋糕装饰过程');
+  const copy = editor.getByRole('textbox',{name:'未保存的赛道与内容'});
+  await ui(copy).toHaveValue(text);
+  await ui(copy).not.toBeEditable();
+  await ui(button(editor,/保存笔记|核对无误/)).toHaveCount(0);
+  await editor.reload();
+  await ui(copy).toHaveValue(text);
+  expect(await stats()).toEqual({posts:3,saves:1,confirms:1});
+  await editor.context().close();
 },30000);

@@ -154,6 +154,10 @@ export function useInterview(id: Identity, io: CoachIO) {
   }, [polling, sync]);
 
   const done = data?.draft.stepConfirmation[data.stepId]?.stepConfirmed;
+  // Another tab can confirm a different value while this editor is open or its save is in flight.
+  const confirmed = done && edit ? data?.draft.information[data.stepId]?.values?.[edit.field] : undefined;
+  const unsaved = done && edit && (confirmed?.value !== edit.text.trim() || (confirmed.status === 'deferred') !== edit.defer)
+    ? edit : undefined;
   const settling = data?.log.last?.settlement === 'pending';
   const disabled = !!busy || blocked || !data || !!done || settling;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
@@ -282,7 +286,7 @@ export function useInterview(id: Identity, io: CoachIO) {
     sessionStorage.removeItem(slot);
   });
   return { data, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
-    disabled, done, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
+    disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
     blocked: blocked || settling,
     open: () => send(OPENING_INPUT, undefined, 'open') };
 }

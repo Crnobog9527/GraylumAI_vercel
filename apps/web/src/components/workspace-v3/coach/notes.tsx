@@ -8,7 +8,7 @@ import s from './coach.module.css';
 const origins = { user: '我改的', capture: '对话记下', proposal: '教练建议', unknown: '待核对' };
 
 export function Notes({ session }: { session: Session }) {
-  const { edit, disabled, done, busy, data, modify, send, resolve, confirm, live } = session;
+  const { edit, disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
   const { draft, log, stepId } = data!;
   const { info, signal, progress, ready, problems } = review(draft, stepId);
   const missing = progress.missingRequired;
@@ -17,7 +17,7 @@ export function Notes({ session }: { session: Session }) {
   const start = (field: string, text: string, defer = false) =>
     modify({ field, text, version, defer, requestId: crypto.randomUUID() });
   const locked = disabled || !!edit;
-  const receipt = useRef<HTMLParagraphElement>(null);
+  const receipt = useRef<HTMLDivElement>(null);
   const wasDone = useRef(done);
   useEffect(() => {
     if (done && !wasDone.current) receipt.current?.scrollIntoView({ block: 'center' });
@@ -72,7 +72,14 @@ export function Notes({ session }: { session: Session }) {
       </article>;
     })}
     {!live && <div role="status">{busy || session.problem}</div>}
-    {done && <p ref={receipt} role="status" className={s.update}>已确认这一步，笔记已保存。</p>}
+    {done && <div ref={receipt} className={s.update}>
+      {unsaved ? <>
+        <p role="alert">这一步已经确认，但本页的修改未保存。请复制保留。</p>
+        <label>未保存的{info.schema.find(f => f.id === unsaved.field)?.title ?? '笔记'}
+          <textarea readOnly rows={3} value={unsaved.text} />
+        </label>
+      </> : <p role="status">已确认这一步，笔记已保存。</p>}
+    </div>}
     {ready && !edit && !live && !session.blocked && <div id="coach-confirm" className={s.update}>
       {session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
       onClick={confirm}>核对无误，确认这一步</button>

@@ -2,7 +2,7 @@
 import { readAgentTurnBody } from '@repo/api/src/shared/agentTurn';
 import { isOpeningInput, CHECKLIST_UPDATED_INPUT } from '@repo/api/src/shared/opcQuestions';
 import { STEP_SUMMARY_INPUT } from '../../../../../../packages/api/src/shared/opcStepSummary';
-import { readTurnView, turnHistory } from '@/app/(zh-hans)/app/positioning/[draftId]/mentor-turn-path';
+import { readTurnView, turnHistory } from '@/components/opc/positioning-report/mentor-turn-path';
 import { runTurn } from '@/lib/turn-stream';
 
 export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
