@@ -37,6 +37,11 @@ const client = `
     steps:{goal:{ valid:false,version:3,reviewVersion:7,evidenceIds:[] }} },
     information:{goal:{schema:[{id:'who',title:'目标受众',required:true},{id:'given',title:'已确认'}],
     values:{given:{value:'保留',status:'confirmed',nature:'fact'}}}} };
+  window.stepBounds = bounds => {
+    draft = structuredClone(draft);
+    Object.assign(draft.snapshot.workflow.steps[0], bounds);
+    signal();
+  };
   window.requireMore = () => {
     draft = structuredClone(draft);
     draft.information.goal.schema.push({id:'extra',title:'下一项',required:true});
@@ -46,7 +51,12 @@ const client = `
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => draft)),
     isError:useSyncExternalStore(subscribe, () => readError),
     refetch:async () => {
-      if (window.anotherPositionWriter) {
+      if (window.suggestionOnly) {
+        draft = structuredClone(draft);
+        draft.information.goal.meta = {given:{suggestion:{
+          executionId:'mentor',hash:'update',value:'新建议',status:'provisional',nature:'fact',
+        }}};
+      } else if (window.anotherPositionWriter) {
         const goal = draft.information.goal;
         draft = { ...draft, snapshot:{...draft.snapshot,steps:{goal:{...draft.snapshot.steps.goal,version:4}}}, information: {goal: { ...goal, values:{...goal.values, who: { ...goal.values.who, value:'另一窗口的内容' }} }} };
       }
@@ -282,5 +292,32 @@ it('holds a single confirmation while the server is saving, without an intermedi
     await ui(page.getByRole('status')).toContainText('这一步已确认');
     expect(await page.evaluate('window.positionWrites.length')).toBe(2);
     expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('explains how to recover an edit when only the mentor suggestion changed', async () => {
+  const {page, close} = await setup(null);
+  try {
+    const field = page.getByLabel('目标受众');
+    await field.fill('我的草稿');
+    await page.evaluate('window.suggestionOnly = window.anotherPositionWriter = true');
+    await page.getByRole('button', {name:'确认这一步'}).click();
+    await ui(page.getByRole('alert')).toContainText('请先复制内容，再刷新核对');
+    await ui(field).toHaveValue('我的草稿');
+  } finally { await close(); }
+}, 15000);
+
+it.each([['minLength','补充'],['maxLength','精简']])('explains a %s refusal and keeps input', async (key, message) => {
+  const {page, close} = await setup(null);
+  try {
+    await page.evaluate(key => (window as unknown as {stepBounds:(v:object)=>void}).stepBounds({
+      [key]:key === 'minLength' ? 100 : 3,
+    }), key);
+    const field = page.getByLabel('目标受众');
+    await field.fill('保留输入');
+    await page.getByRole('button', {name:'确认这一步'}).click();
+    await ui(page.getByRole('status')).toContainText(message);
+    await ui(field).toHaveValue('保留输入');
+    expect(await page.evaluate('window.positionWrites.length')).toBe(1);
   } finally { await close(); }
 }, 15000);

@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { DatabaseReadError } from "../../lib/databaseReadError";
 import { draftReadWithModule } from "./readonlyDraft";
 import {StagingAccessError} from "../turn/settings/stagingErrors";
 import { throwOpcRpcError } from "./contentBindingError";
@@ -43,6 +44,8 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
   async function confirmStep(input: z.infer<typeof opcConfirmStep>) {
     // Same user-scoped visibility check as the workbench. SQL binds the module to the actor's positioning project.
     const visible = await user.from('modules').select('id,active').eq('id', input.moduleId).eq('active', true).single();
+    // A lookup outage says nothing about an earlier attempt whose response was lost.
+    if (visible.error && visible.error.code !== 'PGRST116') throw new DatabaseReadError('OPC_UNAVAILABLE', visible.error.code);
     if (visible.error || visible.data?.id !== input.moduleId) return { ok: false, reason: 'denied' } as const;
     let raw: unknown;
     try {

@@ -6,7 +6,7 @@ import { upstreamVersions, type ConfirmRead } from '@/hooks/use-step-confirmatio
 import { reportPositioningComplete } from '@/lib/analytics/events';
 import { usePositionEdits } from './edits';
 
-type Step = { id: string; title: string; dependsOn?: string[] };
+type Step = { id: string; title: string; dependsOn?: string[]; minLength?: number; maxLength?: number };
 export type DraftData = ConfirmRead & {
   draftId: string; sessionId: string; moduleId: string; conversationDeleted?: boolean;
   snapshot: { state: string; workflow: { steps: Step[] } };
@@ -47,6 +47,15 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
       notify('请补齐必填资料，并先确认前面的步骤。');
       return;
     }
+    const body = stepBody(info.schema, pending?.input.values ?? values);
+    if (!pending && step.minLength != null && Array.from(body.replace(/\s/g, '')).length < step.minLength) {
+      notify('这一步的内容太短，请补充资料后再确认。');
+      return;
+    }
+    if (!pending && step.maxLength != null && Array.from(body).length > step.maxLength) {
+      notify('这一步的内容太长，请精简后再确认。');
+      return;
+    }
     const { draftId, sessionId, projectId, roundId, moduleId } = draft;
     const input = pending?.input ?? {
       ...(edit ?? stepBaseline(draft, id)), draftId, sessionId, projectId, roundId, moduleId,
@@ -69,7 +78,7 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
       const state = next.snapshot.steps[id];
       if (next.draftId !== draftId || next.sessionId !== sessionId || next.projectId !== projectId || next.roundId !== roundId
         || next.accountRevision || next.conversationDeleted || next.snapshot.state !== 'draft'
-        || !state?.valid || state.body !== stepBody(info.schema, input.values)) throw new Error('OPC_UNAVAILABLE');
+        || !state?.valid || state.body !== body) throw new Error('OPC_UNAVAILABLE');
 
       // Do not let a slow focus read overwrite the transaction, or the transaction overwrite a newer read.
       await cache.cancel({ draftId });

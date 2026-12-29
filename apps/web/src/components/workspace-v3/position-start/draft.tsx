@@ -5,7 +5,7 @@ import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { reportBodyText } from '@repo/api/src/shared/reportData';
 import type { ReportDocument } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document';
 import { trpc } from '@/trpc/client';
-import { stepProgress, visibleStep } from '@/components/opc/capture-state';
+import { sameVisibleStep, stepProgress, visibleStep } from '@/components/opc/capture-state';
 import { useTurnReport } from '@/app/(zh-hans)/app/positioning/[draftId]/use-turn-report';
 import { ReportDiagnosis } from '@/app/(zh-hans)/app/positioning/[draftId]/report-diagnosis';
 import { ReportDocumentPanel } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document-panel';
@@ -203,6 +203,8 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
       if (!info?.schema?.length || !state) return null;
       const current = edit?.stepId === id ? edit : undefined;
       const values = current?.values ?? visibleStep(info).values;
+      const stale = current && (state.version !== current.expectedVersion || state.reviewVersion !== current.expectedReviewVersion
+        || !sameVisibleStep({ values: current.baseline, updates: current.updates }, visibleStep(info)));
       const missing = stepProgress(info, current?.values).missingRequired;
       const dependsOn = workflow.steps.find(other => step.dependsOn?.includes(other.id) && !steps[other.id]?.valid);
       const modify = editing === id || (!!current && state.valid);
@@ -244,7 +246,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
           }}>
           {resume ? pending.running ? '确认中…' : '重试确认' : '确认这一步'}
         </button>}
-        {current && !busy && !pending && (state.version !== current.expectedVersion || state.reviewVersion !== current.expectedReviewVersion) &&
+        {stale && !busy && !pending &&
           <p role="alert">资料版本已变化。这里保留了你的输入，请先复制内容，再刷新核对。</p>}
         {partial && !resume && <button ref={saveButton} type="button" className={s.modify} disabled={blocked} onClick={save}>
           {busy ? '保存中…' : '暂存草稿'}</button>}

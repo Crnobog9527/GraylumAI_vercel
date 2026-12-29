@@ -10,7 +10,7 @@ beforeEach(() => vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321'
 afterEach(() => vi.unstubAllEnvs());
 
 type Answer = {data: unknown; error: {code: string; message: string} | null};
-function fixture(answers: (name: string, args: Record<string, unknown>) => unknown, verified = true) {
+function fixture(answers: (name: string, args: Record<string, unknown>) => unknown, verified = true, moduleError?: string) {
   const profile = {id:id(9), nickname:'Test', email:'fixture@example.test', role:'user', status:'active', is_deleted:'false',
     membership_level:'free'};
   const user = {id:profile.id, email:profile.email, email_confirmed_at:verified ? '2026-01-01' : null};
@@ -21,7 +21,11 @@ function fixture(answers: (name: string, args: Record<string, unknown>) => unkno
     return Object.assign(Promise.resolve(answer), {abortSignal:() => Promise.resolve(answer)});
   });
   const getUser = vi.fn(async () => ({data:{user}, error:null}));
-  const db = {rpc, auth:{getUser}, from:() => ({select() {return this;}, eq() {return this;}, single:async () => ({data:profile, error:null})})};
+  const db = {rpc, auth:{getUser}, from:(table: string) => ({
+    select() {return this;}, eq() {return this;},
+    single:async () => table === 'modules' && moduleError !== undefined
+      ? {data:null, error:{code:moduleError, message:'internal diagnostic'}} : {data:profile, error:null},
+  })};
   const ctx = {headers:new Headers(), user, isEmailVerified:verified, hasSupabaseAdminPrivileges:true,
     supabase:db, supabasePublic:db, supabaseAdmin:db} as unknown as inferRouterContext<typeof opcRouter>;
   return {caller:opcRouter.createCaller(ctx), calls, getUser};
@@ -72,4 +76,16 @@ it('rejects unverified, forged and invisible-module writes before the transactio
   await expect(f.caller.confirmStep({...confirm,moduleId:id(8)})).resolves.toEqual({ok:false,reason:'denied'});
   await expect(f.caller.confirmStep(Object.assign({actorId:id(10)},confirm))).rejects.toBeDefined();
   expect([...guest.calls,...f.calls]).toEqual([]);
+});
+
+it.each(['57014', ''])('keeps a module lookup failure retryable (code %s)', async code => {
+  const f = fixture(() => draft, true, code);
+  await expect(f.caller.confirmStep(confirm)).rejects.toMatchObject({code:'SERVICE_UNAVAILABLE'});
+  expect(f.calls).toEqual([]);
+});
+
+it('reports a missing visible module as a definite refusal', async () => {
+  const f = fixture(() => draft, true, 'PGRST116');
+  await expect(f.caller.confirmStep(confirm)).resolves.toEqual({ok:false,reason:'denied'});
+  expect(f.calls).toEqual([]);
 });
