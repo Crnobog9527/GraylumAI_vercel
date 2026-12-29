@@ -465,6 +465,18 @@ it('keeps a live post visible alongside a scheduled simulation on the same platf
     await check(page.getByText('另有模拟排期', { exact: true })).toBeVisible();
     await check(page.getByText(/X · 计划 .* · 模拟已排/)).toBeVisible();
     await check(page.getByRole('button', { name: '查看单条复盘' })).toHaveCount(1);
+    const goals = ORIGIN + '/app/workspace?business=' + businessId + '&tab=goals&simulate=1&live=1&platform=';
+    const coach = page.getByRole('region', { name: 'AI 教练' });
+    await page.goto(goals + 'all');
+    await check(coach).toContainText('已登记发布 0 / 1 条');
+    await page.goto(goals + 'instagram');
+    await check(coach).toContainText('已登记发布 1 / 1 条，本周已完成', { timeout: 1200 });
+    await check(page.getByRole('region', { name: '这周的安排' })).toContainText('发了 1 / 1 条');
+    const card = coach.getByRole('button', { name: /秋天怎么给薄荷换盆/ });
+    await check(card).toContainText('已发布');
+    await check(card).toContainText('另有模拟排期');
+    await card.click();
+    await check(page.getByRole('button', { name: /模拟已排 · 10:35 · Instagram/ }).first()).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

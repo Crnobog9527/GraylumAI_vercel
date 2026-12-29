@@ -14,8 +14,10 @@ type Input = Pick<LoopPageProps, 'facts' | 'view'>;
 export function weekRows(facts: Input['facts'], scope: Input['view']['platform']) {
   return planSlots(facts, scope).map(slot => {
     const deliveries = deliveryRows(facts, slot, scope);
-    const done = deliveries.length > 0 && deliveries.every(row => row.receipt?.state === 'published');
-    const simulated = done && deliveries.some(row => row.receipt?.simulated);
+    // A confirmed practice schedule still opens the calendar, but cannot hide a live post.
+    const done = deliveries.length > 0 && deliveries.every(row =>
+      row.receipt?.state === 'published' || (row.status === '模拟已排' && row.hasLive));
+    const simulated = done && deliveries.some(row => row.status === '模拟成功');
     const status = priorityRow(deliveries)?.status;
     const issue = status === '结果待核' || status === '上次没成功' ? status : null;
     return { ...slot, issue, scheduled: status === '模拟已排', published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
@@ -111,7 +113,8 @@ export function WeekRail(props: LoopPageProps) {
             <i data-state={slot.published ? 'published' : slot.simulated ? 'simulated' : 'planned'}>{slot.done && <Check size={12} />}</i>
             <span><b>{slotName(slot)}</b>
               <small data-issue={!!slot.issue}>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
-                slot.issue ?? (slot.scheduled ? '模拟已排' : slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
+                slot.issue ?? (slot.published && slot.scheduled ? '已发布，另有模拟排期' : slot.scheduled ? '模拟已排' :
+                  slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
               {slot.issue ? <strong data-issue="true">{slot.issue === '结果待核' ? '去核对' : '去处理'}</strong>
                 : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>

@@ -139,3 +139,18 @@ it('does not count a partly delivered multi-platform work as done for all platfo
   const simulated = { ...facts.publications[0], platform: 'instagram' as const };
   expect(planProgress({ ...partial, publications: [real, simulated] }, 'all')).toMatchObject({ published: 0, simulated: 1 });
 });
+
+it('credits a live post once alongside a scheduled simulation on the same work and platform', () => {
+  const { facts } = props;
+  const slots: typeof facts.slots = [{ ...facts.slots[2], direction: '手作', platforms: ['x', 'instagram'] }];
+  const scheduled = { ...facts.publications[0], state: 'pending' as const, simulationScheduled: true as const };
+  const live = { ...facts.publications[0], id: 'live', simulated: false, publishedAt: facts.asOf };
+  const other = { ...live, id: 'other', platform: 'instagram' as const };
+  const mixed = { ...facts, slots, publications: [scheduled, live, { ...live, id: 'repeat' }] };
+  expect(planProgress(mixed, 'x')).toMatchObject({ published: 1, simulated: 0, tested: 1 });
+  expect(planProgress(mixed, 'instagram').published).toBe(0);
+  expect(planProgress(mixed, 'all').published).toBe(0);
+  const complete = { ...mixed, publications: [other, live, scheduled] };
+  expect(planProgress(complete, 'all')).toMatchObject({ published: 1, simulated: 0, tested: 1 });
+  expect(planProgress({ ...mixed, publications: [scheduled, { ...live, workItemId: 'unrelated' }] }, 'x').published).toBe(0);
+});
