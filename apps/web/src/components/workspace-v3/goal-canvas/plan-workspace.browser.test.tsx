@@ -32,8 +32,15 @@ const client = `
     planPreview:{mutate:async input=>({...basis,previewHash:'a'.repeat(64),goals:[],reminder:null,trials:[],
       undoOf:input.undoOf??null,changes:input.undoOf?[{...initial,remove:false},{...slots[1],state:'removed',remove:true}]:
         input.changes.map(c=>({...initial,slotId:c.slotId,...c.slot,remove:false}))})},
+    planReceipt:{query:async () => {
+      if(status.offline) throw Error('offline');
+      return null;
+    }},
     planConfirm:{mutate:async input=>{
       status.calls.push(input.undoOf?'undo':input.changes.length);
+      (status.sent??=[]).push(input);
+      if(status.offline)throw Error('offline');
+      if(status.refusal)throw Error(status.refusal);
       if(status.stale)throw Error('GROWTH_VERSION_CONFLICT');
       slots=input.undoOf?[initial]:input.changes.map(c=>({...initial,slotId:c.slotId,...c.slot}));
       lastChange=input.undoOf?null:changeId;
@@ -90,3 +97,42 @@ it('uses a single month dialog for a combined edit, addition, stale refusal and 
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it.each(['offline', 'GROWTH_POSITIONING_REQUIRED', 'GROWTH_MEMBERSHIP_REQUIRED', 'GROWTH_SLOT_TAKEN'])(
+  'keeps both additions, projects occupied dates and retries safely after %s', async refusal => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    const dialog = page.getByRole('dialog', { name: '四周计划' });
+    const click = (name: string) => dialog.getByRole('button', { name, exact:true }).click({ timeout: 4000 });
+    try {
+      await page.goto(base);
+      await page.getByText('看整个月', { exact: true }).click({ timeout: 4000 });
+      for (const name of ['拉坯', '上釉']) {
+        await click('加题');
+        await dialog.locator('textarea').fill(name);
+        const select = dialog.getByLabel('计划日');
+        await ui(select).toHaveValue(name === '拉坯' ? '2026-12-28' : '2026-12-29', {timeout: 1000});
+        if (name === '上釉') await ui(select.locator('option[value="2026-12-28"]')).toContainText('已有 1 条');
+        await click('预览调整');
+        if (name === '拉坯') await click('加入本组，继续调整');
+      }
+      const offline = refusal === 'offline';
+      await page.evaluate(offline ? 'planDemo.offline=true' : 'planDemo.refusal="' + refusal + '"');
+      await click('确认调整');
+      if (offline) {
+        await ui(dialog).toContainText('暂时无法核对');
+        page.once('dialog', prompt => prompt.dismiss());
+        await click('关闭');
+        await page.evaluate('planDemo.offline=false');
+        await click('核对保存结果');
+        await click('返回查看最新安排');
+      }
+      await ui(dialog).toContainText('拉坯');
+      await ui(dialog).toContainText('上釉');
+      await page.evaluate('planDemo.refusal=""');
+      await click('确认调整');
+      await ui(dialog).toContainText('已保存');
+      expect(await page.evaluate('planDemo.sent.length')).toBe(2);
+      expect(await page.evaluate('JSON.stringify(planDemo.sent[0])===JSON.stringify(planDemo.sent[1])')).toBe(true);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }, 30000);

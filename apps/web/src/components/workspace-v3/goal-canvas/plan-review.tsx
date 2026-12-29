@@ -89,15 +89,20 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
     remember('');
     setMissing(false);
   }
-  async function load() {
+  async function readCurrent() {
     const data = await api.read();
     const next = 'stageId' in scope ? planCalendar.parse(data) : planDirect.parse(data);
     if (next.businessId !== businessId || ('stageId' in next ? next.stageId !== stageId :
       !('workId' in scope) || next.workId !== scope.workId)) throw conflict();
-    setBase(next);
+    return next;
+  }
+  async function load() {
+    setBase(await readCurrent());
   }
   async function finish(id: string, result: unknown) {
     if (planReceipt.parse(result).stageId !== stageId) throw conflict();
+    show(undefined);
+    edit(undefined);
     setBase(undefined);
     queue([]);
     api.changed?.();
@@ -120,7 +125,15 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       setMissing(true);
       return tell(unknown);
     }
+    if (!unavailable && prepared?.command.requestId === id) {
+      // A lost request may yet commit. Preserve this exact confirmation, including its id.
+      await readCurrent();
+      forget(id);
+      return tell('尚未查到保存结果。已保留本次调整，重新确认会沿用原请求号。');
+    }
     // Erasure invalidates receipts. Keep the request until a fresh, in-scope read succeeds.
+    show(undefined);
+    edit(undefined);
     setBase(undefined);
     queue([]);
     api.changed?.();
@@ -130,11 +143,11 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   }
   function refresh() {
     return run(async () => {
+      const id = sessionStorage.getItem(storageKey);
+      if (id) return recover(id);
       edit(undefined);
       queue([]);
       show(undefined);
-      const id = sessionStorage.getItem(storageKey);
-      if (id) return recover(id);
       setBase(undefined);
       await load();
     });
@@ -175,22 +188,23 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       try { result = await api.confirm(command); }
       catch (e) {
         const code = e instanceof Error ? e.message : '';
-        show(undefined);
         if (code === 'GROWTH_VERSION_CONFLICT' && (editor || direct || queued.length) && !('undoOf' in command)) {
+          show(undefined);
           forget(requestId);
           throw e;
         }
-        edit(undefined);
         if (code === 'GROWTH_ALREADY_UNDONE' || GROWTH_ERRORS.some(c => c === code && c !== 'GROWTH_UNAVAILABLE')) {
           forget(requestId);
-          queue([]);
-          setBase(undefined);
+          if (code === 'GROWTH_ALREADY_UNDONE' || code === 'GROWTH_NOT_FOUND') {
+            show(undefined);
+            edit(undefined);
+            queue([]);
+            setBase(undefined);
+          }
           throw e;
         }
         return recover(requestId);
       }
-      show(undefined);
-      edit(undefined);
       remember(requestId);
       await finish(requestId, result);
     });
@@ -198,13 +212,17 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   const view = prepared?.view;
   const label = prepared ? view?.undoOf ? '核对撤销内容' : '核对本次调整' : 'workId' in scope ? '作品提醒' : '四周计划';
   const group = prepared && 'changes' in prepared.command ? prepared.command.changes : null;
-  const editing = !pending && !!(editor || prepared || queued.length);
+  const editing = !!(prepared || queued.length);
   useEffect(() => {
-    if (!editing) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    if (!editing && !editor) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      if (!editing && !panel.current?.closest('fieldset')?.querySelector('[data-editing=true]')) return;
+      e.preventDefault();
+      e.returnValue = true;
+    };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [editing]);
+  }, [editing, editor]);
   return <section className={s.plan} aria-busy={busy} data-editing={editing}>
     <fieldset disabled={busy}>
       <header>
@@ -230,14 +248,14 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
           <button className={s.primary} onClick={() => save(prepared)}>{view.undoOf ? '确认撤销' : '确认调整'}</button>
         </footer>
       </div>}
-      {!pending && <div hidden={!!prepared}>
+      <div hidden={!!prepared || !!pending}>
         {calendar ? editor ?
-        <PlanEditor row={editor === 'add' ? undefined : editor} base={calendar} preview={batch}
+        <PlanEditor row={editor === 'add' ? undefined : editor} base={calendar} queued={queued} preview={batch}
           cancel={() => { edit(undefined); tell(''); }} /> :
         <Calendar base={calendar} queued={queued} remove={id => queue(queued.filter(c => c.slotId !== id))}
           edit={row => { tell(''); edit(row); }} batch={batch} /> :
         direct && 'workId' in scope && <DirectReminder key={direct.revision} name={scope.name} direct={direct} preview={preview} />}
-      </div>}
+      </div>
     </fieldset>
   </section>;
 }
@@ -297,7 +315,10 @@ function Calendar({ base, edit, batch, queued, remove }: {
       {omitted.map((note, i) => <p key={i}>{note}</p>)}</details>}
     <MonthGrid startsOn={base.days[0].day} slots={active} action={r => <>
       {editable(r) && r.plannedOn < base.today && <small className={s.overdue}>已逾期</small>}
-      {r.reason && <small>{reason[r.reason]}</small>}
+      {r.reason && <small>{r.reason === 'protected' && r.publications?.some(p => p.status === 'published')
+        ? r.publications.some(p => p.status === 'published' && !p.simulated)
+          ? '已发布，无法调整' : '模拟发布成功，无法调整'
+        : reason[r.reason]}</small>}
       {!r.reminderEnabled && <small>提醒已关</small>}
       {included(r) ? <small>已加入本组</small> : !ended && (editable(r) || r.reason === 'reminder_only') &&
         <button className={s.link} onClick={() => edit(r)}>{r.state === 'taken' ? '改提醒' : '调整'}</button>}

@@ -12,12 +12,13 @@ export function PlanDialog({ actorId, businessId, stageId }: {
   actorId: string; businessId: string; stageId: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useRef(false);
   const [open, setOpen] = useState(false);
   const utils = trpc.useUtils();
   const growth = utils.client.growth;
   function close() {
     const el = dialog.current;
-    if (!el || el.querySelector('[aria-busy=true]')) return;
+    if (!el || el.querySelector('[aria-busy=true][data-editing=true]')) return;
     if (el.querySelector('[data-editing=true]') && !window.confirm('放弃未保存的调整并关闭四周计划？')) return;
     el.close();
   }
@@ -34,9 +35,10 @@ export function PlanDialog({ actorId, businessId, stageId }: {
   return <>
     <button className={goals.link} onClick={() => { setOpen(true); dialog.current?.showModal(); }}>看整个月</button>
     <dialog className={month.dialog} aria-label="四周计划" ref={dialog} onClose={() => setOpen(false)}
+      onPointerDown={event => { backdrop.current = event.target === event.currentTarget; }}
       onClick={event => {
         const el = event.currentTarget;
-        if (event.target !== el) return;
+        if (!backdrop.current || event.target !== el) return;
         const rect = el.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
       }}
