@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
+import { erase } from '../content-erasure/cases.mjs';
+import { dedupeHandoffResults } from '../../../api/src/services/opc/handoff-view.ts';
 import { v2 } from './recovery-fixture.mjs';
 
 export async function run(db) {
@@ -97,6 +99,49 @@ export async function run(db) {
   await save();
   assert.equal((await canvas(video)).shared.simulated, true);
   console.log('PASS simulation origin remains mandatory and visible');
+  await erasedHandoffs(db, f);
+}
+
+async function erasedHandoffs(db, f) {
+  const { a, b, draft, write } = f;
+  const slotId = await f.addSlot({ platforms: ['x'], title: '旧流程' });
+  const bindingId = (await f.inv()).accounts.find(row => row.platform === 'x').bindingId;
+  const { workItemId: legacy } = await write('start_work', {
+    platform: 'x', bindingId, slotId, expectedRevision: 1, title: '旧流程',
+  });
+  const parent = await f.create('x', { x: 'article' }, '派生来源');
+  await f.act(parent, 'x', 'edit', { body: '独立正文' });
+  const target = await f.get(parent, 'x');
+  const child = { primary: 'x', forms: { x: 'article' }, title: '新作品' };
+  const { previewHash } = await f.prepare({ businessId: b, ...child });
+  const { workItemId: derived } = await write('derive_work', {
+    workItemId: parent, manifestRevision: await f.man(parent), targetId: target.id,
+    targetRevision: target.revision, versionId: target.selected_id, action: 'copy',
+    child: { ...child, previewHash },
+  });
+
+  const before = await rpc(db, 'opc_query', a, draft);
+  for (const [removed, survivor] of [[legacy, parent], [parent, legacy]]) {
+    const original = before.handoffs.find(h => h.result?.some(row => row.workItemId === removed));
+    assert.ok(original);
+    await db.query('begin');
+    try {
+      await erase(db, { actor: a }, 'artifact', removed);
+      const raw = await rpc(db, 'opc_query', a, draft);
+      const receipt = data => data.handoffs.find(h => h.requestId === original.requestId);
+      assert.equal(receipt(raw).result, null);
+      const view = dedupeHandoffResults(raw);
+      assert.equal(view.draftId, draft);
+      assert.deepEqual(view.information, before.information);
+      assert.deepEqual(receipt(view).result, []);
+      const ids = view.handoffs.flatMap(h => h.result.map(row => row.workItemId));
+      assert.ok(ids.includes(survivor) && ids.includes(derived) && !ids.includes(removed));
+      if (removed === parent) assert.equal((await rpc(db, 'growth_work_canvas', a, b, derived)).source, null);
+      console.log('PASS positioning and other works survive erasure of', removed === parent ? 'source' : 'legacy work');
+    } finally {
+      await db.query('rollback');
+    }
+  }
 }
 
 if (process.argv[1] === import.meta.filename) {

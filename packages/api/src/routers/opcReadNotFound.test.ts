@@ -52,3 +52,20 @@ it('keeps a real server fault on a query as a server error', async () => {
   const f = fixture({error:{code:'XX000', message:'private detail'}});
   await expect(f.caller.read({draftId:id(1)})).rejects.toMatchObject({code:'INTERNAL_SERVER_ERROR'});
 });
+
+it('reads the positioning and surviving works after a handoff result was erased', async () => {
+  const survivor = { workItemId:id(20), sessionId:id(21) };
+  const handoffs = [
+    { requestId:id(10), topicSessionId:id(11), result:null },
+    { requestId:id(12), result:[survivor] },
+    { requestId:id(13), result:[survivor] },
+  ];
+  const data = { ...draft(true), conversationDeleted:false, handoffs };
+  const { caller } = fixture({ data });
+  await expect(caller.read({ draftId:id(1) })).resolves.toMatchObject({
+    draftId:id(1), information:data.information,
+    handoffs:[{ ...handoffs[0], result:[] }, handoffs[1], { ...handoffs[2], result:[] }],
+  });
+  expect(handoffs[0].result).toBeNull();
+  expect(handoffs[2].result).toEqual([survivor]);
+});
