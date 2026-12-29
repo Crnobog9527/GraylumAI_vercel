@@ -7,13 +7,13 @@ import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'r
 import { reportBodyText } from '@repo/api/src/shared/reportData';
 import type { ReportDocument } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document';
 import { trpc } from '@/trpc/client';
-import { stepProgress, visibleStep } from '@/components/opc/capture-state';
+import { sameVisibleStep, stepProgress, visibleStep } from '@/components/opc/capture-state';
 import { useTurnReport } from '@/app/(zh-hans)/app/positioning/[draftId]/use-turn-report';
 import { ReportDiagnosis } from '@/app/(zh-hans)/app/positioning/[draftId]/report-diagnosis';
 import { ReportDocumentPanel } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document-panel';
 import { workspaceHref } from '../workspace-url';
 import { usePositionEdits } from './edits';
-import { useConfirmStep, type DraftData } from './confirmation';
+import { stepBaseline, useConfirmStep, type DraftData } from './confirmation';
 import { isSimPositioning } from './simulation';
 import { SimulationPanel } from './simulation-panel';
 import { Existing } from './existing';
@@ -98,12 +98,17 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
   </div>]} />;
 }
 
+function revealFeedback(node: HTMLParagraphElement | null) {
+  node?.scrollIntoView({ block: 'nearest' });
+}
+
 function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessionId, roundId,
   refresh, memoryKey, simulation, readProblem }: FormProps & { simulation?: boolean; readProblem?: ReactNode }) {
   const write = trpc.opc.information.useMutation({ retry: false });
   const { edits, change, saved } = usePositionEdits();
   const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
+  const [messageStep, setMessageStep] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
   const youtube = useRef<HTMLButtonElement>(null);
@@ -114,15 +119,17 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const [focus, setFocus] = useState('');
   const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify);
   const { workflow, steps } = draft.snapshot;
-  const count = workflow.steps.filter(step => steps[step.id]?.valid).length;
+  const count = workflow.steps.filter(step => steps[step.id]?.valid && edit?.stepId !== step.id).length;
   const lock = useRef(false);
   const save = async () => {
     if (!edit || pending || lock.current) return;
     lock.current = true;
     setBusy(true);
+    setMessageStep(edit.stepId);
     notify('');
     try {
-      await write.mutateAsync({ draftId, ...edit });
+      const { stepId, expectedVersion, requestId, values } = edit;
+      await write.mutateAsync({ draftId, stepId, expectedVersion, requestId, values });
       const next = await refresh();
       if (!next || next.draftId !== draftId || next.sessionId !== sessionId || next.roundId !== roundId || next.conversationDeleted
         || next.accountRevision || next.snapshot.steps[edit.stepId]?.version !== edit.expectedVersion + 1) {
@@ -153,7 +160,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
       const update = (text: string) => {
         if (readOnly || disabled || lock.current) return;
         notify('');
-        change(memoryKey, { stepId: step.id, expectedVersion: current?.expectedVersion ?? state.version, requestId: crypto.randomUUID(),
+        change(memoryKey, { ...(current ?? stepBaseline(draft, step.id)), stepId: step.id, requestId: crypto.randomUUID(),
           values: { ...values, [field.id]: { value: text, status: text.trim() ? 'provisional' : 'unknown', nature: 'unknown' } } });
       };
       return { key: step.id + ':' + field.id, step, field, value: value?.value ?? '', disabled, readOnly, update };
@@ -184,22 +191,23 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
         onFocus={() => setFocus(active.key)} value={active.value} onChange={e => active.update(e.target.value)} />
       {active.value.trim() && next && <button type="button" className={s.modify} onClick={() => setFocus(next.key)}>下一项 · {next.field.title}</button>}
     </div>
-  </> : <p className={s.bubble}>{count === workflow.steps.length ? '资料已确认，请再核对一次。' : '请先保存并确认当前内容，再接着填写。'}</p>;
+  </> : <p className={s.bubble}>{count === workflow.steps.length ? '资料已确认，请再核对一次。' : '请确认当前内容，再接着填写。'}</p>;
   const step = active?.step.id;
   const blanks = available.filter(row => row.step.id === step && !row.value.trim()).map(row => row.field);
   const form = <>
     {count < workflow.steps.length && <Existing memoryKey={memoryKey} fields={blanks} active={active} open={existing}
       importStep={items => {
-        if (!step || lock.current || !items.length) return;
+        if (!step || lock.current || pending || !items.length) return;
         const values = { ...(edit?.values ?? visibleStep(draft.information[step]!).values) };
         for (const { field, value } of items) {
           values[field.id] = { value, status: 'provisional', nature: 'unknown' };
         }
-        change(memoryKey, { stepId: step, expectedVersion: edit?.expectedVersion ?? steps[step]!.version,
+        change(memoryKey, { ...(edit ?? stepBaseline(draft, step)), stepId: step,
           requestId: crypto.randomUUID(), values });
-        notify('已填入这一步。请核对并保存。');
+        setMessageStep(step);
+        notify('已填入这一步。请核对后确认。');
       }} />}
-    <p>已确认 {count} / {workflow.steps.length} 步。先保存，再核对并确认。{!simulation && '暂不生成新报告。'}</p>
+    <p>已确认 {count} / {workflow.steps.length} 步。确认时会一起保存。{!simulation && '暂不生成新报告。'}</p>
     <div className={s.steps}>{workflow.steps.map((step, i) => {
       const { id, title } = step;
       const info = draft.information[id];
@@ -207,14 +215,17 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
       if (!info?.schema?.length || !state) return null;
       const current = edit?.stepId === id ? edit : undefined;
       const values = current?.values ?? visibleStep(info).values;
+      const stale = current && (state.version !== current.expectedVersion || state.reviewVersion !== current.expectedReviewVersion
+        || !sameVisibleStep({ values: current.baseline, updates: current.updates }, visibleStep(info)));
       const missing = stepProgress(info, current?.values).missingRequired;
       const dependsOn = workflow.steps.find(other => step.dependsOn?.includes(other.id) && !steps[other.id]?.valid);
       const modify = editing === id || (!!current && state.valid);
       const protectedFields = state.valid || Object.values(values).some(value => value.status === 'confirmed' || value.status === 'deferred');
       const resume = pending?.stepId === id;
+      const partial = current && (missing.length > 0 || !!dependsOn);
       const blocked = busy || !!pending || (!!edit && !current);
       return <section key={id}>
-        <small>第 {i + 1} 步{state.valid && ' · 已确认'}</small>
+        <small>第 {i + 1} 步{state.valid && !current && ' · 已确认'}</small>
         <h3>{title}</h3>
         {fields.filter(row => row.step.id === id).map(row => row === platform ?
           <button key={row.key} className={s.platformField} type="button" aria-label="平台" aria-describedby={platformValue}
@@ -229,30 +240,33 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
         ))}
         {checked === id && !!missing.length && <p role="alert" className={s.note}>请补充{missing.map(field => '「' + field.title + '」').join('、')}</p>}
         {!state.valid && dependsOn && <p className={s.note}>请先确认「{dependsOn.title}」</p>}
-        {modify && <p className={s.note}>保存修改后，这一步和依赖它的步骤需要重新确认。</p>}
+        {modify && <p className={s.note}>确认修改后，依赖这一步的内容需要重新确认。</p>}
         {protectedFields && !current && !pending && <button type="button" className={s.modify} disabled={blocked}
           onClick={() => { setEditing(modify ? '' : id); notify(''); }}>{modify ? '取消修改' : '修改这一步'}</button>}
-        {!current && (resume || !state.valid) && <button type="button" className={s.primary}
-          disabled={busy || !!edit || (resume ? pending.running : !!pending || !!dependsOn || !draft.projectId)}
+        {(resume || !state.valid || current) && <button type="button" className={s.primary}
+          ref={current && !partial ? saveButton : undefined} disabled={busy || (resume ? pending.running : blocked || !!dependsOn || !draft.projectId)}
           onClick={() => {
             if (!resume && missing.length) {
+              notify('');
               setChecked(id);
               setFocus(id + ':' + missing[0]!.id);
               return;
             }
             setChecked('');
-            setEditing('');
-            void confirm(step);
+            setMessageStep(id);
+            void confirm(step).then(done => {
+              if (done) { setEditing(''); setFocus(''); }
+            });
           }}>
           {resume ? pending.running ? '确认中…' : '重试确认' : '确认这一步'}
         </button>}
-        {current && !busy && state.version !== current.expectedVersion &&
+        {stale && !busy && !pending &&
           <p role="alert">资料版本已变化。这里保留了你的输入，请先复制内容，再刷新核对。</p>}
-        {current && <button ref={saveButton} type="button" className={s.primary} disabled={blocked} onClick={save}>
-          {busy ? '保存中…' : '保存这一步'}</button>}
+        {partial && !resume && <button ref={saveButton} type="button" className={s.modify} disabled={blocked} onClick={save}>
+          {busy ? '保存中…' : '暂存草稿'}</button>}
+        {message && messageStep === id && <p ref={revealFeedback} role="status">{message}</p>}
       </section>;
     })}</div>
-    {message && <p role="status">{message}</p>}
   </>;
   return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
     editPlatform={editPlatform} readProblem={readProblem}

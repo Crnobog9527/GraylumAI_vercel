@@ -25,3 +25,15 @@ export const opcInformation = z
     ),
   })
   .strict();
+
+export const opcConfirmStep = opcInformation.extend({
+  stepId: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
+  projectId: uuid,
+  sessionId: uuid,
+  roundId: uuid,
+  moduleId: uuid,
+  expectedReviewVersion: z.number().int().nonnegative(),
+  baseline: opcInformation.shape.values,
+  updates: z.record(z.string().max(64), z.string().max(160)),
+  upstream: z.record(z.string().max(64), z.number().int().nonnegative()),
+}).strict();
