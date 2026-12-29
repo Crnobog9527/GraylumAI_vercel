@@ -86,7 +86,7 @@ function Schedule(props: LoopPageProps) {
         const card = saved ? null : grid.current?.querySelector<HTMLButtonElement>('[data-draft-target="' + CSS.escape(draft.targetId) + '"]');
         (card ?? picker.current)?.focus();
       }} />, document.body)}
-    <DraftWindow businessId={facts.businessId} days={dates} scope={view.platform}>{drafts => <>
+    <DraftWindow ready={facts.calendarReady} businessId={facts.businessId} days={dates} scope={view.platform}>{drafts => <>
     {empty && !drafts.some(d => d.day === day) && <p role="status">{monthDay(day)}没有安排</p>}
     {!slots.length && !drafts.length && <div className={s.row}>
       <p>这个平台还没有发布计划。</p>

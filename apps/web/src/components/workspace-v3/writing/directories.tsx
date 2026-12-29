@@ -164,10 +164,11 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
               <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
             <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />
-            <time dateTime={slot.plannedOn}>计划 {displayDate(slot.plannedOn)}</time>
+            <time dateTime={slot.plannedOn}>{slot.id.startsWith('work-') ? '创建' : '计划'} {displayDate(slot.plannedOn)}</time>
             <span className={s.tag}>{badge}</span>
           </button>
-          {confirmation && <button className={s.review} onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}
+          {confirmation && !slot.id.startsWith('work-') && <button className={s.review}
+            onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}
         </div>)}
       </section>;
     })}

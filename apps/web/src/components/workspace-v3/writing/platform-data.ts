@@ -2,6 +2,7 @@
 import type { AttemptPage, BasisDetail, BasisDetailKey, CanvasCommand, CanvasData, CanvasResult, PlatformHistory,
   PlatformHistoryKey, StartPreview, TargetReceipt, WorkBasisCommand, WorkStart } from '@repo/api/src/shared/growth';
 
+export type Outcome = 'published' | 'failed' | 'unknown' | 'cancelled';
 export type Platform = CanvasData['primary'];
 export type Form = CanvasData['form'];
 export type Detail = CanvasData['details'][number];
@@ -26,6 +27,7 @@ export type CanvasIO = {
   save: (input: WorkBasisCommand) => Promise<unknown>;
   receipt: (input: WorkKey & { publicationId: string }) => Promise<TargetReceipt>;
   attempts: (input: WorkKey & { prior: string }) => Promise<AttemptPage>;
+  resolve: (input: WorkKey & { publicationId: string; revision: number; requestId: string; event: Outcome }) => Promise<unknown>;
   cancel: (input: WorkKey & { publicationId: string; revision: number; requestId: string }) => Promise<unknown>;
   preview: (input: WorkStart) => Promise<StartPreview>;
   create: (input: { work: WorkStart; requestId: string; previewHash: string }) => Promise<{ workItemId: string }>;

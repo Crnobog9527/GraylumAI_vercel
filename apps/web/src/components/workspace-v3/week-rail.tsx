@@ -123,7 +123,7 @@ export function WeekRail(props: LoopPageProps) {
     {stage && <section aria-label="这周的安排">
       <header><b>这周</b><small>发了 {week.filter(slot => slot.published).length} / {week.length} 条
         {simulations > 0 && ` · 已模拟 ${simulations} 条`}</small></header>
-      <DraftWindow businessId={props.facts.businessId} days={days.map(d => d.date)} scope={props.view.platform}>{drafts =>
+      <DraftWindow ready={props.facts.calendarReady} businessId={props.facts.businessId} days={days.map(d => d.date)} scope={props.view.platform}>{drafts =>
       <div className={s.days}>{days.map(({ date, items }) => {
         const done = items.length > 0 && items.every(slot => slot.done);
         const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';

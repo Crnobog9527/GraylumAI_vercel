@@ -27,7 +27,7 @@ export function pageName(tab: WorkspaceTab, scope: PlatformScope, platforms: rea
 }
 
 /** The page a history entry was opened from, as it is kept in that entry (workspace-history.ts). Read back as unknown data. */
-export type Origin = { businessId: string; tab: WorkspaceTab; platform: PlatformScope };
+export type Origin = { fromWork?: boolean; businessId: string; tab: WorkspaceTab; platform: PlatformScope };
 export type BackTarget = { label: string; to: 'history' | 'goals' | 'home' };
 
 /**

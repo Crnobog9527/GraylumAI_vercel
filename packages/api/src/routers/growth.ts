@@ -5,16 +5,16 @@ import { confirmTransition, readStageHistory, readStageReceipts } from '../servi
 import { TRPCError } from '@trpc/server';
 import { attemptKey, canvasCommand, newWork, receiptKey, startCanvas } from '../shared/growth/workCanvas';
 import { changeCanvas, createCanvas, previewCanvas, readCanvas, readTargetReceipt, targetAttempts } from '../services/growth/store';
-import { legacyConfirm, platformHistoryKey, basisDetailKey, cancelAttempt, workBasisCommand, workBasisKey } from '../shared/growth/workBasis';
+import { legacyConfirm, platformHistoryKey, basisDetailKey, cancelAttempt, resolveAttempt, workBasisCommand, workBasisKey } from '../shared/growth/workBasis';
 import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readBasisDetail, readPreparation,
-  requestCancellation, updateWorkBasis } from '../services/growth/store';
+  updateAttempt, updateWorkBasis } from '../services/growth/store';
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
 import { scheduleCall } from '../services/growth/store';
 import { scheduleConfirm, scheduleRecovery, scheduleAcknowledgement, scheduleOutcome } from '../shared/growth/schedule';
 import { scheduleWindow, schedulePreview, scheduleSave, scheduleLookup,
   scheduleResult, scheduleReview, scheduleReceipt } from '../shared/growth/schedule';
-import { positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+import { workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -72,8 +72,7 @@ function requireCalendar() {
 }
 // Keep the integration closed until the compatibility release and the database grants have been verified.
 function requireWorkVersions() {
-  const enabled = false;
-  if (!enabled || firstLoopHost() !== 'local') throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+  if (!workVersionsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
 }
 export const growthRouter = router({
   canvas: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
@@ -126,7 +125,11 @@ export const growthRouter = router({
   }),
   requestCancellation: growthProcedure.input(cancelAttempt).mutation(({ ctx, input }) => {
     requireWorkVersions();
-    return guarded(requestCancellation(ctx.supabaseAdmin, ctx.profileId, input));
+    return guarded(updateAttempt(ctx.supabaseAdmin, ctx.profileId, input));
+  }),
+  resolveAttempt: memberProcedure.input(resolveAttempt).mutation(({ ctx, input }) => {
+    requireWorkVersions();
+    return guarded(updateAttempt(ctx.supabaseAdmin, ctx.profileId, input));
   }),
   scheduleRead: growthProcedure.input(scheduleWindow).query(async ({ ctx, input }) => {
     requireCalendar();

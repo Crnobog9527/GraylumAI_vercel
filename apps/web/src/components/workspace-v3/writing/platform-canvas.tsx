@@ -25,9 +25,11 @@ const locks = { historical: '已有发布记录，原稿只读', pending: '等�
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
 type Draft = { basis: string; name: string; changes: Partial<TextFields>; assets?: Asset[] };
 type Props = {
-  source?: string; day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string, source: string) => void;
+  day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
 };
-type Task = { send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
+type Task = {
+  attempt?: { publicationId: string; revision: number };
+  send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
   const Canvas = calendarEnabled ? CalendarEditor : Editor;
@@ -39,7 +41,7 @@ function CalendarEditor(props: Props) {
   return <Editor {...props} schedule={schedule}/>;
 }
 
-function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
+function Editor({ day, initial, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
   const [picked, pick] = useState(initial.view.targets.find(t => t.platform === initial.primary)?.targetId ?? 'shared');
   const [tab, setTab] = useState<typeof tabs[number]>('预览');
@@ -62,7 +64,7 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
   const tools = useRef<HTMLElement>(null);
   const openReview = useRef<(id: string) => void>(null);
   const resultNotice = useRef<HTMLDivElement>(null);
-  const [child, setChild] = useState<{ id: string; source: string }>();
+  const [child, setChild] = useState<string>();
   const index = data.view.targets.findIndex(t => t.targetId === picked);
   const t = data.view.targets[index];
   const d = data.details[index];
@@ -139,7 +141,14 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
     sending.current = true;
     setBusy(true);
     try {
+      const attempt = retry?.attempt;
+      const latest = attempt && await io.receipt({ ...keyOf(data), publicationId: attempt.publicationId });
       await refresh();
+      if (latest && attempt && latest.revision !== attempt.revision) {
+        setRetry(undefined);
+        notify('已查回更新的模拟回执，请核对最新结果。');
+        return;
+      }
       setChecked(true);
       notify('已查回最新状态，请核对原请求。');
     } catch {
@@ -168,8 +177,7 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
         setTagEdits(prev => ({ ...prev, [cmd.targetId]: edit }));
       }
       if (cmd?.op === 'derive' && result && 'workItemId' in result) {
-        const action = { copy: '复制选题', angle: '换角度', split: '拆成新选题' }[cmd.action];
-        setChild({ id: result.workItemId, source: '来源《' + data.title + '》 · ' + action });
+        setChild(result.workItemId);
       }
       if (result && 'publicationId' in result) setTab('回执');
       if (result && 'targetId' in result && task?.command?.op === 'target') {
@@ -252,7 +260,7 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
     </nav>
     {notice && <div ref={resultNotice} tabIndex={-1} className={s.notice} role="status">{notice}
       {retry && <button disabled={busy || basisBusy || !checked} onClick={() => perform(retry)}>核对原请求</button>}
-      {child && <button onClick={() => leave(() => open(child.id, child.source))}>进入新作品</button>}
+      {child && <button onClick={() => leave(() => open(child))}>进入新作品</button>}
     </div>}
     {Object.entries(drafts).map(([key, item]) => {
       const row = data.details.find(r => r.targetId === key);
@@ -288,7 +296,8 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
         {!!d?.content?.outdated.length && !frozen && <p className={w.note}>
           共用稿已换版，请核对{d.content.outdated.map(f => labels[f]).join('、')}。{d.final ? '请先另起新版。' : '请在同步中选择采用或保留。'}</p>}
         <Node mode={mode} number={1} summary={data.originalTitle} status="已确定" done>
-          {source && <p className={w.note}>{source}</p>}
+          {data.source && <p className={w.note}>来源《{data.source.title}》 · {
+            { copy: '复制选题', angle: '换角度', split: '拆成新选题' }[data.source.action]}</p>}
           <p>{data.originalTitle}</p>{data.direction && <small>{data.direction}</small>}
         </Node>
         <Node mode={mode} number={2} summary={text('title') || '标题和简介'} status={reopen ? '等待重开' : text('title') ? '已填写' : '待填写'}>
@@ -364,10 +373,14 @@ function Editor({ source, day, initial, io, readOnly, back, open, schedule }: Pr
           </div>
           {tab === '同步' && (readOnly || blocked || dirty ? <p>只读或有未保存的修改。请保存或放弃后再同步。</p> :
             <Sync key={generation} {...{ data, execute }}/>)}
-          {tab === '回执' && <Receipts key={generation} readOnly={readOnly || blocked} data={data} io={io} cancel={r => {
+          {tab === '回执' && <Receipts key={generation} readOnly={readOnly || blocked} data={data} io={io} decide={(r, event) => {
             if (blocked) return;
             const input = { ...keyOf(data), requestId: crypto.randomUUID(), publicationId: r.publicationId, revision: r.revision };
-            void perform({ send: async () => { await io.cancel(input); }, message: '已申请取消。结果确认前仍锁定。' });
+            void perform({
+              attempt: input,
+              send: async () => { await (event ? io.resolve({ ...input, event }) : io.cancel(input)); },
+              message: event ? '已更新本机模拟结果，未真实发布。' : '已申请取消。结果确认前仍锁定。',
+            });
           }}/>}
         </div>
       </aside>

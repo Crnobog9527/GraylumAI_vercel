@@ -71,7 +71,8 @@ BEGIN
    'targetRevision',coalesce(t.revision,0),'mode',l.mode,'allowed',same_brand AND NOT growth_target_locked(w,l.platform)
     AND (g.id IS NULL OR (g.binding_id IS NOT DISTINCT FROM l.id AND g.weeks<>ARRAY[0,0,0,0]))));
  END LOOP;
- RETURN args||jsonb_build_object('view',prep,'originalTitle',o.original_title,
+ RETURN args||jsonb_build_object('source',CASE WHEN o.parent_work_id IS NOT NULL THEN growth_work_source(a,b,w) END,
+  'view',prep,'originalTitle',o.original_title,
   'title',(SELECT work_title FROM artifact_projects WHERE id=w),'primary',o.platform,'form',o.form,'direction',o.direction,
   'shared',shared,'reopenShared',CASE WHEN reopen THEN o.shared_session_id END,'details',details,'choices',choices,
   'receipts',growth_attempts(a,b,w));
