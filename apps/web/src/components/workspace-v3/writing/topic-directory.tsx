@@ -87,6 +87,7 @@ export function TopicDirectory({ page, slots, brief }: Props) {
     });
     setExtra([...extra, ...additions]);
     setTab(labels[0]);
+    return additions.length;
   }
   const columns = [...new Set([...directions, ...extra.map(x => x.direction)])];
   if (preview && focus !== null) return <TopicCanvas ideas={ideas.filter(x => !x.slot?.workItemId)}

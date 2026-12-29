@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowDown, Check, Lightbulb, Sparkles, StickyNote } from 'lucide-react';
 import { displayDate } from '../display-date';
 import type { Slot } from '../delivery/plan';
@@ -22,7 +22,7 @@ export type Branch = {
 type Props = {
   ideas: Idea[]; selected: string; select: (id: string) => void; directions: string[]; brief: Brief;
   branches: Record<string, Branch>; change: (id: string, branch: Branch) => void;
-  more: () => void; back: () => void; position: () => void; hasWorks: boolean; children: ReactNode;
+  more: () => number; back: () => void; position: () => void; hasWorks: boolean; children: ReactNode;
 };
 
 function Planner({ idea, branch, edit, select, next, more }: {
@@ -56,7 +56,7 @@ function Planner({ idea, branch, edit, select, next, more }: {
     }}>
       <textarea rows={2} aria-label="讨论草稿" placeholder={idea ? '比如，给谁看，改成……' : '我想做一条关于……'}
         maxLength={500} value={draft} onChange={e => edit({ draft: e.target.value })} />
-      <div><small>仅本页预览，刷新后清空</small>
+      <div><small>切页、切平台或刷新会清空草稿</small>
         <button disabled={!draft.trim()} className={s.primary}><StickyNote size={14} />记下</button></div>
     </form>
   </aside>;
@@ -112,7 +112,9 @@ function Thread({ idea, index, active, branch, choose, edit }: {
 }
 
 export function TopicCanvas({ ideas, selected, select, brief, directions, branches, change,
-  more, position, back, hasWorks, children }: Props) {
+  more: append, position, back, hasWorks, children }: Props) {
+  const [added, setAdded] = useState(0);
+  const more = () => setAdded(append());
   const current = ideas.find(x => x.id === selected);
   const id = current?.id ?? '';
   const branch = branches[id] ?? {};
@@ -120,6 +122,7 @@ export function TopicCanvas({ ideas, selected, select, brief, directions, branch
   const index = ideas.findIndex(x => x.id === id);
   const next = [...ideas.slice(index + 1), ...ideas.slice(0, index)].find(x => !branches[x.id]?.picked);
   function choose(key: string) {
+    setAdded(0);
     if (key) change(key, { ...branches[key], opened: true });
     select(key);
   }
@@ -130,11 +133,15 @@ export function TopicCanvas({ ideas, selected, select, brief, directions, branch
     <div className={s.bar}>
       <button ref={top} onClick={back}><ArrowLeft size={15} />返回选题</button>
       <h2>{hasWorks ? '聊接下来的选题' : '聊第一周的选题'}</h2>
-      <span className={s.count} role="status">共 {ideas.length} 条</span>
-      {ideas.length > 0 && <select aria-label="切换选题" value={id} onChange={e => choose(e.target.value)}>
-        <option value="">整批 · {ideas.length} 条选题</option>
-        {ideas.map((idea, i) => <option key={idea.id} value={idea.id}>{i+1}. {idea.title}</option>)}
-      </select>}
+      <div className={s.switcher}>
+        <span className={s.count} role="status" aria-atomic="true">
+          {added > 0 && <>新增 {added} 条 · </>}共 {ideas.length} 条
+        </span>
+        {ideas.length > 0 && <select aria-label="切换选题" value={id} onChange={e => choose(e.target.value)}>
+          <option value="">整批 · {ideas.length} 条选题</option>
+          {ideas.map((idea, i) => <option key={idea.id} value={idea.id}>{i+1}. {idea.title}</option>)}
+        </select>}
+      </div>
       {picked.length > 0 && <button onClick={() => summary.current?.scrollIntoView({ block: 'nearest' })}>
         看汇总 {picked.length}</button>}
       <button onClick={more}><Sparkles size={14} />再出一批</button>
@@ -157,8 +164,11 @@ export function TopicCanvas({ ideas, selected, select, brief, directions, branch
           <section ref={summary} className={s.node} aria-label="试选汇总">
             <i>5</i>
             <b>{picked.length ? '试选了 ' + picked.length + ' 条' : '定下来的选题汇到这里'}</b>
-            {picked.map(x => <button key={x.id} onClick={() => choose(x.id)}>
-              {x.title} · {(branches[x.id]?.day ?? x.slot?.plannedOn) || '未排期'}</button>)}
+            {picked.map(x => {
+              const day = branches[x.id]?.day ?? x.slot?.plannedOn;
+              return <button key={x.id} onClick={() => choose(x.id)}>
+                {x.title} · {day ? displayDate(day) : '未排期'}</button>;
+            })}
             <small>本机预览，不会创建作品。要开始做，请返回选题目录。</small>
           </section>
         </div>
