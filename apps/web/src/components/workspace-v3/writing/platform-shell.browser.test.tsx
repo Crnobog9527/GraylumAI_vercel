@@ -38,13 +38,15 @@ const fixture = `
     };
     trpc.useUtils = () => ({client:{growth:{
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:[{slotId:'old',workId:'old',taskKey:'attempt',platforms:['tiktok'],label:'核对成片',node:'publish',
+        tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,status:'unknown',auto:'P1',manual:null}]})},
       dayApply:{mutate:async p=>({day:p.day,op:p.op})}
     }},growth:{
       summary:{invalidate:async () => update()},
       scheduleRead:{invalidate:async () => update()},
-      targetReceipt:{fetch:async () => receipt()},
+      targetReceipt:{fetch:async key => daily && key.publicationId==='old-receipt' && key.workItemId==='old'
+        ? {...key,platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z',contentUnavailable:true}
+        : receipt()},
       canvas:{fetch:async key => canvas(key)},
       canvasPreview:{fetch:async work => ({...work,originalTitle:slots()[1].title,previewHash:'hash',targets:[]})}
     }});
@@ -100,6 +102,14 @@ const fixture = `
     trpc.growth.canvas = query(key => {
       const data = canvas(key);
       if (daily) {
+        data.receipts.attempts = [
+          {publicationId:'new-receipt',platform:'tiktok',state:'published',batch:2,confirmedAt:'2026-12-26T11:00Z'},
+          {publicationId:'old-receipt',platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z'},
+        ];
+        if (sessionStorage.older) {
+          data.receipts.attempts.pop();
+          data.receipts.more = true;
+        }
         data.view.targets.push({...data.view.targets[0],platform:'tiktok',targetId:'t',form:'video'});
         data.details.push({...data.details[0],targetId:'t'});
       }
@@ -485,14 +495,20 @@ it('does not request drafts for a brand without positions or expose the canvas w
   } finally { await close(); }
 },15000);
 
-it('opens a simulated task on the target added after planning, at the receipt panel', async () => {
+it.each([false, true])('selects the simulated task on an added target (outside latest receipts: %s)', async older => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   try {
+    if (older) await page.addInitScript(() => { sessionStorage.older = '1'; });
     await page.goto(base + 'topics&slot=first&daily');
     await page.getByLabel('今天的安排').getByText('核对成片').click();
     await ui(page).toHaveURL(/platform=tiktok.*slot=old/);
     await ui(page.getByLabel('稿件范围').getByRole('button', { name: /TikTok/ })).toHaveAttribute('aria-pressed', 'true');
     await ui(page.getByRole('button', { name: '回执', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByText('今日任务对应回执')).toBeVisible();
+    await ui(page.getByText('TikTok · 第 1 批')).toBeVisible();
+    await ui(page.getByText('TikTok · 第 2 批')).toHaveCount(0);
+    await page.getByText('查看全部回执').click();
+    await ui(page.getByText('TikTok · 第 2 批')).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

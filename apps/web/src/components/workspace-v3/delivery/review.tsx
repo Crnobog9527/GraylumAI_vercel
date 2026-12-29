@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { BookOpen, ChevronRight, FileText, Lightbulb, Sparkles, X } from 'lucide-react';
+import { PlatformSwitch } from '../platform-switch';
 import { PlatformIcon } from '../platform-icon';
 import { type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { trpc } from '@/trpc/client';
@@ -26,7 +27,8 @@ export function Review(props: LoopPageProps) {
 function ReviewQuery(props: LoopPageProps) {
   const { facts, slotId, view } = props;
   const utils = trpc.useUtils();
-  const sources = reviewSources(facts, view.platform).filter(x => !x.pub.simulated);
+  const sources = reviewSources(facts, view.platform, true, props.publicationId)
+    .filter(x => !x.pub.simulated && (props.publicationId === undefined || x.source.id === slotId));
   const ids = sources.map(x => x.pub.id);
   // DeliveryCanvas keys this view by brand, platform and slot. Unrelated publications must not
   // replace an open dialog's query and unmount its pending decision or retry command.
@@ -51,7 +53,7 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
     row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
   const accounts = view.brand.platforms;
   const scope = view.platform === 'all' && accounts.length === 1 ? accounts[0]!.platform : view.platform;
-  const sources = reviewSources(facts, scope, !!results);
+  const sources = reviewSources(facts, scope, !!results, props.publicationId);
   const scopeLabel = scope === 'all' ? '全平台' : PLATFORMS[scope].name;
   const slots = planSlots(facts, scope);
   const works = slots.filter(row => row.workItemId);
@@ -101,6 +103,12 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
       </div>)}
     </section>
   </section>;
+  if (props.publicationId !== undefined && !active) return <>
+    {platformPage}
+    <ReviewDialog step="card" page={props} saving={false} title={selected ? slotName(selected) : '发布记录'}>
+      <p role="alert">这条发布记录不可用。请检查平台筛选，或返回今日任务刷新清单。</p>
+    </ReviewDialog>
+  </>;
   if (!slotId) return platformPage;
   const liveRows = rows.filter(row => row.source.id === slotId && row.live);
   return <>
@@ -120,8 +128,9 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
       {active && !active.pub.simulated && (result
         ? <PublicationResult row={result} pub={active.pub} title={slotName(active.source)} zone={facts.stage?.timeZone} asOf={facts.asOf} />
         : props.pending ? <p role="status">正在读取这条作品…</p>
-        : <p role="alert">暂时无法核对这次发布。<button type="button" onClick={props.retryResults}>重新读取数据</button></p>)}
-      {!results && liveRows.map(({ platform, posts }) => <section className={s.result} key={platform}>
+        : <p role="alert">{props.publicationId === undefined ? '暂时无法核对这次发布。' : '这条发布记录不可用。'}
+          <button type="button" onClick={props.retryResults}>重新读取数据</button></p>)}
+      {props.publicationId === undefined && !results && liveRows.map(({ platform, posts }) => <section className={s.result} key={platform}>
         <small>{PLATFORMS[platform].name} · 已发布</small>
         {posts?.length ? posts.map((post, i) => <strong key={i}>
           {post.publishedOn ? displayDate(post.publishedOn) : '日期待核'} · {post.reach === null ? '暂无数据'
@@ -191,14 +200,18 @@ function ReviewDialog({ step, page, saving, title, children }: {
       </Link>}
       <button type="button" aria-label="关闭单条复盘" onClick={close} disabled={saving}><X size={16} /></button>
     </header>
-    <div className={s.dialogBody}>{children}</div>
+    <div className={s.dialogBody}>
+      {page.publicationId && page.onScope && step === 'card' && !saving && <PlatformSwitch
+        platforms={page.view.brand.platforms.map(p => p.platform)} scope={page.view.platform} onScope={page.onScope} />}
+      {children}
+    </div>
   </dialog>;
 }
 
 type SaveLock = { setSaving: (saving: boolean) => void };
 const namedTarget = (slot: Slot) => 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
 
-function Suggestion({ step, go, result, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
+function Suggestion({ publicationId, step, go, result, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
   step: Step; go: (step: Step) => void;
   result?: ReviewResult; pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
 }) {
@@ -320,7 +333,7 @@ function Suggestion({ step, go, result, pub, source, facts, open, prior, readOnl
     setStatus('saving');
     setError(undefined);
     const result = await checkedWrite(() => {
-      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined, part);
+      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined, part, publicationId);
       return save.mutateAsync(command.current);
     }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }), slot || command.current?.target ? 'adopt' : false);
     pending.current = false;

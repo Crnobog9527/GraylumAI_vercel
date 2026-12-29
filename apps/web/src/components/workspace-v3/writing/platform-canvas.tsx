@@ -25,7 +25,7 @@ const locks = { historical: '已有发布记录，原稿只读', pending: '等�
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
 type Draft = { basis: string; name: string; changes: Partial<TextFields>; assets?: Asset[] };
 type Props = {
-  focus?: { panel: 'draft' | 'receipt'; platform: string };
+  focus?: { panel: 'draft' | 'receipt'; platform: string; publicationId?: string };
   day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
 };
 type Task = {
@@ -375,7 +375,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
           </div>
           {tab === '同步' && (readOnly || blocked || dirty ? <p>只读或有未保存的修改。请保存或放弃后再同步。</p> :
             <Sync key={generation} {...{ data, execute }}/>)}
-          {tab === '回执' && <Receipts key={generation} readOnly={readOnly || blocked} data={data} io={io} decide={(r, event) => {
+          {tab === '回执' && <Receipts key={generation} focus={focus?.panel === 'receipt' ? focus : undefined}
+            readOnly={readOnly || blocked} data={data} io={io} decide={(r, event) => {
             if (blocked) return;
             const input = { ...keyOf(data), requestId: crypto.randomUUID(), publicationId: r.publicationId, revision: r.revision };
             void perform({

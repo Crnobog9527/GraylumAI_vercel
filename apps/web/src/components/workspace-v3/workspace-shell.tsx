@@ -188,6 +188,9 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
   const tasks = useContext(DayContext);
   const panel = tasks && tab === 'works' && params.get('dayView');
   const dayView: LoopPageProps['dayView'] = panel === 'receipt' || panel === 'draft' ? panel : undefined;
+  // An unavailable task link must never resolve to the default (latest) publication.
+  const sameBrand = !params.has('business') || params.get('business') === brand.id;
+  const publicationId = !params.has('publicationId') ? undefined : tasks && sameBrand ? params.get('publicationId')! : '';
   const detailPage = tab === 'schedule' || tab === 'review';
   const direct = facts && selected?.startsWith('work-') && (tab === 'works' || (tasks && detailPage))
     ? independentRows(facts, platform).find(row => row.id === selected) : undefined;
@@ -196,13 +199,14 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
   // A target added after starting a work can be absent from the original plan.
   // Only resolve it from this actor's current task. Never insert it into the calendar or the rail.
   const item = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage) && tasks.data?.tasks.find(t =>
-    t.workId && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
+    t.workId && (publicationId === undefined || publicationId === t.publicationId)
+    && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
   const fallback = item && selected && facts ? { id: selected, workItemId: item.workId, title: item.label,
     platforms: item.platforms, plannedOn: facts.today, state: 'taken' as const, revision: 1, direction: null } : undefined;
   const slot = direct ?? planned ?? fallback;
   const daySlot = detailPage ? direct ?? fallback : fallback;
   // A stale review link still needs a way back to this platform's list.
-  const slotId = tab === 'review' ? selected || null : slot?.id ?? null;
+  const slotId = tab === 'review' || (tab === 'schedule' && publicationId !== undefined) ? selected || null : slot?.id ?? null;
   const reviewTrigger = useRef<string | null>(null);
   useEffect(() => {
     if (tab !== 'review' || slotId || !reviewTrigger.current) return;
@@ -210,7 +214,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
     reviewTrigger.current = null;
     trigger?.focus();
   }, [tab, platform, slotId]);
-  const openTab: LoopPageProps['open'] = (next, target, targetPlatform = platform, date, panel) => {
+  const openTab: LoopPageProps['open'] = (next, target, targetPlatform = platform, date, panel, publication) => {
     if (next === 'review' && target) {
       const button = document.activeElement;
       const kind = button?.hasAttribute('data-review-practice') ? '[data-review-practice]'
@@ -218,16 +222,24 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
       reviewTrigger.current = '[data-review-slot="' + CSS.escape(target) + '"]' + kind;
     } else reviewTrigger.current = null;
     const href = workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform, scheduleDate: date });
-    workspaceHistory.open(href + (target ? '&slot=' + encodeURIComponent(target) : '') + (panel ? '&dayView=' + panel : ''), {
+    const detail = (target ? '&slot=' + encodeURIComponent(target) : '') + (panel ? '&dayView=' + panel : '');
+    workspaceHistory.open(href + detail + (publication !== undefined ? '&publicationId=' + encodeURIComponent(publication) : ''), {
       businessId: brand.id, tab, platform, ...(tab === 'works' && slot?.workItemId ? { fromWork: true } : {}),
     });
   };
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next, scheduleDate }), { keepOrigin: true });
-  const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
-  const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
-  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, dayView, daySlot, open: openTab, onPick: cards.onPick,
+  const showScope = (scope: PlatformScope) => {
+    if (publicationId === undefined || !selected) return show({ tab, platform: scope });
+    const next = new URLSearchParams(search);
+    next.set('platform', scope);
+    workspaceHistory.replace(WORKSPACE_PATH + '?' + next, { keepOrigin: true });
+  };
+  const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) =>
+    showScope(viewFromCard({ tab, platform }, card).platform) };
+  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, dayView, daySlot, publicationId,
+    open: openTab, onPick: cards.onPick, onScope: showScope,
     closeReview: () => show({ tab: 'review', platform }), reviewLibraryHref: libraryHrefForView(view, selected), retryNames };
   return (
     <div className={styles.body}>
@@ -235,7 +247,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} paid={paid} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
-        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView])} className={styles.pane} data-workspace-pane="">
+        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane} data-workspace-pane="">
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}

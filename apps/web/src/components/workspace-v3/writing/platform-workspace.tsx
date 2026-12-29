@@ -190,8 +190,8 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
   </>;
 }
 
-function taskFocus({ dayView, view }: Props) {
-  return dayView && { panel: dayView, platform: view.platform };
+function taskFocus({ dayView, view, publicationId }: Props) {
+  return dayView && { panel: dayView, platform: view.platform, publicationId };
 }
 
 function LoadCanvas({ io, businessId, workItemId, ...props }: {

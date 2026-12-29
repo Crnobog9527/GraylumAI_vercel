@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { GrowthPublication } from '@repo/api/src/shared/growth';
+import { trpc } from '@/trpc/client';
 import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, TriangleAlert, X } from 'lucide-react';
 import type { LoopPageProps } from '../loop-page';
@@ -19,9 +21,46 @@ import { simulationLabels } from '../schedule/simulation';
 import { calendarEnabled } from '../schedule/time';
 
 export function DeliveryCanvas(props: LoopPageProps) {
-  const { view, facts, slotId } = props;
-  const key = [facts.businessId, view.platform, view.tab, slotId, props.scheduleDate, props.readOnly].join(':');
+  const { facts, slotId, view, publicationId } = props;
   if (view.brand.id !== facts.businessId) return null;
+  if (slotId && publicationId && facts.publications.length >= 200 && !facts.publications.some(p => p.id === publicationId)) {
+    const cursor = facts.publications.at(-1)!.id;
+    return <OlderPublication key={[facts.businessId, publicationId, cursor, facts.asOf].join(':')}
+      {...props} publicationId={publicationId} cursor={cursor} />;
+  }
+  return <DeliveryDetail {...props} />;
+}
+
+// Summary and history use the same descending (created_at, id) cursor. Read beyond
+// the summary only for an explicit task link, and only add its own record.
+function OlderPublication(props: LoopPageProps & { publicationId: string; cursor: string }) {
+  const { facts, publicationId, cursor } = props;
+  const { businessId } = facts;
+  const api = trpc.useUtils().client.growth;
+  const [found, setFound] = useState<GrowthPublication | null>();
+  const read = useEffectEvent((after: string) => api.publications.query({ businessId, cursor: after, limit: 100 }));
+  useEffect(() => {
+    let stopped = false;
+    async function find() {
+      let after = cursor;
+      while (!stopped) {
+        const { rows, nextCursor } = await read(after);
+        const match = rows.find(p => p.id === publicationId);
+        if (match || !nextCursor || nextCursor === after) return match ?? null;
+        after = nextCursor;
+      }
+      return null;
+    }
+    void find().catch(() => null).then(row => { if (!stopped) setFound(row); });
+    return () => { stopped = true; };
+  }, [businessId, cursor, publicationId]);
+  if (found === undefined) return <p role="status">正在核对早期发布记录…</p>;
+  return <DeliveryDetail {...props} facts={found ? { ...facts, publications: [...facts.publications, found] } : facts} />;
+}
+
+function DeliveryDetail(props: LoopPageProps) {
+  const { view, facts, slotId } = props;
+  const key = [facts.businessId, view.platform, view.tab, slotId, props.publicationId, props.scheduleDate, props.readOnly].join(':');
   return <div className={s.view} key={key}>
     {view.tab === 'schedule' ? <Schedule {...props} /> : <Review {...props} />}
   </div>;
@@ -46,6 +85,7 @@ function WorkDialog({ slot, close, initialPlatform, ...props }: LoopPageProps & 
         {slot.direction || '待定方向'} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
       {slot.workItemId
         ? <PublishPanel {...props} initialPlatform={initialPlatform} slot={slot} workItemId={slot.workItemId} />
+        : props.publicationId !== undefined ? <p role="alert">这条发布记录不可用。</p>
         : props.readOnly ? <p>尚未开始，订阅后可以创建作品。</p> : <div className={s.row}>
           <p>还没开始。先选题、写稿，保存后再模拟发布。</p>
           <button type="button" className={s.main} onClick={() => props.open('topics', slot.id)}>就做这条</button>
@@ -78,8 +118,10 @@ function Schedule(props: LoopPageProps) {
   const zone = facts.stage?.timeZone ?? 'UTC';
   const hours = weekly ? [null, ...Array.from({ length: 15 }, (_, index) => index + 8)] : [null];
   return <>
-    {slot && <WorkDialog key={slot.id} {...props} slot={slot} initialPlatform={initialPlatform} close={() => pick(null)} />}
-    {picked && !slot && <p role="status">这条安排已更改或不在当前平台，重新选一条吧。</p>}
+    {slot && <WorkDialog key={slot.id} {...props} publicationId={picked === slotId ? props.publicationId : undefined}
+      slot={slot} initialPlatform={initialPlatform} close={() => pick(null)} />}
+    {picked && !slot && <p role="status">
+      {props.publicationId !== undefined ? '这条发布记录不可用。' : '这条安排已更改或不在当前平台，重新选一条吧。'}</p>}
     {draft && createPortal(<DraftDialog businessId={facts.businessId} day={draft.day} workItemId={draft.workItemId}
       readOnly={props.readOnly} close={saved => {
         editDraft(null);

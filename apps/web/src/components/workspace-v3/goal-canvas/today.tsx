@@ -169,10 +169,12 @@ export function openDayTask(page: LoopPageProps, task: DayTask) {
   const scope = task.platforms.length === 1 ? task.platforms[0] : page.view.platform;
   const slot = task.slotId || 'work-' + task.workId;
   if (task.node === 'start' && !task.workId) return page.open('topics', slot, scope);
-  if (task.node === 'review') return page.open('review', slot, scope);
+  if (task.node === 'review') return page.open('review', slot, scope, null, undefined, task.publicationId ?? '');
   const receipt = task.node === 'publish' || task.node === 'schedule';
-  if (receipt && !(task.simulated && page.facts.independentWorks)) return page.open('schedule', slot, scope);
-  page.open('works', slot, scope, null, receipt ? 'receipt' : 'draft');
+  if (receipt && !(task.simulated && page.facts.independentWorks)) {
+    return page.open('schedule', slot, scope, null, undefined, task.publicationId ?? undefined);
+  }
+  page.open('works', slot, scope, null, receipt ? 'receipt' : 'draft', receipt ? task.publicationId ?? undefined : undefined);
 }
 
 export function dayScope(data: DayList | undefined, scope: PlatformScope) {
