@@ -3,6 +3,8 @@ import { chromium, expect as ui, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
 
+import { confirmationMutation } from '../__tests__/position-confirmation';
+
 const client = `
   import { useSyncExternalStore } from 'react';
   const businessId = 'brand', draftId = 'draft', sessionId = 'session', roundId = 'round';
@@ -31,37 +33,38 @@ const client = `
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => rows)),
     refetch:async () => { readers.forEach(fn => fn()); return answer(rows); },
   });
-  let draft = { draftId, sessionId, roundId, projectId:'project', snapshot: { state:'draft', workflow:{ steps:[{id:'goal',title:'目标'}] },
+  let draft = { draftId, sessionId, roundId, projectId:'project',moduleId:'module', snapshot: { state:'draft', workflow:{ steps:[{id:'goal',title:'目标'}] },
     steps:{goal:{ valid:false,version:3,reviewVersion:7,evidenceIds:[] }} },
     information:{goal:{schema:[{id:'who',title:'目标受众',required:true},{id:'given',title:'已确认'}],
     values:{given:{value:'保留',status:'confirmed',nature:'fact'}}}} };
+  window.requireMore = () => {
+    draft = structuredClone(draft);
+    draft.information.goal.schema.push({id:'extra',title:'下一项',required:true});
+    signal();
+  };
   trpc.opc.read = { useQuery: () => ({
     ...answer(useSyncExternalStore(fn => { readers.add(fn); return () => readers.delete(fn); }, () => draft)),
     isError:useSyncExternalStore(subscribe, () => readError),
     refetch:async () => {
       if (window.anotherPositionWriter) {
         const goal = draft.information.goal;
-        draft = { ...draft, information: {goal: { ...goal, values:{...goal.values, who: { ...goal.values.who, value:'另一窗口的内容' }} }} };
+        draft = { ...draft, snapshot:{...draft.snapshot,steps:{goal:{...draft.snapshot.steps.goal,version:4}}}, information: {goal: { ...goal, values:{...goal.values, who: { ...goal.values.who, value:'另一窗口的内容' }} }} };
       }
       readError = false; signal(); return answer(draft);
     },
   }) };
+  trpc.useUtils = () => ({opc:{read:{
+    cancel:async () => {}, getData:() => draft,
+    setData:(_, next) => { draft = next; readers.forEach(fn => fn()); },
+  }}});
+  ${confirmationMutation}
   trpc.opc.information = {useMutation: () => ({mutateAsync: async input => {
     writes.push(input);
-    if (writes.length === 2 && !window.confirmScenario) throw new Error('unknown');
+    if (writes.length === 2) throw new Error('unknown');
     if (window.holdPositionSave) await new Promise(resolve => { window.finishPositionSave = resolve; });
     draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:{...draft.snapshot.steps.goal,valid:false,version:input.expectedVersion+1}} },
       information:{goal:{ ...draft.information.goal, values:input.values }} };
   }})};
-  let refused = false;
-  trpc.workbench = { execute: { useMutation: () => ({ mutateAsync: async input => {
-    writes.push(input);
-    const state = draft.snapshot.steps.goal;
-    if (input.expectedVersion !== state.version) throw new Error('ARTIFACT_VERSION_CONFLICT');
-    if (input.action === 'confirm' && !refused) { refused = true; throw new Error('unknown'); }
-    const next = input.action === 'save' ? { ...state, body: input.body, version: state.version + 1 } : { ...state, valid:true };
-    draft = { ...draft, snapshot:{ ...draft.snapshot, steps:{goal:next} } };
-  } }) } };
   trpc.user.getEntitlements.useQuery = () => answers({level: 'free'});
 `;
 let browser: Browser;
@@ -90,9 +93,10 @@ async function setup(report: unknown, existing = false) {
 it('starts a real draft without opening a mentor turn, preserves confirmed values and retries the exact save', async () => {
   const { page, errors, reads, close } = await setup(null);
   try {
+    await page.evaluate('window.requireMore()');
     await page.getByLabel('目标受众').fill('刚入门的陶艺爱好者', { timeout: 4000 });
     await ui(page.getByLabel('已确认')).not.toBeEditable();
-    const save = page.getByRole('button', { name: '保存这一步' });
+    const save = page.getByRole('button', { name: '暂存草稿' });
     await save.click();
     await ui(page.getByRole('status')).toContainText('没有确认保存成功');
     await save.click();
@@ -127,6 +131,7 @@ it('restores only the same actor’s unsaved input after tab changes and a faile
   try {
     await page.route('**/api/turn/**', route => route.fulfill({ json: { report: null } }));
     await page.goto(url);
+    await page.evaluate('window.requireMore()');
     const field = page.getByLabel('目标受众');
     const text = '未提交的定位资料';
     await field.fill(text, { timeout: 4000 });
@@ -149,7 +154,7 @@ it('restores only the same actor’s unsaved input after tab changes and a faile
     await page.getByRole('button', { name: '重试' }).click();
     await ui(field).toHaveValue(text);
     expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, location.href, history.state]))).not.toContain(text);
-    await page.getByRole('button', { name: '保存这一步' }).click();
+    await page.getByRole('button', { name: '暂存草稿' }).click();
     await ui(page.getByRole('status')).toContainText('资料已保存');
     expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
     expect(errors).toEqual([]);
@@ -163,9 +168,10 @@ it('does not clear newer typing when an earlier save returns after navigation', 
     await page.route('**/api/turn/**', route => route.fulfill({ json: { report: null } }));
     await page.goto(url);
     await page.evaluate(() => { Object.assign(window, { holdPositionSave: true }); });
+    await page.evaluate('window.requireMore()');
     const field = page.getByLabel('目标受众');
     await field.fill('先保存的内容', { timeout: 4000 });
-    await page.getByRole('button', { name: '保存这一步' }).click();
+    await page.getByRole('button', { name: '暂存草稿' }).click();
     await ui(page.getByRole('button', { name: '保存中…' })).toBeDisabled();
     const navigation = page.getByRole('navigation', { name: '账号页面' });
     await navigation.getByRole('link', { name: '选题' }).click();
@@ -180,20 +186,19 @@ it('does not clear newer typing when an earlier save returns after navigation', 
   } finally { await close(); }
 }, 15000);
 
-it('requires missing details, separates saving from confirming, retries the same confirmation and reopens for edits', async () => {
+it('requires missing details, confirms edits in one request, retries the same confirmation and reopens for edits', async () => {
   const { page, errors, reads, close } = await setup(null);
   try {
-    await page.evaluate(() => { Object.assign(window, { confirmScenario: true }); });
+    await page.evaluate(() => { Object.assign(window, { loseConfirmation: true }); });
     const field = page.getByLabel('目标受众');
     const confirm = page.getByRole('button', { name: '确认这一步' });
-    const save = page.getByRole('button', { name: '保存这一步' });
+    const save = page.getByRole('button', { name: '暂存草稿' });
     await ui(confirm).toBeVisible();
     await ui(page.getByText('请补充「目标受众」')).toHaveCount(0);
     await confirm.click();
     await ui(page.getByText('请补充「目标受众」')).toBeVisible();
     await field.fill('手工爱好者');
-    await ui(confirm).toHaveCount(0);
-    await save.click();
+    await ui(save).toHaveCount(0);
     await ui(page.getByText(/已确认 0 \/ 1 步/)).toBeVisible();
     await confirm.click();
     await ui(page.getByRole('status')).toContainText('没有收到确认结果');
@@ -202,16 +207,14 @@ it('requires missing details, separates saving from confirming, retries the same
     await ui(field).not.toBeEditable();
     await page.getByRole('button', { name: '修改这一步' }).click();
     await field.fill('第一次做陶艺的人');
-    await save.click();
-    await ui(page.getByText(/已确认 0 \/ 1 步/)).toBeVisible();
     await confirm.click();
+    await ui(field).not.toBeEditable();
     await ui(page.getByText(/已确认 1 \/ 1 步/)).toBeVisible();
     const writes = await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites);
-    expect(writes[2]).toMatchObject({ expectedVersion: 4, values: { who: { value: '手工爱好者', status: 'confirmed' } } });
-    expect(writes[3]).toMatchObject({ action: 'save', expectedVersion: 5, projectId: 'project', roundId: 'round' });
-    expect(writes[4]).toMatchObject({ action: 'confirm', expectedVersion: 6, expectedReviewVersion: 7 });
-    expect(writes[5]).toEqual(writes[4]);
-    expect(writes.at(-2)).toMatchObject({ action: 'save', body: expect.stringContaining('第一次做陶艺的人') });
+    expect(writes).toHaveLength(4);
+    expect(writes[1]).toMatchObject({expectedVersion:3,expectedReviewVersion:7,values:{who:{value:'手工爱好者',status:'confirmed'}}});
+    expect(writes[2]).toEqual(writes[1]);
+    expect(writes[3]).toMatchObject({expectedVersion:5,expectedReviewVersion:9,values:{who:{value:'第一次做陶艺的人'}}});
     expect(reads).toEqual(['GET /api/turn/report']);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -220,15 +223,13 @@ it('requires missing details, separates saving from confirming, retries the same
 it('refuses to confirm changed server values the user has not reviewed', async () => {
   const { page, errors, close } = await setup(null);
   try {
-    await page.evaluate(() => { Object.assign(window, { confirmScenario: true }); });
     const field = page.getByLabel('目标受众');
     await field.fill('正在核对的内容');
-    await page.getByRole('button', { name: '保存这一步' }).click();
-    await ui(page.getByRole('status')).toContainText('已保存');
     await page.evaluate(() => { Object.assign(window, { anotherPositionWriter: true }); });
     await page.getByRole('button', { name: '确认这一步' }).click();
     await ui(page.getByRole('status')).toContainText('请核对最新内容');
-    await ui(field).toHaveValue('另一窗口的内容');
+    await ui(field).toHaveValue('正在核对的内容');
+    await ui(page.getByRole('alert')).toContainText('资料版本已变化');
     expect(await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites.length)).toBe(2);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -262,6 +263,24 @@ it('starts the allowed seven-field draft and pastes only unfilled fields into th
     await ui(page.getByLabel('已确认')).toHaveValue('保留');
     const writes = await page.evaluate(() => (window as unknown as { positionWrites: unknown[] }).positionWrites);
     expect(writes).toEqual([expect.objectContaining({ mode: 'manual', registration: 'sim-blank-seven', businessId: null })]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('holds a single confirmation while the server is saving, without an intermediate save button', async () => {
+  const {page, close, errors} = await setup(null);
+  try {
+    await page.evaluate('window.holdConfirm = true');
+    await page.getByLabel('目标受众').fill('刚学习陶艺的人');
+    await page.getByRole('button', {name:'确认这一步'}).click();
+    const pending = page.getByRole('button', {name:'确认中…'});
+    await ui(pending).toBeDisabled();
+    await ui(page.getByLabel('目标受众')).toBeDisabled();
+    await ui(page.getByRole('button', {name:/保存这一步|暂存草稿|确认这一步/})).toHaveCount(0);
+    await pending.evaluate(button => (button as HTMLButtonElement).click());
+    await page.evaluate('window.finishConfirm()');
+    await ui(page.getByRole('status')).toContainText('这一步已确认');
+    expect(await page.evaluate('window.positionWrites.length')).toBe(2);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

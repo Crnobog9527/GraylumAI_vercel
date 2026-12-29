@@ -3,6 +3,7 @@ import { listSessionMinutes, sessionMinutesList } from '../services/opc/sessionM
 import { archiveBusinessInput, archiveBusiness, listBusinesses } from '../services/opc/businessArchive';
 import { attachDraftAccount, draftAttachInput } from '../services/opc/draftAttach';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { opcConfirmStep } from "../services/opc/information";
 import { capturePendingInput, captureResolveInput } from "../services/opc/capture";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -84,6 +85,10 @@ export const opcRouter = router({
     .mutation(({ ctx, input }) => archiveBusiness(ctx.supabaseAdmin, ctx.user.id, input.businessId)),
   capturePending: readProcedure.input(capturePendingInput).mutation(({ ctx, input }) => ctx.opc.capturePending(input)),
   captureResolve: procedure.input(captureResolveInput).mutation(({ ctx, input }) => ctx.opc.captureResolve(input)),
+  confirmStep: procedure.input(opcConfirmStep).mutation(async ({ ctx, input }) => {
+    const result = await ctx.opc.confirmStep(input);
+    return result.ok ? { ok: true as const, draft: dedupeHandoffResults(result.draft) } : result;
+  }),
   information: procedure
     .input(opcInformation)
     .mutation(({ ctx, input }) => ctx.opc.information(input)),

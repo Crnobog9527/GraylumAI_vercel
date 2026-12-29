@@ -40,6 +40,6 @@ export function Existing({ memoryKey, open, fields, importStep, active }: {
       <button type="button" className={s.modify} onClick={() => show(false)}>收起原文</button>
       {text && <button type="button" className={s.modify} onClick={() => remember(memoryKey, '')}>清空粘贴区</button>}
     </div>
-    <small>原文仅在本次工作区内保留。填入后请逐步保存并确认。</small>
+    <small>原文仅在本次工作区内保留。填入后请逐步核对并确认。</small>
   </section>;
 }

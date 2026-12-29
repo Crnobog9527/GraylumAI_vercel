@@ -3,7 +3,7 @@ import { draftReadWithModule } from "./readonlyDraft";
 import {StagingAccessError} from "../turn/settings/stagingErrors";
 import { throwOpcRpcError } from "./contentBindingError";
 import { capturePending, capturePendingInput, captureResolveInput } from "./capture";
-import { opcInformation } from "./information";
+import { opcConfirmStep, opcInformation } from "./information";
 export { opcInformation } from "./information";
 import { z } from "zod";
 import {dataFoundationService} from "./dataFoundation";
@@ -35,6 +35,30 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
     if (r.error?.message === "RUNTIME_ORGANIZER_PENDING") throw new StagingAccessError('RUNTIME_ORGANIZER_PENDING');
     if (r.error) throwOpcRpcError(r.error);
     return r.data;
+  }
+  async function projectDraft(raw: unknown) {
+    return { ...await draftReadWithModule(raw, rpc, sessionActor, admin),
+      runtimeMode: real ? (real.mode === 'production' ? 'production' : 'staging_test') : 'isolated' };
+  }
+  async function confirmStep(input: z.infer<typeof opcConfirmStep>) {
+    // Same user-scoped visibility check as the workbench. SQL binds the module to the actor's positioning project.
+    const visible = await user.from('modules').select('id,active').eq('id', input.moduleId).eq('active', true).single();
+    if (visible.error || visible.data?.id !== input.moduleId) return { ok: false, reason: 'denied' } as const;
+    let raw: unknown;
+    try {
+      raw = await rpc('opc_confirm_step', { p_input: input });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      switch (error.message) {
+        case 'OPC_INFORMATION_CONFLICT': return { ok: false, reason: 'changed' } as const;
+        case 'OPC_INFORMATION_INVALID':
+        case 'OPC_INFORMATION_REQUIRED': return { ok: false, reason: 'invalid' } as const;
+        case 'OPC_BUSINESS_ARCHIVED':
+        case 'OPC_DENIED': return { ok: false, reason: 'denied' } as const;
+        default: throw error;
+      }
+    }
+    return { ok: true, draft: await projectDraft(raw) } as const;
   }
   return {
     ...dataFoundationService(rpc),
@@ -101,8 +125,8 @@ export function opcService(user: SupabaseClient, admin: SupabaseClient, real?:St
       });
       return rpc("opc_topic_consent", { p_draft_id: v.draftId, p_source_version_id: v.sourceVersionId });
     },
-    read: async (draftId: string) => ({...await draftReadWithModule(await rpc("opc_query", {p_draft_id: uuid.parse(draftId)}), rpc, sessionActor, admin),
-      runtimeMode:real?(real.mode==="production"?"production":"staging_test"):"isolated"}),
+    read: async (draftId: string) => projectDraft(await rpc("opc_query", {p_draft_id: uuid.parse(draftId)})),
+    confirmStep,
     start: (value: unknown) => startWithPositioningProfileLimit(value,user,admin,rpc),
     topicDraftRead: (draftId: string, sessionId?: string) => sessionId ?
       rpc("opc_topic_draft_read_session", { p_draft_id: uuid.parse(draftId), p_session_id: uuid.parse(sessionId) }) :

@@ -1,15 +1,17 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { FieldValue } from '@/components/opc/capture-state';
+import type { inferRouterInputs } from '@trpc/server';
+import type { AppRouter } from '@repo/api/src/root';
 
 type Identity = { businessId: string; draftId: string; sessionId: string; roundId: string };
 export function editKey(actor: string, { businessId, draftId, sessionId, roundId }: Identity) {
   return JSON.stringify([actor, businessId, draftId, sessionId, roundId]);
 }
 
-type Edit = { stepId: string; expectedVersion: number; requestId: string; values: Record<string, FieldValue> };
-type Confirmation = { stepId: string; running: boolean; raw: string | null };
+type StepInput = inferRouterInputs<AppRouter>['opc']['confirmStep'];
+type Edit = Omit<StepInput, 'draftId' | 'projectId' | 'sessionId' | 'roundId' | 'moduleId'>;
+type Confirmation = { stepId: string; running: boolean; input: StepInput };
 type Memory = {
   originals: ReadonlyMap<string, string>;
   remember: (key: string, text: string) => void;

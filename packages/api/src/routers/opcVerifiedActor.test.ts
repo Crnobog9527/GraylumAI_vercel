@@ -52,3 +52,24 @@ it('still refuses an account whose email is not verified, before any query', asy
   await expect(f.caller.list()).rejects.toMatchObject({code:'FORBIDDEN'});
   expect(f.calls).toEqual([]);
 });
+
+const confirm = {
+  draftId:id(1), projectId:id(2), roundId:id(3), sessionId:id(4), moduleId:id(9), requestId:id(6), stepId:'goal',
+  expectedVersion:3, expectedReviewVersion:5, upstream:{first:2}, updates:{}, baseline:{},
+  values:{who:{value:'观众',status:'confirmed' as const,nature:'fact' as const}},
+};
+it('sends one actor-bound confirmation and projects the returned draft without another opc read', async () => {
+  const f = fixture(name => name === 'opc_confirm_step' ? draft : {moduleId:id(9), workflow:{}});
+  await expect(f.caller.confirmStep(confirm)).resolves.toMatchObject({ok:true,draft:{draftId:id(1),moduleId:id(9),stepConfirmation:{}}});
+  expect(f.calls.map(call => call.name)).toEqual(['opc_confirm_step','artifact_query']);
+  expect(f.calls[0]?.args).toEqual({p_actor_id:id(9),p_input:confirm});
+  expect(f.getUser).not.toHaveBeenCalled();
+});
+it('rejects unverified, forged and invisible-module writes before the transaction', async () => {
+  const f = fixture(() => draft);
+  const guest = fixture(() => draft, false);
+  await expect(guest.caller.confirmStep(confirm)).rejects.toMatchObject({code:'FORBIDDEN'});
+  await expect(f.caller.confirmStep({...confirm,moduleId:id(8)})).resolves.toEqual({ok:false,reason:'denied'});
+  await expect(f.caller.confirmStep(Object.assign({actorId:id(10)},confirm))).rejects.toBeDefined();
+  expect([...guest.calls,...f.calls]).toEqual([]);
+});
