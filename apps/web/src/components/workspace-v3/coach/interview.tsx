@@ -1,0 +1,114 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { PositionCanvas } from '../position-start/canvas';
+import { QuestionCardView } from '@/components/opc/question-card';
+import { review, type CoachIO, type Identity, type Target } from './model';
+import { useInterview, type Session } from './use-interview';
+import { Notes } from './notes';
+import s from './coach.module.css';
+
+export function CoachStart({ actor, io, created }: {
+  actor: string; io: CoachIO; created: (target: Target) => Promise<void>;
+}) {
+  const lock = useRef(false);
+  const [status, update] = useState('');
+  async function begin() {
+    if (lock.current) return;
+    lock.current = true;
+    update('正在建立…');
+    const key = 'coach:start:' + actor;
+    try {
+      const prior = sessionStorage.getItem(key);
+      const gate = await io.access();
+      if (!gate || gate.actor !== actor || gate.bound) {
+        update(prior ? '请先回到账号列表核对已建立的草稿。' : '当前账号暂不能新建访谈，请检查已有定位和使用权限。');
+        return;
+      }
+      const requestId = prior || crypto.randomUUID();
+      sessionStorage.setItem(key, requestId);
+      const { draftId, businessId } = await io.start({ registration: gate.registration, requestId, mode: 'mentor', businessId: null });
+      await created({ draftId, businessId });
+      sessionStorage.removeItem(key);
+      update('');
+    } catch { update('未确认建稿结果。重试会先核对原请求。'); }
+    finally { lock.current = false; }
+  }
+  return <PositionCanvas current={1} nodes={[<div className={s.panel} key="start">
+    <p>边聊边记下目标、人群和能投入的时间。笔记可以自己改。</p>
+    <button type="button" className={s.primary} disabled={status === '正在建立…'} onClick={begin}>
+      建立访谈草稿 · 不扣积分</button>
+    <p role="status">{status}</p>
+  </div>]} coach={<p>建好草稿后，点「开始对话」再聊。开场和每次回复会消耗积分。</p>} />;
+}
+
+export function Interview({ id, io }: { id: Identity; io: CoachIO }) {
+  const session = useInterview(id, io);
+  if (!session.data) return <div className={s.panel} role="status">{session.problem || '正在核对访谈记录…'}
+    {session.problem && <button type="button" onClick={session.sync}>重新读取</button>}</div>;
+  return <PositionCanvas current={1} interview={session.done ? "confirmed" : "active"} nodes={[<Notes key="notes" session={session} />]}
+    coach={<Dialogue session={session} />} actions={<Composer session={session} />} />;
+}
+
+export function Dialogue({ session }: { session: Session }) {
+  const { data, live, send, edit, disabled, done } = session;
+  const { log, draft, stepId } = data!;
+  const { card, messages } = log;
+  const scroll = useRef<HTMLDivElement>(null);
+  const { ready } = review(draft, stepId);
+  useEffect(() => {
+    const box = scroll.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [messages.length, live]);
+  return <div className={s.dialog}>
+    <div id="coach-dialogue" className={s.log} role="log" aria-label="访谈记录" ref={scroll} tabIndex={0}>
+      {!messages.length && !live && <p>从你做账号最想解决的事聊起。随时可以在笔记里纠正我。</p>}
+      {messages.map(m => <div key={m.seq} className={s.exchange}>
+        {m.text && <p className={s.mine}>{m.text}</p>}
+        <p>{m.seq === card?.sourceSeq && !done && !ready && m.message.endsWith(card.value.question)
+          ? m.message.slice(0, -card.value.question.length) : m.message}</p>
+      </div>)}
+      {live && <div className={s.exchange}>
+        {live.text && <p className={s.mine}>{live.text}</p>}
+        {live.reply && <p>{live.reply}</p>}
+        <small>本轮尚未确认保存</small>
+      </div>}
+      {card && !live && !done && !ready && <div key={card.sourceSeq}>
+        <small>点选即发送，会消耗积分。选「其他」可自己写。</small>
+        <QuestionCardView card={card.value} disabled={disabled || !!edit}
+          onAnswer={(text, index) => send(text, index)} onOther={() => document.getElementById('coach-reply')?.focus()} />
+      </div>}
+    </div>
+  </div>;
+}
+
+function Composer({ session }: { session: Session }) {
+  const { done, edit, data, text, write, disabled, live, busy, problem, blocked, sync, open, send } = session;
+  const started = data!.log.messages.length > 0 || !!live || blocked;
+  const frozen = disabled || !!edit;
+  const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
+  return <div className={s.panel}>
+    <div role="status" className={s.status}>
+      {blocked ? problem : live?.phase || busy || problem}
+      {session.retryable && <button type="button" onClick={session.retry} disabled={!!busy}>
+        用原话重试同一请求 · 消耗积分</button>}
+      {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
+    </div>
+    {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
+      : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>开始对话 · 消耗积分</button>
+      : <>
+        {ready && <div role="status" className={s.update}>七项已齐，请核对笔记。
+          <a href="#coach-confirm">{session.canConfirm ? '去核对并确认' : '查看笔记 · 暂不能确认'}</a>
+        </div>}
+        <textarea id="coach-reply" value={text} rows={3} maxLength={8000} aria-label="给教练的回复"
+          placeholder="说说你的想法，也可以纠正教练" onChange={event => write(event.target.value)} />
+        {text.length > 8000 && <small>保留了两段输入，请分开发送，每次最多 8000 字。</small>}
+        <div className={s.row}>
+          <a href="#coach-notes">{edit ? '回笔记完成修改' : '查看笔记'}</a>
+          <button type="button" className={s.primary} disabled={frozen || !text.trim() || text.length > 8000} onClick={() => send(text)}>
+            发送 · 消耗积分</button>
+        </div>
+      </>}
+  </div>;
+}

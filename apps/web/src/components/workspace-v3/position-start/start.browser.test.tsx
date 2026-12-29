@@ -17,6 +17,7 @@ const client = `
   const signal = () => readers.forEach(fn => fn());
   let readError = false;
   window.failPositionRead = () => { readError = true; signal(); };
+  window.withdrawPosition = () => { rows = []; signal(); };
   window.switchPositionActor = newActor => { actor = newActor; signal(); };
   trpc.user.getUserProfile.useQuery = () => answer({id:useSyncExternalStore(subscribe, () => actor),nickname:'小王'});
   const writes = window.positionWrites = [];
@@ -157,6 +158,7 @@ it('restores only the same actor’s unsaved input after tab changes and a faile
     }, user);
     await switchUser('u2');
     await ui(field).toHaveValue('');
+    expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
     await switchUser('u1');
     await ui(field).toHaveValue(text);
     await page.evaluate(() => (window as unknown as { failPositionRead: () => void }).failPositionRead());
@@ -359,5 +361,34 @@ it.each([['minLength','补充'],['maxLength','精简']])('explains a %s refusal 
     await ui(feedback).toBeInViewport({ ratio: 1 });
     await ui(field).toHaveValue('保留输入');
     expect(await page.evaluate('window.positionWrites.length')).toBe(1);
+  } finally { await close(); }
+}, 15000);
+
+it('stops guarding pasted text once the last step is saved and confirmed', async () => {
+  const { page, close } = await setup(null, true);
+  try {
+    const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.getByLabel('已有定位内容').fill('目标受众：准备学习陶艺的人');
+    await page.getByRole('button', { name: '填入这一步' }).click();
+    expect(await canLeave()).toBe(false);
+    await page.getByRole('button', { name: '确认这一步' }).click();
+    await ui(page.getByText(/已确认 1 \/ 1 步/)).toBeVisible();
+    expect(await canLeave()).toBe(true);
+  } finally { await close(); }
+}, 15000);
+
+it('ignores reverted text and drafts no longer in the account', async () => {
+  const { page, close } = await setup(null);
+  try {
+    const field = page.getByLabel('目标受众');
+    const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await field.fill('临时文字');
+    await field.fill('');
+    expect(await canLeave()).toBe(true);
+    await field.fill('临时文字');
+    expect(await canLeave()).toBe(false);
+    await page.evaluate('window.withdrawPosition()');
+    await ui(field).toHaveCount(0);
+    expect(await canLeave()).toBe(true);
   } finally { await close(); }
 }, 15000);

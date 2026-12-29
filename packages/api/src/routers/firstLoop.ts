@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { z } from 'zod';
+import { coachAccess } from '../services/coachAccess';
 import { TRPCError } from '@trpc/server';
 import { workspaceReview, historyInput, reportInput, startInput, composeInput } from '../services/fusion/workspaceReview';
 import { protectedProcedure, router } from '../trpc';
@@ -14,6 +16,11 @@ const simulation = protectedProcedure.use(async ({ ctx, next }) => {
 });
 
 export const firstLoopRouter = router({
+  coachAccess: protectedProcedure.input(z.object({ businessId: z.string().uuid(), draftId: z.string().uuid() }).strict().optional())
+    .query(({ ctx, input }) => {
+      if (!ctx.hasSupabaseAdminPrivileges || !ctx.supabaseAdmin || ctx.profileId !== ctx.user.id) return null;
+      return coachAccess(ctx.supabaseAdmin, ctx.userScopedSupabase, ctx.user.id, input);
+    }),
   fusionReview: router({
     history: simulation.input(historyInput).query(({ ctx, input }) => ctx.reports.history(input)),
     report: simulation.input(reportInput).query(({ ctx, input }) => ctx.reports.read(input)),

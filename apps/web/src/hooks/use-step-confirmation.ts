@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   isConfirmStepEnvelope, type ConfirmEnvelopeState, type ConfirmStepEnvelope, type Information,
-} from "@/app/(zh-hans)/app/positioning/[draftId]/confirm-envelope";
-import { isDefiniteConfirmConflict } from "@/app/(zh-hans)/app/positioning/[draftId]/confirm-conflict";
+} from "@/components/opc/positioning-report/confirm-envelope";
+import { isDefiniteConfirmConflict } from "@/components/opc/positioning-report/confirm-conflict";
 import { reportPositioningComplete } from "@/lib/analytics/events";
 import {
   sameVisibleStep, stepBody, stepConfirmationValues, visibleStep, withEdits,
