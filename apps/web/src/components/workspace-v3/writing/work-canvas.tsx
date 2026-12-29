@@ -2,7 +2,7 @@
 'use client';
 
 import { displayDate } from '../display-date';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
@@ -27,6 +27,7 @@ type Ready = Props & {
   script: boolean;
   simulatedScript: boolean;
   locked: string;
+  restoreCalendar: RefObject<boolean>;
   reload: () => Promise<unknown>;
 };
 
@@ -34,6 +35,7 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 
 export function WorkCanvas(props: Props) {
   const { workItemId, facts } = props;
+  const restoreCalendar = useRef(false);
   const copy = trpc.growth.workCopy.useQuery({ businessId: facts.businessId, workItemId }, fresh);
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, fresh);
   const reload = () => Promise.all([copy.refetch(), library.refetch()]);
@@ -53,12 +55,17 @@ export function WorkCanvas(props: Props) {
   const versions = item.content.filter(v => v.kind === (script ? 'script' : 'brief'));
   const simulatedScript = script && versions.some(v => v.version === 1 && v.contentAvailable && v.body.startsWith('【模拟脚本】'));
   const manuscript = versions.sort((a, b) => b.version - a.version)[0];
-  const sent = item.publication?.status === 'published' || facts.publications.some(row =>
-    row.workItemId === workItemId && !['cancelled', 'failed'].includes(row.state));
+  const records = facts.publications.filter(row => row.workItemId === workItemId);
+  const published = item.publication?.status === 'published' || records.some(row => !row.simulated && row.state === 'published');
+  const scheduled = records.some(row => row.simulated && row.state === 'pending' && row.simulationScheduled);
+  const sent = published || records.some(row => !['cancelled', 'failed'].includes(row.state));
   const locked = props.readOnly ? '可以查看已保存的作品和历史版本。订阅后可继续创作。'
+    : published && scheduled ? '这条作品已登记发布，另有模拟排期，只能查看。'
+    : scheduled ? '模拟已排，已确认的版本只能查看。'
     : sent ? '这条作品已登记发布，只能查看。'
       : !item.sourceAvailable || manuscript?.contentAvailable === false ? '来源已不可用，不能继续改稿。' : '';
-  return <Editor key={locked} versions={versions} {...props} topic={item.title} locked={locked} manuscript={manuscript ?? null} reload={reload}
+  return <Editor key={locked} restoreCalendar={restoreCalendar} versions={versions} {...props} topic={item.title} locked={locked}
+    manuscript={manuscript ?? null} reload={reload}
     script={script} simulatedScript={simulatedScript} copy={copy.data.copy ?? { version: 0, title: '', description: '' }} />;
 }
 
@@ -118,7 +125,14 @@ function restored(key: string, fallback: Draft): Draft {
 }
 
 function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, versions, manuscript, locked, script,
-  simulatedScript, workItemId, reload }: Ready) {
+  simulatedScript, workItemId, reload, restoreCalendar }: Ready) {
+  // The lock remounts the editor. Transfer focus only if the trigger still owned it.
+  const calendar = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = calendar.current;
+    if (restoreCalendar.current) button?.focus();
+    return () => { restoreCalendar.current = document.activeElement === button; };
+  }, [restoreCalendar]);
   const key = `writing:${facts.businessId}:${workItemId}`;
   const [lastCopy, setLastCopy] = useState<Copy | null>(null);
   const [savedHere, setSavedHere] = useState<Work['content']>([]);
@@ -319,7 +333,7 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
     </div>
     <footer className={c.footer}>
       <small>{progress}</small>
-      <DraftButton businessId={facts.businessId} workItemId={workItemId} day={slot.plannedOn} readOnly={historyOnly} label="日历草案" />
+      <DraftButton picker={calendar} businessId={facts.businessId} workItemId={workItemId} day={slot.plannedOn} readOnly={historyOnly} label="日历草案" />
       {storageIssue && <span role="alert">浏览器未能暂存草稿，请在离开前保存。</span>}
       {issue && <span role="alert">{issue}</span>}
       <small role="status">{saving ? '保存中…' : status}</small>

@@ -7,12 +7,13 @@ import { trpc } from '@/trpc/client';
 import { PLATFORMS } from '../platforms';
 import { PlatformIcon } from '../platform-icon';
 import { CopyFields, Notices, ReviewRow, TimeFields, stamp } from './fields';
+import { FrozenReceipt, recoveryKey, Simulation } from './simulation';
 import { wallValue } from './time';
 import css from './schedule.module.css';
 
 type Props = {
-  businessId: string; workItemId: string; data: ScheduleData; day: string; readOnly?: boolean;
-  close: () => void; refresh: () => void;
+  businessId: string; workItemId: string; data: ScheduleData; day: string; readOnly?: boolean; unavailable?: boolean;
+  onResult: () => void; close: () => void; refresh: () => void;
 };
 type Review = { proposal: ScheduleProposal; previewHash: string; rows: ScheduleRow[]; requestId: string };
 const changed = { version: '平台版本', assets: '素材清单或权限', binding: '账号定位', sources: '共用来源', zone: '时区或时差' };
@@ -55,9 +56,10 @@ function rebase(edit: ScheduleChange, previous: ScheduleChange, current: Schedul
   return { change: { ...current, schedule, overrides }, edited: edited || schedule !== current.schedule };
 }
 
-export function DraftEditor({ businessId, workItemId, data, day, readOnly, close, refresh }: Props) {
+export function DraftEditor({ businessId, workItemId, data, day, readOnly, close, refresh, unavailable, onResult }: Props) {
   const { rows, zone, today } = data;
   const key = 'schedule-draft:' + businessId + ':' + workItemId;
+  const [simulating, setSimulating] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [pending, setPending] = useState(() => savedRequest(key));
   const [selected, select] = useState<string[]>([]);
@@ -175,6 +177,9 @@ export function DraftEditor({ businessId, workItemId, data, day, readOnly, close
     setIssue(keep.length < selected.length ? '部分平台已移除或锁定，请核对剩余平台。' : '');
     return null;
   }
+  if (simulating && !pending && !unavailable) {
+    return <Simulation {...{ businessId, workItemId, data, readOnly, onResult }} back={() => setSimulating(false)} />;
+  }
   return <>
     {pending ? <div className={css.card} role="status">
       <strong>上次保存结果待核</strong>
@@ -190,6 +195,12 @@ export function DraftEditor({ businessId, workItemId, data, day, readOnly, close
         <button disabled={busy} className={css.primary} onClick={() => commit(review)}>确认保存草案</button>
       </footer>
     </> : <>
+      {!unavailable && rows.some(r => r.simulation &&
+        (data.canSimulate || r.simulation.receipt || savedRequest(recoveryKey(businessId, workItemId, r.targetId)))) &&
+        <div className={css.line}>
+          <button disabled={busy || selected.length > 0} onClick={() => setSimulating(true)}>核对模拟排期</button>
+          <span>{selected.length ? '请先保存或取消勾选' : '只核对已保存的草案，不会真实发布'}</span>
+        </div>}
       {!readOnly && <fieldset className={css.bulk} disabled={busy}>
         <legend>统一时间 · {zone}</legend>
         <TimeFields zone={zone} value={common} update={setCommon} />
@@ -208,9 +219,11 @@ export function DraftEditor({ businessId, workItemId, data, day, readOnly, close
             {!locked && <input type="checkbox" checked={checked} aria-label={name}
               onChange={() => select(old => checked ? old.filter(k => k !== id) : [...old, id])} />}
             <PlatformIcon platform={row.platform} size={16} /><strong>{name}</strong>
-            <span>{row.active ? stamp(row.oldSchedule) : '尚无草案'}</span>
+            <span>{row.active ? stamp(row.oldSchedule) : row.simulation?.receipt ? '' : '尚无草案'}</span>
           </label>
-          {checked && !locked ? <Notices row={row} editing /> : <Notices row={row} />}
+          {!unavailable && row.simulation?.receipt && <FrozenReceipt receipt={row.simulation.receipt} />}
+          {row.locked && row.simulation?.receipt?.batch === row.batch ? <small>本批版本已锁定</small>
+            : <Notices row={row} editing={checked && !locked} />}
           {row.active && <div><p>已存标题 · {row.oldOverrides.title === null ? '已清空' : row.oldOverrides.title ?? row.oldSource.title ?? '暂无'}
            </p><p>已存简介 · {row.oldOverrides.description === null ? '已清空' : row.oldOverrides.description ?? row.oldSource.description ?? '暂无'}</p></div>}
           {checked && !locked && <>

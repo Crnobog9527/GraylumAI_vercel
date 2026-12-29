@@ -18,7 +18,7 @@ export function weekRows(facts: Input['facts'], scope: Input['view']['platform']
     const simulated = done && deliveries.some(row => row.receipt?.simulated);
     const status = priorityRow(deliveries)?.status;
     const issue = status === '结果待核' || status === '上次没成功' ? status : null;
-    return { ...slot, issue, published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
+    return { ...slot, issue, scheduled: status === '模拟已排', published: done && !simulated, simulated, done, platforms: deliveries.map(row => row.platform) };
   });
 }
 
@@ -32,14 +32,21 @@ export function weekAgenda({ facts, view }: Input) {
     return { date, items: rows.filter(slot => slot.plannedOn === date) };
   });
   const unfinished = rows.filter(slot => slot.plannedOn < today && !slot.done);
-  const overdue = unfinished.filter(slot => !slot.issue);
+  const overdue = unfinished.filter(slot => !slot.issue && !slot.scheduled);
   const scheduled = rows.filter(slot => slot.plannedOn === today);
   const due = [...unfinished, ...scheduled];
-  const upcoming = rows.find(slot => slot.plannedOn > today && !slot.done);
-  if (upcoming && due.every(slot => slot.done)) due.push(upcoming);
+  const actionable = (slot: typeof rows[number]) => !slot.done && !slot.scheduled;
+  const upcoming = rows.find(slot => slot.plannedOn > today && actionable(slot));
+  if (upcoming && !due.some(actionable)) due.push(upcoming);
   const current = due.slice(0, 3);
   if (scheduled.length && unfinished.length >= 3) current[2] = scheduled[0];
-  return { days, elapsed, overdue, current, currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
+  // Simulations can wait indefinitely. Keep an actionable item visible even when all three rows are occupied.
+  const waiting = current.findIndex(slot => slot.scheduled);
+  if (waiting >= 0 && !current.some(actionable)) {
+    const task = due.find(actionable);
+    if (task) current[waiting] = task;
+  }
+  return { days, elapsed, overdue, current, next: current.find(actionable), currentDone: due.filter(slot => slot.done).length, currentTotal: due.length };
 }
 
 function stageResults({ facts, view }: Input) {
@@ -73,12 +80,11 @@ const timing = (date: string, today: string) => date < today ? monthDay(date) + 
 
 export function WeekRail(props: LoopPageProps) {
   const { facts: { stage, today }, open } = props;
-  const { days, elapsed, current, overdue, currentDone, currentTotal } = weekAgenda(props);
+  const { days, elapsed, current, next, overdue, currentDone, currentTotal } = weekAgenda(props);
   const week = days.flatMap(day => day.items);
   const simulations = week.filter(slot => slot.simulated).length;
   const phase = Math.min(stage?.number ?? 0, phases.length - 1);
   const progress = stageResults(props);
-  const next = current.find(slot => !slot.done);
   return <div className={s.panel}>
     <button type="button" className={s.stage} onClick={() => open('goals')}>
       <small>{stage && elapsed >= 0 && `第 ${elapsed + 1} 天 · `}第 {phase + 1} / 6 段</small>
@@ -101,11 +107,11 @@ export function WeekRail(props: LoopPageProps) {
       {!stage ? <button type="button" onClick={() => open('goals')}>从账号定位开始</button> :
         !current.length ? <p>今天没有必须做的。<button type="button" onClick={() => open('topics')}>去挑选题</button></p> :
           current.map(slot => <button type="button" key={slot.id} data-next={slot === next} className={s.task}
-            onClick={() => open(slot.issue ? 'schedule' : slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
+            onClick={() => open(slot.issue || slot.scheduled ? 'schedule' : slot.done ? 'review' : slot.workItemId ? 'works' : 'topics', slot.id)}>
             <i data-state={slot.published ? 'published' : slot.simulated ? 'simulated' : 'planned'}>{slot.done && <Check size={12} />}</i>
             <span><b>{slotName(slot)}</b>
               <small data-issue={!!slot.issue}>{slot.platforms.map(id => PLATFORMS[id].name).join('、')} · {
-                slot.issue ?? (slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
+                slot.issue ?? (slot.scheduled ? '模拟已排' : slot.published ? '已发布' : slot.simulated ? '已模拟' : timing(slot.plannedOn, today))}</small>
               {slot.issue ? <strong data-issue="true">{slot.issue === '结果待核' ? '去核对' : '去处理'}</strong>
                 : slot === next && <strong>{slot.workItemId ? '接着做' : '定选题'}</strong>}
             </span>
@@ -118,9 +124,12 @@ export function WeekRail(props: LoopPageProps) {
       <div className={s.days}>{days.map(({ date, items }) => {
         const done = items.length > 0 && items.every(slot => slot.done);
         const state = !items.length ? 'empty' : !done ? 'planned' : items.some(slot => slot.simulated) ? 'simulated' : 'published';
-        const count = drafts.filter(d => d.day === date).length;
+        const events = drafts.filter(d => d.day === date);
+        const count = events.length;
+        const simulations = events.filter(e => e.status).length;
         const plan = state === 'empty' ? '没有安排' : state === 'published' ? '已发布' : state === 'simulated' ? '已模拟' : items.length + ' 条安排';
-        const status = count ? (items.length ? plan + ' · ' : '') + count + ' 份草案' : plan;
+        const status = [items.length || !count ? plan : '', count > simulations && (count - simulations) + ' 份草案',
+          simulations > 0 && simulations + ' 条模拟排期'].filter(Boolean).join(' · ');
         return <button key={date} type="button" aria-label={displayDate(date) + ' · ' + status} title={monthDay(date) + status}
           aria-current={date === today ? 'date' : undefined}
           onClick={() => open('schedule', items.length === 1 ? items[0].id : null, undefined, date)}>

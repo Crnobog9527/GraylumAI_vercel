@@ -11,6 +11,7 @@ import { positionView, positionResult, type PositionCommand, type positionInput,
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { transitionResult, type TransitionCommand } from '../../shared/growth/transition';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
+import { scheduleDraftsOn } from '../firstLoopAccess';
 import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
@@ -124,7 +125,9 @@ export async function readStageReceipts(db: Db, actor: string, input: z.output<t
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
+  const { data, error } = scheduleDraftsOn()
+    ? await db.rpc('growth_schedule_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null })
+    : await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
   if (!parsed?.success) throw refused('growth_summary', error);
   return parsed.data;
@@ -347,7 +350,8 @@ export async function confirmTransition(db: Db, actor: string, input: Transition
 
 /** Schedule v1 stays separate from the existing growth v1 payloads. */
 export async function scheduleCall<T>(db: Db, actorId: string, call:
-  'growth_schedule_read' | 'growth_schedule_preview' | 'growth_schedule_save' | 'growth_schedule_receipt',
+  'growth_schedule_read' | 'growth_schedule_preview' | 'growth_schedule_save' | 'growth_schedule_receipt' |
+  'growth_confirm_target' | 'growth_schedule_result',
   input: object, output: z.ZodType<T>) {
   const { data, error } = await db.rpc(call, { a: actorId, p: input });
   const parsed = error ? null : output.safeParse(data);

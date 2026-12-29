@@ -65,11 +65,12 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
       const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
       const live = latestLive(records);
       const practice = records.find(pub => pub.simulated && pub.state === 'published');
-      const status = live ? '已发布' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
+      const scheduled = records.some(pub => pub.state === 'pending' && pub.simulated && pub.simulationScheduled);
+      const status = live ? '已发布' : scheduled ? '模拟已排' : practice ? '已模拟' : records.some(pub => pub.state === 'failed') ? '上次没成功'
         : records.some(pub => pub.state === 'pending' || pub.state === 'unknown') ? '结果待核' : '未发布';
       const posts = live && !results ? view.brand.works.find(w => w.id === source.workItemId)?.publications
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
-      return { source, platform, status, practice, live, posts, current: live && resultFor(live) };
+      return { source, platform, status, practice, scheduled, live, posts, current: live && resultFor(live) };
     }));
   const [lockedKey, lock] = useState<string>();
   const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
@@ -86,8 +87,9 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
     <section className={r.works}>
       <h3>每条作品</h3>
       {!rows.length && <p>当前计划还没有作品。</p>}
-      {rows.map(({ source, platform, status, practice, live, posts, current }) => <div className={r.item} key={source.id + platform}>
+      {rows.map(({ source, platform, status, practice, scheduled, live, posts, current }) => <div className={r.item} key={source.id + platform}>
         <div><strong>{slotName(source)}</strong><small>{PLATFORMS[platform].name} · 计划 {displayDate(source.plannedOn)} · {status}</small></div>
+        {live && scheduled && <small>另有模拟排期</small>}
         {live && practice && <small>另有一次模拟</small>}
         {live && results && <strong>{current ? reachLabel(current) : props.pending ? '读取中…' : '暂时无法读取'}</strong>}
         {live && !results && <strong>{posts?.length && posts.every(post => post.reach !== null)

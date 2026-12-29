@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs';
 import { read } from '../runtime-view-perf/local-db.mjs';
 
 // These migrations redefine the handoff and erasure functions. Resolve by name while numbers are provisional.
-function replay(names) {
+export function replay(names) {
   const files = readdirSync(new URL('../../migrations/', import.meta.url));
   return names.map(name => {
     const matches = files.filter(file => /^\d{4}_/.test(file) && file.slice(5) === name + '.sql');

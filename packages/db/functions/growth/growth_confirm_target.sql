@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_confirm_target(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; w uuid:=(p->>'workItemId')::uuid; t growth_work_targets; v growth_platform_versions;
- done jsonb; pid uuid; at_time timestamptz; zone_name text; local_at timestamp; action text:=p->>'kind';
+ d growth_schedule_drafts; reviewed jsonb; done jsonb; pid uuid; at_time timestamptz; zone_name text; local_at timestamp; action text:=p->>'kind';
 BEGIN
  IF p-ARRAY['workItemId','businessId','requestId','manifestRevision','targetId','targetRevision','selectedId','batch','kind','schedule']<>'{}'
   OR action IS NULL OR action NOT IN ('schedule','submit') OR (action='schedule')<>(p?'schedule')
@@ -30,7 +30,22 @@ BEGIN
  IF v.status<>'final' OR cardinality(growth_review_fields(v))>0 OR v.binding_id<>t.binding_id OR v.form<>t.form OR growth_platform_allowed(a,v.id) IS NOT TRUE
   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  PERFORM growth_require_media(t,v.assets);
- IF action='schedule' THEN
+ -- A direct simulation must not silently consume, or bypass, an unreviewed calendar draft.
+ SELECT * INTO d FROM growth_schedule_drafts dr WHERE dr.target_id=t.id AND dr.batch<=t.batch AND dr.state='active'
+  AND NOT EXISTS(SELECT FROM growth_target_snapshots s WHERE s.target_id=t.id AND s.batch>=dr.batch)
+  ORDER BY dr.batch DESC LIMIT 1 FOR UPDATE;
+ IF d.id IS NOT NULL OR p->'schedule'?'draftId' THEN
+  IF action<>'schedule' OR d.id IS NULL OR d.batch<>t.batch OR NOT growth_schedule_visible(a,b,w)
+   OR growth_session_read_source(a,t.target_session_id) IS NULL
+  THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  zone_name:=growth_schedule_zone(a,b);
+  reviewed:=growth_schedule_inspect(t,zone_name);
+  IF reviewed#>>'{simulation,preview,draftId}' IS DISTINCT FROM d.id::text
+   OR p->'schedule' IS DISTINCT FROM jsonb_build_object('draftId',d.id,'revision',d.revision,'token',reviewed->'token')
+  THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  local_at:=d.local_day+d.local_time;
+  at_time:=d.instant;
+ ELSIF action='schedule' THEN
   zone_name:=p#>>'{schedule,zone}';
   IF jsonb_typeof(p->'schedule') IS DISTINCT FROM 'object' OR (p->'schedule')-ARRAY['zone','local','utc']<>'{}'
    OR coalesce(p#>>'{schedule,utc}','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z$'
@@ -44,13 +59,19 @@ BEGIN
   END;
   IF at_time<=clock_timestamp() OR at_time AT TIME ZONE zone_name<>local_at THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  END IF;
+ IF action='schedule' AND (at_time IS NULL OR at_time<=clock_timestamp()
+  OR cardinality(growth_schedule_conflicts(t,at_time))>0)
+ THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  INSERT INTO growth_publications(actor_id,business_id,work_item_id,platform,content_version_id,copy_version_id,source,
   simulated,auto_match,state,simulation_batch)
  VALUES(a,b,w,t.platform,v.shared_body_id,v.shared_copy_id,'manual',true,false,'pending',t.batch) RETURNING id INTO pid;
  INSERT INTO growth_target_snapshots(actor_id,business_id,work_item_id,account_project_id,platform,target_id,platform_version_id,
-  target_revision,manifest_revision,batch,publication_id,request_id,kind,local_time,zone,scheduled_at)
+  target_revision,manifest_revision,batch,publication_id,request_id,kind,local_time,zone,scheduled_at,draft_id,draft_revision)
  VALUES(a,b,w,t.account_project_id,t.platform,t.id,v.id,t.revision,(p->>'manifestRevision')::int,t.batch,pid,
-  (p->>'requestId')::uuid,action,local_at,zone_name,at_time);
+  (p->>'requestId')::uuid,action,local_at,zone_name,at_time,d.id,d.revision);
+ IF d.id IS NOT NULL THEN
+  UPDATE growth_schedule_drafts SET state='consumed',updated_at=clock_timestamp() WHERE id=d.id;
+ END IF;
  UPDATE growth_work_targets SET revision=revision+1 WHERE id=t.id;
  RETURN growth_work_finish(a,p,'confirm_target',jsonb_build_object('publicationId',pid),ARRAY[t.account_project_id,v.id,v.brand_version_id,pid]);
 END $function$;

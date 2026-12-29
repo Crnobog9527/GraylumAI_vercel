@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.growth_target_receipt(a uuid, b uuid, pid uuid
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE s growth_target_snapshots; g growth_publications; v growth_platform_versions;
+DECLARE s growth_target_snapshots; g growth_publications; v growth_platform_versions; d growth_schedule_drafts;
 BEGIN
  SELECT * INTO s FROM growth_target_snapshots WHERE actor_id=a AND business_id=b AND publication_id=pid;
  IF NOT FOUND OR NOT publish_monitor_actor_open(a)
@@ -16,6 +16,12 @@ BEGIN
  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT * INTO STRICT g FROM growth_publications WHERE id=pid;
  SELECT * INTO STRICT v FROM growth_platform_versions WHERE id=s.platform_version_id;
+ IF s.draft_id IS NOT NULL THEN
+  SELECT * INTO d FROM growth_schedule_drafts WHERE id=s.draft_id AND target_id=s.target_id AND batch=s.batch
+   AND state='consumed' AND revision=s.draft_revision;
+  IF d.overrides?'title' THEN v.title:=d.overrides->>'title'; END IF;
+  IF d.overrides?'description' THEN v.description:=coalesce(d.overrides->>'description',''); END IF;
+ END IF;
  RETURN jsonb_build_object('publicationId',pid,'snapshotId',s.id,'revision',g.revision,'simulated',true,
   'platform',s.platform,'accountId',s.account_project_id,'workItemId',s.work_item_id,'targetId',s.target_id,
   'batch',s.batch,'versionId',v.id,'form',v.form,'kind',s.kind,'state',g.state,
@@ -23,7 +29,7 @@ BEGIN
   'cancelRequestedAt',g.cancel_requested_at,'resolvedAt',g.outcome_at,
   'lockReason',CASE WHEN g.state='published' THEN 'published' WHEN g.state IN ('unknown','pending')
    THEN CASE WHEN g.cancel_requested_at IS NOT NULL THEN 'cancelling' ELSE g.state END END)
-  || CASE WHEN growth_platform_allowed(a,v.id) IS TRUE THEN jsonb_build_object(
+  || CASE WHEN (s.draft_id IS NULL OR d.id IS NOT NULL) AND growth_platform_allowed(a,v.id) IS TRUE THEN jsonb_build_object(
    'bindingId',v.binding_id,'brandId',v.brand_version_id,'body',v.body,'title',v.title,'description',v.description,
    'assets',v.assets,'sharedBodyId',v.shared_body_id,'sharedCopyId',v.shared_copy_id)
   ELSE jsonb_build_object('contentUnavailable',true) END;

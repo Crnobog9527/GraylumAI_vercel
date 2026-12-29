@@ -12,8 +12,23 @@ const shell = `
   const businessId = '${businessId}', workItemId = '${workItemId}', title = '秋天怎么给薄荷换盆', today = '2032-11-07';
   const stage = { startsOn: '2032-11-04', timeZone: 'America/New_York', number: 1 };
   const slot = { id:'${slotId}', workItemId, title, revision: 1, plannedOn: today, state:'taken', platforms:['instagram','x'] };
+  const summaryWatchers = new Set();
   const read = trpc.growth.summary.useQuery;
-  trpc.growth.summary.useQuery = p => answer({...read(p).data, today, stage, daysFrom: stage.startsOn, slots:[slot]});
+  trpc.growth.summary.useQuery = p => {
+    const [,update]=useSummaryState(0);
+    summaryWatchers.add(update);
+    const publications=['instagram','x'].map(result).filter(Boolean).map(r=>({
+      id:r.publicationId,workItemId,platform:r.platform,simulated:true,state:r.state,
+      simulationScheduled:r.state==='pending'&&!r.cancelRequestedAt?true:undefined,
+    }));
+    if(location.search.includes('live=1')) publications.push({
+      id:'live-ig',workItemId,platform:'instagram',simulated:false,state:'published',publishedAt:today+'T15:00:00Z',
+    });
+    const slots=[slot];
+    if(location.search.includes('next=1')) slots.push({...slot,id:'next',workItemId:'next',title:'春天怎么种香菜',platforms:['x']});
+    const goals = slot.platforms.map(platform=>({platform,positioningVersionId:'current',weeks:[100,200,300,400]}));
+    return answer({...read(p).data,today,stage:{...stage,planRevision:1},goals,daysFrom:stage.startsOn,slots,publications});
+  };
   const item = { title, workItemId, contentType:'image_text', sourceAvailable:true, archived:false, deleted:false, content:[] };
   trpc.opc.library.useQuery = () => answer({businesses:[{businessId, accounts:[{items:[item]}]}]});
   trpc.growth.workCopy = {useQuery: () => answer({copy:null})};
@@ -26,7 +41,24 @@ const responses = `
     oldOverrides:{}, oldSchedule:empty,oldSource:{title,description:'薄荷'},source:{title,description:'薄荷'},
     missing:i?['time']:['slides','time'],conflicts:[]
   }));
-  const query = ({workItemId:w,from,to}) => ({
+  const sim = location.search.includes('simulate=1');
+  const result = id => JSON.parse(sessionStorage.getItem('receipt:'+id)||'null');
+  const simulationRows = () => rows().map(r=>{
+    const receipt=result(r.targetId);
+    const ready=r.platform!=='instagram'||!location.search.includes('missing=1');
+    const wall={ day:today, time:r.platform==='x'?'11:20':'10:35',offset:-300 };
+    return {...r,version:2,revision:1,batch:1,active:!receipt,locked:!!receipt,oldSchedule:wall,schedule:wall,
+      oldOverrides:{title:'薄荷换盆'},overrides:{title:'薄荷换盆'},missing:ready?[]:['slides'],
+      simulation:{receipt,preview:!receipt&&ready?{draftId:r.platform,selectedId:'source',targetRevision:2,
+        body:'等盆土稍干再浇水',assets:r.platform==='x'?0:2,form:r.platform==='x'?'article':'image_text'}:null}};
+  });
+  const query = ({workItemId:w,from,to}) => sim ? ({
+    today,zone:stage.timeZone,works:[{workItemId,title}],next:null,rows:w?simulationRows():[],canSimulate:!location.search.includes('readOnly=1'),
+    events:simulationRows().filter(()=>today>=from&&today<to).map(r=>({
+      targetId:r.targetId,title,workItemId,platform:r.platform,...r.oldSchedule,conflicts:[],
+      status:r.simulation.receipt?.state,publicationId:r.simulation.receipt?.publicationId
+    }))
+  }) : ({
     today,zone:stage.timeZone,works:[{workItemId,title}],next:null,rows:w ? rows():[],
     events:rows().filter(r=>r.active && r.oldSchedule.day>=from && r.oldSchedule.day<to).map(r=>({
       targetId:r.targetId,title,workItemId,platform:r.platform,...r.oldSchedule,conflicts:[]
@@ -47,7 +79,8 @@ const responses = `
     window.readFailed = mode==='offline';
     if(!window.readFailed) sessionStorage.rows=JSON.stringify(rows().map(r=>r.platform!=='instagram'?r:{
       ...r,active:mode!=='discard',revision:r.revision+1,oldZone:stage.timeZone,
-      oldSchedule:mode==='discard'?empty:{day:mode==='start'?today:'2032-11-08',time:'12:30',offset:-300}
+      oldOverrides:mode==='fold'?{title:'窗台上的薄荷'}:{},
+      oldSchedule:mode==='fold'?{day:today,time:'01:30',offset:-240}:mode==='discard'?empty:{day:mode==='start'?today:'2032-11-08',time:'12:30',offset:-300}
     }));
     watchers.forEach(fn=>fn(n=>n+1));
   };
@@ -64,7 +97,30 @@ const responses = `
     if(location.search.includes('lost'))throw Error('offline');
     return {workItemId};
   });
-  trpc.useUtils=()=>({growth:{scheduleRead:{invalidate:async()=>watchers.forEach(fn=>fn(n=>n+1))},
+  trpc.growth.scheduleConfirm=mutation(async p=>{
+    const log=JSON.parse(sessionStorage.sent||'[]');
+    sessionStorage.sent=JSON.stringify([...log,p]);
+    const r=simulationRows().find(r=>r.targetId===p.targetId);
+    const undelivered=location.search.includes('undelivered=1');
+    if (undelivered && p.targetId==='x' && !log.some(m=>m.targetId==='x')) throw Error('GROWTH_UNAVAILABLE');
+    const publicationId='sim-'+p.targetId;
+    const receipt={publicationId,workItemId,platform:p.targetId,targetId:p.targetId,batch:1,
+      kind:'schedule',state:'pending',lockReason:'pending',title:r.overrides.title,description:r.source.description,
+      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,
+      scheduledAt:new Date(today+'T'+r.schedule.time+':00-05:00').toISOString(),
+      assets:Array.from({length:r.simulation.preview.assets},(_,i)=>({order:i+1}))};
+    sessionStorage.setItem('saved:'+p.requestId,JSON.stringify(receipt));
+    if (p.targetId==='x' && !undelivered) throw Error('offline');
+    sessionStorage.setItem('receipt:'+p.targetId,JSON.stringify(receipt));
+    return {publicationId};
+  });
+  trpc.useUtils=()=>({growth:{summary:{invalidate:async()=>summaryWatchers.forEach(fn=>fn(n=>n+1))},scheduleResult:{fetch: async p=>{
+    sessionStorage.checked=p.requestId;
+    const saved=sessionStorage.getItem('saved:'+p.requestId);
+    if(!saved)return null;
+    sessionStorage.setItem('receipt:'+p.targetId,saved);
+    return JSON.parse(saved);
+  }},scheduleRead:{invalidate:async()=>watchers.forEach(fn=>fn(n=>n+1))},
     scheduleReceipt:{fetch:async p=>{
       if(location.search.includes('revoked'))throw Error('GROWTH_NOT_FOUND');
       return p.requestId===sessionStorage.result?{workItemId}:null;
@@ -78,7 +134,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-it('week, calendar, work, explicit fold choice, review without posting, recovery and keyboard close', async () => {
+it('week, calendar, work, explicit fold choice, review without posting and keyboard close', async () => {
   const { page, errors, close } = await openTab(browser, html, { summary, width:1280, height:860 });
   try {
     const path = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=';
@@ -108,7 +164,17 @@ it('week, calendar, work, explicit fold choice, review without posting, recovery
     await check(dialog).toContainText('窗台上的薄荷');
     await page.keyboard.press('Escape');
     await check(dialog).toHaveCount(0);
-    await page.goto(path + 'schedule&lost=1');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('recovers a lost draft save from the calendar after reload', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary, width:1280, height:860 });
+  try {
+    const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
+    const dialog = page.getByRole('dialog',{name:'日历草案'});
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=schedule&lost=1');
+    await page.evaluate("window.cardChange('fold')");
     await page.getByRole('button',{name:/草案 · 01:30 · Instagram/}).first().click();
     await dialog.getByRole('checkbox',{name:'Instagram'}).check();
     await click('重置标题');
@@ -242,6 +308,163 @@ it('normalizes padded inherited text and keeps keyboard focus when saving to a d
     await check(dialog).toHaveCount(0);
     await check(page.getByRole('button',{name:/11月7日 · 选作品/})).toBeFocused();
     expect(await page.evaluate(()=>JSON.parse(sessionStorage.rows)[0].oldSchedule.day)).toBe('2032-11-08');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+
+const simulationUrl = ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=works&slot=' + slotId + '&simulate=1';
+async function simulationTab() {
+  const tab = await openTab(browser, html, { summary, width:1280, height:860 });
+  const click = (name: string) => tab.page.getByRole('button',{name,exact:true}).click();
+  const open = async () => { await click('日历草案'); await click('核对模拟排期'); };
+  const dialog = tab.page.getByRole('dialog');
+  const confirmBoth = async () => {
+    await open();
+    await dialog.getByLabel('模拟排期 Instagram').check();
+    await dialog.getByLabel('模拟排期 X').check();
+    await click('确认模拟排期（2）');
+    await check(dialog).toContainText('确认结果待核');
+  };
+  return {...tab, click, open, dialog, confirmBoth};
+}
+
+it('disables missing media and requires explicit selection', async () => {
+  const { page, errors, close, open, dialog } = await simulationTab();
+  try {
+    await page.goto(simulationUrl + '&missing=1');
+    await open();
+    await check(dialog).toContainText('请核对图片');
+    await check(dialog.getByRole('checkbox')).toHaveCount(1);
+    await check(dialog.getByRole('button',{name:'确认模拟排期（0）'})).toBeDisabled();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('confirms only selected ready drafts with distinct request IDs and frozen assets', async () => {
+  const { page, errors, close, open, dialog, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl);
+    await open();
+    await check(dialog).toContainText('不会真实发布');
+    await check(dialog).toContainText('薄荷换盆');
+    await dialog.getByLabel('模拟排期 Instagram').check();
+    await check(dialog.getByRole('button',{name:'确认模拟排期（1）'})).toBeEnabled();
+    await dialog.getByLabel('模拟排期 X').check();
+    expect(await page.evaluate(()=>sessionStorage.sent)).toBeUndefined();
+    await click('确认模拟排期（2）');
+    await check(dialog).toContainText('模拟已排');
+    await check(dialog).toContainText('确认结果待核');
+    await dialog.locator('summary').filter({hasText:'查看回执'}).click();
+    await check(dialog).toContainText('确认时附带 2 份素材');
+    await check(dialog).toContainText('2032-11-07T15:35:00.000Z');
+    const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].requestId).not.toEqual(sent[1].requestId);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('recovers just the lost response after reload even in read-only mode', async () => {
+  const { page, errors, close, confirmBoth, open, dialog, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl);
+    await confirmBoth();
+    const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
+    await page.reload();
+    await open();
+    await check(dialog.getByRole('checkbox')).toHaveCount(0);
+    await page.goto(simulationUrl + '&readOnly=1');
+    await open();
+    await check(dialog.getByRole('button',{name:/确认模拟排期/})).toHaveCount(0);
+    await click('按原请求查回 X');
+    await check(dialog.getByText(/模拟已排 · 第 1 批/)).toHaveCount(2);
+    expect(await page.evaluate(()=>sessionStorage.checked)).toBe(sent.find((p:{targetId:string})=>p.targetId==='x').requestId);
+    expect(await page.evaluate(()=>JSON.parse(sessionStorage.sent))).toEqual(sent);
+    await click('关闭草案');
+    await check(page.getByRole('region',{name:'今天的安排'})).toContainText('模拟已排');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('keeps simulated schedules consistent across the work list, today and calendar', async () => {
+  const { page, errors, close, confirmBoth, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl + '&next=1');
+    await confirmBoth();
+    await click('按原请求查回 X');
+    await click('关闭草案');
+    const today = page.getByRole('region',{name:'今天的安排'});
+    await check(today).toContainText('模拟已排');
+    await check(today.getByRole('button',{name:/春天怎么种香菜/})).toContainText('接着做');
+    await check(page.getByRole('button',{name:'日历草案',exact:true})).toBeFocused();
+    await click('回到作品列表');
+    const work = page.getByRole('main').getByRole('button',{name:/秋天怎么给薄荷换盆/}).first();
+    await check(work).toContainText('模拟已排');
+    await check(work).not.toContainText('待核对');
+    await page.goto(simulationUrl.replace('tab=works','tab=schedule'));
+    await check(page.getByRole('button',{name:/模拟已排 · 11:20 · X/}).first()).toBeVisible();
+    const rail = page.getByRole('region',{name:'今天的安排'});
+    await check(rail).toContainText('模拟已排');
+    await check(rail).not.toContainText('去核对');
+    await check(page.getByRole('button',{name:/秋天怎么给薄荷换盆 · 模拟已排/}).first()).toBeVisible();
+    await check(page.getByRole('button',{name:/秋天怎么给薄荷换盆 · 结果待核/})).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('retries only an undelivered request with its exact original input and explicit consent', async () => {
+  const { page, errors, close, confirmBoth, click, open, dialog } = await simulationTab();
+  try {
+    await page.goto(simulationUrl + '&undelivered=1');
+    await confirmBoth();
+    await page.reload();
+    await open();
+    await check(dialog.getByRole('button',{name:'按原请求重试 X'})).toHaveCount(0);
+    await click('按原请求查回 X');
+    await check(dialog).toContainText('暂未查到结果');
+    const sent = await page.evaluate(()=>JSON.parse(sessionStorage.sent));
+    expect(sent).toHaveLength(2);
+    await click('按原请求重试 X');
+    await check(dialog.getByText(/模拟已排 · 第 1 批/)).toHaveCount(2);
+    expect(await page.evaluate(()=>JSON.parse(sessionStorage.sent))).toEqual([...sent, sent.find((p:{targetId:string})=>p.targetId==='x')]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('labels simulated slots in the weekly goal card without crediting a publication', async () => {
+  const { page, errors, close, confirmBoth, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl);
+    await confirmBoth();
+    await click('按原请求查回 X');
+    await click('关闭草案');
+    await page.goto(simulationUrl.replace('tab=works','tab=goals').replace('&slot=' + slotId,''));
+    const coach = page.getByRole('region',{name:'AI 教练'});
+    const card = coach.getByRole('button',{name:/秋天怎么给薄荷换盆/});
+    await check(card).toContainText('模拟已排',{timeout:1200});
+    await check(coach).toContainText('已登记发布 0 / 1 条');
+    await card.click();
+    await check(page.getByRole('button',{name:/模拟已排 · 11:20 · X/}).first()).toBeVisible({timeout:1200});
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('keeps a live post visible alongside a scheduled simulation on the same platform', async () => {
+  const { page, errors, close, confirmBoth, click } = await simulationTab();
+  try {
+    await page.goto(simulationUrl);
+    await confirmBoth();
+    await click('按原请求查回 X');
+    await click('关闭草案');
+    await check(page.getByText('模拟已排，已确认的版本只能查看。')).toBeVisible();
+    await page.goto(simulationUrl + '&live=1');
+    await check(page.getByText('这条作品已登记发布，另有模拟排期，只能查看。')).toBeVisible();
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=review&simulate=1&live=1');
+    await check(page.getByText(/Instagram · 计划 .* · 已发布/)).toBeVisible();
+    await check(page.getByText('另有模拟排期', { exact: true })).toBeVisible();
+    await check(page.getByText(/X · 计划 .* · 模拟已排/)).toBeVisible();
+    await check(page.getByRole('button', { name: '查看单条复盘' })).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

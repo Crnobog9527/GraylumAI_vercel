@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import {randomUUID} from 'node:crypto';
-import {positionAndWorkSql} from './replay.mjs';
+import {positionAndWorkSql} from '../schedule-drafts/replay.mjs';
 import assert from 'node:assert/strict';
 import {rpc} from '../erasure-b2a/cases.mjs';
 import {erase} from '../content-erasure/cases.mjs';

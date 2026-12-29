@@ -99,7 +99,7 @@ describe('growth router', () => {
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
       'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
       'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
-      'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleSave', 'growth.settleTry',
+      'growth.scheduleConfirm', 'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleResult', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
       'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt',
       'growth.transitionConfirm', 'growth.transitionDetail', 'growth.workCopy']);
@@ -461,7 +461,31 @@ it('protects the draft routes, including lookups after membership lapses', async
       { changes: [{ ...input.changes[0], ready: true }] }]) {
       await expect(f.caller.scheduleSave({ ...input, ...patch })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     }
+    const calendar = fixture();
+    await expect(calendar.caller.summary({ businessId: query.businessId })).resolves.toMatchObject(summary);
+    expect(calendar.growthCalls()).toEqual([{ client: 'admin', name: 'growth_schedule_summary',
+      args: { a: id(1), b: query.businessId, p_from: null } }]);
+    const recovery = { ...write, workItemId: id(7), targetId: id(8) };
+    const command = { ...recovery, manifestRevision: 2, selectedId: id(10), targetRevision: 1, batch: 1,
+      confirmed: true as const, schedule: { draftId: id(9), token: 'a'.repeat(64), revision: 1 } };
+    await expect(f.caller.scheduleConfirm(command)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    vi.stubEnv('WORKSPACE_SCHEDULE_SIMULATION', '1');
+    const ack = { publicationId: id(12) };
+    const enabled = fixture({ reply: { data: ack, error: null } });
+    for (const patch of [{ confirmed: false }, { kind: 'submit' }, { mediaReady: true },
+      { actorId: id(9) }, { schedule: { ...command.schedule, utc: '2031-01-01T00:00:00Z' } }]) {
+      await expect(enabled.caller.scheduleConfirm({ ...command, ...patch } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    await expect(fixture({ listed: false }).caller.scheduleConfirm(command)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(fixture({ signedIn: false }).caller.scheduleResult(recovery)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(enabled.caller.scheduleConfirm(command)).resolves.toEqual(ack);
+    const { confirmed, ...payload } = command;
+    expect(confirmed).toBe(true);
+    expect(enabled.growthCalls()).toEqual([{ client: 'admin', name: 'growth_confirm_target', args: { a: id(1), p: { ...payload, kind: 'schedule' } } }]);
     mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.scheduleConfirm(command)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    vi.stubEnv('WORKSPACE_SCHEDULE_SIMULATION', '0');
+    await expect(fixture({ reply: { data: null, error: null } }).caller.scheduleResult(recovery)).resolves.toBeNull();
     await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const lookup = { ...write, workItemId: id(7) };
     await expect(fixture({ reply: { data: null, error: null } }).caller.scheduleReceipt(lookup)).resolves.toBeNull();

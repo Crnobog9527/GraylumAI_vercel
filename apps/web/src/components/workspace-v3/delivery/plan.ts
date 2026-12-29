@@ -111,7 +111,7 @@ export function decision(facts: GrowthSummary, pub: GrowthPublication, target: S
 }
 
 /** A pending write or existing publication must never offer another simulation. */
-export function deliveryRows(facts: GrowthSummary, slot: Slot, scope: PlatformScope) {
+export function deliveryRows(facts: Pick<GrowthSummary, 'publications'>, slot: Slot, scope: PlatformScope) {
   return slot.platforms.filter(p => scope === 'all' || p === scope).map(platform => {
     const records = slot.workItemId
       ? facts.publications.filter(p => p.workItemId === slot.workItemId && p.platform === platform) : [];
@@ -119,14 +119,15 @@ export function deliveryRows(facts: GrowthSummary, slot: Slot, scope: PlatformSc
       ?? records.find(p => p.state === 'published' && !p.simulated)
       ?? records.find(p => p.state === 'published')
       ?? records.find(p => p.state === 'failed');
-    const status = receipt?.state === 'published' ? receipt.simulated ? '模拟成功' : '已发布'
+    const status = receipt?.state === 'pending' && receipt.simulated && receipt.simulationScheduled ? '模拟已排'
+      : receipt?.state === 'published' ? receipt.simulated ? '模拟成功' : '已发布'
       : receipt?.state === 'failed' ? '上次没成功' : receipt ? '结果待核' : '计划';
     return { platform, receipt, status } as const;
   });
 }
 
 export function priorityRow(rows: ReturnType<typeof deliveryRows>) {
-  const priority = ['结果待核', '上次没成功', '计划', '模拟成功', '已发布'];
+  const priority = ['结果待核', '上次没成功', '计划', '模拟已排', '模拟成功', '已发布'];
   return [...rows].sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status))[0];
 }
 

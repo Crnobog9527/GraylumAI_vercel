@@ -162,6 +162,7 @@ const publication = z.object({
   id, revision, workItemId: id, platform, connectionId: id.nullable(), jobId: id.nullable(), source: z.enum(['job', 'manual']),
   /** A pretend publish of a test site (its provider id starts with `sim_`): always labelled, never presented as sent. */
   simulated: z.boolean(), contentVersionId: id.nullable(), state: z.enum(PUBLICATION_STATES),
+  simulationScheduled: z.literal(true).optional(),
   publishedAt: at.nullable(), url: z.string().nullable(), postId: id.nullable(),
 }).strict();
 export type GrowthPublication = z.infer<typeof publication>;
