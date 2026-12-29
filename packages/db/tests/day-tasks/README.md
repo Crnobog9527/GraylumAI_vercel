@@ -20,7 +20,16 @@
   平台已确认发布但无可信时间时，旧排期不再是提醒日，按无日期排 P2，保留手调及核对入口，不计完成。
 - growth_day_read 每页最多 80 条，返回全量计数、下一页偏移量和任务修订摘要。readDayList 拒绝拼接中途变化的快照。
 
-## 开放前待接清单
+## 0610 本机接入
+
+在隔离环境开启 `WORKSPACE_PLATFORM_POSITION=1` 和 `WORKSPACE_DAY_TASKS=1`。目标页与左栏共享同一个品牌清单，切平台只筛选。工作区访问名单内的登录用户可读和查原请求，会员可同步和手调。测试站与正式站不开放。
+
+- 服务端仅用 `growth_day_pages(uuid,uuid,text,date,integer)`、`growth_day_apply(uuid,jsonb)`、`growth_day_receipt(uuid,uuid,uuid)`。迁移不授权。新读取将同一个快照拆成 80 行的页面，整份清单只算一次事实，旧单页读取仍可用。
+- 断连时清除未结束日内依赖该连接的任务及关联手调回执，品牌当前来源删除时清除该品牌的同步回执。历史仍查归属和删源。同步请求按原号持久保存，不因过了 30 天就失效。
+- 分平台画布的模拟快照只记发布回执，不生成无法提交的复盘任务。真实发布和第一圈模拟仍按每条发布分别复盘。
+- `day-local` 测提醒与证据、访问、断连、原请求、锁等待与并发，`handoff-local` 测作品、账号、品牌来源删除和注销，`scale-local` 测 100 件作品、四平台和 90 天历史，检查版本权限调用次数和执行计划。
+
+## 开放前核对清单
 
 1. 在 content_erasure_scope、content_erasure_confirm、growth_work_deleted、opc_work_ui_change 和 growth_position_erasure
    先锁定并收集受影响的作品、版本、账号、目标、阶段和计划项。删源、删非主账号、删品牌及软删作品时，

@@ -33,15 +33,21 @@ type Props = LoopPageProps & { slot: Slot; workItemId: string };
 
 export function PublishPanel(props: Props & { initialPlatform?: PlatformId }) {
   const { view, facts, slot, workItemId, open } = props;
-  const targets = deliveryRows(facts, slot, view.platform);
+  const { publicationId } = props;
+  const targets = publicationId === undefined ? deliveryRows(facts, slot, view.platform)
+    : deliveryRows({ publications: facts.publications.filter(p => p.id === publicationId) }, slot, view.platform)
+      .filter(t => t.receipt);
   const [selected, select] = useState<PlatformId | undefined>(props.initialPlatform);
   const [preview, setPreview] = useState<(Snapshot & { priorId: string | undefined }) | null>(null);
   const [rejection, setRejection] = useState<string>();
   const current = targets.find(t => t.platform === selected) ?? priorityRow(targets);
   const utils = trpc.useUtils();
+  if (publicationId !== undefined && !current) return <p role="alert">这条发布记录不可用。</p>;
   if (!current || slot.state !== 'taken') return <p>当前安排有变化，请重新选择。</p>;
   const { platform, status } = current;
-  const canPreview = status === '计划' || status === '上次没成功';
+  // Looking up a historical failure must not reopen submission over a newer receipt.
+  const canPreview = status === '计划' || (status === '上次没成功' && (publicationId === undefined
+    || deliveryRows(facts, slot, platform)[0]?.receipt?.id === publicationId));
   if (preview && canPreview && !props.readOnly && preview.input.platform === platform
     && preview.input.workItemId === workItemId && preview.priorId === current.receipt?.id) {
     return <Confirm preview={preview} cancel={message => {
@@ -50,6 +56,8 @@ export function PublishPanel(props: Props & { initialPlatform?: PlatformId }) {
     }} />;
   }
   return <>
+    {publicationId && <small>今日任务对应回执 · 编号末八位 {publicationId.slice(-8)}
+      {current.receipt?.publishedAt && ' · ' + new Date(current.receipt.publishedAt).toLocaleString('zh-CN')}</small>}
     <div className={s.results} aria-label="各平台的发布结果">
       {targets.map(row => <div className={s.row} key={row.platform}>
         {targets.length === 1 ? <strong className={s.platform}>
@@ -69,7 +77,7 @@ export function PublishPanel(props: Props & { initialPlatform?: PlatformId }) {
     </div>
     {rejection && <p className={s.warning} role="alert">{rejection}</p>}
     {status === '模拟成功' && <div className={s.actions}>
-      <button type="button" className={s.main} onClick={() => open('review', slot.id, platform)}>看复盘</button>
+      <button type="button" className={s.main} onClick={() => open('review', slot.id, platform, null, undefined, publicationId)}>看复盘</button>
     </div>}
     {canPreview && (props.readOnly ? <div className={s.row}>
       <p>尚未发布，订阅后可以模拟发布。</p>

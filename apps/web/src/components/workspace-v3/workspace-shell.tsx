@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { independentRows } from './writing/directory-model';
 import { withWorkNames } from './writing/model';
 import Link from 'next/link';
@@ -13,7 +13,9 @@ import { AccountAvatar } from '@/components/profile/AccountAvatar';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
-import { AccountReads, useAccountReads } from './account-reads';
+import { statusOf } from '@/trpc/read-retry';
+import { AccountReads, useAccountReads, useDelayedRefresh, useNavigationRefresh } from './account-reads';
+import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
 import { AccountHeader } from './account-header';
 import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
@@ -26,6 +28,7 @@ import { PositionEdits } from './position-start/edits';
 import { EmptyPositionStart, PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { WritingCanvas } from './writing';
+import { DayContext, DayProvider } from './goal-canvas/today';
 import { DeliveryCanvas } from './delivery';
 import type { LoopPageProps } from './loop-page';
 import { PageBody } from './page-body';
@@ -82,82 +85,92 @@ function Sidebar({ children }: { children?: React.ReactNode }) {
   </div>;
 }
 
-function usePlan(businessId: string) {
+function usePlan(businessId: string, editing: boolean, localPlan: boolean) {
   const query = trpc.growth.summary.useQuery({ businessId }, {
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
-    && query.data.slots.some(slot => !!slot.workItemId);
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    enabled: !!hasWorks, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
-  });
-  // A failed refetch can also mark the query fetched after mount. Trust retained
-  // data only after a successful read in this keyed account view.
-  const [verified, setVerified] = useState(false);
-  if (!verified && hasWorks && library.isFetchedAfterMount && !library.isError && library.data) setVerified(true);
+    && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
+  const library = useWorkLibrary(!!hasWorks || localPlan, editing);
+  const delayed = useDelayedRefresh(library);
+  const verified = library.isFetchedAfterMount && (!library.isError || delayed);
   const failed = hasWorks && !verified && library.isError;
   const names = !hasWorks ? undefined : verified && library.data ? library.data
     : failed ? '作品名暂不可用' : '正在读取作品名…';
   const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
-  return { query, facts, retryNames: failed ? () => void library.refetch() : undefined };
+  return { query, facts, library, retryNames: failed ? () => void library.refetch() : undefined };
 }
 
 function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
   const businessId = view.brand.id;
-  const { query, facts, retryNames } = usePlan(businessId);
   const { search } = useWorkspaceHistory();
-  // Only the first goals visit can use the reads started alongside the plan.
-  // Leaving it permanently retires that visit, even when returning to the same URL.
-  const visit = view.tab === 'goals' ? JSON.stringify([view.platform, new URLSearchParams(search).get('slot')]) : null;
-  const [initial, setInitial] = useState(visit);
-  if (initial && initial !== visit) setInitial(null);
-  const preload = !!initial && initial === visit;
-  const reads = useAccountReads(preload);
-  const { membership } = reads;
-  const [verified, setVerified] = useState(false);
-  if (!verified && membership.isFetchedAfterMount && !membership.isError && membership.data) setVerified(true);
-  const memberError = membership.isError
-    ? <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p> : null;
-  if (memberError && !verified) return <main className={styles.pane}>{memberError}</main>;
+  const editing = view.tab === 'works' && !!new URLSearchParams(search).get('slot');
+  const reads = useAccountReads();
+  const { membership, profile, brands, grant, memberDelayed } = reads;
+  const localPlan = grant.isFetchedAfterMount && !grant.isError && grant.data?.localSimulation
+    && membership.isFetchedAfterMount && !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '')
+    && brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived && b.currentSourceVersionId);
+  const { query, facts, library, retryNames } = usePlan(businessId, editing, !!localPlan);
+  const planDelayed = useDelayedRefresh(query);
+  const visit = view.tab + ':' + view.platform;
+  useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
+  if (membership.isError) return <main className={styles.pane}><p role="alert">
+    {statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN'
+      ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
+    <button onClick={() => void membership.refetch()}>重试</button></p></main>;
   if (!membership.isFetchedAfterMount) return <main className={styles.pane} role="status">正在核对会员资格…</main>;
-  if (query.isError || (query.data && query.data.businessId !== businessId)) {
+  if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
   if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
-  const paid = !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '');
-  return <AccountReads.Provider value={preload ? reads : null}>
-    <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} memberError={memberError} />
+  const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const notice = <>
+    {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
+    {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
+  </>;
+  const area = <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;
+  return <AccountReads.Provider value={reads}>
+    <WorkLibrary.Provider value={library}>
+      <DirectoryReads facts={facts} view={view} visit={visit}>
+        {facts.dayActorId && (paid || facts.stage) ?
+          <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
+            businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area}
+      </DirectoryReads>
+    </WorkLibrary.Provider>
   </AccountReads.Provider>;
 }
 
-// Only the canvas remounts on navigation. ReportHistory checks its own grant on later visits.
-function GoalVisit({ children }: { children: React.ReactNode }) {
-  const reads = useAccountReads(true, false);
-  const { membership } = reads;
-  if (membership.isError) return <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>;
-  if (!membership.isFetchedAfterMount) return <p role="status">正在核对会员资格…</p>;
-  return <AccountReads.Provider value={reads}>{children}</AccountReads.Provider>;
+function DayWorkspace({ children, ...props }: {
+  children: React.ReactNode; actorId: string; businessId: string; readOnly: boolean; refresh: number;
+}) {
+  const { growth } = trpc.useUtils().client;
+  const { businessId } = props;
+  return <DayProvider {...props} api={{
+    list: () => growth.today.query({ businessId }),
+    apply: command => growth.dayApply.mutate(command),
+    receipt: requestId => growth.dayReceipt.query({ businessId, requestId }),
+  }}>{children}</DayProvider>;
 }
 
 function LoopPage(props: LoopPageProps) {
-  const initial = useContext(AccountReads);
   switch (props.view.tab) {
-    case 'goals': {
-      const canvas = props.readOnly && !props.facts.stage
-        ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
-      return initial ? canvas : <GoalVisit>{canvas}</GoalVisit>;
-    }
+    case 'goals': return props.readOnly && !props.facts.stage
+      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
     case 'topics':
     case 'works': return <WritingCanvas {...props} />;
     case 'schedule':
-    case 'review': return <DeliveryCanvas {...props} />;
+    case 'review': {
+      const { daySlot, facts } = props;
+      const detail = props.view.tab === 'review' && daySlot ? { ...facts, slots: [...facts.slots, daySlot] } : facts;
+      return <DeliveryCanvas {...props} facts={detail} />;
+    }
   }
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
-  memberError?: React.ReactNode;
+function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
+  notice?: React.ReactNode;
   view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
 }) {
   const { search } = useWorkspaceHistory();
@@ -165,12 +178,28 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
   const params = new URLSearchParams(search);
   const selected = params.get('slot');
   const scheduleDate = tab === 'schedule' ? calendarDate(params.get('date')) : null;
-  const direct = tab === 'works' && facts && selected?.startsWith('work-')
+  const tasks = useContext(DayContext);
+  const panel = tasks && tab === 'works' && params.get('dayView');
+  const dayView: LoopPageProps['dayView'] = panel === 'receipt' || panel === 'draft' ? panel : undefined;
+  // An unavailable task link must never resolve to the default (latest) publication.
+  const sameBrand = !params.has('business') || params.get('business') === brand.id;
+  const publicationId = !params.has('publicationId') ? undefined : tasks && sameBrand ? params.get('publicationId')! : '';
+  const detailPage = tab === 'schedule' || tab === 'review';
+  const direct = facts && selected?.startsWith('work-') && (tab === 'works' || (tasks && detailPage))
     ? independentRows(facts, platform).find(row => row.id === selected) : undefined;
-  const slot = direct ?? facts?.slots.find(slot => slot.id === selected && (slot.state === 'open' || slot.state === 'taken')
-    && (platform === 'all' || slot.platforms.includes(platform)));
+  const planned = facts?.slots.find(row => row.id === selected && (row.state === 'open' || row.state === 'taken')
+    && (platform === 'all' || row.platforms.includes(platform)));
+  // A target added after starting a work can be absent from the original plan.
+  // Only resolve it from this actor's current task. Never insert it into the calendar or the rail.
+  const item = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage) && tasks.data?.tasks.find(t =>
+    t.workId && (publicationId === undefined || publicationId === t.publicationId)
+    && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
+  const fallback = item && selected && facts ? { id: selected, workItemId: item.workId, title: item.label,
+    platforms: item.platforms, plannedOn: facts.today, state: 'taken' as const, revision: 1, direction: null } : undefined;
+  const slot = direct ?? planned ?? fallback;
+  const daySlot = detailPage ? direct ?? fallback : fallback;
   // A stale review link still needs a way back to this platform's list.
-  const slotId = tab === 'review' ? selected || null : slot?.id ?? null;
+  const slotId = tab === 'review' || (tab === 'schedule' && publicationId !== undefined) ? selected || null : slot?.id ?? null;
   const reviewTrigger = useRef<string | null>(null);
   useEffect(() => {
     if (tab !== 'review' || slotId || !reviewTrigger.current) return;
@@ -178,7 +207,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
     reviewTrigger.current = null;
     trigger?.focus();
   }, [tab, platform, slotId]);
-  const openTab = (next: WorkspaceTab, target?: string | null, targetPlatform: PlatformScope = platform, date?: string | null) => {
+  const openTab: LoopPageProps['open'] = (next, target, targetPlatform = platform, date, panel, publication) => {
     if (next === 'review' && target) {
       const button = document.activeElement;
       const kind = button?.hasAttribute('data-review-practice') ? '[data-review-practice]'
@@ -186,16 +215,24 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
       reviewTrigger.current = '[data-review-slot="' + CSS.escape(target) + '"]' + kind;
     } else reviewTrigger.current = null;
     const href = workspaceHref({ businessId: brand.id, tab: next, platform: targetPlatform, scheduleDate: date });
-    workspaceHistory.open(href + (target ? '&slot=' + encodeURIComponent(target) : ''), {
+    const detail = (target ? '&slot=' + encodeURIComponent(target) : '') + (panel ? '&dayView=' + panel : '');
+    workspaceHistory.open(href + detail + (publication !== undefined ? '&publicationId=' + encodeURIComponent(publication) : ''), {
       businessId: brand.id, tab, platform, ...(tab === 'works' && slot?.workItemId ? { fromWork: true } : {}),
     });
   };
   // The same page seen differently: the address changes, the history does not grow.
   const show = (next: { tab: WorkspaceTab; platform: PlatformScope }) =>
     workspaceHistory.replace(workspaceHref({ businessId: brand.id, ...next, scheduleDate }), { keepOrigin: true });
-  const showScope = (scope: PlatformScope) => show({ tab, platform: scope });
-  const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) => show(viewFromCard({ tab, platform }, card)) };
-  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, open: openTab, onPick: cards.onPick,
+  const showScope = (scope: PlatformScope) => {
+    if (publicationId === undefined || !selected) return show({ tab, platform: scope });
+    const next = new URLSearchParams(search);
+    next.set('platform', scope);
+    workspaceHistory.replace(WORKSPACE_PATH + '?' + next, { keepOrigin: true });
+  };
+  const cards = { brand, asOf: brand.asOf, scope: platform, onPick: (card: PlatformId) =>
+    showScope(viewFromCard({ tab, platform }, card).platform) };
+  const loop = facts && { facts, readOnly: !paid, view, slotId, scheduleDate, dayView, daySlot, publicationId,
+    open: openTab, onPick: cards.onPick, onScope: showScope,
     closeReview: () => show({ tab: 'review', platform }), reviewLibraryHref: libraryHrefForView(view, selected), retryNames };
   return (
     <div className={styles.body}>
@@ -203,11 +240,12 @@ function AccountArea({ view, origin, facts, paid, retryNames, memberError }: {
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} paid={paid} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
-        <main key={JSON.stringify([tab, platform, slotId, scheduleDate])} className={styles.pane} data-workspace-pane="">
+        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane} data-workspace-pane="">
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}
-          {memberError ?? (loop && <LoopPage {...loop} />)}
+          {notice}
+          {loop && <LoopPage {...loop} />}
           {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}
         </main>
         <BottomTabs view={view} onOpenTab={openTab} />

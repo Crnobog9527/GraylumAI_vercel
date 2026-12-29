@@ -9,6 +9,9 @@ CREATE OR REPLACE FUNCTION public.growth_position_erasure(a uuid, projects uuid[
 AS $function$
 DECLARE link record;
 BEGIN
+ -- Sync receipts carry no work refs. Retire them with their active brand source.
+ PERFORM public.growth_day_erase(a,o.id,NULL) FROM public.opc_businesses o
+ WHERE o.actor_id=a AND o.current_source_version_id=ANY(versions);
  -- The source may be withdrawn before its binding is deleted. Keep other
  -- platforms even if the shared operation receipt becomes a tombstone.
  UPDATE growth_stages SET transition_basis='{"unavailable":true}'

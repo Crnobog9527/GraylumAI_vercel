@@ -73,7 +73,7 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
           days:[], goals:[], slots:[], lessons:[], tries:[], publications:[], connections:[], undated:[], waiting:[] } }) } };
         trpc.user.getEntitlements = { useQuery: () => answer({ level: 'pro' }) };
         trpc.useUtils = () => ({});
-        trpc.opc = { library: { useQuery: () => answer({ businesses: [] }) }, catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
+        trpc.opc = { read: { useQuery: () => answer(null) }, library: { useQuery: () => answer({ businesses: [] }) }, catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
       ` + extraClient;
       if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
       if (id !== entry) return undefined;

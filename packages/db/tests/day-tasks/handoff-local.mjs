@@ -13,7 +13,7 @@ try {
  const f=await v2(c),{a,b,one,day}=f;
  await q("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",[JSON.stringify({version:1,enabled:true,userIds:[a]})]);
  const sync=(p={})=>f.write('day_apply',{day,zone:'UTC',op:'sync',...p});
- const list=()=>rpc(c,'growth_day_read',a,b,null,null);
+ const list=async()=>(await rpc(c,'growth_day_pages',a,b,null,null,null))[0];
  const item=(await f.open(await f.prepare(f.input))).workItemId;
  await sync();
  const tasks=(await list()).tasks;
@@ -25,6 +25,45 @@ try {
  const redacted=async()=>assert.equal((await one('select deleted from growth_requests where actor_id=$1 and request_id=$2',a,req)).deleted,true);
  const checkGone=async(ref)=>assert.equal((await q('select 1 from growth_day_tasks where actor_id=$1 and $2=any(refs)',[a,ref])).rowCount,0);
  const scope=async(name,fn)=>{await q('begin');try{await fn();await q('set constraints all immediate');console.log('PASS',name)}finally{await q('rollback')}};
+ await scope('only actionable publications get review tasks, keyed by publication',async()=>{
+  const work=await f.create('x',{x:'article'});
+  await f.act(work,'x','edit',{body:'同一作品的不同发布'});
+  await f.act(work,'x','final');
+  const {publicationId:canvas}=await f.fire(await f.conf(work,'x'));
+  await f.resolve(work,canvas,'published');
+  await sync();
+  const rows=async()=>(await list()).tasks.filter(t=>t.workId===work);
+  const reviews=async()=>(await rows()).filter(t=>t.node==='review');
+  assert.ok((await rows()).some(t=>t.publicationId===canvas&&t.node==='publish'&&t.simulated&&t.canvasReceipt));
+  assert.deepEqual(await reviews(),[]);
+  const account=(await f.get(work,'x')).account_project_id;
+  const conn=(await one(`insert into social_connections(actor_id,business_id,account_project_id,role,source,platform,
+   provider_account_id,status,consent_read,consent_publish,provider_can_publish)
+   values($1,$2,$3,'own','postforme','x','qa_x','connected',true,true,true) returning id`,a,b,account)).id;
+  const publish=async(at,connection)=>(await one(`insert into growth_publications(actor_id,business_id,work_item_id,
+   platform,connection_id,source,simulated,state,published_at)
+   values($1,$2,$3,'x',$4,'manual',$4::uuid is null,'published',$5) returning id`,a,b,work,connection,day+at)).id;
+  const early=await publish('T00:01:00Z',conn),late=await publish('T00:02:00Z',conn),legacy=await publish('T00:03:00Z',null);
+  const check=async(done)=>{
+   await sync();
+   const tasks=await reviews();
+   const pubs=(await rows()).filter(t=>t.node==='publish');
+   assert.equal(pubs.find(t=>t.publicationId===legacy)?.canvasReceipt,false);
+   assert.deepEqual(pubs.filter(t=>t.canvasReceipt).map(t=>t.publicationId),[canvas]);
+   assert.deepEqual(tasks.map(t=>t.publicationId).sort(),[early,late,legacy].sort());
+   for(const task of tasks){
+    assert.equal(task.status,done.includes(task.publicationId)?'done':'await_review');
+    assert.equal(task.simulated,task.publicationId===legacy);
+   }
+  };
+  const decide=async publicationId=>f.write('decide_review',{publicationId,
+   expectedPublicationRevision:(await one('select revision from growth_publications where id=$1',publicationId)).revision,
+   variable:'opening',change:'开头先说观众能得到什么',metric:'views',lessonId:null,decision:'rejected',
+   basis:{watchedVideo:false,comparedPosts:0,asOf:new Date().toISOString(),facts:[]},target:null});
+  await check([]);
+  await decide(early);await check([early]);
+  await decide(legacy);await check([early,legacy]);
+ });
  await scope('direct work counts only active accounts',async()=>{
   const work=await f.create('x',{x:'article',instagram:'image_text'});
   const platforms=async()=>{
@@ -205,6 +244,20 @@ try {
     [['instagram','done'],['x','done']]);
   }
  });
+ await scope('permanent deletion keeps the other works readable and blocks late edits',async()=>{
+  const other=await f.create('x',{x:'article'});
+  await sync();
+  await erase(c,{actor:a},'artifact',item);
+  await redacted();await checkGone(item);
+  await sync();
+  const rows=(await list()).tasks;
+  assert.ok(rows.some(row=>row.workId===other));
+  assert.ok(!rows.some(row=>row.workId===item));
+  assert.ok((await rpc(c,'growth_work_summary',a,b,null,false)).independentWorks.some(r=>r.workItemId===other));
+  await q('savepoint late');
+  await assert.rejects(sync({op:'priority',level:'P2',revision:t.revision,taskKey:t.taskKey}),/NOT_FOUND/);
+  await q('rollback to late');
+ });
  await scope('soft delete',async()=>{await rpc(c,'opc_work_ui_change',a,id(),item,1,'delete',null);await redacted();await sync();await checkGone(item)});
  await scope('secondary account',async()=>{
  await f.act(item,'instagram','edit',{body:'sim'},{assets:[await f.media(item,'instagram'),await f.media(item,'instagram',2)]});
@@ -220,12 +273,20 @@ try {
  assert.deepEqual(left.platforms,['tiktok']);assert.equal(left.manual_level,null);
  await sync();await checkGone(f.ig);assert.ok((await list()).tasks.some(r=>r.workId===item));
  });
- await scope('brand source',async()=>{await erase(c,{actor:a},'artifact',f.project);await redacted();await checkGone(item)});
+ await scope('brand source',async()=>{await erase(c,{actor:a},'artifact',f.project);await redacted();await checkGone(item);
+  assert.equal((await q('select 1 from growth_day_tasks where actor_id=$1 and business_id=$2',[a,b])).rowCount,0);
+  assert.equal((await q("select 1 from growth_requests where actor_id=$1 and business_id=$2 and command in ('day_sync','day_priority')",[a,b])).rowCount,0);
+  await q('savepoint unavailable');
+  await assert.rejects(list(),/GROWTH_NOT_FOUND/);
+  await q('rollback to unavailable');
+ });
  await closeAccount(c,{actor:a});
+ await assert.rejects(list(),/GROWTH_NOT_FOUND/);
  for(const action of ['content','turns','runtime']) await rpc(c,'account_erasure_scrub_'+action,a);
  await checkGone(item);
  assert.equal(Number(await rpc(c,'account_erasure_body_remaining',a)),0);
  for(let i=0;i<12;i++)await q('select account_erasure_local_cleanup($1,true)',[a]);
  for(const table of ['growth_day_tasks','growth_requests'])assert.equal((await q('select 1 from '+table+' where actor_id=$1',[a])).rowCount,0);
+ await assert.rejects(list(),/GROWTH_NOT_FOUND|GROWTH_OFF/);
  console.log('PASS account closure and zero body/requests/tasks');
 }finally{await db.close()}

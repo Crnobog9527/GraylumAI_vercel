@@ -5,6 +5,7 @@ import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platfo
   type WorkBasisCommand, type cancelAttempt, type resolveAttempt, type workBasisKey } from '../../shared/growth/workBasis';
 import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
   type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
+import { readDayList, dayReceipt, type DayCommand } from '../../shared/growth/dayTasks';
 import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
 import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
@@ -360,4 +361,29 @@ export async function scheduleCall<T>(db: Db, actorId: string, call:
   const parsed = error ? null : output.safeParse(data);
   if (!parsed?.success) throw refused(call, error);
   return parsed.data;
+}
+
+export async function readToday(db: Db, actor: string, businessId: string) {
+  const { data, error } = await db.rpc('growth_day_pages', { a: actor, b: businessId, platform_filter: null, history: null, page_offset: null });
+  if (error || !Array.isArray(data)) throw refused('growth_day_pages', error);
+  let index = 0;
+  const list = await readDayList(async () => data[index++]);
+  if (index !== data.length || list.businessId !== businessId || list.global[0] !== list.selected[0]) {
+    throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  }
+  return list;
+}
+
+export async function applyDay(db: Db, actor: string, input: DayCommand) {
+  const { data, error } = await db.rpc('growth_day_apply', { a: actor, p: input });
+  if (error) throw refused('growth_day_apply', error);
+  const receipt = dayReceipt.parse(data);
+  if (receipt.day !== input.day || receipt.op !== input.op) throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  return receipt;
+}
+
+export async function readDayReceipt(db: Db, actor: string, input: { businessId: string; requestId: string }) {
+  const { data, error } = await db.rpc('growth_day_receipt', { a: actor, b: input.businessId, req: input.requestId });
+  if (error) throw refused('growth_day_receipt', error);
+  return dayReceipt.nullable().parse(data);
 }

@@ -145,6 +145,12 @@ it('uses one latest live publication per platform, and checks its exact source b
   expect(reviewSources(campaign, 'x', false).map(r => r.pub)).toEqual([pub]);
   expect(nextSlots(campaign, live)).toEqual([slot(7)]);
   expect(() => decision(campaign, older, slot(7), id(8))).toThrow('PLAN_CHANGED');
+  expect(decision(campaign, older, slot(7), id(8), undefined, 'opening', older.id)).toMatchObject({
+    publicationId: older.id, expectedPublicationRevision: older.revision, target: { kind: 'slot', id: slot(7).id },
+  });
+  expect(() => decision(campaign, live, slot(7), id(8), undefined, 'opening', older.id)).toThrow('PLAN_CHANGED');
+  const stale = { ...older, revision: older.revision + 1 };
+  expect(() => decision(campaign, stale, slot(7), id(8), undefined, 'opening', older.id)).toThrow('PLAN_CHANGED');
   expect(decision(campaign, live, slot(7), id(8), undefined, 'ending')).toMatchObject({
     publicationId: live.id, metric: 'comments', variable: 'ending', basis: { watchedVideo: false, facts: [] },
     target: { kind: 'slot', expectedRevision: 1 },

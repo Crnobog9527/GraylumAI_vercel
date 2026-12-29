@@ -18,7 +18,7 @@ const task = z.strictObject({
   dueOn: day.nullable(), auto: priority, manual: priority.nullable(),
   reason: z.enum(['imminent', 'soon', 'steps', 'later', 'no_date']), remaining: z.int().positive(),
   status: z.enum(['open', 'failed', 'paused', 'unknown', 'time_pending', 'await_review', 'done']),
-  simulated: z.boolean(), occurredAt: z.iso.datetime({ offset: true }).nullable(),
+  simulated: z.boolean(), canvasReceipt: z.boolean().optional(), occurredAt: z.iso.datetime({ offset: true }).nullable(),
 }).refine(t => (t.status === 'done') === !!t.occurredAt && (t.node === 'start' ? !!t.slotId : !!t.workId)
   && (!['publish', 'review'].includes(t.node) || !!t.publicationId));
 
@@ -38,6 +38,8 @@ export const dayList = z.strictObject({
     return rows.length === total && rows.filter(t => t.status === 'done').length === done;
   }) && data.global[0] >= data.selected[0] && data.global[1] >= data.selected[1];
 });
+export const dayInput = z.strictObject({ businessId: id });
+export const dayLookup = dayInput.extend({ requestId: id });
 const scope = { businessId: id, requestId: id, day, zone };
 export const dayCommand = z.discriminatedUnion('op', [
   z.strictObject({ ...scope, op: z.literal('sync') }),

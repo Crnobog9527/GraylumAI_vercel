@@ -220,7 +220,7 @@ export const growthSummary = z.object({
     choice: z.enum(['auto', 'on', 'off']), better: z.number().int(), same: z.number().int(), worse: z.number().int(),
     sourceDeleted: z.boolean() }).strict()),
 }).strict();
-export type GrowthSummary = z.infer<typeof growthSummary>;
+export type GrowthSummary = z.infer<typeof growthSummary> & { dayActorId?: string };
 
 /**
  * Watching the finished video for a review: interface only, no code reads or charges it yet. The amount is confirmed by the user once

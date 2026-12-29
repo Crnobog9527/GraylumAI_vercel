@@ -9,12 +9,17 @@ export type LoopPageProps = {
   facts: GrowthSummary;
   readOnly?: boolean;
   onPick: (card: import('./workspace-types').PlatformId) => void;
+  onScope?: (scope: WorkspaceView['platform']) => void;
   slotId: string | null;
   scheduleDate?: string | null;
+  publicationId?: string;
+  dayView?: 'draft' | 'receipt';
+  daySlot?: GrowthSummary['slots'][number];
   closeReview?: () => void;
   reviewLibraryHref?: string;
   retryNames?: () => void;
-  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope, scheduleDate?: string | null) => void;
+  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope,
+    scheduleDate?: string | null, dayView?: 'draft' | 'receipt', publicationId?: string) => void;
 };
 
 export const phases = [

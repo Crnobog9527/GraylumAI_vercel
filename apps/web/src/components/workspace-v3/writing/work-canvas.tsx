@@ -2,7 +2,8 @@
 'use client';
 
 import { displayDate } from '../display-date';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { DayContext } from '../goal-canvas/today';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
@@ -157,6 +158,7 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
   const request = useRef<{ signature: string; id: string } | null>(null);
   const saveCopy = trpc.growth.saveCopy.useMutation();
   const writeBody = trpc.opc.saveContentManual.useMutation();
+  const tasks = useContext(DayContext);
   const changed = draft.title.trim() !== latest.title || draft.description.trim() !== latest.description;
   const bodyChanged = draft.text.trim() !== latest.text || savedBody?.status !== 'final' || draft.title.trim() !== savedBody?.title;
   const stale = (changed && local.copyVersion !== latest.copyVersion)
@@ -206,6 +208,7 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
   }
 
   function savedManuscript(result: Body) {
+    void tasks?.update();
     setSavedHere(rows => [...rows, { ...result, kind: script ? 'script' : 'brief', contentAvailable: true }]);
     collapse([]);
     pick(null);
