@@ -54,6 +54,7 @@
 .canvas button:disabled:not(.nodeTitle) { opacity: .55; cursor: default; }
 .steps { display: grid; gap: 12px; }
 .steps > section { border-top: 1px solid #ededed; padding-top: 10px; }
+.steps [role="status"] { scroll-margin-block: 12px; }
 .steps label, .platformField { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; color: #666; font-size: 12px; }
 .steps [data-active=true] { background: #faf4e5; box-shadow: inset 3px 0 #ffbb17; }
 .checking { padding: 16px; }

@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { z } from 'zod';
+import { workSource } from './contract';
 import { preparation, workBasisKey } from './workBasis';
 import { GROWTH_PLATFORMS } from './platforms';
 
@@ -54,6 +55,7 @@ const detail = z.strictObject({
   media: z.array(z.strictObject({ asset, name: z.string().max(1024).nullable() })).max(50),
 });
 export const workCanvas = workBasisKey.extend({
+  source: workSource.nullish(),
   view: preparation, title, originalTitle: z.string().min(1).max(200), primary: platform, form, direction: z.string().nullable(),
   reopenShared: id.nullable(), receipts: attemptPage,
   shared: z.strictObject({

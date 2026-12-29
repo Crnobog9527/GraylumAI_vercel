@@ -18,12 +18,16 @@ const fixture = `
     if (sessionStorage.missing) trpc.opc.businesses = query(() => [
       {businessId,currentSourceVersionId:'version',drafts:[{draftId:'draft'}]}
     ]);
+    const source = () => ({title:'旧作品',workItemId:'old',action:sessionStorage.child});
     const slots = () => [
       {id:'old',title:'旧作品',platforms:['x'],plannedOn:'2026-12-26',state:'taken',workItemId:'old'},
       {id:'first',title:sessionStorage.long || '种薄荷',platforms:sessionStorage.missing ? ['x','tiktok'] : ['x'],
        plannedOn:'2026-12-27',state:sessionStorage.work ? 'taken' : 'open',workItemId:sessionStorage.work || null}
     ];
-    const facts = () => ({businessId, today:'2026-12-26',stage:{id:'stage',revision:1,planRevision:1,timeZone:'Asia/Shanghai',number:1,startsOn:'2026-12-26',endsOn:'2027-01-22'},
+    const daily = location.search.includes('daily');
+    const facts = () => ({businessId,dayActorId:daily?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
+      {workItemId:'new',platforms:['x'],createdOn:'2026-12-26',title:'新作品',source:source()}
+    ] : [], today:'2026-12-26',stage:{id:'stage',revision:1,planRevision:1,timeZone:'Asia/Shanghai',number:1,startsOn:'2026-12-26',endsOn:'2027-01-22'},
       goals:[{platform:'x',weeks:[100,200,300,400]}], primaryPlatform:'x', days:[],undated:[],waiting:[],lessons:[],
       publications:[],tries:[],connections:[],slots:slots()});
     let update;
@@ -32,37 +36,85 @@ const fixture = `
       update = () => set(facts());
       return answer(value);
     };
-    trpc.useUtils = () => ({growth:{
+    trpc.useUtils = () => ({client:{growth:{
+      today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
+        tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
+          simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
+      dayApply:{mutate:async p=>({day:p.day,op:p.op})}
+    }},growth:{
       summary:{invalidate:async () => update()},
       scheduleRead:{invalidate:async () => update()},
+      targetReceipt:{fetch:async key => daily && key.publicationId==='old-receipt' && key.workItemId==='old'
+        ? {...key,platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z',contentUnavailable:true}
+        : receipt()},
       canvas:{fetch:async key => canvas(key)},
       canvasPreview:{fetch:async work => ({...work,originalTitle:slots()[1].title,previewHash:'hash',targets:[]})}
     }});
-    trpc.growth.startWork = trpc.growth.changeWorkBasis = trpc.growth.requestCancellation =
+    const receipt = () => JSON.parse(sessionStorage.receipt || 'null');
+    trpc.growth.resolveAttempt = trpc.growth.requestCancellation = mutation(async input => {
+      const row = receipt();
+      if(!input.requestId || input.businessId !== businessId || input.workItemId !== 'old' ||
+        input.publicationId !== row.publicationId || input.revision !== row.revision) throw Error('GROWTH_VERSION_CONFLICT');
+      if (!input.event) row.cancelRequestedAt = '2026-12-26';
+      else row.state = input.event;
+      row.revision++;
+      sessionStorage.receipt = JSON.stringify(row);
+      if(sessionStorage.loseAck) {
+        sessionStorage.loseAck='';
+        throw Error('network');
+      }
+      return {publicationId:row.publicationId,revision:row.revision};
+    });
+    trpc.growth.startWork = trpc.growth.changeWorkBasis =
       trpc.growth.confirmLegacyWork = mutation(async () => ({}));
     trpc.growth.createCanvas = mutation(async () => {
       sessionStorage.work = 'new';
       return {workItemId:'new'};
     });
     trpc.growth.changeCanvas = mutation(async command => {
+      if (command.op === 'save' && command.workItemId === 'new') sessionStorage.body = command.fields.body;
       if (command.op === 'confirm') {
+        if (sessionStorage.scenario === 'result') {
+          sessionStorage.receipt = JSON.stringify({platform:'x',publicationId:'pub',revision:1,state:'pending',batch:1,
+            kind:'submit',confirmedAt:'2026-12-26',title:'原稿',body:'原文',assets:[]});
+          return {publicationId:'pub'};
+        }
         window.direct = (window.direct || 0) + 1;
         if (sessionStorage.scenario === 'race') {
           sessionStorage.scenario = 'active';
           throw Error('GROWTH_VERSION_CONFLICT');
         }
       }
+      if (command.op === 'derive') sessionStorage.child = command.action;
       return command.op === 'derive' ? {workItemId:'new'} : {};
     });
     trpc.growth.previewLegacyWork = query(() => ({mapped:true}));
     const canvas = ({workItemId}) => ({
-      businessId,workItemId,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
+      businessId,workItemId,source:workItemId === 'new' && sessionStorage.child ? source() : null,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
       view:{workItemId,targets:[{platform:'x',targetId:'x',form:'article',version:1,state:'draft',
-        confirmation:sessionStorage.scenario ? {targetId:'x',selectedId:'v1',targetRevision:1,batch:1} : null}],manifestRevision:1},
+        reason:receipt()?.cancelRequestedAt && receipt()?.state !== 'cancelled' ? 'cancelling'
+          : ['pending','unknown','published'].includes(receipt()?.state) ? receipt().state : null,
+        confirmation:sessionStorage.scenario && !receipt() ? {targetId:'x',selectedId:'v1',targetRevision:1,batch:1} : null}],manifestRevision:1},
+      receipts:{attempts:receipt()?[receipt()]:[],more:false},
       shared:null,choices:[],details:[{targetId:'x',targetRevision:1,selectedId:'v1',media:[],final:!!sessionStorage.scenario,
-        content:{title:'短标题',description:'简介',body:'原文',assets:[],manual:[],outdated:[]}}]
+        content:{title:'短标题',description:'简介',body:workItemId==='new' ? sessionStorage.body || '新稿' : '原文',assets:[],manual:[],outdated:[]}}]
     });
-    trpc.growth.canvas = query(canvas);
+    trpc.growth.canvas = query(key => {
+      const data = canvas(key);
+      if (daily) {
+        data.receipts.attempts = [
+          {publicationId:'new-receipt',platform:'tiktok',state:'published',batch:2,confirmedAt:'2026-12-26T11:00Z'},
+          {publicationId:'old-receipt',platform:'tiktok',state:'unknown',batch:1,confirmedAt:'2026-12-26T10:00Z'},
+        ];
+        if (sessionStorage.older) {
+          data.receipts.attempts.pop();
+          data.receipts.more = true;
+        }
+        data.view.targets.push({...data.view.targets[0],platform:'tiktok',targetId:'t',form:'video'});
+        data.details.push({...data.details[0],targetId:'t'});
+      }
+      return data;
+    });
     trpc.growth.schedulePreview = mutation(async input => ({
       previewHash:'hash',rows:input.changes.map(c => ({...c,platform:'x',active:true,selected:true,oldSchedule:null,oldOverrides:{},oldSource:{}}))
     }));
@@ -72,9 +124,10 @@ const fixture = `
       return {workItemId:input.workItemId};
     });
     trpc.growth.scheduleRead = {useQuery(input) {
+      if(sessionStorage.noPosition) window.calendarCalled=true;
       if (input.workItemId) window.draftKey = input;
       const rows = ['x','youtube'].map((platform,i) => ({
-        targetId:platform,platform,active:i === 1 || !['discarded','race','other'].includes(sessionStorage.scenario),
+        targetId:platform,platform,active:i === 1 || !['discarded','race','other','result'].includes(sessionStorage.scenario),
         source:{title:'旧作品',description:'介绍'},
         revision:1,token:platform,manifestRevision:1,oldZone:'Asia/Shanghai',oldOverrides:{description:i?'长片介绍':'短帖介绍'},
         oldSchedule:{day:'2026-12-31',time:i?'17:23':'16:42',offset:480},oldSource:{title:'旧作品'},missing:[],conflicts:[]
@@ -84,7 +137,7 @@ const fixture = `
     }};
   `;
 beforeAll(async () => {
-  html = await buildWorkspacePage(fixture, undefined, true, true);
+  html = await buildWorkspacePage(fixture, undefined, true);
   browser = await chromium.launch();
 }, 60000);
 afterAll(async () => { await browser?.close(); });
@@ -194,7 +247,7 @@ it('R5 preserves the long topic but starts with a valid editable title', async (
   } finally { await close(); }
 }, 15000);
 
-it.each([['copy','复制选题'],['angle','换角度']])('R8 shows the source and action on the %s child', async (action,label) => {
+it.each([['copy','复制选题'],['angle','换角度'],['split','拆成新选题']])('R8 shows the source and action on the %s child', async (action,label) => {
   const { page, errors, close } = await openTab(browser, html, { summary });
   page.setDefaultTimeout(3500);
   try {
@@ -208,15 +261,43 @@ it.each([['copy','复制选题'],['angle','换角度']])('R8 shows the source an
     await ui(page.getByRole('heading',{name:'新作品'})).toBeVisible();
     const source = page.getByText('来源《旧作品》 · ' + label);
     await ui(source).toBeVisible();
+    await ui(page).toHaveURL(/slot=work-new/);
+    const body = page.getByRole('textbox',{name:'正文',exact:true});
+    await body.fill('独立新稿');
+    await page.getByRole('button',{name:'保存平台稿'}).click();
+    await ui(page.getByText('X 已另存新版，其他平台不变。')).toBeVisible();
+    await page.reload();
+    await ui(body).toHaveValue('独立新稿');
+    await ui(source).toBeVisible();
     await page.getByText('刷新画布').click();
     await ui(page.getByText('已读取最新版本。')).toBeVisible();
     await ui(source).toBeVisible();
     await page.getByRole('button',{name:'返回作品',exact:true}).click();
     await ui(page.getByRole('heading',{name:'旧作品'})).toBeVisible();
     await ui(source).toHaveCount(0);
+    await ui(body).toHaveValue('原文');
+    await page.getByRole('button',{name:'返回作品',exact:true}).click();
+    await page.getByRole('main').getByRole('button',{name:/新作品.*创建/}).click();
+    await ui(source).toBeVisible();
+    await ui(body).toHaveValue('独立新稿');
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+it('lists a new work even if the creation shortcut is skipped', async () => {
+  const {page,close,errors} = await openTab(browser,html,{summary});
+  try {
+    await page.goto(base+'works&slot=old');
+    await page.getByText('复制、换角度或拆题').click();
+    await page.getByLabel('新作品标题').fill('新作品');
+    await page.getByText('核对新选题').click();
+    await page.getByText('确认另建 X 作品').click();
+    await ui(page.getByText('进入新作品')).toBeVisible();
+    await page.getByRole('button',{name:'返回作品',exact:true}).click();
+    await ui(page.getByRole('main').getByRole('button',{name:/新作品.*创建/})).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
 
 it('R2 keeps the existing draft read-only for an expired membership', async () => {
   const { page, close, errors } = await openTab(browser, html, { summary });
@@ -275,10 +356,11 @@ it.each([0, 2])('R1 clears the editor when accepting Back after %i cancellations
   } finally { await close(); }
 }, 20000);
 
-it('R1 guards Forward and discards only on acceptance', async () => {
+it.each([true,false])('guards Forward and restores history order with Navigation API %s', async modern => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   page.setDefaultTimeout(3500);
   try {
+    if (!modern) await page.addInitScript(() => Object.defineProperty(window,'navigation',{value:undefined}));
     await page.goto(base + 'works&slot=old');
     await page.getByRole('navigation',{name:'账号页面'}).locator('a[href*="tab=topics"]').click();
     const topics = page.url();
@@ -334,7 +416,7 @@ it('G5 uses the same active calendar draft and restores direct submission after 
 }, 20000);
 
 it.each(['other','error','off','race'])('G5 direct submit with %s calendar state', async scenario => {
-  const bundle = scenario === 'off' ? await buildWorkspacePage(fixture, undefined, false, true) : html;
+  const bundle = scenario === 'off' ? await buildWorkspacePage(fixture, undefined, false) : html;
   const { page, close, errors } = await openTab(browser, bundle, { summary });
   page.setDefaultTimeout(3500);
   try {
@@ -352,3 +434,81 @@ it.each(['other','error','off','race'])('G5 direct submit with %s calendar state
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it.each(['成功','失败','取消'])('drives simulated %s through the workspace receipt panel', async outcome => {
+  const { page, errors, close } = await openTab(browser,html,{summary});
+  page.setDefaultTimeout(4000);
+  const press = (name:string) => page.getByRole('button',{name,exact:true}).click();
+  const check = async () => {
+    await press('查回原结果');
+    await ui(page.getByText('仅本机模拟结果 · 不会真实发布')).toBeVisible();
+  };
+  try {
+    await page.addInitScript(failure => {
+      sessionStorage.scenario = 'result';
+      if (failure) sessionStorage.loseAck = '1';
+    },outcome === '失败');
+    await page.goto(base+'works&slot=old');
+    await press('核对模拟提交');
+    await press('确认模拟提交');
+    await ui(page.getByText(/第 1 批 · 等待结果/)).toBeVisible();
+    await check();
+    if (outcome === '取消') {
+      await press('模拟结果未知');
+      await ui(page.getByText(/第 1 批 · 结果待查/)).toBeVisible();
+      await check();
+      await page.getByText('申请取消模拟',{exact:true}).click();
+      await press('确认申请取消');
+      await ui(page.getByText(/第 1 批 · 取消待确认/)).toBeVisible();
+      await check();
+      await press('模拟取消成功');
+    } else await press('模拟'+outcome);
+    if (outcome === '失败') {
+      await ui(page.getByText(/没有收到确定结果/)).toBeVisible();
+      await press('刷新画布');
+      await ui(page.getByText(/已查回更新的模拟回执/)).toBeVisible();
+      await ui(page.getByRole('button',{name:'核对原请求'})).toHaveCount(0);
+    }
+    const result = page.getByText('X · 第 1 批 · '+({成功:'模拟成功',失败:'明确失败',取消:'已取消'}[outcome]));
+    await ui(result).toBeVisible();
+    await page.reload();
+    await press('查看模拟回执');
+    await ui(result).toBeVisible();
+    await press('查回原结果');
+    await ui(page.getByText('仅本机模拟结果 · 不会真实发布')).toHaveCount(0);
+    await ui(page.getByRole('button',{name:'查回原结果'})).toHaveCount(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},20000);
+
+it('does not request drafts for a brand without positions or expose the canvas without the server flag', async () => {
+  const {page,close} = await openTab(browser,html,{summary});
+  try {
+    await page.addInitScript(() => { sessionStorage.noPosition='1'; sessionStorage.legacy='1'; });
+    await page.goto(base+'works');
+    await ui(page.getByRole('main').getByRole('button',{name:/旧作品/})).toBeVisible();
+    await ui(page.getByText('草案待查')).toHaveCount(0);
+    expect(await page.evaluate('window.calendarCalled')).toBeUndefined();
+    await page.goto(base+'topics&slot=first');
+    await ui(page.getByText('就做这条')).toBeVisible();
+    await ui(page.getByText('核对开作依据')).toHaveCount(0);
+  } finally { await close(); }
+},15000);
+
+it.each([false, true])('selects the simulated task on an added target (outside latest receipts: %s)', async older => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    if (older) await page.addInitScript(() => { sessionStorage.older = '1'; });
+    await page.goto(base + 'topics&slot=first&daily');
+    await page.getByLabel('今天的安排').getByText('核对成片').click();
+    await ui(page).toHaveURL(/platform=tiktok.*slot=old/);
+    await ui(page.getByLabel('稿件范围').getByRole('button', { name: /TikTok/ })).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByRole('button', { name: '回执', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByText('今日任务对应回执')).toBeVisible();
+    await ui(page.getByText('TikTok · 第 1 批')).toBeVisible();
+    await ui(page.getByText('TikTok · 第 2 批')).toHaveCount(0);
+    await page.getByText('查看全部回执').click();
+    await ui(page.getByText('TikTok · 第 2 批')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

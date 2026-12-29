@@ -16,7 +16,8 @@ import { PlatformCards } from '../platform-cards';
 import { WeekRail, weekAgenda } from '../week-rail';
 import workspace from '../workspace-v3.module.css';
 import { fresh, Positioning } from './positioning';
-import { TaskProgress, updateStreak } from './tasks';
+import { WorkspaceToday } from './today';
+import { TaskProgress, updateStreak, planProgress } from './tasks';
 import { History } from './history';
 import { AdjustGoal } from './adjust-goal';
 import { GoalProgress } from './progress';
@@ -143,6 +144,7 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start' });
   };
+  const route = facts.dayActorId && planProgress(facts, 'all');
   const finishing = facts.positionAvailable && day !== null && day > 28;
   if (history) return <History actor={actor} businessId={facts.businessId} transitions={facts.positionAvailable}
     readOnly={page.readOnly} back={() => { setHistory(false); setFocus(null); }} />;
@@ -159,6 +161,10 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
       </dl>}
       {actor && <button className={s.link} onClick={() => setHistory(true)}>{finishing ? '查看阶段小结' : '阶段回看'}</button>}
     </header>
+    {route && <WorkspaceToday page={page} route={[
+      { done: route.published, total: route.total }, { done: route.tested, total: route.directions },
+      { done: route.changed, total: route.tried },
+    ]} />}
     <ol className={s.map} aria-label="阶段路线">
       {phases.map(([when, title], index) => {
         const percent = index < current ? 100 : index === current ? progress : null;
@@ -202,12 +208,13 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
 export function GoalCanvas(props: LoopPageProps) {
   const { facts, view: { brand, platform } } = props;
   const { profile, membership } = useGoalReads();
+  const unavailable = membership.isError;
   const [verified, setVerified] = useState({ brand: brand.id, actor: '' });
   const current = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id ?? '' : '';
   const actor = current || (profile.isError && verified.brand === brand.id && profile.data?.id === verified.actor ? verified.actor : '');
   if (verified.actor !== actor || verified.brand !== brand.id) setVerified({ brand: brand.id, actor });
   if (facts.businessId !== brand.id) return null;
-  const paid = !membership.isError && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
+  const paid = !unavailable && membership.isFetchedAfterMount && ['pro', 'gold'].includes(membership.data?.level ?? '');
   return <>
     <div className={workspace.compactOnly}>
       {paid && <WeekRail {...props} />}
@@ -215,7 +222,7 @@ export function GoalCanvas(props: LoopPageProps) {
     </div>
     {profile.isError && <p className={s.profileWarning} role="alert">暂时无法核对个人资料。
       <button className={s.link} onClick={() => void profile.refetch()}>重新读取资料</button></p>}
-    {membership.isError ? <p role="alert">暂时无法核对会员资格。
+    {unavailable ? <p role="alert">暂时无法核对会员资格。
       <button className={s.link} onClick={() => void membership.refetch()}>重试</button></p> :
       !membership.isFetchedAfterMount ? <p role="status">正在核对会员资格…</p> :
         paid || facts.stage ?

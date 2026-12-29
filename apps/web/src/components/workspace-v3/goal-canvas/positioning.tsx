@@ -1,11 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ConfirmedPlan, planSource } from '@/components/opc/positioning-report/published-goals';
 import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/components/opc/positioning-report/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
-import { trpc } from '@/trpc/client';
+import { useReportDraft } from '../directory-reads';
 import { useGoalReads } from '../account-reads';
 import { PlatformPosition } from '../platform-position';
 import { needsReconfirmation } from '../platform-position/goals';
@@ -30,8 +30,7 @@ type ReportProps = {
 };
 
 function SimulationReport({ show }: { show: () => ReactNode }) {
-  const grant = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0 });
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const { grant, profile } = useGoalReads();
   if (!grant.isFetchedAfterMount || !profile.isFetchedAfterMount || grant.isPending || profile.isPending)
     return <p>正在核对模拟权限…</p>;
   if (grant.isError || profile.isError) return <p role="alert">暂时无法核对模拟权限。
@@ -45,19 +44,10 @@ function SimulationReport({ show }: { show: () => ReactNode }) {
 // Read only this brand's records, stopping at the first verified published match.
 export function CurrentReport({ drafts, version, children, missing }: ReportProps): ReactNode {
   const [{ draftId }, ...rest] = drafts;
-  const read = trpc.opc.read.useQuery({ draftId }, { ...fresh, gcTime: 0 });
-  // A retry clears the error while loading. Keep an already confirmed missing draft mounted
-  // on focus, but never offer account creation during a retry of a transient error.
-  const notFound = read.isError && read.error?.data?.code === 'NOT_FOUND';
-  const [missingId, setMissingId] = useState('');
-  useEffect(() => {
-    if (!read.isPending) setMissingId(notFound ? draftId : '');
-  }, [draftId, notFound, read.isPending]);
-  if (!read.isFetchedAfterMount || (read.isPending && missingId !== draftId)) return <p role="status">正在读取定位…</p>;
-  const draft = read.data;
+  const { read, done, match: draft, notFound } = useReportDraft(draftId, version);
+  if (!done) return <p role="status">正在读取定位…</p>;
   const report = draft?.report;
-  if (!read.isError && draft?.draftId === draftId && draft.snapshot.state === 'published' &&
-    report?.available && report.id === version) {
+  if (draft && report) {
     const show = () => children({ draftId, report, local: localPosition(draft), busy: read.isFetching });
     return isSimPositioning(draft) ? <SimulationReport show={show} /> : show();
   }

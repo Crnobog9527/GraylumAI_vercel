@@ -40,10 +40,18 @@ export function positionsOn(env: Record<string, string | undefined> = process.en
   return env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'local';
 }
 
+export function workVersionsOn(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_WORK_VERSIONS === '1' && positionsOn(env);
+}
+
 export function scheduleDraftsOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_SCHEDULE_DRAFTS === '1' && positionsOn(env);
 }
 
 export function scheduleSimulationOn(env: Record<string, string | undefined> = process.env) {
   return scheduleDraftsOn(env) && env.WORKSPACE_SCHEDULE_SIMULATION === '1';
+}
+
+export function dayTasksOn(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_DAY_TASKS === '1' && positionsOn(env);
 }

@@ -8,7 +8,7 @@ type HandoffItem = {
 
 type Handoff = {
   requestId?: string;
-  result: HandoffItem[];
+  result: HandoffItem[] | null;
   [key: string]: unknown;
 };
 
@@ -27,7 +27,7 @@ export function dedupeHandoffResults<T extends { handoffs?: Handoff[] }>(
     ...value,
     handoffs: value.handoffs.map((handoff) => ({
       ...handoff,
-      result: handoff.result.filter((item) => {
+      result: (handoff.result ?? []).filter((item) => {
         if (seen.has(item.workItemId)) return false;
         seen.add(item.workItemId);
         return true;

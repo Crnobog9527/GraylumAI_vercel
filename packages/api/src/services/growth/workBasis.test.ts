@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it, vi } from 'vitest';
-import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readPreparation, requestCancellation, updateWorkBasis } from './store';
+import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readPreparation, updateAttempt, updateWorkBasis } from './store';
 import { workBasisCommand } from '../../shared/growth/workBasis';
 
 const id = (n: number) => `42000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -17,7 +17,7 @@ it('uses only the authenticated actor and fixed operations for basis changes and
   await updateWorkBasis({ rpc }, actor, { scope: 'shared', ...common });
   expect(rpc).toHaveBeenCalledWith('growth_shared_basis', { a: actor, p: common });
   const cancel = { ...key, requestId: id(10), publicationId: id(9), revision: 3 };
-  await requestCancellation({ rpc }, actor, cancel);
+  await updateAttempt({ rpc }, actor, cancel);
   expect(rpc).toHaveBeenCalledWith('growth_request_cancel', { a: actor, p: cancel });
   for (const extra of [{ actor }, { action: 'simulate' }, { assets: [] }, { confirmed: false }, { fields: { title: 'x' } }]) {
     expect(workBasisCommand.safeParse({ ...target, scope: 'target', ...extra }).success).toBe(false);

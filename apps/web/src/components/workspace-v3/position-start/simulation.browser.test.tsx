@@ -3,6 +3,8 @@ import { chromium, expect as ui, type Browser, type Page } from '@playwright/tes
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab } from '../__tests__/workspace-test-harness';
 
+import { confirmationMutation } from '../__tests__/position-confirmation';
+
 const client = `
   import { useState, useSyncExternalStore } from 'react';
   const opts = new URL(location.href).searchParams;
@@ -11,7 +13,7 @@ const client = `
     ...answer(opts.has('denied') ? {actor:'u1'} : opts.has('foreign') ? {...account, actor:'u2'} : account),
     refetch: async () => answer(opts.has('revoked') ? null : account),
   }) } };
-  const ids = {draftId:'test',projectId:'project',roundId:'round',sessionId:'session'};
+  const ids = {draftId:'test',projectId:'project',moduleId:'module',roundId:'round',sessionId:'session'};
   trpc.opc.businesses.useQuery = () => answer([{businessId:'brand', name:'练习账号', drafts:[ids]}]);
   const info = {}, states = {}, readers = new Set();
   const rows = [
@@ -39,6 +41,7 @@ const client = `
     isError: useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => lostRead),
     ...answer(useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => draft)),
     refetch: async () => {
+      window.positionReads = (window.positionReads || 0) + 1;
       lostRead = opts.has('offline') && writes.length === 1 && !window.retried;
       if (lostRead) window.retried = true;
       if (opts.has('changed')) states['step-0'].version++;
@@ -46,6 +49,11 @@ const client = `
       return { ...answer(draft), isError: lostRead };
     },
   })};
+  trpc.useUtils = () => ({opc:{read:{
+    cancel:async () => {}, getData:() => draft,
+    setData:(_, next) => { Object.assign(states,next.snapshot.steps); Object.assign(info,next.information); draft = next; readers.forEach(fn => fn()); },
+  }}});
+  ${confirmationMutation}
   trpc.opc.information={useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
     const step = states[input.stepId];
@@ -57,14 +65,6 @@ const client = `
   }})};
   trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
-    if (input.action === 'save' || input.action === 'confirm') {
-      const step = states[input.stepId];
-      if (input.expectedVersion !== step.version) throw new Error('stale');
-      if (input.action === 'save') { step.body = input.body; step.version++; }
-      else step.valid = true;
-      draft = {...draft};
-      return;
-    }
     if (opts.has('offline') && writes.length === 1) return {accepted:true};
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
@@ -507,16 +507,16 @@ it('selects a single platform with the keyboard and saves through the existing v
     await page.keyboard.press('Enter');
     await ui(button('平台')).toContainText('YouTube');
     await ui(coach.locator(':scope > div:empty')).toHaveCount(0);
-    await ui(button('保存这一步')).toBeFocused();
+    await ui(button('确认这一步')).toBeFocused();
+    await ui(button('保存这一步')).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
-    await button('保存这一步').click();
     await button('确认这一步').click();
     await ui(button('预览定位')).toBeEnabled();
     expect(await writes(page)).toMatchObject([
-      { stepId:'step-1', expectedVersion:4, values:{platform:{value:'YouTube',status:'provisional'},reference:{value:'用户填写的对标'}} },
-      { stepId:'step-1', expectedVersion:5, values:{platform:{value:'YouTube',status:'confirmed'}} },
-      { action:'save', expectedVersion:6 }, { action:'confirm', expectedVersion:7 },
+      { stepId:'step-1', expectedVersion:4, expectedReviewVersion:1,
+        values:{platform:{value:'YouTube',status:'confirmed'},reference:{value:'用户填写的对标'}} },
     ]);
+    expect(await page.evaluate(() => (window as unknown as {positionReads?:number}).positionReads ?? 0)).toBe(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
@@ -549,7 +549,6 @@ it.each(['TikTok', 'YouTube，主要发教程'])('preserves imported %s until an
     await page.getByLabel('已有定位内容').fill('平台：' + platform);
     await button('填入这一步').click();
     await ui(button('平台')).toContainText(platform);
-    await button('保存这一步').click();
     await button('确认这一步').click();
     await ui(page.getByText('这一步已确认。')).toBeVisible();
     await ui(button('平台')).toContainText(platform);
@@ -562,7 +561,7 @@ it.each(['TikTok', 'YouTube，主要发教程'])('preserves imported %s until an
       await button('平台').click();
       await ui(button('YouTube')).toBeFocused();
     }
-    expect(await writes(page)).toHaveLength(4);
+    expect(await writes(page)).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

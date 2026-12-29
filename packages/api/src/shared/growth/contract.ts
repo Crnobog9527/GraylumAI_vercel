@@ -177,7 +177,15 @@ export const publicationsPageInput = z.object({ businessId: id, cursor: id.nulla
 export const publicationsPage = z.object({ rows: z.array(publication), nextCursor: id.nullable() }).strict();
 
 /** One read for the account pages and for the coach: both see the same facts at the same moment. */
+export const workSource = z.strictObject({
+  title: z.string(), action: z.enum(['copy', 'angle', 'split']), workItemId: id,
+});
+
 export const growthSummary = z.object({
+  calendarReady: z.boolean().optional(),
+  independentWorks: z.array(z.strictObject({
+    workItemId: id, title: z.string(), platforms: z.array(platform), createdOn: day, source: workSource.nullable(),
+  })).optional(),
   contractVersion: z.literal(SUMMARY_VERSION), businessId: id, asOf: at,
   positionAvailable: z.boolean().optional(), primaryPlatform: z.string().nullish(), bindings: z.record(z.string(), id).optional(),
   /** Today in the stage time zone (UTC without a stage). */
@@ -212,7 +220,7 @@ export const growthSummary = z.object({
     choice: z.enum(['auto', 'on', 'off']), better: z.number().int(), same: z.number().int(), worse: z.number().int(),
     sourceDeleted: z.boolean() }).strict()),
 }).strict();
-export type GrowthSummary = z.infer<typeof growthSummary>;
+export type GrowthSummary = z.infer<typeof growthSummary> & { dayActorId?: string };
 
 /**
  * Watching the finished video for a review: interface only, no code reads or charges it yet. The amount is confirmed by the user once

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
+import { useVerifiedRead } from '../directory-reads';
 import { useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
@@ -17,7 +18,8 @@ type StartProps = { businessId?: string; recovery?: never } | { recovery: { canS
 
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
-  const catalog = trpc.opc.catalog.useQuery(undefined, fresh);
+  const warm = useVerifiedRead('catalog') && !!businessId;
+  const catalog = trpc.opc.catalog.useQuery(undefined, { ...fresh, refetchOnMount: !warm && 'always' });
   const start = trpc.opc.start.useMutation({ retry: false });
   const [problem, problemText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   if (!businessId && access.isError) return <button onClick={() => void access.refetch()}>重新核对定位权限</button>;
   if (!businessId && (!access.isFetchedAfterMount || access.isPending)) return <p className={s.checking}>正在核对定位权限…</p>;
   if (!simulation && catalog.isError) return <button onClick={() => void catalog.refetch()}>重新读取定位入口</button>;
-  if (!simulation && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
+  if (!simulation && !warm && !catalog.isFetchedAfterMount) return <p>正在核对定位入口…</p>;
   if (recovery) return <section className={s.recovery} aria-labelledby="position-unavailable">
     <h3 id="position-unavailable">这份定位已不可用，可能已被收回。</h3>
     <p>原来的作品和计划还在原账号里，没有改动。</p>
@@ -88,8 +90,7 @@ export function PositionStart(props: StartProps) {
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
-  const { edits, confirmations } = usePositionEdits();
-  const [selected, select] = useState('');
+  const { edits, confirmations, selections, selectDraft } = usePositionEdits();
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
   const actor = profile.data?.id;
@@ -115,20 +116,25 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
   })));
   const pending = choices.find(row => edits.has(editKey(actor, row)) || confirmations.has(editKey(actor, row)));
   // Recovery must never silently pick an unrelated unfinished positioning.
-  const selectedDraft = choices.find(row => row.draftId === (selected || resume?.id));
+  const scope = JSON.stringify([actor, businessId]);
+  const selected = recovery ? resume?.id : selections.get(scope);
+  const selectedDraft = choices.find(row => row.draftId === selected);
   const chosen = recovery ? selectedDraft : pending ?? selectedDraft ?? choices[0];
   const created = async (id: string, existing: boolean) => {
     if (existing) setExistingId(id);
     const next = await list.refetch();
     if (next.isError || !next.data?.some(b => !b.isArchived && b.drafts.some(d => d.draftId === id))) throw new Error('NOT_READY');
-    if (key) localStorage.setItem(key, id);
-    select(id);
+    if (key) {
+      localStorage.setItem(key, id);
+      setResume({ key, id });
+    } else selectDraft(scope, id);
   };
   if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
-      {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId} onChange={e => select(e.target.value)}>
+      {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
+        onChange={e => selectDraft(scope, e.target.value)}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>

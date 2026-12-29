@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
-import { useRef, useState, type ReactNode } from 'react';
+import { AccountReads } from '../account-reads';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
@@ -19,7 +20,12 @@ type Props = {
 
 export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, readProblem,
   form, coach, editing, editPlatform, editFirst }: Props) {
-  const access = trpc.firstLoop.access.useQuery(undefined, { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
+  const account = useContext(AccountReads);
+  // Recovery can start a draft for a different account. Check that new entry independently.
+  const shared = !goToGoals && account?.grant;
+  const standalone = trpc.firstLoop.access.useQuery(undefined, {
+    enabled: !shared, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false, gcTime: 0 });
+  const access = shared || standalone;
   const write = trpc.workbench.execute.useMutation({ retry: false });
   const [review, show] = useState<ReturnType<typeof simulationPreview>>(null);
   const [message, notify] = useState('');

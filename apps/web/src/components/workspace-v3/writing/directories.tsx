@@ -1,11 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { directionColor } from '../positioning/month-grid';
 import { displayDate } from '../display-date';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { CalendarDays, ChevronRight, FileText, Lightbulb, Search, Video } from 'lucide-react';
-import { trpc } from '@/trpc/client';
+import { WorkLibrary } from '../directory-reads';
 import { planSlots, slotName, type Slot } from '../delivery/plan';
-import { fresh } from '../goal-canvas/positioning';
 import type { LoopPageProps } from '../loop-page';
 import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
@@ -110,7 +109,7 @@ export function WorksDirectory(props: Props) {
 }
 
 function WithLibrary(props: Props) {
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, fresh);
+  const library = useContext(WorkLibrary)!;
   return <>
     {library.isError && <p role="alert">暂时无法核对作品进度。<button onClick={() => void library.refetch()}>重新读取</button></p>}
     <WorkRows {...props} data={library.isFetchedAfterMount && !library.isError ? library.data : undefined} />
@@ -164,10 +163,11 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
               <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
             <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />
-            <time dateTime={slot.plannedOn}>计划 {displayDate(slot.plannedOn)}</time>
+            <time dateTime={slot.plannedOn}>{slot.id.startsWith('work-') ? '创建' : '计划'} {displayDate(slot.plannedOn)}</time>
             <span className={s.tag}>{badge}</span>
           </button>
-          {confirmation && <button className={s.review} onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}
+          {confirmation && !slot.id.startsWith('work-') && <button className={s.review}
+            onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}
         </div>)}
       </section>;
     })}

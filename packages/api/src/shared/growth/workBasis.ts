@@ -44,6 +44,7 @@ export const workBasisCommand = z.discriminatedUnion('scope', [
   confirm.extend({ scope: z.literal('target'), ...targetRef, fields: z.strictObject({ body: z.string().trim().min(1).max(20000).optional() }) }),
 ]);
 export const cancelAttempt = workBasisKey.extend({ requestId: id, publicationId: id, revision });
+export const resolveAttempt = cancelAttempt.extend({ event: z.enum(['unknown', 'published', 'failed', 'cancelled']) });
 export const cancelledRequest = z.strictObject({ publicationId: id, revision });
 export const sharedBasisResult = z.strictObject({ manifestRevision: revision, sessionId: id });
 export const platformBasisResult = z.strictObject({ manifestRevision: revision, versionId: id, revision });

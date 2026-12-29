@@ -95,13 +95,13 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
-      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.decideReview', 'growth.platformHistory',
+      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
-      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation',
+      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation', 'growth.resolveAttempt',
       'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
       'growth.scheduleConfirm', 'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleResult', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
-      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt',
+      'growth.startWork', 'growth.summary', 'growth.takeSlot', 'growth.targetAttempts', 'growth.targetReceipt', 'growth.today',
       'growth.transitionConfirm', 'growth.transitionDetail', 'growth.workCopy']);
   });
   it('reads only saved version numbers for a listed owner even after expiry', async () => {
@@ -489,5 +489,109 @@ it('protects the draft routes, including lookups after membership lapses', async
     await expect(f.caller.scheduleSave(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const lookup = { ...write, workItemId: id(7) };
     await expect(fixture({ reply: { data: null, error: null } }).caller.scheduleReceipt(lookup)).resolves.toBeNull();
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('exposes canvas and simulated outcomes only to the isolated workspace, with server identity and membership', async () => {
+  const key = { businessId: id(2), workItemId: id(3) };
+  const input = { ...key, publicationId: id(4), requestId: id(5), revision: 1, event: 'published' as const };
+  const ack = { publicationId: id(4), revision: 2 };
+  const f = fixture({ reply: { data: ack, error: null } });
+  const denied = async () => {
+    await expect(f.caller.canvas(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.resolveAttempt(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.growthCalls()).toEqual([]);
+  };
+  try {
+    const local = { NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1', SIM_KEEP_COMPILED: '1',
+      SIM_ORIGIN: 'http://127.0.0.1:3000', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' };
+    for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
+    await denied();
+    vi.stubEnv('WORKSPACE_WORK_VERSIONS', '1');
+    const hosted = { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', VERCEL_PROJECT_ID: 'test',
+      V3_RUNTIME_STAGING_PROJECT_ID: 'test', VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
+      V3_RUNTIME_STAGING_DATABASE_HOST: 'test.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co' };
+    for (const [k,v] of Object.entries(hosted)) vi.stubEnv(k,v);
+    const { firstLoopHost } = await import('../services/firstLoopAccess');
+    for (const branch of ['main','staging']) {
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
+      expect(firstLoopHost()).toBe(branch === 'staging' ? 'staging' : null);
+      await denied();
+      const hidden = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
+      expect(await hidden.caller.summary({businessId:key.businessId})).not.toHaveProperty('independentWorks');
+    }
+    vi.unstubAllEnvs();
+    for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
+    vi.stubEnv('WORKSPACE_WORK_VERSIONS','1');
+    vi.stubEnv('WORKSPACE_PLATFORM_POSITION','0');
+    await denied();
+    vi.stubEnv('WORKSPACE_PLATFORM_POSITION','1');
+    await expect(fixture({ listed: false }).caller.resolveAttempt(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(fixture({ signedIn: false }).caller.resolveAttempt(input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(f.caller.resolveAttempt({ ...input, actorId:id(6) } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
+    await expect(f.caller.resolveAttempt({ ...input, event:'cancel' } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
+    const directory = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
+    expect(await directory.caller.summary({businessId:id(2)})).toMatchObject({independentWorks:[]});
+    expect(directory.growthCalls()[0].name).toBe('growth_work_summary');
+    await expect(f.caller.resolveAttempt(input)).resolves.toEqual(ack);
+    expect(f.growthCalls()).toEqual([{client:'admin',name:'growth_resolve_target',args:{a:id(1),p:input}}]);
+    mocks.member.mockResolvedValue({level:'free'});
+    await expect(f.caller.resolveAttempt(input)).rejects.toMatchObject({code:'FORBIDDEN'});
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('keeps day tasks local, authenticates reads and restricts both writes to members', async () => {
+  const key = { businessId: id(2) };
+  const sync = { ...write, op: 'sync' as const, day: '2026-12-29', zone: 'UTC' };
+  const edit = { ...sync, op: 'priority' as const, revision: 1, level: 'P1' as const, taskKey: 'draft' };
+  const list = { ...key, day: sync.day, zone: sync.zone, recorded: false,
+    global: [0, 0], selected: [0, 0], simulated: [0, 0], tasks: [] };
+  const page = { ...list, nextOffset: null, snapshot: 'a'.repeat(64) };
+  const f = fixture({ reply: { data: [page], error: null } });
+  const info = fixture({ reply: { data: { ...summary, bindings: {} }, error: null } });
+  const denied = async () => {
+    await expect(f.caller.today(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.dayReceipt(write)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.dayApply(sync)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.growthCalls()).toEqual([]);
+    expect(await info.caller.summary(key)).not.toHaveProperty('dayActorId');
+  };
+  const local = { NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1', SIM_KEEP_COMPILED: '1',
+    SIM_ORIGIN: 'http://127.0.0.1:3000', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' };
+  try {
+    for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
+    await denied();
+    vi.stubEnv('WORKSPACE_DAY_TASKS', '1');
+    const hosted = { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', VERCEL_PROJECT_ID: 'test',
+      V3_RUNTIME_STAGING_PROJECT_ID: 'test', VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
+      V3_RUNTIME_STAGING_DATABASE_HOST: 'test.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co' };
+    for (const [k, v] of Object.entries(hosted)) vi.stubEnv(k, v);
+    for (const branch of ['main', 'staging']) {
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
+      await denied();
+    }
+    vi.unstubAllEnvs();
+    for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
+    vi.stubEnv('WORKSPACE_DAY_TASKS', '1');
+    expect(await info.caller.summary(key)).toHaveProperty('dayActorId', id(1));
+    await expect(fixture({ signedIn: false }).caller.today(key)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(fixture({ listed: false }).caller.today(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.today({ ...key, actor: id(5) } as typeof key)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    const erased = fixture({ reply: { data: null, error: { message: 'GROWTH_NOT_FOUND' } } });
+    await expect(erased.caller.today(key)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    for (const input of [sync, edit]) {
+      const data = input.op === 'sync' ? { op: input.op, day: input.day } : { op: input.op, day: input.day, revision: 2 };
+      const member = fixture({ reply: { data, error: null } });
+      await expect(member.caller.dayApply(input)).resolves.toEqual(data);
+      expect(member.growthCalls()).toEqual([{ client: 'admin', name: 'growth_day_apply', args: { a: id(1), p: input } }]);
+    }
+    mocks.member.mockResolvedValue({ level: 'free' });
+    for (const cmd of [sync, edit]) await expect(f.caller.dayApply(cmd)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.today(key)).resolves.toEqual(list);
+    expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_day_pages',
+      args: { a: id(1), b: id(2), platform_filter: null, history: null, page_offset: null } }]);
+    const lookup = fixture({ reply: { data: null, error: null } });
+    await expect(lookup.caller.dayReceipt(write)).resolves.toBeNull();
+    expect(lookup.growthCalls()).toEqual([{ client: 'admin', name: 'growth_day_receipt', args: { a: id(1), b: id(2), req: id(50) } }]);
   } finally { vi.unstubAllEnvs(); }
 });

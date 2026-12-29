@@ -2,16 +2,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platformBasisResult, sharedBasisResult,
   legacyPreview, type LegacyConfirm, platformHistory, type PlatformHistoryKey,
-  type WorkBasisCommand, type cancelAttempt, type workBasisKey } from '../../shared/growth/workBasis';
+  type WorkBasisCommand, type cancelAttempt, type resolveAttempt, type workBasisKey } from '../../shared/growth/workBasis';
 import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
   type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
+import { readDayList, dayReceipt, type DayCommand } from '../../shared/growth/dayTasks';
 import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
 import { positionView, positionResult, type PositionCommand, type positionInput, type positionLookup } from '../../shared/growth/position';
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { transitionResult, type TransitionCommand } from '../../shared/growth/transition';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
-import { scheduleDraftsOn } from '../firstLoopAccess';
+import { scheduleDraftsOn, workVersionsOn } from '../firstLoopAccess';
 import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
@@ -125,11 +126,14 @@ export async function readStageReceipts(db: Db, actor: string, input: z.output<t
 }
 
 export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = scheduleDraftsOn()
+  const { data, error } = workVersionsOn()
+    ? await db.rpc('growth_work_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null, p_schedule: scheduleDraftsOn() })
+    : scheduleDraftsOn()
     ? await db.rpc('growth_schedule_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null })
     : await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from, p_engagement: true });
   const parsed = error ? null : growthSummary.safeParse(data);
   if (!parsed?.success) throw refused('growth_summary', error);
+  if (!workVersionsOn()) delete parsed.data.independentWorks;
   return parsed.data;
 }
 
@@ -222,8 +226,8 @@ export async function updateWorkBasis(db: Db, actor: string, input: WorkBasisCom
   return result.data;
 }
 
-export async function requestCancellation(db: Db, actor: string, input: z.output<typeof cancelAttempt>) {
-  const call = 'growth_request_cancel';
+export async function updateAttempt(db: Db, actor: string, input: z.output<typeof cancelAttempt | typeof resolveAttempt>) {
+  const call = 'event' in input ? 'growth_resolve_target' : 'growth_request_cancel';
   const { data, error } = await db.rpc(call, { a: actor, p: input });
   const result = cancelledRequest.safeParse(data);
   if (error || !result.success || result.data.publicationId !== input.publicationId ||
@@ -357,4 +361,29 @@ export async function scheduleCall<T>(db: Db, actorId: string, call:
   const parsed = error ? null : output.safeParse(data);
   if (!parsed?.success) throw refused(call, error);
   return parsed.data;
+}
+
+export async function readToday(db: Db, actor: string, businessId: string) {
+  const { data, error } = await db.rpc('growth_day_pages', { a: actor, b: businessId, platform_filter: null, history: null, page_offset: null });
+  if (error || !Array.isArray(data)) throw refused('growth_day_pages', error);
+  let index = 0;
+  const list = await readDayList(async () => data[index++]);
+  if (index !== data.length || list.businessId !== businessId || list.global[0] !== list.selected[0]) {
+    throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  }
+  return list;
+}
+
+export async function applyDay(db: Db, actor: string, input: DayCommand) {
+  const { data, error } = await db.rpc('growth_day_apply', { a: actor, p: input });
+  if (error) throw refused('growth_day_apply', error);
+  const receipt = dayReceipt.parse(data);
+  if (receipt.day !== input.day || receipt.op !== input.op) throw new GrowthRefused('GROWTH_UNAVAILABLE');
+  return receipt;
+}
+
+export async function readDayReceipt(db: Db, actor: string, input: { businessId: string; requestId: string }) {
+  const { data, error } = await db.rpc('growth_day_receipt', { a: actor, b: input.businessId, req: input.requestId });
+  if (error) throw refused('growth_day_receipt', error);
+  return dayReceipt.nullable().parse(data);
 }

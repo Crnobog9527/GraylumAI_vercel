@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 import Link from 'next/link';
+import { useDelayedRefresh } from '@/components/workspace-v3/account-reads';
 import { workspaceHref } from '@/components/workspace-v3/workspace-url';
 import { useState } from 'react';
 import { trpc } from '@/trpc/client';
@@ -65,7 +66,10 @@ function BrandPlan({ draftId, source, busy, draft, canvas }: {
   const utils = trpc.useUtils();
   const businesses = trpc.opc.businesses.useQuery(undefined, fresh);
   const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
-  if (businesses.isError || membership.isError) return <p role="alert" ref={revealNotice}>暂时无法核对账号或会员资格。
+  const memberDelayed = useDelayedRefresh(membership);
+  const brandsDelayed = useDelayedRefresh(businesses);
+  if ((businesses.isError && !(canvas && brandsDelayed)) || (membership.isError && !(canvas && memberDelayed)))
+    return <p role="alert" ref={revealNotice}>暂时无法核对账号或会员资格。
     <button onClick={() => { void businesses.refetch(); void membership.refetch(); }}>重试</button></p>;
   if (!businesses.isFetchedAfterMount || !membership.isFetchedAfterMount) return <p role="status">正在核对本次定位…</p>;
   const brand = currentBrand(businesses.data ?? [], draftId, source.positioningVersionId);
@@ -93,6 +97,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   const [preview, setPreview] = useState(false);
   const utils = trpc.useUtils();
   const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
+  const planDelayed = useDelayedRefresh(summary);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
   const [blocked, setBlocked] = useState<'positioning' | 'other'>();
@@ -105,7 +110,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
       href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>核对当前品牌的最新定稿</a>
   </p>;
   if (blocked) return <p role="alert">会员资格、定位或计划已变化。{reload}</p>;
-  if (summary.isError) return <p role="alert" ref={revealNotice}>暂时读不到目标和计划，请重试。
+  if (summary.isError && !(canvas && planDelayed)) return <p role="alert" ref={revealNotice}>暂时读不到目标和计划，请重试。
     <button type="button" disabled={summary.isFetching} onClick={() => void summary.refetch()}>重试</button></p>;
   if (!summary.isFetchedAfterMount || !facts) return <p role="status">正在读取目标和计划…</p>;
   if (facts.businessId !== businessId) return null;

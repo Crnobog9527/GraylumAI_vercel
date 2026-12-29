@@ -1,8 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { CanvasData, TargetReceipt } from '@repo/api/src/shared/growth';
 import { PLATFORMS } from '../platforms';
-import { command, keyOf, type Asset, type CanvasIO, type Detail, type Execute, type Target } from './platform-data';
+import { command, keyOf, type Asset, type Outcome, type CanvasIO, type Detail, type Execute, type Target } from './platform-data';
 import w from './writing.module.css';
 import s from './platform.module.css';
 
@@ -39,27 +39,48 @@ export function Media({ detail, target, assets, update }: {
 
 const states = { pending: '等待结果', published: '模拟成功', failed: '明确失败', cancelled: '已取消', unknown: '结果待查' };
 
-export function Receipts({ data, io, cancel, readOnly }: {
-  data: CanvasData; io: CanvasIO; readOnly: boolean; cancel: (r: TargetReceipt) => void }) {
+export function Receipts({ data, io, decide, readOnly, focus }: {
+  focus?: { publicationId?: string; platform: string };
+  data: CanvasData; io: CanvasIO; readOnly: boolean; decide: (r: TargetReceipt, event?: Outcome) => void }) {
   const [page, setPage] = useState(data.receipts);
   const [current, show] = useState<TargetReceipt>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [all, showAll] = useState(false);
+  const pinned = all ? undefined : focus?.publicationId;
+  const match = page.attempts.find(row => row.publicationId === pinned);
+  const needsLookup = pinned && !match && page.more;
+  const lookup = useEffectEvent((id: string) => { void load(id); });
+  useEffect(() => {
+    if (needsLookup && pinned) lookup(pinned);
+  }, [needsLookup, pinned]);
+  const selected = match ?? (current?.publicationId === pinned ? current : undefined);
+  const attempts = pinned === undefined ? page.attempts
+    : selected && (focus?.platform === 'all' || focus?.platform === selected.platform) ? [selected] : [];
   async function load(publicationId?: string) {
     setBusy(true);
     setError(false);
     show(undefined);
     try {
-      if (publicationId) show(await io.receipt({ ...keyOf(data), publicationId }));
+      if (publicationId) {
+        const row = await io.receipt({ ...keyOf(data), publicationId });
+        if (pinned !== undefined && (row.publicationId !== publicationId || row.workItemId !== data.workItemId)) throw Error('RECEIPT_UNAVAILABLE');
+        show(row);
+      }
       else setPage(await io.attempts({ ...keyOf(data), prior: page.attempts[page.attempts.length - 1].publicationId }));
     } catch { setError(true); }
     finally { setBusy(false); }
   }
   return <div className={s.list}>
     <h3>模拟回执</h3>
-    {!page.attempts.length && <p>尚未确认模拟提交。</p>}
+    {pinned !== undefined ? <>
+      <strong>今日任务对应回执</strong>
+      {!attempts.length && !error && <p role="status">{busy ? '正在核对回执…' : '这条发布记录不可用。'}</p>}
+      {error && <button disabled={busy} onClick={() => load(pinned)}>重查回执</button>}
+      <button disabled={busy} onClick={() => showAll(true)}>查看全部回执</button>
+    </> : !page.attempts.length && <p>尚未确认模拟提交。</p>}
     {error && <p role="alert">暂时无法查回。请再次查询，不要重新提交。</p>}
-    {page.attempts.map(r => {
+    {attempts.map(r => {
       const record = r.publicationId === current?.publicationId ? current : r;
       const pending = record.state === 'pending' || record.state === 'unknown';
       return <div className={s.block} key={record.publicationId}>
@@ -73,13 +94,20 @@ export function Receipts({ data, io, cancel, readOnly }: {
             <b>{current.title}</b><p>{current.description}</p><p>{current.body}</p>
             <small>确认时附带 {current.assets.length} 份素材</small>
           </article> : <p>原稿来源不可用，仅显示结果。</p>}
+          {!readOnly && pending && <fieldset disabled={busy} className={s.buttons}>
+            <legend>仅本机模拟结果 · 不会真实发布</legend>
+            <button onClick={() => decide(current, 'published')}>模拟成功</button>
+            <button onClick={() => decide(current, 'failed')}>模拟失败</button>
+            {current.state === 'pending' && <button onClick={() => decide(current, 'unknown')}>模拟结果未知</button>}
+            {current.cancelRequestedAt && <button onClick={() => decide(current, 'cancelled')}>模拟取消成功</button>}
+          </fieldset>}
           {!readOnly && pending && !current.cancelRequestedAt && <details><summary>申请取消模拟</summary>
-            <p>取消结果明确前，版本仍锁定。</p><button onClick={() => cancel(current)}>确认申请取消</button>
+            <p>取消结果明确前，版本仍锁定。</p><button onClick={() => decide(current)}>确认申请取消</button>
           </details>}
         </>}
       </div>;
     })}
-    {page.more && <button disabled={busy} onClick={() => load()}>更早的回执</button>}
+    {pinned === undefined && page.more && <button disabled={busy} onClick={() => load()}>更早的回执</button>}
     {page !== data.receipts && <button onClick={() => { setPage(data.receipts); show(undefined); }}>回到最新</button>}
   </div>;
 }

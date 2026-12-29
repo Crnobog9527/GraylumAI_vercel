@@ -9,43 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_day_read(a uuid, b uuid, platform_filte
  SET jit TO 'off'
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
-DECLARE ctx record; d date; result jsonb;
 BEGIN
- SELECT * INTO ctx FROM public.growth_day_scope(a,b,statement_timestamp());
- d:=coalesce(history,ctx.day);
- IF page_offset IS NULL OR page_offset<0 OR page_offset%80<>0 OR platform_filter NOT IN ('youtube','instagram','tiktok','x') OR d>ctx.day THEN PERFORM public.growth_refuse('GROWTH_INPUT_INVALID'); END IF;
- WITH visible AS MATERIALIZED (
-  SELECT t.*,left(coalesce(
-   (SELECT ap.work_title FROM public.artifact_projects ap WHERE ap.actor_id=a AND ap.id=t.work_id),
-   (SELECT sl.title FROM public.growth_plan_slots sl WHERE sl.id=t.slot_id AND sl.actor_id=a AND sl.business_id=b)),200) label,
-   platform_filter IS NULL OR platform_filter=ANY(t.platforms) matches
-  FROM public.growth_day_tasks t
-  LEFT JOIN public.growth_day_facts(a,b,ctx.sid,ctx.tz) f ON d=ctx.day AND f.task_key=t.task_key
-  WHERE t.actor_id=a AND t.business_id=b AND t.local_day=d AND t.status NOT IN ('withdrawn','replaced')
-   AND CASE WHEN d<ctx.day THEN public.growth_day_history_allowed(t)
-     ELSE t.platforms=f.platforms AND (t.status<>'done' OR f.status='done' AND t.event_id=f.event_id
-      AND t.occurred_at=f.occurred_at) END
- ), page AS (
-  SELECT *,row_number() OVER (ORDER BY (status IN ('failed','paused')) DESC,status='done',
-    coalesce(manual_level,auto_level),due_on NULLS LAST,task_key COLLATE "C") AS pos
-  FROM visible WHERE matches ORDER BY pos LIMIT 80 OFFSET page_offset
- ), counts AS (
-  SELECT encode(sha256(convert_to(coalesce(string_agg(task_id::text||':'||revision::text,',' ORDER BY task_id),''),'utf8')),'hex') snapshot,
-   count(*) FILTER(WHERE NOT simulated) total,count(*) FILTER(WHERE NOT simulated AND status='done') done,
-   count(*) FILTER(WHERE NOT simulated AND matches) selected,count(*) FILTER(WHERE NOT simulated AND matches AND status='done') completed,
-   count(*) FILTER(WHERE simulated AND matches) sims,count(*) FILTER(WHERE simulated AND matches AND status='done') simulated_done
-  FROM visible
- )
- SELECT jsonb_build_object('businessId',b,'day',d,'zone',coalesce((SELECT zone FROM visible LIMIT 1),ctx.tz),
-  'recorded',EXISTS(SELECT FROM visible),'global',jsonb_build_array(total,done),'selected',jsonb_build_array(selected,completed),
-  'snapshot',snapshot,'nextOffset',CASE WHEN selected+sims>page_offset::bigint+80 THEN page_offset+80 END,
-  'simulated',jsonb_build_array(sims,simulated_done),'tasks',coalesce((
-    SELECT jsonb_agg(jsonb_build_object('taskKey',task_key,'label',label,'node',node,'platforms',platforms,'revision',revision,
-      'slotId',slot_id,'workId',work_id,'publicationId',publication_id,'stageId',stage_id,
-      'dueOn',due_on,'auto',auto_level,'manual',manual_level,'reason',reason,'remaining',remaining,
-      'status',status,'simulated',simulated,'occurredAt',occurred_at)
-      ORDER BY pos)
-    FROM page),'[]')) INTO result FROM counts;
- IF octet_length(result::text)>200000 THEN PERFORM public.growth_refuse('GROWTH_INPUT_INVALID'); END IF;
- RETURN result;
+ IF page_offset IS NULL THEN PERFORM public.growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ RETURN public.growth_day_pages(a,b,platform_filter,history,page_offset)->0;
 END $function$;

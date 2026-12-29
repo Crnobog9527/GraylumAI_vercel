@@ -4,6 +4,7 @@ import { Columns2, X } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
 import { trpc } from '@/trpc/client';
+import { useDelayedRefresh } from '../account-reads';
 import type { Body, Copy } from './model';
 import { changedSentences } from './version-history';
 import s from './writing.module.css';
@@ -22,9 +23,10 @@ const fresh = { retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWind
 export function ManuscriptCompare(props: Props) {
   const access = trpc.firstLoop.access.useQuery(undefined, fresh);
   const plan = trpc.user.getEntitlements.useQuery(undefined, fresh);
+  const planDelayed = useDelayedRefresh(plan);
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, show] = useState(false);
-  if (!access.isFetchedAfterMount || !plan.isFetchedAfterMount || access.isError || plan.isError
+  if (!access.isFetchedAfterMount || !plan.isFetchedAfterMount || access.isError || (plan.isError && !planDelayed)
     || !access.data?.localSimulation || !plan.data?.allowFusionCompare || plan.data.level !== 'gold') return null;
   return <>
     <button disabled={props.disabled || props.modified} onClick={() => { show(true); dialog.current?.showModal(); }}>

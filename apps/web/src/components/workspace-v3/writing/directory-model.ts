@@ -1,9 +1,17 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { monthDay } from '../display-date';
-import { addDays, type GrowthPublication } from '@repo/api/src/shared/growth';
+import { addDays, type GrowthPublication, type GrowthSummary } from '@repo/api/src/shared/growth';
 import { deliveryRows, priorityRow, type Slot } from '../delivery/plan';
 import type { PlatformPublication, PlatformScope } from '../workspace-types';
 import type { Work } from './model';
+
+// Adapt unplanned works for directory rows only. Never add them to plan or calendar slots.
+export function independentRows(facts: GrowthSummary, scope: PlatformScope): Slot[] {
+  return (facts.independentWorks ?? []).filter(row => scope === 'all' || row.platforms.includes(scope)).map(row => ({
+    id: 'work-' + row.workItemId, workItemId: row.workItemId, title: row.title, platforms: row.platforms,
+    plannedOn: row.createdOn, state: 'taken', revision: 1, direction: null,
+  }));
+}
 
 export const topicState = (slot: Slot) => slot.workItemId ? '已做成作品' : slot.title?.trim() ? '定了没做' : '等你定';
 

@@ -8,6 +8,8 @@
  */
 export type MethodMembershipRow = {
   pricingVersion?: number | null;
+  contractPriceUsd?: number | null;
+  contractCredits?: { monthly: number; extraMonths: number } | null;
   renewalPrice?: { monthly: number; yearly: number };
   subscription_id: string;
   purchase_membership_level: string;

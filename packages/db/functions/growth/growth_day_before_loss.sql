@@ -10,7 +10,17 @@ CREATE OR REPLACE FUNCTION public.growth_day_before_loss()
 AS $function$
 DECLARE source uuid; b uuid;
 BEGIN
- IF TG_TABLE_NAME='growth_strategy_bindings' THEN
+ IF TG_TABLE_NAME='social_connections' THEN
+  -- Keep evidence on closed days. Never replay a manual override for a disconnected account.
+  IF OLD.business_id IS NOT NULL AND (TG_OP='DELETE' OR NEW.status IN ('deleting','disconnected')
+     OR NEW.business_id IS DISTINCT FROM OLD.business_id OR NEW.account_project_id IS DISTINCT FROM OLD.account_project_id) THEN
+   UPDATE public.growth_requests SET deleted=true,business_id=NULL,command=NULL,input_hash=NULL,result=NULL,
+    object_ids='{}',created_at=NULL WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id
+    AND command='day_priority' AND OLD.id=ANY(object_ids);
+   DELETE FROM public.growth_day_tasks WHERE actor_id=OLD.actor_id AND business_id=OLD.business_id
+    AND day_end>statement_timestamp() AND OLD.id=ANY(refs);
+  END IF;
+ ELSIF TG_TABLE_NAME='growth_strategy_bindings' THEN
   PERFORM public.growth_day_detach(OLD.actor_id,OLD.business_id,NULL,OLD.platform,OLD.id);
  ELSIF TG_TABLE_NAME='growth_work_targets' THEN
   PERFORM public.growth_day_detach(OLD.actor_id,OLD.business_id,OLD.work_item_id,OLD.platform,OLD.id);

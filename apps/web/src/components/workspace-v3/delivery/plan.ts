@@ -40,10 +40,11 @@ export function latestLive(records: GrowthPublication[]) {
     Date.parse(b.publishedAt ?? '') - Date.parse(a.publishedAt ?? '') || b.id.localeCompare(a.id))[0];
 }
 
-export function reviewSources(facts: GrowthSummary, scope: PlatformScope, includeLive = true) {
+export function reviewSources(facts: GrowthSummary, scope: PlatformScope, includeLive = true, publicationId?: string) {
   const slots = planSlots(facts, scope);
   const seen = new Set<string>();
-  const records = facts.publications.filter(p => p.state === 'published' && (includeLive || p.simulated));
+  const records = facts.publications.filter(p => p.state === 'published' && (includeLive || p.simulated)
+    && (publicationId === undefined || p.id === publicationId));
   return records.flatMap(pub => {
     const key = pub.workItemId + pub.platform;
     if (seen.has(key) || (scope !== 'all' && scope !== pub.platform)) return [];
@@ -92,9 +93,9 @@ export function watch(platform: GrowthPublication['platform'], part: Part) {
   return part === 'ending' ? 'comments' : PLATFORM_METRIC[platform];
 }
 export function decision(facts: GrowthSummary, pub: GrowthPublication, target: Slot | null, requestId: string,
-  versions?: { contentVersionId: string | null; copyVersionId: string | null }, variable: Part = 'opening') {
+  versions?: { contentVersionId: string | null; copyVersionId: string | null }, variable: Part = 'opening', publicationId?: string) {
   if (!parts(pub.platform).includes(variable) || priorDecision(facts, pub)?.state === 'accepted') throw new Error('PLAN_CHANGED');
-  if (!reviewSources(facts, pub.platform, !pub.simulated).some(row => row.pub.id === pub.id
+  if (!reviewSources(facts, pub.platform, !pub.simulated, publicationId).some(row => row.pub.id === pub.id
     && row.pub.workItemId === pub.workItemId && row.pub.simulated === pub.simulated && row.pub.revision === pub.revision)
     || (target?.workItemId && !versions)
     || (target && !nextSlots(facts, pub).some(slot => slot.id === target.id && slot.revision === target.revision && slot.workItemId === target.workItemId))) {
