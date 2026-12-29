@@ -1,0 +1,46 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { readAgentTurnBody } from '@repo/api/src/shared/agentTurn';
+import { isOpeningInput, CHECKLIST_UPDATED_INPUT } from '@repo/api/src/shared/opcQuestions';
+import { STEP_SUMMARY_INPUT } from '../../../../../../packages/api/src/shared/opcStepSummary';
+import { readTurnView, turnHistory } from '@/app/(zh-hans)/app/positioning/[draftId]/mentor-turn-path';
+import { runTurn } from '@/lib/turn-stream';
+
+export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
+  const view = await readTurnView(sessionId, async (url, init) => {
+    const response = await request(url, init);
+    // Even a denial on page two invalidates the first page.
+    if (!response.ok) throw new Error('unavailable');
+    return response;
+  });
+  if (!view) throw new Error('unavailable');
+  const { turns, executions } = turnHistory(view);
+  const ids = new Set(turns.filter(t => t.roundId === roundId && t.stepId === stepId).map(t => t.executionId));
+  const messages = executions.filter(e => ids.has(e.executionId) && e.body).map(e => {
+    const input = e.input ?? '';
+    const own = !isOpeningInput(input) && !input.startsWith(CHECKLIST_UPDATED_INPUT) && input !== STEP_SUMMARY_INPUT;
+    return { seq: e.replySeq!, text: own ? input : '', requests: e.requestIds ?? [], ...readAgentTurnBody(e.body) };
+  });
+  const latest = messages.at(-1);
+  const card = latest?.card && latest.seq === view.messages.at(-1)?.seq ? { value: latest.card, sourceSeq: latest.seq } : null;
+  return { messages, card, active: view.activeTurn, last: view.lastTurn };
+}
+
+export type Log = Awaited<ReturnType<typeof conversation>>;
+export type Pending = { requestId: string; text: string; turnId?: number };
+export function recovery(log: Log, pending?: Pending) {
+  if (log.active) return log.active.state === 'paused' ? 'paused' : 'running';
+  if (!pending) return 'idle';
+  if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
+  if (pending.turnId && pending.turnId === log.last?.turnId && log.last.failureCode) return 'failed';
+  return 'unknown';
+}
+
+export function streamTurn(body: unknown, request: typeof fetch, opened: (id: number) => void,
+  display: (text: string, notes: boolean) => void) {
+  let text = '';
+  return runTurn(body, event => {
+    if (event.type === 'opened') opened(event.turnId);
+    if (event.type === 'text') display(text += event.delta, false);
+    if (event.type === 'step' && event.id === 'notes') display(text, true);
+  }, { fetch: request });
+}

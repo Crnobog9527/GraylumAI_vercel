@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { GROWTH_PLATFORMS, type GrowthPlatform } from '../../shared/growth/platforms';
 import { platformComingSoon } from '../../shared/platformAvailability';
 import { questionToolCardSchema, readAgentTurnBody, type QuestionCard } from '../../shared/agentTurn';
 import type { ReplyLocale } from '../../shared/replyLocales';
@@ -128,7 +129,10 @@ function answeredField(history: readonly HistoryItem[]): string | null {
 const ownBenchmarks = (host: HostTurnContext) => host.checklist.some(step => step.fields.some(field =>
   field.id === 'benchmarks' && linksIn(withScheme(field.value ?? '')).length > 0));
 
-type Pick = { host: HostTurnContext; history: readonly HistoryItem[]; roundId: string; locale: ReplyLocale;
+const labels: Record<GrowthPlatform, string> = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', x: 'X' };
+export const coachPlatforms = GROWTH_PLATFORMS.map(id => labels[id]);
+
+type Pick = { workspace?: boolean; host: HostTurnContext; history: readonly HistoryItem[]; roundId: string; locale: ReplyLocale;
   firstOpening: boolean; summary: boolean; mode: unknown; words: string };
 
 /** The step's empty list fields in order, the next field the user is asked about, and the question of each list field. */
@@ -152,7 +156,10 @@ function plan(input: Pick): { next: string | null; questions: Map<string, Chosen
   for (const field of missing) {
     const fixed = FIXED_QUESTIONS.find(q => q.fieldId === field.id && !(q.beforeResearch && (researchStarted || ownBenchmarks(host)))
       && !Object.values(q.question).some(text => asked.has(text)));
-    if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale],
+    if (input.workspace && fixed?.id === 'benchmarks') continue; // Both legacy choices initiate research.
+    if (input.workspace && fixed?.id === 'platform') {
+      questions.set(field.id, { fixed, question: fixed.question[input.locale], options: coachPlatforms });
+    } else if (fixed) questions.set(field.id, { fixed, question: fixed.question[input.locale], options: fixed.options[input.locale],
       ...(fixed.descriptions ? { descriptions: fixed.descriptions[input.locale] } : {}),
       ...(fixed.input ? { input: { option: fixed.input.option, hint: fixed.input.hint[input.locale],
         prefix: fixed.input.prefix[input.locale] } } : {}) });
@@ -240,4 +247,32 @@ export function keywordCardHeld(input: { host: HostTurnContext; history: readonl
   const shown = Object.values(kind.question).some(text => askedInRound(input.history, input.roundId).has(text));
   return input.mode !== 'mentor' || started || findings?.status !== 'missing' || shown || ownBenchmarks(host)
     ? null : KEYWORDS_BEFORE_KIND;
+}
+
+/** The saved option, never a model's alternative. A later change to an existing choice needs a manual edit.
+ * Keep malformed output invalid so the close can report the failed organizer. */
+export function coachNotes(output: unknown, stepId: string, hasPlatform: boolean,
+  answer?: { card: QuestionCard; optionIndex?: number }) {
+  if (!output || typeof output !== 'object' || !('patches' in output) || !Array.isArray(output.patches)) return output;
+  const platform = FIXED_QUESTIONS.find(q => q.id === 'platform')!;
+  const selection = answer && answer.optionIndex !== undefined && Object.values(platform.question).includes(answer.card.question)
+    ? answer.card.options[answer.optionIndex] : undefined;
+  const patches = output.patches.filter(p => p?.stepId === stepId && (p.fieldId !== 'platforms' || (!selection && !hasPlatform)));
+  if (!hasPlatform && selection && coachPlatforms.includes(selection)) {
+    patches.push({ stepId, fieldId: 'platforms', value: selection, status: 'provisional', nature: 'decision', basis: 'user_statement' });
+  }
+  const withdrawals = 'withdrawals' in output && Array.isArray(output.withdrawals)
+    ? { withdrawals: output.withdrawals.filter(w => w?.stepId === stepId && w.fieldId !== 'platforms') } : {};
+  return { ...output, patches, ...withdrawals };
+}
+
+/** An answer cannot cross rounds or replace a value the user filled since the card was shown. */
+export function checkCoachCard(history: readonly HistoryItem[], roundId: string, card: QuestionCard,
+  values?: Record<string, { value?: unknown }>) {
+  const last = [...history].reverse().find(m => m.role === 'assistant');
+  const fixed = FIXED_QUESTIONS.find(q => Object.values(q.question).includes(card.question));
+  if (!last || JSON.parse(last.content)?.roundId !== roundId || !fixed || fixed.id === 'benchmarks'
+    || (fixed.id === 'platform' && JSON.stringify(card.options) !== JSON.stringify(coachPlatforms))
+    || values?.[fixed.fieldId]?.value)
+    throw new Error('TURN_ANSWER_SOURCE_DENIED');
 }

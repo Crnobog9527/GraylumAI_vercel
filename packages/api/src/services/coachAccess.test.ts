@@ -1,0 +1,109 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { afterEach, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { coachEnabled, interviewStep, coachAccess, admitCoach } from './coachAccess';
+import { checkCoachCard, coachNotes, fixedQuestionCard, fixedQuestionFor } from './turn/fixedQuestions';
+import { answeredText, mentorAnsweredCard, mentorReplyBody } from './turn/mentorInput';
+import { agentTurnBody } from '../shared/agentTurn';
+import { handleTurnRequest, type TurnHttpDeps } from './turn/http';
+import { captureHostContext } from './opc/captureContext';
+
+const actor = randomUUID(), moduleId = randomUUID(), stepId = 'about';
+const env = { NODE_ENV: 'development', SIM_ORIGIN: 'http://127.0.0.1:18001', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:18002',
+  V3_RUNTIME_LOCAL_ENDPOINT: 'http://127.0.0.1:18003', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:18003',
+  TURN_DATABASE_HOST: '127.0.0.1:18003', SIM_KEEP_COMPILED: '1' };
+const schema = ['assets', 'platforms', 'benchmarks', 'goal', 'track', 'audience', 'resources']
+  .map(id => ({ id, title: id, required: true, profileKey: id, elicitation: 'user_fact' as const }));
+const workflow = { id: 'positioning', steps: [{id: stepId, dependsOn: [], information: schema}] };
+const row = { id: 'mentor', moduleId, workflow };
+const mocks = vi.hoisted(() => ({ setting: vi.fn(), allowed: vi.fn(), catalog: vi.fn(), list: vi.fn(), read: vi.fn() }));
+vi.mock('./turn/settings/pageSettings', () => ({readSettingRow:mocks.setting}));
+vi.mock('./firstLoopAccess', async original => ({
+  ...await original<typeof import('./firstLoopAccess')>(), simulationAllowed: mocks.allowed,
+}));
+vi.mock('./artifacts/workbench', () => ({ workbenchService: () => ({catalog:mocks.catalog}) }));
+vi.mock('./opc/businessArchive', () => ({ listBusinesses:mocks.list }));
+vi.mock('./opc/service', () => ({ opcService: () => ({ read:mocks.read }) }));
+vi.mock('./turn/mentorSkill', () => ({ mentorSkillAvailable:async () => true }));
+const local = () => {
+  mocks.setting.mockResolvedValue({data:{value:{enabled:true,actor,moduleId}}});
+  for (const [k,v] of Object.entries(env)) vi.stubEnv(k,v); };
+afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+it('requires all loopback bindings, opt-in, dedicated actor and stable field IDs', () => {
+  local();
+  expect(coachEnabled()).toBe(true);
+  for (const k of Object.keys(env)) {
+    vi.stubEnv(k,'');
+    if (k === 'V3_RUNTIME_LOCAL_ENDPOINT') expect(() => coachEnabled()).toThrow();
+    else expect(coachEnabled(),k).toBe(false);
+    local();
+  }
+  vi.stubEnv('VERCEL','1');
+  expect(coachEnabled()).toBe(false);
+  expect(interviewStep(workflow)).toBe(stepId);
+  expect(interviewStep({ ...workflow,id:'sim-blank-seven' })).toBeNull();
+  expect(interviewStep({ ...workflow, steps:[{ ...workflow.steps[0], information:[...schema.slice(1), schema[2]] }] })).toBeNull();
+});
+
+it('rejects expired membership, zero or multiple matches, and invalid draft ownership', async () => {
+  local();
+  const admin = {} as never;
+  const access = () => coachAccess(admin,admin,actor);
+  mocks.allowed.mockResolvedValue(false);
+  expect(await access()).toBeNull();
+  expect(mocks.catalog).not.toHaveBeenCalled();
+  mocks.allowed.mockResolvedValue(true);
+  mocks.list.mockResolvedValue([]);
+  const catalog = (rows: typeof row[]) => mocks.catalog.mockImplementation(async (_, raw) => {raw(rows);return rows;});
+  catalog([]);
+  expect(await access()).toBeNull();
+  catalog([row,{...row,id:'second'}]);
+  expect(await access()).toBeNull();
+  catalog([row]);
+  expect(await access()).toMatchObject({actor,moduleId,stepId,registration:'mentor'});
+  const coach = { draftId:randomUUID(), businessId:randomUUID(), projectId:randomUUID(), roundId:randomUUID(), version:1 };
+  expect(await admitCoach(admin,admin,actor,{coach,moduleId,stepId,sessionId:randomUUID(),requestId:randomUUID(),text:'说说'})).toBeNull();
+  expect(mocks.read).not.toHaveBeenCalled();
+});
+
+it('rejects forged and omitted scope, resume and disabled access before any turn', async () => {
+  local();
+  const sessionId = randomUUID(), requestId = randomUUID();
+  const post = (id:string, body:object) => handleTurnRequest(new Request('http://localhost/api/turn', {
+    method:'POST', body:JSON.stringify({sessionId,requestId,...body}),
+  }), { authenticate: async () => id, rateLimited: async () => false, chat: {}, userClient: () => ({}),
+    databaseHost:{declared:'local',actual:'local'} } as unknown as TurnHttpDeps);
+  const body = {kind:'mentor',moduleId,stepId,text:'hello',organizeAfter:true};
+  const coach = {draftId:randomUUID(),businessId:randomUUID(),projectId:randomUUID(),roundId:randomUUID(),version:0};
+  expect((await post(randomUUID(),{...body,coach})).status).toBe(403);
+  expect((await post(actor,body)).status).toBe(403);
+  expect((await post(actor,{kind:'resume',resumeOf:1})).status).toBe(403);
+  mocks.setting.mockResolvedValue({data:{value:{enabled:false,actor,moduleId}}});
+  expect((await post(actor,{...body,coach})).status).toBe(403);
+  expect(mocks.catalog).not.toHaveBeenCalled();
+});
+
+it('workspace options replace only the platform question and saved answers win over the organizer', () => {
+  const host = captureHostContext([{id:stepId,title:'了解你'}],{[stepId]:{schema,
+    values:{assets:{value:'杭州烘焙店',status:'provisional'}}}},stepId,false);
+  const pick = { host, history:[], roundId:'r', locale:'zh-Hans' as const, firstOpening:false, summary:false, mode:'mentor', words:'杭州' };
+  expect(fixedQuestionFor(pick)?.options).toContain('小红书');
+  const chosen = fixedQuestionFor({...pick,workspace:true})!;
+  expect(chosen.options).toEqual(['Instagram','TikTok','YouTube','X']);
+  const card = fixedQuestionCard(chosen,'先选平台');
+  expect(card.descriptions).toBeUndefined();
+  const history = [{ role:'assistant' as const, seq:2, contentHash:'x', content:mentorReplyBody(agentTurnBody('先选平台',card),stepId,'r') }];
+  const answer = mentorAnsweredCard(history,stepId,{sourceSeq:2,optionIndex:2},1);
+  expect(() => checkCoachCard(history,'r',card,{})).not.toThrow();
+  expect(() => checkCoachCard(history,'other',card,{})).toThrow();
+  expect(() => checkCoachCard(history,'r',card,{platforms:{value:'X'}})).toThrow();
+  expect(() => checkCoachCard(history,'r',{ ...card, options:['抖音','B站'] },{})).toThrow();
+  expect(answeredText('X',answer)).toBe('YouTube');
+  expect(() => mentorAnsweredCard(history,stepId,{sourceSeq:1},1)).toThrow();
+  expect(() => mentorAnsweredCard(history,stepId,{sourceSeq:2,optionIndex:4},1)).toThrow();
+  const output = {patches:[{stepId,fieldId:'platforms',value:'X'},{stepId:'later',fieldId:'goal',value:'x'}]};
+  expect(coachNotes(output,stepId,false,answer)).toMatchObject({patches:[{value:'YouTube'}]});
+  expect(coachNotes(output,stepId,true)).toMatchObject({patches:[]});
+  expect(coachNotes(null,stepId,false,answer)).toBeNull();
+});

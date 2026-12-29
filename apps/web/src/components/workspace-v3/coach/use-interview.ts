@@ -1,0 +1,234 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { OPENING_INPUT, openingRequestId } from '@repo/api/src/shared/opcQuestions';
+import { fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
+import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
+import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
+import { confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
+
+type Loaded = { draft: Draft; stepId: string; log: Log };
+export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
+type Live = { text: string; reply: string; phase: string };
+const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
+const checking = '正在核对保存结果…';
+const waiting = '教练在回复…';
+function notice(code: string) {
+  if (code.includes('LINK')) return '本步不能查询账号。原话已保留，请自行修改链接后再发。';
+  if (code.includes('LOSS') || code.includes('LIMIT')) return '本次已到限，未确认保存，请稍后再试。';
+  if (code.includes('CREDIT')) return '积分不足，未确认保存。';
+  if (code.includes('ANSWER')) return '这张提问卡已失效，请核对最新对话。';
+  return '本次回复未确认保存，已保留输入。请先核对对话。';
+}
+const parse = <T,>(key: string): T | undefined => {
+  const value = sessionStorage.getItem(key);
+  return value ? JSON.parse(value) : undefined;
+};
+
+export function useInterview(id: Identity, io: CoachIO) {
+  const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
+  const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId].join(':');
+  const [data, setData] = useState<Loaded>();
+  const [problem, warn] = useState('');
+  const [busy, status] = useState('');
+  const [live, show] = useState<Live>();
+  const [text, compose] = useState('');
+  const [edit, change] = useState<Edit>();
+  const [blocked, block] = useState(false);
+  const lock = useRef(false);
+  const alive = useRef(false);
+  const pending = useRef<Pending | undefined>(undefined);
+  const words = useRef('');
+  const write = useCallback((value: string) => {
+    words.current = value;
+    compose(value);
+    try { sessionStorage.setItem(key + ':text', value); } catch { warn('浏览器无法保留草稿，请先复制输入。'); }
+  }, [key]);
+  function modify(value?: Edit) {
+    change(value);
+    try {
+      if (value) sessionStorage.setItem(key + ':edit', JSON.stringify(value));
+      else sessionStorage.removeItem(key + ':edit');
+    } catch { warn('浏览器无法保留修改，请先复制输入。'); }
+  }
+
+  const read = useCallback(async (): Promise<Loaded> => {
+    const gate = await io.access({ businessId, draftId });
+    if (!gate?.bound || gate.actor !== actor || gate.bound.sessionId !== sessionId) throw new Error('denied');
+    const { stepId } = gate;
+    const log = await conversation(sessionId, roundId, stepId, io.request);
+    const draft = await io.read(draftId);
+    if (!matches({ actor, businessId, draftId, sessionId, roundId, projectId }, gate, draft)) throw new Error('changed');
+    if (log.card && (!gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
+      log.card = null;
+    return { draft, stepId, log };
+  }, [io, actor, businessId, draftId, sessionId, roundId, projectId]);
+
+  const restore = useCallback(async (failure?: string) => {
+    try {
+      const next = await read();
+      if (!alive.current) return;
+      setData(next);
+      const p = pending.current;
+      const state = recovery(next.log, p);
+      const busy = state === 'running' || state === 'paused' || (state === 'unknown' && !failure);
+      block(busy);
+      if (busy) {
+        if (p) show(previous => previous ?? { text: p.text, reply: '', phase: checking });
+        warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
+          : state === 'running' ? '教练还在回复，正在同步…' : '连接中断，尚未查到本次结果。只查询原请求，不会重发。');
+        return;
+      }
+      if (p) {
+        if (state !== 'saved') {
+          if (p.text && words.current !== p.text) {
+            const unsent = words.current ? p.text + '\n' + words.current : p.text;
+            write(unsent);
+          }
+          warn(notice(failure ?? next.log.last?.failureCode ?? ''));
+        } else warn('');
+        pending.current = undefined;
+        sessionStorage.removeItem(key + ':pending');
+      } else warn('');
+      show(undefined);
+      return next;
+    } catch {
+      if (alive.current) {
+        setData(undefined);
+        warn(unavailable);
+        block(true);
+      }
+    }
+  }, [read, key, write]);
+
+  const sync = useCallback(async () => {
+    if (lock.current) return;
+    lock.current = true;
+    status('正在核对…');
+    try { await restore(); } finally { lock.current = false; status(''); }
+  }, [restore]);
+  useEffect(() => {
+    alive.current = true;
+    try {
+      pending.current = parse<Pending>(key + ':pending');
+      change(parse<Edit>(key + ':edit'));
+      write(sessionStorage.getItem(key + ':text') ?? '');
+      void sync();
+    } catch { warn('无法读取本机草稿。请允许本页使用会话存储。'); }
+    const focus = () => { void sync(); };
+    window.addEventListener('focus', focus);
+    window.addEventListener('online', focus);
+    return () => {
+      alive.current = false;
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('online', focus);
+    };
+  }, [key, sync, write]);
+  const polling = blocked && !!data && data.log.active?.state !== 'paused';
+  useEffect(() => {
+    if (!polling) return;
+    let count = 0;
+    const timer = setInterval(() => {
+      void sync();
+      if (++count >= 15) clearInterval(timer);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [polling, sync]);
+
+  const done = data?.draft.stepConfirmation[data.stepId]?.stepConfirmed;
+  const settling = data?.log.last?.settlement === 'pending';
+  const disabled = !!busy || blocked || !data || !!done || settling;
+  const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
+    if (!data || disabled || lock.current) return;
+    lock.current = true;
+    status(label);
+    warn('');
+    try { await work(data); }
+    catch {
+      if (await restore()) warn('未能核对操作结果。请查看最新笔记，输入仍保留。');
+    } finally { lock.current = false; status(''); }
+  };
+
+  function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' = 'reply') {
+    const input = raw.trim();
+    const opening = action === 'open';
+    if (edit || !input || pending.current) return;
+    if (input.length > 8000) return warn('请把回复缩短到 8000 字以内。');
+    if (!opening && input.startsWith('HOST_')) return warn('请用自己的话回复。');
+    if (input === '继续') return warn('请在左侧笔记补齐资料，核对后点击确认。不会自动进入下一步。');
+    void perform(waiting, async ({ draft, stepId, log }) => {
+      const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach') : crypto.randomUUID();
+      const line = opening ? '' : input;
+      const item: Pending = { requestId, text: line };
+      sessionStorage.setItem(key + ':pending', JSON.stringify(item));
+      pending.current = item;
+      if (action === 'reply' && optionIndex === undefined) write('');
+      show({ text: line, reply: '', phase: waiting });
+      const scope = { draftId, businessId, projectId, roundId, version: draft.snapshot.steps[stepId]!.version };
+      const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
+      const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
+        text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
+        item.turnId = turnId;
+        sessionStorage.setItem(key + ':pending', JSON.stringify(item));
+      }, (reply, notes) => show({ text: line, reply, phase: notes ? '正在更新笔记…' : waiting }));
+      if (!alive.current) return;
+      show(previous => previous && { ...previous, phase: checking });
+      const end = result.state === 'finished' ? result.last : undefined;
+      const failure = result.state === 'refused' ? result.code
+        : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
+      const next = await restore(failure);
+      if (next && end?.type === 'result') {
+        const capture = end.kindResult as { result?: string; discarded?: unknown[] } | undefined;
+        if (!['applied', 'suggested'].includes(capture?.result ?? '') || capture?.discarded?.length)
+          warn('回复已返回，笔记可能没有更新完整。请核对缺项，也可以手动填写。');
+      }
+    });
+  }
+
+  const save = () => perform('正在保存笔记…', async ({ draft, stepId }) => {
+    if (!edit || edit.version !== draft.snapshot.steps[stepId]?.version || !edit.text.trim() || edit.text.length > 400) return;
+    const values = visibleStep(draft.information[stepId]).values;
+    if (!Object.hasOwn(values, edit.field)) return;
+    values[edit.field] = { value: edit.text.trim(), nature: 'fact', status: edit.defer ? 'deferred' : 'provisional' };
+    await io.save({ draftId, stepId, expectedVersion: edit.version, requestId: edit.requestId, values });
+    const next = await restore();
+    if (!next) return;
+    const saved = next.draft.information[stepId]?.values?.[edit.field];
+    if (next.draft.snapshot.steps[stepId]?.version !== edit.version + 1 || saved?.value !== edit.text.trim())
+      return warn('未核对到刚才的修改，请对照最新笔记。');
+    modify();
+    warn('修改已保存。');
+  });
+
+  function resolve(field: string, suggestion: CaptureSuggestion, action: 'accept' | 'ignore' | 'dismiss') {
+    if (edit) return;
+    void perform('正在处理更新…', async ({ stepId, draft }) => {
+      const message = await resolveCaptureUpdate({ draftId, flush: async () => {}, resolve: io.resolve, refetch: async () => {
+        const latest = (await read()).draft;
+        if (fieldMeta(latest.information[stepId], field).suggestion && !sameVisibleStep(
+          visibleStep(latest.information[stepId]), visibleStep(draft.information[stepId]))) throw new Error('changed');
+        return { data: latest };
+      } }, stepId, field, suggestion, action);
+      if (await restore()) warn(message ? '更新已变化或处理结果未确定，请核对当前笔记。' : '已处理。');
+    });
+  }
+
+  const confirm = () => perform('正在确认这一步…', async ({ draft, stepId }) => {
+    if (edit || !review(draft, stepId).ready) return;
+    const version = draft.snapshot.steps[stepId]!;
+    const slot = key + ':confirm:' + version.version + ':' + version.reviewVersion;
+    const requestId = sessionStorage.getItem(slot) || crypto.randomUUID();
+    sessionStorage.setItem(slot, requestId);
+    const input = confirmation(draft, stepId, requestId);
+    const result = await io.confirm(input);
+    const next = await restore();
+    if (!next) return;
+    const state = next.draft.snapshot.steps[stepId];
+    if (!result.ok || !state?.valid || state.body !== stepBody(draft.information[stepId]!.schema, input.values))
+      return warn('没有核对到这次确认。请检查最新内容。');
+    sessionStorage.removeItem(slot);
+  });
+  return { data, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
+    disabled, done, live, send, save, resolve, confirm, sync, blocked: blocked || settling,
+    open: () => send(OPENING_INPUT, undefined, 'open') };
+}
+export type Session = ReturnType<typeof useInterview>;
