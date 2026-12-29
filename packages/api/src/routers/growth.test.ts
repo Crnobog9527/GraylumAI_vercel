@@ -95,7 +95,8 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
-      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview', 'growth.platformHistory',
+      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview',
+      'growth.planCalendar', 'growth.planConfirm', 'growth.planPreview', 'growth.planReceipt', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
       'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation', 'growth.resolveAttempt',
       'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
@@ -593,5 +594,39 @@ it('keeps day tasks local, authenticates reads and restricts both writes to memb
     const lookup = fixture({ reply: { data: null, error: null } });
     await expect(lookup.caller.dayReceipt(write)).resolves.toBeNull();
     expect(lookup.growthCalls()).toEqual([{ client: 'admin', name: 'growth_day_receipt', args: { a: id(1), b: id(2), req: id(50) } }]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('gates calendar edits locally, binds the actor and returns only an owned receipt after expiry', async () => {
+  const key = { businessId: id(2), stageId: id(3) };
+  const intent = { businessId: key.businessId, undoOf: id(8) };
+  const command = { ...intent, ...write, previewHash: 'a'.repeat(64), trialIds: [] };
+  const result = { stageId: key.stageId, changeId: id(9), revision: 1, planRevision: 3, reminderRevision: null };
+  const f = fixture({ reply: { data: result, error: null } });
+  const denied = async () => {
+    await expect(f.caller.planCalendar(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.planPreview(intent)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.planConfirm(command)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.planReceipt(write)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.growthCalls()).toEqual([]);
+  };
+  try {
+    await denied();
+    vi.stubEnv('WORKSPACE_PLAN_CHANGES', '1');
+    await denied();
+    for (const [k,v] of Object.entries({ NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1', SIM_KEEP_COMPILED: '1',
+      SIM_ORIGIN: 'http://127.0.0.1:3000', NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' })) vi.stubEnv(k,v);
+    await expect(fixture({ listed: false }).caller.planCalendar(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.planConfirm({ ...command, actor: id(4) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    const stale = fixture({ reply: { data: null, error: { message: 'GROWTH_VERSION_CONFLICT' } } });
+    await expect(stale.caller.planPreview(intent)).rejects.toMatchObject({ message: 'GROWTH_VERSION_CONFLICT' });
+    await expect(f.caller.planConfirm(command)).resolves.toEqual(result);
+    mocks.member.mockResolvedValue({ level: 'free' });
+    await expect(f.caller.planConfirm(command)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.caller.planReceipt(write)).resolves.toEqual(result);
+    expect(f.growthCalls()).toEqual([
+      { client:'admin', name:'growth_plan_confirm', args:{ a:id(1), p:command } },
+      { client:'admin', name:'growth_plan_receipt', args:{ a:id(1), b:id(2), req:write.requestId } },
+    ]);
   } finally { vi.unstubAllEnvs(); }
 });

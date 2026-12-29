@@ -35,3 +35,4 @@
 .plan .overdue, .compare [data-changed="true"] { font-weight: 600; }
 .editor details > p { margin-top: 8px; }
 .editor details > p:last-of-type { margin-bottom: 16px; }
+.plan .editor > footer { position: sticky; bottom: 0; background: white; padding-block: 10px; }
