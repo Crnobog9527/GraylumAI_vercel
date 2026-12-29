@@ -93,6 +93,7 @@ function Pilot({ actor, target, created, children }: {
   actor: string; target?: { draftId: string; businessId: string }; created: (id: string, existing: boolean) => Promise<void>;
   children: React.ReactNode;
 }) {
+  const confirmation = trpc.opc.confirmStep.useMutation({ retry: false });
   const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
   const delayed = useDelayedRefresh(access);
   if (access.isError && !delayed)
@@ -105,7 +106,7 @@ function Pilot({ actor, target, created, children }: {
   if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
     return <p>这份访谈已不可用。</p>;
   const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
-  return <MentorDraft identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
+  return <MentorDraft confirm={confirmation.mutateAsync} identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
 }
 
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
