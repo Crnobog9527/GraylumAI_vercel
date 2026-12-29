@@ -43,6 +43,10 @@ try {
     plannedOn:await date(n),platforms:n===1?['instagram','youtube']:[n===2?'instagram':'youtube'],title:'Private topic',direction:null}});
   await write('save_slots',{stageId,expectedPlanRevision:0,changes});
   const list=async(platform=null,history=null)=>readDayList(offset=>rpc(c,'growth_day_read',a,b,platform,history,offset));
+  const workspace=async()=>{
+    const pages=await rpc(c,'growth_day_pages',a,b,null,null,null);
+    return readDayList(offset=>pages[offset/80]);
+  };
   const request=(op='sync')=>({businessId,day,zone:'UTC',op,requestId:id()});
   const sync=(p=request(),conn=c)=>call('day_apply',p,conn);
   const priority=(t,level)=>({...request('priority'),taskKey:t.taskKey,revision:t.revision,level});
@@ -137,6 +141,17 @@ try {
   const saved=dayReceipt.parse(await sync(dayCommand.parse(edit)));
   const receipt=req=>rpc(c,'growth_day_receipt',a,b,req);
   assert.deepEqual(await receipt(edit.requestId),saved);
+  const check=request();
+  const ack=await sync(check);
+  const countSync=()=>value("select count(*)::int from growth_requests where actor_id=$1 and command='day_sync' and durable",[a]);
+  const count=await countSync();
+  assert.ok(count>0);
+  await q("update growth_requests set created_at=now()-interval '40 days' where actor_id=$1 and command='day_sync'",[a]);
+  await sync();
+  assert.deepEqual(await receipt(check.requestId),ack);
+  assert.deepEqual(await sync(check),ack);
+  assert.equal(await countSync(),count+1);
+  assert.deepEqual(await workspace(),await list());
   assert.equal(await receipt(id()),null);
   assert.equal((await find('final',w)).manual,'P2');
   assert.equal((await find('final',w)).reason,'imminent');
@@ -164,6 +179,17 @@ try {
   await second.query("select set_config('request.jwt.claim.sub',$1,false)",[a]);
   try {
     await second.query("set statement_timeout='8s'");
+    await q('begin');
+    try {
+      await rpc(c,'growth_position_lock',a,b);
+      await second.query("set lock_timeout='250ms'");
+      const blocked=request();
+      await assert.rejects(sync(blocked,second),{code:'55P03'});
+      assert.equal(await receipt(blocked.requestId),null);
+    } finally {
+      await q('rollback');
+      await second.query('reset lock_timeout');
+    }
     const item=await find('final',w);
     const race=await Promise.allSettled([sync(priority(item,'P1')),sync(priority(item,'P0'),second)]);
     assert.equal(race.filter(r=>r.status==='fulfilled').length,1);
@@ -396,6 +422,8 @@ try {
   assert.equal(await find('review',published),undefined);
   await sync();
   assert.equal(await find('publish',published),undefined);
+  assert.deepEqual(await workspace(),await list());
+  assert.equal((await rpc(c,'growth_work_summary',a,b,null,false)).businessId,b);
   assert.ok((await list()).global[0]>0);
   assert.equal(await value('select deleted from growth_requests where request_id=$1',[prior.requestId]),true);
   await assert.rejects(receipt(prior.requestId),/NOT_FOUND/);

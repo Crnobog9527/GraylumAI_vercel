@@ -13,7 +13,7 @@ try {
  const f=await v2(c),{a,b,one,day}=f;
  await q("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",[JSON.stringify({version:1,enabled:true,userIds:[a]})]);
  const sync=(p={})=>f.write('day_apply',{day,zone:'UTC',op:'sync',...p});
- const list=()=>rpc(c,'growth_day_read',a,b,null,null);
+ const list=async()=>(await rpc(c,'growth_day_pages',a,b,null,null,null))[0];
  const item=(await f.open(await f.prepare(f.input))).workItemId;
  await sync();
  const tasks=(await list()).tasks;

@@ -42,7 +42,8 @@ function WorkDialog({ slot, close, initialPlatform, ...props }: LoopPageProps & 
       <button type="button" aria-label="收起作品卡" onClick={close}><X size={18} /></button>
     </header>
     <div className={s.dialogBody}>
-      <small>计划 {displayDate(slot.plannedOn)} · {slot.direction || '待定方向'} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
+      <small>{slot === props.daySlot ? '计划外任务' : '计划 ' + displayDate(slot.plannedOn)} ·
+        {slot.direction || '待定方向'} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
       {slot.workItemId
         ? <PublishPanel {...props} initialPlatform={initialPlatform} slot={slot} workItemId={slot.workItemId} />
         : props.readOnly ? <p>尚未开始，订阅后可以创建作品。</p> : <div className={s.row}>
@@ -63,7 +64,7 @@ function Schedule(props: LoopPageProps) {
     setInitialPlatform(platform);
     pick(id);
   };
-  const slot = slots.find(row => row.id === picked);
+  const slot = slots.find(row => row.id === picked) ?? (picked === props.daySlot?.id ? props.daySlot : undefined);
   const [day, setDay] = useState(slot?.plannedOn ?? scheduleDate ?? facts.today);
   // Keep the editor alive when a refetch moves or removes its calendar cell.
   const [draft, editDraft] = useState<DraftEvent | null>(null);

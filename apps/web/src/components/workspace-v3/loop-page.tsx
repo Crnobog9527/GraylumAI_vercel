@@ -11,10 +11,13 @@ export type LoopPageProps = {
   onPick: (card: import('./workspace-types').PlatformId) => void;
   slotId: string | null;
   scheduleDate?: string | null;
+  dayView?: 'draft' | 'receipt';
+  daySlot?: GrowthSummary['slots'][number];
   closeReview?: () => void;
   reviewLibraryHref?: string;
   retryNames?: () => void;
-  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope, scheduleDate?: string | null) => void;
+  open: (tab: WorkspaceTab, slotId?: string | null, platform?: import('./workspace-types').PlatformScope,
+    scheduleDate?: string | null, dayView?: 'draft' | 'receipt') => void;
 };
 
 export const phases = [
