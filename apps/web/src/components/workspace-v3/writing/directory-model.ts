@@ -31,8 +31,9 @@ export function workState(slot: Slot, scope: PlatformScope, item: Work | undefin
   const targets = deliveryRows({ publications }, slot, scope);
   const waiting = targets.some(row => row.status === '结果待核');
   const simulatedSchedule = priorityRow(targets)?.status === '模拟已排';
-  const status = sent || confirmation ? '已发布' : scheduled || simulatedSchedule ? '已排期' : '正在做';
-  const badge = confirmation ? '模拟发布' : simulatedSchedule && !sent ? '模拟已排' : waiting && !sent && !scheduled ? '待核对' : status;
+  const status = sent ? '已发布' : confirmation ? '模拟成功' : scheduled || simulatedSchedule ? '已排期' : '正在做';
+  const badge = sent ? confirmation ? '已发布 · 另有模拟成功' : '已发布'
+    : confirmation ? '模拟成功' : simulatedSchedule ? '模拟已排' : waiting && !scheduled ? '待核对' : status;
   const kind = item?.contentType === 'video' ? 'script' : 'brief';
   const body = item?.content.filter(v => v.kind === kind).sort((a,b) => b.version - a.version)[0];
   // The library intentionally omits packaging versions. Count only verifiable steps: topic, final manuscript, publication.

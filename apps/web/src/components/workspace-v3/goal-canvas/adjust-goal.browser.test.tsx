@@ -32,6 +32,7 @@ const client = `
     daysFrom:startsOn, days:platforms.map((platform,i) => ({platform,metric:i===2?'impressions':'views',on:'2026-12-22',
       posts:1,unread:0,value:[6000,9000,0][i]})), tries:[],lessons:[],publications:[],waiting:[],undated:[] };
   if (params.has('managed')) snapshot.bindings = Object.fromEntries(goals.map(g=>[g.platform,g.bindingId]));
+  if (params.has('added')) snapshot.goals = goals.slice(0,1);
   if (params.has('changed')) snapshot.bindings = {};
   if (params.has('partial')) snapshot.days[1] = {...snapshot.days[1],unread:1,value:1000};
   let businesses = [{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:params.has('old')?other:version}];
@@ -151,14 +152,17 @@ const client = `
     const past = Math.max(0, Math.floor((Date.parse(snapshot.today)-Date.parse(snapshot.stage.startsOn))/604800000));
     for (const update of input.goals) {
       const prior = snapshot.goals.find(g=>g.platform===update.platform);
-      if(update.expectedVersion!==prior.version) throw Error('GROWTH_VERSION_CONFLICT');
+      if(update.expectedVersion!==(prior?.version ?? 0)) throw Error('GROWTH_VERSION_CONFLICT');
       if(update.positioningVersionId!==businesses[0].currentSourceVersionId) throw Error('GROWTH_POSITIONING_REQUIRED');
-      if(update.weeks.slice(0,past).some((value,i)=>value!==prior.weeks[i])) throw Error('GROWTH_PAST_WEEK_CHANGED');
+      if(update.weeks.slice(0,past).some((value,i)=>value!==(prior?.weeks[i] ?? 0))) throw Error('GROWTH_PAST_WEEK_CHANGED');
     }
     snapshot={...snapshot,stage:{...snapshot.stage,revision:snapshot.stage.revision+1},goals:snapshot.goals.map(g=>{
       const update=input.goals.find(row=>g.platform===row.platform);
       return update?{...g,...update,version:g.version+1}:g;
     })};
+    for (const update of input.goals) {
+      if (!snapshot.goals.some(g => g.platform === update.platform)) snapshot.goals.push({...update,version:1,id:update.platform});
+    }
     if(params.has('receipt')) test.savedRequest=input.requestId;
     if(mode==='late') await new Promise(resolve=>test.deliver=resolve);
     if(mode==='lostRead') {
@@ -688,3 +692,39 @@ it('does not write when membership expires during the final check after changing
     expect(await requests(page)).toEqual([]);
   } finally { await close(); }
 }, 12000);
+
+it('R4 adds only the missing bound goal, starting this week, after confirmation', async () => {
+  const {page,close,errors} = await workspace('managed&added&platform=tiktok');
+  try {
+    await click(page,'设置 TikTok 目标');
+    await page.getByRole('textbox').fill('600');
+    await click(page,'预览调整');
+    await ui(page.getByRole('dialog')).toContainText('第 2 周 · 本周');
+    expect(await requests(page)).toEqual([]);
+    await click(page,'确认调整');
+    await ui(button(page,'调整 TikTok 目标')).toBeVisible();
+    expect(await requests(page)).toMatchObject([{stage:{expectedRevision:4},goals:[
+      {platform:'tiktok',expectedVersion:0,bindingId:'50000000-0000-4000-a000-000000000000',weeks:[0,200,200,200]}
+    ]}]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('R4 recovers a first goal with version zero after an uncertain response', async () => {
+  const { page, close, errors } = await workspace('managed&added&mode=offline');
+  try {
+    await click(page, '设置 TikTok 目标');
+    await page.getByRole('textbox').fill('600');
+    await click(page, '预览调整');
+    await click(page, '确认调整');
+    await ui(button(page, '再次核对')).toBeVisible();
+    const first = await requests(page);
+    expect(first).toHaveLength(1);
+    await page.goto(ORIGIN + '/app/workspace?managed&added&platform=tiktok');
+    await click(page, '查看这次调整');
+    await click(page, '再次核对');
+    await ui(button(page, '调整 TikTok 目标')).toBeVisible();
+    expect(await requests(page)).toEqual(first);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

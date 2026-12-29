@@ -18,7 +18,7 @@ function read(key: string) {
     const request = goalsAcceptInput.parse(JSON.parse(sessionStorage.getItem(key) ?? 'null'));
     const [goal] = request.goals;
     if (request.goals.length === 1 && goal.source === 'revision' && goal.positioningVersionId &&
-        goal.expectedVersion > 0 && goal.weeks.some(n => n > 0)) return request;
+        goal.weeks.some(n => n > 0)) return request;
   } catch { /* Invalid storage cannot authorize a retry. */ }
   return null;
 }
@@ -81,7 +81,7 @@ export function migrate(scope: Scope) {
 export function receiptQuery(stageId: string, request: Request, bindings: GrowthSummary['bindings']) {
   const { businessId, requestId, stage: { expectedRevision } } = request;
   const { platform, positioningVersionId, bindingId, expectedVersion } = request.goals[0];
-  const position = positioningVersionId && (bindingId || bindings)
+  const position = expectedVersion > 0 && positioningVersionId && (bindingId || bindings)
     ? { platform, positioningVersionId, bindingId, expectedVersion, expectedRevision } : undefined;
   return { businessId, stageId, requestId, position };
 }

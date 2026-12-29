@@ -118,6 +118,7 @@ const submit = async (page: Page) => {
 it('separates capped progress from actual totals and never writes when declined', async () => {
   const { page, close, errors } = await visit();
   try {
+    await ui(page.getByText(/本阶段各平台合计，按帖子逐条统计/)).toBeVisible();
     await ui(page.getByText(/进度 73.3%/)).toContainText('还差 4,000');
     await click(page,'准备第 2 阶段');
     await page.getByLabel('采用 Instagram 建议',{exact:false}).check();

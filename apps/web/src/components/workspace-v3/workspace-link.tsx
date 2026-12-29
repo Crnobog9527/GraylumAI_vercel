@@ -14,5 +14,5 @@ export function WorkspaceLink({ href, onOpen, current, className, children }: {
     event.preventDefault();
     if (!current) onOpen();
   };
-  return <a href={href} className={className} aria-current={current ? 'page' : undefined} onClick={press}>{children}</a>;
+  return <a href={href} data-workspace-link="" className={className} aria-current={current ? 'page' : undefined} onClick={press}>{children}</a>;
 }

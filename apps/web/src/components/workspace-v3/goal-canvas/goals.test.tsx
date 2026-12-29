@@ -53,6 +53,7 @@ it('keeps the four-week calendar and metrics separate and routes only active slo
   expect(html).toContain('12月27日 – 1月23日');
   expect(html).toContain('这周要拿到 100 次播放、100 次展示，就做这 2 条');
   expect(html).toContain('已模拟');
+  expect(html).toContain('同一作品跨平台只算一次');
   expect(html).toContain('12月28日 周一');
   expect(html).toContain('连着更新</dt><dd>0 周');
   expect(html).toContain('还差 2 条');

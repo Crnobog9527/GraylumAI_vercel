@@ -30,11 +30,11 @@ function Platforms({ ids }: { ids: PlatformId[] }) {
 }
 
 function Tabs<T extends string>({ labels, states, value, change }: {
-  labels: readonly T[]; states: string[]; value: string; change: (key: T) => void;
+  labels: readonly T[]; states: (string | string[])[]; value: string; change: (key: T) => void;
 }) {
   return <div className={s.tabs}>{labels.map(label =>
     <button key={label} aria-pressed={value === label} onClick={() => change(label)}>
-      {label}<small>{label === '全部' ? states.length : states.filter(state => state === label).length}</small>
+      {label}<small>{label === '全部' ? states.length : states.filter(state => Array.isArray(state) ? state.includes(label) : state === label).length}</small>
     </button>)}</div>;
 }
 
@@ -131,23 +131,23 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
     const item = findWork(data, facts.businessId, slot.workItemId!);
     const history = view.brand.works.find(work => work.id === slot.workItemId)?.publications ?? [];
     const state = workState(slot, view.platform, item, facts.publications, history);
-    return { slot, title: item?.title || slotName(slot), ...state };
+    const statuses = state.confirmation && state.status === '已发布' ? ['已发布', '模拟成功'] : [state.status];
+    return { slot, title: item?.title || slotName(slot), statuses, ...state };
   });
-  const simulated = works.filter(w => w.confirmation).length;
-  const shown = works.filter(w => (tab === '全部' || tab === w.status) && w.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = works.filter(w => (tab === '全部' || w.statuses.includes(tab)) && w.title.toLowerCase().includes(query.trim().toLowerCase()));
   const weeks = [...new Set(shown.map(w => weekOf(w.slot.plannedOn)))];
   return <>
     {!!pending.length && !page.readOnly && <button className={s.strip} onClick={() => open('topics')}>
       <Lightbulb size={16} /><span>选题池里还有 {pending.length} 条计划待做</span>＋ 新作品 <ChevronRight size={16} /></button>}
     <div className={s.toolbar}>
-      <Tabs labels={['全部','正在做','已排期','已发布']} value={tab} change={setTab} states={works.map(w => w.status)} />
+      <Tabs labels={['全部','正在做','已排期','已发布','模拟成功']} value={tab} change={setTab} states={works.map(w => w.statuses)} />
       <label><Search size={16} /><input value={query} placeholder="搜标题" aria-label="搜作品标题" onChange={e => search(e.target.value)} /></label>
       <select aria-label="内容方向" value={selected} onChange={e => filter(e.target.value)}>
         <option value="">全部内容方向</option>
         {choices.map(d => <option key={d} value={d}>{d}</option>)}
       </select>
     </div>
-    {!!simulated && <small>已发布中有 {simulated} 条标记了模拟发布，模拟记录不计入实绩。</small>}
+    {works.some(w => w.confirmation) && <small>模拟发布不计入实绩。同一作品若也真实发布，两栏各计一次。</small>}
     {!slots.length ? <p className={s.empty}>还没有作品，先定下一个选题。<button onClick={() => open('topics')}>去选题</button></p>
       : !shown.length && <p className={s.empty}>没有符合筛选条件的作品。<button onClick={() => {
         search(''); filter(''); setTab('全部');
