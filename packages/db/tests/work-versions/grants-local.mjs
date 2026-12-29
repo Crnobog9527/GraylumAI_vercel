@@ -66,11 +66,28 @@ try {
   await grant({...change,id:privateId,requestId:id(),mode:'private'});
   await ownerRead(privateId);
   const {ig} = f;
-  const connection = await one(`insert into social_connections(actor_id,business_id,account_project_id,platform,role,status,consent_read,provider_account_id,source)
-    values($1,$2,$3,'instagram','own','connected',true,'grant_test_ig','postforme') returning id`,a,b,ig);
+  const connection = await one(`insert into social_connections(actor_id,business_id,account_project_id,platform,role,status,consent_read,source)
+    values($1,$2,$3,'instagram','own','connected',true,'manual') returning id`,a,b,ig);
   const targetId = await seed('image');
   await grant({...change,id:targetId,requestId:id(),mode:'targets',targets:{[ig]:'instagram'}});
   const previous = await scope(targetId);
+  const providerAccountId = 'pfm_' + id().slice(0,8);
+  const externalId = 'a'.repeat(16) + '.' + a.replaceAll('-','');
+  const request = await one(`insert into social_connect_requests(actor_id,business_id,target_account_project_id,
+    platform,state,permissions,candidate_provider_ids,external_id,confirm_expires_at,consumed_at,expires_at)
+    values($1,$2,$3,'instagram','pending_confirm','{posts}',array[$4],$5,now()+interval '10 min',now(),now()+interval '10 min') returning id`,
+    a,b,ig,providerAccountId,externalId);
+  const connected = await service('publish_monitor_connect_confirm',a,request.id,providerAccountId,true,
+    {providerAccountId,externalId,platform:'instagram',status:'connected'});
+  assert.equal(connected.connectionId,connection.id);
+  assert.equal((await one('select source from social_connections where id=$1',connection.id)).source,'postforme');
+  assert.deepEqual(await scope(targetId),previous);
+  await db.query('begin');
+  try {
+    await db.query("update social_connections set provider_account_id='another_id' where id=$1",[connection.id]);
+    assert.equal((await scope(targetId)).access_mode,'private');
+  } finally { await db.query('rollback'); }
+  console.log('PASS manual connection upgrade keeps grants, replacing a linked account narrows them');
   for(const status of ['reauth_required','connected','reauth_required']){
     await db.query('update social_connections set status=$2 where id=$1',[connection.id,status]);
     assert.deepEqual(await scope(targetId),previous);
@@ -102,6 +119,22 @@ try {
     assert.deepEqual(await lookup(p), saved);
     assert.deepEqual(await grant(p), saved);
     await assert.rejects(grant({...p,fields:{title:'变更'}}), /GROWTH_REQUEST_REUSED/);
+    const purposeRoundTrip = async (readContent, unavailable) => {
+      const original = await readContent();
+      assert.ok(original);
+      await db.query('begin');
+      try {
+        await service('library_purpose',a,ids[0],'reference');
+        assert.equal(await unavailable(),true);
+        await service('library_purpose',a,ids[0],'authored');
+        assert.deepEqual(await readContent(),original);
+        const restored = await scope(ids[0]);
+        assert.equal(Number(restored.revision),3);
+        assert.equal(Number(restored.access_revision),1);
+      } finally { await db.query('rollback'); }
+    };
+    const draft = async () => (await rpc(db,'growth_work_canvas',a,b,workItemId)).details[0].content;
+    await purposeRoundTrip(draft,async () => (await draft())===null);
     const detach = {kind:'scope',businessId:b,requestId:id(),id:ids[0],version:1,revision:1,mode:'detach',targets:{}};
     await assert.rejects(grant({...detach,revision:0}), /GROWTH_VERSION_CONFLICT/);
     await db.query('begin');
@@ -117,6 +150,9 @@ try {
     assert.deepEqual((await f.receipt(publicationId)).assets,assets);
     const snapshot = () => one('select * from growth_target_snapshots where publication_id=$1',publicationId);
     const before = await snapshot();
+    await purposeRoundTrip(() => f.receipt(publicationId),async () => (await f.receipt(publicationId)).contentUnavailable);
+    assert.deepEqual(await snapshot(),before);
+    console.log('PASS',form,'original draft and submitted receipt recover after purpose correction');
     assert.deepEqual(await grant(detach),{revision:2});
     assert.deepEqual(await lookup(detach),{revision:2});
     assert.deepEqual(await snapshot(),before);

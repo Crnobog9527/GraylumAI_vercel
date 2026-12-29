@@ -49,9 +49,9 @@ BEGIN
     AND payload->>'businessId'=OLD.id::text;
   RETURN OLD;
  ELSIF TG_TABLE_NAME='library_documents' THEN
-  -- Purpose edits invalidate stale previews but do not withdraw a grant or the current voice.
+  -- Purpose is checked at read time. A reversible edit must not invalidate frozen asset grants.
   UPDATE library_item_scopes SET source_purpose=NEW.purpose,revision=revision+1,
-   access_revision=access_revision+1,updated_at=clock_timestamp()
+   updated_at=clock_timestamp()
   WHERE actor_id=OLD.actor_id AND document_id=OLD.id AND source_purpose=OLD.purpose;
   RETURN NULL;
  ELSIF TG_TABLE_NAME='opc_accounts' THEN target_key:=OLD.project_id::text;
@@ -90,7 +90,8 @@ CREATE OR REPLACE TRIGGER library_scope_account_delete AFTER DELETE ON public.op
 CREATE OR REPLACE TRIGGER library_scope_disconnect AFTER UPDATE ON public.social_connections
  FOR EACH ROW WHEN (NEW.status IN ('deleting','disconnected') OR NEW.role IS DISTINCT FROM OLD.role
   OR OLD.account_project_id IS DISTINCT FROM NEW.account_project_id OR OLD.business_id IS DISTINCT FROM NEW.business_id
-  OR OLD.provider_account_id IS DISTINCT FROM NEW.provider_account_id OR OLD.platform IS DISTINCT FROM NEW.platform
+  OR (OLD.provider_account_id IS NOT NULL AND OLD.provider_account_id IS DISTINCT FROM NEW.provider_account_id)
+  OR OLD.platform IS DISTINCT FROM NEW.platform
   OR (OLD.consent_read AND NOT NEW.consent_read)) EXECUTE FUNCTION public.library_scope_lost();
 CREATE OR REPLACE TRIGGER library_scope_connection_delete AFTER DELETE ON public.social_connections
  FOR EACH ROW EXECUTE FUNCTION public.library_scope_lost();
