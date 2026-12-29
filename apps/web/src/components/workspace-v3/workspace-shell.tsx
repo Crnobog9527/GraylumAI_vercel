@@ -13,7 +13,9 @@ import { AccountAvatar } from '@/components/profile/AccountAvatar';
 import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
-import { AccountReads, useAccountReads } from './account-reads';
+import { statusOf } from '@/trpc/read-retry';
+import { AccountReads, useAccountReads, useNavigationRefresh } from './account-reads';
+import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
 import { AccountHeader } from './account-header';
 import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
@@ -82,38 +84,34 @@ function Sidebar({ children }: { children?: React.ReactNode }) {
   </div>;
 }
 
-function usePlan(businessId: string) {
+function usePlan(businessId: string, editing: boolean) {
   const query = trpc.growth.summary.useQuery({ businessId }, {
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
-    && query.data.slots.some(slot => !!slot.workItemId);
-  const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    enabled: !!hasWorks, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
-  });
+    && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
+  const library = useWorkLibrary(!!hasWorks, editing);
   // A failed refetch can also mark the query fetched after mount. Trust retained
   // data only after a successful read in this keyed account view.
   const [verified, setVerified] = useState(false);
   if (!verified && hasWorks && library.isFetchedAfterMount && !library.isError && library.data) setVerified(true);
-  const failed = hasWorks && !verified && library.isError;
-  const names = !hasWorks ? undefined : verified && library.data ? library.data
+  const denied = [401, 403].includes(statusOf(library.error) ?? 0);
+  const failed = hasWorks && (!verified || denied) && library.isError;
+  const names = !hasWorks ? undefined : verified && !denied && library.data ? library.data
     : failed ? '作品名暂不可用' : '正在读取作品名…';
   const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
-  return { query, facts, retryNames: failed ? () => void library.refetch() : undefined };
+  return { query, facts, library, retryNames: failed ? () => void library.refetch() : undefined };
 }
 
 function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
   const businessId = view.brand.id;
-  const { query, facts, retryNames } = usePlan(businessId);
   const { search } = useWorkspaceHistory();
-  // Only the first goals visit can use the reads started alongside the plan.
-  // Leaving it permanently retires that visit, even when returning to the same URL.
-  const visit = view.tab === 'goals' ? JSON.stringify([view.platform, new URLSearchParams(search).get('slot')]) : null;
-  const [initial, setInitial] = useState(visit);
-  if (initial && initial !== visit) setInitial(null);
-  const preload = !!initial && initial === visit;
-  const reads = useAccountReads(preload);
-  const { membership } = reads;
+  const editing = view.tab === 'works' && !!new URLSearchParams(search).get('slot');
+  const { query, facts, library, retryNames } = usePlan(businessId, editing);
+  const reads = useAccountReads();
+  const { membership, profile, brands, grant } = reads;
+  const visit = view.tab + ':' + view.platform;
+  useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
   const [verified, setVerified] = useState(false);
   if (!verified && membership.isFetchedAfterMount && !membership.isError && membership.data) setVerified(true);
   const memberError = membership.isError
@@ -126,28 +124,19 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
   }
   if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
   const paid = !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '');
-  return <AccountReads.Provider value={preload ? reads : null}>
-    <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} memberError={memberError} />
+  return <AccountReads.Provider value={reads}>
+    <WorkLibrary.Provider value={library}>
+      <DirectoryReads facts={facts} view={view} visit={visit}>
+        <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} memberError={memberError} />
+      </DirectoryReads>
+    </WorkLibrary.Provider>
   </AccountReads.Provider>;
 }
 
-// Only the canvas remounts on navigation. ReportHistory checks its own grant on later visits.
-function GoalVisit({ children }: { children: React.ReactNode }) {
-  const reads = useAccountReads(true, false);
-  const { membership } = reads;
-  if (membership.isError) return <p role="alert">暂时无法核对会员资格。<button onClick={() => void membership.refetch()}>重试</button></p>;
-  if (!membership.isFetchedAfterMount) return <p role="status">正在核对会员资格…</p>;
-  return <AccountReads.Provider value={reads}>{children}</AccountReads.Provider>;
-}
-
 function LoopPage(props: LoopPageProps) {
-  const initial = useContext(AccountReads);
   switch (props.view.tab) {
-    case 'goals': {
-      const canvas = props.readOnly && !props.facts.stage
-        ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
-      return initial ? canvas : <GoalVisit>{canvas}</GoalVisit>;
-    }
+    case 'goals': return props.readOnly && !props.facts.stage
+      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
     case 'topics':
     case 'works': return <WritingCanvas {...props} />;
     case 'schedule':

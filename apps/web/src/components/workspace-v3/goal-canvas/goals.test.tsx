@@ -22,7 +22,7 @@ vi.mock('@/trpc/client', () => ({ trpc: {
 } }));
 
 function GoalCanvas(page: LoopPageProps) {
-  return <AccountReads.Provider value={useAccountReads(true)}><Canvas {...page} /></AccountReads.Provider>;
+  return <AccountReads.Provider value={useAccountReads()}><Canvas {...page} /></AccountReads.Provider>;
 }
 
 const today = '2026-12-27';
