@@ -5,7 +5,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
-import { savedFormalStrategy } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
+import { savedFormalStrategy } from '@/components/opc/positioning-report/saved-report';
 import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { isPlatformId, PLATFORMS } from '../platforms';
 import { ReportView } from '@/components/chat-display/report-view/report-view';

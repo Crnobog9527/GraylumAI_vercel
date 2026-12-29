@@ -14,7 +14,8 @@ import { ReportPaywallDialog } from "@/components/paywall/ReportPaywallDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { lightPortalClass } from "@/components/design/light-portal";
 import { ReportNext, type PublishedReport } from "./report-next";
-import account from "./report-account.module.css";
+import dialog from "./report-account.module.css";
+import account from "@/components/opc/positioning-report/report-account.module.css";
 import { ReportProgress } from "./report-progress";
 import layout from "./report-dialog.module.css";
 import {
@@ -204,7 +205,7 @@ export function ReportDialog({ limited, report, savedBody, savedStrategy, edit, 
       onClick: () => void window.open(profileTabHref("subscription"), "_blank", "noopener") }] } : {}) });
   const first = !report.executionId && !savedBody;
   if (published) return (
-    <div className={layout.dialog + " " + account.success} onKeyDown={event => { if (event.key === "Escape") onClose(); }}>
+    <div className={layout.dialog + " " + dialog.success} onKeyDown={event => { if (event.key === "Escape") onClose(); }}>
       <div className={layout.scroll}>
         <button autoFocus className={account.close} aria-label={"关闭" + REPORT_TITLE} onClick={onClose}><X size={18}/></button>
         <div className={account.done}>
