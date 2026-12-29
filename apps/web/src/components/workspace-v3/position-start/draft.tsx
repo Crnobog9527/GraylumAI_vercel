@@ -3,12 +3,12 @@
 
 import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { reportBodyText } from '@repo/api/src/shared/reportData';
-import type { ReportDocument } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document';
+import type { ReportDocument } from '@/components/opc/positioning-report/report-document';
 import { trpc } from '@/trpc/client';
 import { stepProgress, visibleStep } from '@/components/opc/capture-state';
-import { useTurnReport } from '@/app/(zh-hans)/app/positioning/[draftId]/use-turn-report';
-import { ReportDiagnosis } from '@/app/(zh-hans)/app/positioning/[draftId]/report-diagnosis';
-import { ReportDocumentPanel } from '@/app/(zh-hans)/app/positioning/[draftId]/report-document-panel';
+import { useTurnReport } from '@/components/opc/positioning-report/use-turn-report';
+import { ReportDiagnosis } from '@/components/opc/positioning-report/report-diagnosis';
+import { ReportDocumentPanel } from '@/components/opc/positioning-report/report-document-panel';
 import { workspaceHref } from '../workspace-url';
 import { usePositionEdits } from './edits';
 import { useConfirmStep, type DraftData } from './confirmation';

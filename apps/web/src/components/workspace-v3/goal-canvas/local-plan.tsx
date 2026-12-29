@@ -2,7 +2,7 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { ConfirmedPlan } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
+import { ConfirmedPlan } from '@/components/opc/positioning-report/published-goals';
 import { trpc } from '@/trpc/client';
 import { supportsSimulatedPlan, type localPosition } from '../position-start/simulation';
 import s from './goals.module.css';

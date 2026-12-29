@@ -3,8 +3,8 @@ import { useRef } from 'react';
 import { trpc } from '@/trpc/client';
 import { stepConfirmationValues, visibleStep } from '@/components/opc/capture-state';
 import { executeConfirmation, prepareConfirmation, upstreamVersions, type ConfirmationIo, type ConfirmRead } from '@/hooks/use-step-confirmation';
-import { isDefiniteConfirmConflict } from '@/app/(zh-hans)/app/positioning/[draftId]/confirm-conflict';
-import { isConfirmStepEnvelope } from '@/app/(zh-hans)/app/positioning/[draftId]/confirm-envelope';
+import { isDefiniteConfirmConflict } from '@/components/opc/positioning-report/confirm-conflict';
+import { isConfirmStepEnvelope } from '@/components/opc/positioning-report/confirm-envelope';
 import { usePositionEdits } from './edits';
 
 type Step = { id: string; title: string; dependsOn?: string[] };

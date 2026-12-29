@@ -2,8 +2,8 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { ConfirmedPlan, planSource } from '@/app/(zh-hans)/app/positioning/[draftId]/published-goals';
-import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
+import { ConfirmedPlan, planSource } from '@/components/opc/positioning-report/published-goals';
+import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/components/opc/positioning-report/saved-report';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
 import { useGoalReads } from '../account-reads';
