@@ -93,12 +93,17 @@ function ReportPreview({ executionId, children }: { executionId: string; childre
   </div>]} />;
 }
 
+function revealFeedback(node: HTMLParagraphElement | null) {
+  node?.scrollIntoView({ block: 'nearest' });
+}
+
 function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessionId, roundId,
   refresh, memoryKey, simulation, readProblem }: FormProps & { simulation?: boolean; readProblem?: ReactNode }) {
   const write = trpc.opc.information.useMutation({ retry: false });
   const { edits, change, saved } = usePositionEdits();
   const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
+  const [messageStep, setMessageStep] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
   const youtube = useRef<HTMLButtonElement>(null);
@@ -115,6 +120,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
     if (!edit || pending || lock.current) return;
     lock.current = true;
     setBusy(true);
+    setMessageStep(edit.stepId);
     notify('');
     try {
       const { stepId, expectedVersion, requestId, values } = edit;
@@ -193,6 +199,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
         }
         change(memoryKey, { ...(edit ?? stepBaseline(draft, step)), stepId: step,
           requestId: crypto.randomUUID(), values });
+        setMessageStep(step);
         notify('已填入这一步。请核对后确认。');
       }} />}
     <p>已确认 {count} / {workflow.steps.length} 步。确认时会一起保存。{!simulation && '暂不生成新报告。'}</p>
@@ -235,11 +242,13 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
           ref={current && !partial ? saveButton : undefined} disabled={busy || (resume ? pending.running : blocked || !!dependsOn || !draft.projectId)}
           onClick={() => {
             if (!resume && missing.length) {
+              notify('');
               setChecked(id);
               setFocus(id + ':' + missing[0]!.id);
               return;
             }
             setChecked('');
+            setMessageStep(id);
             void confirm(step).then(done => {
               if (done) { setEditing(''); setFocus(''); }
             });
@@ -250,9 +259,9 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
           <p role="alert">资料版本已变化。这里保留了你的输入，请先复制内容，再刷新核对。</p>}
         {partial && !resume && <button ref={saveButton} type="button" className={s.modify} disabled={blocked} onClick={save}>
           {busy ? '保存中…' : '暂存草稿'}</button>}
+        {message && messageStep === id && <p ref={revealFeedback} role="status">{message}</p>}
       </section>;
     })}</div>
-    {message && <p role="status">{message}</p>}
   </>;
   return simulation ? <SimulationPanel actor={actor} businessId={businessId} goToGoals={goToGoals} draft={draft} refresh={refresh} onBusy={setBusy}
     editPlatform={editPlatform} readProblem={readProblem}

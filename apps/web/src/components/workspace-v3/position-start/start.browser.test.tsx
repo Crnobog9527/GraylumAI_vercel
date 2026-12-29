@@ -316,7 +316,9 @@ it.each([['minLength','补充'],['maxLength','精简']])('explains a %s refusal 
     const field = page.getByLabel('目标受众');
     await field.fill('保留输入');
     await page.getByRole('button', {name:'确认这一步'}).click();
-    await ui(page.getByRole('status')).toContainText(message);
+    const feedback = field.locator('xpath=ancestor::section[1]').getByRole('status');
+    await ui(feedback).toContainText(message);
+    await ui(feedback).toBeInViewport({ ratio: 1 });
     await ui(field).toHaveValue('保留输入');
     expect(await page.evaluate('window.positionWrites.length')).toBe(1);
   } finally { await close(); }

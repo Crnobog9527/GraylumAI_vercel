@@ -48,12 +48,14 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
       return;
     }
     const body = stepBody(info.schema, pending?.input.values ?? values);
-    if (!pending && step.minLength != null && Array.from(body.replace(/\s/g, '')).length < step.minLength) {
-      notify('这一步的内容太短，请补充资料后再确认。');
+    const length = Array.from(body.replace(/\s/g, '')).length;
+    if (!pending && step.minLength != null && length < step.minLength) {
+      notify(`这一步的内容太短，请至少补充 ${step.minLength - length} 个字（不计空白）。`);
       return;
     }
-    if (!pending && step.maxLength != null && Array.from(body).length > step.maxLength) {
-      notify('这一步的内容太长，请精简后再确认。');
+    const fullLength = Array.from(body).length;
+    if (!pending && step.maxLength != null && fullLength > step.maxLength) {
+      notify(`这一步的内容太长，请至少精简 ${fullLength - step.maxLength} 个字符（含空白）。`);
       return;
     }
     const { draftId, sessionId, projectId, roundId, moduleId } = draft;
