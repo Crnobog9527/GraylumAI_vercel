@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { chromium, expect as ui, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { WORKSPACE_OPENING_SCRIPT } from '@/trpc/workspace-opening';
 import { buildWorkspacePage, openTab, ORIGIN } from './__tests__/workspace-test-harness';
 
 const businessId = '30000000-0000-4000-a000-000000000000';
@@ -26,13 +27,14 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-async function open(blank: boolean, plan = true, together = false) {
-  const tab = await openTab(browser, html);
+async function open(blank: boolean, plan = true, together = false, documentHtml = html) {
+  const tab = await openTab(browser, documentHtml);
   const results: Record<string, unknown> = {
     'workspaceV3.access': { enabled: true },
     'workspaceV3.summary': { source: 'live', brands: blank ? [] : [
       { id: businessId, name: '手作', platforms: [{ platform: 'instagram', name: '手作', fans: 1 }], works: [], asOf: today },
     ] },
+    'credits.getBalance': { credits: 1000 },
     'user.getEntitlements': { level: 'pro' },
     'user.getUserProfile': { id: 'new', nickname: '测试' },
     'firstLoop.access': { actor: 'new', localSimulation: false },
@@ -99,3 +101,54 @@ for (const tab of ['topics', 'works', 'goals']) it('shares the first report when
     } finally { release(); await close(); }
   }
 }, 30000);
+
+it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and checks the session (%s)', async scenario => {
+  const index = html.indexOf('<script>');
+  const app = html.slice(index + '<script>'.length, html.lastIndexOf('</script>'));
+  const head = `<link rel="stylesheet" href="/delay.css"><script type="module" async>${WORKSPACE_OPENING_SCRIPT}</script>`;
+  const shell = html.slice(0, index).replace('<style>', head + '<style>') + '<script src="/app.js"></script></body></html>';
+  const { page, batches, close, release, errors } = await open(false, true, false, shell);
+  const start = Promise.withResolvers<void>();
+  const cookie = (value: string) => page.context().addCookies([{ name: 'sb-test-auth-token.0', value, url: ORIGIN }]);
+  try {
+    await cookie('first');
+    await page.route('**/delay.css', async route => {
+      await start.promise;
+      await route.fulfill({ contentType: 'text/css', body: '' });
+    });
+    await page.route('**/app.js', async route => {
+      await start.promise;
+      await route.fulfill({ contentType: 'application/javascript', body: app });
+    });
+    if (scenario === 'failed') {
+      await page.route('**/api/trpc/**', route => route.abort(), { times: 1 });
+    }
+    const early = page.waitForRequest(request => request.url().includes('workspaceV3.access'), { timeout: 5000 });
+    await page.goto(ORIGIN + '/app/workspace', { waitUntil: 'commit' });
+    await early;
+    expect(batches.flat()).not.toContain('growth.summary');
+    if (scenario === 'changed') await cookie('second');
+    if (scenario === 'left') await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    start.resolve();
+    release();
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    const count = scenario === 'changed' || scenario === 'left' ? 2 : 1;
+    expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(count);
+    expect(batches.flat().filter(name => name === 'growth.summary')).toHaveLength(1);
+    expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
+    expect(errors).toEqual([]);
+  } finally { start.resolve(); release(); await close(); }
+}, 20000);
+
+it('does not preload again when the app has already started', async () => {
+  const { page, batches, close, release } = await open(false);
+  try {
+    await page.context().addCookies([{ name: 'sb-test-auth-token', value: 'first', url: ORIGIN }]);
+    release();
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    await page.evaluate(WORKSPACE_OPENING_SCRIPT);
+    expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
+    expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);

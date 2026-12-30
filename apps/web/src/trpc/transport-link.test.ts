@@ -60,3 +60,21 @@ describe('transportLink', () => {
     expect(server.requests[0].paths).toEqual(['opc.workUiChange']);
   });
 });
+
+it('keeps the opening read for the shared batch when a speculative plan goes first', async () => {
+  const server = fakeServer();
+  const take = vi.fn(async () => null);
+  vi.stubGlobal('window', { location: { pathname: '/app/workspace' }, __takeWorkspaceOpening: take });
+  vi.stubGlobal('fetch', server.fetch);
+  try {
+    const trpc = createTRPCUntypedClient({
+      links: [transportLink({ url: 'http://localhost/api/trpc', maxItems: 10, headers: () => ({}) })],
+    });
+    await trpc.query('growth.summary', { businessId: 'hint' }, { context: { workspaceDirectory: true } });
+    expect(take).not.toHaveBeenCalled();
+    await trpc.query('workspaceV3.access');
+    expect(take).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/workspaceV3.access?'));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
