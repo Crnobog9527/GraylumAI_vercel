@@ -1,0 +1,5 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.switcher { display: inline-flex; background: #f5f5f4; padding: 3px; border-radius: 9px; }
+.switcher button { display: grid; place-items: center; width: 34px; height: 28px; border-radius: 6px; color: #686868; }
+.switcher button[aria-pressed=true] { color: #222; background: white; box-shadow: 0 1px 3px #0002; }
+@media (max-width: 639px) { .switcher button { width: 42px; height: 40px; } }
