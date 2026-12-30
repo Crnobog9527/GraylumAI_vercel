@@ -143,6 +143,11 @@ window.fetch=async (url,init)=>{
   const turnId=state.posts.length;
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   const search=input.text==='继续搜索对标账号';
+  const refusal=params.get('refuse');
+  if(refusal&&!state.rejected&&(card||search||input.text==='模拟普通消息')){
+    state.rejected=true;save();
+    return new Response('data: '+JSON.stringify({type:'error',code:refusal})+'\n\n');
+  }
   if(search&&!state.rejected&&(params.has('searchlimit')||params.has('searchunknown'))){
     state.rejected=true;save();
     return new Response(JSON.stringify({error:'TURN_RATE_LIMIT'}),{status:params.has('searchlimit')?429:503});
@@ -1418,3 +1423,80 @@ for(const action of ['choice','search','draft'] as const)it('locks other sends w
     expect((await state(p)).posts).toHaveLength(2);
   }finally{await close();}
 },15000);
+
+for(const width of [390,1280])for(const action of ['search','card'])for(const reason of ['limit','fail','credit','tools']){
+  it('card failure '+action+' '+reason+' at '+width,async()=>{
+    const code=reason==='credit'?'refuse=TURN_INSUFFICIENT_CREDITS':reason==='tools'?'refuse=RESEARCH_TOOLS_UNAVAILABLE':action+reason;
+    const {page:p,close}=await start(width,'?second&ready&unfinished&keywords&'+code);
+    try{
+      await button(p,/开始诊断与对标/).click();
+      const draft='  保留草稿\n  原文 ';
+      await reply(p).fill(draft);
+      await button(p,/确认关键词/).click();
+      await ui(pay(p)).toBeEnabled();
+      const send=action==='search'?button(p,/^继续搜索对标账号 ·/):pay(p);
+      await send.evaluate(el=>el.scrollIntoView({block:'end'}));
+      await send.click();
+      await ui(send).toBeEnabled();
+      const alert=send.locator('..').getByRole('alert');
+      expect(await alert.count()).toBe(1);
+      await ui(alert).toBeInViewport({ratio:1});
+      const text=await alert.innerText();
+      expect(text).toContain(action==='search'?'续搜没成功':'选择没发成');
+      expect(text).toContain({limit:'太频繁',fail:'回复中断',credit:'积分不足',tools:'无法查询对标'}[reason]!);
+      await ui(p.getByText(text,{exact:true})).toHaveCount(1);
+      await ui(reply(p)).toHaveValue(draft);
+      expect((await state(p)).posts).toHaveLength(2);
+      if(reason==='tools'){
+        await p.reload();
+        await ui(send).toBeEnabled();
+        await ui(p.getByText(text,{exact:true})).toHaveCount(0);
+      }
+      await send.click();
+      await ui(p.getByText(text,{exact:true})).toHaveCount(0);
+      await ui(reply(p)).toBeEnabled();
+      await ui(reply(p)).toHaveValue(draft);
+      expect((await state(p)).posts).toHaveLength(3);
+    }finally{await close();}
+  },15000);
+}
+
+it('card failure disappears when a different choice is confirmed',async()=>{
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&cardlimit');
+  try{
+    await button(p,/确认选择/).click();
+    await pay(p).click();
+    await ui(pay(p)).toBeEnabled();
+    expect(await p.locator('[data-coach-actions] [role=alert]').count()).toBe(1);
+    await button(p,/确认关键词/).click();
+    await ui(p.getByText(/我确认了这些关键词/)).toBeVisible();
+    await ui(p.getByRole('alert')).toHaveCount(0);
+  }finally{await close();}
+});
+it('composer refusal stays at the input',async()=>{
+  const {page:p,close}=await start(390,'?second&ready&keywords&refuse=TURN_INSUFFICIENT_CREDITS');
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await reply(p).fill('模拟普通消息');
+    await button(p,/^发送 ·/).click();
+    await ui(reply(p)).toHaveValue('模拟普通消息');
+    expect(await p.getByText(/积分不足/).count()).toBe(1);
+    await ui(p.locator('[data-coach-actions]')).not.toContainText('积分不足');
+  }finally{await close();}
+});
+it('adding a keyword never reveals the previous action on a background read',async()=>{
+  const {page:p,close}=await start(390,'?second&ready&keywords&short');
+  try{
+    await button(p,/确认选择/).click();
+    await ui(pay(p)).toBeEnabled();
+    const add=button(p,/^添加$/);
+    await p.getByLabel('补充关键词').fill('店铺');
+    await add.evaluate(el=>el.scrollIntoView({block:'end',behavior:'instant'}));
+    await ui(pay(p)).not.toBeInViewport();
+    await add.click();
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.waitForTimeout(1900);
+    await ui(pay(p)).not.toBeInViewport({timeout:500});
+    expect((await state(p)).posts).toHaveLength(0);
+  }finally{await close();}
+});

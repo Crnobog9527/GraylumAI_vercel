@@ -91,7 +91,7 @@ export function SendStatus({ session, retryDisabled = false }: { session: Sessio
   const atCard = blocked && live?.atCard;
   return (
     <div id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
-      {blocked ? problem : live?.phase || busy || problem}
+      {blocked ? problem : live?.phase || busy || problem || (!session.sendFailure?.atCard && session.sendFailure?.text)}
       {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy || retryDisabled}>
         {retryChoice ? '用原选择' : atCard ? '继续搜索，' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}

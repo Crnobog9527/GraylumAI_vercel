@@ -122,7 +122,10 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const { actor, businessId, draftId, sessionId, roundId } = identity;
   const key = ['coach-choice', actor, businessId, draftId, sessionId, roundId].join(':');
   const [latest, setLatest] = useState<(Latest & { savedHere?: boolean; cardId?: string }) | null>(() => readLatest(key));
+  const { clearCardFailure } = session;
   const remember = (id: string, cardId?: string) => {
+    if (reveal.current === 'confirm') reveal.current = true;
+    clearCardFailure();
     const record = { id, step } as const;
     setLatest({ ...record, savedHere: true, cardId });
     rememberLatest(key, record);
@@ -131,13 +134,14 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
       if (event.key !== key) return;
+      clearCardFailure();
       setLatest(readLatest(key));
       void utils.research.cards.invalidate({ sessionId });
       void utils.research.shortfall.invalidate({ sessionId });
     };
     window.addEventListener('storage', refresh);
     return () => window.removeEventListener('storage', refresh);
-  }, [key, sessionId, utils]);
+  }, [key, sessionId, utils, clearCardFailure]);
   const confirming = useIsMutating({ mutationKey: getMutationKey(trpc.research.confirmCard) });
   const choosing = useIsMutating({ mutationKey: getMutationKey(trpc.research.chooseShortfall) });
   const loading = useIsFetching({ queryKey: getQueryKey(trpc.research) });
@@ -162,7 +166,8 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
   const pending = active && session.blocked && session.live?.atCard;
   const actionBox = useRef<HTMLDivElement>(null);
-  const reveal = useRef(!!pending);
+  const failure = active && session.sendFailure?.atCard && session.sendFailure.text;
+  const reveal = useRef<boolean | 'confirm'>(!!pending);
   useEffect(() => {
     const cancel = () => { reveal.current = false; };
     const controller = new AbortController();
@@ -176,13 +181,13 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   }, []);
   // After a reload the action can move from the fallback into its card as reads settle.
   useLayoutEffect(() => {
-    if (!reveal.current || session.busy || confirming || choosing || rereading) return;
-    if (pending ? loading && !offline : !failed && !suggestion) return;
+    if (reveal.current !== true || session.busy || confirming || choosing || rereading) return;
+    if (pending ? loading && !offline : !failure && !failed && !suggestion) return;
     const box = actionBox.current;
     const pane = box?.closest('main');
     if (!box || !pane) return;
     const show = () => {
-      if (!reveal.current) return;
+      if (reveal.current !== true) return;
       reveal.current = false;
       const target = box.querySelector('#coach-choice') ?? box;
       const rect = target.getBoundingClientRect();
@@ -216,14 +221,16 @@ function Research({ identity, session, minimum, active, verified, compact, verif
     }}>将选择发给教练 · 消耗积分</button>}
     {continuation && <button type="button" disabled={disabled || round.isFetching || reading}
       onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'search')}>继续搜索对标账号 · 消耗积分</button>}
+    {failure && <p className={s.status} role="alert">{failure}</p>}
     {pending && <SendStatus session={session} retryDisabled={reading} />}
   </div>;
   const target = rows.find(({ card, confirmation }) => latest?.cardId === card.cardId
     || (!!confirmation && confirmation.confirmationId === (latest?.id ?? suggestion?.id)));
   return <>
     <section id="coach-sources" className={s.research} aria-label="对标来源" onClickCapture={event => {
-      if (event.target instanceof Element && event.target.closest('[data-selection-card] button, [data-coach-actions] > button'))
-        reveal.current = true;
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest('[data-coach-actions] button')) reveal.current = true;
+      else if (event.target.closest('[data-selection-card] button')) reveal.current = 'confirm';
     }}>
       <h3>平台对标</h3>
       <p>贴账号主页链接，或告诉教练想参考哪个方向。发送可能查询公开资料并消耗积分。只按查到的记录计数。</p>

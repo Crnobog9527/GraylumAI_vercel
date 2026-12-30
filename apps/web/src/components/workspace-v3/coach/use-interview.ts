@@ -20,6 +20,22 @@ const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
 const checking = '正在核对保存结果…';
 const waiting = '教练在回复…';
+function cardReason(code: string, opened: boolean) {
+  if (code.includes('LINK')) return '暂时无法查询这个链接。请核对账号主页链接后再试。';
+  if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。请稍后重试，或先核对已有资料。';
+  if (code === 'TURN_LIMIT_UNAVAILABLE') return '暂时查不到剩余额度。请稍后重试。';
+  if (code.includes('RATE_LIMIT')) return '发送太频繁，已达限额。请先核对已有资料，等限额恢复后再试。';
+  if (code.includes('LOSS') || code.includes('LIMIT')) return '服务用量已达上限。请先核对已有资料，等额度恢复后再试。';
+  if (code === 'TURN_CREDIT_ACCOUNT_REVIEW') return '积分账户需要核对。请联系支持人员。';
+  if (code.includes('CREDIT')) return '积分不足。请查看积分余额，补足后再试。';
+  if (code.includes('ANSWER')) return '提问卡已失效。请查看最新对话后重新回答。';
+  if (code === 'TURN_SESSION_BUSY') return '教练还在回复。请等回复结束后再试。';
+  if (code === 'TURN_CONTENT_BLOCKED') return '内容不符合使用规范。请修改内容后在对话框发送。';
+  if (code === 'TURN_INPUT_TOO_LARGE') return '内容太长。请在对话框里简短说明需求。';
+  if (code === 'TURN_NEW_CALLS_PAUSED') return '服务已暂停接收新请求。请等服务恢复后再试。';
+  if (code === 'TURN_UNAUTHENTICATED' || code === 'TURN_ACCOUNT_DENIED') return '当前账号无法发送。请核对登录状态和权限。';
+  return opened ? '本轮回复中断。请先核对对话，再决定是否重新发送。' : '服务未接受这次请求。请刷新页面，核对后再试。';
+}
 function notice(code: string, pending: Pending) {
   if (code.includes('LINK')) return '这条带链接的消息未能发出，未查询账号。原话已保留，请稍后再试。';
   if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。已保留原话，请稍后再试。';
@@ -27,7 +43,6 @@ function notice(code: string, pending: Pending) {
   if (code.includes('CREDIT')) return '积分不足，未确认保存。';
   if (code.includes('ANSWER')) return '这张提问卡已失效，请核对最新对话。';
   if (!pending.text) return ''; // The composer gives the first-message instructions.
-  if (pending.confirmationId) return '选择尚未发送成功。';
   return '本次回复未确认保存，已保留输入。请先核对对话。';
 }
 const parse = <T,>(key: string): T | undefined => {
@@ -42,7 +57,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const [openFailed, allowFirstMessage] = useState(false);
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
-  const [problem, warn] = useState('');
+  const [problem, warn] = useState<string | { atCard: boolean; text: string }>('');
+  const clearCardFailure = useCallback(() => warn(value => typeof value !== 'string' && value.atCard ? '' : value), []);
   const [busy, status] = useState('');
   const [live, show] = useState<Live>();
   const [text, compose] = useState('');
@@ -140,7 +156,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             write(unsent);
           }
           const code = failure ?? next.log.last?.failureCode ?? '';
-          warn(notice(code, p) + (p.confirmationId ? '请在选择卡上重试。' : ''));
+          const atCard = !!(p.confirmationId || p.search);
+          const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + cardReason(code, !!p.turnId) : notice(code, p);
+          warn({ atCard, text });
         } else warn('');
         pending.current = undefined;
         sessionStorage.removeItem(key + ':pending');
@@ -351,7 +369,10 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     setData(current => current && { ...current, draft: next });
     sessionStorage.removeItem(slot);
   });
-  return { data, published, openFailed, problem: settling ? '费用仍在核对，请勿重复发送。' : problem, busy, text, write, edit, modify,
+  return { data, published, openFailed, busy, text, write, edit, modify,
+    problem: settling ? '费用仍在核对，请勿重复发送。' : typeof problem === 'string' ? problem : '',
+    sendFailure: typeof problem === 'string' || settling ? undefined : problem,
+    clearCardFailure,
     disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
     blocked: blocked || settling,
     open: () => send(OPENING_INPUT, undefined, 'open') };
