@@ -1,6 +1,6 @@
 -- Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
 -- Read projections only. Preserve history, lessons, grants and all signatures.
--- Roll back with the preceding four function definitions, no data restoration needed.
+-- Roll back with the preceding five function definitions, no data restoration needed.
 BEGIN;
 SET LOCAL lock_timeout='5s';
 
@@ -327,6 +327,45 @@ BEGIN
     AND NOT ('followers'=ANY(s.missing_fields)) AND s.captured_on=(clock_timestamp() AT TIME ZONE 'UTC')::date-7 LIMIT 1),
   'note',CASE WHEN c.source='postforme' THEN '平台不提供' ELSE '未取到时不比较' END))
   FROM social_connections c WHERE c.actor_id=a AND c.role='own' AND c.status='connected'),'[]')) INTO out;
+ RETURN out;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.publish_monitor_data(a uuid, p_window_days integer, p_connection_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE since timestamptz; today date:=(clock_timestamp() AT TIME ZONE 'UTC')::date; out jsonb;
+BEGIN
+ IF p_window_days IS NULL OR p_window_days NOT BETWEEN 1 AND 365 THEN
+  RAISE EXCEPTION 'PUBLISH_MONITOR_INPUT_INVALID' USING ERRCODE='22023'; END IF;
+ IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
+ since:=clock_timestamp()-make_interval(days=>p_window_days);
+ SELECT jsonb_build_object('windowDays',p_window_days,
+  'connections',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'platform',c.platform,'status',c.status,
+    'lastSuccessAt',c.last_success_at,'refreshDay',c.refresh_day,'refreshState',c.refresh_state,
+    'refreshError',c.refresh_error,'autoTrack',c.consent_auto_track,
+    -- Two missed daily turns: show "data update delayed" (plan §8 backlog protection).
+    'delayed',c.status='connected' AND c.consent_auto_track AND (c.last_success_at IS NULL
+     OR c.last_success_at<clock_timestamp()-interval '2 days') AND (c.refresh_day IS NULL OR c.refresh_day<today-1),
+    'manualRefreshAt',c.manual_refresh_at) ORDER BY c.created_at,c.id)
+   FROM social_connections c WHERE c.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
+    AND (p_connection_id IS NULL OR c.id=p_connection_id)),'[]'::jsonb),
+  'posts',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'connectionId',p.connection_id,'source',p.source,
+    'url',p.post_url,'postedAt',p.posted_at,'postedAtSource',p.posted_at_source,'firstSeenAt',p.created_at,
+    'titleExcerpt',p.title_excerpt,'workItemId',p.work_item_id,
+    'latest',(SELECT jsonb_build_object('capturedOn',s.captured_on,'metrics',s.metrics,'missingFields',to_jsonb(s.missing_fields),
+      'breakdowns',s.breakdowns)
+     FROM social_metric_snapshots s WHERE s.post_id=p.id AND s.captured_on>=(since AT TIME ZONE 'UTC')::date
+     ORDER BY s.captured_on DESC LIMIT 1)) ORDER BY COALESCE(p.posted_at,p.created_at) DESC,p.id)
+   FROM (SELECT p.* FROM social_posts p JOIN social_connections c ON c.id=p.connection_id
+    WHERE p.actor_id=a AND c.actor_id=a AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=p.id AND gp.simulated)
+     AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
+     AND (p_connection_id IS NULL OR p.connection_id=p_connection_id)
+     AND COALESCE(p.posted_at,p.created_at)>=since
+    ORDER BY COALESCE(p.posted_at,p.created_at) DESC,p.id LIMIT 500) p),'[]'::jsonb)) INTO out;
  RETURN out;
 END $function$;
 

@@ -4707,7 +4707,7 @@
   "fn:publish_monitor_connect_pending(uuid,uuid)": "5db2437036b8",
   "fn:publish_monitor_connect_start(uuid,uuid,text[])": "c04d2ee4ef45",
   "fn:publish_monitor_connections(uuid)": "e3ef4d0438b2",
-  "fn:publish_monitor_data(uuid,integer,uuid)": "18c211d15894",
+  "fn:publish_monitor_data(uuid,integer,uuid)": "176a6f732fc8",
   "fn:publish_monitor_disconnect(uuid,uuid)": "2af1b820a383",
   "fn:publish_monitor_erasure_remaining(uuid)": "97ff104b7786",
   "fn:publish_monitor_erasure_retained(text,jsonb)": "81b8cc80a7e2",

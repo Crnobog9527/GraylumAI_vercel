@@ -56,6 +56,15 @@ try {
   const posts = sid => rpc(db,'posts_turn_read',a,sid,90,true,true);
   const coach = (sid,biz=null) => rpc(db,'coach_pack_turn_read',a,sid,biz);
   const ids = rows => rows.map(r=>r.postId ?? r.id).sort();
+  const monitor = async connection => (await rpc(db,'publish_monitor_data',a,90,connection)).posts;
+  assert.deepEqual(ids(await monitor(null)),[valid,recent,foreign].sort());
+  assert.deepEqual(ids(await monitor(ca)),[valid,recent].sort());
+  assert.deepEqual(ids(await monitor(cb)),[foreign]);
+  // Newer erased posts must not consume the 500 slots reserved for visible posts.
+  await db.query(`insert into social_posts(actor_id,connection_id,source,platform_post_id,posted_at,work_erased)
+    select $1,$2,'manual',gen_random_uuid()::text,now(),true from generate_series(1,500)`,[a,ca]);
+  assert.deepEqual(ids(await monitor(ca)),[valid,recent].sort());
+  assert.deepEqual(ids(await monitor(null)),[valid,recent,foreign].sort());
   const scheduled = await rpc(db,'publish_monitor_review_pack_rows',a,b,52);
   const open = await posts(free);
   const named = await coach(sessions[0].id,second);
