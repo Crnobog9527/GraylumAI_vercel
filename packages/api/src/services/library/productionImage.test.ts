@@ -78,6 +78,8 @@ it('uploads a 4K file, resumes missing parts only, seals once and downloads iden
     expect((await send('complete')).status).toBe('ready');
     expect((await send('complete')).status).toBe('ready');
     expect((await store.list({prefix:'library-documents/'})).objects.map(o=>o.key)).toEqual(['library-documents/'+path]);
+    await expect(store.put('library-documents/'+path, Buffer.from('changed'),
+      {contentType:'image/png',ifNoneMatch:true})).rejects.toMatchObject({status:412});
     const link = await libraryService({rpc} as never,actor).signedUrl(documentId,false);
     expect(Buffer.from(await (await fetch(link.url)).arrayBuffer()).equals(bytes)).toBe(true);
     expect(rpc.mock.calls.filter(([n])=>n==='library_document_read')).toHaveLength(2);

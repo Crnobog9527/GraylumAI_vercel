@@ -21,6 +21,7 @@ function ImageForm({reload}:{reload:()=>void}) {
   const [brand,choose] = useState('');
   const [notice,tell] = useState('');
   const [busy,setBusy] = useState(false);
+  const [cancelling,setCancelling] = useState(false);
   const [job,save] = useState<Job>();
   const active = useRef<AbortController | null>(null);
   const brands = page.data?.brands ?? [];
@@ -36,6 +37,7 @@ function ImageForm({reload}:{reload:()=>void}) {
   }
 
   async function cancel(current:Job) {
+    setCancelling(true);
     tell('正在核对上传状态…');
     try {
       const result = await run({action:'abort',file:current.input});
@@ -77,6 +79,7 @@ function ImageForm({reload}:{reload:()=>void}) {
         } else tell('上传中断，重试只补传缺少的部分。');
       }
     } finally {
+      setCancelling(false);
       active.current = null;
       setBusy(false);
     }
@@ -85,6 +88,7 @@ function ImageForm({reload}:{reload:()=>void}) {
   return <section className={s.panel}>
     <h2>上传制作图</h2>
     <p className={s.hint}>JPEG、PNG、WebP 静态图，单张最多 32 MB、4000 万像素。原图占用资料库空间，默认仅自己可用。</p>
+    <p className={s.hint}>中断后可在本页重试。取消或过期后会自动清理分片，空间将在清理后释放。</p>
     <div className={s.purposes}>
       <select aria-label="制作图所属品牌" disabled={busy || !!job} value={selected} onChange={e => choose(e.target.value)}>
         <option value="">请选择品牌</option>
@@ -95,9 +99,14 @@ function ImageForm({reload}:{reload:()=>void}) {
         e.target.value = '';
         if (file) void upload(file);
       }} />
-      {!job && <button className={s.pick} disabled={busy || !selected} onClick={() => input.current?.click()}>选择制作图</button>}
+      {!job && <button className={s.pick} aria-disabled={busy || !selected} disabled={busy || !selected} onClick={() => input.current?.click()}>选择制作图</button>}
       {job && !busy && <button className={s.pick} onClick={() => void upload()}>继续上传</button>}
-      {job && <button className={s.linkButton} onClick={() => busy ? active.current?.abort() : void upload(undefined,true)}>取消上传</button>}
+      {job && <button className={s.linkButton} disabled={cancelling} onClick={() => {
+        if (!busy) return void upload(undefined,true);
+        setCancelling(true);
+        tell('正在取消上传…');
+        active.current?.abort();
+      }}>{cancelling ? '正在取消…' : '取消上传'}</button>}
     </div>
     {page.isError ? <button onClick={() => void page.refetch()}>品牌读取失败，重试</button> :
       page.data && !brands.length && <p className={s.hint}>请先在工作区创建品牌。</p>}

@@ -15,8 +15,8 @@ export function DocumentGrants({reload}:{reload?:()=>void}) {
   return <>
     {reload && <ProductionImage reload={reload} />}
     <details onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>管理自写文章、图片和成片的品牌与账号授权</summary>
-    {open && <GrantList />}
+      <summary>管理自写文章、图片和成片的品牌与账号授权</summary>
+      {open && <GrantList />}
     </details>
   </>;
 }

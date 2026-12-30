@@ -14,6 +14,8 @@ BEGIN
  SELECT * INTO d FROM library_documents WHERE id=did AND actor_id=a FOR UPDATE;
  IF d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status NOT IN ('uploading','ready') THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  IF d.status='ready' THEN RETURN jsonb_build_object('status','ready','documentId',did); END IF;
+ IF EXISTS(SELECT FROM library_upload_reservations WHERE document_id=did AND image_parts IS NOT NULL)
+  THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;
  IF actual IS NULL OR actual NOT BETWEEN 1 AND 10000000 OR jsonb_typeof(segments) IS DISTINCT FROM 'array'
   OR jsonb_array_length(segments)>10000 THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;
  IF d.kind='image' AND segments<>'[]'::jsonb THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;

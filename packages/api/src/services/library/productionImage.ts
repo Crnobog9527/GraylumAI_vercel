@@ -62,7 +62,8 @@ async function missing(store: R2Client, keys: string[], input: ImageRequest, exp
   return parts;
 }
 
-async function seal(store:R2Client, original:string, keys:string[], input:ImageRequest) {
+async function seal(store:R2Client, original:string, keys:string[], input:ImageRequest, recheck:()=>Promise<Session>) {
+  let decoded;
   if (!await store.head(original)) {
     const bytes = [];
     for (const [i,key] of keys.entries()) {
@@ -70,7 +71,11 @@ async function seal(store:R2Client, original:string, keys:string[], input:ImageR
       bytes.push(Buffer.from(await (await store.get(key)).arrayBuffer()));
     }
     const file = Buffer.concat(bytes);
-    await inspectImage(file,input);
+    decoded = await inspectImage(file,input);
+    // Reading four parts and decoding can outlast a cancellation, account closure or the upload window.
+    const latest = await recheck();
+    if (latest.status === 'ready') return decoded;
+    if (Date.parse(latest.expires) - Date.now() < 120_000) throw new Error('LIBRARY_UPLOAD_EXPIRED');
     try {
       await store.put(original,file,{contentType:input.contentType,ifNoneMatch:true,cacheControl:'private, no-store'});
     } catch {
@@ -80,7 +85,10 @@ async function seal(store:R2Client, original:string, keys:string[], input:ImageR
   }
   const info = await store.head(original);
   if (!info || info.size !== input.bytes || info.contentType !== input.contentType) throw invalid();
-  return inspectImage(Buffer.from(await (await store.get(original)).arrayBuffer()),input);
+  const saved = Buffer.from(await (await store.get(original)).arrayBuffer());
+  if (!decoded) return inspectImage(saved,input);
+  if (saved.length !== input.bytes || createHash('sha256').update(saved).digest('hex') !== input.digest) throw invalid();
+  return decoded;
 }
 
 export async function uploadImage(db:SupabaseClient, actor:string, input:ImageRequest, action:'begin'|'complete'|'abort') {
@@ -106,13 +114,14 @@ export async function uploadImage(db:SupabaseClient, actor:string, input:ImageRe
       const parts = await missing(store,keys,input,session.expires);
       return {documentId,status,parts};
     }
-    const measured = await seal(store,BUCKET+'/'+path,keys,input);
+    const measured = await seal(store,BUCKET+'/'+path,keys,input,()=>call('lookup'));
     const result = await call('publish',measured);
     // A lost cleanup response is safe: unclaimed parts are also covered by the library orphan sweep.
     await Promise.allSettled(keys.map(key => store.delete(key)));
     return {documentId,status:result.status,parts:[]};
   } catch (error) {
-    if (error instanceof Error && ['LIBRARY_UPLOAD_EXPIRED','LIBRARY_IMAGE_INVALID'].includes(error.message)) {
+    if (error instanceof Error &&
+      ['LIBRARY_UPLOAD_EXPIRED','LIBRARY_IMAGE_INVALID','LIBRARY_DISABLED','LIBRARY_NOT_FOUND'].includes(error.message)) {
       await remove(documentId);
       throw new TRPCError({code:'BAD_REQUEST',message:error.message});
     }
