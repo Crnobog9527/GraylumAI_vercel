@@ -2,6 +2,7 @@
 import { addDays, type PlanCalendar, type PlanChange } from '@repo/api/src/shared/growth';
 import { monthDay } from '../display-date';
 import { editable, move, reason, title, type Row } from './plan-proposal';
+import { weeklyDates } from './weekly-dates';
 import s from './plan-review.module.css';
 
 function fixedReason(row: Row) {
@@ -57,11 +58,15 @@ export function monthOptions(base: PlanCalendar) {
     const options = [2, 1, 4].map(n => {
       const capacity = Math.max(1, Math.round(remaining.length * n / 7));
       const ranked = [...rows.filter(r => !repeats.includes(r)), ...repeats].slice(0, capacity);
-      const keep = rows.filter(r => ranked.includes(r));
       const end = Math.min(remaining.length, Math.round((capacity - 1) * 7 / n) + 1);
       const preferred = free.filter(day => remaining.indexOf(day) < end);
+      const targets = spread(ranked, preferred.length >= ranked.length ? preferred : free);
+      const dates = weeklyDates(days[0], n, fixed.map(r => r.plannedOn), free, targets);
+      // With no space, keep the existing whole-group refusal instead of skipping every topic.
+      const selected = dates.length ? ranked.slice(0, dates.length) : ranked;
+      const keep = rows.filter(r => selected.includes(r));
       return proposal('每周 ' + n + ' 条', n === 4 ? '早点看结果，留给每条的时间更少。' : '优先保留不同方向，条数少时结论可能推迟。',
-        keep, spread(keep, preferred.length >= keep.length ? preferred : free));
+        keep, dates);
     });
     return { late, omitted, options };
   }
