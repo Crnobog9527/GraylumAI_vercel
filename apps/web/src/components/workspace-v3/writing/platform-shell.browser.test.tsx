@@ -606,6 +606,8 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
       const player = page.locator('video');
       await player.evaluate((v: HTMLVideoElement) => {
         v.pause();
+        v.volume = 0.2;
+        v.muted = true;
         v.currentTime = 0.8;
       });
       await page.waitForFunction(() => !document.querySelector('video')?.seeking);
@@ -614,14 +616,25 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
         const v = document.querySelector('video');
         return v?.src.endsWith('request=2') && v.paused && Math.abs(v.currentTime - 0.8) < 0.05;
       });
+      expect(await player.evaluate((v: HTMLVideoElement) => [v.muted, v.volume])).toEqual([true, 0.2]);
+      await page.clock.setFixedTime(new Date(Date.now() + 61_000));
+      await player.dispatchEvent('error');
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v?.src.endsWith('request=3') && v.paused && Math.abs(v.currentTime - 0.8) < 0.05;
+      });
+      await page.clock.setFixedTime(new Date(Date.now() + 122_000));
       await player.evaluate(async (v: HTMLVideoElement) => {
         await v.play();
         v.dispatchEvent(new Event('error'));
       });
       await page.waitForFunction(() => {
         const v = document.querySelector('video');
-        return v?.src.endsWith('request=3') && v.currentTime > 0.9;
+        return v?.src.endsWith('request=4') && v.currentTime > 0.9;
       });
+      await player.dispatchEvent('error');
+      await button('预览失败，重试 泥').waitFor();
+      expect(await page.evaluate('window.reads')).toBe(4);
     } else {
       await button('预览失败，重试 釉').click();
       await page.waitForFunction(() => ['泥','釉'].every(name =>

@@ -31,7 +31,7 @@ export function MediaPreview({ io, id, video, name }: {
   const placeholder = useRef<HTMLSpanElement>(null);
   const [attempt, start] = useState(0);
   const [url, setUrl] = useState<string>();
-  const playback = useRef({ time: 0, paused: false, rate: 1, retrying: false });
+  const playback = useRef({ time: 0, paused: false, rate: 1, muted: false, volume: 1, retriedAt: 0 });
   const [failed, fail] = useState(false);
   const read = useEffectEvent(() => io.preview(id, video));
   useEffect(() => {
@@ -56,7 +56,7 @@ export function MediaPreview({ io, id, video, name }: {
   if (!attempt && !video) return <span ref={placeholder} className={s.thumbnail} />;
   if (!attempt || failed) return <button type="button" onClick={() => {
     setUrl(undefined);
-    playback.current.retrying = false;
+    playback.current.retriedAt = 0;
     fail(false);
     start(n => n + 1);
   }}>{failed ? '预览失败，重试' : '播放'} {name}</button>;
@@ -69,18 +69,24 @@ export function MediaPreview({ io, id, video, name }: {
     onSeeking={({ currentTarget }) => { playback.current.time = currentTarget.currentTime; }}
     onLoadedMetadata={({ currentTarget: player }) => {
       const saved = playback.current;
+      player.muted = saved.muted;
+      player.volume = saved.volume;
       player.playbackRate = saved.rate;
       if (saved.time) player.currentTime = saved.time;
       if (!saved.paused) void player.play().catch(() => { /* Native controls remain available. */ });
     }}
-    onPlaying={() => { playback.current.retrying = false; }}
     onError={({ currentTarget: player }) => {
       const saved = playback.current;
-      if (saved.retrying) return fail(true);
-      // A later range request may outlive the signed link. Recheck access once before retrying.
-      saved.retrying = true;
-      if (!player.seeking) saved.time = player.currentTime;
-      saved.rate = player.playbackRate;
+      if (player.readyState >= 1) {
+        if (!player.seeking) saved.time = player.currentTime;
+        saved.rate = player.playbackRate;
+        saved.muted = player.muted;
+        saved.volume = player.volume;
+      }
+      // A later range request may outlive the 60s link. Bound retries even if playback briefly resumes.
+      const now = Date.now();
+      if (now - saved.retriedAt < 30_000) return fail(true);
+      saved.retriedAt = now;
       setUrl(undefined);
       start(n => n + 1);
     }} />;
