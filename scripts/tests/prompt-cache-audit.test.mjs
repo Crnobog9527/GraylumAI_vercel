@@ -93,3 +93,70 @@ test('impossible cache shares never certify a phase or display negative costs', 
   }
   assert.match(auditSql(), /coalesce\(reads, 0\) \+ coalesce\(writes, 0\) <= inputs/);
 });
+
+test('task evidence counts attempts once, credits once per turn, and separates unknowns from known costs',async()=>{
+  const { taskAudit, taskSql }=await import('../prompt-cache-audit.mjs');
+  assert.match(taskSql(),/left join public.turn_calls/i);
+  const row={actor:'a',turn:'10',seq:1,task:'1',category:'title',provider:'a1',month:'2026-12',
+    status:'ok',actual:'0.1',nominal:'0.2',charged:5,absorbed:2,input:30,read:10,write:3,kind:'model'};
+  const data=[row,row,{...row,seq:2,provider:'a2',kind:'tool',actual:'0.2',status:'unusable'},
+    {...row,turn:'11',month:'2027-01',provider:'a3',pending:true,actual:null},
+    {...row,turn:'12',category:'script',task:'2',actual:null,provider:null},
+    {...row,turn:'13',category:'diagnosis',task:'3',status:'not_sent',provider:null,actual:null},
+    {...row,turn:'14',task:null,provider:'a4',actual:'0.09'},
+    {...row,turn:'15',task:'4',provider:'gen-sim-1',actual:'10'}];
+  const r=taskAudit(data);
+  const t=r.tasks.find(t=>t.category==='title' && t.source==='real');
+  assert.equal(t.actualUsd,null);
+  assert.equal(t.knownUsd,'0.3');
+  assert.equal(t.pending,1);
+  assert.equal(t.duplicates,1);
+  assert.equal(t.attempts,3);
+  assert.equal(t.charged,10);
+  assert.equal(t.absorbed,4);
+  assert.equal(t.months.length,2);
+  assert.equal(t.cache.readShare,1/3);
+  assert.equal(r.tasks.find(t=>t.category==='script').missing,1);
+  assert.equal(r.tasks.find(t=>t.category==='diagnosis').notSent,1);
+  assert.equal(r.tasks.find(t=>t.source==='simulation').cache.readShare,null);
+  assert.equal(r.tasks.find(t=>t.category==='unassigned').knownUsd,'0.09');
+  const fixed=taskAudit([...data,{...data[3],pending:false,actual:'0.05'}]);
+  assert.equal(fixed.tasks[0].actualUsd,'0.35');
+  assert.equal(fixed.tasks[0].pending,0);
+});
+
+test('different users, missing rows, provider reuse and contradictory cache counters stay explicit',async()=>{
+  const { taskAudit }=await import('../prompt-cache-audit.mjs');
+  const row={actor:'a',turn:'1',seq:1,category:'title',task:'1',status:'ok',actual:'0.000000000001',
+    input:10,read:9,write:4,provider:'p',kind:'model'};
+  const result=taskAudit([row,{...row,actor:'b',seq:null,provider:null},{...row,seq:2}]);
+  assert.equal(result.tasks.length,2);
+  assert.equal(result.tasks[0].providerRepeats,1);
+  assert.equal(result.tasks[0].cache.readShare,null);
+  assert.equal(result.tasks[0].knownUsd,'0.000000000002');
+  assert.equal(result.tasks[1].missing,1);
+  assert.equal(result.tasks[1].actualUsd,null);
+});
+
+test('total investment per adopted script includes abandoned and failed attempts but never simulated spend',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const r={actor:1,category:'script',task:1,turn:1,seq:1,actual:'0.5',kind:'model',status:'ok',outcome:'adopted'};
+  const report=taskAudit([r,{...r,turn:2,task:2,status:'unusable',outcome:'abandoned',actual:'0.1'},
+    {...r,turn:3,task:3,simulated:true,actual:'15'}]);
+  assert.equal(report.categories[0].perAdoptedUsd,0.6);
+  assert.equal(report.categories[0].p95Usd,'0.5');
+  assert.equal(report.categories[1].source,'simulation');
+});
+
+test('reconciles separate title, script and diagnosis tasks with synthetic attempts across New Year',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const base={actor:1,turn:1,seq:1,task:'one',kind:'decision',actual:'0.0001',status:'ok',month:'2026-12',simulated:true};
+  const rows=['title','script','diagnosis'].flatMap((category,i)=>{
+    const first={...base,category,turn:i+1,task:String(i+1)};
+    return [first,{...first,seq:2,kind:'model',actual:'0.04'},{...first,seq:3,kind:'tool',actual:'0.001',month:'2027-01'}];
+  });
+  const result=taskAudit(rows);
+  assert.deepEqual(result.tasks.map(t=>t.actualUsd),['0.0411','0.0411','0.0411']);
+  assert.deepEqual(result.months.map(t=>t.actualUsd),['0.1203','0.003']);
+  assert.ok(result.tasks.every(t=>t.outcome==='unknown' && t.source==='simulation'));
+});

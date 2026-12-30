@@ -121,9 +121,142 @@ export function render(summary) {
   return out.join('\n');
 }
 
+// --task-sql prints read-only, snapshot-local aliases. Do not combine ranks from independent exports.
+// Old turns lack task attribution. Never infer it from timing, model names, messages or a successful close.
+export function taskSql() {
+  return `select dense_rank() over(order by t.actor_id)::text actor, t.id::text turn,
+    case when nullif(t.policy->>'taskId','') is not null then
+      dense_rank() over(order by t.actor_id,t.policy->>'taskId')::text end task,
+    t.policy->>'taskKind' category,t.policy->>'taskOutcome' outcome,t.close_kind,
+    case when c.call_kind='decision' then c.usage->>'model' else coalesce(t.policy->'models'->>c.model_id::text,t.policy->>'model') end model,
+    c.usage->>'provider' route,t.policy->>'cacheState' temperature,
+    t.charged_credits charged,t.absorbed_credits absorbed,c.seq,c.status,c.call_kind kind,
+    c.cost_pending pending,c.actual_usd::text actual,c.nominal_usd::text nominal,
+    to_char(c.dispatched_at at time zone 'UTC','YYYY-MM') as month,
+    case when c.provider_id is not null then dense_rank() over(order by c.provider_id)::text end provider,
+    bool_or(c.provider_id like 'gen-sim-%' or c.provider_id like 'gen-load-%')
+      over(partition by t.actor_id,t.id) simulated,
+    c.usage->>'inputTokens' input,c.usage->>'cachedTokens' read,c.usage->>'cacheCreationTokens' as write,
+    c.usage->>'outputTokens' output,c.usage->>'reasoningTokens' reasoning
+  from public.turns t left join public.turn_calls c on c.actor_id=t.actor_id and c.turn_id=t.id
+  order by t.actor_id,t.id,c.seq;`;
+}
+
+const pending = r => [true,'true','t'].includes(r.pending) || ['dispatched','identified','unknown'].includes(r.status);
+const free = r => ['not_sent','no_charge_402','rejected'].includes(r.status);
+const simulated = r => [true,'true','t'].includes(r.simulated) || /^gen-(sim|load)-/.test(r.provider);
+const key = (...parts) => JSON.stringify(parts);
+function groups(rows,by) {
+  const out = new Map();
+  for (const row of rows) {
+    const id = by(row);
+    if (!out.has(id)) out.set(id,[]);
+    out.get(id).push(row);
+  }
+  return [...out.values()];
+}
+
+// Match numeric(20,12), including tiny calls that would disappear when rounded to cents.
+function amount(value) {
+  if (!/^\d+(\.\d{1,12})?$/.test(String(value))) return null;
+  const [whole,fraction=''] = String(value).split('.');
+  return BigInt(whole + fraction.padEnd(12,'0'));
+}
+function moneySum(values) {
+  const digits = values.reduce((sum,n)=>sum+n,0n).toString().padStart(13,'0');
+  return (digits.slice(0,-12)+'.'+digits.slice(-12)).replace(/\.?0+$/,'');
+}
+function costs(rows) {
+  let missing=0, outstanding=0;
+  const known=[], nominal=[];
+  for (const r of rows) {
+    if (r.seq == null) { missing++; continue; }
+    if (pending(r)) { outstanding++; continue; }
+    const actual = amount(r.actual) ?? (free(r) ? 0n : null);
+    if (actual === null) missing++;
+    else known.push(actual);
+    nominal.push(amount(r.nominal) ?? (free(r) ? 0n : null));
+  }
+  return { knownUsd:known.length ? moneySum(known) : null, missing, pending:outstanding,
+    actualUsd:missing || outstanding ? null : moneySum(known),
+    nominalUsd:outstanding || nominal.length !== rows.length || nominal.includes(null) ? null : moneySum(nominal) };
+}
+
+function cacheEvidence(rows,synthetic) {
+  let covered=0, inputs=0, reads=0, writes=0;
+  const calls = rows.filter(r=>r.seq != null && r.kind !== 'tool' && !free(r));
+  for (const r of calls) {
+    const [input,read,write] = [r.input,r.read,r.write].map(tokensFromSnapshot);
+    if (synthetic || [input,read,write].includes(null) || !input || read+write>input) continue;
+    covered++; inputs+=input; reads+=read; writes+=write;
+  }
+  return { covered, calls:calls.length, readShare:inputs ? reads/inputs : null, writeShare:inputs ? writes/inputs : null,
+    fullPriceShare:inputs ? (inputs-reads-writes)/inputs : null };
+}
+
+export function taskAudit(rows) {
+  if (!Array.isArray(rows) || rows.some(r=>!r.actor || !r.turn)) throw new Error('缺少轮次归属');
+  const turns=groups(rows,r=>key(r.actor,r.turn)).map(receipts=>{
+    const attempts=groups(receipts,r=>r.seq).map(copies=>{
+      // A reconciled record replaces its earlier pending version. Never add a replay as another attempt.
+      const settled=copies.filter(r=>!pending(r));
+      const last=(settled.length ? settled : copies).at(-1);
+      if (settled.some(r=>r.status!==last.status || r.actual!==last.actual || r.provider!==last.provider))
+        return {...last,pending:true};
+      return last;
+    });
+    const row=receipts.at(-1);
+    const category=row.task && ['title','script','diagnosis'].includes(row.category) ? row.category : 'unassigned';
+    return { row,category,attempts,source:receipts.some(simulated)?'simulation':'real',duplicates:receipts.length-attempts.length };
+  });
+  const tasks=groups(turns,t=>key(t.source,t.row.actor,t.category,t.category==='unassigned'?t.row.turn:t.row.task));
+  const detail=tasks.map((batch,index)=>{
+    const {source,category}=batch[0];
+    const receipts=batch.flatMap(t=>t.attempts);
+    const attempts=receipts.filter(r=>r.seq!=null);
+    const credits=column=>total(batch.map(t=>tokensFromSnapshot(t.row[column])));
+    const providers=attempts.filter(r=>r.provider).map(r=>r.provider);
+    const outcomes=batch.map(t=>t.row.outcome).filter(x=>['adopted','abandoned','invalid','ended'].includes(x));
+    return { number:index+1, source, category, outcome:outcomes.at(-1)??'unknown', turns:batch.length,
+      charged:credits('charged'), absorbed:credits('absorbed'), attempts:attempts.length, notSent:attempts.filter(r=>r.status==='not_sent').length,
+      failed:attempts.filter(r=>r.status==='unusable').length,duplicates:batch.reduce((n,t)=>n+t.duplicates,0),
+      providerRepeats:providers.length-new Set(providers).size,...costs(receipts),cache:cacheEvidence(receipts,source==='simulation'),
+      callsByRoute:groups(attempts,r=>key(r.kind,r.model,r.route,r.temperature)).map(group=>{
+        const [r]=group;
+        return { kind:r.kind,model:r.model??null,route:r.route??null,temperature:r.temperature??'unknown',
+          attempts:group.length,...costs(group),cache:cacheEvidence(group,source==='simulation') };
+      }),
+      months:groups(receipts,r=>r.month).map(group=>({utc:group[0].month??null,...costs(group)})) };
+  });
+  // Retain failed and abandoned attempts in the numerator. Do not count a closed turn as a successful task.
+  const categories=groups(detail,t=>key(t.source,t.category)).map(batch=>{
+    const done=batch.filter(t=>t.outcome==='adopted').length;
+    const complete=batch.every(t=>t.actualUsd!==null);
+    const amounts=batch.map(t=>t.actualUsd===null ? null : amount(t.actualUsd)).filter(n=>n!==null);
+    const known=batch.map(t=>amount(t.knownUsd)).filter(n=>n!==null);
+    const ordered=amounts.toSorted((a,b)=>a<b?-1:a>b?1:0);
+    const subtotal=known.length ? moneySum(known) : null;
+    return {source:batch[0].source, category:batch[0].category, tasks:batch.length, adopted:done,
+      knownUsd:subtotal, actualUsd:complete ? subtotal : null,
+      perAdoptedUsd:complete && done && batch.every(t=>t.outcome!=='unknown') ? Number(subtotal)/done : null,
+      p95Usd:complete ? moneySum([ordered[Math.ceil(ordered.length*0.95)-1]]) : null };
+  });
+  const months=groups(turns.flatMap(t=>t.attempts.map(r=>({...r,source:t.source}))),r=>key(r.source,r.month))
+    .map(batch=>({source:batch[0].source,utc:batch[0].month??null,...costs(batch)}));
+  return { tasks:detail,categories,months };
+}
+
 async function main(argv) {
+  if (argv[0] === '--task-sql') { console.log(taskSql()); return 0; }
+  if (argv[0] === '--tasks' && argv[1]) {
+    const data=JSON.parse(await readFile(argv[1],'utf8'));
+    const rows=data.rows ?? data;
+    const local=argv.includes('--simulated');
+    console.log(JSON.stringify(taskAudit(local ? rows.map(row=>({...row,simulated:true})) : rows),null,2));
+    return 0;
+  }
   if (argv[0] === '--sql') { console.log(auditSql(argv[1])); return 0; }
-  if (!argv[0]) { console.error('用法：node scripts/prompt-cache-audit.mjs --sql [天数] | <快照.json>'); return 2; }
+  if (!argv[0]) { console.error('用法：node scripts/prompt-cache-audit.mjs --sql [天数] | <快照.json> | --task-sql | --tasks <逐笔.json> [--simulated]'); return 2; }
   const summary = summarize(parseSnapshot(await readFile(argv[0], 'utf8')));
   console.log(render(summary));
   return summary.verdicts.every((verdict) => verdict.pass) ? 0 : 1;

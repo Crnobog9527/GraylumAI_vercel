@@ -1,3 +1,4 @@
+import './coach-measure';
 import { expect, test } from '@playwright/test';
 
 import { armFault, replies, resetSim, signIn, startFreeChat } from './support';
