@@ -18,14 +18,16 @@ export type TransportOptions = {
  * Every way uses the same options.
  */
 export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
-  const { url, maxItems, headers } = options;
+  const { url, maxItems, headers, fetch } = options;
   // An async inline module can execute after the app. Never start a second read in that case.
   if (typeof window !== 'undefined' && window.location.pathname === '/app/workspace') {
     window.__workspaceTransportReady = true;
   }
-  const fetch = options.fetch ?? (typeof window !== 'undefined' && window.__takeWorkspaceOpening ? openingFetch : undefined);
   const single = { url, headers, ...(fetch ? { fetch } : {}) };
   const batch = { ...single, maxItems };
+  // A separate plan/directory request can start first. Only the shared batch may claim the early read.
+  const shared = !fetch && typeof window !== 'undefined' && window.__takeWorkspaceOpening
+    ? { ...batch, fetch: openingFetch } : batch;
   return splitLink({
     condition: op => trpcLinkKind(op.path) === 'single',
     true: httpLink(single),
@@ -33,7 +35,7 @@ export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
       // Workspace preloads can take longer than the plan. Keep other pages' batching unchanged.
       condition: op => trpcLinkKind(op.path) === 'slow' || op.context.workspaceDirectory === true,
       true: httpBatchLink(batch),
-      false: httpBatchLink(batch),
+      false: httpBatchLink(shared),
     }),
   });
 }

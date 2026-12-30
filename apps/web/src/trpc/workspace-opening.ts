@@ -46,7 +46,7 @@ declare global {
   }
 }
 
-// Only the first request can claim the early read. No application cache or cross-navigation reuse.
+// Only the first shared batch can claim the early read. No application cache or cross-navigation reuse.
 export const openingFetch: typeof fetch = async (input, init) => {
   if (typeof window !== 'undefined' && window.__takeWorkspaceOpening) {
     const response = await window.__takeWorkspaceOpening(init?.method === 'GET' ? String(input) : '');
