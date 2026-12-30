@@ -31,3 +31,14 @@ test('old accounts: only explicitly selected projections contribute, overflow re
   assert.equal(a.remaining,300-a.total);
   assert.equal(a.total,projection({current:'abc',detail:'x'.repeat(200000)},['current'],base).total);
 });
+
+test('only actual tool result fields prove a library or post read, in wire order',()=>{
+  const hits=[{excerpt:'SIM_LIBRARY_BODY'}], posts=[{title_excerpt:'SIM_POST_TITLE'}];
+  const messages=[{role:'user',content:JSON.stringify({hits,posts})},
+    {role:'assistant',content:'SIM_LIBRARY_BODY SIM_POST_TITLE'},
+    ...[{kind:'unavailable'},{kind:'library_search',hits:[],terms:['SIM_LIBRARY_BODY']},
+      {kind:'library_search',hits},{kind:'my_posts',posts},'bad'].map(body=>({role:'tool',content:JSON.stringify(body)}))];
+  const m=measureRequest(JSON.stringify({messages}));
+  assert.deepEqual(m.reads,['unavailable','other','library','posts','other']);
+  assert.doesNotMatch(JSON.stringify(m),/SIM_LIBRARY_BODY|SIM_POST_TITLE/);
+});

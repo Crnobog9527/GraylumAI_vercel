@@ -132,6 +132,7 @@ export function taskSql() {
     c.usage->>'provider' route,t.policy->>'cacheState' temperature,
     t.charged_credits charged,t.absorbed_credits absorbed,c.seq,c.status,c.call_kind kind,
     c.cost_pending pending,c.actual_usd::text actual,c.nominal_usd::text nominal,
+    to_char(t.opened_at at time zone 'UTC','YYYY-MM') as opened_month,
     to_char(c.dispatched_at at time zone 'UTC','YYYY-MM') as month,
     case when c.provider_id is not null then dense_rank() over(order by c.provider_id)::text end provider,
     bool_or(c.provider_id like 'gen-sim-%' or c.provider_id like 'gen-load-%')
@@ -142,7 +143,9 @@ export function taskSql() {
   order by t.actor_id,t.id,c.seq;`;
 }
 
-const pending = r => [true,'true','t'].includes(r.pending) || ['dispatched','identified','unknown'].includes(r.status);
+// Unidentified tools and decisions can finish settlement with status unknown and no supplier amount.
+const pending = r => [true,'true','t'].includes(r.pending) || ['dispatched','identified'].includes(r.status)
+  || (r.status==='unknown' && ![false,'false','f'].includes(r.pending));
 const free = r => ['not_sent','no_charge_402','rejected'].includes(r.status);
 const simulated = r => [true,'true','t'].includes(r.simulated) || /^gen-(sim|load)-/.test(r.provider);
 const key = (...parts) => JSON.stringify(parts);
@@ -166,8 +169,8 @@ function moneySum(values) {
   const digits = values.reduce((sum,n)=>sum+n,0n).toString().padStart(13,'0');
   return (digits.slice(0,-12)+'.'+digits.slice(-12)).replace(/\.?0+$/,'');
 }
-function costs(rows) {
-  let missing=0, outstanding=0;
+function costs(rows, gaps=[]) {
+  let missing=gaps.reduce((n,g)=>n+g.count,0), outstanding=0;
   const known=[], nominal=[];
   for (const r of rows) {
     if (r.seq == null) { missing++; continue; }
@@ -179,7 +182,7 @@ function costs(rows) {
   }
   return { knownUsd:known.length ? moneySum(known) : null, missing, pending:outstanding,
     actualUsd:missing || outstanding ? null : moneySum(known),
-    nominalUsd:outstanding || nominal.length !== rows.length || nominal.includes(null) ? null : moneySum(nominal) };
+    nominalUsd:gaps.length || outstanding || nominal.length !== rows.length || nominal.includes(null) ? null : moneySum(nominal) };
 }
 
 function cacheEvidence(rows,synthetic) {
@@ -194,20 +197,47 @@ function cacheEvidence(rows,synthetic) {
     fullPriceShare:inputs ? (inputs-reads-writes)/inputs : null };
 }
 
+// A gap is not a receipt. Count it once per turn, without inventing a route, price or dispatch month.
+function sequenceGaps(attempts) {
+  const gaps=[];
+  let next=1, previousMonth=attempts[0].opened_month;
+  for (const r of attempts) {
+    if (r.seq==null) continue;
+    if (r.seq>next) gaps.push({count:r.seq-next,from:previousMonth ?? r.month,to:r.month});
+    next=r.seq+1;
+    previousMonth=r.month;
+  }
+  return gaps;
+}
+
+// A missing call between dispatches on either side of midnight can affect both UTC months.
+function monthly(turns) {
+  const byMonth=Map.groupBy(turns.flatMap(t=>t.attempts),r=>r.month);
+  const gaps=turns.flatMap(t=>t.gaps);
+  for (const gap of gaps) if (!byMonth.has(gap.from)) byMonth.set(gap.from,[]);
+  return [...byMonth].map(([month,rows])=>({utc:month??null,...costs(rows,
+    gaps.filter(g=>month===g.from || month===g.to || (month>g.from && month<g.to)))}));
+}
+
 export function taskAudit(rows) {
   if (!Array.isArray(rows) || rows.some(r=>!r.actor || !r.turn)) throw new Error('缺少轮次归属');
   const turns=groups(rows,r=>key(r.actor,r.turn)).map(receipts=>{
-    const attempts=groups(receipts,r=>r.seq).map(copies=>{
+    const attempts=groups(receipts,r=>r.seq==null ? null : Number(r.seq)).map(copies=>{
       // A reconciled record replaces its earlier pending version. Never add a replay as another attempt.
       const settled=copies.filter(r=>!pending(r));
       const last=(settled.length ? settled : copies).at(-1);
       if (settled.some(r=>r.status!==last.status || r.actual!==last.actual || r.provider!==last.provider))
         return {...last,pending:true};
       return last;
-    });
-    const row=receipts.at(-1);
+    }).map(r=>{
+      if (r.seq==null) return r;
+      const seq=Number(r.seq);
+      if (!Number.isSafeInteger(seq) || seq<1) throw new Error('调用序号无效');
+      return {...r,seq};
+    }).sort((a,b)=>a.seq-b.seq);
+    const row=attempts.at(-1);
     const category=row.task && ['title','script','diagnosis'].includes(row.category) ? row.category : 'unassigned';
-    return { row,category,attempts,source:receipts.some(simulated)?'simulation':'real',duplicates:receipts.length-attempts.length };
+    return { row,category,attempts,gaps:sequenceGaps(attempts),source:receipts.some(simulated)?'simulation':'real',duplicates:receipts.length-attempts.length };
   });
   const tasks=groups(turns,t=>key(t.source,t.row.actor,t.category,t.category==='unassigned'?t.row.turn:t.row.task));
   const detail=tasks.map((batch,index)=>{
@@ -220,13 +250,13 @@ export function taskAudit(rows) {
     return { number:index+1, source, category, outcome:outcomes.at(-1)??'unknown', turns:batch.length,
       charged:credits('charged'), absorbed:credits('absorbed'), attempts:attempts.length, notSent:attempts.filter(r=>r.status==='not_sent').length,
       failed:attempts.filter(r=>r.status==='unusable').length,duplicates:batch.reduce((n,t)=>n+t.duplicates,0),
-      providerRepeats:providers.length-new Set(providers).size,...costs(receipts),cache:cacheEvidence(receipts,source==='simulation'),
+      providerRepeats:providers.length-new Set(providers).size,...costs(receipts,batch.flatMap(t=>t.gaps)),cache:cacheEvidence(receipts,source==='simulation'),
       callsByRoute:groups(attempts,r=>key(r.kind,r.model,r.route,r.temperature)).map(group=>{
         const [r]=group;
         return { kind:r.kind,model:r.model??null,route:r.route??null,temperature:r.temperature??'unknown',
           attempts:group.length,...costs(group),cache:cacheEvidence(group,source==='simulation') };
       }),
-      months:groups(receipts,r=>r.month).map(group=>({utc:group[0].month??null,...costs(group)})) };
+      months:monthly(batch) };
   });
   // Retain failed and abandoned attempts in the numerator. Do not count a closed turn as a successful task.
   const categories=groups(detail,t=>key(t.source,t.category)).map(batch=>{
@@ -241,8 +271,7 @@ export function taskAudit(rows) {
       perAdoptedUsd:complete && done && batch.every(t=>t.outcome!=='unknown') ? Number(subtotal)/done : null,
       p95Usd:complete ? moneySum([ordered[Math.ceil(ordered.length*0.95)-1]]) : null };
   });
-  const months=groups(turns.flatMap(t=>t.attempts.map(r=>({...r,source:t.source}))),r=>key(r.source,r.month))
-    .map(batch=>({source:batch[0].source,utc:batch[0].month??null,...costs(batch)}));
+  const months=groups(turns,t=>t.source).flatMap(batch=>monthly(batch).map(m=>({source:batch[0].source,...m})));
   return { tasks:detail,categories,months };
 }
 

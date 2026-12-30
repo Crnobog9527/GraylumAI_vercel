@@ -2,6 +2,17 @@
 // Never persist message content, IDs, data URLs or provider headers. Count UTF-8, not JS characters.
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const fields = ['global','current','detail','history'];
+// Match the fixture only inside the returned data, never in a query, history or model text.
+function readEvidence(message) {
+  try {
+    const data = JSON.parse(message.content);
+    if (data.kind === 'unavailable') return 'unavailable';
+    if (data.kind === 'library_search' && data.hits.some(hit => hit.excerpt.includes('SIM_LIBRARY_BODY'))) return 'library';
+    if (data.kind === 'my_posts' && data.posts.some(post => post.title_excerpt.includes('SIM_POST_TITLE'))) return 'posts';
+  } catch { /* Other tools can return plain text. */ }
+  return 'other';
+}
+
 export function measureRequest(raw) {
   const payload = JSON.parse(raw);
   const messages = payload.messages ?? [];
@@ -38,8 +49,9 @@ export function measureRequest(raw) {
   const total = Buffer.byteLength(raw);
   const envelope = total - Object.values(parts).reduce((a,b)=>a+b,0);
   if (envelope < 0 || JSON.stringify(payload) !== raw) throw new Error('Unexpected simulation serialization');
+  const reads=messages.filter(m => m.role === 'tool').map(readEvidence);
   return { total, parts:{...parts,envelope}, forbidden:JSON.stringify(payload).includes('SIM_OUT_OF_SCOPE'),
-    toolResults:messages.filter(m => m.role === 'tool').length };
+    toolResults:reads.length,reads };
 }
 
 // Projections of unconnected features only. Use the same JSON string and outer request escaping as the simulated transport.

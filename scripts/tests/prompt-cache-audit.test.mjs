@@ -160,3 +160,79 @@ test('reconciles separate title, script and diagnosis tasks with synthetic attem
   assert.deepEqual(result.months.map(t=>t.actualUsd),['0.1203','0.003']);
   assert.ok(result.tasks.every(t=>t.outcome==='unknown' && t.source==='simulation'));
 });
+
+const charge={actor:'a',turn:'t',category:'diagnosis',task:'d',outcome:'adopted',seq:1,kind:'model',
+  actual:'0.01',nominal:'0.02',month:'2026-12',status:'ok',charged:0,absorbed:1};
+
+for (const kind of ['tool','decision']) test(kind+' settlement without a price is missing, even after a refund',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const open={...charge,kind,seq:2,status:'unknown',pending:true,actual:null,nominal:null,charged:5};
+  const closed={...open,pending:false,charged:0};
+  const before=taskAudit([charge,open]);
+  assert.equal(before.tasks[0].pending,1);
+  assert.equal(before.tasks[0].missing,0);
+  const result=taskAudit([charge,closed,open]);
+  for(const item of [result.tasks[0],result.months[0],result.tasks[0].months[0]]){
+    assert.equal(item.pending,0);
+    assert.equal(item.missing,1);
+    assert.equal(item.knownUsd,'0.01');
+    assert.equal(item.actualUsd,null);
+  }
+  assert.equal(result.tasks[0].charged,0);
+  assert.equal(result.categories[0].perAdoptedUsd,null);
+  assert.equal(taskAudit([charge,{...closed,status:'rejected',kind:'model'}]).tasks[0].actualUsd,'0.01');
+});
+
+for(const seqs of [[2],[1,3],[3,3,1],[2,5]]) test('incomplete call sequence '+seqs.join(','),async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const records=seqs.map(seq=>({...charge,seq}));
+  const r=taskAudit(records);
+  const count=new Set(seqs).size;
+  assert.equal(r.tasks[0].duplicates,seqs.length-count);
+  for(const item of [r.tasks[0],r.tasks[0].months[0],r.months[0]]){
+    assert.equal(item.missing,Math.max(...seqs)-count);
+    assert.equal(item.knownUsd,String(count/100));
+    assert.equal(item.actualUsd,null);
+    assert.equal(item.nominalUsd,null);
+  }
+  assert.equal(r.categories[0].actualUsd,null);
+  assert.equal(r.categories[0].perAdoptedUsd,null);
+  const fixed=taskAudit([...records,...Array.from({length:Math.max(...seqs)},(_,i)=>({...charge,seq:i+1}))]);
+  assert.equal(fixed.tasks[0].missing,0);
+  assert.equal(fixed.categories[0].perAdoptedUsd,Math.max(...seqs)/100);
+  assert.equal(fixed.months[0].actualUsd,String(Math.max(...seqs)/100));
+});
+
+test('a gap across New Year affects both possible months, not a different turn in February',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const result=taskAudit([charge,{...charge,seq:3,month:'2027-01'}, {...charge,turn:'u',month:'2027-02'}]);
+  assert.equal(result.tasks[0].missing,1);
+  assert.deepEqual(result.months.map(r=>r.actualUsd),[null,null,'0.01']);
+  assert.deepEqual(result.tasks[0].months.map(r=>r.actualUsd),[null,null,'0.01']);
+  assert.equal(result.tasks[0].knownUsd,'0.03');
+});
+
+test('a missing first dispatch can predate the first exported month; distinct turns restart at 1',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const later={...charge,turn:'u',seq:'2',opened_month:'2026-12',month:'2027-01'};
+  const missing=taskAudit([charge,later,{...later,seq:2}]);
+  assert.equal(missing.tasks[0].missing,1);
+  assert.equal(missing.tasks[0].duplicates,1);
+  assert.equal(missing.tasks[0].knownUsd,'0.02');
+  assert.deepEqual(missing.months.map(m=>m.actualUsd),[null,null]);
+  const repaired=taskAudit([charge,later,{...charge,turn:'u'}]);
+  assert.deepEqual(repaired.months.map(m=>m.actualUsd),['0.02','0.01']);
+  assert.equal(repaired.categories[0].perAdoptedUsd,0.03);
+});
+
+test('a refunded model with confirmed supplier expense keeps its actual cost and zero user charge',async()=>{
+  const {taskAudit}=await import('../prompt-cache-audit.mjs');
+  const settled={...charge,status:'unusable',nominal:'0',pending:false};
+  const result=taskAudit([{...charge,actual:null,status:'unknown',pending:true,charged:5},settled,settled]);
+  const [item]=result.tasks;
+  assert.equal(item.pending,0);
+  assert.equal(item.charged,0);
+  assert.equal(item.missing,0);
+  assert.equal(item.nominalUsd,'0');
+  assert.equal(item.actualUsd,'0.01');
+});
