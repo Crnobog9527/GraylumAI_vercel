@@ -19,6 +19,10 @@ export type TransportOptions = {
  */
 export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
   const { url, maxItems, headers } = options;
+  // An async inline module can execute after the app. Never start a second read in that case.
+  if (typeof window !== 'undefined' && window.location.pathname === '/app/workspace') {
+    window.__workspaceTransportReady = true;
+  }
   const fetch = options.fetch ?? (typeof window !== 'undefined' && window.__takeWorkspaceOpening ? openingFetch : undefined);
   const single = { url, headers, ...(fetch ? { fetch } : {}) };
   const batch = { ...single, maxItems };

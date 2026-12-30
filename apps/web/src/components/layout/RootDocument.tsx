@@ -53,7 +53,7 @@ export function RootDocument({ locale, children }: { locale: SiteLocale; childre
     // suppressHydrationWarning: the scripts below set data-first-paint and data-announcement-closed on <html> before React hydrates it.
     <html lang={SITE_LOCALES[locale].htmlLang} suppressHydrationWarning>
       <head>
-        {locale === "zh-Hans" && <script dangerouslySetInnerHTML={{ __html: WORKSPACE_OPENING_SCRIPT }} />}
+        {locale === "zh-Hans" && <script type="module" async dangerouslySetInnerHTML={{ __html: WORKSPACE_OPENING_SCRIPT }} />}
         {/* A light signed-in page paints light from its first frame (light-app-paths.ts): this runs before the first paint. */}
         <script dangerouslySetInnerHTML={{ __html: LIGHT_FIRST_PAINT_SCRIPT }} />
         {/* An announcement this browser closed stays out of the first frame too (announcement.ts): also before the first paint. */}

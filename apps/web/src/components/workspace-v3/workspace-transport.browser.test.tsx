@@ -105,12 +105,17 @@ for (const tab of ['topics', 'works', 'goals']) it('shares the first report when
 it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and checks the session (%s)', async scenario => {
   const index = html.indexOf('<script>');
   const app = html.slice(index + '<script>'.length, html.lastIndexOf('</script>'));
-  const shell = html.slice(0, index) + `<script>${WORKSPACE_OPENING_SCRIPT}</script><script src="/app.js"></script></body></html>`;
+  const head = `<link rel="stylesheet" href="/delay.css"><script type="module" async>${WORKSPACE_OPENING_SCRIPT}</script>`;
+  const shell = html.slice(0, index).replace('<style>', head + '<style>') + '<script src="/app.js"></script></body></html>';
   const { page, batches, close, release, errors } = await open(false, true, false, shell);
   const start = Promise.withResolvers<void>();
   const cookie = (value: string) => page.context().addCookies([{ name: 'sb-test-auth-token.0', value, url: ORIGIN }]);
   try {
     await cookie('first');
+    await page.route('**/delay.css', async route => {
+      await start.promise;
+      await route.fulfill({ contentType: 'text/css', body: '' });
+    });
     await page.route('**/app.js', async route => {
       await start.promise;
       await route.fulfill({ contentType: 'application/javascript', body: app });
@@ -118,7 +123,7 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
     if (scenario === 'failed') {
       await page.route('**/api/trpc/**', route => route.abort(), { times: 1 });
     }
-    const early = page.waitForRequest(request => request.url().includes('workspaceV3.access'));
+    const early = page.waitForRequest(request => request.url().includes('workspaceV3.access'), { timeout: 5000 });
     await page.goto(ORIGIN + '/app/workspace', { waitUntil: 'commit' });
     await early;
     expect(batches.flat()).not.toContain('growth.summary');
@@ -133,4 +138,17 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
     expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
     expect(errors).toEqual([]);
   } finally { start.resolve(); release(); await close(); }
+}, 20000);
+
+it('does not preload again when the app has already started', async () => {
+  const { page, batches, close, release } = await open(false);
+  try {
+    await page.context().addCookies([{ name: 'sb-test-auth-token', value: 'first', url: ORIGIN }]);
+    release();
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    await page.evaluate(WORKSPACE_OPENING_SCRIPT);
+    expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
+    expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(1);
+  } finally { await close(); }
 }, 20000);

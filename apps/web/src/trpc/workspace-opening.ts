@@ -7,8 +7,8 @@ const firstBatch = '/api/trpc/user.getEntitlements,user.getUserProfile,opc.busin
   + 'credits.getBalance,workspaceV3.summary,workspaceV3.access?batch=1&input=%7B%7D';
 
 export const WORKSPACE_OPENING_SCRIPT = String.raw`(() => {
-  if (location.pathname !== '/app/workspace' || location.search) return;
-  const session = () => document.cookie.split(';').filter(c => /^\s*sb-.+-auth-token(?:\.\d+)?=/.test(c)).join(';');
+  if (location.pathname !== '/app/workspace' || location.search || window.__workspaceTransportReady) return;
+  const session = () => document.cookie.split(';').map(c => c.trim()).filter(c => /^sb-.+-auth-token(?:\.\d+)?=/.test(c)).join(';');
   const initial = session();
   if (!initial) return;
   const url = '${firstBatch}';
@@ -24,12 +24,13 @@ export const WORKSPACE_OPENING_SCRIPT = String.raw`(() => {
   };
   addEventListener('pagehide', discard, { once: true });
   const timer = setTimeout(discard, lifetime);
-  const valid = () => active && performance.now() - started < lifetime && initial === session()
+  const valid = () => active && initial === session()
     && location.pathname === '/app/workspace' && !location.search;
   window.__takeWorkspaceOpening = async input => {
     delete window.__takeWorkspaceOpening;
     try {
-      if (input !== url || !valid()) return null;
+      if (input !== url || performance.now() - started >= lifetime || !valid()) return null;
+      clearTimeout(timer);
       const response = await request;
       return valid() ? response : null;
     } finally {
@@ -40,6 +41,7 @@ export const WORKSPACE_OPENING_SCRIPT = String.raw`(() => {
 
 declare global {
   interface Window {
+    __workspaceTransportReady?: boolean;
     __takeWorkspaceOpening?: (input: string) => Promise<Response | null>;
   }
 }
