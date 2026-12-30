@@ -44,7 +44,7 @@ const db = {
 } as unknown as Pick<SupabaseClient, 'from' | 'rpc'>;
 
 beforeAll(() => {
-  local = paymentDatabase(root);
+  local = paymentDatabase(root, options.env);
   expect(local.steps).toBeGreaterThan(170);
 }, 240000);
 afterAll(() => {

@@ -44,7 +44,7 @@ const db = {
 } as unknown as Pick<SupabaseClient, 'from' | 'rpc'>;
 
 beforeAll(() => {
-  local = paymentDatabase(root);
+  local = paymentDatabase(root, options.env);
   expect(local.steps).toBeGreaterThan(170);
   sql(`INSERT INTO system_settings(key,value)
     VALUES('payment_new_purchase_channel','{"channel":"stripe","version":1}');`);

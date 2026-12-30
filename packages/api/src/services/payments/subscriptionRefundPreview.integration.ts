@@ -40,7 +40,7 @@ function client(role: string) {
     } } });
 }
 beforeAll(async () => {
-  local = paymentDatabase(root);
+  local = paymentDatabase(root, options.env);
   expect(local.endpoint.startsWith('unix:///')).toBe(true);
   expect(local.steps).toBeGreaterThan(180);
   const f = fixture();

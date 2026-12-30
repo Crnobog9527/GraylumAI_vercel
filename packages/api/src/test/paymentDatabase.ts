@@ -5,8 +5,7 @@ import { resolve } from 'node:path';
 import { guardTestRun } from '../../../db/tests/test-cleanup.mjs';
 
 // The test process outlives the synchronous setup script and owns the database.
-export function paymentDatabase(root: string) {
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+export function paymentDatabase(root: string, env: NodeJS.ProcessEnv) {
   const endpoint = execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
     { env, encoding: 'utf8' }).trim();
   assert.ok(endpoint.startsWith('unix:///') && !endpoint.includes('\n'));
