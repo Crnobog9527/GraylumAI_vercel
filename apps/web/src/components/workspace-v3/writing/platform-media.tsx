@@ -4,6 +4,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { CanvasCommand, CanvasData } from '@repo/api/src/shared/growth';
 import type { GrantPage } from '@repo/api/src/shared/libraryGrants';
+import { isSignedStorageUrl } from '@/lib/library-documents/signed-url';
 import { PLATFORMS } from '../platforms';
 import { keyOf, type Asset, type CanvasIO, type Target } from './platform-data';
 import s from './platform.module.css';
@@ -30,6 +31,7 @@ export function MediaPreview({ io, id, video, name }: {
   const placeholder = useRef<HTMLSpanElement>(null);
   const [attempt, start] = useState(0);
   const [url, setUrl] = useState<string>();
+  const playback = useRef({ time: 0, paused: false, rate: 1, retrying: false });
   const [failed, fail] = useState(false);
   const read = useEffectEvent(() => io.preview(id, video));
   useEffect(() => {
@@ -43,6 +45,7 @@ export function MediaPreview({ io, id, video, name }: {
     }
     let active = true;
     read().then(result => {
+      if (!isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
       if (active) setUrl(result.url);
     }).catch(() => {
       if (active) fail(true);
@@ -53,12 +56,34 @@ export function MediaPreview({ io, id, video, name }: {
   if (!attempt && !video) return <span ref={placeholder} className={s.thumbnail} />;
   if (!attempt || failed) return <button type="button" onClick={() => {
     setUrl(undefined);
+    playback.current.retrying = false;
     fail(false);
     start(n => n + 1);
   }}>{failed ? '预览失败，重试' : '播放'} {name}</button>;
   if (!url) return <small className={video ? undefined : s.thumbnail}>读取预览中…</small>;
-  if (video) return <video className={s.player} aria-label={name} controls playsInline autoPlay
-    src={url} onError={() => fail(true)} />;
+  if (video) return <video className={s.player} aria-label={name} controls playsInline src={url}
+    onPlay={() => { playback.current.paused = false; }}
+    onPause={({ currentTarget: player }) => {
+      if (!player.error && !player.ended) playback.current.paused = true;
+    }}
+    onSeeking={({ currentTarget }) => { playback.current.time = currentTarget.currentTime; }}
+    onLoadedMetadata={({ currentTarget: player }) => {
+      const saved = playback.current;
+      player.playbackRate = saved.rate;
+      if (saved.time) player.currentTime = saved.time;
+      if (!saved.paused) void player.play().catch(() => { /* Native controls remain available. */ });
+    }}
+    onPlaying={() => { playback.current.retrying = false; }}
+    onError={({ currentTarget: player }) => {
+      const saved = playback.current;
+      if (saved.retrying) return fail(true);
+      // A later range request may outlive the signed link. Recheck access once before retrying.
+      saved.retrying = true;
+      if (!player.seeking) saved.time = player.currentTime;
+      saved.rate = player.playbackRate;
+      setUrl(undefined);
+      start(n => n + 1);
+    }} />;
   return <img className={s.thumbnail} src={url} alt={name} referrerPolicy="no-referrer" onError={() => fail(true)} />;
 }
 
