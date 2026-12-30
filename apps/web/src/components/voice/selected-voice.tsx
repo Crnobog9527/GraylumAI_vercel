@@ -2,6 +2,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useRef, useState } from 'react';
 import { MAX_PREFERRED, type VoiceProfile, type VoiceVersion } from '@/lib/voice/format';
+import { Conversations } from '../assistant-preview/panel';
+import { VoiceCoach } from './voice-coach';
 import { VoiceProfileCard } from './voice-profile-card';
 import styles from './my-voice.module.css';
 
@@ -23,7 +25,7 @@ export type VoiceAction =
   | { kind: 'discard' | 'delete'; id: string }
   | { kind: 'enable'; enabled: boolean };
 type Props = {
-  scopeKey: string;
+  actor?: string; scopeKey: string;
   state: SelectedState;
   accountNames: Record<string, string>;
   preview: (chosen: Choice[], businessId:string) => Promise<Preview>;
@@ -37,7 +39,7 @@ export function SelectedVoice(props: Props) {
   return <Selection key={key} {...props} />;
 }
 
-function Selection({ scopeKey, state, accountNames, preview, submit, compare }: Props) {
+function Selection({ actor, scopeKey, state, accountNames, preview, submit, compare }: Props) {
   const brandKey = 'voice:selected-brand:' + scopeKey;
   const [brand, choose] = useState(() => {
     try { return sessionStorage.getItem(brandKey) ?? ''; }
@@ -115,7 +117,9 @@ function Selection({ scopeKey, state, accountNames, preview, submit, compare }: 
       {feedback('delete')}
     </>;
   }
-  return <div className={styles.root}>
+  const canPreview=actor && !candidate && !locked && !state.needsUpdate && !state.latest &&
+    (!current || (state.enabled && current.businessId===businessId && current.profile));
+  return <div className={styles.root} style={canPreview?{maxWidth:'none'}:undefined}>
     <section className={styles.panel}>
       <div className={styles.cardHead}>
         <h2>我的文风</h2>
@@ -131,6 +135,9 @@ function Selection({ scopeKey, state, accountNames, preview, submit, compare }: 
       {current && state.needsUpdate && <p className={styles.note}>来源有变化，当前文风需要更新。你仍可以继续使用当前版。</p>}
       {feedback('enable')}
     </section>
+    {actor && <Conversations key={JSON.stringify([actor,state.revision])}>
+      {canPreview && <VoiceCoach actor={actor} brand={businessId} source={current?.id ?? 'empty'} profile={current?.profile}/>}
+    </Conversations>}
     {state.latest?.status === 'generating' && <section className={styles.panel}><p role="status">正在生成文风草稿…</p></section>}
     {state.latest && ['stale', 'failed'].includes(state.latest.status) && <div className={styles.actions}>
       <p className={styles.warn}>这份草稿已不可用，当前文风没有变化。</p>

@@ -10,7 +10,10 @@ import { MessageMarkdown } from '@/components/chat/MessageMarkdown';
 import { isPlatformId, PLATFORMS } from '../platforms';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
-import { AccountReads } from '../account-reads';
+import { createPortal } from 'react-dom';
+import { Conversations, previewOn } from '../../assistant-preview/panel';
+import { ReportCoach } from './report-coach';
+import { AccountReads, useDelayedRefresh } from '../account-reads';
 import { RestorePanel } from '../platform-position';
 import s from './review.module.css';
 
@@ -41,10 +44,22 @@ export function ReportHistory({ businessId }: { businessId: string }) {
   const initial = useContext(AccountReads);
   const check = trpc.firstLoop.access.useQuery(undefined, { ...fresh, enabled: !initial });
   const grant = initial?.grant ?? check;
+  const delayed = useDelayedRefresh(grant);
+  const profile = initial?.profile;
+  const retained = useDelayedRefresh(profile ?? {isFetchedAfterMount:false,isError:false,error:null,data:null});
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, show] = useState(false);
   const actor = grant.data?.actor;
-  const authorized = grant.isFetchedAfterMount && !grant.isError && grant.data?.localSimulation && actor;
+  const verified = !previewOn || (profile?.isFetchedAfterMount && (!profile.isError || retained) && profile.data?.id === actor);
+  const authorized = verified && grant.isFetchedAfterMount && (!grant.isError || (previewOn && delayed)) && grant.data?.localSimulation && actor;
+  if (previewOn && open) {
+    const close = () => show(false);
+    return createPortal(<ReportPage close={close}>
+      {authorized && actor ? <Conversations key={actor + businessId}>
+        <History actor={actor} businessId={businessId} close={close}/>
+      </Conversations> : <button onClick={close}>账号或权限已变化，关闭报告</button>}
+    </ReportPage>, document.body);
+  }
   if (!open && grant.isError) return <button className={s.entry} onClick={() => void grant.refetch()}>重试核对报告权限</button>;
   if (!authorized && !open) return null;
   return <>
@@ -58,6 +73,19 @@ export function ReportHistory({ businessId }: { businessId: string }) {
           <button onClick={() => dialog.current?.close()}>关闭报告</button></p>)}
     </dialog>
   </>;
+}
+
+function ReportPage({close, children}:{close:()=>void;children:React.ReactNode}) {
+  const page=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const root=page.current!;
+    const siblings=Array.from(document.body.children).filter((el):el is HTMLElement=>el instanceof HTMLElement && el!==root && !el.inert);
+    siblings.forEach(el=>{el.inert=true;});
+    root.focus();
+    return ()=>{siblings.forEach(el=>{el.inert=false;});};
+  },[]);
+  return <section tabIndex={-1} aria-label="定位报告与评审" ref={page} className={s.dialog+' '+s.page}
+    onKeyDown={e=>{if(e.key==='Escape'&&!e.defaultPrevented) close();}}>{children}</section>;
 }
 
 function History({ actor, businessId, close }: { actor: string; businessId: string; close: () => void }) {
@@ -97,7 +125,7 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
               {failed.includes(item.roundId) ? <span>模拟评审失败</span>
                 : (active === item.roundId || saved(key(item.roundId))) && <span>查看模拟评审</span>}
             </button>)}</nav>
-            {row ? <Reader onRestored={() => done(true)} key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
+            {row ? <Reader version={row.version} onRestored={() => done(true)} key={row.roundId} actor={actor} storageKey={key(row.roundId)} close={close}
               onFailure={setFailed} target={{ businessId, draftId: row.draftId, roundId: row.roundId }}
               started={() => setActive(row.roundId)} />
               : <p role="alert">该版本已不可用，请选择其他报告。</p>}
@@ -106,11 +134,12 @@ function History({ actor, businessId, close }: { actor: string; businessId: stri
 }
 
 type ReaderProps = {
+  version: number;
   onRestored: () => void; target: Target; storageKey: string; actor: string; started: () => void; close: () => void;
   onFailure: (update: (previous: string[]) => string[]) => void;
 };
 
-function Reader({ onRestored, target, storageKey, actor, started, close, onFailure }: ReaderProps) {
+function Reader({ version, onRestored, target, storageKey, actor, started, close, onFailure }: ReaderProps) {
   const [reviewId, resume] = useState(() => saved(storageKey) ?? undefined);
   const [restoring, restore] = useState(false);
   const [rules, explain] = useState(false);
@@ -164,7 +193,7 @@ function Reader({ onRestored, target, storageKey, actor, started, close, onFailu
   </section>;
   const restoreButton = canRestore && <button disabled={read.isFetching || start.isPending}
     onClick={() => restore(true)}>恢复这份原报告</button>;
-  return <section className={s.reader}>
+  return <><section className={s.reader}>
     <div className={s.caption}><strong>{scopeName(doc.platform)} · {doc.current ? '当前定稿' : '历史报告'}</strong>
       {!reviewId && quote && <button aria-expanded={rules} onClick={() => explain(!rules)}>请评审团审阅</button>}</div>
     {problem && <p role="alert">{problem}</p>}
@@ -187,7 +216,10 @@ function Reader({ onRestored, target, storageKey, actor, started, close, onFailu
       </section>}
       <Document body={doc.body} strategy={doc.strategy} />
     </>}
-  </section>;
+  </section>
+    {previewOn && <ReportCoach key={doc.versionId} actor={actor} brand={target.businessId}
+      work={target.draftId} platform={doc.platform ?? 'shared'} source={doc.versionId} version={version} body={doc.body}/>}
+  </>;
 }
 
 type Opinions = Extract<NonNullable<Api['report']['result']>, { state: 'completed' }>['opinions'];

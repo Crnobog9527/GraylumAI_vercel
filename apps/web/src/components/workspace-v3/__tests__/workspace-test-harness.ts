@@ -54,11 +54,12 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false): Promise<string> {
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false, coachPreview = false): Promise<string> {
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
     configFile: false, logLevel: 'silent', define: {
+      'process.env.NEXT_PUBLIC_COACH_PREVIEW': JSON.stringify(coachPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_TOPIC_PREVIEW': JSON.stringify(topicPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS': JSON.stringify(scheduleDrafts ? '1' : '0'),
       'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },

@@ -1,0 +1,25 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.panel {
+  min-width:0; min-height:0; display:flex; flex-direction:column; background:white; border:1px solid #e6e5e2;
+  border-radius:16px; font-size:14px; line-height:1.65; color:#242424; overflow:hidden; overflow-wrap:anywhere;
+}
+.panel header,.panel footer,.actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.panel header { padding:14px 16px; border-bottom:1px solid #efefed }
+.panel header small { background:#f4f4f2; border-radius:5px; padding:1px 5px }
+.panel header span,.panel footer span,.panel details { font-size:12px; color:#676664 }
+.panel details { margin:6px 16px; cursor:pointer }
+.panel fieldset { margin:0 14px; min-width:0; border:0 }
+.log { flex:1; padding:14px; overflow:auto; overscroll-behavior:contain }
+.log p { white-space:pre-wrap; border-radius:13px; background:#f4f4f4; padding:10px 13px; margin:0 0 12px; width:fit-content; max-width:95% }
+.log p.mine { background:#242424; color:white; margin-left:auto }
+.actions button,.panel .actions button {
+  font:inherit; font-size:13px; background:white; color:#353535; border-radius:8px; padding:5px 10px; border:1px solid #dededb; cursor:pointer;
+}
+.actions button.primary,.panel footer button { background:#242424; color:white; border:0 }
+.actions button:hover:enabled { box-shadow:0 0 0 1px #86847e }
+.composer { border:1px solid #e4e4e4; border-radius:22px; padding:12px; margin:6px 12px 12px; box-shadow:0 2px 8px #19161008 }
+.composer:focus-within { border-color:#9a968f }
+.composer textarea { width:100%; resize:none; outline:0; font:inherit; min-height:54px; max-height:130px }
+.panel footer { justify-content:space-between }
+.panel footer button { display:grid; place-items:center; height:34px; width:34px; border-radius:50%; cursor:pointer; padding:0 }
+.panel button:disabled { opacity:.45; cursor:default }
