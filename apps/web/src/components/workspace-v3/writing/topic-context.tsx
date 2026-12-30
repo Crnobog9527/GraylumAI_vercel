@@ -48,7 +48,7 @@ export function topicEvidence(brief: Brief, title: string, direction: string | n
   const match = matches.length === 1 ? matches[0] : undefined;
   const topic = match && (!match.pillar || text(match.pillar) === direction) ? match : undefined;
   const suggestion = !matches.length && direction && suggestedQuestion(title.trim(), direction)
-    ? '「' + direction + '」能否吸引人' : '';
+    ? direction + '这个方向能否吸引人' : '';
   return { topic, suggestion };
 }
 
