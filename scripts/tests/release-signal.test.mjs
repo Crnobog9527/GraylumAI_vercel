@@ -116,3 +116,40 @@ esac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the guard closes a stubborn server after its launcher exits and leaves other groups alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sim-group-'));
+  writeFileSync(join(dir, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'ps'), '#!/bin/sh\nexec /bin/ps "$@"\n', { mode: 0o755 });
+  const server = join(dir, 'server.cjs');
+  writeFileSync(server, `process.on('SIGTERM', () => {});
+    const s = require('node:http').createServer((_, res) => res.end('ok'));
+    s.listen(0, '127.0.0.1', () => console.log(s.address().port));`);
+  const launch = () => spawn(process.execPath, ['-e',
+    "require('node:child_process').spawn(process.execPath,[process.argv[1]],{stdio:'inherit'})",
+    server, 'exec', 'next', 'start', '--hostname', '127.0.0.1', '--port', '50001'],
+  { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const app = launch(), other = launch();
+  const port = child => new Promise(resolve => child.stdout.once('data', data => resolve(Number(data))));
+  const serving = async p => {
+    try { return await (await fetch('http://127.0.0.1:' + p, { signal: AbortSignal.timeout(1000) })).text() === 'ok'; }
+    catch { return false; }
+  };
+  try {
+    const [a, b] = await Promise.all([port(app), port(other)]);
+    assert.ok(await serving(a));
+    const runner = spawn(process.execPath, ['--input-type=module', '-e',
+      `import { guardTestRun } from './packages/db/tests/test-cleanup.mjs';
+       guardTestRun().watchApp(${app.pid}, 50001);`],
+    { env: { PATH: dir, HOME: dir }, stdio: 'ignore' });
+    await new Promise(resolve => runner.once('exit', resolve));
+    for (let n = 0; n < 80 && await serving(a); n++) await delay(250);
+    assert.equal(await serving(a), false);
+    assert.ok(await serving(b));
+  } finally {
+    for (const child of [app, other]) {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

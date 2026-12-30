@@ -11,12 +11,19 @@ process.on('message', message => {
   app = message;
 });
 
-function stopApp({ pid, port }, signal) {
+async function stopApp({ pid, port }) {
   if (!Number.isSafeInteger(pid) || pid <= 1) return;
   try {
     const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], options).trim();
-    if (command.includes('exec next ') && command.endsWith('--hostname 127.0.0.1 --port ' + port))
-      process.kill(-pid, signal);
+    if (!command.includes('exec next ') || !command.endsWith('--hostname 127.0.0.1 --port ' + port)) return;
+    process.kill(-pid, 'SIGTERM');
+    // pnpm may exit first. Follow the verified process group only until it disappears.
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      await delay(250);
+      process.kill(-pid, 0);
+    }
+    process.kill(-pid, 'SIGKILL');
   } catch { /* already gone */ }
 }
 
@@ -31,10 +38,7 @@ function removeOwned(kind) {
 }
 
 process.once('disconnect', async () => {
-  if (app) {
-    stopApp(app, 'SIGTERM');
-    setTimeout(() => stopApp(app, 'SIGKILL'), 10000);
-  }
+  if (app) void stopApp(app);
   // A docker run already submitted to the daemon can finish after its caller dies.
   for (const wait of [250, 2000, 5000, 23000]) {
     await delay(wait);
