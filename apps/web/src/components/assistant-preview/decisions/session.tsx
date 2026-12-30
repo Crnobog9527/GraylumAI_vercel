@@ -17,7 +17,7 @@ export function Session({scope,scene,role,onBack,children,extra,onConfirm}:Props
   const {thread,change,source,stale}=chat;
   const {options,selected,history,highlight,accepted}=thread;
   const left=useRef<HTMLDivElement>(null);
-  const busy=!!thread.pending || !!thread.interrupted;
+  const busy=!!thread.pending || !!thread.failedQuestion;
   const picked=selected.map(i=>options[i].values);
   const ready=!busy && !stale && !!picked.length && !picked.some(p=>p.disabled);
   const initial=scene.initial;
@@ -66,7 +66,7 @@ export function Session({scope,scene,role,onBack,children,extra,onConfirm}:Props
           </div>}
       </div>
       {!stale && <CoachPanel chat={chat} role={role} subject={scene.multi?'可多选':'都不满意就聊聊'}
-        material={scene.context} intro={scene.intro} quick={scene.quick} answer={answer} placeholder={scene.placeholder}/>}
+        intro={scene.intro} quick={scene.quick} answer={answer} placeholder={scene.placeholder}/>}
     </div>
     <footer className={s.foot}>
       {accepted ? <><span role="status">已确认 {accepted.length} 项意图 · 还没生效</span>

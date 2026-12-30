@@ -24,7 +24,7 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
   async function send(p:Page,text:string) {
     await box(p).fill(text);
     await box(p).press('Enter');
-    await p.getByLabel('取消回复').waitFor({state:'hidden'});
+    await p.getByText('正在回复…').waitFor({state:'hidden'});
   }
   check('preserves the second choice on followup','scopes',async p=>{
     await send(p,'选择');
@@ -72,12 +72,13 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await p.evaluate("window.swap({source:'v2'})");
     await ui(box(p)).toHaveValue('没发');
   });
-  check('tracks the pending request and ignores cancelled async replies','scopes',async p=>{
+  check('tracks the pending request and ignores obsolete async replies','scopes',async p=>{
     await box(p).fill('等待');await box(p).press('Enter');
     await p.waitForFunction('!!window.release');
     expect(await p.evaluate('!!window.chat.thread.pending')).toBe(true);
-    await click(p,'取消回复');
-    await click(p,'放弃提问');
+    await ui(p.getByRole('button',{name:/取消回复|放弃提问|恢复提问/})).toHaveCount(0);
+    await p.evaluate("window.swap({field:'next'})");
+    await ui(box(p)).toHaveValue('');
     await send(p,'新问题');
     await p.evaluate('window.release()');
     await ui(p.getByRole('log')).toContainText('返回新问题');
@@ -111,9 +112,10 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
       await dialog.dismiss();
     });
     await p.keyboard.press('Escape');
+    await ui(entry(p)).toBeFocused();
+    await entry(p).click();
     await ui(box(p)).toHaveValue('选词中');
-    expect(prompts).toEqual([expect.stringContaining('未发出')]);
-    p.once('dialog',dialog=>dialog.accept());
+    expect(prompts).toEqual([]);
     await click(p,'关闭报告');
     await ui(entry(p)).toBeFocused();
   });
@@ -150,7 +152,7 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     for(const name of ['像和熟客聊天','短句，一句一件事','没有特别的']) await click(p,name);
     await p.getByText('文风草稿预览').waitFor();
     await ui(p.getByLabel('文风预览').locator('dl')).not.toContainText('没有特别的');
-    await click(p,'重答不会用的说法');await click(p,'赋能、闭环');
+    await send(p,'禁用词改成赋能、闭环');
     await ui(p.getByLabel('文风预览').locator('dl')).toContainText('赋能、闭环');
   });
   check('shows real 40/40/20 mix only for structured versions','rich',async p=>{
@@ -180,9 +182,9 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await click(p,'改回原文');await ui(p.locator('ins')).toHaveCount(0);
   });
   check('retries at the same chapter with the same question','report',async p=>{
-    await p.getByLabel('当前章节').selectOption('1');
+    await send(p,'内容方向为什么这样建议？');
     await box(p).fill('第二章');await p.evaluate('window.statusCode(502)');await click(p,'重试');
-    await ui(p.getByLabel('当前章节')).toHaveValue('1');
+    await ui(p.getByRole('log')).toContainText('脱模');
     await ui(box(p)).toHaveValue('第二章');
   });
   it('keeps overrides separate from coach activation',async()=>{
