@@ -200,5 +200,11 @@ export function topicPreviewEnabled() {
 }
 
 export function coachPreviewEnabled() {
-  return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_COACH_PREVIEW === '1';
+  // Standalone browser bundles may inline NODE_ENV but provide no process or optional public flags.
+  try {
+    return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_COACH_PREVIEW === '1';
+  } catch (error) {
+    if (error instanceof ReferenceError) return false;
+    throw error;
+  }
 }
