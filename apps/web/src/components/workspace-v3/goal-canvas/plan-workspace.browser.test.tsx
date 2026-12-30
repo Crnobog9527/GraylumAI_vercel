@@ -136,3 +136,26 @@ it.each(['offline', 'GROWTH_POSITIONING_REQUIRED', 'GROWTH_MEMBERSHIP_REQUIRED',
       expect(errors).toEqual([]);
     } finally { await close(); }
   }, 30000);
+
+it('previews a whole month without writes and rejects the group when the version changes', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  const dialog = page.getByRole('dialog', {name:'四周计划'});
+  const click = (name: string) => dialog.getByRole('button', {name,exact:true}).click({timeout:4000});
+  try {
+    await page.goto(base);
+    await page.getByText('看整个月', {exact:true}).click();
+    await dialog.getByText('按剩下的时间重排').click();
+    await click('预览每周 2 条');
+    await ui(dialog).toContainText('整月重排 · 每周 2 条');
+    await ui(dialog).toContainText('剩余空位');
+    await click('返回');
+    expect(await page.evaluate('planDemo.calls')).toEqual([]);
+    await click('预览每周 1 条');
+    await page.evaluate('planDemo.stale=true');
+    await click('确认调整');
+    await ui(dialog).toContainText('请刷新后重新预览');
+    await ui(dialog.getByText('确认调整')).toHaveCount(0);
+    expect(await page.evaluate('planDemo.calls')).toEqual([1]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

@@ -7,10 +7,13 @@ import type { BrandSummary } from './workspace-types';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const sample = /^sample-(?:bakery|plants)$/;
 
+const validSlot = (tab: string, slot: string) => uuid.test(slot)
+  || (tab === 'works' && slot.startsWith('work-') && uuid.test(slot.slice(5)));
+
 /** Use the resolved view, never copy the address bar, which may include unrelated private parameters. */
 export function libraryHrefForView(view: WorkspaceView | null, slot: string | null) {
   const returnTo = view ? workspaceHref({ businessId: view.brand.id, tab: view.tab, platform: view.platform })
-    + (slot && uuid.test(slot) ? '&slot=' + slot : '') : WORKSPACE_PATH;
+    + (slot && validSlot(view.tab, slot) ? '&slot=' + slot : '') : WORKSPACE_PATH;
   return '/app/library?' + new URLSearchParams({ returnTo });
 }
 
@@ -46,7 +49,7 @@ function destination(params: URLSearchParams, allowSample: boolean) {
   const businessId = params.get('business'), tab = params.get('tab'), platform = params.get('platform'), slot = params.get('slot');
   if (['business', 'tab', 'platform', 'slot'].some(key => params.getAll(key).length > 1)
     || !businessId || (!uuid.test(businessId) && !(allowSample && sample.test(businessId))) || !isWorkspaceTab(tab)
-    || (platform !== 'all' && !isPlatformId(platform)) || (slot !== null && !uuid.test(slot))) return null;
+    || (platform !== 'all' && !isPlatformId(platform)) || (slot !== null && !validSlot(tab, slot))) return null;
   const href = workspaceHref({ businessId, tab, platform }) + (slot ? '&slot=' + slot : '');
   return { businessId, tab, platform, href } as const;
 }

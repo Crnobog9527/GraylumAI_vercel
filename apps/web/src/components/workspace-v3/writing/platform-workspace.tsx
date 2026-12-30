@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { AccountReads } from '../account-reads';
 import { DayContext } from '../goal-canvas/today';
 import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
@@ -221,8 +222,11 @@ function LoadCanvas({ io, businessId, workItemId, ...props }: {
   focus?: ReturnType<typeof taskFocus>; day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
   open: (id: string) => void;
 }) {
+  const profile = useContext(AccountReads)?.profile;
+  const actor = profile?.isFetchedAfterMount && !profile.isError ? profile.data?.id : undefined;
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
   if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;
   if (!query.data || !query.isFetchedAfterMount) return <p role="status">正在读取画布…</p>;
-  return <PlatformCanvas {...props} io={io} initial={query.data}/>;
+  if (profile && !profile.isFetchedAfterMount && !profile.isError) return <p role="status">正在核对账号…</p>;
+  return <PlatformCanvas actor={actor} {...props} io={io} initial={query.data}/>;
 }

@@ -36,3 +36,8 @@
 .editor details > p { margin-top: 8px; }
 .editor details > p:last-of-type { margin-bottom: 16px; }
 .plan .editor > footer { position: sticky; bottom: 0; background: white; padding-block: 10px; }
+.replan { border-block: 1px solid #ededed; padding-block: 12px; }
+.replan > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,186px),1fr)); gap: 12px; margin: 12px 0; }
+.replan article { display: flex; flex-direction: column; gap: 8px; background: #f6f6f4; padding: 14px; border-radius: 12px; }
+.replan small { font-size: 13px; color: #65645f; margin-bottom: auto; }
+.replan article button { align-self: flex-start; }
