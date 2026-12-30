@@ -29,7 +29,7 @@ beforeAll(async () => {
       export const trpc={
         useUtils:()=>({}), useQueries:()=>[read({items:[]})],
         workspaceV3:{summary:{useQuery:()=>({...read({brands:[{id,platforms:[{platform:'x'},{platform:'tiktok'}]}]}),isFetchedAfterMount:true})}},
-        growth:{summary:{useQuery:()=>read({businessId:id,slots:[{workItemId:'a',direction:'手作',platforms:['x','tiktok']}],
+        growth:{summary:{useQuery:()=>read({businessId:id,slots:location.search.includes('oldStage')?[]:[{workItemId:'a',direction:'手作',platforms:['x','tiktok']}],
           publications:[{workItemId:'a',state:'published',platform:'tiktok',simulated:false}]})}},
         voice:{state:{useQuery:()=>read({})}},
         library:{directory:{useQuery:()=>read([{ordinal:0,title:'第 1 页'}])},
@@ -40,6 +40,8 @@ beforeAll(async () => {
           publication:{revision:2,status:'published',publishedDate:'2025-02-03',plannedDate:'2025-02-02',publishedVersion:1}});
         const [failed,fail]=useState(false);
         window.failRead=()=>fail(true);
+        if(location.search.includes('pendingWorks'))return {isPending:true};
+        if(location.search.includes('failedWorks'))return {isPending:false,error:{message:'network'}};
         const view=location.search.includes('returnTo');
         const data=read({businesses:[{businessId:id,accounts:[{projectId:'p',account:'陶艺',platform:'x',
           items:[view?{...value,sourceAvailable:false,lastActivityAt:'2026-12-29T17:30:00Z'}:value]}]},
@@ -164,5 +166,30 @@ it.each([390,1440])('filters the same library in both views without changing the
     expect(await dir.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     expect(await page.evaluate('window.writes')).toEqual([]);
     expect(errors).toEqual([]);
+  }finally{await page.close();}
+},20000);
+
+it.each(['oldStage','pendingWorks','failedWorks'])('keeps accurate platform results and counts for %s', async scenario=>{
+  const page=await browser.newPage();
+  try {
+    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}));
+    const target='/app/workspace?business=e09b7908-9c3d-4009-a393-cdccf4f31515&tab=review&platform=tiktok';
+    await page.goto('https://library.test/app/library?'+new URLSearchParams({returnTo:target,scenario}));
+    await page.addScriptTag({content:code});
+    const dir=page.getByRole('region',{name:'全部资料'});
+    await ui(dir).toContainText('陶艺手册.pdf');
+    if(scenario==='oldStage'){
+      await dir.getByRole('button',{name:/^TikTok/}).click();
+      await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已发布');
+      await dir.getByRole('button',{name:/^X\s/}).click();
+      await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已定稿');
+    }else{
+      for(const title of ['全部平台','作品与稿件','定位报告']) {
+        await ui(dir.getByRole('button',{name:new RegExp('^'+title)})).toContainText('—');
+      }
+      await dir.getByRole('button',{name:/^作品与稿件/}).click();
+      await ui(dir).not.toContainText('没有匹配项');
+      await ui(dir.getByLabel('资料管理')).toBeVisible();
+    }
   }finally{await page.close();}
 },20000);

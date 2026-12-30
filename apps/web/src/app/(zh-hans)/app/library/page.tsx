@@ -234,6 +234,7 @@ export default function LibraryPage(){
   {tab==='directory' ? <>
    <QueryNotice error={library.error} loading={library.isPending} label="资料库" retry={()=>library.refetch()}/>
    <LibraryDirectory businesses={businesses??[]} choose={chooseTab} target={workspaceTarget?.target}
+     worksPending={library.isPending} worksFailed={!!library.error && !businesses}
      report={account=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}/>
   </> : <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
    <button type="button" role="tab" aria-selected={false} onClick={()=>chooseTab('directory')}>全部资料</button>

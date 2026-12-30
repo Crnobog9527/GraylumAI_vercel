@@ -319,10 +319,16 @@ it.each([false,true])('opens the same manuscript from both views (grid %s)', asy
   const {page,errors,close} = await openTab(browser,html,{summary});
   try {
     await page.goto(ORIGIN+'/app/workspace?business=garden&platform=all&tab=works');
+    await page.getByLabel('搜作品标题').fill('清晨');
+    await page.getByLabel('内容方向',{exact:true}).selectOption('浇水');
     if (grid) await page.getByLabel('网格视图').click();
     await page.getByRole('main').getByRole('button',{name:/清晨浇水/}).click();
     await ui(page.getByRole('button',{name:'全部展开'})).toBeVisible();
     expect(new URL(page.url()).searchParams.get('slot')).toBe('two');
+    await page.getByRole('button',{name:'返回作品',exact:true}).click();
+    await ui(page.getByLabel('搜作品标题')).toHaveValue('清晨');
+    await ui(page.getByLabel('内容方向',{exact:true})).toHaveValue('浇水');
+    await ui(page.getByLabel('网格视图')).toHaveAttribute('aria-pressed',String(grid));
     expect(errors).toEqual([]);
   } finally {await close();}
 },15000);

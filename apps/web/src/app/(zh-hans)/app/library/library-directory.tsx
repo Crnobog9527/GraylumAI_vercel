@@ -16,7 +16,8 @@ import type { LibraryTab } from './library-tab';
 import s from './library-directory.module.css';
 
 type Account = Business['accounts'][number];
-type Props = { businesses: Business[]; choose: (tab: LibraryTab) => void; report: (account: Account) => void; target?: string };
+type Props = { worksPending: boolean; worksFailed: boolean;
+  businesses: Business[]; choose: (tab: LibraryTab) => void; report: (account: Account) => void; target?: string };
 const categories = ['全部', '作品与稿件', '封面和视频', '我的文档', '定位报告', '我的文风', '搜索记录'] as const;
 type Category = typeof categories[number];
 type Row = {
@@ -34,7 +35,7 @@ function Preview({ row, close }: { row: Row; close: () => void }) {
   </dialog>;
 }
 
-export function LibraryDirectory({ businesses, choose, report, target }: Props) {
+export function LibraryDirectory({ businesses, choose, report, target, worksPending, worksFailed }: Props) {
   const [category, select] = useState<Category>('全部');
   const [query, search] = useState('');
   const [platform, scope] = useState('');
@@ -81,9 +82,10 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       const body = latest?.contentAvailable ? latest.body : null;
       const state = latest ? latest.status === 'final' ? '已定稿' : '草稿' : '待创作';
       const planned = targets.get(item.workItemId);
-      const platforms = planned?.size ? [...planned] : [account.platform];
-      const sent = facts?.publications?.filter(p => p.workItemId === item.workItemId && p.state === 'published'
-        && platforms.includes(p.platform) && (!platform || p.platform === platform)) ?? [];
+      // A publication can outlive the stage whose plan supplied its target platforms.
+      const records = facts?.publications?.filter(p => p.workItemId === item.workItemId && p.state === 'published') ?? [];
+      const platforms = [...new Set([...(planned?.size ? planned : [account.platform]), ...records.map(p => p.platform)])];
+      const sent = records.filter(p => !platform || p.platform === platform);
       const published = sent.some(p => !p.simulated) || (item.publication?.status === 'published'
         && (!platform || platform === account.platform));
       const simulated = sent.some(p => p.simulated);
@@ -129,6 +131,7 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
     });
   const active = visible.find(r => r.key === selected);
   const document = docs.documents.find(doc => active?.key === 'doc-' + doc.id && doc.status === 'ready');
+  const unknown = (c: Category) => (worksPending || worksFailed) && ['全部','作品与稿件','定位报告'].includes(c);
   const loading = docs.pending || voice.isPending || pages.some(p => p.isPending) || plan.isLoading;
   const failed = docs.error || voice.error || pages.some(p => p.error) || plan.error;
   const groups = new Map<string, Row[]>();
@@ -155,9 +158,9 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
     </header>
     <nav aria-label="资料平台">{['', ...new Set(rows.flatMap(r => r.platforms ?? []))].map(p =>
       <button key={p} aria-pressed={platform === p} onClick={() => scope(p)}>{p ? platformName(p) : '全部平台'}
-        <small> {p ? rows.filter(r => r.platforms?.includes(p)).length : rows.length}</small></button>)}</nav>
+        <small> {unknown('全部') ? '—' : p ? rows.filter(r => r.platforms?.includes(p)).length : rows.length}</small></button>)}</nav>
     <nav aria-label="资料库分类">{categories.map(c => <button key={c} aria-pressed={category === c} onClick={() => select(c)}>
-      {c} <small>{scoped.filter(r => c === '全部' || c === r.category).length}</small></button>)}</nav>
+      {c} <small>{unknown(c) ? '—' : scoped.filter(r => c === '全部' || c === r.category).length}</small></button>)}</nav>
     <div className={s.tools}>
       <select aria-label="内容方向" value={direction} onChange={e => filter(e.target.value)}>
         <option value="">全部内容方向</option>
@@ -182,7 +185,7 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       {(query || date || form || direction || status || platform || category !== '全部') && <button onClick={() => {
         search(''); filter(''); setDate(''); setForm(''); setStatus(''); scope(''); select('全部');
       }}>清除筛选</button>}
-      <span aria-live="polite">{visible.length} 项</span><DirectoryView grid={grid} change={setGrid}/>
+      <span aria-live="polite">{unknown(category) ? '—' : visible.length} 项</span><DirectoryView grid={grid} change={setGrid}/>
     </div>
     {platform && <p>另有 {rows.filter(r => !r.platforms).length} 份各平台共用的资料。<button onClick={() => scope('')}>显示全部平台</button></p>}
     {(docs.hasMore || next) && <p>数量与搜索仅含已加载的资料，可在下方继续加载文档或搜索记录。</p>}
@@ -195,7 +198,7 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
         pages.forEach(p => { if (p.error) void p.refetch(); });
       }}>重试</button></p>}
     {category === '封面和视频' ? <p>暂无可展示的封面和视频。视频稿在「作品与稿件」中。</p> :
-      !loading && !failed && !visible.length && <p>已读取的资料中没有匹配项。</p>}
+      !unknown(category) && !loading && !failed && !visible.length && <p>已读取的资料中没有匹配项。</p>}
     {sections.map(([c,items]) => {
       return !!items.length && <details key={c} open>
         <summary><ChevronDown size={14}/>{c} · {items.length}</summary>

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { directionColor } from '../positioning/month-grid';
 import { displayDate } from '../display-date';
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ChevronRight, FileText, Lightbulb, Search, Video } from 'lucide-react';
 import { WorkLibrary } from '../directory-reads';
 import { planSlots, slotName, type Slot } from '../delivery/plan';
@@ -50,12 +50,20 @@ function WithLibrary(props: Props) {
   </>;
 }
 
+// Keep a single return trip in this tab. Never write a search phrase to storage or the URL.
+type DirectoryTrip = { scope: string; tab: string; query: string; direction: string; grid: boolean };
+let trip: DirectoryTrip | undefined;
+function remember(value?: DirectoryTrip) { trip = value; }
+
 function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof findWork>[0] }) {
   const { view, facts, open } = page;
-  const [tab, setTab] = useState('全部');
-  const [query, search] = useState('');
-  const [direction, filter] = useState('');
-  const [grid, setGrid] = useState(false);
+  const scope = facts.businessId + '/' + view.platform;
+  const [saved] = useState(() => trip?.scope === scope ? trip : undefined);
+  const [tab, setTab] = useState(saved?.tab ?? '全部');
+  const [query, search] = useState(saved?.query ?? '');
+  const [direction, filter] = useState(saved?.direction ?? '');
+  const [grid, setGrid] = useState(saved?.grid ?? false);
+  useEffect(() => { remember(); }, []);
   const day = useContext(DayContext);
   const priorities = new Map<string, string>();
   if (day?.data?.businessId === facts.businessId && !day.busy && !day.stale && !day.unconfirmed) {
@@ -80,7 +88,10 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
   const shown = works.filter(w => (tab === '全部' || w.statuses.includes(tab)) && w.title.toLowerCase().includes(query.trim().toLowerCase()));
   const weeks = [...new Set(shown.map(w => weekOf(w.slot.plannedOn)))];
   const currentWeek = weekOf(facts.today);
-  weeks.sort((a,b) => Number(b === currentWeek) - Number(a === currentWeek) || b.localeCompare(a));
+  weeks.sort((a,b) => {
+    if (a >= currentWeek && b >= currentWeek) return a.localeCompare(b);
+    return b.localeCompare(a);
+  });
   return <>
     {!!pending.length && !page.readOnly && <button className={s.strip} onClick={() => open('topics')}>
       <Lightbulb size={16} /><span>选题池里还有 {pending.length} 条计划待做</span>＋ 新作品 <ChevronRight size={16} /></button>}
@@ -105,7 +116,10 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
         <h3>{weekLabel(week, facts.today)} <small>{group.length}</small></h3>
         <div className={grid ? s.grid : undefined}>
         {group.map(({ slot, title, priority, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
-          <button className={s.workRow} onClick={() => open('works', slot.id)}>
+          <button className={s.workRow} onClick={() => {
+            remember({ scope, tab, query, direction: selected, grid });
+            open('works', slot.id);
+          }}>
             <span aria-hidden={!priority} className={s.priority} data-level={priority}
               title={priority ? '今日未完成任务的最高优先级' : '暂无今日优先级'}>
               {priority ?? '—'}</span>
