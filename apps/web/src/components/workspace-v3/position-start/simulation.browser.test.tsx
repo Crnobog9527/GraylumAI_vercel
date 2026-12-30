@@ -36,11 +36,22 @@ const client = `
   const workflow = { id:'sim-blank-seven', kind:'document', reportGeneration:opts.has('paid'), steps };
   let draft = {...ids,information:info,snapshot:{ state:'draft',workflow,steps:states }};
   const writes = window.writes = JSON.parse(sessionStorage.submitted || '[]');
-  const done = opts.get('business') === 'brand';
-  if (done) {
-    window.testSummary.brands.push({id:'brand', name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'});
+  const destination = opts.has('recover') ? 'created' : 'brand';
+  const published = {businessId:destination,name:'陶艺账号',drafts:[ids],currentSourceVersionId:'version'};
+  const summary = () => ({...window.testSummary, brands:[...window.testSummary.brands,
+    {id:destination, name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'}]});
+  const landing = {
+    client:{workspaceV3:{summary:{query:async () => {
+      if (opts.has('lostSummary') && !window.reconnected) throw Error('offline');
+      return summary();
+    }}},opc:{businesses:{query:async () => [published]}}},
+    workspaceV3:{summary:{setData:(_, value) => {window.testSummary=value;}}},
+    businesses:{setData:(_, rows) => {trpc.opc.businesses.useQuery=()=>answer(rows);}},
+  };
+  if (opts.get('business') === 'brand') {
+    landing.workspaceV3.summary.setData(null, summary());
     draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
-    trpc.opc.businesses.useQuery = () => answer([{businessId:'brand',name:'陶艺账号',drafts:[ids],currentSourceVersionId:'version'}]);
+    landing.businesses.setData(null,[published]);
   }
   const summaryRead = trpc.growth.summary.useQuery;
   trpc.growth.summary.useQuery = input => answer({...summaryRead(input).data,asOf:'2026-12-27T12:00:00Z'});
@@ -57,7 +68,7 @@ const client = `
       return { ...answer(draft), isError: lostRead };
     },
   })};
-  trpc.useUtils = () => ({opc:{read:{
+  trpc.useUtils = () => ({...landing,opc:{businesses:landing.businesses,read:{
     cancel:async () => {}, getData:() => draft,
     setData:(_, next) => { Object.assign(states,next.snapshot.steps); Object.assign(info,next.information); draft = next; readers.forEach(fn => fn()); },
   }}});
@@ -77,7 +88,7 @@ const client = `
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     sessionStorage.submitted = JSON.stringify(writes);
-    draft = {...draft,snapshot:{...draft.snapshot,state:'published'}};
+    draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
     return {accepted:true};
   }})}};
   if (opts.has('recover') || ['original', 'created'].includes(opts.get('business'))) {
@@ -248,6 +259,24 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     expect(sent[1]).toEqual(sent[0]);
     expect(sent[0]).toEqual({ action:'publish', projectId:'project', roundId:'round', requestId: expect.any(String),
       expectedSteps:{'step-0':{version:3,reviewVersion:0}, 'step-1':{version:4,reviewVersion:1}, 'step-2':{version:5,reviewVersion:2}} });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps a published report in the same document and retries only the failed goal reads', async () => {
+  const { page, close, errors } = await load('lostSummary');
+  try {
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await click('预览定位');
+    await nextToReport(page);
+    await click('确认定稿');
+    await click('确定定稿');
+    await ui(page.getByRole('alert')).toContainText('已定稿，暂时无法打开首月目标');
+    await page.evaluate('window.reconnected = true');
+    await click('重试');
+    await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toBeVisible();
+    expect(await page.evaluate('window.reconnected')).toBe(true);
+    expect(await writes(page)).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

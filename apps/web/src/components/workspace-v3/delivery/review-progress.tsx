@@ -154,7 +154,7 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
       <li key={name} data-state={done ? 'done' : i === 4 ? 'waiting' : 'open'}><small>{name}</small><b>{text}</b></li>)}</ol>
     <header>
       <small>{scope === 'all' ? '全平台' : PLATFORMS[scope].name} · {phase[0]} · {phase[1]}</small>
-      <h2>{practiced ? '还没有真实数据，先练一次怎么改下一条' : conclusions.join('。') ||
+      <h2>{practiced ? '模拟' : conclusions.join('。') ||
         (total ? '按计划继续做，等数据齐了再判断' : '先安排一条作品')}</h2>
       {!!simulated && <p>已模拟 {simulated} 条，不计入发布和目标实绩。</p>}
     </header>

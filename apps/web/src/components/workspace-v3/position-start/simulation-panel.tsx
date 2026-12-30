@@ -6,6 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, Dia
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
 import { localPosition, simulationPreview, supportsSimulatedPlan } from './simulation';
+import { workspaceHistory } from '../workspace-history';
 import { workspaceHref } from '../workspace-url';
 import s from './position.module.css';
 import { localNodes, localResults, PositionCanvas } from './canvas';
@@ -65,6 +66,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     onBusy?.(true);
     notify('');
     try {
+      if (!navigator.onLine) throw new Error('OFFLINE');
       const [permission, current] = await Promise.all([access.refetch(), refresh()]);
       if (permission.isError || !allowed(permission.data)) throw new Error('ACCESS_UNAVAILABLE');
       if (!current) throw new Error('READ_UNAVAILABLE');
@@ -132,8 +134,31 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
 
 // Also covers a committed publish whose response was lost. Re-enter through the fresh brand summary.
 function OpenGoals({ businessId }: { businessId: string }) {
+  const utils = trpc.useUtils();
+  const [attempt, retry] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    window.location.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }));
-  }, [businessId]);
+    let active = true;
+    async function open() {
+      try {
+        if (!navigator.onLine) throw new Error('OFFLINE');
+        const [summary, brands] = await Promise.all([
+          utils.client.workspaceV3.summary.query(), utils.client.opc.businesses.query(),
+        ]);
+        if (!active) return;
+        if (!summary.brands.some(b => b.id === businessId)
+          || !brands.some(b => b.businessId === businessId && b.currentSourceVersionId)) throw new Error('NOT_READY');
+        utils.opc.businesses.setData(undefined, brands);
+        utils.workspaceV3.summary.setData(undefined, summary);
+        workspaceHistory.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }), { keepOrigin: false });
+      } catch {
+        if (active) setFailed(true);
+      }
+    }
+    void open();
+    return () => { active = false; };
+  }, [businessId, attempt, utils]);
+  if (failed) return <p role="alert" className={`${s.recovery} ${s.actions}`}>已定稿，暂时无法打开首月目标。
+    <button className={s.primary} type="button" onClick={() => { setFailed(false); retry(n => n + 1); }}>重试</button></p>;
   return <p role="status">正在打开首月目标…</p>;
 }
