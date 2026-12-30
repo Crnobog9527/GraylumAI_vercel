@@ -57,6 +57,13 @@ export function textSegments(bytes: Uint8Array): Segment[] {
   return segments;
 }
 export function canonicalPath(path: string) {
-  return /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(original|text)$/.test(path)
+  return /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(original|text|part-[1-4])$/.test(path)
     && path.split('/').slice(0, 2).every(value => z.string().uuid().safeParse(value).success);
+}
+
+export function imageParts(original: string, count: number) {
+  if (!canonicalPath(original) || !original.endsWith('/original') || !Number.isInteger(count) || count < 1 || count > 4) {
+    throw new Error('LIBRARY_INVALID');
+  }
+  return Array.from({length:count}, (_, i) => original.replace(/original$/, 'part-' + (i+1)));
 }

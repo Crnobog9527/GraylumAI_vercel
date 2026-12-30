@@ -85,7 +85,8 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
     const redis = { UPSTASH_REDIS_REST_URL: `http://127.0.0.1:${redisShim.address().port}`, UPSTASH_REDIS_REST_TOKEN: bridge.UPSTASH_REDIS_REST_TOKEN };
     // STORAGE-R2: the release preflight's bucket stand-in, on the gateway under its bucket path (path-style S3).
     const storageKey = `sim-${randomBytes(6).toString('hex')}`;
-    const localStorage = createLocalStorage(storageKey);
+    const storageSecret = randomBytes(16).toString('hex');
+    const localStorage = createLocalStorage(storageKey, storageSecret);
     gateway = createServer(async (req, res) => {
       if (releaseStorage && (req.url === `/${LOCAL_BUCKET}` || req.url?.startsWith(`/${LOCAL_BUCKET}/`)
         || req.url?.startsWith(`/${LOCAL_BUCKET}?`))) return localStorage(req, res);
@@ -123,7 +124,7 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
       apiUrl, secret, redis, stop, psql, redisStats: () => redisShim.stats,
       // The app's file store pointed at the stand-in (release preflight only; R2_ENDPOINT accepts loopback only).
       storageEnv: releaseStorage ? { R2_ENDPOINT: apiUrl, R2_BUCKET: LOCAL_BUCKET, R2_ACCESS_KEY_ID: storageKey,
-        R2_SECRET_ACCESS_KEY: randomBytes(16).toString('hex') } : {},
+        R2_SECRET_ACCESS_KEY: storageSecret } : {},
       dbUrl: `postgres://postgres@127.0.0.1:${port(names.db, '5432')}/sim`,
       jwt: role => signPreviewJwt(secret, role),
       redact: text => rateLimit.redact(String(text)).replaceAll(secret, '[SIM_SECRET]').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[SIM_TOKEN]'),
