@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { planSource } from '@/components/opc/positioning-report/published-goals';
 import { FirstPlan, firstPlan, planCommand } from './first-plan';
 
 const businessId = crypto.randomUUID();
@@ -74,4 +75,45 @@ it('shows confirmation after a persisted plan is reloaded', () => {
     slots: firstPlan(context)!.map(slot => ({ ...slot, id: crypto.randomUUID(), revision: 1, state: 'open' as const, workItemId: null })) };
   expect(renderToStaticMarkup(<FirstPlan {...context} summary={saved} save={vi.fn()}/>)).toContain('首月计划已确认');
   expect(planCommand({ ...context, summary: saved })).toBeNull();
+});
+
+it('saves the six previewed titles by pillar and leaves later experiments open', () => {
+  const topics = [
+    { title: '第一条', pillar: '过程' }, { title: '拉坯', pillar: '过程' }, { title: '杯把', pillar: '过程' },
+    { title: '裂纹', pillar: '问题' }, { title: '气泡', pillar: '问题' }, { title: '漏水', pillar: '问题' },
+  ];
+  const source = { ...context, topics };
+  const slots = firstPlan(source)!;
+  expect(slots.slice(0, 6).map(s => s.title)).toEqual(['第一条', '裂纹', '拉坯', '气泡', '杯把', '漏水']);
+  expect(slots.slice(6).every(s => !s.title && !s.direction)).toBe(true);
+  const changes = planCommand(source)!.changes;
+  expect(changes.map(change => change.op === 'add' && change.slot)).toEqual(slots);
+  const html = renderToStaticMarkup(<FirstPlan {...source} save={vi.fn()} />);
+  for (const { title } of topics) expect(html).toContain(title);
+  expect(html).not.toContain('按方向补题');
+});
+
+it('uses distinct examples for sparse reports and identifies suggestions without changing the original title', () => {
+  const input = { ...context, directions: ['过程'], topics: [{ title: '第一条' }, { title: '第一条' }, { title: '手捏杯' }] };
+  const slots = firstPlan(input)!;
+  expect(slots[0]!.title).toBe('第一条');
+  expect(slots[1]!.title).toBe('手捏杯');
+  expect(new Set(slots.slice(0, 6).map(s => s.title)).size).toBe(6);
+  const html = renderToStaticMarkup(<FirstPlan {...input} save={vi.fn()} />);
+  expect(html.match(/按方向补题/g)).toHaveLength(4);
+});
+
+it('links only current usable report titles to their declared directions and respects edited fields', () => {
+  const data = { platforms: [{ platform: 'Instagram', role: 'main' }], content: { pillars: ['过程', '问题', '过程 '] },
+    topics: [{ title: '不可用', pillar: '过期' }, { title: '😀'.repeat(81) }, { title: ' 气泡 ', pillar: '问题' },
+      { title: '拉坯', pillar: '过程' }, { title: '气泡', pillar: '问题' }, { title: '修坯' }] };
+  const report = (textEdited: string[]) => ({ available: true, id: positioningVersionId,
+    report: { generatedReport: { data: { data, textEdited } } } });
+  for (const field of ['topics', 'content', 'platforms']) expect(planSource(report([field]))).toBeNull();
+  const source = planSource(report([]))!;
+  expect(source.directions).toEqual(['问题', '过程']);
+  const rows = firstPlan({ ...context, ...source })!;
+  expect(rows.slice(0, 3).map(s => s.title)).toEqual(['气泡', '拉坯', '修坯']);
+  expect(rows.slice(0, 6).every(row => row.title && row.title.length <= 160)).toBe(true);
+  expect(new Set(rows.slice(0, 6).map(s => s.title)).size).toBe(6);
 });

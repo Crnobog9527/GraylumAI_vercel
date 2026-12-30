@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { firstPlanDates, firstPlanTopics, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import { addDays } from '@repo/api/src/shared/growth';
-import { firstPlanDates } from '@repo/api/src/shared/firstPlanDates';
 import type { PlanRow } from './month-grid';
 
 export const frequencies = {
@@ -37,11 +37,11 @@ export function options(start: string, today: string, selected: Rate) {
   return { dates, current, notice, choices: rates.filter(rate => seen.get(dates[rate].join()) === rate && (rate !== 'three' || current !== rate)) };
 }
 
-export function schedule(start: string, dates: string[], rate: Rate, directions: string[], first: PlanRow) {
-  const initial = dates.filter(day => week(start, day) < 2).length;
-  const count = rate === 'three' || rate === 'four' ? initial : Math.max(initial, directions.length);
-  return dates.map((plannedOn, i) => ({ ...first, plannedOn, title: i ? null : first.title,
-    direction: i < count ? directions[i % directions.length]! : null }));
+export function schedule(start: string, dates: string[], rate: Rate, directions: string[],
+  first: Pick<PlanRow, 'title' | 'platforms'>, topics?: readonly PlanTopic[]) {
+  const reduced = rate !== 'three' && rate !== 'four';
+  return firstPlanTopics(start, dates, directions, first.title!, topics, reduced)
+    .map(row => ({ ...row, platforms: first.platforms }));
 }
 
 export function experiments(start: string, rows: PlanRow[], single: boolean) {

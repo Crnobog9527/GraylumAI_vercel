@@ -81,7 +81,8 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
       {video && <p>自录视频 · YouTube 只支持视频。
         {!readOnly && !slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}
-      {!readOnly && platform && <TopicBasis brief={brief} facts={facts} platform={platform} title={slot.workItemId ? planTitle(slot) ?? '' : title} />}
+      {!readOnly && platform && <TopicBasis brief={brief} facts={facts} platform={platform} slot={slot}
+        title={slot.workItemId ? planTitle(slot) ?? '' : title} />}
       <Advice facts={facts} slot={slot} view={view} open={open} />
       {slot.workItemId
         ? <button className={s.next} onClick={() => open('works', slot.id)}>打开作品 <ArrowRight size={15} /></button>

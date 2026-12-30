@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { suggestedQuestion } from '@repo/api/src/shared/firstPlanDates';
 import { metricName, coverNote, liveReviewEnabled, reviewSources, slotName, type Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
@@ -41,12 +42,23 @@ function Reasons({ audience, tests, watch }: { audience?: string; tests?: string
   </dl>;
 }
 
-export function TopicBasis({ brief, facts, platform, title }: Pick<Context, 'facts'> & { brief: Brief; platform: PlatformId; title: string }) {
+// A title may be edited or appear more than once in a report. Never guess which evidence belongs to it.
+export function topicEvidence(brief: Brief, title: string, direction: string | null) {
+  const matches = brief.topics.filter(topic => text(topic.title) === title.trim());
+  const match = matches.length === 1 ? matches[0] : undefined;
+  const topic = match && (!match.pillar || text(match.pillar) === direction) ? match : undefined;
+  const suggestion = !matches.length && direction && suggestedQuestion(title.trim(), direction)
+    ? '「' + direction + '」能否吸引人' : '';
+  return { topic, suggestion };
+}
+
+export function TopicBasis({ brief, facts, platform, title, slot }: Pick<Context, 'facts' | 'slot'> & {
+  brief: Brief; platform: PlatformId; title: string;
+}) {
   const version = facts.goals.find(g => g.platform === platform)?.positioningVersionId;
   if (!version || version !== brief.version) return <Reasons />;
-  if (brief.local) return <Reasons audience={brief.local.audience} />;
-  const matches = brief.topics.filter(topic => text(topic.title) === title.trim());
-  const match = matches.length === 1 ? matches[0] : null;
-  return <Reasons tests={text(match?.tests)} watch={text(match?.watch)}
-    audience={text(match?.forWhom) || (brief.audience ? `账号核心受众 · ${brief.audience}` : '')} />;
+  const { topic, suggestion } = topicEvidence(brief, title, slot.direction);
+  if (brief.local) return <Reasons audience={brief.local.audience} tests={suggestion} />;
+  return <Reasons tests={text(topic?.tests) || suggestion} watch={text(topic?.watch)}
+    audience={text(topic?.forWhom) || (brief.audience ? `账号核心受众 · ${brief.audience}` : '')} />;
 }

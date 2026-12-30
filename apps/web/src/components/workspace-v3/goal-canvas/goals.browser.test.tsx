@@ -17,6 +17,12 @@ const client = `
   if (location.search.includes('fourDirections')) data.content.pillars.push('工具', '上釉', '烧制');
   const count = Number(new URLSearchParams(location.search).get('directions'));
   if (count) data.content.pillars = ['手作','工具','上釉','烧制','陶土','拉坯'].slice(0,count);
+  if (location.search.includes('sixTopics') || sessionStorage.sixTopics) {
+    sessionStorage.sixTopics = 'yes';
+    data.content.pillars = ['手作', '工具', '上釉'];
+    data.topics = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'].map((title,i) =>
+      ({ title, pillar:data.content.pillars[i % 3], forWhom:'陶艺爱好者', tests:'试验 ' + (i + 1), watch:'收藏数' }));
+  }
   const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
   const readers = new Set();
   let snapshot = {
@@ -61,6 +67,7 @@ const client = `
     window.savedSlots = input.changes;
     snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
       slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
+    sessionStorage.testGoal = JSON.stringify(snapshot);
     if (window.loseResponse) {
       window.readOffline = true;
       throw Error('offline');
@@ -519,3 +526,35 @@ it('keeps an uncertain weekly plan locked across midnight', async () => {
     expect(commands).toEqual([commands[0],commands[0]]);
   } finally { await close(); }
 });
+
+it('carries the six report topics into individually actionable slots after reload', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    const dialog = page.getByRole('dialog');
+    const titles = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'];
+    await ui(dialog.locator('li strong[title]')).toHaveText(titles);
+    await ui(dialog.getByText('等前两周的数据定方向')).toHaveCount(6);
+    await button('就按这个来').click();
+    await ui(button('去定选题')).toBeVisible();
+    expect(await page.evaluate('window.planRequests.length')).toBe(1);
+    const directory = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=topics';
+    for (const [i, name] of titles.entries()) {
+      await page.goto(directory);
+      await page.getByRole('button', { name: /^定了没做\s*6$/ }).click();
+      const card = page.getByRole('article').filter({ has: button(name) });
+      await ui(card).toContainText('验证「试验 ' + (i + 1) + '」');
+      await card.getByRole('button', { name: '开始做' }).click();
+      await ui(page.getByLabel('定下选题')).toHaveValue(name);
+      await ui(button('就做这条')).toBeEnabled();
+      await ui(page.getByText('可以验证「试验 ' + (i + 1) + '」')).toBeVisible();
+      await button('就做这条').click();
+      await ui(page.getByRole('button', { name: '用这条' }).first()).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
