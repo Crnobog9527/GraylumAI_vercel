@@ -65,7 +65,7 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
     oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
     plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;
-      if (realClientEntry && id.includes("trpc/client")) return null;
+      if (realClientEntry && (id.includes("trpc/client") || id.includes("hooks/use-credits"))) return null;
       const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
