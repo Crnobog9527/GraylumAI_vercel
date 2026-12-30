@@ -107,6 +107,24 @@ const client = `
   import { QueryClient, useQuery } from '@tanstack/react-query';
   const clientCache = new QueryClient();
   const key = input => ['library', input];
+  const checkPlan = new URLSearchParams(location.search).has('checkPlan');
+  const planKey = ['summary', businessId];
+  if (checkPlan) {
+    trpc.growth.summary.useQuery = (_, options) => useQuery({
+      ...options, queryKey: planKey, queryFn: async () => {
+        const result = snapshot;
+        window.readLog.push('plan:' + items.size);
+        if (window.holdPlan) await new Promise(resolve => window.releasePlan = resolve);
+        if (window.planFailure) {
+          window.readLog.push('plan:503');
+          throw Object.assign(Error('unavailable'), { meta: { response: { status: 503 } } });
+        }
+        if (window.otherWork) return { ...result, slots: result.slots.map(row =>
+          row.workItemId ? { ...row, workItemId: 'other' } : row) };
+        return result;
+      },
+    }, clientCache);
+  }
   if (new URLSearchParams(location.search).has('race')) {
     window.readLog = [];
     window.created = [];
@@ -136,7 +154,10 @@ const client = `
         return snapshot;
       } } },
     },
-    growth: { summary: { invalidate: refresh, setData: refresh } },
+    growth: { summary: checkPlan ? {
+      invalidate: () => clientCache.invalidateQueries({ queryKey: planKey }),
+      setData: (_, data) => clientCache.setQueryData(planKey, data),
+    } : { invalidate: refresh, setData: refresh } },
   });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
   const starts = new Map();
@@ -731,3 +752,49 @@ it.each(['otherBrand', 'archived', 'deleted', 'denied', 'leave'])(
     } finally { await close(); }
   }, 15000,
 );
+
+it.each(['slow', 'unavailable', 'otherWork', 'leave'])('only reads back a confirmed work when the plan is %s', async mode => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics&race&checkPlan');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    await button('就按这个来').click();
+    await button('去定选题').click();
+    if (mode === 'otherWork') await page.evaluate('window.otherWork = true');
+    else if (mode === 'unavailable') await page.evaluate('window.planFailure = true');
+    else await page.evaluate('window.holdPlan = true');
+    await button('就做这条').click();
+    if (mode === 'otherWork') {
+      await ui(page.getByText(/计划已变化。请刷新后重新选择/)).toBeVisible();
+    } else if (mode === 'slow' || mode === 'leave') {
+      await page.waitForFunction('!!window.releasePlan');
+      await ui(page.getByText('正在读取作品…', { exact: true })).toBeVisible();
+      if (mode === 'leave') await button('返回选题目录').click();
+      await page.evaluate('window.holdPlan = false; window.releasePlan()');
+      if (mode === 'leave') await ui(page.getByRole('button', { name: /^定了没做\s*5$/ })).toBeVisible();
+    } else {
+      const notice = page.getByRole('alert').filter({ hasText: '计划暂时未能更新' });
+      await ui(notice).toBeVisible();
+      await ui(page).toHaveURL(/tab=topics/);
+      await ui(button('就做这条')).toHaveCount(0);
+      const retry = notice.getByRole('button', { name: '重试' });
+      await retry.click();
+      await page.waitForFunction("window.readLog.filter(v => v === 'plan:503').length >= 2");
+      await ui(notice).toBeVisible();
+      await page.evaluate('window.planFailure = false');
+      await retry.click();
+    }
+    if (mode === 'otherWork' || mode === 'leave') {
+      await ui(page).toHaveURL(/tab=topics/);
+      await ui(button('作品卡')).toHaveCount(0);
+    } else {
+      await ui(page.getByRole('textbox', { name: '标题', exact: true })).toBeEditable();
+      await ui(page.getByRole('heading', { name: '一只杯子怎么做', exact: true })).toBeVisible();
+    }
+    expect(await page.evaluate('window.created.length')).toBe(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
