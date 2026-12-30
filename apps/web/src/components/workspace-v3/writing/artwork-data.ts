@@ -13,7 +13,7 @@ export const imageRef = ({id,version,accessRevision,claimRevision}:Photo) => ({i
 export type ArtworkIO = {
   history: (key:ArtworkKey & {before?:number})=>Promise<ArtworkPage>;
   choices: (key:ArtworkKey & {afterId?:string;documentId?:string})=>Promise<ArtworkChoices>;
-  preview: (key:ArtworkKey, image:Photo)=>Promise<{url:string}>;
+  preview: (key:ArtworkKey, image:Photo)=>Promise<{jpeg:string}>;
   save: (input:ArtworkSave,retry:boolean)=>Promise<{version:number}>;
   receipt: (requestId:string)=>Promise<{version:number}|null>;
   upload: (file:File,signal:AbortSignal,tell:(s:string)=>void)=>Promise<string>;
@@ -42,11 +42,18 @@ export function artworkIO(client:ReturnType<typeof trpc.useUtils>['client']):Art
     async upload(file,signal,tell) {
       const job = await identifyImage(file);
       let documentId = '';
-      await transferImage(job, async args => {
-        const result = await client.library.imageUpload.mutate(args);
-        documentId = result.documentId;
-        return result;
-      },signal,tell);
+      try {
+        await transferImage(job, async args => {
+          const result = await client.library.imageUpload.mutate(args);
+          documentId = result.documentId;
+          return result;
+        },signal,tell);
+      } catch (e) {
+        if (e instanceof Error && /^LIBRARY_(IMAGE_INVALID|UPLOAD_EXPIRED|NOT_FOUND|DISABLED)$/.test(e.message)) {
+          sessionStorage.removeItem(job.key);
+        }
+        throw e;
+      }
       sessionStorage.removeItem(job.key);
       return documentId;
     },

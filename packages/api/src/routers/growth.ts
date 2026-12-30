@@ -99,7 +99,7 @@ export const growthRouter = router({
   artworkReceipt: packaging.input(artworkLookup).query(({ctx,input}) => guarded(ctx.art.lookup(input.requestId))),
   artworkSave: packaging.input(artworkSave).mutation(({ctx,input}) => guarded(ctx.art.save(input))),
   artworkPreview: packaging.input(artworkPreview).mutation(({ctx,input}) =>
-    guarded(ctx.art.preview(input,id => libraryService(ctx.supabaseAdmin,ctx.profileId).signedUrl(id,true)))),
+    guarded(ctx.art.preview(input,id => libraryService(ctx.supabaseAdmin,ctx.profileId).thumbnail(id)))),
   planCalendar: growthProcedure.input(planKey).query(({ ctx, input }) => {
     requirePlanChanges();
     return guarded(readPlan(ctx.supabaseAdmin, ctx.profileId, input));

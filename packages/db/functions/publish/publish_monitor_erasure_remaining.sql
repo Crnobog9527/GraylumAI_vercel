@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION public.publish_monitor_erasure_remaining(a uuid)
 AS $function$
  SELECT (SELECT count(*) FROM growth_plan_changes WHERE actor_id=a)+(SELECT count(*) FROM growth_schedule_drafts WHERE actor_id=a)+(SELECT count(*) FROM growth_day_tasks WHERE actor_id=a)
   +(SELECT count(*) FROM growth_target_snapshots WHERE actor_id=a)
+  +(SELECT count(*) FROM growth_artwork_versions WHERE actor_id=a)
+  +(SELECT count(*) FROM growth_artwork_images i JOIN growth_artwork_versions v ON v.id=i.version_id WHERE v.actor_id=a)
   +(SELECT count(*) FROM growth_platform_versions WHERE actor_id=a)
   +(SELECT count(*) FROM growth_work_origins WHERE actor_id=a)
  +(SELECT count(*) FROM growth_work_targets WHERE actor_id=a)

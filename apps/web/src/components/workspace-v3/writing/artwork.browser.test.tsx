@@ -54,6 +54,7 @@ it('confirms account scope, retries the same request and restores to a new versi
     expect(prompts).toEqual([expect.stringMatching(/花园.*Instagram.*小王/)]);
     await ui(button('移除主体参考')).toBeVisible();
     await ui(button('移除封面')).toHaveCount(0);
+    await button('移除主体参考').click();
     await field.fill('居中');
     await button('保存包装').click();
     await page.getByText('制作历史 · 最新第 2 版').click();
@@ -61,6 +62,14 @@ it('confirms account scope, retries the same request and restores to a new versi
     await ui(page.getByText('已保存第 3 版。')).toBeVisible();
     await ui(field).toHaveValue('留白');
     expect(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    await button('移除主体参考').click();
+    await field.fill('新的方向');
+    const summary = page.getByText('制作历史 · 最新第 3 版');
+    if (!await page.locator('details[open]').count()) await summary.click();
+    await button('选用此主体参考').first().click();
+    await ui(field).toHaveValue('新的方向');
+    await ui(button('移除主体参考')).toBeVisible();
+    await ui(button('移除封面')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await ui(page.getByRole('dialog')).toHaveCount(0);
     expect(errors).toEqual([]);

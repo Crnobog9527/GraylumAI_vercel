@@ -13,7 +13,7 @@ BEGIN
  IF NOT publish_monitor_actor_open(a) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  SELECT * INTO r FROM opc_library_requests WHERE actor_id=a AND request_id=req;
  IF NOT FOUND THEN RETURN NULL; END IF;
- IF r.erased_at IS NOT NULL OR coalesce(r.payload->>'kind','') NOT IN ('media','scope')
+ IF r.erased_at IS NOT NULL OR r.payload->>'artwork'='true' OR coalesce(r.payload->>'kind','') NOT IN ('media','scope')
  THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
  RETURN r.result;
 END $function$;

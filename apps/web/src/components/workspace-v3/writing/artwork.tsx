@@ -7,7 +7,6 @@ import { artworkIO } from './artwork-data';
 import { Images, X } from 'lucide-react';
 import type { CanvasData } from '@repo/api/src/shared/growth';
 import type { ArtworkChoices, ArtworkImage, ArtworkKey, ArtworkPage, ArtworkSave } from '@repo/api/src/shared/growth';
-import { isSignedStorageUrl } from '@/lib/library-documents/signed-url';
 import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
 import { keyOf, type Detail, type Target } from './platform-data';
@@ -30,10 +29,10 @@ function Picture({io,scope,photo}:Context & {photo:Photo}) {
       setUrl('');
       try {
         const result = await preview();
-        if (!isSignedStorageUrl(result.url)) throw Error();
+        if (!result.jpeg || result.jpeg.length >= 200000 || !/^[A-Za-z0-9+/]+=*$/.test(result.jpeg)) throw Error();
         if (live && turn === sequence) {
           fail(false);
-          setUrl(result.url);
+          setUrl('data:image/jpeg;base64,' + result.jpeg);
         }
       } catch {
         if (live && turn === sequence) fail(true);
@@ -42,18 +41,24 @@ function Picture({io,scope,photo}:Context & {photo:Photo}) {
     let visible = false;
     const refresh = () => {
       if (visible && !document.hidden) void read();
+      else {
+        sequence++;
+        setUrl('');
+      }
     };
     const observer = new IntersectionObserver(entries => {
       visible = entries.some(entry => entry.isIntersecting);
       refresh();
     });
     observer.observe(holder.current!);
+    document.addEventListener('visibilitychange',refresh);
     window.addEventListener('focus',refresh);
     const timer = window.setInterval(refresh,55000);
     return () => {
       live = false;
       observer.disconnect();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('focus',refresh);
     };
   },[photo.id,photo.accessRevision,photo.version,photo.claimRevision]);
@@ -161,13 +166,13 @@ function Editor({io,scope,title,platform,close,remembered}:Context & {
   function leave() {
     if (!busy && (!dirty || window.confirm('放弃这次未保存的修改？已上传的私有图片仍会保留。'))) close();
   }
-  function choosePhoto(photo:Photo) {
+  function choosePhoto(photo:Photo, slot:Usage = usage) {
     if (images.some(i => i.id === photo.id)) return tell('这张图已选用，请先移除原用途。');
-    if (usage === 'illustration' && images.filter(i => i.usage === usage).length >= 20) return tell('配图最多选 20 张。');
-    select([...images.filter(i => usage === 'illustration' || i.usage !== usage),{...photo,usage}]);
+    if (slot === 'illustration' && images.filter(i => i.usage === slot).length >= 20) return tell('配图最多选 20 张。');
+    select([...images.filter(i => slot === 'illustration' || i.usage !== slot),{...photo,usage:slot}]);
     mark(true);
     show(false);
-    tell('已选为'+usages[usage]+'，保存后生效。');
+    tell('已选为'+usages[slot]+'，保存后生效。');
   }
   function browse(afterId?:string) {
     void run(async () => {
@@ -286,6 +291,8 @@ function Editor({io,scope,title,platform,close,remembered}:Context & {
             <p>{v.direction}</p>
             <div className={a.images}>{v.images.map(photo => <div key={photo.id} className={a.item}>
               <Picture {...ctx} photo={photo}/><small>{usages[photo.usage]} · {photo.name}</small>
+              {!images.some(i => i.id === photo.id) &&
+                <button onClick={() => choosePhoto(photo,photo.usage)}>选用此{usages[photo.usage]}</button>}
             </div>)}</div>
             {v.unavailable ? <small>图片已失效，无法整版恢复。</small> : v!==current &&
               <button disabled={dirty} onClick={() => save(v)}>恢复第 {v.version} 版并另存</button>}

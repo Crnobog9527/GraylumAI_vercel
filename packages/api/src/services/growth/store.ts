@@ -430,7 +430,7 @@ export function artwork(db: Db, actor: string) {
     choices: (p:z.output<typeof artworkPicker>) => call(read,{...p,op:'choices'},artworkChoices),
     lookup: (requestId:string) => call(read,{requestId,op:'receipt'},artworkReceipt.nullable()),
     save: (p:ArtworkSave) => call('growth_artwork_save',p,artworkReceipt),
-    async preview<T>(input:z.output<typeof artworkPreview>, sign:(id:string)=>Promise<T>) {
+    async preview<T>(input:z.output<typeof artworkPreview>, thumbnail:(id:string)=>Promise<T>) {
       const {image,...key} = input;
       const verify = async () => {
         const page = await call(read,{...key,op:'choices',documentId:image.id},artworkChoices);
@@ -441,7 +441,7 @@ export function artwork(db: Db, actor: string) {
         }
       };
       await verify();
-      const result = await sign(image.id);
+      const result = await thumbnail(image.id);
       await verify();
       return result;
     },
