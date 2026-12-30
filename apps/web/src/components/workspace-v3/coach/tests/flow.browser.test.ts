@@ -199,7 +199,11 @@ const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,ini
   if(['cards','shortfall'].includes(path)&&(params.get('read')===path||params.get('read')==='both')
     &&(params.has('initial')||(path==='cards'?state.keyword:state.choice))){
     if(params.has('slow'))await new Promise(r=>setTimeout(r,1800));
-    if(++readCounts[path]<=Number(params.get('fail')))throw Error('research read unavailable');
+    const count=++readCounts[path];
+    sessionStorage.setItem('reads:'+path,String(count));
+    const skip=params.has('background')?1:0;
+    if(skip&&count===1)setTimeout(()=>queryClient.invalidateQueries({queryKey:[['research',path]]}),900);
+    if(count>skip&&count<=skip+Number(params.get('fail')))throw Error('research read unavailable');
   }
   if(params.has('layoutlag')&&['benchmarks','cards'].includes(path))await new Promise(r=>setTimeout(r,620));
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
@@ -1074,7 +1078,7 @@ for(const width of [390,1280])for(const step of ['second','third'])for(const kin
   it('choice read restores the confirmed '+kind+' on '+step+' at '+width,async()=>{
     const count=step==='second'?1:3;
     const keywords=kind==='cards';
-    const {page:p,close}=await start(width,'?'+step+'&ready&'+(keywords?'keywords':'short')+'&read='+kind+'&fail='+count);
+    const {page:p,close}=await start(width,'?'+step+'&ready&'+(keywords?'keywords':'short')+'&read='+kind+'&fail='+(2*count));
     try{
       await button(p,keywords?/确认关键词/:/确认选择/).click();
       for(let i=0;i<count;i++){
@@ -1093,7 +1097,7 @@ for(const width of [390,1280])for(const step of ['second','third'])for(const kin
   },20000);
 }
 for(const read of ['cards','shortfall','both'])it('choice read on first entry has a neutral recovery for '+read,async()=>{
-  const {page:p,close}=await start(390,'?second&ready&keywords&short&initial&fail=1&read='+read);
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&initial&fail=2&read='+read);
   try{
     await ui(reread(p)).toBeEnabled({timeout:2500});
     await ui(p.locator('#coach-sources')).not.toContainText('选择已保存');
@@ -1106,7 +1110,7 @@ for(const read of ['cards','shortfall','both'])it('choice read on first entry ha
 });
 for(const kind of ['cards','shortfall'])it('choice read shows progress only on slow reads and never offers the previous choice for '+kind,async()=>{
   const keywords=kind==='cards';
-  const {page:p,close}=await start(390,'?second&ready&keywords&short&read='+kind+'&slow&fail=1');
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&read='+kind+'&slow&fail=2');
   try{
     await button(p,keywords?/确认选择/:/确认关键词/).click();
     await ui(pay(p)).toBeEnabled();
@@ -1155,7 +1159,7 @@ it('choice read after reload never pays or unlocks a pending retry on unverified
     await pay(p).click();
     await ui(retry(p)).toBeEnabled();
     const before=(await state(p)).posts;
-    await p.goto(p.url()+'&initial&read=shortfall&fail=1');
+    await p.goto(p.url()+'&initial&read=shortfall&fail=2');
     await ui(reread(p)).toBeEnabled();
     await ui(retry(p)).toBeDisabled();
     await ui(pay(p)).toHaveCount(0);
@@ -1169,7 +1173,7 @@ it('choice read after reload never pays or unlocks a pending retry on unverified
 },20000);
 
 it('choice read keeps the paid action unique while a search can also continue',async()=>{
-  const {page:p,close}=await start(390,'?second&ready&unfinished&keywords&read=cards&fail=1');
+  const {page:p,close}=await start(390,'?second&ready&unfinished&keywords&read=cards&fail=2');
   try{
     await ui(button(p,/继续搜索对标账号/)).toBeEnabled();
     await button(p,/确认关键词/).click();
@@ -1181,3 +1185,113 @@ it('choice read keeps the paid action unique while a search can also continue',a
     expect(await charges.count()).toBe(1);
   }finally{await close();}
 });
+
+const reads=(p:Page,kind:string)=>p.evaluate(k=>Number(sessionStorage.getItem('reads:'+k)),kind);
+for(const width of [390,1280])for(const kind of ['cards','shortfall']){
+  const keyword=kind==='cards';
+  const confirm=keyword?/确认关键词/:/确认选择/;
+  const flags='?second&ready&keywords&short&read='+kind;
+  it('choice feedback stays next to the confirmed '+kind+' without scrolling at '+width,async()=>{
+    const {page:p,close}=await start(width,flags+'&fail=2');
+    try{
+      await ui(button(p,confirm)).toBeEnabled();
+      await button(p,confirm).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      await p.evaluate(()=>{
+        window.scrollTo=()=>{document.body.dataset.forced='true'};
+        Element.prototype.scrollIntoView=()=>{document.body.dataset.forced='true'};
+      });
+      await button(p,confirm).click();
+      await ui(readNotice(p)).toHaveCount(1);
+      await ui(reread(p)).toHaveCount(1);
+      await ui(readNotice(p)).toBeInViewport({ratio:1,timeout:1800});
+      await ui(reread(p)).toBeInViewport({ratio:1,timeout:1800});
+      expect(await reads(p,kind)).toBe(2);
+      await reread(p).click();
+      await ui(pay(p)).toBeEnabled();
+      await ui(pay(p)).toBeInViewport({ratio:1});
+      expect(await reads(p,kind)).toBe(3);
+      expect(await p.locator('body').getAttribute('data-forced')).toBeNull();
+      expect((await state(p)).posts).toHaveLength(0);
+    }finally{await close();}
+  },15000);
+  for(const edge of ['start','end'] as const)it('choice feedback fits at '+edge+' for '+kind+' at '+width,async()=>{
+    const {page:p,close}=await start(width,flags+'&fail=2');
+    try{
+      await ui(button(p,confirm)).toBeEnabled();
+      await button(p,confirm).evaluate((el,block)=>el.scrollIntoView({block,behavior:'instant'}),edge);
+      await button(p,confirm).click();
+      await ui(readNotice(p)).toBeInViewport({ratio:1,timeout:2400});
+      await ui(reread(p)).toBeInViewport({ratio:1,timeout:1600});
+      await reread(p).click();
+      await ui(pay(p)).toBeInViewport({ratio:1,timeout:2000});
+    }finally{await close();}
+  },12000);
+  it('choice feedback silently retries one '+kind+' read at '+width,async()=>{
+    const {page:p,close}=await start(width,flags+'&fail=1');
+    try{
+      await ui(button(p,confirm)).toBeEnabled();
+      await p.evaluate(()=>{
+        new MutationObserver(()=>{
+          if(document.querySelector('#coach-sources')?.textContent?.includes('重新读取'))document.body.dataset.manual='true';
+        }).observe(document.body,{subtree:true,childList:true});
+      });
+      await button(p,confirm).click();
+      await ui(pay(p)).toBeEnabled({timeout:2500});
+      expect(await reads(p,kind)).toBe(2);
+      expect(await p.locator('body').getAttribute('data-manual')).toBeNull();
+      expect((await state(p)).posts).toHaveLength(0);
+    }finally{await close();}
+  });
+}
+for(const kind of ['cards','shortfall'])it('choice feedback keeps verified controls stable during a background retry for '+kind,async()=>{
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&background&fail=1&read='+kind);
+  try{
+    await button(p,kind==='cards'?/确认关键词/:/确认选择/).click();
+    await ui(pay(p)).toBeEnabled();
+    await p.evaluate(()=>{
+      const panel=document.querySelector('#coach-sources')!;
+      const watched=Array.from(panel.querySelectorAll('button:enabled')).filter(b=>/确认选择|确认关键词|将选择发给教练/.test(b.textContent??''));
+      if(watched.length!==2)throw Error('expected the paid button and the other card');
+      new MutationObserver(()=>{
+        if(watched.some(b=>!b.isConnected||b.hasAttribute('disabled'))||panel.textContent?.includes('重新读取'))
+          document.body.dataset.changed='true';
+      }).observe(panel,{subtree:true,attributes:true,childList:true});
+    });
+    await p.waitForTimeout(2100);
+    expect(await p.locator('body').getAttribute('data-changed')).toBeNull();
+    expect(await reads(p,kind)).toBe(3);
+    expect((await state(p)).posts).toHaveLength(0);
+  }finally{await close();}
+});
+for(const width of [390,1280])for(const mode of ['unopened','empty','draft']){
+  it('choice feedback gives a working direct search path for '+mode+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&unfinished&keywords');
+    try{
+      if(mode!=='unopened')await button(p,/开始诊断与对标/).click();
+      if(mode==='draft')await reply(p).fill(draftText);
+      await button(p,/确认关键词/).click();
+      await ui(pay(p)).toBeEnabled();
+      const search=button(p,/^继续搜索对标账号 ·/);
+      await ui(search).toBeDisabled();
+      const hint=search.locator('..');
+      await ui(hint).toContainText('有选择还没发送',{timeout:1500});
+      const before=(await state(p)).posts.length;
+      if(mode==='empty'){
+        await ui(hint).toContainText('继续搜索对标账号」');
+        await reply(p).fill('继续搜索对标账号');
+        await button(p,/^发送 ·/).click();
+      }else{
+        await button(p,/切换到只续搜/).click();
+        await ui(pay(p)).toBeDisabled();
+        await ui(search).toBeEnabled();
+        expect((await state(p)).posts).toHaveLength(before);
+        await search.click();
+      }
+      await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+      const posts=(await state(p)).posts;
+      expect(posts).toHaveLength(before+1);
+      expect(posts.at(-1).text).toBe('继续搜索对标账号');
+      if(mode==='draft')await ui(reply(p)).toHaveValue(draftText);
+    }finally{await close();}
+  },15000);
+}

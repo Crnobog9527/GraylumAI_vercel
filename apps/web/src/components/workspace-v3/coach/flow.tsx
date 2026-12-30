@@ -1,12 +1,12 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useIsFetching, useIsMutating } from '@tanstack/react-query';
 import { getMutationKey, getQueryKey } from '@trpc/react-query';
 import { choiceForStep, readLatest, rememberLatest, type Choice, type Latest } from './choice';
 import { trpc } from '@/trpc/client';
-import { ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/research/research-session';
+import { coachChoiceRetry, ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/research/research-session';
 import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
   toSessionCards, type StoredCard } from '@/components/research/research-session-model';
 import { fieldMeta } from '@/components/opc/capture-state';
@@ -42,7 +42,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
   const index = stepIds.indexOf(step);
   const next = stepIds[index + 1];
   const status = trpc.research.shortfall.useQuery({ sessionId: id.sessionId },
-    { enabled: !!data && index > 0 && !done, staleTime: 0, retry: false });
+    { enabled: !!data && index > 0 && !done, staleTime: 0, ...coachChoiceRetry });
   const result = status.data;
   const enough = (result: typeof status.data) => result && (result.qualified >= minimum || (result.qualified > 0 && result.rounds >= 2
     && result.card?.choice === 'generate' && result.card.required >= minimum));
@@ -101,10 +101,10 @@ function ChoiceReadNotice({ saved, failed, reread }: { saved: boolean; failed: b
     return () => window.clearTimeout(timer);
   }, []);
   const prefix = saved ? '选择已保存，' : '';
-  if (failed) return <>
-    <p role="alert">{prefix}暂时没读到最新内容。重新读取不会发送消息，也不扣积分。</p>
+  if (failed) return <div className={s.readNotice}>
+    <p role="alert">{prefix}暂时没读到最新内容。重读不发送、不扣积分。</p>
     <button type="button" onClick={() => { setSlow(true); reread(); }}>重新读取</button>
-  </>;
+  </div>;
   return slow ? <p role="status">{prefix}正在读取最新内容…</p> : null;
 }
 
@@ -115,16 +115,17 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const { draft, log } = session.data!;
   const input = { sessionId: draft.sessionId };
   const [rereading, setRereading] = useState(false);
-  const status = trpc.research.shortfall.useQuery(input, { staleTime: 0, retry: false });
+  const status = trpc.research.shortfall.useQuery(input, { staleTime: 0, ...coachChoiceRetry });
   const round = trpc.research.unfinishedRound.useQuery(input, { staleTime: 0, retry: false });
-  const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
+  const cards = trpc.research.cards.useQuery(input, { staleTime: 0, ...coachChoiceRetry });
   const step = compact ? 3 : 2;
   const { actor, businessId, draftId, sessionId, roundId } = identity;
   const key = ['coach-choice', actor, businessId, draftId, sessionId, roundId].join(':');
-  const [latest, setLatest] = useState<(Latest & { savedHere?: boolean }) | null>(() => readLatest(key));
-  const remember = (id: string) => {
+  const [latest, setLatest] = useState<(Latest & { savedHere?: boolean; cardId?: string }) | null>(() => readLatest(key));
+  const [searchOnly, setSearchOnly] = useState<string>();
+  const remember = (id: string, cardId?: string) => {
     const record = { id, step } as const;
-    setLatest({ ...record, savedHere: true });
+    setLatest({ ...record, savedHere: true, cardId });
     rememberLatest(key, record);
   };
   const utils = trpc.useUtils();
@@ -143,13 +144,15 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const loading = useIsFetching({ queryKey: getQueryKey(trpc.research) });
   const result = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const shortage = result?.card;
-  const choices: Choice[] = toSessionCards((cards.data?.items ?? []) as StoredCard[]).flatMap(({ confirmation }) =>
+  const rows = toSessionCards((cards.data?.items ?? []) as StoredCard[]);
+  const choices: Choice[] = rows.flatMap(({ confirmation }) =>
     confirmation ? [{ id: confirmation.confirmationId, kind: confirmation.kind, text: researchConfirmedInput(confirmation) }] : []);
   if (shortage?.choice && shortage.confirmationId) choices.push({
     kind: shortage.choice, id: shortage.confirmationId,
     text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified),
   });
-  const failed = cards.isError || status.isError || cards.isPaused || status.isPaused;
+  const offline = cards.isPaused || status.isPaused;
+  const failed = cards.isError || status.isError || offline;
   const waiting = latest?.step === step && !log.choiceSent(latest.id) && !choices.some(c => c.id === latest.id);
   // Keep verified choices stable during background refreshes. A new receipt needs its own server data.
   const reading = rereading || failed || !cards.isFetchedAfterMount || !result || (waiting && (cards.isFetching || status.isFetching));
@@ -158,38 +161,74 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} handlesReadError disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
+  const direct = !!suggestion && !!continuation && suggestion.id === searchOnly;
+  const canType = (log.messages.length > 0 || session.openFailed) && !session.text;
+  const actionBox = useRef<HTMLDivElement>(null);
+  const clickScroll = useRef<number | null>(null);
+  const hasAction = !!suggestion || failed;
+  // A confirmation can collapse a tall form above the tap. Reserve only the lost space
+  // at the viewport edge, never scroll the page or follow a user who has moved on.
+  useLayoutEffect(() => {
+    const box = actionBox.current;
+    if (box && !hasAction && !reading) box.style.paddingTop = '';
+    if (!box || !latest?.savedHere || !hasAction || rereading || clickScroll.current === null) return;
+    if (window.scrollY === clickScroll.current) {
+      const top = box.getBoundingClientRect().top;
+      if (top < 0) box.style.paddingTop = (8 - top) + 'px';
+    }
+    clickScroll.current = null;
+  }, [latest, hasAction, reading, rereading]);
+  const actions = <div key={latest?.id} ref={actionBox} className={s.panel + ' ' + s.choiceActions}>
+    {offline && <p role="status">网络已断开，联网后会自动重新读取，不会发送消息。</p>}
+    {reading && !offline && <ChoiceReadNotice saved={!!latest?.savedHere && waiting}
+      failed={failed && !rereading && !cards.isFetching && !status.isFetching}
+      reread={async () => {
+        clickScroll.current = window.scrollY;
+        setRereading(true);
+        try { await Promise.all([cards.refetch(), status.refetch()]); }
+        finally { setRereading(false); }
+      }} />}
+    {suggestion && <p>{suggestion.text}</p>}
+    {suggestion && <button type="button" className={s.primary}
+      disabled={disabled || direct || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
+      const current = readLatest(key);
+      if (current && (current.step !== step || current.id !== suggestion.id)) {
+        setLatest(current);
+        return;
+      }
+      session.send(suggestion.text, undefined, 'ask', suggestion.id);
+    }}>将选择发给教练 · 消耗积分</button>}
+    {continuation && <div className={s.panel}>
+      <button type="button" disabled={disabled || round.isFetching || reading || (!!suggestion && !direct)}
+        onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>
+      {suggestion && !disabled && (direct
+        ? <div className={s.row}>只续搜，不发送这项选择。<button type="button" onClick={() => setSearchOnly(undefined)}>改回发送选择</button></div>
+        : canType
+          ? <p>有选择还没发送。想直接续搜，可在<a href="#coach-reply">输入框</a>发「{AUTO_CONTINUE_INPUT}」。</p>
+          : <div className={s.row}>有选择还没发送。只想续搜？{session.text ? '会保留草稿。' : '不用先开场。'}
+            <button type="button" onClick={() => setSearchOnly(suggestion.id)}>切换到只续搜</button></div>)}
+    </div>}
+  </div>;
+  const target = rows.find(({ card, confirmation }) => latest?.cardId === card.cardId
+    || (!!confirmation && confirmation.confirmationId === (latest?.id ?? suggestion?.id)));
   return <>
-    <section id="coach-sources" className={s.research} aria-label="对标来源">
+    <section id="coach-sources" className={s.research} aria-label="对标来源" onClickCapture={event => {
+      if (event.target instanceof Element && event.target.closest('[data-selection-card] button')) clickScroll.current = window.scrollY;
+    }}>
       <h3>平台对标</h3>
       <p>贴账号主页链接，或告诉教练想参考哪个方向。发送可能查询公开资料并消耗积分。只按查到的记录计数。</p>
       {result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
         {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
       <ResearchSessionPanel {...input} tablePlaced handlesReadError disabled={disabled || failed || rereading} settledTurns={log.messages.length}
-        onShortfallStored={remember} onSend={(_, __, id) => { if (id) remember(id); }} />
+        afterCard={target ? { id: target.card.cardId, content: actions } : undefined}
+        onShortfallStored={remember} onSend={(_, __, id, cardId) => { if (id) remember(id, cardId); }} />
+      {!target && actions}
       {compact && verified
         ? <details><summary>回看对标数据与来源</summary>{table}</details>
         : table}
-      <div className={s.panel}>
-        {reading && <ChoiceReadNotice saved={!!latest?.savedHere && waiting}
-          failed={failed && !rereading && !cards.isFetching && !status.isFetching}
-          reread={async () => {
-            setRereading(true);
-            try { await Promise.all([cards.refetch(), status.refetch()]); }
-            finally { setRereading(false); }
-          }} />}
-        {suggestion && <p>{suggestion.text}</p>}
-        {suggestion && <button type="button" disabled={disabled || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
-          const current = readLatest(key);
-          if (current && (current.step !== step || current.id !== suggestion.id)) {
-            setLatest(current);
-            return;
-          }
-          session.send(suggestion.text, undefined, 'ask', suggestion.id);
-        }}>将选择发给教练 · 消耗积分</button>}
-        {active && session.blocked && session.live?.choice && <SendStatus session={session} loading={!!loading} retryDisabled={reading} />}
-        {continuation && <button type="button" disabled={disabled || round.isFetching || reading || !!suggestion}
-          onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}
-      </div>
+      {active && session.blocked && session.live?.choice && <div className={s.panel}>
+        <SendStatus session={session} loading={!!loading} retryDisabled={reading} />
+      </div>}
     </section>
     <Notes session={session} confirmBlocked={!verified || !active} verify={verify} />
   </>;
