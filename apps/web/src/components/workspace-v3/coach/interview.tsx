@@ -85,7 +85,7 @@ export function Dialogue({ session }: { session: Session }) {
   </div>;
 }
 
-export function SendStatus({ session, loading = false }: { session: Session; loading?: boolean }) {
+export function SendStatus({ session, loading = false, retryDisabled = false }: { session: Session; loading?: boolean; retryDisabled?: boolean }) {
   const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
   const atCard = blocked && live?.choice;
@@ -120,7 +120,7 @@ export function SendStatus({ session, loading = false }: { session: Session; loa
   return (
     <div ref={notice} id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem}
-      {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy}>
+      {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy || retryDisabled}>
         {retryChoice ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>

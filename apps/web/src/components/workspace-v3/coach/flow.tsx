@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useIsFetching, useIsMutating } from '@tanstack/react-query';
 import { getMutationKey, getQueryKey } from '@trpc/react-query';
-import { choiceForStep, readLatest, rememberLatest, type Choice } from './choice';
+import { choiceForStep, readLatest, rememberLatest, type Choice, type Latest } from './choice';
 import { trpc } from '@/trpc/client';
 import { ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/research/research-session';
 import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
@@ -94,22 +94,37 @@ function Corrections({ session }: { session: Session }) {
     </section>);
 }
 
+function ChoiceReadNotice({ saved, failed, reread }: { saved: boolean; failed: boolean; reread: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const prefix = saved ? '选择已保存，' : '';
+  if (failed) return <>
+    <p role="alert">{prefix}暂时没读到最新内容。重新读取不会发送消息，也不扣积分。</p>
+    <button type="button" onClick={() => { setSlow(true); reread(); }}>重新读取</button>
+  </>;
+  return slow ? <p role="status">{prefix}正在读取最新内容…</p> : null;
+}
+
 function Research({ identity, session, minimum, active, verified, compact, verify }: {
   identity: Identity; verify: () => Promise<boolean>;
   session: Session; minimum: number; active: boolean; verified: boolean; compact: boolean;
 }) {
   const { draft, log } = session.data!;
   const input = { sessionId: draft.sessionId };
+  const [rereading, setRereading] = useState(false);
   const status = trpc.research.shortfall.useQuery(input, { staleTime: 0, retry: false });
   const round = trpc.research.unfinishedRound.useQuery(input, { staleTime: 0, retry: false });
   const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
   const step = compact ? 3 : 2;
   const { actor, businessId, draftId, sessionId, roundId } = identity;
   const key = ['coach-choice', actor, businessId, draftId, sessionId, roundId].join(':');
-  const [latest, setLatest] = useState(() => readLatest(key));
+  const [latest, setLatest] = useState<(Latest & { savedHere?: boolean }) | null>(() => readLatest(key));
   const remember = (id: string) => {
     const record = { id, step } as const;
-    setLatest(record);
+    setLatest({ ...record, savedHere: true });
     rememberLatest(key, record);
   };
   const utils = trpc.useUtils();
@@ -134,24 +149,34 @@ function Research({ identity, session, minimum, active, verified, compact, verif
     kind: shortage.choice, id: shortage.confirmationId,
     text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified),
   });
-  const suggestion = result && cards.isFetchedAfterMount && !cards.isError
+  const failed = cards.isError || status.isError || cards.isPaused || status.isPaused;
+  const waiting = latest?.step === step && !log.choiceSent(latest.id) && !choices.some(c => c.id === latest.id);
+  // Keep verified choices stable during background refreshes. A new receipt needs its own server data.
+  const reading = rereading || failed || !cards.isFetchedAfterMount || !result || (waiting && (cards.isFetching || status.isFetching));
+  const suggestion = !reading && result
     ? choiceForStep(choices, latest, step, result.qualified >= minimum, log.choiceSent, session.blocked) : undefined;
   const disabled = !active || session.disabled || !!session.edit;
-  const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
+  const table = <ResearchSessionBenchmarks {...input} handlesReadError disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
   return <>
     <section id="coach-sources" className={s.research} aria-label="对标来源">
       <h3>平台对标</h3>
       <p>贴账号主页链接，或告诉教练想参考哪个方向。发送可能查询公开资料并消耗积分。只按查到的记录计数。</p>
-      {status.isError ? <p role="alert">暂时读不到对标记录。<button onClick={() => void status.refetch()}>重新核对</button></p>
-        : result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
-          {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
-      <ResearchSessionPanel {...input} tablePlaced disabled={disabled} settledTurns={log.messages.length}
+      {result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
+        {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
+      <ResearchSessionPanel {...input} tablePlaced handlesReadError disabled={disabled || failed || rereading} settledTurns={log.messages.length}
         onShortfallStored={remember} onSend={(_, __, id) => { if (id) remember(id); }} />
       {compact && verified
         ? <details><summary>回看对标数据与来源</summary>{table}</details>
         : table}
       <div className={s.panel}>
+        {reading && <ChoiceReadNotice saved={!!latest?.savedHere && waiting}
+          failed={failed && !rereading && !cards.isFetching && !status.isFetching}
+          reread={async () => {
+            setRereading(true);
+            try { await Promise.all([cards.refetch(), status.refetch()]); }
+            finally { setRereading(false); }
+          }} />}
         {suggestion && <p>{suggestion.text}</p>}
         {suggestion && <button type="button" disabled={disabled || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
           const current = readLatest(key);
@@ -161,8 +186,8 @@ function Research({ identity, session, minimum, active, verified, compact, verif
           }
           session.send(suggestion.text, undefined, 'ask', suggestion.id);
         }}>将选择发给教练 · 消耗积分</button>}
-        {active && session.blocked && session.live?.choice && <SendStatus session={session} loading={!!loading} />}
-        {continuation && <button type="button" disabled={disabled || round.isFetching}
+        {active && session.blocked && session.live?.choice && <SendStatus session={session} loading={!!loading} retryDisabled={reading} />}
+        {continuation && <button type="button" disabled={disabled || round.isFetching || reading || !!suggestion}
           onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}
       </div>
     </section>

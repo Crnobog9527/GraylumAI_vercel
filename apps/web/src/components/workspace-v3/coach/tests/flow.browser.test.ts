@@ -31,11 +31,11 @@ const fields=[
 ];
 const titles=['目标','方向','受众','平台','已有条件','参考','时间','诊断','推荐平台','对标发现','定位','账号名称与简介','首月安排','服务'];
 const labels=Object.fromEntries(fields.flatMap(f=>Object.keys(f)).map((k,i)=>[k,titles[i]]));
-const initial=params.has('report')?3:params.has('second')?1:0;
+const initial=params.has('report')?3:params.has('third')?2:params.has('second')?1:0;
 const shared=params.get('shared')?'coach-test:'+params.get('shared'):null;
 const snapshot=()=>JSON.parse((shared?localStorage.getItem(shared):sessionStorage.fixture)||'null');
-let state=snapshot()||{created:!!initial,count:initial,filled:initial,posts:[],confirms:[],messages:[],
-  qualified:initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
+let state=snapshot()||{created:!!initial,count:initial,filled:params.has('ready')?initial+1:initial,posts:[],confirms:[],messages:[],
+  qualified:params.has('unfinished')?0:params.has('ready')?(params.has('short')?1:3):initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
 const save=()=>{sessionStorage.fixture=JSON.stringify(state);if(shared)localStorage.setItem(shared,sessionStorage.fixture)};
 const transaction=fn=>shared?navigator.locks.request(shared,()=>{state=snapshot()||state;return fn()}):fn();
 const data={platforms:[{role:'main',platform:'YouTube'}],topics:[{title:'周末生日蛋糕怎么订',forWhom:'家长',tests:'取货流程'}],
@@ -189,10 +189,18 @@ window.fetch=async (url,init)=>transaction(()=>{
   if(params.has('lost')&&input.kind==='report')throw Error('lost response');
   return new Response([{type:'opened',turnId},{type:'result',turnId,kindResult:{result:'applied'}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
 });
+if(params.has('ready'))save();
+const readCounts={cards:0,shortfall:0};
 const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,init)=>{
   const u=new URL(url,location.href);
   if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
   const path=u.pathname.split('.').pop();
+  if(params.has('rejectchoice')&&['confirmCard','chooseShortfall'].includes(path))throw Error('confirmation rejected');
+  if(['cards','shortfall'].includes(path)&&(params.get('read')===path||params.get('read')==='both')
+    &&(params.has('initial')||(path==='cards'?state.keyword:state.choice))){
+    if(params.has('slow'))await new Promise(r=>setTimeout(r,1800));
+    if(++readCounts[path]<=Number(params.get('fail')))throw Error('research read unavailable');
+  }
   if(params.has('layoutlag')&&['benchmarks','cards'].includes(path))await new Promise(r=>setTimeout(r,620));
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
   const result=await transaction(()=>api(path,JSON.parse(init.body||u.searchParams.get('input')||'null')));
@@ -1059,3 +1067,117 @@ it('keeps the latest choice when a previous shortfall read finishes late',async(
     await ui(pay(p).locator('..')).toContainText(/我确认了这些关键词/);
   }finally{await close()}
 },20000);
+
+const reread=(p:Page)=>p.locator('#coach-sources').getByRole('button',{name:'重新读取'});
+const readNotice=(p:Page)=>p.locator('#coach-sources').getByText(/选择已保存，暂时没读到最新内容/);
+for(const width of [390,1280])for(const step of ['second','third'])for(const kind of ['cards','shortfall']){
+  it('choice read restores the confirmed '+kind+' on '+step+' at '+width,async()=>{
+    const count=step==='second'?1:3;
+    const keywords=kind==='cards';
+    const {page:p,close}=await start(width,'?'+step+'&ready&'+(keywords?'keywords':'short')+'&read='+kind+'&fail='+count);
+    try{
+      await button(p,keywords?/确认关键词/:/确认选择/).click();
+      for(let i=0;i<count;i++){
+        await ui(readNotice(p)).toBeVisible({timeout:2500});
+        await ui(reread(p)).toBeEnabled();
+        await ui(pay(p)).toHaveCount(0);
+        await reread(p).click();
+      }
+      await ui(pay(p)).toBeEnabled();
+      await ui(pay(p).locator('..')).toContainText(keywords?'我确认了这些关键词':'我选择继续找对标账号');
+      expect((await state(p)).posts).toHaveLength(0);
+      await pay(p).click();
+      await sentOnce(p,'');
+      expect((await state(p)).posts).toHaveLength(1);
+    }finally{await close();}
+  },20000);
+}
+for(const read of ['cards','shortfall','both'])it('choice read on first entry has a neutral recovery for '+read,async()=>{
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&initial&fail=1&read='+read);
+  try{
+    await ui(reread(p)).toBeEnabled({timeout:2500});
+    await ui(p.locator('#coach-sources')).not.toContainText('选择已保存');
+    await reread(p).click();
+    await ui(button(p,/确认关键词/)).toBeEnabled();
+    await ui(button(p,/确认选择/)).toBeEnabled();
+    await ui(reread(p)).toHaveCount(0);
+    expect((await state(p)).posts).toHaveLength(0);
+  }finally{await close();}
+});
+for(const kind of ['cards','shortfall'])it('choice read shows progress only on slow reads and never offers the previous choice for '+kind,async()=>{
+  const keywords=kind==='cards';
+  const {page:p,close}=await start(390,'?second&ready&keywords&short&read='+kind+'&slow&fail=1');
+  try{
+    await button(p,keywords?/确认选择/:/确认关键词/).click();
+    await ui(pay(p)).toBeEnabled();
+    await button(p,keywords?/确认关键词/:/确认选择/).click();
+    await ui(p.getByText(/选择已保存，正在读取最新内容/)).toBeVisible({timeout:1400});
+    await ui(pay(p)).toHaveCount(0);
+    await ui(readNotice(p)).toBeVisible();
+    await ui(pay(p)).toHaveCount(0);
+    await reread(p).click();
+    await ui(p.getByText(/正在读取最新内容/)).toBeVisible();
+    await ui(pay(p)).toBeEnabled();
+    await ui(pay(p).locator('..')).toContainText(keywords?'我确认了这些关键词':'我选择继续找对标账号');
+    expect((await state(p)).posts).toHaveLength(0);
+  }finally{await close();}
+},18000);
+for(const label of [/确认关键词/,/确认选择/])it('choice read never claims a rejected confirmation was saved '+label,async()=>{
+  const {page:p,close}=await start(1280,'?second&ready&keywords&short&rejectchoice');
+  try{
+    await button(p,label).click();
+    await ui(p.getByText(/确认没有成功/)).toBeVisible();
+    await ui(p.locator('#coach-sources')).not.toContainText('选择已保存');
+    await ui(pay(p)).toHaveCount(0);
+  }finally{await close();}
+});
+
+it('choice read does not flash a loading notice on an immediate response',async()=>{
+  const {page:p,close}=await start(390,'?second&ready&short');
+  try{
+    await ui(button(p,/确认选择/)).toBeEnabled();
+    await p.evaluate(()=>{
+      new MutationObserver(()=>{
+        if(document.querySelector('#coach-sources')?.textContent?.includes('正在读取最新内容'))
+          document.body.dataset.flashed='true';
+      }).observe(document.body,{childList:true,subtree:true,characterData:true});
+    });
+    await button(p,/确认选择/).click();
+    await ui(pay(p)).toBeEnabled();
+    expect(await p.locator('body').getAttribute('data-flashed')).toBeNull();
+  }finally{await close();}
+});
+
+it('choice read after reload never pays or unlocks a pending retry on unverified data',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardunknown');
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    const before=(await state(p)).posts;
+    await p.goto(p.url()+'&initial&read=shortfall&fail=1');
+    await ui(reread(p)).toBeEnabled();
+    await ui(retry(p)).toBeDisabled();
+    await ui(pay(p)).toHaveCount(0);
+    await reread(p).click();
+    await ui(retry(p)).toBeEnabled();
+    await ui(p.locator('#coach-sources button:enabled').filter({hasText:'消耗积分'})).toHaveCount(1);
+    expect((await state(p)).posts).toEqual(before);
+    await retry(p).click();
+    await sentOnce(p);
+  }finally{await close();}
+},20000);
+
+it('choice read keeps the paid action unique while a search can also continue',async()=>{
+  const {page:p,close}=await start(390,'?second&ready&unfinished&keywords&read=cards&fail=1');
+  try{
+    await ui(button(p,/继续搜索对标账号/)).toBeEnabled();
+    await button(p,/确认关键词/).click();
+    const charges=p.locator('#coach-sources button:enabled').filter({hasText:'消耗积分'});
+    await ui(reread(p)).toBeEnabled();
+    expect(await charges.count()).toBe(0);
+    await reread(p).click();
+    await ui(pay(p)).toBeEnabled();
+    expect(await charges.count()).toBe(1);
+  }finally{await close();}
+});

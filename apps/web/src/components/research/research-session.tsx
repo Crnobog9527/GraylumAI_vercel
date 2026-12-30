@@ -67,12 +67,16 @@ export function useResearchCalls(sessionId: string | null | undefined) {
   return { observe, of, continuation, panel: { continuation, autoContinue } };
 }
 
+// All observers of these two queries must agree when the host provides manual recovery.
+const choiceReadOptions = (manual?: boolean) => manual ? { staleTime: 30_000, retry: false } : { staleTime: 30_000 };
+
 /**
  * The session's selection cards in the conversation (plan §1.6), oldest first: confirmed ones as a read-only echo,
  * open ones to answer. Each card is confirmed once through `research.confirmCard`; `onConfirmed` then lets the
  * page continue the conversation. Renders nothing while the session has no cards.
  */
-export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
+export function ResearchSessionCards({ sessionId, disabled, onConfirmed, handlesReadError }: {
+  handlesReadError?: boolean;
   sessionId: string;
   /**
    * The conversation cannot take an answer right now: a reply is running, the draft is read-only, or another step
@@ -82,11 +86,11 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
   onConfirmed?: (confirmation: CardConfirmation) => void;
 }) {
   const utils = trpc.useUtils();
-  const cards = trpc.research.cards.useQuery({ sessionId }, { staleTime: 30_000 });
+  const cards = trpc.research.cards.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const confirm = trpc.research.confirmCard.useMutation();
   const rows = toSessionCards((cards.data?.items ?? []) as StoredCard[]);
   if (rows.length === 0) {
-    return cards.error ? <p role="alert" className={styles.problem}>选择卡没有读到，请刷新页面再试。</p> : null;
+    return cards.error && !handlesReadError ? <p role="alert" className={styles.problem}>选择卡没有读到，请刷新页面再试。</p> : null;
   }
   const submit = async (cardId: string, submission: KeywordSubmission | CandidateSubmission) => {
     const confirmation = await confirm.mutateAsync({ cardId, ...submission }) as CardConfirmation;
@@ -109,7 +113,8 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
  * This session's benchmark table (plan §1.4) under the conversation, from `research.benchmarks`; nothing until the
  * first account is fetched. Says how many qualified benchmarks the positioning report still needs.
  */
-export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note, interactiveSources }: {
+export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note, interactiveSources, handlesReadError }: {
+  handlesReadError?: boolean;
   interactiveSources?: boolean;
   note?: string;
   sessionId: string;
@@ -131,7 +136,7 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
     const timer = setTimeout(() => setLock("idle"), REFRESH_LOCK_MS);
     return () => clearTimeout(timer);
   }, [lock, disabled]);
-  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, { staleTime: 30_000 });
+  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const { rows, fetchedAt } = toBenchmarkRows((table.data?.items ?? []) as StoredBenchmark[]);
   if (rows.length === 0) return table.error ? <p role="alert" className={styles.problem}>对标表没有读到，请刷新页面再试。</p> : null;
   const qualified = rows.filter(row => row.qualified).length;
@@ -162,14 +167,15 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
  * The shortfall choice card (0320), once the host offered it. The choice is stored once; `onChosen` then lets the
  * page tell the coach what the user picked.
  */
-export function ResearchShortfallCard({ sessionId, disabled, onChosen, onStored }: {
+export function ResearchShortfallCard({ sessionId, disabled, onChosen, onStored, handlesReadError }: {
+  handlesReadError?: boolean;
   sessionId: string;
   disabled: boolean;
   onStored?: (id: string) => void;
   onChosen?: (choice: ShortfallChoice, qualified: number, id: string) => void;
 }) {
   const utils = trpc.useUtils();
-  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, { staleTime: 30_000 });
+  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const choose = trpc.research.chooseShortfall.useMutation();
   const card = shortfall.data?.card as ShortfallCard | null | undefined;
   if (!card) return null;
@@ -279,7 +285,7 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
       <ResearchSessionCards {...props} onConfirmed={confirmation => {
         void onSend(researchConfirmedInput(confirmation), undefined, confirmation.confirmationId);
       }}/>
-      <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
+      <ResearchShortfallCard sessionId={sessionId} handlesReadError={props.handlesReadError} disabled={Boolean(props.disabled)}
         onStored={onShortfallStored}
         onChosen={onShortfallStored ? undefined : (choice, qualified, id) => {
           void onSend(shortfallChoiceInput(choice, qualified), undefined, id);
