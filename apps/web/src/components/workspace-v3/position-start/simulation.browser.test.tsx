@@ -41,12 +41,16 @@ const client = `
   const summary = () => ({...window.testSummary, brands:[...window.testSummary.brands,
     {id:destination, name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'}]});
   const landing = {
+    user:{getUserProfile:{getData:()=>({id:'u1'})}},
     client:{workspaceV3:{summary:{query:async () => {
       if (opts.has('lostSummary') && !window.reconnected) throw Error('offline');
       return summary();
-    }}},opc:{businesses:{query:async () => [published]}}},
-    workspaceV3:{summary:{setData:(_, value) => {window.testSummary=value;}}},
-    businesses:{setData:(_, rows) => {trpc.opc.businesses.useQuery=()=>answer(rows);}},
+    }}},opc:{businesses:{query:async () => [published]},read:{query:async () => {
+      if (opts.has('offline') && !window.retried) { window.retried=true; throw Error('offline'); }
+      return draft;
+    }}}},
+    workspaceV3:{summary:{cancel:async()=>{},setData:(_, value) => {window.testSummary=value;}}},
+    businesses:{cancel:async()=>{},setData:(_, rows) => {trpc.opc.businesses.useQuery=()=>answer(rows);}},
   };
   if (opts.get('business') === 'brand') {
     landing.workspaceV3.summary.setData(null, summary());
@@ -55,17 +59,14 @@ const client = `
   }
   const summaryRead = trpc.growth.summary.useQuery;
   trpc.growth.summary.useQuery = input => answer({...summaryRead(input).data,asOf:'2026-12-27T12:00:00Z'});
-  let lostRead = false;
+
   trpc.opc.read = {useQuery: () => ({
-    isError: useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => lostRead),
     ...answer(useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => draft)),
     refetch: async () => {
       window.positionReads = (window.positionReads || 0) + 1;
-      lostRead = opts.has('offline') && writes.length === 1 && !window.retried;
-      if (lostRead) window.retried = true;
       if (opts.has('changed')) states['step-0'].version++;
       readers.forEach(fn => fn());
-      return { ...answer(draft), isError: lostRead };
+      return answer(draft);
     },
   })};
   trpc.useUtils = () => ({...landing,opc:{businesses:landing.businesses,read:{
@@ -84,7 +85,6 @@ const client = `
   }})};
   trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
-    if (opts.has('offline') && writes.length === 1) return {accepted:true};
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     sessionStorage.submitted = JSON.stringify(writes);
@@ -243,9 +243,14 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await ui(dialog).toContainText('存进资料库，之后的选题都按它来');
     await ui(dialog).toContainText('第一个月先按 YouTube 安排');
     await button('确定定稿').click();
-    await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
-    await ui(button('确定定稿')).toBeFocused();
-    await button('确定定稿').click();
+    if (flag === 'retry') {
+      await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
+      await ui(button('确定定稿')).toBeFocused();
+      await button('确定定稿').click();
+    } else {
+      await ui(page.getByRole('alert')).toContainText('已定稿');
+      await button('重试').click();
+    }
     await ui(button('确认目标，预览计划')).toBeVisible();
     await ui(page.getByText('模拟')).toBeVisible();
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
@@ -255,8 +260,8 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await ui(progress.locator('[aria-current=step]')).toHaveText('定稿');
     await ui(page.locator('[data-phase=active] b').first()).toHaveText('第一个月');
     const sent = await writes(page);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toEqual(sent[0]);
+    expect(sent).toHaveLength(flag === 'retry' ? 2 : 1);
+    if (flag === 'retry') expect(sent[1]).toEqual(sent[0]);
     expect(sent[0]).toEqual({ action:'publish', projectId:'project', roundId:'round', requestId: expect.any(String),
       expectedSteps:{'step-0':{version:3,reviewVersion:0}, 'step-1':{version:4,reviewVersion:1}, 'step-2':{version:5,reviewVersion:2}} });
     expect(errors).toEqual([]);

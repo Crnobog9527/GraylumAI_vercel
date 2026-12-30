@@ -1,13 +1,14 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
-import { AccountReads } from '../account-reads';
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useGoalTarget } from './goal-target';
+import { AccountReads, useGoalReads } from '../account-reads';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { trpc } from '@/trpc/client';
 import type { DraftData } from './confirmation';
 import { localPosition, simulationPreview, supportsSimulatedPlan } from './simulation';
 import { workspaceHistory } from '../workspace-history';
-import { workspaceHref } from '../workspace-url';
+import { workspaceHref, WORKSPACE_PATH } from '../workspace-url';
 import s from './position.module.css';
 import { localNodes, localResults, PositionCanvas } from './canvas';
 
@@ -22,6 +23,7 @@ type Props = {
 export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, readProblem,
   form, coach, editing, editPlatform, editFirst }: Props) {
   const account = useContext(AccountReads);
+  const { open } = useGoalTarget();
   // Recovery can start a draft for a different account. Check that new entry independently.
   const shared = !goToGoals && account?.grant;
   const standalone = trpc.firstLoop.access.useQuery(undefined, {
@@ -49,7 +51,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     if (account && !['pro', 'gold'].includes(account.membership.data?.level ?? '')) {
       return <p>订阅后可继续制定计划。</p>;
     }
-    return localPosition(draft) ? <OpenGoals businessId={businessId} /> : <p>未能读取完整定位，请刷新重试。</p>;
+    return localPosition(draft) ? <Published actor={actor} businessId={businessId} draft={draft} /> : <p>未能读取完整定位，请刷新重试。</p>;
   }
   const preview = simulationPreview(draft);
   const unsupported = preview && !supportsSimulatedPlan(preview.facts.platform);
@@ -78,9 +80,8 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       const id = request.current?.signature === review.signature ? request.current.requestId : crypto.randomUUID();
       request.current = { signature: review.signature, requestId: id };
       await write.mutateAsync({ ...review.command, requestId: id });
-      const saved = await refresh();
-      if (!saved || saved.draftId !== draft.draftId || saved.snapshot.state !== 'published') throw new Error('UNCONFIRMED');
-      close();
+      // The server acknowledged publication. Even the first verification read is now read-only.
+      open({ actor, businessId, draftId: draft.draftId, roundId: draft.roundId });
     } catch {
       notify('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
       requestAnimationFrame(() => submit.current?.focus());
@@ -132,33 +133,61 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   </>} />;
 }
 
-// Also covers a committed publish whose response was lost. Re-enter through the fresh brand summary.
-function OpenGoals({ businessId }: { businessId: string }) {
+// A read may discover a previously committed publish whose response was lost.
+function Published({ actor, businessId, draft }: Pick<Props, 'actor' | 'businessId' | 'draft'>) {
+  const { open } = useGoalTarget();
+  useLayoutEffect(() => {
+    open({ actor, businessId, draftId: draft.draftId, roundId: draft.roundId });
+  }, [open, actor, businessId, draft.draftId, draft.roundId]);
+  return <p role="status">正在打开首月目标…</p>;
+}
+
+export function OpeningGoals({ children }: { children: ReactNode }) {
+  const { target, update } = useGoalTarget();
+  const { profile } = useGoalReads();
+  const owner = profile.data?.id;
   const utils = trpc.useUtils();
-  const [attempt, retry] = useState(0);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!target || !owner) return;
+    const { businessId, actor, draftId, roundId, origin } = target;
+    if (actor !== owner) return update(target, 'clear');
+    if (target.failed) return;
     let active = true;
-    async function open() {
+    const current = () => active && location.pathname === WORKSPACE_PATH && location.search === origin
+      && utils.user.getUserProfile.getData()?.id === actor;
+    async function read() {
+      if (!target) return;
       try {
         if (!navigator.onLine) throw new Error('OFFLINE');
-        const [summary, brands] = await Promise.all([
-          utils.client.workspaceV3.summary.query(), utils.client.opc.businesses.query(),
+        const input = { draftId };
+        const [summary, brands, saved] = await Promise.all([
+          utils.client.workspaceV3.summary.query(), utils.client.opc.businesses.query(), utils.client.opc.read.query(input),
         ]);
-        if (!active) return;
-        if (!summary.brands.some(b => b.id === businessId)
-          || !brands.some(b => b.businessId === businessId && b.currentSourceVersionId)) throw new Error('NOT_READY');
+        if (!current()) return;
+        const brand = brands.find(b => b.businessId === businessId && !b.isArchived);
+        if (!summary.brands.some(b => b.id === businessId) || !brand?.currentSourceVersionId
+          || !brand.drafts.some(d => d.draftId === draftId) || saved.draftId !== draftId || saved.roundId !== roundId
+          || !localPosition(saved) || !saved.report?.available || saved.report.id !== brand.currentSourceVersionId) {
+          throw new Error('NOT_READY');
+        }
+        // The direct reads bypass the cache. Retire any older observer reads before
+        // committing the verified set, including refreshes started during reconnect.
+        await Promise.all([utils.workspaceV3.summary.cancel(), utils.opc.businesses.cancel(), utils.opc.read.cancel(input)]);
+        if (!current()) return;
+        utils.opc.read.setData(input, saved);
         utils.opc.businesses.setData(undefined, brands);
         utils.workspaceV3.summary.setData(undefined, summary);
         workspaceHistory.replace(workspaceHref({ businessId, tab: 'goals', platform: 'all' }), { keepOrigin: false });
+        update(target, 'clear');
       } catch {
-        if (active) setFailed(true);
+        if (active) update(target, 'failed');
       }
     }
-    void open();
+    void read();
     return () => { active = false; };
-  }, [businessId, attempt, utils]);
-  if (failed) return <p role="alert" className={`${s.recovery} ${s.actions}`}>已定稿，暂时无法打开首月目标。
-    <button className={s.primary} type="button" onClick={() => { setFailed(false); retry(n => n + 1); }}>重试</button></p>;
+  }, [target, owner, utils, update]);
+  if (!target || owner !== target.actor) return children;
+  if (target.failed) return <p role="alert" className={`${s.recovery} ${s.actions}`}>已定稿，暂时无法打开首月目标。
+    <button className={s.primary} type="button" onClick={() => update(target, 'retry')}>重试</button></p>;
   return <p role="status">正在打开首月目标…</p>;
 }

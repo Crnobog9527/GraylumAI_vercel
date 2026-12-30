@@ -21,6 +21,7 @@ import { BottomTabs } from './bottom-tabs';
 import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
+import { OpeningGoals } from './position-start/simulation-panel';
 import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { WritingCanvas } from './writing';
@@ -111,8 +112,8 @@ function DayWorkspace({ children, ...props }: {
 
 function LoopPage(props: LoopPageProps) {
   switch (props.view.tab) {
-    case 'goals': return props.readOnly && !props.facts.stage
-      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
+    case 'goals': return <OpeningGoals>{props.readOnly && !props.facts.stage
+      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />}</OpeningGoals>;
     case 'topics':
     case 'works': return <WritingCanvas {...props} />;
     case 'schedule':
@@ -228,7 +229,8 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
       {view
         ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
         : <div className={styles.body}><Sidebar />
-          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1><PositionStart /></main></div>
+          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1>
+            <OpeningGoals><PositionStart /></OpeningGoals></main></div>
         </div>}
       <GlobalMenu chatHref={chatHref} libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
