@@ -233,8 +233,8 @@ export default function LibraryPage(){
    :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>}
   {tab==='directory' ? <>
    <QueryNotice error={library.error} loading={library.isPending} label="资料库" retry={()=>library.refetch()}/>
-   {libraryReady&&<LibraryDirectory businesses={businesses??[]} choose={chooseTab} target={workspaceTarget?.target}
-     report={account=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}/>}
+   <LibraryDirectory businesses={businesses??[]} choose={chooseTab} target={workspaceTarget?.target}
+     report={account=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}/>
   </> : <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
    <button type="button" role="tab" aria-selected={false} onClick={()=>chooseTab('directory')}>全部资料</button>
    <button type="button" role="tab" aria-selected={tab==='topics'} onClick={()=>chooseTab('topics')}>选题与稿件</button>

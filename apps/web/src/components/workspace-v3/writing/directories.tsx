@@ -79,6 +79,8 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
   });
   const shown = works.filter(w => (tab === '全部' || w.statuses.includes(tab)) && w.title.toLowerCase().includes(query.trim().toLowerCase()));
   const weeks = [...new Set(shown.map(w => weekOf(w.slot.plannedOn)))];
+  const currentWeek = weekOf(facts.today);
+  weeks.sort((a,b) => Number(b === currentWeek) - Number(a === currentWeek) || b.localeCompare(a));
   return <>
     {!!pending.length && !page.readOnly && <button className={s.strip} onClick={() => open('topics')}>
       <Lightbulb size={16} /><span>选题池里还有 {pending.length} 条计划待做</span>＋ 新作品 <ChevronRight size={16} /></button>}
@@ -102,7 +104,7 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
       return <section className={s.group} key={week}>
         <h3>{weekLabel(week, facts.today)} <small>{group.length}</small></h3>
         <div className={grid ? s.grid : undefined}>
-        {group.map(({ slot, title, priority, step, progress, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
+        {group.map(({ slot, title, priority, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
           <button className={s.workRow} onClick={() => open('works', slot.id)}>
             <span aria-hidden={!priority} className={s.priority} data-level={priority}
               title={priority ? '今日未完成任务的最高优先级' : '暂无今日优先级'}>
@@ -111,8 +113,7 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
             <b title={title}>{title}</b>
             <span className={s.direction} title={directionOf(slot)}>
               <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
-            <span className={s.progress}><small title="按选题、定稿、发布三步计算，含模拟进度">
-              {progress !== null && Math.round(progress * 100 / 3) + '% '}{step}</small></span>
+            <span className={s.progress}><small>{step}</small></span>
             <Platforms ids={platforms} />
             <time dateTime={slot.plannedOn}>{slot.id.startsWith('work-') ? '创建' : '计划'} {displayDate(slot.plannedOn)}</time>
             <span className={s.tag}>{badge}</span>

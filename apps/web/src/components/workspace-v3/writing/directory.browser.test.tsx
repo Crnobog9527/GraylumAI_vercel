@@ -38,6 +38,9 @@ beforeAll(async () => {
       {workItemId:'a',title:topic.slice(0,120)||'荷花选盆',content:[],sourceAvailable:true},
       {workItemId:'b',title:'清晨浇水',content:[],sourceAvailable:true}
     ]}]}]})};
+    trpc.growth.workCopy = {useQuery:()=>answer({copy:null})};
+    const deny = {useMutation:()=>({mutateAsync:async()=>{throw Error('read only')}})};
+    trpc.growth.saveCopy = trpc.growth.simulateScript = trpc.opc.saveContentManual = deny;
     trpc.growth.simulationReceipt={useQuery:()=>answer({contentVersion:2,copyVersion:1})};
     trpc.growth.decideReview={useMutation:()=>({})};
     trpc.growth.startWork = {useMutation:()=>({})};
@@ -62,7 +65,9 @@ beforeAll(async () => {
   `;
   html = await buildWorkspacePage(client);
   if (process.env.WORKSPACE_V3_SHOTS) {
-    const init = JSON.stringify({ testAccess: { enabled: true }, testSummary: summary });
+    const pottery = { ...brand, id:'e09b7908-9c3d-4009-a393-cdccf4f31515', name:'陶艺',
+      platforms:[{...brand.platforms[0],name:'陶艺',platform:'tiktok'}] };
+    const init = JSON.stringify({ testAccess: { enabled: true }, testSummary: { ...summary, brands:[brand,pottery] } });
     await (await import('node:fs/promises')).writeFile(process.env.WORKSPACE_V3_SHOTS + '/works.html',
       html.replace('<body>', '<body><script>Object.assign(window,' + init + ')</script>'));
   }
@@ -114,8 +119,9 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await shot('works-directory');
     await click(/^网格视图$/);
     await ui(main).toContainText('暂无封面');
-    await ui(main).toContainText('33%');
-    await ui(main).toContainText('100%');
+    await ui(main).not.toContainText(/33%|67%|100%/);
+    const text = await main.innerText();
+    expect(text.indexOf('本周')).toBeLessThan(text.indexOf('上周'));
     expect(await fits()).toBe(true);
     await shot('works-grid');
     await click(/^正在做\s*1$/);
@@ -307,4 +313,16 @@ it('uses the same 80-character direction for the local report and the plan', asy
     await ui(directory.locator('header').last()).toContainText('记录日常陶杯制作');
     expect(errors).toEqual([]);
   } finally { await close(); }
+},15000);
+
+it.each([false,true])('opens the same manuscript from both views (grid %s)', async grid => {
+  const {page,errors,close} = await openTab(browser,html,{summary});
+  try {
+    await page.goto(ORIGIN+'/app/workspace?business=garden&platform=all&tab=works');
+    if (grid) await page.getByLabel('网格视图').click();
+    await page.getByRole('main').getByRole('button',{name:/清晨浇水/}).click();
+    await ui(page.getByRole('button',{name:'全部展开'})).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('slot')).toBe('two');
+    expect(errors).toEqual([]);
+  } finally {await close();}
 },15000);

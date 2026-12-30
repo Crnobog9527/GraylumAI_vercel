@@ -21,7 +21,7 @@ const categories = ['全部', '作品与稿件', '封面和视频', '我的文�
 type Category = typeof categories[number];
 type Row = {
   key: string; category: Category; title: string; date?: string | null; status: string; keywords?: string;
-  platform?: string; direction?: string; preview?: ReactNode; open?: () => void;
+  platforms?: string[]; account?: string; form?: string; direction?: string; preview?: ReactNode; open?: () => void;
 };
 type Cursor = { createdAt: string; operationId: string };
 
@@ -41,8 +41,10 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
   const [direction, filter] = useState('');
   const [status, setStatus] = useState('');
   const [grid, setGrid] = useState(false);
-  const [group, setGroup] = useState(true);
-  const [oldest, sort] = useState(false);
+  const [group, setGroup] = useState('category');
+  const [form, setForm] = useState('');
+  const [date, setDate] = useState('');
+  const [order, sort] = useState('new');
   const [selected, show] = useState('');
   const [cursors, more] = useState<Cursor[]>([]);
   const docs = useLibraryDocuments();
@@ -54,28 +56,44 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
   const current = target && new URL(target, 'https://local.invalid').searchParams.get('business');
   const businessId = businesses.find(b => b.businessId === current)?.businessId;
   const plan = trpc.growth.summary.useQuery({ businessId: businessId ?? '' }, { enabled: !!businessId, retry: false });
-  const directions = new Map((businessId && plan.data?.businessId === businessId && !plan.error ? plan.data.slots : [])
-    .map(slot => [slot.workItemId, slot.direction?.trim()]));
+  const facts = businessId && plan.data?.businessId === businessId ? plan.data : undefined;
+  const slots = facts?.slots ?? [];
+  const directions = new Map(slots.map(slot => [slot.workItemId, slot.direction?.trim()]));
+  const targets = new Map<string, Set<string>>();
+  for (const work of [...slots, ...facts?.independentWorks ?? []]) {
+    if (!work.workItemId) continue;
+    const platforms = targets.get(work.workItemId) ?? new Set<string>();
+    work.platforms?.forEach(p => platforms.add(p));
+    targets.set(work.workItemId, platforms);
+  }
   const rows: Row[] = [];
-  for (const business of businesses) for (const account of business.accounts.filter(accountHasContent)) {
+  for (const business of businesses.filter(b => !current || b.businessId === current)) for (const account of business.accounts.filter(accountHasContent)) {
     const name = account.displayName || account.account;
     if (account.strategyDraftId && account.sourceVersionId) rows.push({
       key: 'report-' + account.projectId, category: '定位报告', title: name + ' · 定位报告',
-      platform: account.platform, status: account.sourceVersion ? '正式 v' + account.sourceVersion : '进行中',
+      platforms: [account.platform], status: account.sourceVersion ? '正式 v' + account.sourceVersion : '进行中',
       open: () => report(account),
     });
     for (const item of account.items) {
       if (item.deleted || item.archived) continue;
       const kind = item.contentType === 'video' ? 'script' : 'brief';
       const latest = item.content.filter(v => v.kind === kind).sort((a,b) => b.version - a.version)[0];
-      const body = item.sourceAvailable && latest?.contentAvailable ? latest.body : null;
+      const body = latest?.contentAvailable ? latest.body : null;
       const state = latest ? latest.status === 'final' ? '已定稿' : '草稿' : '待创作';
+      const planned = targets.get(item.workItemId);
+      const platforms = planned?.size ? [...planned] : [account.platform];
+      const sent = facts?.publications?.filter(p => p.workItemId === item.workItemId && p.state === 'published'
+        && platforms.includes(p.platform) && (!platform || p.platform === platform)) ?? [];
+      const published = sent.some(p => !p.simulated) || (item.publication?.status === 'published'
+        && (!platform || platform === account.platform));
+      const simulated = sent.some(p => p.simulated);
+      const form = ({article:'文章',image_text:'图文',video:'视频稿'} as Record<string,string>)[item.contentType ?? ''];
       rows.push({ key: 'work-' + account.projectId + '-' + item.workItemId, category: '作品与稿件',
-        title: item.title, platform: account.platform, date: item.lastActivityAt ?? item.createdAt,
+        title: item.title, platforms, account: name, form, date: item.lastActivityAt ?? item.createdAt,
         direction: business.businessId === businessId ? directions.get(item.workItemId) : undefined,
-        status: item.publication?.status === 'published' ? '已发布' : state,
+        status: published ? '已发布' : simulated ? '模拟成功' : state,
         keywords: [name, account.account, item.brief, body].join(' '),
-        preview: <><p>{platformName(account.platform)} · {name} · {latest ? '第 ' + latest.version + ' 版' : state}</p>
+        preview: <><p>{platforms.map(p => platformName(p)).join(" · ")} · {name} · {latest ? '第 ' + latest.version + ' 版' : state}</p>
           <p>{body || item.brief || '暂无可预览的稿件'}</p></> });
     }
   }
@@ -86,8 +104,9 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
   }
   const profile = voice.data as VoiceState | undefined;
   const version = profile?.confirmed ?? profile?.latest;
+  const voiceStatus = { generating:'学习中', draft:'待确认', confirmed:'已确认', superseded:'已替换', stale:'已过期', failed:'学习失败' };
   if (!voice.error && version) rows.push({ key: 'voice', category: '我的文风', title: '我的文风 · 第 ' + version.version + ' 版',
-    status: profile?.confirmed ? '已确认' : '未确认', date: version.createdAt,
+    status: voiceStatus[version.status], date: version.createdAt,
     keywords: version.profile?.tone, open: () => choose('voice') });
   for (const entry of toEvidenceEntries(pages.flatMap(page => page.error ? [] : page.data?.items ?? []))) {
     const request = describeRequest(entry.tool, entry.args);
@@ -97,16 +116,32 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       preview: <EvidenceList entries={[entry]}/> });
   }
   const term = query.trim().toLowerCase();
-  const scoped = rows.filter(r => (!platform || r.platform === platform) && (!direction || r.direction === direction)
-    && (!status || r.status === status) && (!term || [r.title, r.direction, r.keywords, r.platform && platformName(r.platform)]
+  const day = (r: Row) => r.date ? new Date(r.date).toLocaleDateString('sv-SE') : '';
+  const scoped = rows.filter(r => (!platform || r.platforms?.includes(platform)) && (!direction || r.direction === direction)
+    && (!form || form === r.form) && (!date || day(r) === date)
+    && (!status || r.status === status) && (!term || [r.title, r.direction, r.keywords, ...r.platforms?.map(p => platformName(p)) ?? []]
       .some(value => value?.toLowerCase().includes(term))));
   const visible = scoped.filter(r => category === '全部' || category === r.category)
-    .sort((a,b) => !a.date ? b.date ? 1 : 0 : !b.date ? -1 : a.date.localeCompare(b.date) * (oldest ? 1 : -1));
+    .sort((a,b) => {
+      if (order === 'name') return a.title.localeCompare(b.title, 'zh');
+      if (!a.date || !b.date) return Number(!!b.date) - Number(!!a.date);
+      return (Date.parse(a.date) - Date.parse(b.date)) * (order === 'old' ? 1 : -1);
+    });
   const active = visible.find(r => r.key === selected);
   const document = docs.documents.find(doc => active?.key === 'doc-' + doc.id && doc.status === 'ready');
   const loading = docs.pending || voice.isPending || pages.some(p => p.isPending) || plan.isLoading;
   const failed = docs.error || voice.error || pages.some(p => p.error) || plan.error;
-  const groups = group && category === '全部' ? categories.slice(1) : [category];
+  const groups = new Map<string, Row[]>();
+  for (const row of visible) {
+    const labels = group === 'platform' ? row.platforms?.map(p => platformName(p)) ?? ['各平台共用']
+      : [group === 'direction' ? row.direction || '未分方向' : group === 'date' ? day(row) || '日期未知'
+        : group === 'category' ? row.category : category];
+    for (const label of labels) {
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label)!.push(row);
+    }
+  }
+  const sections = group === 'category' ? categories.flatMap(c => groups.has(c) ? [[c,groups.get(c)!] as const] : []) : [...groups];
   return <section aria-label="全部资料" className={s.directory}>
     <header><label><Search size={16}/><input type="search" aria-label="搜索资料" placeholder="搜标题、稿件里的话、文件"
       value={query} onChange={e => search(e.target.value)}/></label>
@@ -118,9 +153,9 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       </select>
       <button onClick={() => choose('documents')}>{docs.uploadEnabled ? '上传与管理文档' : '管理文档'}</button>
     </header>
-    <nav aria-label="资料平台">{['', ...new Set(rows.flatMap(r => r.platform ? [r.platform] : []))].map(p =>
+    <nav aria-label="资料平台">{['', ...new Set(rows.flatMap(r => r.platforms ?? []))].map(p =>
       <button key={p} aria-pressed={platform === p} onClick={() => scope(p)}>{p ? platformName(p) : '全部平台'}
-        <small> {p ? rows.filter(r => r.platform === p).length : rows.length}</small></button>)}</nav>
+        <small> {p ? rows.filter(r => r.platforms?.includes(p)).length : rows.length}</small></button>)}</nav>
     <nav aria-label="资料库分类">{categories.map(c => <button key={c} aria-pressed={category === c} onClick={() => select(c)}>
       {c} <small>{scoped.filter(r => c === '全部' || c === r.category).length}</small></button>)}</nav>
     <div className={s.tools}>
@@ -131,17 +166,26 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       <select aria-label="资料状态" value={status} onChange={e => setStatus(e.target.value)}>
         <option value="">全部状态</option>{[...new Set(rows.map(r => r.status))].map(v => <option key={v}>{v}</option>)}
       </select>
-      <select aria-label="分组" value={group ? 'category' : 'none'} onChange={e => setGroup(e.target.value === 'category')}>
+      <select aria-label="作品形式" value={form} onChange={e => setForm(e.target.value)}>
+        <option value="">全部形式</option>{[...new Set(rows.map(r => r.form).filter(Boolean))].map(f => <option key={f}>{f}</option>)}
+      </select>
+      <select aria-label="资料日期" value={date} onChange={e => setDate(e.target.value)}>
+        <option value="">全部日期</option>{[...new Set(rows.map(day).filter(Boolean))].sort().reverse().map(d => <option key={d}>{d}</option>)}
+      </select>
+      <select aria-label="分组" value={group} onChange={e => setGroup(e.target.value)}>
+        <option value="platform">按平台</option><option value="direction">按方向</option><option value="date">按日期</option>
         <option value="category">按分类</option><option value="none">不分组</option>
       </select>
-      <select aria-label="排序" value={oldest ? 'old' : 'new'} onChange={e => sort(e.target.value === 'old')}>
-        <option value="new">最近在前</option><option value="old">最早在前</option>
+      <select aria-label="排序" value={order} onChange={e => sort(e.target.value)}>
+        <option value="new">最近在前</option><option value="old">最早在前</option><option value="name">按名字</option>
       </select>
-      {(query || direction || status || platform || category !== '全部') && <button onClick={() => {
-        search(''); filter(''); setStatus(''); scope(''); select('全部');
+      {(query || date || form || direction || status || platform || category !== '全部') && <button onClick={() => {
+        search(''); filter(''); setDate(''); setForm(''); setStatus(''); scope(''); select('全部');
       }}>清除筛选</button>}
       <span aria-live="polite">{visible.length} 项</span><DirectoryView grid={grid} change={setGrid}/>
     </div>
+    {platform && <p>另有 {rows.filter(r => !r.platforms).length} 份各平台共用的资料。<button onClick={() => scope('')}>显示全部平台</button></p>}
+    {(docs.hasMore || next) && <p>数量与搜索仅含已加载的资料，可在下方继续加载文档或搜索记录。</p>}
     {loading && <p role="status">正在读取资料…</p>}
     {!!failed && <p role="alert">部分资料或方向未能读取，当前仅显示已读取的结果。
       <button onClick={() => {
@@ -152,16 +196,15 @@ export function LibraryDirectory({ businesses, choose, report, target }: Props) 
       }}>重试</button></p>}
     {category === '封面和视频' ? <p>暂无可展示的封面和视频。视频稿在「作品与稿件」中。</p> :
       !loading && !failed && !visible.length && <p>已读取的资料中没有匹配项。</p>}
-    {groups.map(c => {
-      const items = visible.filter(r => c === '全部' || r.category === c);
+    {sections.map(([c,items]) => {
       return !!items.length && <details key={c} open>
         <summary><ChevronDown size={14}/>{c} · {items.length}</summary>
         <div className={grid ? s.grid : s.list}>{items.map(row =>
           <button key={row.key} className={s.row} onClick={() => row.open ? row.open() : show(row.key)}>
             {row.category === '作品与稿件' ? <FileText size={18}/> : <Folder size={18}/>}
-            <strong>{row.title}<small>{row.direction}</small></strong>
-            <span>{row.status}</span><span>{row.platform && platformName(row.platform)}</span>
-            <time>{row.date?.slice(0,10)}</time>
+            <strong>{row.title}<small>{[row.account, row.direction, row.form].filter(Boolean).join(' · ')}</small></strong>
+            <span>{row.status}</span><span>{row.platforms?.map(p => platformName(p)).join(' · ')}</span>
+            <time>{day(row)}</time>
           </button>)}</div>
       </details>;
     })}

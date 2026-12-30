@@ -29,14 +29,22 @@ beforeAll(async () => {
       export const trpc={
         useUtils:()=>({}), useQueries:()=>[read({items:[]})],
         workspaceV3:{summary:{useQuery:()=>({...read({brands:[{id,platforms:[{platform:'x'},{platform:'tiktok'}]}]}),isFetchedAfterMount:true})}},
-        growth:{summary:{useQuery:()=>read({businessId:id,slots:[{workItemId:'a',direction:'手作'}]})}},
+        growth:{summary:{useQuery:()=>read({businessId:id,slots:[{workItemId:'a',direction:'手作',platforms:['x','tiktok']}],
+          publications:[{workItemId:'a',state:'published',platform:'tiktok',simulated:false}]})}},
         voice:{state:{useQuery:()=>read({})}},
-        library:{list:{useQuery:()=>read({documents:[{id:'doc',filename:'陶艺手册.pdf',status:'ready'}]})},delete:write,setPurpose:write},
+        library:{directory:{useQuery:()=>read([{ordinal:0,title:'第 1 页'}])},
+          segments:{useQuery:()=>read([{ordinal:0,title:'第 1 页',body:'陶泥揉制步骤'}])},list:{useQuery:()=>read({documents:[{id:'doc',filename:'陶艺手册.pdf',status:'ready'}]})},delete:write,setPurpose:write},
         opc:{library:{useQuery(){
         const [value,set]=useState(item);
         window.refresh=()=>set({...item,revision:2,title:'新题',brief:'新简报',day:'2025-02-02',contentType:'image_text',
           publication:{revision:2,status:'published',publishedDate:'2025-02-03',plannedDate:'2025-02-02',publishedVersion:1}});
-        return read({businesses:[{businessId:id,accounts:[{projectId:'p',account:'陶艺',platform:'x',items:[value]}]}]});
+        const [failed,fail]=useState(false);
+        window.failRead=()=>fail(true);
+        const view=location.search.includes('returnTo');
+        const data=read({businesses:[{businessId:id,accounts:[{projectId:'p',account:'陶艺',platform:'x',
+          items:[view?{...value,sourceAvailable:false,lastActivityAt:'2026-12-29T17:30:00Z'}:value]}]},
+          ...(view?[{businessId:'other',accounts:[{projectId:'q',account:'烘焙',platform:'x',items:[{...value,title:'别的品牌'}]}]}]:[])]});
+        return failed?{...data,isSuccess:false,error:{message:'server unavailable'}}:data;
       }},list:{useQuery:()=>read({drafts:[]})},editLibrary:write,publicationUiChange:write,saveContentManual:write},
       fusionReview:{versionMarks:{useQuery:()=>read({})}}};`,
   };
@@ -115,7 +123,7 @@ it.each([['publication',false],['topic',false],['publication',true],['topic',tru
 },30000);
 
 it.each([390,1440])('filters the same library in both views without changing the return link at %i',async width=>{
-  const page=await browser.newPage({viewport:{width,height:900}});
+  const page=await browser.newPage({viewport:{width,height:900},timezoneId:'Asia/Shanghai'});
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(3000);
@@ -128,11 +136,24 @@ it.each([390,1440])('filters the same library in both views without changing the
     const dir=page.getByRole('region',{name:'全部资料'});
     await ui(dir).toContainText('陶艺手册.pdf');
     if(process.env.WORKSPACE_V3_SHOTS) await page.screenshot({path:process.env.WORKSPACE_V3_SHOTS+'/library-'+width+'.png'});
+    await ui(dir).not.toContainText('别的品牌');
+    await ui(dir.getByRole('button',{name:/旧题/})).toContainText('2026-12-30');
+    await dir.getByRole('button',{name:/陶艺手册/}).click();
+    await ui(page.getByRole('dialog')).toContainText('陶泥揉制步骤');
+    await page.keyboard.press('Escape');
+    await dir.getByRole('button',{name:/^TikTok/}).click();
+    await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已发布');
     await dir.getByLabel('搜索资料').fill('正文');
     await ui(dir).not.toContainText('陶艺手册.pdf');
     await dir.getByLabel('内容方向').selectOption('手作');
+    await dir.getByLabel('作品形式').selectOption('文章');
+    await dir.getByLabel('分组').selectOption('direction');
+    await dir.getByLabel('排序').selectOption('name');
     await dir.getByLabel('网格视图').click();
     await dir.getByRole('button',{name:/旧题/}).click();
+    await ui(page.getByRole('dialog')).toContainText('正文');
+    await page.evaluate('window.failRead()');
+    await ui(page.getByText(/现有资料不会因此消失/)).toBeVisible();
     await ui(page.getByRole('dialog')).toContainText('正文');
     await page.getByText('关闭',{exact:true}).click();
     await dir.getByRole('button',{name:/封面和视频/}).click();
