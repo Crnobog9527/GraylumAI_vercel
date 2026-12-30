@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OPENING_INPUT, openingRequestId, nextChoiceAttempt } from '@repo/api/src/shared/opcQuestions';
 import { editedValue, fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
+import { sendReason } from './send-notices';
 import { statusOf } from '@/trpc/read-retry';
 import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
@@ -20,44 +21,19 @@ const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
 const checking = '正在核对保存结果…';
 const waiting = '教练在回复…';
-function cardReason(code: string, opened: boolean) {
-  if (code.includes('LINK')) return '暂时无法查询这个链接。请核对账号主页链接后再试。';
-  if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。请稍后重试，或先核对已有资料。';
-  if (code === 'TURN_LIMIT_UNAVAILABLE') return '暂时查不到剩余额度。请稍后重试。';
-  if (code.includes('RATE_LIMIT')) return '发送太频繁，已达限额。请先核对已有资料，等限额恢复后再试。';
-  if (code.includes('LOSS') || code.includes('LIMIT')) return '服务用量已达上限。请先核对已有资料，等额度恢复后再试。';
-  if (code === 'TURN_CREDIT_ACCOUNT_REVIEW') return '积分账户需要核对。请联系支持人员。';
-  if (code.includes('CREDIT')) return '积分不足。请查看积分余额，补足后再试。';
-  if (code.includes('ANSWER')) return '提问卡已失效。请查看最新对话后重新回答。';
-  if (code === 'TURN_SESSION_BUSY') return '教练还在回复。请等回复结束后再试。';
-  if (code === 'TURN_CONTENT_BLOCKED') return '内容不符合使用规范。请修改内容后在对话框发送。';
-  if (code === 'TURN_INPUT_TOO_LARGE') return '内容太长。请在对话框里简短说明需求。';
-  if (code === 'TURN_NEW_CALLS_PAUSED') return '服务已暂停接收新请求。请等服务恢复后再试。';
-  if (code === 'TURN_UNAUTHENTICATED' || code === 'TURN_ACCOUNT_DENIED') return '当前账号无法发送。请核对登录状态和权限。';
-  return opened ? '本轮回复中断。请查看最新对话，再决定是否重发。' : '服务未接受这次请求。请刷新页面，核对后再试。';
-}
-function notice(code: string, pending: Pending) {
-  if (code.includes('LINK')) return '这条带链接的消息未能发出，未查询账号。原话已保留，请稍后再试。';
-  if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。已保留原话，请稍后再试。';
-  if (code.includes('LOSS') || code.includes('LIMIT')) return '本次已到限，未确认保存，请稍后再试。';
-  if (code.includes('CREDIT')) return '积分不足，未确认保存。';
-  if (code.includes('ANSWER')) return '这张提问卡已失效，请核对最新对话。';
-  if (!pending.text) return ''; // The composer gives the first-message instructions.
-  return '本次回复未确认保存，已保留输入。请先核对对话。';
-}
 const parse = <T,>(key: string): T | undefined => {
   const value = sessionStorage.getItem(key);
   return value ? JSON.parse(value) : undefined;
 };
 
-export function useInterview(id: Identity, io: CoachIO, selected?: string) {
+export function useInterview(id: Identity, io: CoachIO, selected?: string, hasResearch = false) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
   const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
   const retryKey = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, 'choices'].join(':');
   const [openFailed, allowFirstMessage] = useState(false);
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
-  const [problem, warn] = useState<string | { atCard: boolean; text: string }>('');
+  const [problem, warn] = useState<string | { atCard: boolean; text: string; lastSeq?: number; settlementId?: number }>('');
   const clearCardFailure = useCallback(() => warn(value => typeof value !== 'string' && value.atCard ? '' : value), []);
   const [busy, status] = useState('');
   const [live, show] = useState<Live>();
@@ -126,9 +102,26 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       }
       setData(next);
       const p = pending.current;
+      const { last, messages } = next.log;
+      const lastSeq = messages.at(-1)?.seq;
       const state = recovery(next.log, p);
+      // A closed turn can still be settling. Keep its origin and request until the
+      // session read confirms settlement. The same finite sync loop handles both.
+      if (last?.settlement === 'pending') {
+        block(true);
+        retryAllowed(false);
+        if (p) {
+          show({ atCard: !!(p.confirmationId || p.search), text: p.text, reply: '', phase: checking });
+        } else {
+          // Another tab has no request receipt. Only explain this particular
+          // interruption when it settles, never a historical failure on mount.
+          warn({ atCard: hasResearch, settlementId: last.turnId, lastSeq,
+            text: last.failureCode && last.closeKind !== 'completed' ? sendReason(last.failureCode, true) : '' });
+        }
+        return;
+      }
       const unknown = state === 'unknown' && !failure;
-      const canRetry = unknown && !!p && !p.turnId && next.log.last?.settlement !== 'pending'
+      const canRetry = unknown && !!p && !p.turnId
         && next.current === next.stepId && !next.draft.snapshot.steps[next.stepId]?.valid;
       retryAllowed(canRetry, p?.confirmationId);
       const busy = state === 'running' || state === 'paused' || unknown;
@@ -155,14 +148,22 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
           }
-          const code = failure ?? next.log.last?.failureCode ?? '';
+          const code = failure ?? (last && last.turnId === p.turnId ? last.failureCode : null) ?? '';
           const atCard = !!(p.confirmationId || p.search);
-          const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + cardReason(code, !!p.turnId) : notice(code, p);
-          warn({ atCard, text });
+          const reason = sendReason(code, !!p.turnId);
+          const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + reason
+            : !p.text && code.toUpperCase() === 'TURN_FAILED' ? '' : reason;
+          warn({ atCard, text, lastSeq });
         } else warn('');
         pending.current = undefined;
         sessionStorage.removeItem(key + ':pending');
-      } else warn(recoveredNote ? '修改已保存。' : '');
+      } else if (recoveredNote) warn('修改已保存。');
+      else warn(previous => {
+        if (typeof previous === 'string' || previous.lastSeq !== lastSeq) return '';
+        if (previous.settlementId && (last?.turnId !== previous.settlementId
+          || !last.failureCode || last.closeKind === 'completed')) return '';
+        return previous;
+      });
       show(undefined);
       return { ...next, recoveredNote };
     } catch (error) {
@@ -184,7 +185,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         block(true);
       }
     }
-  }, [read, key, write, retryAllowed, retryKey]);
+  }, [read, key, write, retryAllowed, retryKey, hasResearch]);
 
   const sync = useCallback(async () => {
     if (lock.current) return;
@@ -226,7 +227,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const confirmed = done && edit ? data?.draft.information[data.stepId]?.values?.[edit.field] : undefined;
   const unsaved = done && edit && (confirmed?.value !== edit.text.trim() || (confirmed.status === 'deferred') !== edit.defer)
     ? edit : undefined;
-  const settling = data?.log.last?.settlement === 'pending';
+  const last = data?.log.last;
+  const settling = last?.settlement === 'pending';
+  const atCard = blocked && !done && (live?.atCard ?? (settling && hasResearch));
   const disabled = !!busy || blocked || !data || (!!selected && selected !== data.current) || !!done || settling;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
     if (!data || disabled || lock.current) return;
@@ -370,7 +373,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     sessionStorage.removeItem(slot);
   });
   return { data, published, openFailed, busy, text, write, edit, modify,
-    problem: settling ? '费用仍在核对，请勿重复发送。' : typeof problem === 'string' ? problem : '',
+    atCard, settling,
+    problem: settling ? (last.closeKind === 'completed' ? '上次回复已保存。' : '上次回复中断，没完成。')
+      + '正在核对费用，核对期间不能再发。' : typeof problem === 'string' ? problem : '',
     sendFailure: typeof problem === 'string' || settling ? undefined : problem,
     clearCardFailure,
     disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,

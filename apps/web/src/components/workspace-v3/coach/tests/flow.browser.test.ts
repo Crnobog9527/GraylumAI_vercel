@@ -137,6 +137,11 @@ window.fetch=async (url,init)=>{
   const writing=state.report&&Date.now()<state.finishAt;
   if(address.pathname==='/api/turn/report')return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
+  if(!init?.body&&state.last?.settlement==='pending'){
+    state.checks++;
+    if(state.checks>=Number(params.get('checks')||5))state.last.settlement='done';
+    save();
+  }
   if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
   const input=JSON.parse(init.body);
   state.posts.push(input);
@@ -164,15 +169,23 @@ window.fetch=async (url,init)=>{
     state.active={turnId,state:'running'};
   }
   const failCount=params.has('cardthree')?3:params.has('cardtwice')?2:params.has('cardfail')?1:0;
-  const failed=(search&&params.has('searchfail')&&!state.failures)||(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
+  const settle=params.get('settle')&&!state.settledOnce&&(card||search||message)&&!previous;
+  const code=params.get('openedError')||'TURN_CALL_UNKNOWN';
+  const openedError=params.get('openedError')&&!state.failures&&(card||search||message)&&!previous;
+  const failed=(settle?params.get('settle')!=='success':!!openedError)
+    ||(search&&params.has('searchfail')&&!state.failures)||(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
   if(input.kind==='mentor'&&!previous){
     opened[input.requestId]=turnId;
-    state.last={turnId,settlement:'done',failureCode:failed?'TURN_FAILED':null};
+    state.last={turnId,settlement:'done',failureCode:failed?(openedError?code.toLowerCase():'TURN_FAILED'):null};
+    if(settle){
+      state.checks=0;state.settledOnce=true;
+      Object.assign(state.last,{settlement:'pending',closeKind:failed?'interrupted':'completed',failureCode:failed?code.toLowerCase():null});
+    }
     if(failed)state.failures=(state.failures||0)+1;
   }
   if(input.kind==='mentor' && (previous||failed)){
     save();
-    return new Response([{type:'opened',replay:!!previous,turnId:previous||turnId},{type:'error',code:previous?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId:previous||turnId}]
+    return new Response([{type:'opened',replay:!!previous,turnId:previous||turnId},{type:'error',code:previous?'TURN_REQUEST_REPLAYED':settle||openedError?code:'TURN_FAILED',turnId:previous||turnId}]
       .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
   }
   if(input.kind==='mentor'){
@@ -1498,5 +1511,117 @@ it('adding a keyword never reveals the previous action on a background read',asy
     await p.waitForTimeout(1900);
     await ui(pay(p)).not.toBeInViewport({timeout:500});
     expect((await state(p)).posts).toHaveLength(0);
+  }finally{await close();}
+});
+
+const settlementPage='?second&ready&unfinished&keywords&';
+const costMessage=/正在核对费用/;
+for(const width of [390,1280]){
+  it('settlement keeps search locked across reload and tabs, then explains the failure at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'settle=fail&checks=100&shared=cost');
+    try{
+      await choose(p,'keywords');
+      const draft='  没发的第一行\n  第二行 ';
+      await reply(p).fill(draft);
+      const search=button(p,/^继续搜索对标账号 ·/);
+      await search.click();
+      const locked=async(tab:Page)=>{
+        const actions=tab.locator('[data-coach-actions]');
+        await ui(actions).toContainText(costMessage,{timeout:2000});
+        await ui(actions).toContainText(/没完成/);
+        await ui(actions).toContainText(/不能再发/);
+        await ui(tab.getByText(costMessage)).toHaveCount(1);
+        await ui(tab.getByRole('button',{name:'只查结果'})).toHaveCount(1);
+        await ui(actions.getByRole('button',{name:'只查结果'})).toBeInViewport({ratio:1});
+        await ui(tab.locator('button:enabled').filter({hasText:'消耗积分'})).toHaveCount(0);
+        await ui(retry(tab)).toHaveCount(0);
+      };
+      await locked(p);
+      await button(p,/只查结果/).click();
+      await p.reload();
+      await locked(p);
+      const q=await another(p);
+      await locked(q);
+      await p.bringToFront();
+      await locked(p);
+      await ui(reply(p)).toHaveValue(draft);
+      await p.evaluate(()=>{
+        const s=JSON.parse(localStorage.getItem('coach-test:cost')!);
+        s.checks=99;
+        localStorage.setItem('coach-test:cost',JSON.stringify(s));
+      });
+      await button(p,/只查结果/).click();
+      for(const tab of [p,q]){
+        await ui(tab.locator('[data-coach-actions]').getByRole('alert')).toContainText('回复中断');
+        await ui(tab.getByText(costMessage)).toHaveCount(0);
+        await ui(pay(tab)).toBeEnabled();
+      }
+      await ui(search).toBeEnabled();
+      await ui(reply(p)).toHaveValue(draft);
+      expect(await p.evaluate(()=>JSON.parse(localStorage.getItem('coach-test:cost')!).posts.length)).toBe(2);
+    }finally{await close();}
+  },16000);
+  it('settlement automatically unlocks a saved choice without another post at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'settle=success&checks=2');
+    try{
+      await choose(p,'keywords');
+      await pay(p).click();
+      await ui(p.locator('[data-coach-actions]')).toContainText(costMessage,{timeout:1500});
+      await ui(retry(p)).toHaveCount(0);
+      await ui(button(p,/^继续搜索对标账号 ·/)).toBeDisabled();
+      await ui(button(p,/^发送 ·/)).toBeDisabled();
+      await ui(p.getByText(costMessage)).toHaveCount(0);
+      await sentOnce(p);
+      await ui(p.getByText(/选择没发成/)).toHaveCount(0);
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  },12000);
+  it('settlement of a typed message stays in the composer at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'settle=fail&checks=2');
+    try{
+      await choose(p,'keywords');
+      await sendText(p,'模拟普通消息');
+      await ui(p.getByText(costMessage)).toHaveCount(1,{timeout:1500});
+      await ui(p.locator('[data-coach-actions]')).not.toContainText(costMessage);
+      await ui(pay(p)).toBeDisabled();
+      await button(p,/只查结果/).click();
+      await ui(reply(p)).toHaveValue('模拟普通消息');
+      await ui(p.getByText(/回复中断/)).toHaveCount(1);
+      await ui(p.locator('[data-coach-actions]')).not.toContainText('回复中断');
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  },12000);
+}
+it('preserves the failure on focus and clears it on a new send',async()=>{
+  const {page:p,close}=await start(390,settlementPage+'refuse=TURN_OPEN_FAILED');
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    const alert=p.locator('[data-coach-actions]').getByRole('alert');
+    await ui(alert).toContainText('选择没发成');
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await ui(pay(p)).toBeEnabled();
+    await ui(alert).toContainText('选择没发成',{timeout:1000});
+    await ui(alert).not.toContainText('刷新');
+    await pay(p).click();
+    await sentOnce(p);
+    await ui(alert).toHaveCount(0);
+  }finally{await close();}
+});
+for(const [code,expected] of [
+  ['openedError=TURN_PROVIDER_LIMIT_UNAVAILABLE','并发上限'],
+  ['openedError=TURN_CALL_LIMIT','本轮调用次数'],
+  ['openedError=TURN_INPUT_TOO_LARGE','整段对话'],
+  ['refuse=TURN_STOP_LOSS_CONFIG','配置有误'],
+  ['refuse=TURN_CREDIT_ACCOUNT_REVIEW','提交工单'],
+] as const)it('explains the exact failure code '+code,async()=>{
+  const {page:p,close}=await start(390,settlementPage+code);
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    const alert=p.locator('[data-coach-actions]').getByRole('alert');
+    await ui(alert).toContainText(expected);
+    await ui(alert).not.toContainText(/服务用量已达上限|刷新|联系支持人员/);
+    await ui(reply(p)).toHaveValue(draftText);
   }finally{await close();}
 });

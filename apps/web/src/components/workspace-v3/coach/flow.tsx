@@ -37,9 +37,9 @@ function Summary({ draft, step }: { draft: Draft; step: string }) {
 }
 
 function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { published: () => void; step: string; select: (step: string) => void }) {
-  const session = useInterview(id, io, step);
-  const { data, done, busy, unsaved, blocked } = session;
   const index = stepIds.indexOf(step);
+  const session = useInterview(id, io, step, index > 0);
+  const { data, done, busy, unsaved, blocked } = session;
   const next = stepIds[index + 1];
   const status = trpc.research.shortfall.useQuery({ sessionId: id.sessionId },
     { enabled: !!data && index > 0 && !done, staleTime: 0, ...coachChoiceRetry });
@@ -164,7 +164,7 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} handlesReadError disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
-  const pending = active && session.blocked && session.live?.atCard;
+  const pending = active && session.atCard;
   const actionBox = useRef<HTMLDivElement>(null);
   const failure = active && session.sendFailure?.atCard && session.sendFailure.text;
   const reveal = useRef<boolean | 'confirm'>(!!pending);

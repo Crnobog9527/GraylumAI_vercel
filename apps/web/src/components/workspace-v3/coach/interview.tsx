@@ -71,7 +71,7 @@ export function Dialogue({ session }: { session: Session }) {
         <p>{m.seq === card?.sourceSeq && !done && !ready && m.message.endsWith(card.value.question)
           ? m.message.slice(0, -card.value.question.length) : m.message}</p>
       </div>)}
-      {live && <div className={s.exchange}>
+      {live && !session.settling && <div className={s.exchange}>
         {live.text && <p className={s.mine}>{live.text}</p>}
         {live.reply && <p>{live.reply}</p>}
         <small>本轮尚未确认保存</small>
@@ -88,7 +88,7 @@ export function Dialogue({ session }: { session: Session }) {
 export function SendStatus({ session, retryDisabled = false }: { session: Session; retryDisabled?: boolean }) {
   const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
-  const atCard = blocked && live?.atCard;
+  const { atCard } = session;
   return (
     <div id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem || (!session.sendFailure?.atCard && session.sendFailure?.text)}
@@ -105,7 +105,7 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
   const frozen = disabled || !!edit;
   const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
   return <div className={s.panel}>
-    {blocked && live?.atCard ? <a href="#coach-choice">发送结果还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
+    {session.atCard ? <a href="#coach-choice">发送结果还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>
