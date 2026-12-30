@@ -225,7 +225,7 @@ beforeAll(async () => {
   if (process.env.COACH_SHOTS) writeFileSync(process.env.COACH_SHOTS+'/index.html',html);
   browser = await chromium.launch({headless:true});
 },90000);
-afterAll(async()=>browser?.close(),60000);
+afterAll(async()=>browser?.close());
 const button=(page:Page,name:RegExp)=>page.getByRole('button',{name});
 const state=(page:Page)=>page.evaluate(()=>JSON.parse(sessionStorage.fixture));
 const shot=async(page:Page,name:string)=>{
