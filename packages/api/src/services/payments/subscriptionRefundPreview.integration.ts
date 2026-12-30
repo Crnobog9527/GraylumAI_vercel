@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Complete repository schema, real PostgREST SELECTs, synthetic Stripe only.
+import { paymentDatabase } from '../../test/paymentDatabase';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -11,7 +12,7 @@ import { actorId, subjectId, request, itemId, fixture, type Row } from './__test
 const root = resolve(import.meta.dirname, '../../../../..');
 const options = { encoding: 'utf8' as const, env: { PATH: process.env.PATH, HOME: process.env.HOME },
   maxBuffer: 32 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
-let local: { endpoint: string; name: string; steps: number };
+let local: ReturnType<typeof paymentDatabase>;
 const suffix = randomUUID().slice(0, 8), network = `refund-preview-${suffix}`, rest = `${network}-rest`;
 let port: string;
 const secret = randomUUID() + randomUUID(); // Disposable generated local-only credential, never read from environment.
@@ -39,8 +40,7 @@ function client(role: string) {
     } } });
 }
 beforeAll(async () => {
-  local = JSON.parse(execFileSync('node', [resolve(root, 'packages/db/tests/pay-common/decline-local-db.mjs'), '--local-only'],
-    { ...options, timeout: 240000 }));
+  local = paymentDatabase(root, options.env);
   expect(local.endpoint.startsWith('unix:///')).toBe(true);
   expect(local.steps).toBeGreaterThan(180);
   const f = fixture();
@@ -67,12 +67,12 @@ beforeAll(async () => {
   insert('tickets', f.tables.tickets.map(row => ({ ...row, title: 'Synthetic preview' })));
   insert('payment_provider_refs', f.tables.payment_provider_refs.filter(row => row.object_type !== 'payment'));
   sql('ALTER ROLE service_role SET default_transaction_read_only=on');
-  docker('network', 'create', network);
+  docker('network', 'create', ...local.guard.labels, network);
   docker('network', 'connect', network, local.name);
   const image = execFileSync('node', ['--input-type=module', '-e',
     `import { POSTGREST_IMAGE } from './packages/db/tests/v3/images.mjs'; process.stdout.write(POSTGREST_IMAGE)`],
   { ...options, cwd: root }).trim();
-  docker('run', '-d', '--pull=never', '--name', rest, '--network', network, '-p', '127.0.0.1::3000',
+  docker('run', '-d', '--pull=never', ...local.guard.labels, '--name', rest, '--network', network, '-p', '127.0.0.1::3000',
     '-e', `PGRST_DB_URI=postgres://authenticator@${local.name}:5432/paycommon`, '-e', 'PGRST_DB_SCHEMAS=public',
     '-e', 'PGRST_DB_ANON_ROLE=anon', '-e', `PGRST_JWT_SECRET=${secret}`, image);
   port = docker('port', rest, '3000').split(':').at(-1)!;
@@ -84,10 +84,12 @@ beforeAll(async () => {
 }, 240000);
 afterAll(() => {
   if (!local) return;
+  let cleaned = true;
   for (const name of [rest, local.name]) {
-    try { docker('rm', '-f', '-v', name); } catch { /* only names allocated above */ }
+    try { docker('rm', '-f', '-v', name); } catch { cleaned = false; }
   }
-  try { docker('network', 'rm', network); } catch { /* startup may have failed before network */ }
+  try { docker('network', 'rm', network); } catch { cleaned = false; }
+  if (cleaned) local.guard.done();
 });
 function state() {
   return sql("SELECT md5(string_agg(v,'|' ORDER BY v)) FROM ("

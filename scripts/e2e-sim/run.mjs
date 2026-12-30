@@ -81,7 +81,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (activeTests) void stopProcessGroup(activeTests);
 });
 try {
-  stack = await startStack({ root, isAborted: () => interrupted, releaseStorage: release });
+  stack = await startStack({ root, disposable: true, isAborted: () => interrupted, releaseStorage: release });
   checkAbort();
   sim = createSim();
   await new Promise(r => sim.listen(0, '127.0.0.1', r));
@@ -161,6 +161,7 @@ try {
   const command = productionUi ? ['start'] : ['dev', release ? '--webpack' : '--turbopack'];
   app = spawn('pnpm', ['--filter', 'web', 'exec', 'next', ...command, '--hostname', '127.0.0.1', '--port', String(appPort)],
     { cwd: root, env: appEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  stack.watchApp(app.pid, appPort);
   const appLog = [];
   // The server's lines about the turn endpoints for the whole run (the tail above is only the last minutes): whether a page's turn
   // request reached the server is the first question when a journey opened no turn.
