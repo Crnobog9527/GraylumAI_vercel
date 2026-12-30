@@ -7,17 +7,18 @@ import s from './panel.module.css';
 
 export const previewOn = coachPreviewEnabled();
 
-type Scope = { actor: string; brand: string; work: string; platform: string; node: string; field: string; source: string };
+type Scope = {
+  selection?: 'single'|'multiple'; actor: string; brand: string; work: string; platform: string; node: string; field: string; source: string };
 type Exchange = { question: string; reply: string };
 export type Values = Record<string,string>;
 type Suggestion = { source:string; values:Values };
 type Thread = {
   draft:string; log:Exchange[]; interrupted?:string; values:Values; basis?:string;
   pending?:{id:string; question:string; source:string};
-  options:Suggestion[]; selected:number; notice?:string;
+  options:Suggestion[]; selected:number[]; accepted?:Values[]; notice?:string;
 };
 type Patch = Partial<Thread> | ((current:Thread)=>Partial<Thread> | null);
-const empty: Thread = { draft:'', log:[], values:{}, options:[], selected:0 };
+const empty: Thread = { draft:'', log:[], values:{}, options:[], selected:[] };
 type Threads = Record<string, Thread>;
 const Context = createContext<{threads:Threads; update:(key:string, patch:Patch)=>void} | null>(null);
 
@@ -39,26 +40,46 @@ export function useHasUnsent() {
 
 type Verdict = 'accept'|'decline';
 function decide(thread:Thread, source:string, verdict:Verdict):Partial<Thread> {
-  const selected=thread.options[thread.selected];
-  if(!selected) return {notice:'还没有待采用的建议。'};
-  const clear={options:[],selected:0};
+  const clear={options:[],selected:[]};
   if(verdict==='decline') return {...clear,notice:'已放弃这次建议。'};
-  if(selected.source!==source) return {...clear,notice:'这条建议已过期，请按当前版本重新提问。'};
-  return {...clear,values:selected.values,basis:source,notice:'已采用到预览，未保存。'};
+  const picked=thread.selected.map(i=>thread.options[i]);
+  if(!picked.length || picked.some(item=>!item || item.values.disabled)) return {notice:'还没有待采用的建议。'};
+  if(picked.some(item=>item.source!==source)) return {...clear,notice:'这条建议已过期，请按当前版本重新提问。'};
+  return {...clear,accepted:picked.map(item=>item.values),values:picked[0].values,basis:source,notice:'已采用到预览，未保存。'};
 }
 
-export function useThread({actor,brand,work,platform,node,field,source}: Scope) {
+function suggestions(current:Thread, choices:Values[], source:string, selection:Scope['selection']) {
+  const options=choices.map(values=>({source,values}));
+  if(!selection && options.length===1) return {options,selected:[0]};
+  const id=(v:Values)=>v.id ?? v.text ?? v.label;
+  const keep=current.selected.map(i=>current.options[i]).filter(item=>item?.source===source).map(item=>id(item.values));
+  const selected=choices.flatMap((v,i)=>!v.disabled && id(v) && keep.includes(id(v)) ? [i] : []);
+  return {options,selected:selection==='multiple'?selected:selected.slice(0,1)};
+}
+
+export function useThread({actor,brand,work,platform,node,field,source,selection}: Scope) {
   const store = useContext(Context);
   const key = JSON.stringify([actor,brand,work,platform,node,field]);
   const update=store?.update;
   const change=useCallback((patch:Patch)=>update?.(key,patch),[update,key]);
   if (!store) throw Error('Missing conversations');
   const current=store.threads[key] ?? empty;
-  const selected=current.options[current.selected];
-  const stale=!!selected && selected.source!==source;
+  const selected=current.options[current.selected[0]];
+  const stale=current.options.some(item=>item.source!==source);
   const values=current.basis && current.basis!==source ? {} : current.values;
-  const thread={...current,values,proposed:stale ? undefined : selected?.values};
-  return {key,source,thread,stale,change,choose:(verdict:Verdict)=>change(latest=>decide(latest,source,verdict))};
+  const accepted=current.basis===source ? current.accepted : undefined;
+  function toggle(index:number) {
+    change(t=>{
+      const option=t.options[index];
+      if(!option || option.source!==source || option.values.disabled || t.interrupted || t.pending) return null;
+      const selected=t.selected.includes(index) ? t.selected.filter(i=>i!==index) :
+        selection==='multiple' ? [...t.selected,index] : [index];
+      return {selected,notice:undefined};
+    });
+  }
+  const thread={...current,values,accepted,proposed:stale ? undefined : selected?.values};
+  return {key,source,thread,stale,change,selection,toggle,
+    choose:(verdict:Verdict)=>change(latest=>latest.pending || latest.interrupted ? null : decide(latest,source,verdict))};
 }
 
 type Conversation = ReturnType<typeof useThread>;
@@ -73,13 +94,14 @@ export function CoachPanel(props: Props) {
 }
 
 export function Decision({chat,voice=false}: {chat: Conversation; voice?: boolean}) {
-  const {thread,change,choose,stale}=chat;
+  const {thread,toggle,choose,stale}=chat;
   if (!thread.options.length) return null;
   return <div className={s.actions}>
-    {stale ? <span>原版本已变化，这条建议已过期。</span> : thread.options.length>1 &&
-      thread.options.map(({values},i)=><button key={i} aria-pressed={i===thread.selected} onClick={()=>change({selected:i})}>
+    {stale ? <span>原版本已变化，这条建议已过期。</span> : (chat.selection || thread.options.length>1) &&
+      thread.options.map(({values},i)=><button key={i}
+        disabled={!!values.disabled || !!thread.interrupted} aria-pressed={thread.selected.includes(i)} onClick={()=>toggle(i)}>
         {values.label ?? values.text ?? '方案 '+(i+1)}</button>)}
-    <button className={s.primary} onClick={()=>choose('accept')}>
+    <button className={s.primary} disabled={!thread.selected.length || !!thread.interrupted} onClick={()=>choose('accept')}>
       {voice?'就用这版（仅预览）':'采用到预览'}</button>
     <button onClick={()=>choose('decline')}>{voice?'不改了':'不用'}</button>
   </div>;
@@ -114,7 +136,7 @@ function ConversationPanel({chat,role,subject,intro,quick,material,answer,select
           const choices=result.options ?? (result.proposal && [result.proposal]);
           return {pending:undefined,interrupted:undefined,notice:undefined,
             log:[...t.log,{question,reply:result.reply}],
-            ...(choices && {options:choices.map(values=>({source,values})),selected:0}),
+            ...(choices && suggestions(t,choices,source,chat.selection)),
             ...(result.values && {values:result.values,basis:source}),
             ...(result.verdict && decide(t,source,result.verdict))};
         });

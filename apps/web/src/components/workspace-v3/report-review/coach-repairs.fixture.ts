@@ -26,6 +26,43 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await box(p).press('Enter');
     await p.getByLabel('取消回复').waitFor({state:'hidden'});
   }
+  check('preserves the second choice on followup','scopes',async p=>{
+    await send(p,'选择');
+    await click(p,'二');
+    await send(p,'追加条件');
+    expect(await p.getByRole('button',{name:'二'}).getAttribute('aria-pressed')).toBe('true');
+  });
+  check('allows unselected and retained multiple choices','scopes&multi',async p=>{
+    await send(p,'选择');
+    const apply=p.getByText('采用到预览');
+    expect(await apply.isDisabled()).toBe(true);
+    await click(p,'二');
+    await send(p,'追加条件');
+    await ui(p.getByRole('button',{name:'二'})).toHaveAttribute('aria-pressed','true');
+    await click(p,'一');
+    await click(p,'采用到预览');
+    expect(await p.evaluate('window.chat.thread.accepted.map(x=>x.text).sort()')).toEqual(['一','二']);
+  });
+  for(const phrase of ['可以','不用改了','不用那么正式','不像我平时说话，再直接一点']) {
+    check('understands '+phrase,'voice',async p=>{
+      await click(p,'更专业一点');
+      await p.locator('ins').first().waitFor();
+      await send(p,phrase);
+      if(phrase==='可以') expect(await p.locator('ins').count()).toBe(0);
+      const profile=await p.getByLabel('文风预览').locator('dl').innerText();
+      expect(profile).not.toContain('家人们、');
+      expect(profile.includes('专业，少用口头语')).toBe(phrase==='可以');
+      if(phrase.includes('正式')) expect(profile).toContain('像朋友聊天');
+      if(phrase.includes('直接')) expect(profile).toContain('直接，少铺垫');
+    });
+  }
+  check('accepts no exclusions in the third answer','empty',async p=>{
+    await click(p,'像和熟客聊天');
+    await click(p,'短句，一句一件事');
+    await p.getByText('没有特别的',{exact:true}).waitFor();
+    await send(p,'不用了');
+    expect(await p.getByText('文风草稿预览').count()).toBe(1);
+  });
   check('keeps drafts across revisions and merges concurrent patches','scopes',async p=>{
     await p.evaluate("window.chat.change({draft:'没发'}); window.chat.change({notice:'提示'})");
     await ui(box(p)).toHaveValue('没发');
