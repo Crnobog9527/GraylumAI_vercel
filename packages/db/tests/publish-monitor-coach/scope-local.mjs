@@ -40,8 +40,9 @@ try {
     return id;
   }
   const valid = await post('import'), recent = await post('import',false), foreign = await post('import',true,cb);
+  const hidden = [];
   for (const kind of ['deleted','simulated']) {
-    await post(kind);
+    hidden.push(await post(kind));
     await post(kind,false);
   }
   await db.query("update opc_businesses set name='花园' where id=$1",[b]);
@@ -60,11 +61,29 @@ try {
   assert.deepEqual(ids(await monitor(null)),[valid,recent,foreign].sort());
   assert.deepEqual(ids(await monitor(ca)),[valid,recent].sort());
   assert.deepEqual(ids(await monitor(cb)),[foreign]);
-  // Newer erased posts must not consume the 500 slots reserved for visible posts.
+  const checkVisible = async () => {
+    const trend = await rpc(db,'publish_monitor_trend_series',a,90);
+    const rows = trend.connections.find(c=>c.id===ca).posts;
+    assert.deepEqual(rows.map(r=>r.day7?.views ?? 0).sort((x,y)=>x-y),[0,100]);
+    assert.equal(trend.connections.find(c=>c.id===cb).posts.length,1);
+    const counts = await rpc(db,'publish_monitor_connections',a);
+    assert.equal(counts.find(c=>c.id===ca).postCount,2);
+    assert.equal(counts.find(c=>c.id===cb).postCount,1);
+  };
+  const history = id => rpc(db,'publish_monitor_post_history',a,id,90);
+  for (const id of [valid,...hidden]) {
+    await db.query(`insert into social_metric_snapshots(actor_id,connection_id,post_id,captured_on,source,metrics)
+      values($1,$2,$3,current_date,'manual','{"views":100}')`,[a,ca,id]);
+  }
+  assert.deepEqual((await history(valid)).snapshots.map(r=>r.metrics.views),[100]);
+  for (const id of hidden) await assert.rejects(history(id),{code:'P0002'});
+  await checkVisible();
+  // Newer erased posts must not consume the 500 list slots or 1000 trend slots.
   await db.query(`insert into social_posts(actor_id,connection_id,source,platform_post_id,posted_at,work_erased)
-    select $1,$2,'manual',gen_random_uuid()::text,now(),true from generate_series(1,500)`,[a,ca]);
+    select $1,$2,'manual',gen_random_uuid()::text,now(),true from generate_series(1,1000)`,[a,ca]);
   assert.deepEqual(ids(await monitor(ca)),[valid,recent].sort());
   assert.deepEqual(ids(await monitor(null)),[valid,recent,foreign].sort());
+  await checkVisible();
   const scheduled = await rpc(db,'publish_monitor_review_pack_rows',a,b,52);
   const open = await posts(free);
   const named = await coach(sessions[0].id,second);

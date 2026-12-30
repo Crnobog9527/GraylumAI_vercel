@@ -12,7 +12,9 @@ AS $function$
   'accountProjectId',c.account_project_id,'role',c.role,'source',c.source,'platform',c.platform,
   'displayHint',c.display_hint,'status',c.status,'consentRead',c.consent_read,
   'consentAutoTrack',c.consent_auto_track,'consentPublish',c.consent_publish,
-  'lastSuccessAt',c.last_success_at,'postCount',(SELECT count(*) FROM social_posts p WHERE p.connection_id=c.id))
+  'lastSuccessAt',c.last_success_at,'postCount',(SELECT count(*) FROM social_posts p WHERE p.connection_id=c.id AND p.actor_id=a
+    AND NOT p.work_erased
+    AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=p.id AND gp.simulated)))
   ORDER BY c.created_at,c.id),'[]'::jsonb)
  FROM social_connections c WHERE c.actor_id=a AND c.status NOT IN ('deleting','pending_selection')
 $function$;
