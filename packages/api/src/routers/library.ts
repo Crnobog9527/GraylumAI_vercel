@@ -41,6 +41,7 @@ export const libraryRouter = router({
   abandonUpload: procedure.input(document).mutation(({ ctx, input }) => ctx.library.remove(input.documentId)),
   delete: procedure.input(document).mutation(({ ctx, input }) => ctx.library.remove(input.documentId)),
   download: procedure.input(document).mutation(({ ctx, input }) => ctx.library.signedUrl(input.documentId, false)),
+  thumbnail: procedure.input(document).mutation(({ ctx, input }) => ctx.library.thumbnail(input.documentId)),
   preview: procedure.input(document).mutation(({ ctx, input }) => ctx.library.signedUrl(input.documentId, true)),
   list: procedure.input(z.object({ afterId: z.string().uuid().optional(),
     cursor: z.object({ createdAt: z.iso.datetime({ offset: true }), id: z.string().uuid() }).strict().optional(),
