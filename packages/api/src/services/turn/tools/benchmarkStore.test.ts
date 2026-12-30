@@ -14,6 +14,9 @@ it('reuses a crashed turn\'s paid operation and writes it at the next close', as
   const s = make({ unapplied: [[op]] });
   expect(await s.store.readOperation(opId)).toMatchObject({ state: 'succeeded' });
   expect(s.journal()?.operations.map(o => o.id)).toEqual([opId]);
+  expect(s.journal()?.reusedOperations).toEqual([]);
+  s.store.reuseOperation?.(opId);
+  expect(s.journal()?.reusedOperations).toEqual([{ id:opId, identityHash:op.identityHash }]);
 });
 
 it('never pays again for a fetched account, and a free failure may be claimed again with a new attempt', async () => {

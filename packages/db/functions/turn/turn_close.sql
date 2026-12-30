@@ -11,7 +11,7 @@ AS $function$
 DECLARE
   t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
   v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  marker timestamptz; kind_result jsonb; voice_only boolean;
+  delivered_ops uuid[]; marker timestamptz; kind_result jsonb; voice_only boolean;
 BEGIN
   IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
     RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
@@ -87,10 +87,26 @@ BEGIN
   -- close, by that kind's own function (e.g. turn_mentor_apply(t, v_kind, p_kind_result)), one branch per kind:
   --   IF t.kind = '<kind>' THEN PERFORM public.turn_<kind>_apply(...); ELSE ... END IF;
   -- A kind without a branch has its result refused rather than dropped.
+  IF t.kind='mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
+     AND NOT (tomb->>'sessionTombstoned')::boolean THEN
+    IF v_kind='completed' AND p_delivered THEN
+      IF p_kind_result?'research' THEN
+        PERFORM public.research_turn_apply(p_actor_id,t,p_kind_result->'research');
+        -- A replay may reference an already private operation, never a second receipt.
+        SELECT array_agg(DISTINCT o.id) INTO delivered_ops
+        -- A replay checkpoint alone is NOT evidence of use in this answer.
+        FROM jsonb_array_elements(coalesce(p_kind_result#>'{research,reusedOperations}','[]')) ref
+        JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
+        JOIN research_plans p ON p.id=o.plan_id AND p.actor_id=p_actor_id AND p.session_id=t.session_id
+        WHERE o.state='succeeded' AND p.turn_id IS NOT NULL AND o.erased_at IS NULL AND p.erased_at IS NULL
+          AND o.result ?| ARRAY['privateAttempt','recoveryCall'];
+      END IF;
+    ELSE
+      PERFORM public.research_keep_attempts(t,p_kind_result->'research');
+    END IF;
+  END IF;
   IF p_kind_result IS NOT NULL THEN
     IF t.kind = 'mentor' THEN
-      -- V2-5c: what this turn's research made, on any close that saves anything (paid lookups stay paid when the reply failed).
-      IF v_kind <> 'erased' AND p_kind_result ? 'research' THEN PERFORM public.research_turn_apply(p_actor_id, t, p_kind_result->'research'); END IF;
       -- V2-5: the organizer's checklist patches; only a delivered completed turn applies them (an erased one saves nothing).
       IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'organizerInput' THEN kind_result := public.turn_mentor_apply(p_actor_id, p_turn_id, p_kind_result); END IF;
       -- TURN-STEPS: the steps the reply showed (the step's method read, a source read, a search), kept for a delivered completed turn so a
@@ -209,8 +225,9 @@ BEGIN
     SELECT coalesce(max(seq), 0) INTO next_seq FROM session_messages WHERE session_id = t.session_id;
     FOR msg IN SELECT value FROM jsonb_array_elements(p_messages) WHERE NOT voice_only OR value->>'role' = 'user' LOOP
       next_seq := next_seq + 1;
-      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash)
-        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'));
+      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash, research_operation_ids)
+        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'),
+          CASE WHEN msg->>'role'='assistant' THEN delivered_ops END);
     END LOOP;
   END IF;
 

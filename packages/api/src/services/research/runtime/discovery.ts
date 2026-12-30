@@ -155,6 +155,7 @@ async function step(ctx: ResearchToolContext, d: DiscoveryRecord, budget: ToolAl
   }
   const outcome = await executeResearchCall(ctx, budget, request, operationId, 'benchmark_discover',
     { discoveryId: d.discoveryId }, d.discoveryId);
+  if (outcome.sent && ['ok','partial'].includes(outcome.result.outcome)) ctx.store.reuseOperation?.(operationId);
   return { operationId, items: outcome.sent ? outcome.result.items : [],
     complete: outcome.sent && ['ok', 'partial'].includes(outcome.result.outcome), stopped: !outcome.sent,
     ...(outcome.sent && outcome.result.nextCursor ? { nextCursor: outcome.result.nextCursor } : {}),

@@ -15,7 +15,7 @@ const coachPause = z.object({ revision: coachRevision.optional(), requestId: z.s
   stepId: z.string(), coach: z.object({ version: z.int().nonnegative() }),
   notes: z.boolean(), preview: z.string(), kind: z.literal('mentor') });
 const lookup = coachScope.extend({ rootRequestId:z.string().uuid(), moduleId:z.string().uuid(),
-  stepId:z.string().min(1).max(128), knownTurnId:z.int().positive().optional() });
+  stepId:z.string().min(1).max(128), confirmationId:z.string().uuid().optional(), knownTurnId:z.int().positive().optional() });
 const match = z.string().max(1024).transform(text => {
   try { return JSON.parse(text) as unknown; } catch { return null; }
 }).pipe(lookup);

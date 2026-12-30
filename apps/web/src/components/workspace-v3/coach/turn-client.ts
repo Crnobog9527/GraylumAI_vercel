@@ -9,7 +9,7 @@ const choiceKey = (id: string) => id.slice(0, 9) + id.slice(13);
 
 export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch,
   match?: { businessId:string; draftId:string; projectId:string; moduleId:string; stepId:string;
-    rootRequestId:string; version:number; knownTurnId?:number }) {
+    rootRequestId:string; version:number; confirmationId?:string; knownTurnId?:number }) {
   const lookup = match ? '&match=' + encodeURIComponent(JSON.stringify({ ...match, roundId })) : '';
   let denied = false;
   const view = await readTurnView(sessionId, async (url, init) => {

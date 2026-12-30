@@ -49,7 +49,7 @@ async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, r
   if (!saved && !canPay()) return { stop: 'ROUND_LIMIT', budget: true };
   const outcome = saved ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
   if (!outcome.sent) return { stop: outcome.stop, budget: outcome.budget };
-  if (saved?.sent) ctx.store.reuseOperation?.(saved.operationId);
+  ctx.store.reuseOperation?.(outcome.operationId);
   const item = ['ok', 'partial'].includes(outcome.result.outcome) ? outcome.result.items[0] : undefined;
   if (typeof item?.fields.id !== 'string') {
     return { missing: outcome.result.reason === 'EMPTY_OR_UNRECOGNIZED' ? 'channel_not_found' : 'lookup_unavailable' };

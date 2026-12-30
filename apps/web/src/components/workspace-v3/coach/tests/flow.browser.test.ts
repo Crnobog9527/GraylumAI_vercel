@@ -156,10 +156,18 @@ window.fetch=async (url,init)=>{
     if(state.checks>=Number(params.get('checks')||5))state.last.settlement='done';
     save();
   }
-  if(!init?.body&&state.active?.coachPause&&(params.has('nodetails')||params.has('pausereadfail')&&!state.missed)){
+  if(!init?.body&&state.active?.coachPause&&!state.savedClose&&(params.has('nodetails')||params.has('pausereadfail')&&!state.missed)){
     state.missed=true;save();return json({activeTurn:{...state.active,coachPause:undefined},lastTurn:null,messages:state.messages,calls:[]});
   }
-  if(!init?.body&&params.has('later')&&state.savedClose&&state.last.turnId!==state.savedClose.turnId){
+  if(!init?.body&&params.has('editedchoice')&&state.failures&&state.last?.failureCode){
+    const match=JSON.parse(address.searchParams.get('match')||'null');
+    const prior=state.posts[1];
+    const matchedClose=match?.rootRequestId===prior.requestId&&match.knownTurnId===2&&
+      (match.version===prior.coach.version||match.confirmationId===prior.requestId)
+      ?{...state.last,rootRequestId:prior.requestId,closeKind:'failed',delivered:false}:null;
+    return json({activeTurn:null,lastTurn:state.last,matchedClose,messages:state.messages,calls:[]});
+  }
+  if(!init?.body&&params.has('later')&&state.savedClose&&(state.active||state.last.turnId!==state.savedClose.turnId)){
     const match=JSON.parse(address.searchParams.get('match')||'null');
     const matchedClose=match?.rootRequestId===state.savedClose.rootRequestId&&(!match.knownTurnId||match.knownTurnId===state.savedClose.turnId)?state.savedClose:null;
     return json({activeTurn:state.active||null,lastTurn:{...state.last,closeKind:'completed'},messages:state.messages,calls:[],matchedClose});
@@ -207,12 +215,13 @@ window.fetch=async (url,init)=>{
   }
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   const search=input.text==='继续搜索对标账号';
-  if(!state.pausedOnce&&input.kind==='mentor'&&((pause==='card'&&card)||(pause==='search'&&search)||
+  if(params.has('laterpause')&&!resuming&&input.text==='另一页也暂停'||
+    !state.pausedOnce&&input.kind==='mentor'&&((pause==='card'&&card)||(pause==='search'&&search)||
     (pause==='message'&&input.text==='模拟普通消息')||pause==='opening')){
     state.pausedOnce=true;state.held=input;
     state.active={kind:'mentor',turnId,state:'paused',pauseReason:'waiting_credits',
       coachPause:{...(params.has('reconfirmed')?{revision:{reviewVersion:0,upstream:{about:2}}}:{}),stepId:input.stepId,requestId:input.requestId,version:input.coach.version,notes:!params.has('emptyreply'),preview:params.has('emptyreply')?'':'已经写好的回复。'}};save();
-    if(params.has('lostopen'))throw Error('opened event lost');
+    if(params.has('lostopen')&&!state.savedClose)throw Error('opened event lost');
     return stream({type:'opened',turnId},...(params.has('emptyreply')?[]:[{type:'text',delta:'已经写好的回复。'},{type:'step',id:'notes'}]),
       {type:'error',code:'TURN_PAUSED_FOR_CREDITS',turnId});
   }
@@ -1986,6 +1995,51 @@ for(const width of [390,1280]){
       expect((await state(p)).finished).toBe(1);
     }finally{await close();}
   },18000);
+  it('crosses a verified choice failure after an edit in another tab at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&keywords&cardfail&editedchoice&shared=editedchoice');
+    try{
+      await choose(p,'keywords');
+      await pay(p).click();
+      await ui(pay(p)).toBeEnabled();
+      await button(p,/^修改$/).first().click();
+      await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(p,/保存笔记/).click();
+      await ui(p.getByText('保留修改')).toBeVisible();
+      const q=await another(p);
+      await pay(q).click();
+      await sentOnce(q,'另一个窗口');
+      const posts=(await state(q)).posts;
+      expect(posts).toHaveLength(4);
+      expect(posts[2].requestId).toBe(posts[1].requestId);
+      expect(posts[2].coach.version).toBeGreaterThan(posts[1].coach.version);
+      expect(posts[3].requestId).not.toBe(posts[1].requestId);
+    }finally{await close()}
+  },20000);
+  for(const lost of [true,false])it('keeps two different pauses separate, lost id '+lost+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message&emptyreply&serverclose&later&laterpause&shared=secondpause'+(lost?'&lostopen&nodetails':''));
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'  模拟普通消息  ');
+      if(lost)await ui(p.getByText(/暂时读不到暂停记录/)).toBeVisible();
+      else await ui(button(p,/充值后继续/)).toBeEnabled();
+      const q=await newTab(p);
+      await button(q,/^修改$/).first().click();
+      await q.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(q,/保存笔记/).click();
+      await ui(q.getByText('保留修改')).toBeVisible();
+      await sendText(q,'另一页也暂停');
+      await ui(button(q,/充值后继续/)).toBeEnabled();
+      await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await ui(reply(p)).toHaveValue('  模拟普通消息  ');
+      await ui(button(p,/^发送 ·/)).toBeDisabled();
+      await button(p,/充值后继续/).click();
+      await ui(button(p,/^发送 ·/)).toBeEnabled();
+      await ui(reply(p)).toHaveValue('  模拟普通消息  ');
+      const posts=(await state(p)).posts;
+      expect(posts).toHaveLength(4);
+      expect(posts[3]).toMatchObject({kind:'resume',resumeOf:3});
+    }finally{await close()}
+  },22000);
   for(const lost of [true,false])it('matches original after another tab saves and sends, lost id '+lost+' at '+width,async()=>{
     const {page:p,close}=await start(width,'?second&ready&pause=message&emptyreply&serverclose&later&shared=later'+(lost?'&lostopen&nodetails':''));
     try{

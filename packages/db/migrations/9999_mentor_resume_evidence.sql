@@ -25,7 +25,7 @@ BEGIN
   -- A partial checkpoint must not shadow a batch with a durable raw receipt.
   FOR result IN SELECT r.body::jsonb FROM turn_calls c JOIN turn_call_raw r ON r.turn_id=c.turn_id AND r.seq=c.seq
     WHERE c.turn_id=n AND c.call_kind='tool' AND c.tool_name IN ('benchmark_fetch','benchmark_discover')
-      AND c.status='ok' AND c.superseded_at IS NULL LOOP
+      AND c.status IN ('ok','unusable') AND c.superseded_at IS NULL LOOP
     IF jsonb_typeof(result)='array' THEN batch := batch || result; END IF;
   END LOOP;
   FOR item IN SELECT value FROM jsonb_array_elements(batch)
@@ -188,8 +188,8 @@ BEGIN
         PERFORM public.research_turn_apply(p_actor_id,t,p_kind_result->'research');
         -- A replay may reference an already private operation, never a second receipt.
         SELECT array_agg(DISTINCT o.id) INTO delivered_ops
-        FROM jsonb_array_elements(coalesce(p_kind_result#>'{research,operations}','[]') ||
-          coalesce(p_kind_result#>'{research,reusedOperations}','[]')) ref
+        -- A replay checkpoint alone is NOT evidence of use in this answer.
+        FROM jsonb_array_elements(coalesce(p_kind_result#>'{research,reusedOperations}','[]')) ref
         JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
         JOIN research_plans p ON p.id=o.plan_id AND p.actor_id=p_actor_id AND p.session_id=t.session_id
         WHERE o.state='succeeded' AND p.turn_id IS NOT NULL AND o.erased_at IS NULL AND p.erased_at IS NULL
@@ -371,13 +371,15 @@ BEGIN
       SELECT FROM session_messages m JOIN turns t ON t.id=m.turn_id AND t.actor_id=a AND t.session_id=m.session_id
       WHERE m.session_id=s.id AND m.role='assistant' AND m.visible AND m.deleted_at IS NULL
         AND t.kind='mentor' AND t.state='closed' AND t.close_kind='completed' AND t.delivered
-        AND (o.id=ANY(m.research_operation_ids) OR EXISTS (
-          SELECT FROM research_benchmarks rb WHERE rb.turn_id=t.id AND rb.session_id=s.id AND rb.actor_id=a
-            AND o.id=ANY(rb.operation_ids)))
+        AND o.id=ANY(m.research_operation_ids)
     ) AS released) flags
   LEFT JOIN runtime_session_names n ON n.session_id=s.id AND n.actor_id=a
   WHERE o.erased_at IS NULL AND p.erased_at IS NULL AND p.turn_id IS NOT NULL
    AND s.content_deleted_at IS NULL AND s.erased_at IS NULL AND o.state IN ('succeeded','failed','unknown')
+   AND CASE WHEN s.scope->>'kind'='positioning_draft' THEN
+     session_view_allowed(a,s.id) AND turn_mentor_draft_allowed(a,(s.scope->>'draftId')::uuid)
+       AND turn_mentor_source_live((s.scope->>'draftId')::uuid)
+     ELSE true END
    AND (p_cursor_time IS NULL OR (o.created_at,o.id)<(p_cursor_time,p_cursor_id))
   ORDER BY o.created_at DESC,o.id DESC LIMIT p_limit
  ) records;
@@ -388,7 +390,7 @@ END $function$;
 CREATE OR REPLACE FUNCTION public.turn_coach_session_view(p_actor_id uuid, p_session_id uuid, p_after_seq integer,
   p_root_request_id uuid, p_coach_scope jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $function$
-DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb;
+DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb; confirmed_choice uuid; older_choice boolean:=false;
 BEGIN
   IF session_view_allowed(p_actor_id,p_session_id) IS NOT TRUE
     OR EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id) THEN
@@ -410,9 +412,25 @@ BEGIN
       AND p.erased_at IS NULL AND p.content_deleted_at IS NULL AND r.state='draft'
       AND jsonb_typeof(p_coach_scope->'version')='number'
   ) THEN RETURN result; END IF;
-  expected := p_coach_scope - ARRAY['moduleId','stepId','knownTurnId'];
+  expected := p_coach_scope - ARRAY['moduleId','stepId','knownTurnId','confirmationId'];
   SELECT * INTO current_turn FROM turns WHERE actor_id=p_actor_id AND session_id=p_session_id
     AND request_id=p_root_request_id AND resume_of IS NULL;
+  -- Recover a closed, failed choice replay after the notes changed. Require the exact
+  -- replayed root and its confirmed card. nextChoiceAttempt changes only UUID group two.
+  IF current_turn.policy#>'{mentor,coach,version}' IS DISTINCT FROM expected->'version' THEN
+    confirmed_choice := (p_coach_scope->>'confirmationId')::uuid;
+    IF confirmed_choice IS NULL OR current_turn.id::text IS DISTINCT FROM p_coach_scope->>'knownTurnId'
+       OR overlay(confirmed_choice::text placing '0000' from 10 for 4) <> overlay(p_root_request_id::text placing '0000' from 10 for 4)
+       OR NOT EXISTS (
+         SELECT FROM research_selection_cards c WHERE c.actor_id=p_actor_id AND c.session_id=p_session_id AND c.confirmation_id=confirmed_choice
+         UNION ALL
+         SELECT FROM research_benchmark_shortfalls b WHERE b.actor_id=p_actor_id AND b.session_id=p_session_id AND b.confirmation_id=confirmed_choice
+       ) OR jsonb_typeof(current_turn.policy#>'{mentor,coach,version}') IS DISTINCT FROM 'number'
+       OR (current_turn.policy#>>'{mentor,coach,version}')::numeric >= (expected->>'version')::numeric
+    THEN RETURN result; END IF;
+    expected:=jsonb_set(expected,'{version}',current_turn.policy#>'{mentor,coach,version}');
+    older_choice:=true;
+  END IF;
   LOOP
     IF current_turn.id IS NULL OR current_turn.id=ANY(seen) OR current_turn.kind<>'mentor'
       OR current_turn.state<>'closed' OR current_turn.close_kind NOT IN ('completed','interrupted','expired','failed')
@@ -427,7 +445,8 @@ BEGIN
       (SELECT count(*) FROM turns WHERE resume_of=prior)<>1 THEN RETURN result; END IF;
     SELECT * INTO current_turn FROM turns WHERE actor_id=p_actor_id AND session_id=p_session_id AND resume_of=prior;
   END LOOP;
-  IF EXISTS (SELECT FROM turns WHERE resume_of=prior) OR
+  IF (older_choice AND (current_turn.delivered IS DISTINCT FROM false OR current_turn.close_kind NOT IN ('interrupted','expired','failed')))
+    OR EXISTS (SELECT FROM turns WHERE resume_of=prior) OR
     (p_coach_scope?'knownTurnId' AND NOT EXISTS (SELECT FROM unnest(seen) i WHERE i::text=p_coach_scope->>'knownTurnId'))
   THEN RETURN result; END IF;
   RETURN result || jsonb_build_object('matchedClose',jsonb_build_object('turnId',current_turn.id,'rootRequestId',p_root_request_id,

@@ -100,7 +100,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const item = pending.current;
       return conversation(sessionId, roundId, stepId, io.request, item && {
         businessId, draftId, projectId, moduleId:gate.moduleId, stepId:item.stepId ?? stepId,
-        rootRequestId:item.requestId, version:item.version, knownTurnId:item.turnId,
+        rootRequestId:item.requestId, version:item.version, knownTurnId:item.turnId, confirmationId:item.confirmationId,
       });
     };
     let log = await readLog();
@@ -140,13 +140,27 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         sessionStorage.removeItem(key + ':edit');
         change(undefined);
       }
-      const p = pending.current;
+      let p = pending.current;
       if (p?.turnId && next.log.active && next.log.active.turnId < p.turnId) next.log.active = null;
       setData(next);
       const { messages, matched } = next.log;
       const last = matched && matched.rootRequestId === p?.requestId ? matched : next.log.last;
       const lastSeq = messages.at(-1)?.seq;
       if (p && matched !== null && last?.rootRequestId === p.requestId && !next.log.active) p.turnId = last.turnId;
+      // A different request may already occupy the session. Resolve only our proven
+      // terminal result, keeping the current turn's own lock and pause controls.
+      if (p && matched?.rootRequestId === p.requestId && next.log.active) {
+        const terminal = recovery({ ...next.log, active:null }, p);
+        if (terminal === 'saved' || terminal === 'failed') {
+          if (terminal === 'failed') {
+            if (p.confirmationId) sessionStorage.setItem(retryKey + ':' + p.confirmationId, nextChoiceAttempt(p.requestId));
+            else if (!p.search && p.text && p.text !== words.current) write(words.current ? p.text + '\n' + words.current : p.text);
+          }
+          pending.current = p = undefined;
+          sessionStorage.removeItem(key + ':pending');
+          show(undefined);
+        }
+      }
       const state = recovery(next.log, p);
       // A stream error after opening cannot prove that the closing write succeeded.
       const unknown = state === 'unknown' && (!!p?.turnId || !failure);
@@ -342,6 +356,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const requestId = crypto.randomUUID();
       const item: Pending = pending.current ?? { stepId, requestId: pause.requestId ?? requestId, text: '', version: pause.version };
       const track = (turnId: number) => {
+        if (pending.current && pause.requestId && item.requestId !== pause.requestId) return;
         pending.current = { ...item, turnId, preview: pause.preview };
         sessionStorage.setItem(key + ':pending', JSON.stringify(pending.current));
       };

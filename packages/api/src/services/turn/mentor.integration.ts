@@ -1409,7 +1409,7 @@ it('RUNTIME: a changed draft during carry delivers only the preview with the car
   const stepId=prior.stepId, requestId=randomUUID();
   const service = opcService(f.user,admin,undefined,actorId);
   await service.information({ draftId,requestId:randomUUID(),stepId,expectedVersion:prior.coach.version,
-    values:{ goal:{ value:'Updated goal',status:'confirmed',nature:'decision' } } });
+    values:{ goal:{ value:'Updated goal',status:'confirmed',nature:'decision' },other:{ value:'',status:'unknown',nature:'unknown' } } });
   await db.query('update profiles set credits=credits+1000 where id=$1',[actorId]);
   const never = transport(()=>{ throw new Error('no new model request expected'); });
   await withCatalogRequest(()=>runMentorTurn({admin,clients,slots,research:stub,transport:never.fn,newWork:{message:admit,calls:admit}},
@@ -1849,6 +1849,36 @@ async function coachFixture() {
   return {f,read,scope,access,setPilot,request};
 }
 
+it('RUNTIME: interrupted fetch keeps both priced and unusable batches private and never repeats the sixth lookup', async()=>{
+  const f=await setup();
+  await researchOn();
+  const links=['aa_one','bb_two','cc_three'], sent:string[]=[];
+  const research=tiktokVendors(async call=>{sent.push(call.account+':'+call.kind);});
+  const vendor=research.vendors!.tikhub;
+  research.vendors!.tikhub=async (call,deps)=>{
+    const answer=await vendor(call,deps);
+    return sent.length===6 ? {...answer,outcome:'failed',reason:'UPSTREAM',items:[]} : answer;
+  };
+  const text='Check '+links.map(a=>'https://www.tiktok.com/@'+a).join(' ');
+  const fresh=()=>transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):
+    n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+      source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
+  await turn(f,{transport:fresh().fn,text,research,onClose:async(args,send)=>{
+    await db.query("update turns set opened_at=now()-interval '26 hours',updated_at=now()-interval '16 minutes' where id=$1",[args.p_turn_id]);
+    await db.query("select turn_recover($1,$2,'interrupt')",[f.actor,args.p_turn_id]);
+    return send();
+  }});
+  const rows=await db.query("select status from turn_calls where actor_id=$1 and call_kind='tool' order by seq",[f.actor]);
+  expect(rows.rows.map(r=>r.status)).toEqual(['ok','unusable']);
+  expect((await db.query('select close_kind,delivered,charged_credits from turns where actor_id=$1',[f.actor])).rows)
+    .toEqual([{close_kind:'interrupted',delivered:false,charged_credits:0}]);
+  expect((await db.query('select id from research_plans where session_id=$1',[f.session])).rowCount).toBe(6);
+  const retry=await turn(f,{transport:fresh().fn,text,research});
+  expect(retry.events.at(-1)).toMatchObject({type:'result'});
+  expect(new Set(sent).size).toBe(6);
+  expect(sent).toHaveLength(6);
+});
+
 const refuseCalls = (reason:'paused'|'call_limited'):NewWork['calls'] => async()=>({ok:false,reason,retryAfter:60});
 it.each(['success','paused','call_limited','youtube'] as const)('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume %s',async gate=>{
   const f=await setup();
@@ -1893,7 +1923,7 @@ it.each(['success','paused','call_limited','youtube'] as const)('RUNTIME: legacy
   expect(t.bodies.map(b=>b.model)).toEqual([MENTOR,MENTOR,ORGANIZER]);
 });
 
-it.each(['normal','overdue','edit','expired-private','config-private','unknown','paused','call_limited','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
+it.each(['normal','overdue','edit','lower-cap','expired-private','config-private','unknown','paused','call_limited','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
   try {
     const complete = scenario.startsWith('completed');
     const { f, scope, request } = await coachFixture();
@@ -1937,7 +1967,15 @@ it.each(['normal','overdue','edit','expired-private','config-private','unknown',
     });
     const coach = await scope(), stepId = 'step-1', sessionId = f.session, moduleId = f.moduleId;
     const text = 'Check ' + links.map(a => 'https://www.tiktok.com/@' + a).join(' ');
-    const rootRequestId=randomUUID();
+    let rootRequestId:string=randomUUID();
+    if (scenario === 'edit') {
+      const card=randomUUID();
+      await db.query("select research_card_create($1,$2,$3,null,$4)", [f.actor,card,sessionId,
+        {kind:'keywords',options:links.map((text,i)=>({id:'k'+i,text}))}]);
+      const choice=await rest().rpc('research_card_confirm',{a:f.actor,p_card:card,p:{selected:['k0','k1','k2']}});
+      expect(choice.error).toBeNull();
+      rootRequestId=choice.data.confirmationId;
+    }
     const first = await request({ kind: 'mentor', organizeAfter: true, sessionId, moduleId, stepId, text,
       requestId: rootRequestId, coach }, t.fn, research);
     expect(first.result, first.result).toContain('TURN_PAUSED_FOR_CREDITS');
@@ -1972,6 +2010,14 @@ it.each(['normal','overdue','edit','expired-private','config-private','unknown',
         expect(exact.data.matchedClose).toMatchObject({rootRequestId,delivered:false,closeKind:'failed'});
         expect(exact.data.matchedClose.turnId).toBeLessThan(exact.data.lastTurn.turnId);
         if (scenario==='config-private') expect(exact.data.matchedClose.turnId).toBeGreaterThan(resumeOf);
+        if (scenario==='edit') {
+          const changed = {version:coach.version+1,confirmationId:rootRequestId};
+          const replayed=await readClose(changed);
+          expect(replayed.error).toBeNull();
+          expect(replayed.data.matchedClose).toEqual(exact.data.matchedClose);
+          for (const mismatch of [{confirmationId:randomUUID()},{knownTurnId:exact.data.lastTurn.turnId},{knownTurnId:undefined}])
+            expect((await readClose({...changed,...mismatch})).data.matchedClose).toBeNull();
+        }
         for (const wrong of [{knownTurnId:exact.data.lastTurn.turnId},{version:coach.version+1},{stepId:'step-0'},
           ...['draftId','projectId','businessId','roundId','moduleId'].map(key=>({[key]:randomUUID()}))]) {
           const denied = await readClose(wrong);
@@ -1982,6 +2028,24 @@ it.each(['normal','overdue','edit','expired-private','config-private','unknown',
         const history = await rest().rpc('research_user_evidence',{a:f.actor,p_limit:10,p_cursor_time:null,p_cursor_id:null});
         const urls = links.flatMap(name => Array.from({length:25},(_,i) => 'https://example.test/'+name+'/'+i));
         expect(history.data.flatMap((row: { sources:string[] }) => row.sources).sort()).toEqual(urls.sort());
+        // Same synthetic missing-source fixture as V2-5d above, scoped to this transaction.
+        await db.query('begin');
+        try {
+          await db.query('set local session_replication_role=replica');
+          await db.query(`insert into opc_account_strategy_drafts(account_project_id,draft_id,actor_id,base_source_version_id,root_source_version_id,base_account_revision)
+            values($3,$1,$2,$3,$3,1)`, [f.draftId, f.actor, randomUUID()]);
+          await db.query('set local session_replication_role=origin');
+          expect((await db.query('select research_user_evidence($1,10,null,null) records',[f.actor])).rows[0].records).toEqual([]);
+        } finally {await db.query('rollback');}
+        for(const sql of ["update bill2_drafts set revoked=true where id=$1",
+          "update runtime_sessions set content_deleted_at=now() where id=(select session_id from opc_drafts where draft_id=$1)"]){
+          await db.query('begin');
+          try {
+            await db.query(sql,[f.draftId]);
+            const denied = await db.query('select research_user_evidence($1,10,null,null) records',[f.actor]);
+            expect(denied.rows[0].records).toEqual([]);
+          } finally {await db.query('rollback');}
+        }
       }
     };
     if (scenario === 'expired-private') {
@@ -2057,21 +2121,24 @@ it.each(['normal','overdue','edit','expired-private','config-private','unknown',
     if (scenario==='config-private') {
       const original = f.admin.rpc.bind(f.admin);
       let carried=false, retained=0;
-      const spy=vi.spyOn(f.admin,'rpc').mockImplementation((async (name:string, args:Record<string,unknown>)=>{
-        if(carried && name==='read_skill_package') return {data:null,error:{message:'offline'}};
-        const result=await original(name,args);
-        if(name==='turn_open'&&!result.error) {
-          carried=true;
-          retained=(await db.query('select id from research_plans where turn_id=$1',[resumeOf])).rowCount ?? 0;
-        }
-        return result;
+      const spy=vi.spyOn(f.admin,'rpc').mockImplementation(((name:string, args:Record<string,unknown>, options?:object)=>{
+        if(carried && name==='read_skill_package') return Promise.resolve({data:null,error:{message:'offline'}});
+        const result=original(name,args,options);
+        if(name!=='turn_open') return result;
+        return result.then(async response=>{
+          if (!response.error) {
+            carried=true;
+            retained=(await db.query('select id from research_plans where turn_id=$1',[resumeOf])).rowCount ?? 0;
+          }
+          return response;
+        });
       }) as unknown as typeof original);
       clearCatalogCache();
       (await import('../skills/loader')).clearSkillResourceCache();
       const out=await request({kind:'resume',sessionId,requestId:randomUUID(),resumeOf,coach:{...coach,moduleId,stepId}},t.fn,research);
       spy.mockRestore();
       clearCatalogCache();
-      expect(carried).toBe(true);
+      expect(carried,out.result).toBe(true);
       expect(retained).toBe(5);
       expect(out.result,out.result).toContain('"type":"error"');
       expect(sent).toHaveLength(5);
@@ -2090,6 +2157,17 @@ it.each(['normal','overdue','edit','expired-private','config-private','unknown',
     }
     const resume = () => request({ kind: 'resume', sessionId, requestId: randomUUID(), resumeOf,
       coach: { ...coach, moduleId, stepId } }, t.fn, research);
+    if (scenario === 'lower-cap') {
+      await researchOn({maxSubcallsPerRound:5,discoverSubcalls:5});
+      const resumed=await resume();
+      expect(resumed.result,resumed.result).toContain('"type":"result"');
+      expect(sent).toHaveLength(5);
+      const history=await rest().rpc('research_user_evidence',{a:f.actor,p_limit:10,p_cursor_time:null,p_cursor_id:null});
+      expect(history.data).toHaveLength(5);
+      for (const row of history.data as unknown[]) expect(row).toMatchObject({sources:[],query:null});
+      expect((await db.query('select account from research_benchmarks where session_id=$1',[sessionId])).rowCount).toBe(0);
+      return;
+    }
     const race = await Promise.all([resume(), resume()]);
     expect(race.filter(r => r.result.includes('"type":"result"')), JSON.stringify(race)).toHaveLength(1);
     expect(sent).toHaveLength(6);

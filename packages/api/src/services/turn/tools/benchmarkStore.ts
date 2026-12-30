@@ -150,7 +150,7 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
     cancelUnsentPlan: async () => {},
     reuseOperation(id) {
       const op = known.get(id);
-      if (op?.state === 'succeeded' && !fresh.has(id)) reused.set(id, op.identityHash);
+      if (op?.state === 'succeeded') reused.set(id, op.identityHash);
     },
     readOperation: async id => {
       const o = await previous(id);
