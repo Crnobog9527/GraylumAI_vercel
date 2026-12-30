@@ -99,8 +99,7 @@ const fixture = `
       }
       return {publicationId:row.publicationId,revision:row.revision};
     });
-    trpc.growth.startWork = trpc.growth.changeWorkBasis =
-      trpc.growth.confirmLegacyWork = mutation(async () => ({}));
+    trpc.growth.startWork = trpc.growth.changeWorkBasis = mutation(async () => ({}));
     trpc.growth.createCanvas = mutation(async () => {
       sessionStorage.work = 'new';
       return {workItemId:'new'};
@@ -126,7 +125,6 @@ const fixture = `
       if (command.op === 'derive') sessionStorage.child = command.action;
       return command.op === 'derive' ? {workItemId:'new'} : {};
     });
-    trpc.growth.previewLegacyWork = query(() => ({mapped:true}));
     const initialCanvas = ({workItemId}) => ({
       businessId,workItemId,source:workItemId === 'new' && sessionStorage.child ? source() : null,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
       view:{workItemId,targets:[{platform:'x',targetId:'x',accountId:'ac',form:media || 'article',version:1,state:'draft',

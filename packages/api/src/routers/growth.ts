@@ -5,8 +5,8 @@ import { confirmTransition, readStageHistory, readStageReceipts } from '../servi
 import { TRPCError } from '@trpc/server';
 import { attemptKey, canvasCommand, newWork, receiptKey, startCanvas } from '../shared/growth/workCanvas';
 import { changeCanvas, createCanvas, previewCanvas, readCanvas, readTargetReceipt, targetAttempts } from '../services/growth/store';
-import { legacyConfirm, platformHistoryKey, basisDetailKey, cancelAttempt, resolveAttempt, workBasisCommand, workBasisKey } from '../shared/growth/workBasis';
-import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readBasisDetail, readPreparation,
+import { platformHistoryKey, basisDetailKey, cancelAttempt, resolveAttempt, workBasisCommand, workBasisKey } from '../shared/growth/workBasis';
+import { readPlatformHistory, readBasisDetail, readPreparation,
   updateAttempt, updateWorkBasis } from '../services/growth/store';
 import { positionConfirm, positionInput, positionLookup } from '../shared/growth/position';
 import { positionPreview, positionReceipt, positionWrite } from '../services/growth/store';
@@ -18,7 +18,8 @@ import { dayInput, dayLookup, dayCommand } from '../shared/growth/dayTasks';
 import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
 import { planKey, planIntent, planConfirmation, planLookup } from '../shared/growth/planChanges';
 import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
-import { planChangesOn, dayTasksOn, workVersionsOn, positionsOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+import { intakeAllowed, platformAccess, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
+  scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -61,12 +62,18 @@ async function guarded<T>(work: Promise<T>): Promise<T> {
   try { return await work; } catch (cause) { throw toTrpc(cause); }
 }
 
-// Only isolated fixtures until the account migration and both clients are verified.
+async function requireIntake(ctx: { supabaseAdmin: Parameters<typeof intakeAllowed>[0]; profileId: string }) {
+  if (!await intakeAllowed(ctx.supabaseAdmin, ctx.profileId)) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
+function requirePlatformAccess() {
+  if (!platformAccess()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+}
 function requirePositions() {
   if (!positionsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
 }
-const positionMember = memberProcedure.use(({ next }) => {
+const positionMember = memberProcedure.use(async ({ ctx, next }) => {
   requirePositions();
+  await requireIntake(ctx);
   return next();
 });
 // These two finalize existing work with its pinned inputs. Neither accepts account edits.
@@ -117,16 +124,19 @@ export const growthRouter = router({
     requireWorkVersions();
     return guarded(readCanvas(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  canvasPreview: growthProcedure.input(newWork).query(({ ctx, input }) => {
+  canvasPreview: growthProcedure.input(newWork).query(async ({ ctx, input }) => {
     requireWorkVersions();
+    if (!input.slotId) await requireIntake(ctx);
     return guarded(previewCanvas(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  createCanvas: memberProcedure.input(startCanvas).mutation(({ ctx, input }) => {
+  createCanvas: memberProcedure.input(startCanvas).mutation(async ({ ctx, input }) => {
     requireWorkVersions();
+    if (!input.work.slotId) await requireIntake(ctx);
     return guarded(createCanvas(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  changeCanvas: memberProcedure.input(canvasCommand).mutation(({ ctx, input }) => {
+  changeCanvas: memberProcedure.input(canvasCommand).mutation(async ({ ctx, input }) => {
     requireWorkVersions();
+    if (input.op === 'derive' || (input.op === 'target' && input.active && input.targetRevision === 0)) await requireIntake(ctx);
     return guarded(changeCanvas(ctx.supabaseAdmin, ctx.profileId, input));
   }),
   targetAttempts: growthProcedure.input(attemptKey).query(({ ctx, input }) => {
@@ -136,14 +146,6 @@ export const growthRouter = router({
   targetReceipt: growthProcedure.input(receiptKey).query(({ ctx, input }) => {
     requireWorkVersions();
     return guarded(readTargetReceipt(ctx.supabaseAdmin, ctx.profileId, input));
-  }),
-  previewLegacyWork: growthProcedure.input(workBasisKey).query(({ ctx, input }) => {
-    requireWorkVersions();
-    return guarded(previewLegacyWork(ctx.supabaseAdmin, ctx.profileId, input));
-  }),
-  confirmLegacyWork: memberProcedure.input(legacyConfirm).mutation(({ ctx, input }) => {
-    requireWorkVersions();
-    return guarded(confirmLegacyWork(ctx.supabaseAdmin, ctx.profileId, input));
   }),
   platformHistory: growthProcedure.input(platformHistoryKey).query(({ ctx, input }) => {
     requireWorkVersions();
@@ -202,24 +204,40 @@ export const growthRouter = router({
     requireCalendar();
     return guarded(scheduleCall(ctx.supabaseAdmin, ctx.profileId, 'growth_schedule_receipt', input, scheduleReceipt.nullable()));
   }),
-  positionPreview: growthProcedure.input(positionInput).query(({ ctx, input }) => {
-    if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
+  positionPreview: growthProcedure.input(positionInput).query(async ({ ctx, input }) => {
+    const change = input.change;
+    if (change.action === 'read') {
+      requirePlatformAccess();
+      const view = await guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
+      return { ...view, intakeClosed: !await intakeAllowed(ctx.supabaseAdmin, ctx.profileId) };
+    }
+    if (!existingDraft(change.action) && (change.action !== 'publish' || change.include.length)) {
+      requirePlatformAccess();
+      await requireIntake(ctx);
+    }
     return guarded(positionPreview(ctx.supabaseAdmin, ctx.profileId, input));
   }),
-  positionConfirm: positionMember.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action) && !existingDraft(p.change.action)))
-    .mutation(({ ctx, input }) => guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input))),
+  positionConfirm: memberProcedure.input(positionConfirm.refine(p => !['publish', 'read'].includes(p.change.action) && !existingDraft(p.change.action)))
+    .mutation(async ({ ctx, input }) => {
+      requirePlatformAccess();
+      await requireIntake(ctx);
+      return guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input));
+    }),
   // A completed, already paid report keeps its original finalize permission after expiry.
   positionPublish: growthProcedure.input(positionConfirm.refine(p => p.change.action === 'publish' || existingDraft(p.change.action)))
-    .mutation(({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
       // Closing the experiment must not strand a paid report. No optional account edits while closed.
-      if (!existingDraft(input.change.action) && (input.change.action !== 'publish' || input.change.include.length)) requirePositions();
+      if (input.change.action === 'publish' && input.change.include.length) {
+        requirePlatformAccess();
+        await requireIntake(ctx);
+      }
       return guarded(positionWrite(ctx.supabaseAdmin, ctx.profileId, input));
     }),
   positionReceipt: growthProcedure.input(positionLookup)
     .query(({ ctx, input }) => guarded(positionReceipt(ctx.supabaseAdmin, ctx.profileId, input))),
   startWork: memberProcedure.input(startWorkInput)
     .mutation(({ ctx, input }) => {
-      if (input.bindingId) requirePositions();
+      if (input.bindingId) requirePlatformAccess();
       return guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_start_work', input));
     }),
   simulateScript: memberProcedure.input(simulateScriptInput)
@@ -243,7 +261,9 @@ export const growthRouter = router({
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
       if (planChangesOn() && facts.bindings) facts.planActorId = ctx.profileId;
       if (dayTasksOn() && facts.bindings) facts.dayActorId = ctx.profileId;
-      const summary = positionsOn() ? { ...facts, positionAvailable: true } : facts;
+      // Stage transitions are still local-only. The position editor checks its own intake on read.
+      const summary = platformAccess() ? { ...facts, positionAvailable: true,
+        intakeClosed: !positionsOn() || !await intakeAllowed(ctx.supabaseAdmin, ctx.profileId) } : facts;
       return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;
     }),
   reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
@@ -252,7 +272,7 @@ export const growthRouter = router({
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
     .mutation(({ ctx, input }) => {
-      if (input.goals.some(goal => goal.bindingId)) requirePositions();
+      if (input.goals.some(goal => goal.bindingId)) requirePlatformAccess();
       return guarded(requireCurrentPositioning(ctx.supabaseAdmin, ctx.profileId, input)
         .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', input)));
     }),

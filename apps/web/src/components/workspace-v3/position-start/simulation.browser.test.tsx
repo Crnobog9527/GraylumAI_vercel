@@ -14,7 +14,7 @@ const client = `
     refetch: async () => answer(opts.has('revoked') ? null : account),
   }) } };
   const ids = {draftId:'test',projectId:'project',moduleId:'module',roundId:'round',sessionId:'session'};
-  trpc.opc.businesses.useQuery = () => answer([{businessId:'brand', name:'练习账号', drafts:[ids]}]);
+  trpc.opc.businesses.useQuery = () => answer([{businessId:'brand', name:'陶艺账号', drafts:[ids]}]);
   const info = {}, states = {}, readers = new Set();
   const rows = [
     [['goal','目标','找第一批观众'],['topic','赛道与内容','手作'],['audience','人群','陶艺初学者']],
@@ -35,7 +35,15 @@ const client = `
   }
   const workflow = { id:'sim-blank-seven', kind:'document', reportGeneration:opts.has('paid'), steps };
   let draft = {...ids,information:info,snapshot:{ state:'draft',workflow,steps:states }};
-  const writes = window.writes = [];
+  const writes = window.writes = JSON.parse(sessionStorage.submitted || '[]');
+  const done = opts.get('business') === 'brand';
+  if (done) {
+    window.testSummary.brands.push({id:'brand', name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'});
+    draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
+    trpc.opc.businesses.useQuery = () => answer([{businessId:'brand',name:'陶艺账号',drafts:[ids],currentSourceVersionId:'version'}]);
+  }
+  const summaryRead = trpc.growth.summary.useQuery;
+  trpc.growth.summary.useQuery = input => answer({...summaryRead(input).data,asOf:'2026-12-27T12:00:00Z'});
   let lostRead = false;
   trpc.opc.read = {useQuery: () => ({
     isError: useSyncExternalStore(fn => {readers.add(fn);return () => readers.delete(fn);}, () => lostRead),
@@ -68,6 +76,7 @@ const client = `
     if (opts.has('offline') && writes.length === 1) return {accepted:true};
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
+    sessionStorage.submitted = JSON.stringify(writes);
     draft = {...draft,snapshot:{...draft.snapshot,state:'published'}};
     return {accepted:true};
   }})}};
@@ -200,7 +209,7 @@ it('can publish exactly once by keyboard without unfolding the report text', asy
     await page.keyboard.press('Tab');
     await ui(button('确定定稿')).toBeFocused();
     await page.keyboard.press('Enter');
-    await ui(button('归到账号')).toBeVisible();
+    await ui(button('确认目标，预览计划')).toBeVisible();
     expect(await writes(page)).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -211,8 +220,8 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('预览定位').click();
-    await ui(page.getByText('模拟诊断')).toBeVisible();
-    await ui(page.getByText(/模拟报告，内容不是真实分析/)).toBeVisible();
+    await ui(page.getByText('定位诊断')).toBeVisible();
+    await ui(page.getByText(/模拟/)).toBeVisible();
     await ui(page.getByText(/先在 YouTube/)).toContainText('陶艺初学者');
     await button('退出预览').click();
     expect(await writes(page)).toEqual([]);
@@ -221,13 +230,13 @@ it.each(['retry', 'offline'])('previews, cancels and retries one versioned publi
     await button('确认定稿').click();
     const dialog = page.getByRole('dialog', { name: '定稿这份报告？' });
     await ui(dialog).toContainText('存进资料库，之后的选题都按它来');
-    await ui(dialog).toContainText('这是模拟报告，定稿后不能再改；要换方向得另做一份定位');
+    await ui(dialog).toContainText('第一个月先按 YouTube 安排');
     await button('确定定稿').click();
     await ui(dialog.getByRole('alert')).toHaveText('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
     await ui(button('确定定稿')).toBeFocused();
     await button('确定定稿').click();
-    await ui(button('归到账号')).toBeVisible();
-    await ui(page.getByText('模拟报告，内容不是真实分析')).toBeVisible();
+    await ui(button('确认目标，预览计划')).toBeVisible();
+    await ui(page.getByText('模拟')).toBeVisible();
     await ui(page.getByText('手作 · YouTube')).toBeVisible();
     const progress = page.getByLabel('定位进度');
     await ui(progress).toContainText('4 / 5');
@@ -302,7 +311,7 @@ it('opens the local summary before the full text and returns to the diagnostic w
     await ui(page.getByText('用户填写的对标', {exact:true})).toBeVisible();
     await ui(back).toHaveCount(0);
     await page.getByRole('button', {name:/^诊断与平台对标/}).click();
-    await ui(page.getByRole('heading', {name:'模拟诊断'})).toBeVisible();
+    await ui(page.getByRole('heading', {name:'定位诊断'})).toBeVisible();
     await ui(rail).toContainText('3 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(3);
     await ui(page.getByLabel('定位教练')).toContainText('2 / 5');
@@ -349,7 +358,7 @@ it('opens the account switcher and starts a separate draft without adopting a di
     await main.getByRole('button', { name: '确认定稿' }).click();
     await page.getByRole('button', { name: '确定定稿' }).click();
     await ui(page).toHaveURL('https://staging.example.test/app/workspace?business=created&tab=goals&platform=all');
-    await ui(main.getByRole('button', {name:'新建 YouTube 账号'})).toBeVisible();
+    await ui(main.getByRole('button', {name:'确认目标，预览计划'})).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
@@ -438,11 +447,11 @@ it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
     await page.goto('https://staging.example.test/app/workspace?platformText=' + encodeURIComponent('YouTube，主要发教程'));
     await ui(field).toContainText('YouTube，主要发教程');
     await button('预览定位').click();
-    await ui(page.getByText(/本次模拟只安排 YouTube/)).toBeVisible();
+    await ui(page.getByText(/使用已确认的资料，不扣积分/)).toBeVisible();
     await nextToReport(page);
     await button('确认定稿').click();
     await button('确定定稿').click();
-    await ui(button('归到账号')).toBeVisible();
+    await ui(button('确认目标，预览计划')).toBeVisible();
     expect(await writes(page)).toMatchObject([{ action: 'publish' }]);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -475,7 +484,7 @@ it('closes only the confirmation and restores focus on cancel, Escape or backdro
     await ui(dialog).toBeVisible();
     expect(await writes(page)).toHaveLength(1);
     await page.evaluate('window.finishPublish()');
-    await ui(button('归到账号')).toBeVisible();
+    await ui(button('确认目标，预览计划')).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

@@ -24,7 +24,7 @@ export function Advice({ facts, view, slot, open }: Context) {
       {t.variable === 'cover' && <p>{coverNote}</p>}
       {!t.sourceDeleted && <p>观察指标 · {metric}</p>}
       <p>{PLATFORMS[t.platform].name} · {source ? `《${slotName(source)}》` : t.sourceDeleted ? '来源作品已删除' : '来源作品暂不可用'}</p>
-      {pub && pub.simulated && <p>模拟发布 · 练习建议，未看成片，没有真实效果数据。</p>}
+      {pub && pub.simulated && <p>模拟</p>}
       {canOpen && <button onClick={() => open('review', source.id, t.platform)}>查看来源复盘</button>}
     </div>;
   });

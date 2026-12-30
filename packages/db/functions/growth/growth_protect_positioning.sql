@@ -17,6 +17,8 @@ BEGIN
  IF src IS DISTINCT FROM previous AND EXISTS (
   SELECT 1 FROM artifact_versions v JOIN artifact_rounds r ON r.id=v.round_id
    WHERE v.id=src AND r.workflow->>'id'='sim-blank-seven'
+    AND (current_setting('graylum.simulation_actor',true) IS DISTINCT FROM NEW.actor_id::text
+     OR NOT growth_simulation_scope(NEW.actor_id,r.id))
  ) AND (TG_TABLE_NAME='opc_accounts' OR previous IS NOT NULL OR
     EXISTS(SELECT 1 FROM opc_accounts ac WHERE ac.business_id=(to_jsonb(NEW)->>'id')::uuid)) THEN
   RAISE EXCEPTION 'OPC_VERSION_CONFLICT';

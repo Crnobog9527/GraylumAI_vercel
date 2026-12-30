@@ -70,7 +70,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     {problem && <p role="alert">{problem}</p>}
   </section>;
   return <PositionCanvas current={1} simulation={simulation} nodes={[<div key="create">
-    <p>{simulation ? '填写并确认七项资料后，可预览模拟报告。' :
+    <p>{simulation ? '填写并确认七项资料后，可预览定位报告。' :
       '先填账号资料，保存为定位草稿。新报告生成暂未开放。'}不会调用模型或扣积分。</p>
     {registration && actor ? <div className={s.actions}>
       <button type="button" className={s.primary} disabled={busy} onClick={() => begin(false)}>

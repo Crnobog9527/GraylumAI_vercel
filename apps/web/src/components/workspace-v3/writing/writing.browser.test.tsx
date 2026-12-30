@@ -19,13 +19,14 @@ beforeAll(async () => {
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
     trpc.growth.summary = query(({businessId}) => ({
-      businessId, today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
+      businessId, ...(sessionStorage.managed ? {independentWorks: [], bindings: {instagram:'binding'}} : {}),
+      today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
       goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
       lessons: [], connections: [], days: [], undated: [], waiting: [], daysFrom: '2026-12-26',
       publications: [{id: 'pub', platform, state: 'published', simulated: true, workItemId: 'previous'}],
       tries: [{...change, sourceDeleted: !!sessionStorage.deleted}],
       slots: [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
-        { id: 'first', title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
+        { id: 'first', legacy:!!sessionStorage.managed, title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
     trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
@@ -83,6 +84,26 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
+it.each([1440,1280])('saves a pre-existing work in its original canvas after the brand enables platforms (%i)', async width => {
+  const { page, close, errors } = await openTab(browser, html, { summary, width });
+  try {
+    await page.addInitScript(() => { sessionStorage.managed='1'; sessionStorage.topic='如何种好薄荷'; sessionStorage.work='writing'; });
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=works&platform=instagram&slot=first');
+    const main=page.getByRole('main');
+    await check(main).not.toContainText(/接手|练习/);
+    const title=page.getByRole('textbox',{name:'标题', exact:true});
+    await title.fill('旧作修改后');
+    await page.getByRole('textbox',{name:'简介',exact:true}).fill('原画布继续写作');
+    await page.getByRole('button',{name:'保存标题和简介'}).click();
+    await check(main).toContainText('标题和简介已存为第 1 版');
+    await page.reload();
+    await page.getByRole('button', { name: '全部展开' }).click();
+    await check(title).toHaveValue('旧作修改后');
+    await check(main).not.toContainText(/接手|练习/);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
 it.each([360, 1440])('keeps a local edit through reload and conflict, and saves only after review (%i)', async width => {
   const { page, close, errors } = await openTab(browser, html, { summary, width });
   page.setDefaultTimeout(5000);
@@ -94,7 +115,7 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
       await check(page.getByText('开头先展示成品')).toBeVisible();
       await check(page.getByText('观察指标 · 播放量')).toBeVisible();
       await check(page.getByText('Instagram · 《如何选好花盆》')).toBeVisible();
-      await check(page.getByText(/模拟发布 · 练习建议/)).toBeVisible();
+      await check(page.getByText(/^模拟$/)).toBeVisible();
       await check(button('查看来源复盘')).toBeVisible();
     };
     await advice();
@@ -213,7 +234,7 @@ it('opens the originating platform and work from an all-platform topic', async (
   try {
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=all&slot=first`);
     await page.getByRole('button', { name: '查看来源复盘' }).click();
-    await check(page.getByText('模拟来源 · Instagram · 如何选好花盆')).toBeVisible();
+    await check(page.getByText('模拟 · Instagram · 如何选好花盆')).toBeVisible();
     const params = new URL(page.url()).searchParams;
     expect(params.get('platform')).toBe('instagram');
     expect(params.get('slot')).toBe('before');
@@ -238,7 +259,7 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
     await button('就做这条').click();
     await button('全部展开').click();
-    await check(page.getByText(/用模板模拟一版口播稿.*不扣积分/)).toBeVisible();
+    await check(page.getByText(/用模板生成一版口播稿.*不扣积分/)).toBeVisible();
     await page.getByLabel('标题', { exact: true }).fill('薄荷养护');
     await page.getByLabel('简介', { exact: true }).fill('第一课');
     await check(button('下一步：模拟发布')).toHaveCount(0);
@@ -256,7 +277,8 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await page.reload();
     await button('全部展开').click();
     await check(body).toHaveValue('养薄荷，先从选盆讲起。');
-    await check(page.getByText(/首稿来源 · 模拟脚本/)).toHaveCount(concurrent ? 0 : 1);
+    const script = page.locator('section[data-active]').filter({ has: button('稿子') });
+    await check(script.getByText('模拟', { exact: true })).toHaveCount(concurrent ? 0 : 1);
     await check(button('生成模拟口播首稿')).toHaveCount(0);
     expect(await page.evaluate(() => sessionStorage.simulations)).toBe('1');
     expect(await page.evaluate(() => JSON.parse(sessionStorage.bodies)[1])).toMatchObject({

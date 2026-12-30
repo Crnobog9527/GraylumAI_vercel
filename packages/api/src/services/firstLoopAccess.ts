@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readMembershipEntitlements } from './membershipEntitlements';
-import { readWorkspaceV3Access } from './workspaceV3/access';
+import { readSettingRow } from './turn/settings/pageSettings';
+import { readWorkspaceV3Access, workspaceV3Allows } from './workspaceV3/access';
 
 export const simulationRegistration = 'sim-blank-seven';
 export const simulationModule = '41500000-0000-4000-8000-000000004403';
@@ -58,4 +59,20 @@ export function planChangesOn(env: Record<string, string | undefined> = process.
 
 export function dayTasksOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_DAY_TASKS === '1' && positionsOn(env);
+}
+
+// Only positioning extends to the designated staging project. Voice, schedules and work versions stay local.
+export function platformAccess(env: Record<string, string | undefined> = process.env) {
+  return positionsOn(env) || (env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'staging'
+    && env.VERCEL_ENV === 'production' && env.NEXT_PUBLIC_APP_URL === 'https://auth-staging.graylum.com'
+    && env.V3_RUNTIME_STAGING_DATABASE_HOST === 'gvcpmcunmfrbxuwimxfa.supabase.co');
+}
+
+export async function intakeAllowed(admin: SupabaseClient, actor: string) {
+  try {
+    const { data, error } = await readSettingRow(admin, 'workspace_platform_intake');
+    return !error && workspaceV3Allows(data?.value, actor);
+  } catch {
+    return false;
+  }
 }

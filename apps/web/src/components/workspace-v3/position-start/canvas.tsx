@@ -11,7 +11,7 @@ const prompts = [
   '看看人群和平台是否匹配，再核对对标资料的来源。',
   '方向适合你现有的时间和条件吗？可以回到第一步修改。',
   '先看摘要，核对人群、方向和第一条选题。展开目录可以逐项查看。',
-  '先选平台账号，确认首月目标后，再决定是否采用安排。',
+  '确认首月目标后，看看第一个月怎么安排。',
 ];
 const summaries = ['从目标、内容和人群开始', '主攻哪个平台，可以学谁', '做什么，怎么开始', '先看摘要，再读全文', '定稿后安排第一个月'];
 
@@ -74,7 +74,7 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
     <aside className={s.dock} aria-label="定位教练">
       <header><i><Sparkles size={14} /></i><b>AI 教练</b><small>{active} / 5</small></header>
       <div className={s.dockBody}>
-        <small>{simulation ? '模拟报告，内容不是真实分析' : interview === 'confirmed' ? '第一步已确认' : interview ? '了解你' : '填写指引'}</small>
+        <small>{simulation ? '模拟' : interview === 'confirmed' ? '第一步已确认' : interview ? '了解你' : '填写指引'}</small>
         {active === 1 && coach ? coach : <p className={s.bubble}>{prompt}</p>}
         {(preview ? lookingBack : active !== current) && <button type="button"
           className={lookingBack ? s.primary : s.modify}
@@ -90,7 +90,7 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
 export type LocalFacts = { goal: string; topic: string; audience: string; platform: string; reference: string; limits: string; resources: string };
 export function localResults(f: LocalFacts, published: boolean) {
   return [f.topic + ' · ' + f.platform, '主平台 · ' + f.platform, '给' + f.audience + '做「' + f.topic + '」',
-    published ? '模拟 · 已定稿' : '模拟 · 预览'];
+    published ? '已定稿' : '预览'];
 }
 
 export function localNodes(f: LocalFacts, published: boolean) {
@@ -100,7 +100,7 @@ export function localNodes(f: LocalFacts, published: boolean) {
   ];
   return [
     <div key="answers">{sections.map(([title, value]) => <p key={title}><b>{title}</b> · {value}</p>)}</div>,
-    <div key="diagnosis"><h3>模拟诊断</h3>
+    <div key="diagnosis"><h3>定位诊断</h3>
       <p>你的目标是「{f.goal}」。先在 {f.platform} 面向「{f.audience}」验证「{f.topic}」这个方向。</p>
       <p>对标参考 · {f.reference}。仅来自你的填写，未联网核实。</p>
     </div>,
@@ -109,7 +109,7 @@ export function localNodes(f: LocalFacts, published: boolean) {
       <p>第一条先回答这群人最常问的一个问题，发布后看反馈，再决定下一条改什么。</p>
     </div>,
     <div key="brief">
-      <small>模拟 · {published ? '已定稿' : '预览'}</small>
+      <small>{published ? '已定稿' : '预览'}</small>
       <div className={s.brief}>
         <h3>30 秒看懂</h3>
         <p className={s.statement}>在 {f.platform} 上，为{f.audience}做「{f.topic}」。</p>

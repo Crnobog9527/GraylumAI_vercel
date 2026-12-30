@@ -196,7 +196,7 @@ it('reopens the exact receipt in schedule and review and retries withdrawal with
     await browserExpect(main).toContainText('Instagram · 单条复盘');
     await browserExpect(main).toContainText('正文第 2 版 · 标题和简介第 1 版');
     await browserExpect(main).toContainText('Instagram · 周末手作');
-    for (const text of ['从这条看出来的', '用到下一条', '怎么做', '依据', '练习建议，没有真实数据，也没有观看成片', '看哪个数', '观察播放量'])
+    for (const text of ['从这条看出来的', '用到下一条', '怎么做', '依据', '一次只改一处，方便下次比较', '看哪个数', '观察播放量'])
       await browserExpect(main).toContainText(text);
     await browserExpect(main).toContainText('周日手作');
     await click('撤回采纳');
@@ -426,7 +426,7 @@ it('renders each hour and an untimed plan together with the actual off-grid publ
     await browserExpect(calendar.getByText('23:47 已发布', { exact: true })).toBeVisible();
     await browserExpect(calendar.getByText('周日手作')).toBeVisible();
     await page.goto(base + 'review');
-    await page.getByRole('button', { name: '查看练习建议' }).click();
+    await page.getByRole('button', { name: '查看复盘建议' }).click();
     await browserExpect(page.getByRole('main')).toContainText('Instagram · 单条复盘');
     expect(errors).toEqual([]);
   } finally {
@@ -501,9 +501,9 @@ it('does not quote a loading or failure message as a simulated work name', async
     for (const phase of ['pending', 'error']) {
       await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&renamed&tab=review&library=' + phase);
       const main = page.getByRole('main');
-      await browserExpect(main).toContainText('打开这条模拟作品，查看下一条的练习建议。', { timeout: 2000 });
+      await browserExpect(main).toContainText('打开这条作品，查看下一条的复盘建议。', { timeout: 2000 });
       await page.evaluate('window.finishLibrary()');
-      await browserExpect(main).toContainText('打开模拟作品「新作品名」');
+      await browserExpect(main).toContainText('打开作品「新作品名」');
     }
     expect(errors).toEqual([]);
   } finally { await close(); }

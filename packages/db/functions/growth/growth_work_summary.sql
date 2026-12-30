@@ -11,6 +11,14 @@ AS $function$
 DECLARE result jsonb; works jsonb;
 BEGIN
  result:=CASE WHEN p_schedule THEN growth_schedule_summary(a,b,p_from) ELSE growth_summary(a,b,p_from,true) END;
+ -- Unmanaged brands continue through growth_start_work. Only a recorded origin identifies a new canvas.
+ IF NOT result?'bindings' THEN RETURN result; END IF;
+ result:=jsonb_set(result,'{slots}',coalesce((
+  SELECT jsonb_agg(CASE WHEN sl->>'workItemId' IS NOT NULL AND NOT EXISTS(
+   SELECT FROM growth_work_origins o WHERE o.actor_id=a AND o.business_id=b AND o.work_item_id=(sl->>'workItemId')::uuid)
+   THEN sl||'{"legacy":true}'::jsonb ELSE sl END ORDER BY n)
+  FROM jsonb_array_elements(result->'slots') WITH ORDINALITY rows_(sl,n)
+ ),'[]'::jsonb));
  -- Both summary paths already require an open actor. Check the live brand once for the directory.
  IF NOT EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL)
  THEN RETURN result||'{"independentWorks":[]}'::jsonb; END IF;

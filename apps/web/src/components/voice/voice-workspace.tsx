@@ -67,9 +67,9 @@ export function VoiceWorkspace({children,onOpenDocuments}:{children:ReactNode;on
       preview={(chosen,businessId)=>client.selectionPreview.mutate({chosen,businessId})}
       submit={(action,revision)=>save({...action,revision,requestId:crypto.randomUUID()})}
       compare={v=>({
-        original:'今天想和大家分享我的练习方法。',
-        rewrite:v.profile?.tone.includes('问句') ? '我今天怎么练的？一起来看看。' : '今天，聊聊我怎么练。',
-        shorter:v.profile?.tone.includes('问句') ? '今天怎么练？' : '聊聊练习。',
+        original:'今天想和大家分享我的拍摄方法。',
+        rewrite:v.profile?.tone.includes('问句') ? '我今天怎么拍的？一起来看看。' : '今天，聊聊我怎么拍。',
+        shorter:v.profile?.tone.includes('问句') ? '今天怎么拍？' : '聊聊拍摄。',
       })}/>
   </>;
 }
