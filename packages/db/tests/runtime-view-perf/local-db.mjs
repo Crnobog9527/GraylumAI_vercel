@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import assert from 'node:assert/strict';
+import { guardTestRun } from '../test-cleanup.mjs';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -27,12 +28,12 @@ function dockerTools() {
   const endpoint = ok(run('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']));
   assert.ok(endpoint.startsWith('unix:///') && !endpoint.includes('\n'));
   const docker = (args, input) => run('docker', ['--host', endpoint, ...args], input);
-  return { ok, docker };
+  return { ok, docker, endpoint };
 }
 
 // Starts a container from `image` (the pinned PostgreSQL image, or a snapshot of it) and waits until it accepts connections.
-async function startContainer({ ok, docker }, { image, name, extraEnv = [], dockerArgs = [], postgresArgs = [] }) {
-  ok(docker(['run', '-d', '--pull=never', '--name', name, '-p', '127.0.0.1::5432',
+async function startContainer({ ok, docker, guard }, { image, name, extraEnv = [], dockerArgs = [], postgresArgs = [] }) {
+  ok(docker(['run', '-d', '--pull=never', ...guard.labels, '--name', name, '-p', '127.0.0.1::5432',
     '-e', `POSTGRES_DB=${DATABASE}`, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', ...extraEnv, ...dockerArgs, image,
     '-c', 'track_functions=all', ...postgresArgs]));
   for (let i = 0; i < 300; i++) {
@@ -59,16 +60,17 @@ export async function buildSnapshot() {
   const tools = dockerTools();
   const { ok, docker } = tools;
   ok(docker(['image', 'inspect', POSTGRES_IMAGE]));
+  const guard = guardTestRun(tools.endpoint);
   const name = `graylum-snapshot-${randomUUID().slice(0, 8)}`;
   const image = `graylum-db-snapshot:${randomUUID().slice(0, 12)}`;
   try {
-    await startContainer(tools, { image: POSTGRES_IMAGE, name, extraEnv: ['-e', `PGDATA=${SNAPSHOT_DATA}`] });
+    await startContainer({ ...tools, guard }, { image: POSTGRES_IMAGE, name, extraEnv: ['-e', `PGDATA=${SNAPSHOT_DATA}`] });
     const build = buildInto(tools, name);
     ok(docker(['stop', '--timeout', '120', name])); // SIGINT: a clean shutdown, so the snapshot starts without crash recovery
     ok(docker(['commit', name, image]));
     return { image, build, remove: () => docker(['image', 'rm', '-f', image]) };
   } finally {
-    docker(['rm', '-f', '-v', name]);
+    if (docker(['rm', '-f', '-v', name]).status === 0) guard.done();
   }
 }
 
@@ -86,12 +88,13 @@ export async function localDb({ beforeApply, dockerArgs = [], postgresArgs = [],
   const { ok, docker } = tools;
   const useSnapshot = Boolean(snapshot) && !beforeApply;
   ok(docker(['image', 'inspect', useSnapshot ? snapshot.image : POSTGRES_IMAGE]));
+  const guard = guardTestRun(tools.endpoint);
   const name = `graylum-runtime-perf-${randomUUID().slice(0, 8)}`;
   const sql = input => docker(['exec', '-i', name, 'psql', '-X', '-qAt', '-U', 'postgres', '-d', DATABASE, '-v', 'ON_ERROR_STOP=1'], input);
   let client;
-  const close = async () => { await client?.end(); ok(docker(['rm', '-f', '-v', name])); };
+  const close = async () => { try { await client?.end(); } finally { ok(docker(['rm', '-f', '-v', name])); guard.done(); } };
   try {
-    await startContainer(tools, { image: useSnapshot ? snapshot.image : POSTGRES_IMAGE, name, dockerArgs, postgresArgs });
+    await startContainer({ ...tools, guard }, { image: useSnapshot ? snapshot.image : POSTGRES_IMAGE, name, dockerArgs, postgresArgs });
     const build = useSnapshot ? snapshot.build : buildInto(tools, name, beforeApply);
     // replayCopy: a copy of the finished build, taken before the suite's own connection exists (CREATE DATABASE ... TEMPLATE needs the template idle).
     // A replay of old migrations (replayMigrationTail inCopy) runs there, so the objects it cannot bring forward again never reach the suite's database.
