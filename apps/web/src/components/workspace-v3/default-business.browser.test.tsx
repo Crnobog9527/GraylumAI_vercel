@@ -26,6 +26,11 @@ beforeAll(async () => {
       static getDerivedStateFromError(error) { return { error }; }
       render() { return this.state.error ? this.state.error.message : this.props.children; }
     }
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      window.firstRequest ??= String(url);
+      return send(url, init);
+    };
     const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
     const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
     createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
@@ -97,6 +102,7 @@ for (const width of [1280, 390]) it('starts only the saved plan before admission
   const t = await open({ width });
   try {
     await expect.poll(() => t.plans).toEqual([a]);
+    expect(await t.page.evaluate('window.firstRequest')).toContain('workspaceV3.summary');
     expect(t.calls).not.toContain('opc.library');
     expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
     t.release();

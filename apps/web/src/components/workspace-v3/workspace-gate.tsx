@@ -56,10 +56,13 @@ function Visit({ admitted, sample, search, requested }: {
   const hint = requested && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requested) ? requested : undefined;
   const businessId = current ? view?.brand.id : hint;
   // A speculative plan must not key the account. A miss would remount and repeat every account read.
-  const [saved, clearSaved] = useState(() => requested === null ? lastDefaultBusiness() : undefined);
-  // A later session reset must not replay this initial guess.
-  if (saved && summary.isFetchedAfterMount) clearSaved(undefined);
-  const early = !summary.isFetchedAfterMount && requested === null ? saved : undefined;
+  // Subscribe to the normal opening batch first, then start the independent read without waiting for any response.
+  const [saved, setSaved] = useState<string>();
+  const opening = requested === null && !summary.isFetchedAfterMount;
+  useEffect(() => {
+    setSaved(opening ? lastDefaultBusiness() : undefined);
+  }, [opening]);
+  const early = opening ? saved : undefined;
   // Resolving the first default brand keeps the observers already in flight. A switch must start fresh.
   const [account, setAccount] = useState({ id: businessId, visit: 0 });
   if (account.id !== businessId) {
