@@ -85,19 +85,31 @@ export function Dialogue({ session }: { session: Session }) {
   </div>;
 }
 
-export function Composer({ session, phase = 1, needsEvidence }: { session: Session; phase?: number; needsEvidence?: boolean }) {
-  const { done, edit, data, text, write, disabled, live, busy, problem, blocked, sync, open, send } = session;
+export function SendStatus({ session }: { session: Session }) {
+  const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
-  const started = session.openFailed || data!.log.messages.length > 0 || !!live || blocked;
-  const frozen = disabled || !!edit;
-  const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
-  return <div className={s.panel}>
-    <div role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
+  const atCard = blocked && live?.choice;
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (atCard) notice.current?.scrollIntoView({ block: 'center' });
+  }, [atCard, retryChoice]);
+  return (
+    <div ref={notice} id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem}
       {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy}>
         {retryChoice ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
+  );
+}
+
+export function Composer({ session, phase = 1, needsEvidence }: { session: Session; phase?: number; needsEvidence?: boolean }) {
+  const { done, edit, data, text, write, disabled, live, blocked, open, send } = session;
+  const started = session.openFailed || data!.log.messages.length > 0 || !!live || blocked;
+  const frozen = disabled || !!edit;
+  const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
+  return <div className={s.panel}>
+    {blocked && live?.choice ? <a href="#coach-choice">选择还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>

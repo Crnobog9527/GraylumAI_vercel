@@ -9,7 +9,7 @@ import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
 import { fieldMeta } from '@/components/opc/capture-state';
 import { shortfallChoiceInput } from '@/components/research/shortfall-card';
 import { PositionCanvas } from '../position-start/canvas';
-import { Composer, Dialogue } from './interview';
+import { Composer, Dialogue, SendStatus } from './interview';
 import { Notes } from './notes';
 import { CoachReport, GoalHandoff } from './report';
 import { useInterview, type Session } from './use-interview';
@@ -45,13 +45,14 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
     && result.card?.choice === 'generate' && result.card.required >= minimum));
   const verified = index === 0 || (status.isFetchedAfterMount && !status.isError && !!enough(result));
   const settled = done && !busy && !unsaved && !blocked;
-  const rewind = data && stepIds.indexOf(data.current) < index ? data.current : null;
+  // A pending turn belongs to its original step. Its storage key survives this remount.
+  const moved = data && data.current !== step && !unsaved ? data.current : null;
   useEffect(() => {
-    if (rewind && !busy && !blocked) select(rewind);
+    if (moved && !busy) select(moved);
     else if (settled && next) select(next);
-  }, [rewind, busy, blocked, settled, next, select]);
+  }, [moved, busy, settled, next, select]);
   if (session.published) return <GoalHandoff id={id} />;
-  if (rewind) return <p role="status">前面的信息已变化，请重新核对。</p>;
+  if (moved) return <p role="status">步骤已变化，正在打开当前步骤…</p>;
   if (!data) return <div className={s.panel} role="status">{session.problem || '正在核对访谈记录…'}
     {session.problem && <button type="button" onClick={session.sync}>重新读取</button>}</div>;
   const { draft } = data;
@@ -102,19 +103,21 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
   const [selection, suggest] = useState<{ text: string; id: string }>();
   // Check the whole round, including successful retries from other tabs.
-  const shortage = status.isFetchedAfterMount && !status.isError && status.data?.card;
+  const result = status.data;
+  const shortage = status.isFetchedAfterMount && !status.isError ? result?.card : undefined;
   // Choosing existing samples satisfies the evidence gate before the separate paid message is sent.
   const resumed = shortage && shortage.choice && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
-    && (!verified || shortage.choice === 'generate')
+    && (shortage.choice === 'generate' ? !compact && result && result.qualified < minimum : !verified)
     ? { text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId }
     : undefined;
   const restored = cards.isFetchedAfterMount && !cards.isError && last
     ? { text: researchConfirmedInput(last), id: last.confirmationId } : undefined;
-  const choice = selection ?? resumed ?? (verified ? undefined : restored);
+  // Never let the local click override the current shortfall count or revive a previous step's choice.
+  const local = selection && selection.id !== shortage?.confirmationId ? selection : undefined;
+  const choice = verified ? resumed : local ?? resumed ?? restored;
   const suggestion = choice && !log.choiceSent(choice.id) ? choice : undefined;
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
-  const result = status.data;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
   return <>
     <section id="coach-sources" className={s.research} aria-label="对标来源">
@@ -133,6 +136,7 @@ function Research({ session, minimum, active, verified, compact, verify }: {
         {suggestion && <button type="button" disabled={disabled} onClick={() => {
           session.send(suggestion.text, undefined, 'ask', suggestion.id); suggest(undefined);
         }}>将选择发给教练 · 消耗积分</button>}
+        {active && session.blocked && session.live?.choice && <SendStatus session={session} />}
         {continuation && <button type="button" disabled={disabled || round.isFetching}
           onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}
       </div>

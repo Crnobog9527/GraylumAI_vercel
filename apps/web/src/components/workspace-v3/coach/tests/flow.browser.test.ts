@@ -58,7 +58,7 @@ const doc=()=>({executionId:state.report.requestId,body:state.body||body,revisio
 const api=(path,input)=>{
   const stepId=stepIds[Math.min(state.count,2)];
   const cycle=state.cycle||0;
-  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1?{cardId:id(81+cycle),required:3,offeredQualified:1,
+  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1||(state.choice==='generate'&&!params.has('nocard'))?{cardId:id(81+cycle),required:3,offeredQualified:1,
     offeredRounds:2,confirmationId:state.choice?id(90+cycle):null,choice:state.choice||null,chosenQualified:state.choice?1:null}:null};
   switch(path){
     case 'getUserProfile':return {id:actor};
@@ -135,18 +135,23 @@ window.fetch=async (url,init)=>transaction(()=>{
   const writing=state.report&&Date.now()<state.finishAt;
   if(address.pathname==='/api/turn/report')return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
-  if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:null,lastTurn:state.last||null,messages:state.messages,calls:[]});
+  if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
   const input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
-  if(card&&!state.rejected&&(params.has('cardlimit')||params.has('cardunknown'))){
+  const message=input.text==='模拟普通消息';
+  if(!state.rejected&&((card&&(params.has('cardlimit')||params.has('cardunknown')))||(message&&params.has('messageunknown')))){
     state.rejected=true;save();
     return new Response(JSON.stringify({error:'TURN_RATE_LIMIT'}),{status:params.has('cardlimit')?429:503});
   }
   const opened=state.opened??={};
   const previous=opened[input.requestId];
-  const failCount=params.has('cardtwice')?2:params.has('cardfail')?1:0;
+  if(previous&&params.has('replaybusy')&&!state.busyOnce){
+    state.busyOnce=true;
+    state.active={turnId,state:'running'};
+  }
+  const failCount=params.has('cardthree')?3:params.has('cardtwice')?2:params.has('cardfail')?1:0;
   const failed=(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
   if(input.kind==='mentor'&&!previous){
     opened[input.requestId]=turnId;
@@ -155,13 +160,14 @@ window.fetch=async (url,init)=>transaction(()=>{
   }
   if(input.kind==='mentor' && (previous||failed)){
     save();
-    return new Response([{type:'opened',turnId:previous||turnId},{type:'error',code:previous?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId:previous||turnId}]
+    return new Response([{type:'opened',replay:!!previous,turnId:previous||turnId},{type:'error',code:previous?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId:previous||turnId}]
       .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
   }
   if(input.kind==='mentor'){
     const i=stepIds.indexOf(input.stepId);
     if(i!==state.count)throw Error('wrong step');
     state.filled=Math.max(state.filled,i+1);
+    if(i>0&&input.text==='补足对标')state.qualified=3;
     if(i>0&&input.text.includes('两小时'))state.correction=true;
     if(params.has('repeat')&&!state.cycle&&(input.text==='我选择继续找对标账号'||input.text.startsWith('我确认了这些关键词'))){
       state.cycle=1;state.choice=null;state.keyword=false;
@@ -219,7 +225,7 @@ beforeAll(async () => {
   if (process.env.COACH_SHOTS) writeFileSync(process.env.COACH_SHOTS+'/index.html',html);
   browser = await chromium.launch({headless:true});
 },90000);
-afterAll(async()=>browser?.close());
+afterAll(async()=>browser?.close(),60000);
 const button=(page:Page,name:RegExp)=>page.getByRole('button',{name});
 const state=(page:Page)=>page.evaluate(()=>JSON.parse(sessionStorage.fixture));
 const shot=async(page:Page,name:string)=>{
@@ -760,11 +766,9 @@ for(const kind of ['keywords','short']) {
       }
       await ui(pay(p)).toBeEnabled();
       const q=await another(p);
-      for(let i=0;i<(twice?2:1);i++){
-        await pay(q).click();
-        await ui(pay(q)).toBeEnabled();
-        await ui(reply(q)).toHaveValue('另一个窗口');
-      }
+      // Both tabs get a single click, even if the new tab has to reconcile historical failures.
+      await ui(pay(q)).toBeEnabled();
+      await ui(reply(q)).toHaveValue('另一个窗口');
       await Promise.all([pay(p).click(),pay(q).click()]);
       await sentOnce(p);
       await sentOnce(q,'另一个窗口');
@@ -774,6 +778,8 @@ for(const kind of ['keywords','short']) {
       await sentOnce(q,'另一个窗口');
       const saved=await p.evaluate(()=>JSON.parse(localStorage['coach-test:b']));
       const attempts=saved.posts.filter((x:{text:string})=>choiceText.test(x.text));
+      // A concurrent success may stop reconciliation after the very first replay.
+      expect(attempts.filter((item:{requestId:string})=>item.requestId===attempts[0].requestId)).toHaveLength(2);
       expect(new Set(attempts.map((x:{requestId:string})=>x.requestId)).size).toBe(twice?3:2);
       expect(saved.messages.filter((m:{content:string})=>choiceText.test(m.content))).toHaveLength(1);
     }finally{await close()}
@@ -810,3 +816,125 @@ it('retains the generate choice after failure and reload until sent',async()=>{
     expect((await state(p)).posts).toHaveLength(4);
   }finally{await close()}
 },20000);
+
+const sendText=async(p:Page,line:string)=>{
+  await reply(p).fill(line);
+  await button(p,/^发送 ·/).click();
+};
+for(const transition of ['next','enough','nocard'])it('retires obsolete generate action: '+transition,async()=>{
+  const {page:p,close}=await start(390,'?second&short&'+transition);
+  try{
+    await choose(p,'generate');
+    if(transition==='next'){
+      await button(p,/核对无误/).click();
+      await ui(button(p,/讨论定位与执行方案/)).toBeVisible();
+    }else{
+      await sendText(p,'补足对标');
+      await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+    }
+    await ui(pay(p)).toHaveCount(0);
+    await p.reload();
+    await ui(button(p,/核对无误|讨论定位与执行方案/)).toBeVisible();
+    await ui(pay(p)).toHaveCount(0);
+    expect((await state(p)).posts.filter((post:{text:string})=>choiceText.test(post.text))).toHaveLength(0);
+  }finally{await close()}
+},20000);
+
+for(const kind of ['keywords','short'])it('shows single retry at the card: '+kind,async()=>{
+  const {page:p,close}=await start(390,'?second&'+kind+'&cardunknown');
+  try{
+    await choose(p,kind);
+    await pay(p).evaluate(el=>el.scrollIntoView({block:'end'}));
+    await pay(p).click();
+    const card=p.locator('#coach-sources');
+    await ui(card.getByText(/不会重复扣费/)).toBeVisible();
+    await ui(card.getByRole('button',{name:/重试同一请求/})).toBeEnabled();
+    await ui(card.getByRole('button',{name:/只查结果/})).toBeEnabled();
+    await ui(retry(p)).toHaveCount(1);
+    await ui(card.locator('#coach-choice')).toBeInViewport({ratio:1});
+    await ui(button(p,/消耗积分/).and(p.locator(':enabled'))).toHaveCount(1);
+    await retry(p).click();
+    await sentOnce(p);
+  }finally{await close()}
+},20000);
+
+for(const mode of ['next','back'])for(const type of ['card','message'])it('follows a remote step while pending: '+mode+type,async()=>{
+  const {page:p,close}=await start(390,'?second&short&shared=change&'+type+'unknown');
+  try{
+    await choose(p,'generate');
+    if(type==='card')await pay(p).click();
+    else {await sendText(p,'模拟普通消息');await reply(p).fill(draftText)}
+    await ui(retry(p)).toBeEnabled();
+    const saved=()=>p.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.endsWith(':pending')||k.endsWith(':text'))
+      .map(k=>sessionStorage[k]).filter(Boolean));
+    const pending=await saved();
+    expect(pending).toContain(draftText);
+    expect(pending.some(s=>s.includes('requestId'))).toBe(true);
+    const q=await another(p);
+    if(mode==='next')await button(q,/核对无误/).click();
+    else{
+      await sendText(q,'每周只有两小时');
+      await button(q,/采用更正/).click();
+    }
+    const target=mode==='next'?'3':'1';
+    await ui(q.locator('[data-position-step]')).toHaveAttribute('data-position-step',target);
+    const count=(await state(q)).posts.length;
+    await button(p,/只查结果/).click();
+    await ui(p.locator('[data-position-step]')).toHaveAttribute('data-position-step',target);
+    expect(await saved()).toEqual(expect.arrayContaining(pending));
+    if(mode==='back'){
+      await button(p,/核对无误/).click();
+      await ui(retry(p)).toBeEnabled();
+      await ui(reply(p)).toHaveValue(draftText);
+    }
+    expect((await p.evaluate(()=>JSON.parse(localStorage['coach-test:change']))).posts).toHaveLength(count);
+  }finally{await close()}
+},25000);
+
+it('skips three recorded failures in one click without retrying a new failure',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardthree&shared=three');
+  try{
+    await choose(p,'keywords');
+    for(let i=1;i<=3;i++){
+      await pay(p).click();
+      await ui(pay(p)).toBeEnabled();
+      expect((await state(p)).failures).toBe(i);
+    }
+    const q=await another(p);
+    await pay(q).click();
+    await sentOnce(q,'另一个窗口');
+    const saved=await state(q);
+    expect(saved.posts.slice(1,4).map((x:{requestId:string})=>x.requestId)).toEqual(saved.posts.slice(4,7).map((x:{requestId:string})=>x.requestId));
+    expect(Object.keys(saved.opened)).toHaveLength(5);
+    await p.reload();
+    await sentOnce(p);
+  }finally{await close()}
+},25000);
+
+it('stops at an active turn while checking a replay until explicitly sent again',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardfail&shared=busy&replaybusy');
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    await ui(pay(p)).toBeEnabled();
+    const q=await another(p);
+    await pay(q).click();
+    await ui(button(q,/只查结果/)).toBeEnabled();
+    await ui(retry(q)).toHaveCount(0);
+    await ui(pay(q)).toBeDisabled();
+    const before=await state(q);
+    expect(before.posts).toHaveLength(3);
+    expect(before.posts[2].requestId).toBe(before.posts[1].requestId);
+    await q.evaluate(()=>{
+      const key='coach-test:busy';
+      localStorage[key]=JSON.stringify({...JSON.parse(localStorage[key]),active:null});
+    });
+    await button(q,/只查结果/).click();
+    await ui(pay(q)).toBeEnabled();
+    await ui(reply(q)).toHaveValue('另一个窗口');
+    expect((await state(q)).posts).toHaveLength(3);
+    await pay(q).click();
+    await sentOnce(q,'另一个窗口');
+    expect((await state(q)).posts).toHaveLength(4);
+  }finally{await close()}
+},25000);
