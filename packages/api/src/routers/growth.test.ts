@@ -78,6 +78,21 @@ describe('growth router', () => {
       vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
       await expect(f.caller.positionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(f.growthCalls()).toHaveLength(1);
+
+      const goal = accept(id(20));
+      const youtube = { ...goal, goals: [{ ...goal.goals[0], platform: 'youtube' as const }] };
+      const old = fixture({ intake: false });
+      await expect(old.caller.acceptGoals({ ...youtube, simulationActor: id(1) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[0].args).toEqual({ a: id(1), p: youtube });
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+      vi.stubEnv('WORKSPACE_PLATFORM_POSITION', '0');
+      await expect(fixture({ listed: false }).caller.acceptGoals(youtube)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[1].args).toEqual({ a: id(1), p: { ...youtube, simulationActor: id(1) } });
+      vi.stubEnv('V3_RUNTIME_STAGING_DATABASE_HOST', 'other.supabase.co');
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[2].args).toEqual({ a: id(1), p: youtube });
     } finally { vi.unstubAllEnvs(); }
   });
 

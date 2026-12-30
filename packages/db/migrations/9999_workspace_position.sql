@@ -2,7 +2,7 @@
 -- Stop old local work-version clients first. They still call the two retired RPCs (already revoked on hosted DBs).
 -- The deployed first-loop client can still publish and retry with the same account key. Old rows are unchanged.
 -- Repeatable by DROP IF EXISTS and complete CREATE OR REPLACE definitions. No data backfill or new grants.
--- On failure roll back the transaction. After commit, disable intake, restore the previous six definitions
+-- On failure roll back the transaction. After commit, disable intake, restore the previous seven definitions
 -- and the two retired functions from the prior snapshot, revoke the latter from PUBLIC, anon, authenticated
 -- and service_role as in 0598, then drop growth_simulation_scope and revert the client. Keep accounts and works.
 -- Only the service RPCs accept the host assertion. The public command schemas reject it.
@@ -256,13 +256,13 @@ CREATE OR REPLACE FUNCTION public.growth_position_confirm(a uuid, p jsonb)
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
- SET graylum.simulation_actor TO ''
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; req uuid:=(p->>'requestId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
  previous growth_strategy_bindings; checked jsonb:=p->'checkedReport'; prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
  v uuid; saved jsonb; counts int:=0; refs uuid[]:='{}'; rev jsonb; done jsonb; before_count int; preview text:=p->>'previewHash';
  host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
 BEGIN
+ PERFORM set_config('graylum.simulation_actor','',true);
  p:=p-'simulationActor';
  -- Strategy metadata is calculated server-side. Its validation time is not part of the client request.
  IF op='publish' THEN p:=p-'checkedReport';
@@ -272,7 +272,10 @@ BEGIN
   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  PERFORM growth_position_lock(a,b);
  prior:=growth_begin(a,p,'position');
- IF prior IS NOT NULL THEN RETURN growth_position_receipt(a,b,req); END IF;
+ IF prior IS NOT NULL THEN
+  PERFORM set_config('graylum.simulation_actor','',true);
+  RETURN growth_position_receipt(a,b,req);
+ END IF;
  IF op NOT IN ('review','workflow') AND (op<>'publish' OR ch->'include' IS DISTINCT FROM '[]') THEN PERFORM report_membership_check(a); END IF;
  IF host_ok THEN PERFORM set_config('graylum.simulation_actor',a::text,true); END IF;
  inv:=growth_position_preview(a,(p-ARRAY['requestId','previewHash'])||
@@ -372,6 +375,7 @@ BEGIN
   'currentCount',(SELECT count(*) FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND current));
  PERFORM growth_done(a,p,'position',done);
  UPDATE growth_requests SET durable=true,object_ids=refs WHERE actor_id=a AND request_id=req;
+ PERFORM set_config('graylum.simulation_actor','',true);
  RETURN done;
 END $function$;
 CREATE OR REPLACE FUNCTION public.growth_derive_position(a uuid, b uuid, c uuid, v uuid, patch jsonb, req uuid, preview text)
@@ -553,4 +557,52 @@ BEGIN
  FROM candidates o JOIN visible pr ON pr.id=o.work_item_id
  LEFT JOIN allowed src ON src.id=o.parent_work_id AND src.version_id=o.parent_version_id;
  RETURN result||jsonb_build_object('independentWorks',works);
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.growth_accept_goals(a uuid, p jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid;
+ did uuid; rid uuid; host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
+BEGIN
+ -- The host assertion is never part of the idempotency key or the stored request.
+ p:=p-'simulationActor';
+ IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND strategy_version=1) THEN
+  PERFORM growth_position_lock(a,b);
+  managed:=true;
+ ELSE
+  PERFORM publish_monitor_actor(a);
+  PERFORM pg_advisory_xact_lock(hashtextextended(a::text,107));
+  SELECT strategy_version IS NOT NULL INTO managed FROM opc_businesses WHERE id=b AND actor_id=a;
+  IF managed THEN PERFORM growth_position_lock(a,b); END IF;
+ END IF;
+ done:=growth_begin(a,p,'accept_goals');
+ IF managed AND done IS NULL THEN PERFORM report_membership_check(a); END IF;
+ IF done IS NOT NULL THEN RETURN done; END IF;
+ -- Before automatic attachment, a published simulation could have no YouTube account.
+ -- Reuse the same actor lock and key on first-month confirmation. A replay has no side effects.
+ IF NOT managed AND p#>>'{stage,number}'='1' AND p->'goals' @> '[{"platform":"youtube"}]'::jsonb
+  AND NOT EXISTS(SELECT FROM opc_accounts WHERE business_id=b AND platform='youtube' AND erased_at IS NULL)
+ THEN
+  SELECT d.draft_id,r.id INTO did,rid FROM opc_businesses o
+   JOIN artifact_versions v ON v.id=o.current_source_version_id
+   JOIN artifact_rounds r ON r.id=v.round_id AND r.project_id=v.project_id
+   JOIN opc_drafts d ON d.project_id=v.project_id AND d.round_id=r.id AND d.actor_id=a
+   JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
+   WHERE o.id=b AND o.actor_id=a AND o.archived_at IS NULL AND o.erased_at IS NULL
+    AND r.workflow->>'id'='sim-blank-seven'
+    AND p->'goals' @> jsonb_build_array(jsonb_build_object('platform','youtube','positioningVersionId',v.id));
+  IF did IS NOT NULL THEN
+   IF NOT host_ok OR NOT growth_simulation_scope(a,rid) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+   PERFORM publish_monitor_account_add(a,b,'youtube','youtube-'||left(did::text,8));
+  END IF;
+ END IF;
+ -- The v1 entry still supports the first stage, existing stages and legacy brands.
+ IF managed AND (p#>>'{stage,number}')::int>1 AND NOT EXISTS(
+  SELECT FROM growth_stages WHERE actor_id=a AND business_id=b AND number=(p#>>'{stage,number}')::int)
+ THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ RETURN growth_done(a,p,'accept_goals',growth_plan_apply_goals(a,p,managed));
 END $function$;

@@ -7,13 +7,13 @@ CREATE OR REPLACE FUNCTION public.growth_position_confirm(a uuid, p jsonb)
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
- SET "graylum.simulation_actor" TO ''
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; req uuid:=(p->>'requestId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'action';
  previous growth_strategy_bindings; checked jsonb:=p->'checkedReport'; prior jsonb; inv jsonb; x jsonb; mode text; c uuid; src uuid; patch jsonb; proposal jsonb; bid uuid;
  v uuid; saved jsonb; counts int:=0; refs uuid[]:='{}'; rev jsonb; done jsonb; before_count int; preview text:=p->>'previewHash';
  host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
 BEGIN
+ PERFORM set_config('graylum.simulation_actor','',true);
  p:=p-'simulationActor';
  -- Strategy metadata is calculated server-side. Its validation time is not part of the client request.
  IF op='publish' THEN p:=p-'checkedReport';
@@ -23,7 +23,10 @@ BEGIN
   PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
  PERFORM growth_position_lock(a,b);
  prior:=growth_begin(a,p,'position');
- IF prior IS NOT NULL THEN RETURN growth_position_receipt(a,b,req); END IF;
+ IF prior IS NOT NULL THEN
+  PERFORM set_config('graylum.simulation_actor','',true);
+  RETURN growth_position_receipt(a,b,req);
+ END IF;
  IF op NOT IN ('review','workflow') AND (op<>'publish' OR ch->'include' IS DISTINCT FROM '[]') THEN PERFORM report_membership_check(a); END IF;
  IF host_ok THEN PERFORM set_config('graylum.simulation_actor',a::text,true); END IF;
  inv:=growth_position_preview(a,(p-ARRAY['requestId','previewHash'])||
@@ -123,5 +126,6 @@ BEGIN
   'currentCount',(SELECT count(*) FROM growth_strategy_bindings WHERE actor_id=a AND business_id=b AND current));
  PERFORM growth_done(a,p,'position',done);
  UPDATE growth_requests SET durable=true,object_ids=refs WHERE actor_id=a AND request_id=req;
+ PERFORM set_config('graylum.simulation_actor','',true);
  RETURN done;
 END $function$;

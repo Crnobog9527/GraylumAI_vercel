@@ -61,11 +61,17 @@ export function dayTasksOn(env: Record<string, string | undefined> = process.env
   return env.WORKSPACE_DAY_TASKS === '1' && positionsOn(env);
 }
 
-// Only positioning extends to the designated staging project. Voice, schedules and work versions stay local.
-export function platformAccess(env: Record<string, string | undefined> = process.env) {
-  return positionsOn(env) || (env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'staging'
+// First-month account repair must also work before platform enrollment is switched on.
+export function simulationAccountHost(env: Record<string, string | undefined> = process.env) {
+  const host = firstLoopHost(env);
+  return host === 'local' || (host === 'staging'
     && env.VERCEL_ENV === 'production' && env.NEXT_PUBLIC_APP_URL === 'https://auth-staging.graylum.com'
     && env.V3_RUNTIME_STAGING_DATABASE_HOST === 'gvcpmcunmfrbxuwimxfa.supabase.co');
+}
+
+// Only positioning extends to the designated staging project. Voice, schedules and work versions stay local.
+export function platformAccess(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_PLATFORM_POSITION === '1' && simulationAccountHost(env);
 }
 
 export async function intakeAllowed(admin: SupabaseClient, actor: string) {

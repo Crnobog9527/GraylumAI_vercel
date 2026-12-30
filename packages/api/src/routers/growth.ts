@@ -18,7 +18,7 @@ import { dayInput, dayLookup, dayCommand } from '../shared/growth/dayTasks';
 import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
 import { planKey, planIntent, planConfirmation, planLookup } from '../shared/growth/planChanges';
 import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
-import { intakeAllowed, platformAccess, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
+import { intakeAllowed, platformAccess, simulationAccountHost, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
   scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
@@ -273,8 +273,10 @@ export const growthRouter = router({
   acceptGoals: memberProcedure.input(goalsAcceptInput)
     .mutation(({ ctx, input }) => {
       if (input.goals.some(goal => goal.bindingId)) requirePlatformAccess();
+      const command = input.stage.number === 1 && input.goals.some(g => g.platform === 'youtube' && !g.bindingId)
+        && simulationAccountHost() ? { ...input, simulationActor: ctx.profileId } : input;
       return guarded(requireCurrentPositioning(ctx.supabaseAdmin, ctx.profileId, input)
-        .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', input)));
+        .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', command)));
     }),
   saveSlots: memberProcedure.input(slotsSaveInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_save_slots', input))),
