@@ -16,9 +16,7 @@ beforeAll(async () => {
   html = await buildWorkspacePage('', `
     import { Component, createElement as h } from 'react';
     import { createRoot } from 'react-dom/client';
-    import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-    import { trpc } from '@/trpc/client';
-    import { transportLink } from '@/trpc/transport-link';
+    import Provider from '@/trpc/provider';
     import AppLayout from '@/app/(zh-hans)/app/layout';
     import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
     class Boundary extends Component {
@@ -31,16 +29,43 @@ beforeAll(async () => {
       window.firstRequest ??= String(url);
       return send(url, init);
     };
-    const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
-    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
-    createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
-      h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(Boundary,null,h(WorkspaceGate))))));
-  `);
+    createRoot(document.getElementById('root')).render(h(Provider,null,h(AppLayout,null,h(Boundary,null,h(WorkspaceGate)))));
+  `, false, false, {
+    'next/navigation': `
+      export const usePathname = () => location.pathname;
+      export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {} });
+      export const useSearchParams = () => new URLSearchParams(location.search);
+      export const notFound = () => { throw new Error('NOT_FOUND'); };`,
+    '@/lib/supabase': `
+      import { readSessionUserIdSync } from '@/lib/session-user';
+      const session = { access_token: 'initial', user: { id: readSessionUserIdSync() } };
+      const listeners = new Set();
+      const auth = {
+        getSession: async () => ({ data: { session } }),
+        getUser: async () => ({ data: { user: session.user } }),
+        onAuthStateChange(fn) {
+          listeners.add(fn);
+          fn('INITIAL_SESSION', session);
+          return { data: { subscription: { unsubscribe: () => listeners.delete(fn) } } };
+        },
+        async refreshSession() {
+          window.refreshes = (window.refreshes || 0) + 1;
+          await new Promise(resolve => { window.resume = resolve; });
+          session.access_token = 'renewed';
+          for (const fn of listeners) fn('TOKEN_REFRESHED', session);
+          return { data: { session } };
+        },
+      };
+      export const createClient = () => ({ auth });`,
+  });
   browser = await chromium.launch();
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-async function open({ width = 1280, actor = user, saved = a, ids = [a, b], search = '', denied = '', stale = 0, failures = 0, late = false, blocked = false } = {}) {
+async function open({
+  width = 1280, actor = user, saved = a, ids = [a, b], search = '', denied = '',
+  stale = 0, failures = 0, late = false, blocked = false, expired = false,
+} = {}) {
   const tab = await openTab(browser, html, { width });
   const { page } = tab;
   await page.addInitScript(({ actor, saved, key, blocked }) => {
@@ -81,7 +106,9 @@ async function open({ width = 1280, actor = user, saved = a, ids = [a, b], searc
       if (businessId === a && (stale === -1 || (late && plans.length === 1))) await old.promise;
     }
     if (paths.includes('workspaceV3.summary')) await first.promise;
+    const refused = expired && (route.request().headers().authorization !== 'Bearer renewed' || denied === 'login');
     const data = paths.map(path => {
+      if (refused) return { error: { message: 'expired', code: -32001, data: { httpStatus: 401, code: 'UNAUTHORIZED' } } };
       const status = path === 'user.getEntitlements' && denied === 'member' ? 403
         : path === 'growth.summary' && plans.length <= failures ? 500
         : path === 'growth.summary' && businessId === a && stale > 0 ? stale : 0;
@@ -216,5 +243,43 @@ for (const denied of ['access', 'member']) for (const failures of [0, 1]) it('ke
     await ui(t.page.getByText(denied === 'access' ? 'NOT_FOUND' : '当前账号没有访问权限。')).toBeVisible();
     expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
     expect(t.plans).toEqual([a]);
+  } finally { await t.close(); }
+}, 15000);
+
+for (const scenario of ['first', 'late batch', 'late plan', 'link', 'rejected']) it('recovers an expired login: ' + scenario, async () => {
+  const search = scenario === 'link' ? '?business=' + b : '';
+  const t = await open({
+    expired: true, search, late: scenario === 'late plan', denied: scenario === 'rejected' ? 'login' : '',
+  });
+  try {
+    await expect.poll(() => t.plans).toEqual([search ? b : a]);
+    if (scenario !== 'late batch') t.release();
+    await t.page.waitForFunction('window.refreshes === 1');
+    // Allow React to process the refusal while renewal is deliberately held.
+    await t.page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await ui(t.page.getByTestId('signed-in-shell')).toBeVisible();
+    expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
+    await t.page.evaluate('window.resume()');
+    if (scenario === 'late batch') {
+      await expect.poll(() => t.plans).toHaveLength(2);
+      t.release();
+    }
+    if (scenario === 'late plan') {
+      await expect.poll(() => t.plans).toHaveLength(2);
+      t.releasePlan();
+    }
+    if (scenario === 'rejected') {
+      await ui(t.page.getByRole('button', { name: '重新登录' })).toBeVisible();
+      expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
+    } else {
+      await ui(t.goal).toBeVisible();
+      expect(t.plans).toEqual(search ? [b, b] : [a, a]);
+      await ui(t.page.getByRole('alert')).toHaveCount(0);
+    }
+    expect(t.page.url()).toBe(ORIGIN + '/app/workspace' + search);
+    expect(await t.page.evaluate('window.refreshes')).toBe(1);
+    expect(t.calls.filter(path => path === 'workspaceV3.access')).toHaveLength(2);
+    await ui(t.page.getByText('NOT_FOUND')).toHaveCount(0);
+    expect(t.errors).toEqual([]);
   } finally { await t.close(); }
 }, 15000);
