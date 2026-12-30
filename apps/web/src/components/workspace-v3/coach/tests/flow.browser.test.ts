@@ -14,7 +14,7 @@ import { httpLink } from '@trpc/client';
 import { trpc } from '@/trpc/client';
 import { AccountReads, useAccountReads } from '@/components/workspace-v3/account-reads';
 import { PositionEdits } from '@/components/workspace-v3/position-start/edits';
-import { EmptyPositionStart } from '@/components/workspace-v3/position-start';
+import { PositionStart } from '@/components/workspace-v3/position-start';
 import workspace from '@/components/workspace-v3/workspace-v3.module.css';
 import { GoalCanvas } from '@/components/workspace-v3/goal-canvas';
 import { stepBody } from '@/components/opc/capture-state';
@@ -190,12 +190,12 @@ function Goals(){
   return summary.data?h(GoalCanvas,{facts:summary.data,view:{brand,platform:'all',canSwitch:false},slotId:null,onPick:()=>{},open:()=>{}}):null;
 }
 function App(){
-  const reads=useAccountReads();
+  const reads=useAccountReads(true);
   return h(AccountReads.Provider,{value:reads},h(PositionEdits,null,
     h('main',{style:{containerType:'inline-size',maxWidth:1180,margin:'16px auto',padding:12}},
       h('p',null,'本机模拟 · 虚构对话、对标和积分，不连接外部服务'),
       h('button',{onClick:()=>{for(const key of Object.keys(sessionStorage))if(key==='fixture'||key.startsWith('coach:')||key.startsWith('coach-report:'))sessionStorage.removeItem(key);location.replace('/')}},'新建模拟案例'),
-      params.get('tab')==='goals'?h('div',{className:workspace.pane},h(Goals)):h(EmptyPositionStart))));
+      params.get('tab')==='goals'?h('div',{className:workspace.pane},h(Goals)):h(PositionStart))));
 }
 createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
 `;
