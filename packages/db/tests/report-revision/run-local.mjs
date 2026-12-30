@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Local-only R14 migration verification; no database URL, environment secrets or remote host accepted.
 import assert from 'node:assert/strict';
+import { guardTestRun } from '../test-cleanup.mjs';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -45,8 +46,9 @@ const migrations=['packages/db/migrations/0223_report_revision_sync.sql','packag
   ];
 const report={development,build:null,checks:[],failed:null};
 let client;
+const guard = guardTestRun(endpoint);
 try {
- ok(docker(['run','-d','--pull=never','--name',name,'-p','127.0.0.1::5432',
+ ok(docker(['run','-d','--pull=never',...guard.labels, '--name',name,'-p','127.0.0.1::5432',
   '-e','POSTGRES_DB=b2a','-e','POSTGRES_HOST_AUTH_METHOD=trust',POSTGRES_IMAGE]));
  let ready=false;
  for(let i=0;i<300&&!ready;i++){
@@ -93,6 +95,7 @@ for(const path of migrations.filter(path=>!OLD_OBJECTS.test(read(path)))){
 } catch(error) {report.failed=String(error.stack??error);process.exitCode=1;}
 finally {
  await client?.end();report.cleanup=docker(['rm','-f','-v',name]).status===0?'PASS':'FAIL';
+ if(report.cleanup==='PASS') guard.done();
  if(report.cleanup!=='PASS')process.exitCode=1;
  console.log(JSON.stringify(report,null,2));
 }

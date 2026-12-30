@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Disposable SQL fixture for the declined-purchase integration test. No remote DB or provider access.
 import assert from 'node:assert/strict';
+import { guardTestRun } from '../test-cleanup.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -17,8 +18,15 @@ assert.ok(endpoint.startsWith('unix:///') && !endpoint.includes('\n'));
 const docker = (args, input) => execFileSync('docker', ['--host', endpoint, ...args], { ...options, input }).trim();
 const name = `graylum-decline-${randomUUID()}`;
 docker(['image', 'inspect', POSTGRES_IMAGE]);
+const owner = process.env.PAYMENT_TEST_OWNER;
+if (owner) {
+  assert.equal(process.env.PAYMENT_TEST_HOST, endpoint);
+  assert.match(owner, /^[0-9a-f-]{36}$/);
+}
+const guard = owner ? undefined : guardTestRun(endpoint);
+const labels = guard?.labels ?? ['--label', 'io.graylum.test-run=' + owner];
 try {
-  docker(['run', '-d', '--pull=never', '--name', name, '-e', 'POSTGRES_DB=paycommon',
+  docker(['run', '-d', '--pull=never', ...labels, '--name', name, '-e', 'POSTGRES_DB=paycommon',
     '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', POSTGRES_IMAGE]);
   let ready = false;
   for (let count = 0; count < 300 && !ready; count++) {
@@ -40,7 +48,8 @@ try {
     applyServerOnly: text => run(['-c', text]) });
   assert.equal(report.failed, null, JSON.stringify(report.failed));
   console.log(JSON.stringify({ endpoint, name, steps: report.passed }));
+  guard?.done(); // Standalone setup hands the live database to its caller.
 } catch (error) {
-  docker(['rm', '-f', '-v', name]);
+  docker(['rm', '-f', '-v', name]); guard?.done();
   throw error;
 }

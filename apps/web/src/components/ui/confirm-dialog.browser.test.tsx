@@ -49,6 +49,7 @@ beforeAll(async () => {
           import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
           import {httpLink} from '@trpc/client'; import {trpc} from ${file('trpc/client.ts')};
           import ${file('app/globals.css')};
+          import {DocumentGrants} from ${file('components/library/document-grants.tsx')};
           import {MyVoice} from ${file('components/voice/my-voice.tsx')};
           import {ConnectionsPanel} from ${file('components/publish-monitor/ConnectionsPanel.tsx')};
           import TicketsPanel from ${file('components/profile/TicketsPanel.tsx')};
@@ -66,7 +67,7 @@ beforeAll(async () => {
           const which=new URLSearchParams(location.search).get('show');
           createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
             h(QueryClientProvider,{client:queryClient},h('div',{style:{padding:'12px'}},
-              which==='voice'?h(MyVoice,{onOpenDocuments(){}}):which==='accounts'?h(Accounts):h(TicketsPanel,{user:{}})))));`;
+              which==='grants'?h(DocumentGrants):which==='voice'?h(MyVoice,{onOpenDocuments(){}}):which==='accounts'?h(Accounts):h(TicketsPanel,{user:{}})))));`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'ConfirmDialogTest', formats: ['iife'] } },
   });
@@ -90,7 +91,7 @@ type Server = {
   ticketReads: number;
 };
 
-async function open(show: 'voice' | 'accounts' | 'tickets') {
+async function open(show: 'grants' | 'voice' | 'accounts' | 'tickets') {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors: string[] = [];
   const server: Server = { writes: [], failing: new Set(), gate: null, voiceDeleted: false, ticketClosed: false, ticketReads: 0 };
@@ -112,7 +113,7 @@ async function open(show: 'voice' | 'accounts' | 'tickets') {
     }
     if (procedure === 'voice.delete') server.voiceDeleted = true;
     if (procedure === 'ticket.closeTicket') server.ticketClosed = true;
-    const data = procedure === 'voice.state' || procedure === 'voice.delete' ? voiceState(server.voiceDeleted)
+    const data = procedure === 'voice.selection' ? { active:false } : procedure === 'voice.state' || procedure === 'voice.delete' ? voiceState(server.voiceDeleted)
       : procedure === 'voice.importSources' ? []
         : procedure === 'ticket.getTickets' ? [{ ...TICKET, status: server.ticketClosed ? 'closed' : 'pending' }]
           : procedure === 'publishMonitor.disconnect' ? { connectionId: 'c', providerCleanup: false }
@@ -243,3 +244,140 @@ it('a ticket list that fails to load says so in a plain sentence, and 重新加�
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 45000);
+
+it('更新自写文章后可手动按原范围重新授权，图片仍禁止重复确认', async () => {
+  const {page,start,errors} = await open('grants');
+  try {
+    await page.addInitScript(() => {
+      if (!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>String(Math.random())});
+    });
+    const writes:object[] = [];
+    const item = {businessId:'b1',mode:'shared',version:2,revision:1,targets:{},drafts:0,voices:1};
+    await page.route('**/api/trpc/library.*',route=>{
+      const procedure = new URL(route.request().url()).pathname.split('.').at(-1);
+      if (procedure==='grantEdit') {
+        writes.push(route.request().postDataJSON());
+        if (writes.length===1) {
+          item.version++;
+          return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({
+            error:{message:'GROWTH_VERSION_CONFLICT',code:-32009,data:{code:'CONFLICT'}}})});
+        }
+      }
+      const data = procedure==='grantPage' ? {brands:[{id:'b1',name:'陶艺',accounts:[]}],items:[
+        {...item,id:'d1',kind:'document',filename:'文章'}, {...item,id:'d2',kind:'image',filename:'图片'}]} : true;
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({result:{data}})});
+    });
+    await start();
+    await page.getByText(/管理自写文章/).click();
+    await page.getByText('图片 · 陶艺').click();
+    await ui(page.getByRole('button',{name:'确认授权',exact:true})).toBeDisabled();
+    await page.getByText('文章 · 陶艺').click();
+    const renew = page.getByRole('button',{name:'按原范围重新确认授权'});
+    page.once('dialog',dialog=>dialog.dismiss());
+    await renew.click();
+    expect(writes).toEqual([]);
+    page.once('dialog',dialog=>dialog.accept());
+    await renew.click();
+    await ui.poll(()=>writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({id:'d1',businessId:'b1',version:2,revision:1,mode:'shared',targets:{}});
+    await ui(page.getByText(/当前内容版本：3/)).toBeVisible();
+    expect(writes).toHaveLength(1);
+    page.once('dialog',dialog=>dialog.accept());
+    await renew.click();
+    await ui.poll(()=>writes.length).toBe(2);
+    expect(writes[1]).toMatchObject({id:'d1',businessId:'b1',version:3,revision:1,mode:'shared',targets:{}});
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},45000);
+
+it('我的文风只提交当前品牌勾选的文章，断线查回原请求，撤权不回退', async () => {
+  const {page,errors,start} = await open('voice');
+  try {
+    await page.addInitScript(() => {
+      if (!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>String(Math.random())});
+    });
+    const grant = {shared:true,targets:{}};
+    const documents = ['开窑','拉坯','别的品牌'].map((filename,i)=>({...grant,filename,id:'d'+i,
+      contentVersion:1,accessRevision:'3',businessId:i===2?'b2':'b1'}));
+    const version = {...confirmed,...grant,businessId:'b1',mode:'selected',sources:[{filename:'拉坯',documentId:'d1'}]};
+    const writes:object[] = [];
+    let phase = 'start';
+    await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(true),selectionEnabled:true}}})}));
+    await page.route('**/api/trpc/voice.selection*',async route=>{
+      const procedure = new URL(route.request().url()).pathname.split('.').at(-1);
+      const p = route.request().method()==='POST' ? route.request().postDataJSON() : {};
+      const reply = (data:unknown)=>route.fulfill({contentType:'application/json',body:JSON.stringify({result:{data}})});
+      if (procedure==='selection') return reply({active:true,state:{
+        enabled:true,revision:1,needsUpdate:false,documents,brands:[{id:'b1',name:'陶艺',accounts:{}},{id:'b2',name:'摄影',accounts:{}}],
+        confirmed:phase==='saved'?version:null,latest:phase==='draft'?{...version,status:'draft'}:null,history:[],
+        revoked:phase==='revoked'?[{id:version.id,version:1}]:[],
+      }});
+      writes.push(p);
+      if (procedure==='selectionPreview') return reply({...grant,replaces:false,skipped:[],material:[{documentId:'d1',filename:'拉坯'}]});
+      if (procedure==='selectionReceipt') return reply({saved:true});
+      phase = p.kind==='generate'?'draft':'saved';
+      return phase==='draft'?route.abort():reply({saved:true});
+    });
+    await start();
+    await ui(page.getByText('拉坯',{exact:true})).toBeVisible();
+    await ui(page.getByText('别的品牌',{exact:true})).toHaveCount(0);
+    const brand = page.getByRole('combobox',{name:'文章所属品牌'});
+    await brand.selectOption('b2');
+    await page.getByRole('checkbox',{name:/别的品牌/}).click();
+    await start();
+    await ui(brand).toHaveValue('b2');
+    await ui(page.getByRole('checkbox',{name:/别的品牌/})).not.toBeChecked();
+    await brand.selectOption('b1');
+    expect(writes).toEqual([]);
+    await page.getByRole('checkbox',{name:/拉坯/}).click();
+    await page.getByRole('button',{name:/预览所选文章/}).click();
+    await page.getByRole('button',{name:'生成文风草稿'}).click();
+    await ui(page.getByRole('heading',{name:'文风草稿'})).toBeVisible();
+    expect(writes[0]).toEqual({businessId:'b1',chosen:[{documentId:'d1',contentVersion:1,accessRevision:'3'}]});
+    expect(writes[1]).toMatchObject({...writes[0],kind:'generate'});
+    expect(writes[2]).toEqual(writes[1]);
+    await page.getByRole('button',{name:'确认使用'}).click();
+    await ui(page.getByRole('heading',{name:'当前文风'})).toBeVisible();
+    phase='revoked';
+    await page.getByRole('button',{name:'重新读取授权'}).click();
+    await ui(page.getByText(/文章授权已撤回/)).toBeVisible();
+    await ui(page.getByText(/目前没有可用的文风，写稿时不会使用文风/)).toBeVisible();
+    await ui(page.getByRole('heading',{name:'当前文风'})).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},45000);
+
+it.each(['slow','error','missing'])('旧文风页不等待选文功能，开关关闭或旧服务缺少入口时不额外请求 (%s)', async mode => {
+  const {page,start,errors} = await open('voice');
+  let calls = 0;
+  let release = () => undefined as void;
+  const blocked = new Promise<void>(resolve=>{release=resolve;});
+  try {
+    await page.route('**/api/trpc/voice.selection*',async route=>{
+      calls++;
+      if (mode==='slow') await blocked;
+      return route.fulfill({status:mode==='missing'?404:500,body:'{}'});
+    });
+    if (mode!=='missing') await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(false),selectionEnabled:false}}})}));
+    await start();
+    await ui(page.getByRole('heading',{name:'当前使用的文风画像'})).toBeVisible({timeout:3000});
+    expect(calls).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { release(); await page.close(); }
+},15000);
+
+it('开关开启后仍可先确认旧版生成的草稿',async ()=>{
+  const {page,start,errors,server} = await open('voice');
+  try {
+    await page.route('**/api/trpc/voice.state*',route=>route.fulfill({contentType:'application/json',
+      body:JSON.stringify({result:{data:{...voiceState(true),selectionEnabled:true,latest:{...confirmed,status:'draft',confirmedAt:null}}}})}));
+    await start();
+    await ui(page.getByRole('heading',{name:'新的文风画像'})).toBeVisible();
+    await ui(page.getByRole('button',{name:'确认使用'})).toBeEnabled();
+    await ui(page.getByRole('button',{name:'不用这一版'})).toBeEnabled();
+    expect(server.writes).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},15000);

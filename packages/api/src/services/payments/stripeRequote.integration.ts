@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Real protected PostgreSQL RPCs plus synthetic Stripe responses; not sandbox acceptance.
+import { paymentDatabase } from '../../test/paymentDatabase';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -9,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDurableStripeCheckout } from './stripeCheckoutPersistence';
 
 const root = resolve(import.meta.dirname, '../../../../..');
-let local: { endpoint: string; name: string; steps: number };
+let local: ReturnType<typeof paymentDatabase>;
 const options = { encoding: 'utf8' as const, env: { PATH: process.env.PATH, HOME: process.env.HOME },
   maxBuffer: 32 * 1024 * 1024 };
 function sql(text: string) {
@@ -43,12 +44,12 @@ const db = {
 } as unknown as Pick<SupabaseClient, 'from' | 'rpc'>;
 
 beforeAll(() => {
-  local = JSON.parse(execFileSync('node', [resolve(root, 'packages/db/tests/pay-common/decline-local-db.mjs'),
-    '--local-only'], { ...options, timeout: 240000 }));
+  local = paymentDatabase(root, options.env);
   expect(local.steps).toBeGreaterThan(170);
 }, 240000);
 afterAll(() => {
   if (local) execFileSync('docker', ['--host', local.endpoint, 'rm', '-f', '-v', local.name], options);
+  local?.guard.done();
 });
 
 function fixture(kind: 'credit_package' | 'membership_plan' = 'credit_package', cycle = 'monthly') {

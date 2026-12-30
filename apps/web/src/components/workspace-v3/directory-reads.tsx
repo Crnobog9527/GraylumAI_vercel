@@ -10,9 +10,9 @@ import type { WorkspaceView } from './workspace-url';
 // Use the existing slow batch so an entire directory cannot hold up the first goal.
 const directoryRequest = { context: { workspaceDirectory: true } };
 
-export function useWorkLibrary(editing: boolean) {
+export function useWorkLibrary(editing: boolean, enabled: boolean) {
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, {
-    trpc: directoryRequest, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    enabled, trpc: directoryRequest, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   // Focus and direct entry can both refresh the library before the final save.
   const wasEditing = useRef(editing);

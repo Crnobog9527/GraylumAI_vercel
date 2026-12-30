@@ -7,6 +7,7 @@
 // allowing only baseline/expected-differences.json and the exact approved staging-test-permissions.json.
 // --ci runs the same ordinary build checks in CI (no network,
 // no secrets, digest-pinned image already pulled by the workflow).
+import { guardTestRun } from './test-cleanup.mjs';
 import { compareStructure } from './baseline/staging-comparison.mjs';
 import { parseSnapshot } from '../../../scripts/staging-structure.mjs';
 import { spawnSync } from 'node:child_process';
@@ -73,8 +74,9 @@ function compareBuilt(localDetail, built) {
 }
 
 let report = { image: POSTGRES_IMAGE, failed: null };
+const guard = guardTestRun(endpoint);
 try {
-  ok(docker(['run', '-d', '--pull=never', '--name', name, '-e', 'POSTGRES_DB=dbb',
+  ok(docker(['run', '-d', '--pull=never', ...guard.labels, '--name', name, '-e', 'POSTGRES_DB=dbb',
     '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', POSTGRES_IMAGE]), 'Local container start');
   // The image's init step first runs a temporary socket-only server, then restarts. Probe over TCP
   // (like run-workbench.mjs) so only the final server counts, then require one real query.
@@ -205,6 +207,7 @@ try {
   }
 } finally {
   const removed = docker(['rm', '-f', '-v', name]);
+  if (removed.status === 0) guard.done();
   report.cleanup = removed.status === 0 ? 'PASS' : 'FAIL';
   console.log(JSON.stringify(report, null, 1));
   if (report.failed || report.cleanup !== 'PASS') process.exitCode = 1;

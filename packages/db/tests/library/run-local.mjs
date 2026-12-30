@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { guardTestRun } from '../test-cleanup.mjs';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -29,8 +30,9 @@ const docker = (argv, input) => command(['--host', endpoint, ...argv], input);
 const sql = input => docker(['exec', '-i', name, 'psql', '-X', '-qAt', '-U', 'postgres', '-d', 'lib2a',
   '-v', 'ON_ERROR_STOP=1', '-f', '/dev/stdin'], input);
 let clients = [];
+const guard = guardTestRun(endpoint);
 try {
-  docker(['run', '-d', '--name', name, '-e', 'POSTGRES_PASSWORD=local-test-only', '-e', 'POSTGRES_DB=lib2a',
+  docker(['run', '-d', ...guard.labels, '--name', name, '-e', 'POSTGRES_PASSWORD=local-test-only', '-e', 'POSTGRES_DB=lib2a',
     '-p', '127.0.0.1::5432', POSTGRES_IMAGE]);
   let ready = false;
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -221,5 +223,5 @@ try {
   console.log('NOT_RUN: real staging Storage (local SQL and transport mocks do not prove provider behavior)');
 } finally {
   await Promise.all(clients.map(c=>c.end()));
-  try {docker(['rm','-f',name]);} catch { /* preserve original failure */ }
+  try {docker(['rm','-f','-v',name]); guard.done();} catch { /* preserve original failure */ }
 }
