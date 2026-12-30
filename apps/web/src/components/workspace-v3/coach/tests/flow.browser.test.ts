@@ -670,9 +670,17 @@ it('only queries until the user explicitly retries an unknown choice',async()=>{
     expect((await state(p)).posts).toHaveLength(2);
     await ui(p.getByText(/不会重复扣费/)).toBeVisible();
     await ui(button(p,/用原选择重试同一请求/)).toBeEnabled();
-    const payBox=await retry(p).boundingBox();
-    const checkBox=await button(p,/只查结果/).boundingBox();
-    expect(checkBox!.y>=payBox!.y+payBox!.height || checkBox!.x>payBox!.x+payBox!.width).toBe(true);
+    // The one-time scroll after reload can run between separate boundingBox calls.
+    const boxes=await retry(p).or(button(p,/只查结果/)).evaluateAll(buttons=>buttons.map(button=>{
+      const {x,y,width,height}=button.getBoundingClientRect();
+      return {label:button.textContent,x,y,width,height};
+    }));
+    expect(boxes).toHaveLength(2);
+    const [payBox,checkBox]=boxes;
+    expect(payBox.label).toContain('重试同一请求');
+    expect(checkBox.label).toBe('只查结果');
+    expect(boxes.every(box=>box.width>0 && box.height>0)).toBe(true);
+    expect(checkBox.y>=payBox.y+payBox.height || checkBox.x>payBox.x+payBox.width).toBe(true);
     await button(p,/重试同一请求/).click();
     await sentOnce(p,'');
     const {posts}=await state(p);
