@@ -22,7 +22,7 @@ import { skillFileToolBytes } from './skills/skillFile';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { modelCall, TurnStop } from './call';
 import { finishPreview, pausedCoach, storeMentorPause } from './coachPause';
-import { currentCoach } from '../coachAccess';
+import { coachScope, currentCoach } from '../coachAccess';
 import { CLOSES, GATE_CODES, noteUnsavedAnswer, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError, type CloseKind, type TurnClients } from './db';
 import { continuationHistory, projectHistory, trimKeepingUserWords, turnSession } from './history';
@@ -129,6 +129,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   const openTurn = () => db.open({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, kind: 'mentor',
     ...(input.resume ? { resumeOf: input.resume.of } : {}),
     policy: mentorPolicy(catalog, { ...(resume ? { left: resume.limits, replayedModels: replay?.replayedModels ?? 0 } : {}), opening,
+      ...(input.coach ? { coach: coachScope.strip().parse(input.coach) } : {}),
       stepId: input.stepId, moduleId: input.moduleId, sourceChecked: checked !== undefined,
       sourceDrafts: checked?.sourceDrafts ?? [], ...(typeof flowRaw?.preparedAt === 'string' ? { preparedAt: flowRaw.preparedAt } : {}),
       ...(extending ? { continueOf: input.continueOf } : {}) }) });
@@ -199,13 +200,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   };
   let benchmark: ReturnType<typeof turnBenchmarkTools> | undefined;
   try {
-    // 3. The draft state, the Skill text of this step (cached by content hash) and the host state of this turn.
     const state = mentorState(opened.kindContext, input.stepId);
     const ctx = state.context;
     // A different tab may save between admission and the atomic carry. Close the successor with the same frozen reply.
     if (input.coach && resume && ctx.mode === 'mentor' && ctx.draftId === input.coach.draftId && ctx.roundId === input.coach.roundId
       && ctx.projectId === input.coach.projectId && !currentCoach(ctx, input.stepId, input.coach)) {
-      await swallow('coach_carry_close_failed', finishPreview(db, input.actorId, opened.turnId, pausedCoach.parse(resume.input)), null);
+      await swallow('coach_carry_close_failed', finishPreview(db, input.actorId, opened.turnId, pausedCoach.parse(resume.input), input.requestId), null);
       return emit({ type: 'error', code: 'TURN_MENTOR_DENIED', turnId: opened.turnId });
     }
     if (input.coach && (!currentCoach(ctx, input.stepId, input.coach)

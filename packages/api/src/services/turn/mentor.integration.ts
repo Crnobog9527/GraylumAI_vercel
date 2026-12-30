@@ -209,8 +209,8 @@ async function turn(f: Awaited<ReturnType<typeof setup>>, input: { text: string;
   return { events, calls };
 }
 // V2-5c: the research settings on top of the mentor's, and synthetic suppliers (no network, no paid call).
-async function researchOn(limits?: { maxSubcallsPerRound: number; discoverSubcalls: number }) {
-  const settings = researchSettings() as Record<string, { thresholds?: unknown[]; limits?: unknown }>;
+async function researchOn(limits?: { maxSubcallsPerRound: number; discoverSubcalls: number }, youtube = false) {
+  const settings = researchSettings(true,youtube) as Record<string, { thresholds?: unknown[]; limits?: unknown }>;
   if (limits) settings.research_tools_config!.limits = limits;
   settings.billing_payg_start_thresholds!.thresholds!.push({ model: MENTOR, purpose: 'skill', typicalUsd: '0.04' },
     { model: ORGANIZER, purpose: 'attached_organizer', typicalUsd: '0.01' });
@@ -1394,6 +1394,38 @@ it.each(['known','unknown','organizer','smaller'])('RUNTIME: discovery keeps one
   expect(new Set(calls).size).toBe(calls.length);
 });
 
+it('RUNTIME: a changed draft during carry delivers only the preview with the carrying search marker', async () => {
+  // As in the manual workspace search case, use the shared mentor engine. Freeze its input before the competing save.
+  const { f, second, stub, calls } = await stoppedRound('Still searching.', true, 'organizer');
+  expect(second.events.at(-1)).toMatchObject({ code:'TURN_PAUSED_FOR_CREDITS' });
+  expect(calls).toHaveLength(12);
+  const { turnDatabase } = await import('./db');
+  const { pausedCoach } = await import('./coachPause');
+  const { actor:actorId, session:sessionId, draftId, moduleId, admin } = f;
+  const clients = turnClients(admin);
+  const {id:of} = (await db.query("select id::int from turns where actor_id=$1 and state='paused'",[actorId])).rows[0];
+  const read = await turnDatabase(clients).resumeRead({ actorId,sessionId,turnId:of });
+  const prior = pausedCoach.parse(read.input);
+  const stepId=prior.stepId, requestId=randomUUID();
+  const service = opcService(f.user,admin,undefined,actorId);
+  await service.information({ draftId,requestId:randomUUID(),stepId,expectedVersion:prior.coach.version,
+    values:{ goal:{ value:'Updated goal',status:'confirmed',nature:'decision' } } });
+  await db.query('update profiles set credits=credits+1000 where id=$1',[actorId]);
+  const never = transport(()=>{ throw new Error('no new model request expected'); });
+  await withCatalogRequest(()=>runMentorTurn({admin,clients,slots,research:stub,transport:never.fn,newWork:{message:admit,calls:admit}},
+    {actorId,sessionId,moduleId,stepId,requestId,text:prior.text,organizeAfter:true,coach:{...prior.coach,phase:'diagnosis'},
+      resume:{of,read,originalId:prior.requestId}},()=>{}));
+  expect(never.bodies).toHaveLength(0);
+  expect(calls).toHaveLength(12);
+  expect((await service.read(draftId)).information[stepId].values.goal.value).toBe('Updated goal');
+  const state = await db.query('select failure_code,delivered from turns where actor_id=$1 and id>=$2 order by id',[actorId,of]);
+  expect(state.rows).toMatchObject([{failure_code:'resumed',delivered:false},{delivered:true}]);
+  const lookup = () => rest().rpc('research_user_unfinished_round',{a:actorId,s:sessionId});
+  expect((await lookup()).data).toMatchObject({executionId:requestId,discoveryId:expect.any(String)});
+  await db.query("update turns set opened_at=now()-interval '32 minutes',closed_at=now()-interval '31 minutes' where request_id=$1",[requestId]);
+  expect(await lookup()).toMatchObject({data:null,error:null});
+});
+
 it('RUNTIME: a paused workspace search keeps the answer and replaces the automatic continuation promise', async () => {
   const { f, second } = await stoppedRound('已经找到两家店。下一条回复会自动接着搜。建议先拍取货过程。',true);
   expect(second.events.some(e => e.type === 'research_continue')).toBe(true);
@@ -1818,19 +1850,22 @@ async function coachFixture() {
 }
 
 const refuseCalls = (reason:'paused'|'call_limited'):NewWork['calls'] => async()=>({ok:false,reason,retryAfter:60});
-it.each(['success','paused','call_limited'] as const)('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume %s',async gate=>{
+it.each(['success','paused','call_limited','youtube'] as const)('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume %s',async gate=>{
   const f=await setup();
-  await researchOn();
+  const youtube = gate==='youtube';
+  await researchOn(undefined,youtube);
   const links=['aa_one','bb_two','cc_three'];
+  const accounts=links.map(account=>({platform:'tiktok',account}));
+  if(youtube) accounts.unshift({platform:'youtube',account:'https://youtube.com/@Some-Name'});
   const sent:string[]=[];
   const research=tiktokVendors(async call=>{
     sent.push(call.account+':'+call.kind);
-    if(sent.length===2)throw new Error('response lost');
+    if(youtube ? call.kind==='channel_id' : sent.length===2)throw new Error('response lost');
   });
   const t=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):
-    n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+    n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts,
       source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
-  const text='Check '+links.map(a=>'https://www.tiktok.com/@'+a).join(' ');
+  const text='Check '+(youtube?'https://youtube.com/@Some-Name ':'')+links.map(a=>'https://www.tiktok.com/@'+a).join(' ');
   await db.query('update profiles set credits=31 where id=$1',[f.actor]);
   const first=await turn(f,{transport:t.fn,text,research});
   expect(first.events.at(-1)).toMatchObject({code:'TURN_PAUSED_FOR_CREDITS'});
@@ -1838,16 +1873,17 @@ it.each(['success','paused','call_limited'] as const)('RUNTIME: legacy mentor ke
   const {id:resumeOf}=(await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
   await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
   if(gate!=='success'){
-    const blocked=await turn(f,{transport:t.fn,text,research,resumeOf,newWork:{message:admit,calls:refuseCalls(gate)}});
+    const blocked=await turn(f,{transport:t.fn,text,research,resumeOf,newWork:{message:admit,calls:refuseCalls(youtube?'call_limited':gate)}});
     expect(blocked.events.at(-1)).toMatchObject({code:gate==='paused'?'TURN_NEW_CALLS_PAUSED':'TURN_RATE_LIMITED'});
     expect(sent).toHaveLength(5);
     const fresh=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):
-      n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+      n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts,
         source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
     const next=await turn(f,{transport:fresh.fn,text,research});
     expect(next.events.at(-1)).toMatchObject({type:'result'});
-    expect(sent).toHaveLength(6);
-    expect(new Set(sent).size).toBe(6);
+    expect(sent).toHaveLength(youtube ? 7 : 6);
+    expect(new Set(sent).size).toBe(youtube ? 7 : 6);
+    if(youtube) expect(sent.filter(key=>key.endsWith(':channel_id'))).toHaveLength(1);
     return;
   }
   const next=await turn(f,{transport:t.fn,text,research,resumeOf});
@@ -1857,7 +1893,7 @@ it.each(['success','paused','call_limited'] as const)('RUNTIME: legacy mentor ke
   expect(t.bodies.map(b=>b.model)).toEqual([MENTOR,MENTOR,ORGANIZER]);
 });
 
-it.each(['normal','overdue','edit','unknown','paused','call_limited','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
+it.each(['normal','overdue','edit','expired-private','config-private','unknown','paused','call_limited','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
   try {
     const complete = scenario.startsWith('completed');
     const { f, scope, request } = await coachFixture();
@@ -1891,7 +1927,7 @@ it.each(['normal','overdue','edit','unknown','paused','call_limited','completed'
     }
     await db.query('update profiles set credits=$2 where id=$1', [f.actor, complete ? 61 : 31]);
     const research = tiktokVendors(async call => { sent.push(call.account + ':' + call.kind);
-      if (['unknown','paused','call_limited'].includes(scenario) && sent.length === 2) throw new Error('supplier response lost');
+      if (['unknown','paused','call_limited','expired-private','config-private'].includes(scenario) && sent.length === 2) throw new Error('supplier response lost');
     });
     const t = transport(async (body, n) => {
       if (body.model === ORGANIZER) return organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
@@ -1926,7 +1962,46 @@ it.each(['normal','overdue','edit','unknown','paused','call_limited','completed'
       expect(new Set(sent).size).toBe(6);
       expect(sent[5]).toContain('cc_three');
       expect((await db.query('select account from research_benchmarks where session_id=$1',[sessionId])).rows).toContainEqual({account:'cc_three'});
+      if (scenario === 'edit' || scenario === 'config-private') {
+        const binding = { ...coach, stepId, moduleId, knownTurnId:resumeOf };
+        const readClose = (patch:object={}) => rest().rpc('turn_coach_session_view', {p_actor_id:f.actor,p_session_id:sessionId,
+          p_after_seq:0,p_root_request_id:rootRequestId,p_coach_scope:{...binding,...patch}});
+        const exact=await readClose();
+        expect(exact.error).toBeNull();
+        expect(exact.data.lastTurn.closeKind).toBe('completed');
+        expect(exact.data.matchedClose).toMatchObject({rootRequestId,delivered:false,closeKind:'failed'});
+        expect(exact.data.matchedClose.turnId).toBeLessThan(exact.data.lastTurn.turnId);
+        if (scenario==='config-private') expect(exact.data.matchedClose.turnId).toBeGreaterThan(resumeOf);
+        for (const wrong of [{knownTurnId:exact.data.lastTurn.turnId},{version:coach.version+1},{stepId:'step-0'},
+          ...['draftId','projectId','businessId','roundId','moduleId'].map(key=>({[key]:randomUUID()}))]) {
+          const denied = await readClose(wrong);
+          expect(denied.data?.matchedClose ?? null).toBeNull();
+        }
+      }
+      if (scenario === 'edit') {
+        const history = await rest().rpc('research_user_evidence',{a:f.actor,p_limit:10,p_cursor_time:null,p_cursor_id:null});
+        const urls = links.flatMap(name => Array.from({length:25},(_,i) => 'https://example.test/'+name+'/'+i));
+        expect(history.data.flatMap((row: { sources:string[] }) => row.sources).sort()).toEqual(urls.sort());
+      }
     };
+    if (scenario === 'expired-private') {
+      const recover = () => db.query("select turn_recover($1,$2,'expire') r",[f.actor,resumeOf]);
+      expect((await recover()).rows[0].r.skipped).toBe(true);
+      await db.query("update turns set opened_at=now()-interval '25 hours',updated_at=now()-interval '24 hours 1 second' where id=$1", [resumeOf]);
+      await db.query('begin');
+      try {
+        expect((await recover()).rows[0].r.skipped).not.toBe(true);
+        expect((await db.query('select id from research_plans where turn_id=$1',[resumeOf])).rowCount).toBe(5);
+      } finally { await db.query('rollback'); }
+      expect((await db.query('select id from research_plans where turn_id=$1',[resumeOf])).rowCount).toBe(0);
+      expect((await db.query("select active_turn_id::int from runtime_sessions where id=$1",[sessionId])).rows[0].active_turn_id).toBe(resumeOf);
+      expect((await recover()).rows[0].r.skipped).not.toBe(true);
+      expect((await recover()).rows[0].r.skipped).toBe(true);
+      expect(await credits(f.actor)).toBe(31);
+      await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
+      await retry();
+      return;
+    }
     if (scenario === 'edit' || complete) {
       const { opcRouter } = await import('../../routers/opc');
       const info = (await service.read(f.draftId)).information[stepId];
@@ -1979,6 +2054,30 @@ it.each(['normal','overdue','edit','unknown','paused','call_limited','completed'
     }
     if (scenario === 'overdue') await db.query("update turns set opened_at=now()-interval '25 hours',updated_at=now()-interval '24 hours 1 second' where id=$1", [resumeOf]);
     await db.query('update profiles set credits=credits+1000 where id=$1', [f.actor]);
+    if (scenario==='config-private') {
+      const original = f.admin.rpc.bind(f.admin);
+      let carried=false, retained=0;
+      const spy=vi.spyOn(f.admin,'rpc').mockImplementation((async (name:string, args:Record<string,unknown>)=>{
+        if(carried && name==='read_skill_package') return {data:null,error:{message:'offline'}};
+        const result=await original(name,args);
+        if(name==='turn_open'&&!result.error) {
+          carried=true;
+          retained=(await db.query('select id from research_plans where turn_id=$1',[resumeOf])).rowCount ?? 0;
+        }
+        return result;
+      }) as unknown as typeof original);
+      clearCatalogCache();
+      (await import('../skills/loader')).clearSkillResourceCache();
+      const out=await request({kind:'resume',sessionId,requestId:randomUUID(),resumeOf,coach:{...coach,moduleId,stepId}},t.fn,research);
+      spy.mockRestore();
+      clearCatalogCache();
+      expect(carried).toBe(true);
+      expect(retained).toBe(5);
+      expect(out.result,out.result).toContain('"type":"error"');
+      expect(sent).toHaveLength(5);
+      await retry();
+      return;
+    }
     if(scenario==='paused'||scenario==='call_limited'){
       const blocked=await request({kind:'resume',sessionId,requestId:randomUUID(),resumeOf,coach:{...coach,moduleId,stepId}},t.fn,research,refuseCalls(scenario));
       const reason=scenario==='paused'?'TURN_NEW_CALLS_PAUSED':'TURN_RATE_LIMITED';

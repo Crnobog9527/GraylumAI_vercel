@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { coachRevision } from '../coachAccess';
+export { coachAccess } from '../coachAccess';
+import { coachRevision, coachScope } from '../coachAccess';
 import { z } from 'zod';
 import { IMAGE_STEP_REASONS } from './sse';
 import type { TurnClients } from './db';
@@ -13,9 +14,16 @@ import type { TurnClients } from './db';
 const coachPause = z.object({ revision: coachRevision.optional(), requestId: z.string().uuid().optional(),
   stepId: z.string(), coach: z.object({ version: z.int().nonnegative() }),
   notes: z.boolean(), preview: z.string(), kind: z.literal('mentor') });
-const viewRequest = z.object({ coach: z.literal('1').optional(), sessionId: z.string().uuid(),
+const lookup = coachScope.extend({ rootRequestId:z.string().uuid(), moduleId:z.string().uuid(),
+  stepId:z.string().min(1).max(128), knownTurnId:z.int().positive().optional() });
+const match = z.string().max(1024).transform(text => {
+  try { return JSON.parse(text) as unknown; } catch { return null; }
+}).pipe(lookup);
+const viewRequest = z.object({ match: match.optional(), coach: z.literal('1').optional(), sessionId: z.string().uuid(),
   afterSeq: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
 const turnView = z.object({
+  matchedClose: z.object({ rootRequestId:z.string().uuid(), turnId:z.int().positive(), delivered:z.boolean(),
+    closeKind:z.string(), failureCode:z.string().regex(/^[a-zA-Z0-9_]+$/).nullable() }).nullable().optional(),
   activeTurn: z.object({ turnId: z.number().int().positive(), kind: z.string(), state: z.enum(['opening', 'running', 'stopping', 'paused']),
     coachPause: z.object({ revision: coachRevision.optional(), requestId: z.string().uuid().optional(), stepId: z.string(), version: z.number(),
       preview: z.string(), notes: z.boolean() }).optional(),
@@ -42,6 +50,7 @@ const turnView = z.object({
 export type TurnView = z.infer<typeof turnView>;
 
 export type TurnViewDeps = {
+  authorizeCoach?: (actor:string, sessionId:string, scope:Omit<z.infer<typeof lookup>, 'rootRequestId'>) => Promise<boolean>;
   authenticate: (request: Request) => Promise<string | null>;
   databaseHost: { declared: string | undefined; actual: string };
   clients: TurnClients;
@@ -59,7 +68,7 @@ const refused = (error: { message?: string }) => {
 export async function handleTurnView(request: Request, deps: TurnViewDeps): Promise<Response> {
   const params = Object.fromEntries(new URL(request.url).searchParams);
   const input = viewRequest.safeParse(params);
-  if (!input.success) return json(400, { error: 'TURN_REQUEST_INVALID' });
+  if (!input.success || (input.data.match && !input.data.coach)) return json(400, { error: 'TURN_REQUEST_INVALID' });
   if (!deps.databaseHost.declared || deps.databaseHost.declared !== deps.databaseHost.actual) return json(503, { error: 'TURN_DATABASE_MISMATCH' });
   let actorId: string | null;
   try { actorId = await deps.authenticate(request); } catch { actorId = null; }
@@ -69,11 +78,19 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   if (allowed.error) return refused(allowed.error);
   // A session that is not the actor's answers NULL, and turn_session_view says why; a false is a scope refused.
   if (allowed.data === false) return json(403, { error: 'TURN_SESSION_DENIED' });
-  const { data, error } = await deps.clients.read.rpc('turn_session_view', { p_actor_id: actorId, p_session_id: input.data.sessionId,
-    p_after_seq: input.data.afterSeq });
+  const args = { p_actor_id: actorId, p_session_id: input.data.sessionId, p_after_seq: input.data.afterSeq };
+  const pending = input.data.match;
+  const readCoach = async (binding: z.infer<typeof lookup>) => {
+    const { rootRequestId, ...scope } = binding;
+    if (allowed.data !== true || !await deps.authorizeCoach?.(actorId, input.data.sessionId, scope))
+      return { error: { message: 'TURN_SESSION_DENIED' }, data: null };
+    return deps.clients.read.rpc('turn_coach_session_view', { ...args, p_root_request_id: rootRequestId, p_coach_scope: scope });
+  };
+  const { data, error } = pending ? await readCoach(pending) : await deps.clients.read.rpc('turn_session_view', args);
   if (error) return refused(error);
   const view = turnView.safeParse(data);
-  if (!view.success) return json(503, { error: 'TURN_VIEW_UNAVAILABLE' });
+  if (!view.success || (pending && view.data.matchedClose === undefined)
+    || (view.data.matchedClose && view.data.matchedClose.rootRequestId !== pending?.rootRequestId)) return json(503, { error: 'TURN_VIEW_UNAVAILABLE' });
   // The original request is stored on the verified, undelivered close. Return the stable
   // reason everywhere, and expose the correlation id only in the scoped coach view.
   const last = view.data.lastTurn;

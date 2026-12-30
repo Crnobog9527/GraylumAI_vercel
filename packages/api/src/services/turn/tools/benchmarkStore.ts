@@ -74,6 +74,7 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
     return account ? [{ platform: value.platform!, account }] : [];
   });
   const known = new Map<string, Operation>(prepared.operations.map(o => [o.id, o]));
+  const reused = new Map<string, string>();
   const fresh = new Map<string, Operation>();
   for (const batch of prepared.unapplied) for (const o of batch) if (!known.has(o.id)) { known.set(o.id, o); fresh.set(o.id, o); }
   // An undelivered answer has no public fetch or cursor. Read its exact operation only
@@ -147,6 +148,10 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
     },
     evidence,
     cancelUnsentPlan: async () => {},
+    reuseOperation(id) {
+      const op = known.get(id);
+      if (op?.state === 'succeeded' && !fresh.has(id)) reused.set(id, op.identityHash);
+    },
     readOperation: async id => {
       const o = await previous(id);
       return o ? { identityHash: o.identityHash, state: o.state as never, result: o.result } : null;
@@ -264,9 +269,23 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
         discoveries: [...savedDiscoveries].map(id => { const d = discoveries.get(id)!;
           return { id, keywordConfirmationId: d.keywordConfirmationId, platforms: d.platforms, cursor: d.cursor, state: d.state }; }),
         operations: [...fresh.values()],
+        reusedOperations: [...reused].map(([id, identityHash]) => ({ id, identityHash })),
         fetches: [...touched].map(key => { const f = fetches.get(key)!;
           return { ...f, pasted: pasted(f), ...(refreshed.has(key) ? { refreshId: refreshed.get(key) } : {}) }; }),
         shortfalls: [...shortfalls].map(id => ({ id })) };
       return Object.values(out).some(list => list.length) ? out : undefined;
     } };
+}
+
+// A resumed answer keeps the original lookup identities, but its continuation is authorized by the delivering turn.
+export function deliveringResearch<T extends { discoveries?: Array<{ state: string; cursor: Record<string, unknown> }> }>(
+  saved: T, executionId: string) {
+  if (!saved.discoveries) return saved;
+  const discoveries = saved.discoveries.map(d => {
+    if (d.state !== 'running' || !d.cursor.continueFrom) return d;
+    const executions = Array.isArray(d.cursor.executions) ? d.cursor.executions.map(id =>
+      id === d.cursor.continueFrom ? executionId : id) : [executionId];
+    return { ...d, cursor: { ...d.cursor, executions, continueFrom: executionId } };
+  });
+  return { ...saved, discoveries };
 }

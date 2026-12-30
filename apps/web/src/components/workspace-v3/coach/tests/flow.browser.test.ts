@@ -86,6 +86,7 @@ const api=(path,input)=>{
       state.edited[state.count]=input.values;state.edits[state.count]++;
       if(params.has('serverclose')&&state.active?.coachPause?.preview===''){
         state.last={rootRequestId:params.has('wrongroot')?crypto.randomUUID():state.held.requestId,turnId:state.active.turnId,settlement:'done',closeKind:'failed',failureCode:'coach_step_changed'};
+        state.savedClose={...state.last,delivered:false};
         state.held=null;state.active=null;state.finished=(state.finished||0)+1;
       }
       save();return {};
@@ -157,6 +158,11 @@ window.fetch=async (url,init)=>{
   }
   if(!init?.body&&state.active?.coachPause&&(params.has('nodetails')||params.has('pausereadfail')&&!state.missed)){
     state.missed=true;save();return json({activeTurn:{...state.active,coachPause:undefined},lastTurn:null,messages:state.messages,calls:[]});
+  }
+  if(!init?.body&&params.has('later')&&state.savedClose&&state.last.turnId!==state.savedClose.turnId){
+    const match=JSON.parse(address.searchParams.get('match')||'null');
+    const matchedClose=match?.rootRequestId===state.savedClose.rootRequestId&&(!match.knownTurnId||match.knownTurnId===state.savedClose.turnId)?state.savedClose:null;
+    return json({activeTurn:state.active||null,lastTurn:{...state.last,closeKind:'completed'},messages:state.messages,calls:[],matchedClose});
   }
   if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
   let input=JSON.parse(init.body);
@@ -1978,6 +1984,28 @@ for(const width of [390,1280]){
       await ui(button(p,/只查结果|重试同一请求/)).toHaveCount(0);
       expect((await state(p)).posts).toHaveLength(2);
       expect((await state(p)).finished).toBe(1);
+    }finally{await close();}
+  },18000);
+  for(const lost of [true,false])it('matches original after another tab saves and sends, lost id '+lost+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message&emptyreply&serverclose&later&shared=later'+(lost?'&lostopen&nodetails':''));
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'模拟普通消息');
+      if(lost)await ui(p.getByText(/暂时读不到暂停记录/)).toBeVisible();
+      else await ui(button(p,/充值后继续/)).toBeEnabled();
+      const q=await newTab(p);
+      await button(q,/^修改$/).first().click();
+      await q.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(q,/保存笔记/).click();
+      await ui(q.getByText('保留修改')).toBeVisible();
+      await sendText(q,'另一页已发');
+      await ui(q.getByText('另一页已发',{exact:true})).toBeVisible();
+      await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await ui(reply(p)).toHaveValue('模拟普通消息');
+      await ui(button(p,/^发送 ·/)).toBeEnabled();
+      const posts=await p.evaluate(()=>JSON.parse(localStorage.getItem('coach-test:later')!).posts);
+      expect(posts).toHaveLength(3);
+      expect(posts.slice(1).map((post:{text:string})=>post.text)).toEqual(['模拟普通消息','另一页已发']);
     }finally{await close();}
   },18000);
   for(const mode of ['self','other','wrongroot'])it('checks exact closed root without details '+mode+' at '+width,async()=>{

@@ -70,6 +70,10 @@ it('keeps the recovery data out of the evidence projection and restores it by ex
   expect(await s.store.readOperation(attempt)).toBeNull();
   expect(await s.store.readOperation(opId)).toEqual({ identityHash: op.identityHash, state: op.state, result });
   expect(s.journal()).toBeUndefined();
+  s.store.reuseOperation!(opId);
+  s.store.reuseOperation!(opId);
+  expect(s.journal()?.reusedOperations).toEqual([{ id:opId, identityHash:op.identityHash }]);
+  expect(s.operations()).toEqual([]);
 });
 
 it('an unavailable guard lookup never grants a fresh fetch', async () => {

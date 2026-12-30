@@ -24,6 +24,21 @@ describe('GET /api/turn: the refresh-recovery read (V2-5b, #595)', () => {
     expect((await coach.json()).lastTurn).toEqual({...lastTurn,rootRequestId:SESSION});
     expect(rpc).toHaveBeenCalledTimes(4);
   });
+  it('keeps an older exact closure separate from current activity and refuses missing coach access', async () => {
+    const scope = { businessId:SESSION, draftId:SESSION, projectId:SESSION, roundId:SESSION,
+      moduleId:SESSION, stepId:'step-1', version:2, knownTurnId:3 };
+    const query = '?coach=1&sessionId='+SESSION+'&match='+encodeURIComponent(JSON.stringify({ ...scope, rootRequestId:SESSION }));
+    const matchedClose = { rootRequestId:SESSION, turnId:5, closeKind:'failed', delivered:false, failureCode:'coach_step_changed' };
+    const rpc = vi.fn(async (name:string) => ({ data:name==='session_view_allowed' ? true : { ...view, matchedClose }, error:null }));
+    const blocked=await handleTurnView(get(query),deps(rpc));
+    expect(blocked.status).toBe(403);
+    const allowed=await handleTurnView(get(query),deps(rpc,{ authorizeCoach:async()=>true }));
+    expect(allowed.status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith('turn_coach_session_view',{ p_actor_id:'actor-1',p_session_id:SESSION,
+      p_after_seq:0,p_root_request_id:SESSION,p_coach_scope:scope });
+    expect(await allowed.json()).toEqual({ ...view, matchedClose });
+    expect((await handleTurnView(get(query.replace('coach=1&','')),deps(rpc))).status).toBe(400);
+  });
   it('reads the running turn on the read client for the signed-in account', async () => {
     const rpc = vi.fn(async () => ({ data: view, error: null }));
     const res = await handleTurnView(get(`?sessionId=${SESSION}&afterSeq=4`), deps(rpc));

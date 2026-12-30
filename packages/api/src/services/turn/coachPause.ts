@@ -9,13 +9,14 @@ import { listBusinesses } from '../opc/businessArchive';
 import { agentTurnResult } from './agent/agentTurnResult';
 import { turnClients, turnDatabase, type TurnDatabase } from './db';
 import { mentorAnswer, mentorReplyBody } from './mentorInput';
-import { operationsOnly, preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
+import { deliveringResearch, operationsOnly, preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
 import { shownSoFar, REPLY_CUT_FAILURE } from './shownReply';
 
 export const resumeScope = coachScope.extend({ moduleId: z.string().uuid(), stepId: z.string().min(1).max(128) });
 
 type Journal = ReturnType<ReturnType<typeof turnResearchStore>['journal']>;
-const researchCheckpoint = z.object({ operations: preparedResearch.shape.operations }).passthrough();
+const researchCheckpoint = z.object({ operations: preparedResearch.shape.operations,
+  discoveries: z.array(z.object({ state: z.string(), cursor: z.record(z.string(), z.unknown()) }).passthrough()).optional() }).passthrough();
 export const pausedCoach = z.object({
   kind: z.literal('mentor'), moduleId: z.string().uuid(), stepId: z.string(), text: z.string(),
   notes: z.boolean().optional(), preview: z.string().optional(), organizeAfter: z.literal(true),
@@ -31,7 +32,7 @@ export async function storeMentorPause(db: TurnDatabase, input: MentorInput, tur
     ...(input.coach ? { revision: input.coach.revision, coach: coachScope.strip().parse(input.coach), preview, notes,
       requestId: input.resume?.originalId ?? input.requestId } : {}),
     ...(answer ? { answer } : {}), ...(researchRefreshId ? { researchRefreshId } : {}) } };
-  if (input.coach) return saveCoachPause(db, { ...data, sessionId });
+  if (input.coach) return saveCoachPause(db, { ...data, sessionId }, operationsOnly(research));
   await swallow('turn_pause_save_failed', db.pauseSave(data), false, { category: 'ai' });
   return false;
 }
@@ -41,13 +42,14 @@ export const finishRequest = z.object({ kind: z.literal('finishChangedCoach'), s
 
 // Only the stored preview is deliverable. Never apply an organizer patch based on the obsolete version.
 // turn_close serializes with carry and expiry. A losing close cannot write messages or charge again.
-export async function finishPreview(db: TurnDatabase, actorId: string, turnId: number, prior: z.infer<typeof pausedCoach>) {
+export async function finishPreview(db: TurnDatabase, actorId: string, turnId: number, prior: z.infer<typeof pausedCoach>, executionId?: string) {
   const shown = shownSoFar(prior.preview ?? '');
   const messages = shown ? [
     { role: 'user' as const, content: prior.text },
     { role: 'assistant' as const, content: mentorReplyBody(agentTurnResult(shown, shown, false).body, prior.stepId, prior.coach.roundId) },
   ] : [];
-  const research = shown ? prior.research : operationsOnly(prior.research);
+  const research = !shown ? operationsOnly(prior.research)
+    : prior.research && executionId ? deliveringResearch(prior.research, executionId) : prior.research;
   return db.close({ actorId, turnId, messages, kind: shown ? 'completed' : 'failed', delivered: !!shown,
     ...(research ? { kindResult: { research } } : {}),
     refundAll: !shown, failureCode: shown ? REPLY_CUT_FAILURE : 'coach_step_changed:' + prior.requestId });

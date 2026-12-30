@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it, vi } from 'vitest';
+import { finishPreview, pausedCoach } from './coachPause';
 import { turnLimits } from './policy';
 import { saveCoachPause, resumeLimits, TurnReplay } from './resume';
 
@@ -8,6 +9,24 @@ const row = (seq: number, callKind: 'model' | 'tool', body: string | null, toolN
   ({ seq, callKind, toolName, status: 'ok' as const, body });
 
 describe('what a resume replays', () => {
+  it('records the actual delivering request when an edit wins during carry', async () => {
+    const prior = '22222222-2222-4222-8222-222222222222';
+    const successor = '33333333-3333-4333-8333-333333333333';
+    const cursor = { executions: ['earlier', prior], continueFrom: prior, spent: 12 };
+    const saved = pausedCoach.parse({ kind:'mentor', requestId:prior, stepId:'step-1', moduleId:prior,
+      coach: { businessId:prior, draftId:prior, projectId:prior, roundId:prior, version:1 }, organizeAfter:true,
+      preview:'已找到对标。', text:'继续搜索对标账号', research: { operations:[], discoveries:[
+        { state:'running', cursor }, { state:'completed', cursor:{} },
+      ] } });
+    const close = vi.fn();
+    await finishPreview({ close } as never, prior, 22, saved, successor);
+    await finishPreview({ close } as never, prior, 21, saved);
+    for (const [n, id] of [successor, prior].entries()) {
+      expect(close.mock.calls[n]![0]).toMatchObject({ delivered:true, kindResult: { research: { discoveries:[
+        { state:'running', cursor:{ continueFrom:id, executions:['earlier',id], spent:12 } }, { state:'completed', cursor:{} },
+      ] } } });
+    }
+  });
   it('keeps the outstanding benchmark after a full batch, inside the frozen limits', () => {
     const asks = JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: 'benchmark_fetch' } }] } }] });
     const batch = row(2, 'tool', JSON.stringify(Array(5).fill({})), 'benchmark_fetch');
@@ -76,7 +95,9 @@ describe('pause recovery envelope', () => {
   it('rechecks a transient primary outage only after both writes finished', async () => {
     const close = vi.fn().mockResolvedValue({}), pauseSave = vi.fn().mockRejectedValue(new Error('timeout'));
     const resumeRead = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({kind:'mentor',input:null});
-    expect(await saveCoachPause({pauseSave,resumeRead,close},{actorId:'a',turnId:2,sessionId:'s',input:{kind:'mentor'}})).toBe(true);
+    const research = { operations:[{ id:'sent', identityHash:'hash', state:'unknown', result:null, discoveryId:null }] };
+    expect(await saveCoachPause({pauseSave,resumeRead,close},{actorId:'a',turnId:2,sessionId:'s',input:{kind:'mentor'}}, research)).toBe(true);
+    expect(close.mock.calls[0]![0]).toMatchObject({ delivered:false, refundAll:true, kindResult:{research} });
     expect(pauseSave).toHaveBeenCalledTimes(2);
     expect(resumeRead).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(1);

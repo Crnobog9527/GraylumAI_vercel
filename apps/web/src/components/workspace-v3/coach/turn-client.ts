@@ -7,10 +7,13 @@ import { runTurn } from '@/lib/turn-stream';
 
 const choiceKey = (id: string) => id.slice(0, 9) + id.slice(13);
 
-export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
+export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch,
+  match?: { businessId:string; draftId:string; projectId:string; moduleId:string; stepId:string;
+    rootRequestId:string; version:number; knownTurnId?:number }) {
+  const lookup = match ? '&match=' + encodeURIComponent(JSON.stringify({ ...match, roundId })) : '';
   let denied = false;
   const view = await readTurnView(sessionId, async (url, init) => {
-    const response = await request(url + '&coach=1', init);
+    const response = await request(url + '&coach=1' + lookup, init);
     // Even a denial on page two invalidates the first page.
     denied = [401,403,404,410].includes(response.status);
     if (!response.ok) throw new Error('unavailable');
@@ -31,11 +34,11 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
   const sent = new Set(executions.filter(e => inRound.has(e.executionId) && e.body).flatMap(e => e.requestIds ?? []));
   const choices = new Set([...sent].map(choiceKey));
   const choiceSent = (id: string) => choices.has(choiceKey(id));
-  return { messages, card, choiceSent, active: view.activeTurn, last: view.lastTurn };
+  return { messages, card, choiceSent, active: view.activeTurn, last: view.lastTurn, matched: view.matchedClose };
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;
-export type Pending = { refusedTurn?: number; preview?: string; confirmationId?: string; search?: boolean; requestId: string; text: string;
+export type Pending = { stepId?: string; refusedTurn?: number; preview?: string; confirmationId?: string; search?: boolean; requestId: string; text: string;
   turnId?: number; version: number;
   answer?: { sourceSeq: number; optionIndex?: number } };
 export function recovery(log: Log, pending?: Pending) {
@@ -43,6 +46,13 @@ export function recovery(log: Log, pending?: Pending) {
   if (!pending) return 'idle';
   if (pending.confirmationId && log.choiceSent(pending.confirmationId)) return 'saved';
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
+  if (log.matched) {
+    if (log.matched.rootRequestId !== pending.requestId || log.matched.failureCode === 'resumed') return 'unknown';
+    if (log.matched.delivered && log.matched.closeKind === 'completed') return 'saved';
+    return !log.matched.delivered && ['failed','interrupted','expired'].includes(log.matched.closeKind) ? 'failed' : 'unknown';
+  }
+  // A scoped lookup that found no exact chain overrides the older last-turn fallback.
+  if (log.matched === null) return 'unknown';
   const last = log.last;
   // A terminal error on this exact stream plus a later saved exchange proves the
   // original turn is over. A missing opened event or an unrelated close does not.

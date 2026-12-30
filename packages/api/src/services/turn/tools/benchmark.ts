@@ -24,7 +24,7 @@ import type { ConfigurationRows } from '../settings/settingsRows';
 import { BENCHMARK_BATCH as BATCH } from '../resume';
 import { TurnStop } from '../call';
 import { acquireSlot, type CounterStore } from '../limiter';
-import { operationsOnly, turnResearchStore, type PreparedResearch } from './benchmarkStore';
+import { deliveringResearch, operationsOnly, turnResearchStore, type PreparedResearch } from './benchmarkStore';
 import { openToolRow, ToolLimitReached, type ToolRow } from './meter';
 import { MAX_TOOL_DEFINITIONS, paidToolBounds, PRODUCTION } from './plan';
 import { MIN_SUPPLIER_MS, SUPPLIER_SLOT_WAIT_MS, VENDOR_CONCURRENCY } from './suppliers';
@@ -210,13 +210,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const journal = () => {
     const saved = prior?.completedTool ? prior : turnStore.journal();
     if (!saved) return;
-    const discoveries = saved.discoveries.map(d => {
-      if (d.state !== 'running' || !d.cursor.continueFrom) return d;
-      const executions = Array.isArray(d.cursor.executions) ? d.cursor.executions.map(id =>
-        id === d.cursor.continueFrom ? executionId : id) : [executionId];
-      return { ...d, cursor: { ...d.cursor, executions, continueFrom: executionId } };
-    });
-    return { ...saved, discoveries };
+    return deliveringResearch(saved, executionId);
   };
   return { tools, journal, undelivered: () => operationsOnly(journal()), checkpoint: () => {
     const made = journal();

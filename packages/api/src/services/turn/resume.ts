@@ -98,7 +98,7 @@ export function resumeLimits(full: TurnLimits, left: ResumeRead['limits'], other
 // Only the writer of this pause may conclude that the envelope is missing. A failed read,
 // a competing resume or a lost acknowledgement is not proof. turn_pause_save is idempotent.
 export async function saveCoachPause(db: Pick<TurnDatabase, 'pauseSave' | 'resumeRead' | 'close'>,
-  data: Parameters<TurnDatabase['pauseSave']>[0] & { sessionId: string }) {
+  data: Parameters<TurnDatabase['pauseSave']>[0] & { sessionId: string }, research?: Record<string, unknown>) {
   const { actorId, turnId, sessionId, input } = data;
   const save = () => swallow('turn_pause_save_failed', db.pauseSave({ actorId, turnId, input }), false, { category: 'ai' });
   if (await save() || await save()) return false;
@@ -111,5 +111,5 @@ export async function saveCoachPause(db: Pick<TurnDatabase, 'pauseSave' | 'resum
   }
   if (read?.kind !== 'mentor' || read.input !== null) return false;
   return !!await swallow('turn_close_failed', db.close({ actorId, turnId, kind: 'expired', messages: [],
-    delivered: false, refundAll: true, failureCode: 'resume_input_lost' }), null, { category: 'ai' });
+    ...(research ? { kindResult: { research } } : {}), delivered: false, refundAll: true, failureCode: 'resume_input_lost' }), null, { category: 'ai' });
 }

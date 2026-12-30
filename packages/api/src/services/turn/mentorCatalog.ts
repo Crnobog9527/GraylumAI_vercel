@@ -106,7 +106,8 @@ export async function mentorCatalog(admin: SupabaseClient,
 
 /** The frozen numbers of one mentor turn (G_turn, U_turn, the call limits) and what turn_mentor_context checks. */
 export function mentorPolicy(catalog: MentorCatalog,
-  input: { opening: boolean; stepId: string; moduleId: string; sourceChecked: boolean; sourceDrafts: readonly string[];
+  input: { coach?: { draftId: string; businessId: string; projectId: string; roundId: string; version: number };
+    opening: boolean; stepId: string; moduleId: string; sourceChecked: boolean; sourceDrafts: readonly string[];
     preparedAt?: string; /** A resume: what the paused turn has left, and whether its first model call is replayed (resume.ts). */
     left?: ResumeRead['limits']; replayedModels?: number;
     /** BILL-ACTUAL: the turn whose reply stopped where the balance ran out, continued by this one. */ continueOf?: number }) {
@@ -136,6 +137,7 @@ export function mentorPolicy(catalog: MentorCatalog,
   // V2-8: recovery prices a call whose cost is unknown with the model and price table frozen here, per model id.
   models: Object.fromEntries(models.map(q => [q.modelId, q.model])),
   pricings: Object.fromEntries(models.map(q => [q.modelId, q.pricing])),
-  mentor: { moduleId: input.moduleId, stepId: input.stepId, sourceChecked: input.sourceChecked, sourceDrafts: input.sourceDrafts,
+  mentor: { ...(input.coach ? { coach: input.coach } : {}), moduleId: input.moduleId, stepId: input.stepId,
+    sourceChecked: input.sourceChecked, sourceDrafts: input.sourceDrafts,
     ...(input.preparedAt ? { preparedAt: input.preparedAt } : {}) } };
 }

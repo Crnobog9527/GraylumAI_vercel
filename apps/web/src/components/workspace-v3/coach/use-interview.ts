@@ -96,7 +96,14 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (!gate?.bound || gate.actor !== actor || gate.bound.sessionId !== sessionId) throw new Error('denied');
     const stepId = selected ?? gate.stepId;
     if (selected && !gate.stepIds?.includes(selected)) throw new Error('denied');
-    let log = await conversation(sessionId, roundId, stepId, io.request);
+    const readLog = () => {
+      const item = pending.current;
+      return conversation(sessionId, roundId, stepId, io.request, item && {
+        businessId, draftId, projectId, moduleId:gate.moduleId, stepId:item.stepId ?? stepId,
+        rootRequestId:item.requestId, version:item.version, knownTurnId:item.turnId,
+      });
+    };
+    let log = await readLog();
     const draft = await io.read(draftId);
     if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
       || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
@@ -115,7 +122,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const coach = { businessId, draftId, projectId, roundId, moduleId: draft.moduleId, stepId: pause.stepId, version: pause.version };
       await io.request('/api/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'finishChangedCoach', sessionId, turnId: active.turnId, coach }) }).catch(() => undefined);
-      log = await conversation(sessionId, roundId, stepId, io.request);
+      log = await readLog();
     }
     if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
@@ -136,9 +143,10 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const p = pending.current;
       if (p?.turnId && next.log.active && next.log.active.turnId < p.turnId) next.log.active = null;
       setData(next);
-      const { last, messages } = next.log;
+      const { messages, matched } = next.log;
+      const last = matched && matched.rootRequestId === p?.requestId ? matched : next.log.last;
       const lastSeq = messages.at(-1)?.seq;
-      if (p && last?.rootRequestId === p.requestId && !next.log.active) p.turnId = last.turnId;
+      if (p && matched !== null && last?.rootRequestId === p.requestId && !next.log.active) p.turnId = last.turnId;
       const state = recovery(next.log, p);
       // A stream error after opening cannot prove that the closing write succeeded.
       const unknown = state === 'unknown' && (!!p?.turnId || !failure);
@@ -304,7 +312,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         : confirmationId ? sessionStorage.getItem(retryKey + ':' + confirmationId) ?? confirmationId : crypto.randomUUID();
       const line = opening ? '' : raw;
       const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
-      let item: Pending = { confirmationId, search: action === 'search', requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
+      let item: Pending = { stepId, confirmationId, search: action === 'search', requestId, text: line,
+        version: draft.snapshot.steps[stepId]!.version, answer };
       // Only cross failed replays that were already closed when the user clicked.
       // A new failure (including one in another tab) needs another explicit click.
       const cutoff = log.last?.turnId ?? 0;
@@ -331,7 +340,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const coach = { businessId, draftId, projectId, roundId, stepId, moduleId: draft.moduleId, version: draft.snapshot.steps[stepId]!.version };
       // Only resume this specific pause. The root request remains in storage until its reply is saved.
       const requestId = crypto.randomUUID();
-      const item: Pending = pending.current ?? { requestId: pause.requestId ?? requestId, text: '', version: pause.version };
+      const item: Pending = pending.current ?? { stepId, requestId: pause.requestId ?? requestId, text: '', version: pause.version };
       const track = (turnId: number) => {
         pending.current = { ...item, turnId, preview: pause.preview };
         sessionStorage.setItem(key + ':pending', JSON.stringify(pending.current));
