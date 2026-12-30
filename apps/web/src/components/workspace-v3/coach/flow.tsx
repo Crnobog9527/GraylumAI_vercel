@@ -103,8 +103,9 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
   const [selection, suggest] = useState<{ text: string; id: string }>();
   // Check the whole round, including successful retries from other tabs.
-  const result = status.data;
-  const shortage = status.isFetchedAfterMount && !status.isError ? result?.card : undefined;
+  // Do not offer a carried-over payment while the new step is still checking its evidence.
+  const result = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
+  const shortage = result?.card;
   // Choosing existing samples satisfies the evidence gate before the separate paid message is sent.
   const resumed = shortage && shortage.choice && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
     && (shortage.choice === 'generate' ? !compact && result && result.qualified < minimum : !verified)
@@ -115,7 +116,7 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   // Never let the local click override the current shortfall count or revive a previous step's choice.
   const local = selection && selection.id !== shortage?.confirmationId ? selection : undefined;
   const choice = verified ? resumed : local ?? resumed ?? restored;
-  const suggestion = choice && !log.choiceSent(choice.id) ? choice : undefined;
+  const suggestion = result && choice && !log.choiceSent(choice.id) ? choice : undefined;
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);

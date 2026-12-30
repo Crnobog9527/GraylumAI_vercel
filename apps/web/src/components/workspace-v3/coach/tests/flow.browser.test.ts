@@ -938,3 +938,29 @@ it('stops at an active turn while checking a replay until explicitly sent again'
     expect((await state(q)).posts).toHaveLength(4);
   }finally{await close()}
 },25000);
+
+it('never offers a pending keyword payment while loading a remotely confirmed step',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardunknown&shared=advance');
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    const q=await another(p);
+    await sendText(q,'补足对标');
+    await ui(q.getByText(/已核实 3 个/)).toBeVisible();
+    await button(q,/核对无误/).click();
+    await ui(button(q,/讨论定位与执行方案/)).toBeVisible();
+    await p.evaluate(()=>{
+      new MutationObserver(()=>{
+        if(document.querySelector('[data-position-step="3"]')&&
+          Array.from(document.querySelectorAll('button:enabled')).some(b=>b.textContent?.includes('将选择发给教练')))
+          document.body.dataset.stalePayment='true';
+      }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled']});
+    });
+    await button(p,/只查结果/).click();
+    await ui(button(p,/讨论定位与执行方案/)).toBeVisible();
+    await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+    await ui(pay(p)).toHaveCount(0);
+    expect(await p.locator('body').getAttribute('data-stale-payment')).toBeNull();
+  }finally{await close()}
+},25000);
