@@ -101,14 +101,14 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
   const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
   const [selection, suggest] = useState<{ text: string; id: string }>();
-  // A confirmation is unique across steps. Use its UUID as the request id, including after a reload.
+  // Check the whole round, including successful retries from other tabs.
   const shortage = status.isFetchedAfterMount && !status.isError && status.data?.card;
-  const resumed = shortage && shortage.choice === 'continue' && shortage.confirmationId && !log.sent.has(shortage.confirmationId)
+  const resumed = shortage && shortage.choice === 'continue' && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
     ? { text: shortfallChoiceInput('continue', shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId } : undefined;
   const restored = cards.isFetchedAfterMount && !cards.isError && last
     ? { text: researchConfirmedInput(last), id: last.confirmationId } : undefined;
   const choice = selection ?? (verified ? undefined : resumed ?? restored);
-  const suggestion = choice && !log.sent.has(choice.id) ? choice : undefined;
+  const suggestion = choice && !log.choiceSent(choice.id) ? choice : undefined;
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const result = status.data;

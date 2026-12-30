@@ -135,11 +135,15 @@ window.fetch=async (url,init)=>{
   const input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
+  const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号';
+  if(card&&!state.rejected&&(params.has('cardlimit')||params.has('cardunknown'))){
+    state.rejected=true;save();
+    return new Response(JSON.stringify({error:'TURN_RATE_LIMIT'}),{status:params.has('cardlimit')?429:503});
+  }
   if(input.kind==='mentor' && (state.failed===input.requestId || (!state.failed &&
-    (params.has('openfail') || ((params.has('cardfail') || params.has('cardlimit')) && input.text.startsWith('我确认了这些关键词')))))){
+    (params.has('openfail') || (params.has('cardfail') && card))))){
     const replay=!!state.failed;
     state.failed=input.requestId;save();
-    if(params.has('cardlimit'))return new Response(JSON.stringify({code:'TURN_RATE_LIMIT'}),{status:429});
     return new Response([{type:'opened',turnId},{type:'error',code:replay?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId}]
       .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
   }
@@ -174,6 +178,7 @@ const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,ini
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
   const result=api(path,JSON.parse(init.body||u.searchParams.get('input')||'null'));
   if(path==='information'&&params.has('notelag'))await new Promise(r=>setTimeout(r,1500));
+  if(path==='information'&&params.has('notelost'))throw Error('lost response');
   if(params.has('finallost')&&['positionPublish','reportFinalize'].includes(path))throw Error('lost response');
   return json({result:{data:result}});
 }})]});
@@ -531,18 +536,22 @@ for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit n
     const reply=p.getByLabel('给教练的回复');
     if(failure==='openfail'){
       await ui(reply).toBeEnabled();
+      await ui(p.getByText(/点击下方按钮开始/)).toHaveCount(0);
       await p.reload();
+      await ui(p.getByText(/开场未完成/)).toBeVisible();
+      await ui(p.getByText(/点击下方按钮开始/)).toHaveCount(0);
       await reply.fill('请帮我找本地同行');
       await button(p,/^发送 ·/).click();
     }else{
       await button(p,/确认关键词/).click();
       const send=button(p,/将选择发给教练/);
       await send.click();
-      await ui(reply).toHaveValue(/我确认了这些关键词/);
+      await ui(send).toBeEnabled();
+      await ui(reply).toHaveValue('');
+      await ui(button(p,/^发送 ·/)).toBeDisabled();
       await p.reload();
       await ui(send).toBeEnabled();
-      if(failure==='cardlimit')await button(p,/^发送 ·/).click();
-      else await send.click();
+      await send.click();
     }
     await ui(p.getByRole('log').getByText(/请帮我找本地同行|我确认了这些关键词/)).toBeVisible();
     await ui(reply).toHaveValue('');
@@ -551,7 +560,7 @@ for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit n
     await ui(button(p,/将选择发给教练/)).toHaveCount(0);
     const {posts}=await state(p);
     expect(posts).toHaveLength(failure==='openfail'?2:3);
-    expect(posts.at(-1).requestId).not.toBe(posts.at(-2).requestId);
+    expect(posts.at(-1).requestId===posts.at(-2).requestId).toBe(failure==='cardlimit');
   }finally{await close()}
 },25000);
 
@@ -568,6 +577,78 @@ it('recognizes a saved note on reload before its acknowledgment arrives',async()
     await ui(p.getByText('周末多三份订单',{exact:true})).toBeVisible();
     await ui(button(p,/核对无误/)).toBeEnabled();
     await ui(button(p,/取消修改/)).toHaveCount(0);
+    expect((await state(p)).edits[0]).toBe(1);
+  }finally{await close()}
+},20000);
+
+for(const failure of ['cardlimit','cardfail']) it('preserves the draft on choice failure: '+failure,async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&'+failure);
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/确认关键词/).click();
+    const reply=p.getByLabel('给教练的回复');
+    const send=button(p,/将选择发给教练/);
+    await reply.fill('还有一个草稿');
+    await send.click();
+    await ui(send).toBeEnabled();
+    await ui(reply).toHaveValue('还有一个草稿');
+    await send.click();
+    await ui(send).toHaveCount(0);
+    await ui(reply).toHaveValue('还有一个草稿');
+    expect((await state(p)).posts.at(-1).text).not.toContain('草稿');
+  }finally{await close()}
+},20000);
+
+for(const failure of ['cardlimit','cardfail']) it('recognizes the successful retry from server history alone: '+failure,async()=>{
+  const {page:p,close}=await start(1280,'?second&keywords&'+failure);
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/确认关键词/).click();
+    const send=button(p,/将选择发给教练/);
+    await send.click();
+    await ui(send).toBeEnabled();
+    await send.click();
+    await ui(p.getByRole('log').getByText(/我确认了这些关键词/)).toBeVisible();
+    const saved=await state(p);
+    // A separate browser context gets only the synthetic server snapshot.
+    const tab=await openTab(browser,html,{width:1280,height:850});
+    try{
+      await tab.page.addInitScript(f=>{sessionStorage.fixture=JSON.stringify(f)},saved);
+      await tab.page.goto(p.url());
+      await ui(tab.page.getByRole('log').getByText(/我确认了这些关键词/)).toBeVisible();
+      await ui(button(tab.page,/将选择发给教练/)).toHaveCount(0);
+      expect((await state(tab.page)).posts).toHaveLength(3);
+    }finally{await tab.close()}
+  }finally{await close()}
+},20000);
+
+it('only queries when the outcome of a choice is unknown',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardunknown');
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/确认关键词/).click();
+    await button(p,/将选择发给教练/).click();
+    await ui(button(p,/只查结果/)).toBeEnabled();
+    await p.reload();
+    await button(p,/只查结果/).click();
+    await ui(button(p,/只查结果/)).toBeEnabled();
+    await ui(button(p,/重试同一请求/)).toHaveCount(0);
+    await ui(button(p,/将选择发给教练/)).toBeDisabled();
+    expect((await state(p)).posts).toHaveLength(2);
+  }finally{await close()}
+},20000);
+
+it('acknowledges a recovered note after a lost response',async()=>{
+  const {page:p,close}=await start(390,'?notelost');
+  try{
+    await button(p,/建立访谈草稿/).click();
+    await button(p,/开始对话/).click();
+    await button(p,/^修改$/).first().click();
+    await p.getByRole('textbox',{name:'目标',exact:true}).fill('周末多三份订单');
+    await button(p,/^保存笔记$/).click();
+    await ui(button(p,/核对无误/)).toBeEnabled();
+    await ui(p.getByText(/修改已保存/).first()).toBeVisible();
+    await ui(p.getByText(/未能核对操作结果/)).toHaveCount(0);
     expect((await state(p)).edits[0]).toBe(1);
   }finally{await close()}
 },20000);

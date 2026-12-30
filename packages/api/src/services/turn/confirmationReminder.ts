@@ -64,8 +64,10 @@ export const asksToReplyContinue = (sentence: string) => REPLY_CONTINUE.test(sen
 /** What the reply says when it was nothing but that request (review of #2062): the search goes on, the user replies nothing. */
 const automatic = /(?:自动|自動|下一[条條次]|我[会會]|正在|还在|還在).{0,20}(?:接着搜|接著搜|继续搜|繼續搜|再搜|接着找|接著找|扩大搜索|擴大搜尋)|(?:自动|自動)(?:继续|繼續)/;
 const automaticEn = /\b(?:automatically|on (?:its|my) own|without (?:you|your)|(?:i|we)(?:'ll| will) (?:keep|continue|resume) (?:looking|searching))\b/i;
-const noActionNeeded = /搜完.{0,8}(?:告诉|告訴|通知|回[覆复])|(?:搜索|搜尋|查找).{0,6}(?:会继续|會繼續)|(?:不用|无需|不必|無需).{0,5}(?:回复|回覆|操作)/;
-export const searchClaim = (sentence: string) => automatic.test(sentence) || noActionNeeded.test(sentence)
+const searchPromise = /(?:搜|搜尋|搜索|查找)完.{0,8}(?:告诉|告訴|通知|回[覆复]|[给給]你.{0,4}(?:结果|結果))|(?:搜索|搜尋|查找)(?:还|還|也|仍然|仍)?(?:会继续|會繼續)/;
+const noActionNeeded = /(?:不用|无需|不必|無需).{0,5}(?:回复|回覆|操作)/;
+export const searchClaim = (sentence: string) => automatic.test(sentence) || searchPromise.test(sentence)
+  || (noActionNeeded.test(sentence) && /(?:接着搜|接著搜|继续搜|繼續搜|再搜|正在搜|还在搜|還在搜|等我搜|搜完)/.test(sentence))
   || (automaticEn.test(sentence) && /\b(?:continu\w*|search\w*|looking|resume)\b/i.test(sentence));
 
 export const SEARCH_PAUSED: Record<ReplyLocale, string> = {

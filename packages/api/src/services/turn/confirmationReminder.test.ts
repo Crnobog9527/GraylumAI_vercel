@@ -141,3 +141,15 @@ it('keeps independent findings and removes promises of automatic search on a pau
     expect(searchClaim(sentence)).toBe(true);
   expect(searchClaim('已经核对过三家店。')).toBe(false);
 });
+
+it.each([
+  ['评论不用每条都回复，先挑问价格的回。',false],
+  ['这类蛋糕的搜索量会继续涨。',false],
+  ['稍等，搜完马上给你结果。',true],
+  ['我会自动接着搜，你不用回复。',true],
+])('distinguishes advice from a search promise: %s',(line,drop)=>{
+  expect(searchClaim(line)).toBe(drop);
+  const filter=replySentenceFilter(()=>true,searchClaim);
+  const shown=Array.from(line).map(c=>filter.push(c)).join('')+filter.flush();
+  expect(shown.trim()).toBe(drop?'':line);
+});
