@@ -140,17 +140,42 @@ window.fetch=async (url,init)=>{
     return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
   }
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
+  if(!init?.body&&state.resumed&&params.has('resumereadfail')&&!state.lostRead){
+    state.lostRead=true;save();throw Error('resume read unavailable');
+  }
   if(!init?.body&&state.last?.settlement==='pending'){
     state.checks++;
     if(state.checks>=Number(params.get('checks')||5))state.last.settlement='done';
     save();
   }
   if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
-  const input=JSON.parse(init.body);
+  let input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
+  const stream=(...events)=>new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''));
+  const pause=params.get('pause');
+  const resuming=input.kind==='resume';
+  if(resuming){
+    const before=state.held;
+    if(!before||input.resumeOf!==state.active?.turnId||input.sessionId!==before.sessionId||
+      input.coach.moduleId!==moduleId||input.coach.stepId!==before.stepId||input.coach.version!==draft().snapshot.steps[before.stepId].version||
+      Object.keys(before.coach).some(k=>before.coach[k]!==input.coach[k])){
+      save();return new Response(JSON.stringify({error:'TURN_MENTOR_DENIED'}),{status:403});
+    }
+    if(params.has('empty')&&!state.funded){save();return stream({type:'error',code:'TURN_INSUFFICIENT_CREDITS'})}
+    input={...before,requestId:input.requestId,rootRequestId:before.requestId};
+    state.active=null;state.held=null;state.resumed=(state.resumed||0)+1;
+  }
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   const search=input.text==='继续搜索对标账号';
+  if(!state.pausedOnce&&input.kind==='mentor'&&((pause==='card'&&card)||(pause==='search'&&search)||
+    (pause==='message'&&input.text==='模拟普通消息')||pause==='opening')){
+    state.pausedOnce=true;state.held=input;
+    state.active={kind:'mentor',turnId,state:'paused',pauseReason:'waiting_credits',
+      coachPause:{stepId:input.stepId,version:input.coach.version,notes:true,preview:'已经写好的回复。'}};save();
+    return stream({type:'opened',turnId},{type:'text',delta:'已经写好的回复。'},{type:'step',id:'notes'},
+      {type:'error',code:'TURN_PAUSED_FOR_CREDITS',turnId});
+  }
   const refusal=params.get('refuse');
   if(refusal&&!state.rejected&&(params.has('opening')||card||search||input.text==='模拟普通消息')){
     state.rejected=true;save();
@@ -204,8 +229,8 @@ window.fetch=async (url,init)=>{
       state.cycle=1;state.choice=null;state.keyword=false;
     }
     if(input.text==='继续搜索对标账号')state.qualified=params.has('short')?1:3;
-    const content=JSON.stringify({format:'agent-turn.v1',roundId,stepId:input.stepId,message:['先核对店铺信息。','请核对平台和对标来源。','先试一条取货视频。'][i],card:null});
-    const pair={turnId,requestId:input.requestId};
+    const content=JSON.stringify({format:'agent-turn.v1',roundId,stepId:input.stepId,message:resuming?'已经写好的回复。':['先核对店铺信息。','请核对平台和对标来源。','先试一条取货视频。'][i],card:null});
+    const pair={turnId,requestId:input.requestId,rootRequestId:input.rootRequestId};
     state.messages.push({...pair,role:'user',content:input.text,seq:turnId*2-1},{...pair,role:'assistant',content,seq:turnId*2});
   }else{
     if(input.acceptedCredits!==350||input.coach.draftId!==draftId||input.coach.version!==draft().snapshot.steps.strategy.version||state.count!==3)throw Error('bad report');
@@ -216,7 +241,7 @@ window.fetch=async (url,init)=>{
       state.settledOnce=true;
       const delivered=outcome==='success';
       Object.assign(state.report,{settlement:'pending',closeKind:delivered?'completed':'interrupted',delivered,
-        chargedCredits:null,body:delivered?body:null});
+        chargedCredits:params.has('refunded')?0:null,body:delivered?body:null});
       state.last={turnId,closeKind:state.report.closeKind,settlement:'pending',failureCode:delivered?null:'turn_call_unknown'};
       state.checks=0;
     }
@@ -229,6 +254,7 @@ window.fetch=async (url,init)=>{
     return new Response([{type:'opened',turnId},{type:'error',code:'TURN_REPLY_CUT',turnId}]
       .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
   }
+  if(resuming&&params.has('resumelost'))throw Error('lost resume response');
   if(card&&params.has('cardlost'))throw Error('lost response');
   if(params.has('lost')&&input.kind==='report')throw Error('lost response');
   return new Response([{type:'opened',turnId},{type:'result',turnId,kindResult:{result:'applied'}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
@@ -265,6 +291,13 @@ function Goals(){
     platforms:[{platform:'youtube',name:'周末蛋糕店',handle:null,fans:null,weekNewFans:null,readOn:null}]};
   return summary.data?h(GoalCanvas,{facts:summary.data,view:{brand,platform:'all',canSwitch:false},slotId:null,onPick:()=>{},open:()=>{}}):null;
 }
+// The isolated preview never leaves the fixture to make a payment.
+document.addEventListener('click',event=>{
+  const link=event.target.closest('a');
+  if(link?.getAttribute('href')!=='/app/profile?tab=subscription')return;
+  event.preventDefault();
+  transaction(()=>{state.funded=true;save();link.textContent='模拟充值已到账';window.dispatchEvent(new Event('focus'))});
+});
 function App(){
   const reads=useAccountReads(true);
   return h(AccountReads.Provider,{value:reads},h(PositionEdits,null,
@@ -272,6 +305,7 @@ function App(){
     h('main',{className:workspace.pane,'data-workspace-pane':''},
       h('p',null,'本机模拟 · 虚构对话、对标和积分，不连接外部服务'),
       h('button',{onClick:()=>{for(const key of Object.keys(sessionStorage))if(key==='fixture'||key.startsWith('coach:')||key.startsWith('coach-report:'))sessionStorage.removeItem(key);location.replace('/')}},'新建模拟案例'),
+      params.has('empty')&&h('button',{onClick:()=>transaction(()=>{state.funded=true;save();window.dispatchEvent(new Event('focus'))})},'模拟充值到账'),
       params.get('tab')==='goals'?h(Goals):h(PositionStart)))))));
 }
 createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
@@ -1742,3 +1776,127 @@ for(const [code,expected] of [
     await ui(reply(p)).toHaveValue(draftText);
   }finally{await close();}
 });
+
+const resumeButton=(p:Page)=>button(p,/充值后继续/);
+for(const width of [390,1280]){
+  for(const action of ['card','search'])it('credit pause '+action+' resumes once in two tabs at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'pause='+action+'&shared=pause&empty');
+    try{
+      await choose(p,'keywords');
+      const draft='  未发草稿\n  第二行 ';
+      await reply(p).fill(draft);
+      await (action==='card'?pay(p):button(p,/^继续搜索对标账号 ·/)).click();
+      const area=p.locator('[data-coach-actions]');
+      await ui(area.getByRole('button',{name:/充值后继续/})).toBeInViewport({ratio:1});
+      await ui(area).toContainText('积分不足');
+      await ui(area.getByRole('link',{name:/充值/})).toHaveAttribute('href','/app/profile?tab=subscription');
+      await ui(p.getByRole('log')).toContainText('已经写好的回复');
+      await ui(button(p,/^发送 ·/)).toBeDisabled();
+      await ui(button(p,/^继续搜索对标账号 ·/)).toBeDisabled();
+      await ui(pay(p)).toBeDisabled();
+      await resumeButton(p).click();
+      await ui(area).toContainText('补足');
+      await ui(reply(p)).toHaveValue(draft);
+      await p.reload();
+      await ui(resumeButton(p)).toBeInViewport({ratio:1});
+      await button(p,/模拟充值到账/).click();
+      const q=await newTab(p);
+      await ui(resumeButton(q)).toBeEnabled();
+      await Promise.all([p,q].map(t=>resumeButton(t).evaluate(el=>(el as HTMLButtonElement).click())));
+      for(const tab of [p,q]){
+        await ui(resumeButton(tab)).toHaveCount(0);
+        await ui(tab.getByRole('log').getByText('已经写好的回复。')).toHaveCount(1);
+        await ui(tab.getByRole('log').getByText(action==='card'?choiceText:'继续搜索对标账号')).toHaveCount(1);
+      }
+      await ui(reply(p)).toHaveValue(draft);
+      if(action==='card')await sentOnce(p,draft);
+      expect((await state(p)).resumed).toBe(1);
+      expect((await state(p)).posts.filter((v:{kind:string})=>v.kind==='mentor')).toHaveLength(2);
+    }finally{await close();}
+  },18000);
+  for(const [step,open] of [['first',/开始对话/],['second',/开始诊断与对标/],['third',/讨论定位与执行方案/]] as const){
+    it('credit pause typed '+step+' at '+width,async()=>{
+      const {page:p,close}=await start(width,'?ready&'+step+'&pause=message&shared=typed');
+      try{
+        await button(p,open).click();
+        await sendText(p,'  模拟普通消息 \n');
+        await ui(resumeButton(p)).toBeInViewport({ratio:1});
+        await ui(reply(p).locator('..')).toContainText('积分不足');
+        await ui(button(p,/^修改$/).first()).toBeEnabled();
+        await ui(button(p,/核对无误/)).toBeEnabled();
+        await p.reload();
+        await ui(resumeButton(p)).toBeInViewport({ratio:1});
+        await resumeButton(p).click();
+        await ui(p.getByRole('log').getByText('模拟普通消息')).toHaveCount(1);
+        await ui(resumeButton(p)).toHaveCount(0);
+        await ui(reply(p)).toHaveValue('');
+      }finally{await close();}
+    },14000);
+  }
+  for(const [code,reason] of [['TURN_INSUFFICIENT_CREDITS','补足'],['TURN_NEW_CALLS_PAUSED','等服务恢复'],['STOP_LOSS_REACHED','等额度恢复']] as const)
+    it('opening gate '+code+' at '+width,async()=>{
+      const {page:p,close}=await start(width,'?first&opening&refuse='+code);
+      try{
+        await button(p,/开始对话/).click();
+        await ui(p.locator('body')).toContainText(reason);
+        await ui(p.getByText(/直接输入第一句话/)).toHaveCount(0);
+        await p.reload();
+        await ui(reply(p)).toBeVisible();
+        await ui(p.getByText(/直接输入第一句话/)).toHaveCount(0);
+      }finally{await close();}
+    });
+  it('credit pause opening survives reload and a lost resume response at '+width,async()=>{
+    const {page:p,close}=await start(width,'?first&ready&pause=opening&resumelost');
+    try{
+      await button(p,/开始对话/).click();
+      await ui(resumeButton(p)).toBeInViewport({ratio:1});
+      await p.reload();
+      await resumeButton(p).click();
+      await ui(resumeButton(p)).toHaveCount(0);
+      await ui(p.getByRole('log').getByText('已经写好的回复。')).toHaveCount(1);
+      await ui(reply(p)).toBeEnabled();
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  });
+  it('credit pause keeps the lock on a lost receipt and failed read at '+width,async()=>{
+    const {page:p,close}=await start(width,'?first&ready&pause=opening&resumelost&resumereadfail');
+    try{
+      await button(p,/开始对话/).click();
+      await resumeButton(p).click();
+      await ui(p.getByText(/暂时读不到最新资料/).first()).toBeVisible();
+      await ui(button(p,/^修改$/).first()).toBeDisabled();
+      await ui(resumeButton(p)).toHaveCount(0);
+      await button(p,/只查结果/).first().click();
+      await ui(p.getByRole('log').getByText('已经写好的回复。')).toHaveCount(1);
+      await ui(button(p,/^修改$/).first()).toBeEnabled();
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  });
+  it('credit pause allows edits and confirmation but not a stale resume at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message');
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'模拟普通消息');
+      await ui(resumeButton(p)).toBeEnabled();
+      await button(p,/^修改$/).first().click();
+      await p.getByLabel('诊断',{exact:true}).fill('先核对可用时间');
+      await button(p,/保存笔记/).click();
+      await ui(p.getByText('先核对可用时间')).toBeVisible();
+      await ui(resumeButton(p)).toHaveCount(0);
+      await button(p,/核对无误/).click();
+      await ui(p.getByText(/笔记或步骤已变化/)).toBeVisible();
+      await ui(p.getByRole('log')).not.toContainText('已经写好的回复');
+      expect((await state(p)).confirms).toHaveLength(1);
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  });
+  for(const mode of ['','&refunded'])it('refund evidence '+width+mode,async()=>{
+    const {page:p,close}=await start(width,'?report&settle=fail'+mode);
+    try{
+      await button(p,/生成完整报告/).click();
+      await button(p,/确认生成/).click();
+      await ui(button(p,/重新生成/)).toBeEnabled();
+      await ui(p.getByText(/已全额退回/)).toHaveCount(mode?1:0);
+    }finally{await close();}
+  });
+}

@@ -21,7 +21,7 @@ import { researchContextFrom, withResearchContext } from './research/researchHos
 import { skillFileToolBytes } from './skills/skillFile';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { modelCall, TurnStop } from './call';
-import { currentCoach } from '../coachAccess';
+import { currentCoach, coachScope } from '../coachAccess';
 import { CLOSES, GATE_CODES, noteUnsavedAnswer, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError, type CloseKind, type TurnClients } from './db';
 import { continuationHistory, projectHistory, trimKeepingUserWords, turnSession } from './history';
@@ -71,7 +71,7 @@ export type MentorInput = { coach?: Parameters<typeof currentCoach>[2];
   actorId: string; sessionId: string; requestId: string; moduleId: string; stepId: string; text: string;
   organizeAfter: boolean; /** V2-5b: an answer to the card of the latest mentor reply of this step. */ answer?: MentorAnswer;
   /** V2-5c: the user pressed Refresh on one benchmark account. */ researchRefreshId?: string;
-  /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead };
+  /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead; originalId?: string };
   /** BILL-ACTUAL: the reply of this step cut where the balance ran out, continued by this turn ("充值后继续"). */ continueOf?: number;
   /** Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts); not on an opening, summary or continuation. */ images?: string[] };
 const MARKER_RESERVE_BYTES = 256;
@@ -174,7 +174,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     ...((opened.kindContext as { fallbackEligible?: boolean } | null)?.fallbackEligible ? { fallbackEligible: true } : {}) });
   if (opened.replay) return emit({ type: 'error', code: 'TURN_REQUEST_REPLAYED', turnId: opened.turnId });
   const photos = turnPhotos(images, { admin, actorId: input.actorId, sessionId: input.sessionId, turnId: opened.turnId }); // Kept if messageKept.
-  let seq = 0, messageKept = false;
+  let seq = 0, messageKept = false, shownText = '', notes = false;
   // The steps the reply showed (the step's method, a source read, a search; the latest state of each), kept at the close so a reload shows them
   // again (TURN-STEPS, as a chat turn does). Every step event of this turn goes through emitStep.
   const stepLog = new Map<string, StepEvent>();
@@ -328,7 +328,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && (asksToReplyContinue(sentence)
         || (!!input.coach && searchClaim(sentence))))
         || (checkAsked && asksUserToCheckAccounts(sentence)));
-    let shownText = '';
     saveShown = async (failureCode = REPLY_CUT_FAILURE) => {
       // The prose of the call that was cut, in the reply's own envelope; no card (the user never saw one) and no checklist write
       // (the organizer never read this reply). What the turn's research found is saved as on any other close.
@@ -397,16 +396,17 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         drafted = true;
         const delta = (shownText.trim() ? '\n\n' : '') + copy;
         emit({ type: 'text', delta });
-        turn = agentTurnResult('', shownText + delta, false);
+        shownText += delta;
+        turn = agentTurnResult('', shownText, false);
       }
     }
     // Nothing to show (no prose, no card): nothing was delivered, the user pays nothing.
     if (!turn.card && turn.message === INVALID_REPLY_NOTICE) throw new TurnStop('TURN_CALL_DENIED');
-
     // 6. The organizer: the checklist patches of this turn, applied by turn_close. A failed organizer call never takes the
     // delivered reply back; its result is then empty (recorded as invalid_output, as the old path recorded a lost organizer).
     let organized: unknown = null, captureInput: unknown, copyWarning = '';
     if (organizer) {
+      notes = true;
       if (input.coach) emit({ type: 'step', tool: 'other', id: 'notes', state: 'running' });
       const capture = mentorOrganizerInput(state, host, words, answered);
       captureInput = capture.value;
@@ -428,7 +428,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         turn = { ...turn, message, body: agentTurnBody(message, null), card: null };
       }
     }
-
     // The organizer reads the coach's words before the host adds its fixed card.
     const shown = turn.card || copyWarning ? null : fixedCardChoice({ chosen, later, reply: turn.message,
       written: fieldId => Boolean(organizer) && organizerWrote(organized, input.stepId, fieldId) });
@@ -436,7 +435,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       const card = fixedQuestionCard(shown, turn.message);
       turn = { ...turn, body: agentTurnBody(turn.message, card), card };
     }
-
     // 7. Close: settle once, save both messages, apply the checklist patches in the same transaction. A source withdrawn during
     // this turn keeps the reply but writes nothing to the checklist (the check turn_close made on the old chain); a failed read
     // counts as withdrawn.
@@ -462,6 +460,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
     if (code === 'TURN_PAUSED_FOR_CREDITS') await swallow('turn_pause_save_failed', db.pauseSave({ actorId: input.actorId,
       turnId: opened.turnId, input: { kind: 'mentor', moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
+        ...(input.coach ? { coach: coachScope.strip().parse(input.coach), preview: shownText, notes,
+          requestId: input.resume?.originalId ?? input.requestId } : {}),
         ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}) } }),
     false, { category: 'ai' });
     if (code !== 'TURN_PAUSED_FOR_CREDITS') {

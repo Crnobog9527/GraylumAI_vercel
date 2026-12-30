@@ -1722,8 +1722,9 @@ it('RUNTIME: profile kit charges a delivered draft once, excluding unusable and 
   }
 });
 
-it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answer', async () => {
-  const { coachAccess, admitCoach, admitCoachReport } = await import('../coachAccess');
+async function coachFixture() {
+  const { coachAccess } = await import('../coachAccess');
+  const { handleTurnRequest } = await import('./http');
   const { listBusinesses } = await import('../opc/businessArchive');
   const ids = ['goal','track','audience','platforms','benchmarks','resources','assets'];
   const f = await setup({ coachFlow:true, fields: ids.map(id => ({ id, title: id })) });
@@ -1740,14 +1741,63 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
   const setPilot = (enabled:boolean) => db.query("insert into system_settings(key,value) values('workspace_coach_local',$1) on conflict(key) do update set value=excluded.value",
     [JSON.stringify({enabled,actor:f.actor,moduleId:f.moduleId})]);
   await setPilot(true);
+  const read = () => withCatalogRequest(() => coachAccess(f.admin, f.user, f.actor, who));
+  const access = await read();
+  expect(access?.bound?.sessionId).toBe(f.session);
+  const scope = async () => {
+    const b = (await read())!.bound!;
+    return { ...who, projectId:b.projectId, roundId:b.roundId, version:b.version };
+  };
+  const request = (body:object, provider: ReturnType<typeof transport>['fn']) => withCatalogRequest(async () => {
+    const response=await handleTurnRequest(new Request('http://127.0.0.1:5012/api/turn',{method:'POST',body:JSON.stringify(body)}),{
+      authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
+      databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
+      screen:async()=>({blocked:false}),handReview:()=>{},
+      chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:provider,research:tiktokVendors(),newWork:{message:admit,calls:admit}} as never,
+    });
+    return {status:response.status,result:await response.text()};
+  });
+  return {f,read,scope,access,setPilot,request};
+}
+
+it('RUNTIME: workspace coach pilot resumes its credit pause exactly once after top-up', async () => {
   try {
-    const read = () => withCatalogRequest(() => coachAccess(f.admin, f.user, f.actor, who));
-    const access = await read();
-    expect(access?.bound?.sessionId).toBe(f.session);
-    const scope = async () => {
-      const b = (await read())!.bound!;
-      return { ...who, projectId:b.projectId, roundId:b.roundId, version:b.version };
-    };
+    const {f,scope,request:post} = await coachFixture();
+    // Stop between the paid reply and notes. The two windows race through the real admission and receipt carry.
+    const pausedScope = await scope();
+    const left = await credits(f.actor);
+    // Only one credit before the first freeze, so releasing that hold cannot finance another call.
+    await db.query('update profiles set credits=1 where id=$1',[f.actor]);
+    const provider = transport((body, n) => {
+      if (body.model === ORGANIZER) return organized('gen-org-'+n, JSON.stringify({inputKind:'answer',patches:[],notes:[]}));
+      return prose('gen-reply-'+n,'这是暂停前已生成的回答。');
+    });
+    const asked = {kind:'mentor', organizeAfter:true, sessionId:f.session, moduleId:f.moduleId, stepId:'step-0', text:'保留这次回答', requestId:randomUUID(), coach:pausedScope};
+    const paused = await post(asked,provider.fn);
+    expect(paused.result, paused.result).toContain('TURN_PAUSED_FOR_CREDITS');
+    const {id:resumeOf} = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
+    const binding = {...pausedScope, moduleId:f.moduleId, stepId:'step-0'};
+    const resume = (extra={}) => post({kind:'resume',resumeOf,coach:binding,sessionId:f.session,requestId:randomUUID(),...extra},provider.fn);
+    for(const extra of [{resumeOf:resumeOf+1},{sessionId:randomUUID()},{coach:{...binding,version:binding.version+1}},
+      {coach:{...binding,stepId:'step-1'}},{coach:{...binding,businessId:randomUUID()}},{coach:undefined}])
+      expect((await resume(extra)).status).toBe(403);
+    expect((await resume()).result).toContain('TURN_INSUFFICIENT_CREDITS');
+    expect(provider.bodies.map(b=>b.model)).toEqual([MENTOR]);
+    await db.query('update profiles set credits=$2 where id=$1',[f.actor,left]);
+    const race = await Promise.all([resume(),resume()]);
+    expect(race.filter(r=>r.result.includes('"type":"result"')),JSON.stringify(race)).toHaveLength(1);
+    expect((await resume()).status).toBe(403);
+    expect(provider.bodies.map(b=>b.model)).toEqual([MENTOR,ORGANIZER]);
+    const kept = await db.query("select content,opc_turn_root_request($1,turn_id) as root from session_messages where session_id=$2 and role='assistant' order by seq desc limit 1",[f.actor,f.session]);
+    expect(kept.rows[0].root).toBe(asked.requestId);
+    expect(kept.rows[0].content).toContain('暂停前已生成的回答');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answer', async () => {
+  const { admitCoach, admitCoachReport } = await import('../coachAccess');
+  try {
+    const {f,read,scope,access,setPilot,request} = await coachFixture();
     expect(access?.bound?.openQuestions).toContain('你打算先在哪个平台做？');
     const coach = await scope();
     const input = { coach, text:'杭州', sessionId:f.session, requestId:randomUUID(), moduleId:f.moduleId, stepId:'step-0' };
@@ -1766,19 +1816,10 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
         e => events.push(e)));
       return events;
     }
-    const { handleTurnRequest } = await import('./http');
     const { openingRequestId, nextChoiceAttempt } = await import('../../shared/opcQuestions');
     const opening = {...input, kind:'mentor', organizeAfter:true, text:'HOST_OPEN_CURRENT_QUESTION',
       requestId:openingRequestId(f.draftId,coach.roundId,'step-0','coach')};
-    const post = (body:object) => withCatalogRequest(async () => {
-      const response=await handleTurnRequest(new Request('http://127.0.0.1:5012/api/turn',{method:'POST',body:JSON.stringify(body)}),{
-        authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
-        databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
-        screen:async()=>({blocked:false}),handReview:()=>{},
-        chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),newWork:{message:admit,calls:admit}} as never,
-      });
-      return {status:response.status,result:await response.text()};
-    });
+    const post = (body:object) => request(body,mock.fn);
     const first=await post(opening);
     expect(first.result).toContain('"type":"result"');
     expect(first.result).not.toContain('YouTube');

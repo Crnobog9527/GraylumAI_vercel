@@ -10,7 +10,7 @@ const choiceKey = (id: string) => id.slice(0, 9) + id.slice(13);
 export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
   let denied = false;
   const view = await readTurnView(sessionId, async (url, init) => {
-    const response = await request(url, init);
+    const response = await request(url + '&coach=1', init);
     // Even a denial on page two invalidates the first page.
     denied = [401,403,404,410].includes(response.status);
     if (!response.ok) throw new Error('unavailable');

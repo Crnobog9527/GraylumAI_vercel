@@ -113,7 +113,8 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
   const facts = check.data;
   return <section className={s.panel}>
     {pending && <p role="status">尚未查到本次报告结果，不会自动重发。可以只查结果，或核对报价后用原编号重试。{retry}</p>}
-    {previous && <p>{previous.kind === 'report' ? previous.notices.join(' ') : '上次报告未完成。'} {reportFeeText(status?.fee)}</p>}
+    {previous && <p>{previous.kind === 'report' ? previous.notices.join(' ') : '上次报告未完成。'} {current?.chargedCredits === 0
+      ? '上次报告的积分已全额退回。' : status?.fee?.state === 'charged' && reportFeeText(status.fee)}</p>}
     {notice && <p role="alert">{notice}</p>}
     {available.isError || check.isError ? <button onClick={() => { void available.refetch(); void check.refetch(); }}>重新核对报价与来源</button>
       : !available.data || !facts ? <p>正在核对对标记录和报价…</p>

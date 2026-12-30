@@ -8,7 +8,7 @@ import s from './coach.module.css';
 const origins = { user: '我改的', capture: '对话记下', proposal: '教练建议', unknown: '待核对' };
 
 export function Notes({ session, confirmBlocked, verify }: { session: Session; confirmBlocked?: boolean; verify?: () => Promise<boolean> }) {
-  const { edit, disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
+  const { edit, notesDisabled: disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
   const { draft, log, stepId } = data!;
   const { info, signal, progress, ready, problems } = review(draft, stepId);
   const missing = progress.missingRequired;
@@ -53,7 +53,7 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
               {quotes.map(m => <button key={m.seq} type="button" disabled={locked}
                 onClick={() => start(id, m.text)}>「{m.text}」</button>)}
             </details>}
-            {empty && log.messages.length > 0 && <button type="button" disabled={locked}
+            {empty && log.messages.length > 0 && <button type="button" disabled={locked || !!session.paused}
               onClick={() => {
                 send('请接着问我关于「' + title + '」的问题。', undefined, 'ask');
                 document.getElementById('coach-dialogue')?.scrollIntoView({ block: 'start' });
@@ -80,7 +80,8 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
         </label>
       </> : <p role="status">已确认这一步，笔记已保存。</p>}
     </div>}
-    {ready && !edit && !live && !session.blocked && <div id="coach-confirm" className={s.update}>
+    {session.paused && !session.changed && !done && <p className={s.hint}>保存修改或确认步骤后，原回复无法继续，需等暂停满 24 小时才能再发。</p>}
+    {ready && !edit && (session.paused || (!live && !session.blocked)) && <div id="coach-confirm" className={s.update}>
       {confirmBlocked ? <p>请先核对对标来源，回到当前步骤后确认。</p> : session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
       onClick={() => confirm(verify)}>核对无误，确认这一步</button>
         : <p>七项已齐。确认服务尚未接入，暂不能确认。</p>}</div>}
@@ -88,7 +89,7 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
 }
 
 function Editor({ session, edit, title, latest }: { session: Session; edit: Edit; title: string; latest: number }) {
-  const { disabled, modify, save } = session;
+  const { notesDisabled: disabled, modify, save } = session;
   const stale = latest !== edit.version;
   const update = (next: Partial<Edit>) => modify({ ...edit, ...next, requestId: crypto.randomUUID() });
   return <div className={s.editor}>

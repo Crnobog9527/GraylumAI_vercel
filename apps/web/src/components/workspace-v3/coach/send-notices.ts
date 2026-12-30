@@ -33,6 +33,8 @@ const reasons: Record<string, string> = {
   TURN_BILLING_UNIT_UNAVAILABLE: configuration,
   TURN_TOOL_MULTIPLIER_INVALID: configuration,
   TURN_START_THRESHOLD_UNCONFIGURED: configuration,
+  TURN_RESUME_COST_PENDING: '上一笔用量还没核实。请稍后再继续。',
+  TURN_RESUME_DENIED: '暂停的回合已变化。请重新核对。',
   TURN_INSUFFICIENT_CREDITS: credits,
   TURN_BALANCE_EMPTY: credits,
   TURN_IMAGE_CREDITS_LOW: credits,
@@ -100,4 +102,18 @@ export function sendReason(raw: string, opened: boolean) {
   if (code === 'TURN_FAILED' && opened) return interrupted;
   if (Object.hasOwn(reasons, code)) return reasons[code]!;
   return opened ? '本轮没有完成。请查看最新对话，再决定是否重发。' : refused;
+}
+
+export function openingReason(code: string, reason: string) {
+  switch (code.toUpperCase()) {
+    case 'TURN_INSUFFICIENT_CREDITS': case 'TURN_BALANCE_EMPTY': case 'TURN_IMAGE_CREDITS_LOW':
+    case 'TURN_NEW_CALLS_PAUSED': case 'TURN_CORE_DISABLED': case 'TURN_PAYG_DISABLED':
+    case 'TURN_RATE_LIMITED': case 'TURN_RATE_LIMIT': case 'STOP_LOSS_REACHED': case 'TURN_LIMIT_UNAVAILABLE':
+    case 'TURN_PROVIDER_LIMIT_UNAVAILABLE': case 'TURN_PROVIDER_BUSY': case 'TURN_CALL_LIMIT':
+    case 'TURN_SUPERSEDE_LIMIT': case 'TURN_CREDIT_ACCOUNT_REVIEW':
+      return reason;
+    default:
+      return reason === unavailable || reason === configuration ? reason
+        : reason.split(/[。，]/, 1)[0] + '。请直接输入第一句话。';
+  }
 }

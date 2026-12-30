@@ -47,7 +47,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
   const enough = (result: typeof status.data) => result && (result.qualified >= minimum || (result.qualified > 0 && result.rounds >= 2
     && result.card?.choice === 'generate' && result.card.required >= minimum));
   const verified = index === 0 || (status.isFetchedAfterMount && !status.isError && !!enough(result));
-  const settled = done && !busy && !unsaved && !blocked;
+  const settled = done && !busy && !unsaved && (!blocked || !!session.paused);
   // A pending turn belongs to its original step. Its storage key survives this remount.
   const moved = data && data.current !== step && !unsaved ? data.current : null;
   useEffect(() => {
@@ -62,7 +62,9 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
   const ready = done && !unsaved && !next && stepIds.every(id => draft.stepConfirmation[id]?.stepConfirmed && draft.snapshot.steps[id]?.valid);
   const past = stepIds.slice(0, ready ? 3 : index).map(key => <Summary key={key} step={key} draft={draft} />);
   if (ready) return <PositionCanvas interview="active" current={4} nodes={[...past, active =>
-    <CoachReport key="report" id={id} draft={draft} step={step} active={active} published={published} />]} />;
+    session.paused ? <p role="status">上次回复因积分不足暂停，步骤已确认，无法接着回复。暂停满 24 小时后积分会退回，届时可生成报告。
+      <button onClick={session.sync} disabled={!!busy}>只查结果</button></p> :
+      <CoachReport key="report" id={id} draft={draft} step={step} active={active} published={published} />]} />;
   const current = index + 1;
   return <PositionCanvas current={current} interview="active" nodes={[...past,
     active => <div key={step}>
@@ -83,7 +85,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
 
 function Corrections({ session }: { session: Session }) {
   const { draft, stepId } = session.data!;
-  const disabled = session.disabled || !!session.edit;
+  const disabled = session.notesDisabled || !!session.edit;
   return review(draft, stepId).corrections.map(({ key, field, original, update }) =>
     <section key={key + field.id} className={s.update}>
       <b>已确认的「{field.title}」有更正待核对</b>

@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { CONTINUE_AFTER_TOPUP, TOP_UP_HREF } from '@/lib/balance-cut';
 import { PositionCanvas } from '../position-start/canvas';
 import { QuestionCardView } from '@/components/opc/question-card';
 import { review, type CoachIO, type Identity, type Target } from './model';
@@ -88,7 +89,22 @@ export function Dialogue({ session }: { session: Session }) {
 export function SendStatus({ session, retryDisabled = false }: { session: Session; retryDisabled?: boolean }) {
   const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
-  const { atCard } = session;
+  const { atCard, paused, changed } = session;
+  if (paused) return <div role="status" id={atCard ? 'coach-choice' : undefined} className={s.status}>
+    <p>积分不足，{paused.coachPause?.notes ? '教练已回复，整理笔记时暂停。' : '本轮回复中途暂停。'}
+      {!paused.coachPause ? '暂时读不到暂停记录，请点「只查结果」。'
+        : changed ? '笔记或步骤已变化，不能继续原回复。' : '继续时已完成的部分不会重复扣费。'}
+      暂停满 24 小时未继续，本轮积分会退回。</p>
+    {(busy || problem) && <p>{busy || problem}</p>}
+    <div className={s.links}>
+      {paused.coachPause && !changed && <>
+        <a href={TOP_UP_HREF} target="_blank" rel="noopener noreferrer">去充值</a>
+        <button type="button" className={s.primary} onClick={session.resume} disabled={session.notesDisabled || !!session.edit}>
+          {CONTINUE_AFTER_TOPUP}</button>
+      </>}
+      <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>
+    </div>
+  </div>;
   return (
     <div id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem || (!session.sendFailure?.atCard && session.sendFailure?.text)}
@@ -104,13 +120,32 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
   const started = session.openFailed || data!.log.messages.length > 0 || !!live || blocked;
   const frozen = disabled || !!edit;
   const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
-  return <div className={s.panel}>
-    {session.atCard ? <a href="#coach-choice">发送结果还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
+  const panel = useRef<HTMLDivElement>(null);
+  const reveal = useRef(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown'])
+      document.addEventListener(type, () => { reveal.current = false; }, { signal: controller.signal, capture: true });
+    return () => controller.abort();
+  }, []);
+  const pausedId = session.paused?.turnId;
+  useEffect(() => {
+    if (!pausedId || session.atCard || !reveal.current) return;
+    const timer = setTimeout(() => {
+      if (reveal.current) panel.current?.querySelector('[role=status]')?.scrollIntoView({ block: 'nearest' });
+      reveal.current = false;
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [pausedId, session.atCard]);
+  return <div className={s.panel} ref={panel} onClickCapture={e => {
+    if (e.target instanceof Element && e.target.closest('button')) reveal.current = true;
+  }}>
+    {session.atCard ? <a href="#coach-choice">{pausedId ? '本轮暂停，去卡片继续' : '发送结果还在核对，去卡片查看进度'}</a> : <SendStatus session={session} />}
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>
       : <>
-        {session.openFailed && !data!.log.messages.length && !session.sendFailure && !live && <p>开场未完成。请直接输入第一句话。</p>}
+        {session.openFailed === '1' && !data!.log.messages.length && !session.sendFailure && !live && <p>开场未完成。请直接输入第一句话。</p>}
         {ready && needsEvidence && <a href="#coach-sources">还要核对对标来源，去查看</a>}
         {ready && !needsEvidence && <div role="status" className={s.update}>{phase === 1 ? '七项' : '本步资料'}已齐，请核对笔记。
           <a href="#coach-confirm">{session.canConfirm ? '去核对并确认' : '查看笔记 · 暂不能确认'}</a>

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OPENING_INPUT, openingRequestId, nextChoiceAttempt } from '@repo/api/src/shared/opcQuestions';
 import { editedValue, fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
-import { sendReason } from './send-notices';
+import { openingReason, sendReason } from './send-notices';
 import { statusOf } from '@/trpc/read-retry';
 import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
 import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
@@ -30,7 +30,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
   const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
   const retryKey = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, 'choices'].join(':');
-  const [openFailed, allowFirstMessage] = useState(false);
+  const [openFailed, allowFirstMessage] = useState('');
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
   const [problem, warn] = useState<string | { atCard: boolean; text: string; lastSeq?: number }>('');
@@ -112,6 +112,13 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       retryAllowed(canRetry, p?.confirmationId);
       const busy = state === 'running' || state === 'paused' || unknown;
       block(busy);
+      if (state === 'paused' && next.log.active?.kind === 'mentor' && next.log.active.pauseReason === 'waiting_credits') {
+        const pause = next.log.active.coachPause;
+        const reply = pause?.stepId === next.stepId ? pause.preview : '';
+        show({ atCard: !!(p?.confirmationId || p?.search), text: p?.text ?? '', reply, phase: '' });
+        warn(failure && failure !== 'TURN_PAUSED_FOR_CREDITS' ? sendReason(failure, false) : '');
+        return { ...next, recoveredNote };
+      }
       if (busy) {
         if (p) show(previous => previous ?? { atCard: !!p.confirmationId || p.search, text: p.text, reply: '', phase: checking });
         warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
@@ -126,10 +133,6 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
           if (p.confirmationId && p.turnId && state === 'failed') {
             sessionStorage.setItem(retryKey + ':' + p.confirmationId, nextChoiceAttempt(p.requestId));
           }
-          if (!p.text) {
-            sessionStorage.setItem(key + ':openingFailed', '1');
-            allowFirstMessage(true);
-          }
           if (!p.confirmationId && !p.search && p.text && words.current !== p.text) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
@@ -138,7 +141,12 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
           const atCard = !!(p.confirmationId || p.search);
           const reason = sendReason(code, !!p.turnId);
           const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + reason
-            : p.text ? reason : reason.split(/[。，]/, 1)[0] + '。请直接输入第一句话。';
+            : p.text ? reason : openingReason(code, reason);
+          if (!p.text) {
+            const hint = text === reason ? 'gate' : '1';
+            sessionStorage.setItem(key + ':openingFailed', hint);
+            allowFirstMessage(hint);
+          }
           warn({ atCard, text, lastSeq });
         } else warn('');
         pending.current = undefined;
@@ -165,7 +173,11 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
           sessionStorage.removeItem(key + ':pending');
           sessionStorage.removeItem(key + ':edit');
           warn(unavailable);
-        } else warn('暂时读不到最新资料。请重新核对，核对前不能发送或保存。');
+        } else {
+          // A continuation may already have started. Do not offer the previous pause until verified.
+          setData(old => old?.log.active?.state === 'paused' ? { ...old, log: { ...old.log, active: null } } : old);
+          warn('暂时读不到最新资料。请重新核对，核对前不能发送或保存。');
+        }
         block(true);
       }
     }
@@ -180,7 +192,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   useEffect(() => {
     alive.current = true;
     try {
-      allowFirstMessage(!!sessionStorage.getItem(key + ':openingFailed'));
+      allowFirstMessage(sessionStorage.getItem(key + ':openingFailed') ?? '');
       pending.current = parse<Pending>(key + ':pending');
       change(parse<Edit>(key + ':edit'));
       write(sessionStorage.getItem(key + ':text') ?? '');
@@ -212,9 +224,14 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const unsaved = done && edit && (confirmed?.value !== edit.text.trim() || (confirmed.status === 'deferred') !== edit.defer)
     ? edit : undefined;
   const atCard = blocked && !done && !!live?.atCard;
-  const disabled = !!busy || blocked || !data || (!!selected && selected !== data.current) || !!done;
+  const active = data?.log.active;
+  const paused = active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits' ? active : null;
+  const pause = paused?.coachPause;
+  const changed = !!pause && (pause.stepId !== data?.stepId || pause.version !== data.draft.snapshot.steps[pause.stepId]?.version);
+  const notesDisabled = !!busy || (blocked && !paused) || !data || (!!selected && selected !== data.current) || !!done;
+  const disabled = notesDisabled || !!paused;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
-    if (!data || disabled || lock.current) return;
+    if (!data || notesDisabled || lock.current) return;
     lock.current = true;
     status(label);
     warn('');
@@ -229,7 +246,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' | 'search' = 'reply', confirmationId?: string) {
     const input = raw.trim();
     const opening = action === 'open';
-    if (edit || !input || pending.current) return;
+    if (disabled || edit || !input || pending.current) return;
     if (input.length > 8000) return warn('请把回复缩短到 8000 字以内。');
     if (!opening && input.startsWith('HOST_')) return warn('请用自己的话回复。');
     if (input === '继续' && selected && data && data.draft.snapshot.workflow?.steps.find(s => s.id === selected)?.dependsOn?.length)
@@ -257,6 +274,23 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         item = { ...item, requestId: nextChoiceAttempt(item.requestId), turnId: undefined };
       }
     });
+  }
+
+  async function resume() {
+    if (!data || !paused || !pause || changed || edit || notesDisabled || lock.current) return;
+    const { draft, stepId } = data;
+    lock.current = true;
+    status('正在继续这一轮…');
+    warn('');
+    try {
+      const coach = { businessId, draftId, projectId, roundId, stepId, moduleId: draft.moduleId, version: draft.snapshot.steps[stepId]!.version };
+      // Only resume this specific pause. The root request remains in storage until its reply is saved.
+      const result = await streamTurn({ kind: 'resume', sessionId, coach, resumeOf: paused.turnId, requestId: crypto.randomUUID() },
+        io.request, () => {}, (reply, notes) => show(old => old && { ...old, reply: reply || old.reply, phase: notes ? '正在更新笔记…' : waiting }));
+      const code = result.state === 'refused' ? result.code :
+        result.state === 'finished' && result.last.type === 'error' ? result.last.code : undefined;
+      await restore(code);
+    } finally { lock.current = false; status(''); }
   }
 
   async function retry() {
@@ -358,7 +392,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     atCard, problem: typeof problem === 'string' ? problem : '',
     sendFailure: typeof problem === 'string' ? undefined : problem,
     clearCardFailure,
-    disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
+    disabled, notesDisabled, paused, changed, resume, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
     blocked,
     open: () => send(OPENING_INPUT, undefined, 'open') };
 }
