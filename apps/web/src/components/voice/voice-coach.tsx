@@ -96,7 +96,7 @@ export function VoiceCoach({actor,brand,source,profile}:{actor:string;brand:stri
       <dl>{Object.entries(labels).map(([key,label])=><div key={key}><dt>{label}</dt>
         <dd>{proposed && shown[key]!==previous[key]?<><del>{previous[key] || '未设置'}</del><ins>{shown[key]}</ins></>:shown[key] || '未设置'}
         </dd></div>)}</dl>
-      {(proposed || chat.stale) && <fieldset disabled={!!thread.failedQuestion || !!thread.pending}>
+      {(proposed || chat.stale) && <fieldset disabled={!!thread.pending}>
         {proposed?.example && <><b>同一句演示</b><p>改前　{previous.example ?? sample}</p><p>改后　{proposed.example}</p></>}
         <Decision chat={chat} voice/>
       </fieldset>}

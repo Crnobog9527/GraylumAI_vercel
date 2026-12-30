@@ -124,14 +124,14 @@ function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeh
         <button onClick={()=>send(failedQuestion,draft.trim()===failedQuestion)}>重试</button>
         : quick.map(q=><button key={q} onClick={()=>send(q)}>{q}</button>)}</div>}
     </div>
-    <fieldset disabled={!!pending || !!failedQuestion}>{children}</fieldset>
+    <fieldset disabled={!!pending}>{children}</fieldset>
     <div className={s.composer}>
       <textarea aria-label="给教练发消息" value={draft} placeholder={placeholder ?? '也可以用自己的话说…'}
         onChange={e=>change({draft:e.target.value})} onKeyDown={e=>{
-          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!failedQuestion) send(draft,true);}
+          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft,true);}
         }}/>
       <footer>
-        <button aria-label="发送" disabled={!!pending || !draft.trim() || !!failedQuestion} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>
+        <button aria-label="发送" disabled={!!pending || !draft.trim()} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>
       </footer>
     </div>
   </aside>;

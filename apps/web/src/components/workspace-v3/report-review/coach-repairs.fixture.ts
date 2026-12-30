@@ -26,6 +26,34 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await box(p).press('Enter');
     await p.getByText('正在回复…').waitFor({state:'hidden'});
   }
+  for(const mode of ['button','Enter','adopt']) {
+    check('unlocks after failure '+mode,'voice',async p=>{
+      await send(p,'更直接一点');
+      const use=p.getByRole('button',{name:'就用这版（仅预览）'});
+      await ui(use).toBeEnabled();
+      await p.context().setOffline(true);
+      await send(p,'没有发出的问题');
+      const retry=p.getByRole('button',{name:'重试',exact:true});
+      await ui(retry).toBeVisible();
+      await p.context().setOffline(false);
+      if(mode==='adopt'){
+        await ui(use).toBeEnabled();
+        await use.click();
+        await ui(p.getByRole('log')).toContainText('已采用');
+        await ui(retry).toBeVisible();
+        return;
+      }
+      await box(p).fill('更轻松一点');
+      if(mode==='Enter') await box(p).press('Enter');
+      else {
+        await ui(p.getByLabel('发送',{exact:true})).toBeEnabled();
+        await click(p,'发送');
+      }
+      await ui(retry).toHaveCount(0);
+      await ui(p.getByRole('log')).not.toContainText('没有发出的问题');
+      await ui(p.getByRole('log')).toContainText('蛋糕也要缓口气');
+    });
+  }
   check('keeps drafts across revisions and merges concurrent patches','scopes',async p=>{
     await p.evaluate("window.chat.change({draft:'没发'}); window.chat.change({notice:'提示'})");
     await ui(box(p)).toHaveValue('没发');
