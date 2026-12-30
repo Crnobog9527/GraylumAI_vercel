@@ -87,14 +87,15 @@ export function Dialogue({ session }: { session: Session }) {
 
 export function Composer({ session, phase = 1, needsEvidence }: { session: Session; phase?: number; needsEvidence?: boolean }) {
   const { done, edit, data, text, write, disabled, live, busy, problem, blocked, sync, open, send } = session;
+  const retryChoice = session.retryable === 'choice';
   const started = session.openFailed || data!.log.messages.length > 0 || !!live || blocked;
   const frozen = disabled || !!edit;
   const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
   return <div className={s.panel}>
-    <div role="status" className={s.status}>
+    <div role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem}
-      {session.retryable && <button type="button" onClick={session.retry} disabled={!!busy}>
-        {session.retryable === 'choice' ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
+      {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy}>
+        {retryChoice ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>

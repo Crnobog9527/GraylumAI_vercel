@@ -651,6 +651,9 @@ it('only queries until the user explicitly retries an unknown choice',async()=>{
     expect((await state(p)).posts).toHaveLength(2);
     await ui(p.getByText(/不会重复扣费/)).toBeVisible();
     await ui(button(p,/用原选择重试同一请求/)).toBeEnabled();
+    const payBox=await retry(p).boundingBox();
+    const checkBox=await button(p,/只查结果/).boundingBox();
+    expect(checkBox!.y>=payBox!.y+payBox!.height || checkBox!.x>payBox!.x+payBox!.width).toBe(true);
     await button(p,/重试同一请求/).click();
     await sentOnce(p,'');
     const {posts}=await state(p);
